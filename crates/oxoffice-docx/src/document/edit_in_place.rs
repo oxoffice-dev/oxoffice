@@ -47,6 +47,12 @@ pub enum EditUnit {
     /// foreign background children kept beside it): only that element is
     /// copied, never the body.
     Background,
+    /// The section properties of the body's last section (`w:body/w:sectPr`),
+    /// copied whole: they do not grow with the body. A section that a
+    /// paragraph ends keeps its properties in that paragraph, which a
+    /// `BodyBlocks` unit covers. The relationships its header and footer
+    /// references name are the part and reservation journals'.
+    BodySection,
 }
 
 /// What an edit did to the direct body blocks of its `BodyBlocks` unit: the
@@ -197,6 +203,8 @@ pub struct EditUndo {
     comments: Option<CommentsCopy>,
     styles: Option<StylesCopy>,
     settings: Option<SettingsCopy>,
+    /// The body's last section properties, for a `BodySection` unit.
+    section: Option<Option<CT_SectPr>>,
     /// One copy per `BodyBlocks` unit, in slot order.
     body: Vec<BodyBlocksCopy>,
     /// The endnotes part's bytes before the edit, for its no-op answer.
@@ -265,6 +273,7 @@ impl Document {
             comments: None,
             styles: None,
             settings: None,
+            section: None,
             body: Vec::new(),
             endnotes: None,
             font_table: None,
@@ -337,6 +346,9 @@ impl Document {
                     }
                 }
                 EditUnit::Background => undo.background = Some(self.background_copy()),
+                EditUnit::BodySection => {
+                    undo.section = Some(self.document.body.sect_pr.clone());
+                }
                 EditUnit::BodyBlocks { slot, count } => {
                     let content = &self.document.body.content;
                     let end = (*slot + *count).min(content.len());
@@ -366,6 +378,7 @@ impl Document {
             comments,
             styles,
             settings,
+            section,
             body,
             font_table,
             sections,
@@ -438,6 +451,9 @@ impl Document {
         let ranges = body_ranges(&body, self.document.body.content.len());
         for (copy, range) in body.into_iter().zip(ranges).rev() {
             self.document.body.content.splice(range, copy.blocks);
+        }
+        if let Some(section) = section {
+            self.document.body.sect_pr = section;
         }
         self.invalidate_layout();
         if let Some(unsavable) = unsavable {
@@ -515,6 +531,10 @@ impl Document {
                             .background
                             .as_ref()
                             .is_some_and(|copy| *copy != self.background_copy()),
+                        EditUnit::BodySection => undo
+                            .section
+                            .as_ref()
+                            .is_some_and(|before| *before != self.document.body.sect_pr),
                         EditUnit::BodyBlocks { .. } => body_changed.next().unwrap_or(false),
                     };
                     (unit.clone(), changed)
@@ -741,6 +761,7 @@ impl EditUndo {
             comments,
             styles,
             settings,
+            section,
             body,
             endnotes,
             font_table,
@@ -767,6 +788,7 @@ impl EditUndo {
                 self.sections.push(copy);
             }
         }
+        self.section = self.section.take().or(section);
         debug_assert!(
             self.body.is_empty() || body.is_empty(),
             "two held edits name body blocks"
@@ -1354,6 +1376,46 @@ mod tests {
         assert!(report.units.iter().all(|(_, changed)| *changed));
         document.undo_edit(undo);
         assert_eq!(body_texts(&document), texts);
+    }
+
+    /// The body's last section properties: a change is reported and undone,
+    /// and a refusal puts them back.
+    #[test]
+    fn the_body_section_unit_reports_and_undoes_its_change() {
+        let mut document = Document::new();
+        let section = document.document.body.sect_pr.clone();
+        let width = section.as_ref().and_then(|section| section.page_width);
+        let widen = |document: &mut Document| {
+            let section = document
+                .document
+                .body
+                .sect_pr
+                .get_or_insert_with(oxoffice_docx_oxml::CT_SectPr::default_letter);
+            section.page_width = Some(Twips(width.map_or(12_240, |width| width.0 + 720)));
+            document.invalidate_layout();
+        };
+        let error = document
+            .edit_in_place(&[EditUnit::BodySection], |document| {
+                widen(document);
+                Err::<(), _>(Error::Other("refused".into()))
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), "refused");
+        assert_eq!(document.document.body.sect_pr, section);
+        document.hold_edit_undo();
+        document
+            .edit_in_place(&[EditUnit::BodySection], |document| {
+                widen(document);
+                Ok(())
+            })
+            .unwrap();
+        let undo = document
+            .take_edit_undo()
+            .expect("the edit changed the section");
+        assert_eq!(undo.report().units, [(EditUnit::BodySection, true)]);
+        assert_ne!(document.document.body.sect_pr, section);
+        document.undo_edit(undo);
+        assert_eq!(document.document.body.sect_pr, section);
     }
 
     /// A unit the edit left alone is reported unchanged, the other changed.
