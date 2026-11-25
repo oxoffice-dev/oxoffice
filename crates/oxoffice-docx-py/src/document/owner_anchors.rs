@@ -1169,7 +1169,7 @@ impl WordOwner {
     }
 
     /// The direct body slot of a body paragraph or table.
-    pub(super) fn body_slot(&self) -> Option<usize> {
+    pub(crate) fn body_slot(&self) -> Option<usize> {
         match &self.anchor {
             Some(anchor) => self.body_slot.map(|_| anchor.item.slot()),
             None => self.body_slot,

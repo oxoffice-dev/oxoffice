@@ -83,7 +83,17 @@ Python tests, one after the other). The maintainer asked for a drastic cut and n
 - Budget: about an hour, the longest job. A set added takes the place of
   another or runs a sample (docs/DEVELOPMENT.md, CI).
 
+## Amendment 2026-12-01: drop the redundant Python job
+
+Once the `python` job switched to the `scaling` profile (without debug
+assertions), it ran the exact same wheel build and `pytest` suite as the
+Linux Python shards of `ci.yml`, adding ~8 minutes of duplicate runner work
+without any extra coverage. `full-checks.yml` drops the `python` job and
+keeps `rust` (debug assertions + `OXOFFICE_RENDER=full` +
+`OXOFFICE_WORKFLOWS=full`), `scaling` (Linux and Windows, `OXOFFICE_SCALING=full`),
+and `stack` (release fat-LTO `< 1 MiB`).
+
 ## Links
 
 - [One CI for pull requests and main](2026-11-22-one-ci-for-pull-requests-and-main.md)
-- #650, #653, #654
+- #650, #653, #654, #859

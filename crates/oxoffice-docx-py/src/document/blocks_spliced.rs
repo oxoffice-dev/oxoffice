@@ -3,7 +3,8 @@
 //! owners are found by route, the new ones are read from the new blocks, and
 //! the records of the body items after them move once.
 
-use super::paragraph_in_place::{BlockRetention, BlocksPublication};
+use super::block_edits_in_place::HeldUndo;
+use super::paragraph_in_place::{BlockRetention, BlocksPublication, debug_fail_block_splice};
 use super::*;
 
 /// The owners of some direct body blocks read alone, placed as the first
@@ -254,6 +255,16 @@ impl PyDocument {
         previous: &[oxoffice_docx_oxml::BodyContent],
         inserted: usize,
     ) -> Option<BlocksSplice> {
+        self.plan_blocks_splice_with(slot, previous, inserted, false)
+    }
+
+    pub(super) fn plan_blocks_splice_with(
+        &self,
+        slot: usize,
+        previous: &[oxoffice_docx_oxml::BodyContent],
+        inserted: usize,
+        allow_section_break: bool,
+    ) -> Option<BlocksSplice> {
         let indexes = &self.indexes;
         let items = &indexes.items;
         let pieces = self.pieces.as_ref()?;
@@ -269,7 +280,7 @@ impl PyDocument {
         }
         let story = items.story()?.clone();
         // A paragraph that ends a section moves the sections: their owners
-        // would not follow.
+        // would not follow unless the caller publishes sections too.
         let ends_section = |block: &oxoffice_docx_oxml::BodyContent| match block {
             oxoffice_docx_oxml::BodyContent::Paragraph(paragraph) => paragraph
                 .properties
@@ -278,7 +289,7 @@ impl PyDocument {
             _ => false,
         };
         let new_blocks = &blocks[slot..slot + inserted];
-        if previous.iter().chain(new_blocks).any(ends_section) {
+        if !allow_section_break && previous.iter().chain(new_blocks).any(ends_section) {
             return None;
         }
         let old_pieces = &pieces.blocks[slot..slot + removed];
@@ -454,6 +465,20 @@ impl PyDocument {
     /// items, splice the projections, remove the old owners by swap and
     /// append the new ones, then the pieces. Nothing here fails.
     pub(super) fn apply_blocks_splice(&mut self, plan: BlocksSplice, states: &[RevisionState]) {
+        let (slot, removed, pieces) = self.apply_blocks_splice_without_pieces(plan, states);
+        self.pieces.as_mut().expect("active pieces").splice_blocks(
+            &self.inner,
+            slot,
+            removed,
+            pieces,
+        );
+    }
+
+    fn apply_blocks_splice_without_pieces(
+        &mut self,
+        plan: BlocksSplice,
+        states: &[RevisionState],
+    ) -> (usize, usize, Vec<WordBlockOwners>) {
         let BlocksSplice {
             slot,
             removed,
@@ -526,12 +551,7 @@ impl PyDocument {
             self.indexes.index_owner(self.owners.len(), &owner);
             self.owners.push(owner);
         }
-        self.pieces.as_mut().expect("active pieces").splice_blocks(
-            &self.inner,
-            slot,
-            removed,
-            pieces,
-        );
+        (slot, removed, pieces)
     }
 
     /// Under debug assertions, before a splice commits: the old owners found
@@ -844,5 +864,484 @@ impl PyDocument {
             );
         }
         Ok(Some(fragment))
+    }
+
+    /// Run `edit` (`Document::insert_section` or `Document::remove_section`)
+    /// in place and publish its body block splice (if any) together with the
+    /// updated section owners under one revision. Returns `Ok(None)` with the
+    /// document and inventory restored if the edit changed parts or more than
+    /// one body block unit, or if the splice cannot be planned.
+    pub(super) fn publish_section_change_in_place(
+        &mut self,
+        py: Python<'_>,
+        operation: &'static str,
+        edit: impl FnOnce(&mut oxoffice_docx::Document) -> oxoffice_docx::Result<Option<()>> + Send,
+    ) -> PyResult<Option<()>> {
+        self.ensure_word_authority(py)?;
+        if self.inner.tracks_changes()
+            || !self.indexes.items.ready()
+            || self.pieces.is_none()
+            || staged_on_request()
+        {
+            return Ok(None);
+        }
+        #[cfg(debug_assertions)]
+        let before = (self.inner.clone_for_staging(), self.owners.clone());
+        let old_section_count = self.inner.section_count();
+        self.inner.hold_edit_undo();
+        let held = HeldUndo {
+            document: &mut self.inner,
+            armed: true,
+        };
+        let (result, held) = py.detach(move || {
+            let result = edit(held.document);
+            (result, held)
+        });
+        match result {
+            Ok(Some(())) => {}
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                drop(held);
+                return Err(docx_to_pyerr(py, error));
+            }
+        }
+        let Some(undo) = held.take() else {
+            return Ok(Some(()));
+        };
+        let report = undo.report();
+        if !report.changed() {
+            return Ok(Some(()));
+        }
+        let only_body_and_section = report.units.iter().all(|(unit, changed)| {
+            !*changed
+                || matches!(
+                    unit,
+                    oxoffice_docx::EditUnit::BodyBlocks { .. }
+                        | oxoffice_docx::EditUnit::BodySection
+                )
+        });
+        if !only_body_and_section || report.body_blocks.len() > 1 {
+            self.inner.undo_edit(undo);
+            return Ok(None);
+        }
+        let new_section_count = self.inner.section_count();
+        let published =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> PyResult<bool> {
+                let splice = if let Some(change) = report.body_blocks.first() {
+                    if !self.reread_inserted_blocks(change.slot, change.inserted) {
+                        return Ok(false);
+                    }
+                    let Some((_, previous)) = undo
+                        .previous_body_units()
+                        .find(|(slot, _)| *slot == change.slot)
+                    else {
+                        return Ok(false);
+                    };
+                    let Some(plan) =
+                        self.plan_blocks_splice_with(change.slot, previous, change.inserted, true)
+                    else {
+                        return Ok(false);
+                    };
+                    #[cfg(debug_assertions)]
+                    self.assert_old_owners_are_the_blocks_closure(&plan);
+                    Some(plan)
+                } else {
+                    None
+                };
+                let mut old_section_keys = Vec::with_capacity(old_section_count);
+                for index in 0..old_section_count {
+                    let Some(key) = self
+                        .indexes
+                        .find(&self.owners, &WordOwnerLocation::Section(index))
+                    else {
+                        return Ok(false);
+                    };
+                    old_section_keys.push(key);
+                }
+                let section_born: Vec<WordOwnerAddress> = (0..new_section_count)
+                    .map(|index| WordOwnerAddress {
+                        location: WordOwnerLocation::Section(index),
+                        parent: None,
+                        body_slot: None,
+                        projection_ordinal: None,
+                        read_facts: WordReadFacts::None,
+                    })
+                    .collect();
+                let mut retired = splice
+                    .as_ref()
+                    .map(|plan| plan.retired.clone())
+                    .unwrap_or_default();
+                for key in &old_section_keys {
+                    retired.extend(self.owners[*key].scope_states().cloned());
+                }
+                retired.push(
+                    self.snapshot_scope
+                        .as_ref()
+                        .expect("active Word authority")
+                        .clone(),
+                );
+                let mut births = splice
+                    .as_ref()
+                    .map(|plan| plan.births.clone())
+                    .unwrap_or_default();
+                let splice_births = births.len();
+                for address in &section_born {
+                    births.extend_from_slice(address.location.scopes());
+                }
+                let section_births_end = births.len();
+                births.push(RevisionScope::Text);
+                let revision = self
+                    .revisions
+                    .prepare_scopes(operation, &retired, &births)
+                    .map_err(revision_to_pyerr)?;
+                let states = (0..births.len())
+                    .map(|index| revision.born(index).expect("prepared birth"))
+                    .collect::<Vec<_>>();
+                if let Some(plan) = &splice {
+                    self.reserve_blocks_splice(plan)?;
+                }
+                let fail = |_| {
+                    pyo3::exceptions::PyMemoryError::new_err(
+                        "Word section splice allocation failed",
+                    )
+                };
+                self.owners.try_reserve(section_born.len()).map_err(fail)?;
+                self.indexes
+                    .by_generation
+                    .try_reserve(section_born.len())
+                    .map_err(fail)?;
+                self.indexes
+                    .by_route
+                    .try_reserve(section_born.len())
+                    .map_err(fail)?;
+                debug_fail_block_splice()?;
+                self.revisions
+                    .commit_scopes(revision)
+                    .map_err(revision_to_pyerr)?;
+                #[cfg(debug_assertions)]
+                let spliced_range = splice.as_ref().map(|plan| (plan.slot, plan.inserted));
+                if let Some(plan) = splice {
+                    self.apply_blocks_splice(plan, &states[..splice_births]);
+                }
+                // Re-resolve old section keys after `apply_blocks_splice`, because
+                // `remove_owners` swap-removes owners and may shift keys.
+                let current_section_keys: Vec<usize> = (0..old_section_count)
+                    .filter_map(|index| {
+                        self.indexes
+                            .find(&self.owners, &WordOwnerLocation::Section(index))
+                    })
+                    .collect();
+                self.remove_owners(&current_section_keys);
+                let section_states = &states[splice_births..section_births_end];
+                let mut offset = 0;
+                for address in section_born {
+                    let scopes = &section_states[offset..offset + address.location.scopes().len()];
+                    offset += scopes.len();
+                    let owner = WordOwner::new(address, scopes, &self.indexes.items);
+                    self.indexes.index_owner(self.owners.len(), &owner);
+                    self.owners.push(owner);
+                }
+                self.snapshot_scope = Some(states.last().expect("snapshot scope was born").clone());
+                #[cfg(debug_assertions)]
+                {
+                    self.assert_word_inventory_rebuilds(false);
+                    assert_kept_owners_name_their_elements(
+                        (&before.0, &before.1),
+                        (&self.inner, &self.owners),
+                        None,
+                    );
+                    if let Some((slot, inserted)) = spliced_range {
+                        self.assert_blocks_read_as_their_bytes(slot, inserted);
+                    }
+                }
+                Ok(true)
+            }));
+        match published {
+            Ok(Ok(true)) => Ok(Some(())),
+            Ok(Ok(false)) => {
+                self.inner.undo_edit(undo);
+                Ok(None)
+            }
+            Ok(Err(error)) => {
+                self.inner.undo_edit(undo);
+                Err(error)
+            }
+            Err(panic) => {
+                self.inner.undo_edit(undo);
+                std::panic::resume_unwind(panic);
+            }
+        }
+    }
+
+    /// Move a direct body block in place (`Document::move_body_block_in_place`)
+    /// and publish the removal and reinsertion as one revision. Returns
+    /// `Ok(None)` with the document and inventory unchanged when the in-place
+    /// route declines or the splice cannot be planned.
+    pub(super) fn publish_body_block_move(
+        &mut self,
+        py: Python<'_>,
+        from_slot: usize,
+        to_slot: usize,
+        operation: &'static str,
+    ) -> PyResult<Option<()>> {
+        self.ensure_word_authority(py)?;
+        if !self.indexes.items.ready() || self.pieces.is_none() || staged_on_request() {
+            return Ok(None);
+        }
+        #[cfg(debug_assertions)]
+        let before = (self.inner.clone_for_staging(), self.owners.clone());
+        self.inner.hold_edit_undo();
+        let held = HeldUndo {
+            document: &mut self.inner,
+            armed: true,
+        };
+        let (result, held) = py.detach(move || {
+            let result = held.document.move_body_block_in_place(from_slot, to_slot);
+            (result, held)
+        });
+        let moved = match result {
+            Ok(Some(oxoffice_docx::MovedBodyBlock::Unchanged)) => {
+                let _ = held.take();
+                return Ok(Some(()));
+            }
+            Ok(Some(oxoffice_docx::MovedBodyBlock::Moved(moved))) => moved,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                drop(held);
+                return Err(docx_to_pyerr(py, error));
+            }
+        };
+        let Some(undo) = held.take() else {
+            return Ok(Some(()));
+        };
+        let published =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> PyResult<bool> {
+                if !self.reread_inserted_blocks(moved.insert_at, moved.count) {
+                    return Ok(false);
+                }
+                let Some((plan_remove, plan_insert)) = self.plan_body_block_move(moved) else {
+                    return Ok(false);
+                };
+                #[cfg(debug_assertions)]
+                self.assert_old_owners_are_the_blocks_closure(&plan_remove);
+                let mut retired = plan_remove.retired.clone();
+                retired.push(
+                    self.snapshot_scope
+                        .as_ref()
+                        .expect("active Word authority")
+                        .clone(),
+                );
+                let mut births = plan_insert.births.clone();
+                let insert_births = births.len();
+                births.push(RevisionScope::Text);
+                let revision = self
+                    .revisions
+                    .prepare_scopes(operation, &retired, &births)
+                    .map_err(revision_to_pyerr)?;
+                let states = (0..births.len())
+                    .map(|index| revision.born(index).expect("prepared birth"))
+                    .collect::<Vec<_>>();
+                self.reserve_blocks_splice(&plan_remove)?;
+                self.reserve_blocks_splice(&plan_insert)?;
+                debug_fail_block_splice()?;
+                self.revisions
+                    .commit_scopes(revision)
+                    .map_err(revision_to_pyerr)?;
+                let (rem_slot, rem_count, _) =
+                    self.apply_blocks_splice_without_pieces(plan_remove, &[]);
+                self.pieces
+                    .as_mut()
+                    .expect("active pieces")
+                    .remove_block_pieces(rem_slot, rem_count);
+                self.apply_blocks_splice(plan_insert, &states[..insert_births]);
+                self.snapshot_scope = Some(states.last().expect("snapshot scope was born").clone());
+                #[cfg(debug_assertions)]
+                {
+                    self.assert_word_inventory_rebuilds(false);
+                    assert_kept_owners_name_their_elements(
+                        (&before.0, &before.1),
+                        (&self.inner, &self.owners),
+                        None,
+                    );
+                    self.assert_blocks_read_as_their_bytes(moved.insert_at, moved.count);
+                }
+                Ok(true)
+            }));
+        match published {
+            Ok(Ok(true)) => Ok(Some(())),
+            Ok(Ok(false)) => {
+                self.inner.undo_edit(undo);
+                Ok(None)
+            }
+            Ok(Err(error)) => {
+                self.inner.undo_edit(undo);
+                Err(error)
+            }
+            Err(panic) => {
+                self.inner.undo_edit(undo);
+                std::panic::resume_unwind(panic);
+            }
+        }
+    }
+
+    /// Plan the removal and reinsertion halves of a direct body block move
+    /// (`moved`) before committing: `self.inner` already holds the post-move
+    /// blocks while `self.indexes`, `self.pieces` and `self.owners` still hold
+    /// the pre-move state.
+    fn plan_body_block_move(
+        &self,
+        moved: oxoffice_docx::BodyBlockMove,
+    ) -> Option<(BlocksSplice, BlocksSplice)> {
+        let indexes = &self.indexes;
+        let items = &indexes.items;
+        let pieces = self.pieces.as_ref()?;
+        let blocks = self.inner.body_children();
+        if !items.ready()
+            || pieces.context.as_ref() != Some(&self.inner.body_item_context())
+            || pieces.blocks.len() != blocks.len()
+            || moved.removed_slot.checked_add(moved.count)? > pieces.blocks.len()
+            || moved.insert_at.checked_add(moved.count)? > blocks.len()
+            || moved.dest_slot > pieces.blocks.len()
+        {
+            return None;
+        }
+        let story = items.story()?.clone();
+        let moved_blocks = &blocks[moved.insert_at..moved.insert_at + moved.count];
+        let ends_section = |block: &oxoffice_docx_oxml::BodyContent| match block {
+            oxoffice_docx_oxml::BodyContent::Paragraph(paragraph) => paragraph
+                .properties
+                .as_ref()
+                .is_some_and(|properties| properties.sect_pr.is_some()),
+            _ => false,
+        };
+        if moved_blocks.iter().any(ends_section) {
+            return None;
+        }
+        let old_pieces = &pieces.blocks[moved.removed_slot..moved.removed_slot + moved.count];
+        let mut old_blocks = Vec::with_capacity(moved.count);
+        for (piece, block) in old_pieces.iter().zip(moved_blocks) {
+            if !aligned_block(piece, block) {
+                return None;
+            }
+            old_blocks.push((block, piece.owners.as_ref()?));
+        }
+        let mut new_owners = Vec::with_capacity(moved.count);
+        for block in moved_blocks {
+            new_owners.push(word_block_owners(&self.inner, block).ok().flatten()?);
+        }
+        let old = placed_blocks(&story, &old_blocks)?;
+        let new = placed_blocks(
+            &story,
+            &moved_blocks.iter().zip(&new_owners).collect::<Vec<_>>(),
+        )?;
+        let empty_remove = placed_blocks(&story, &[])?;
+        let empty_insert = placed_blocks(&story, &[])?;
+        if !items.cells_anchored() && (old.cells != 0 || new.cells != 0)
+            || (!old.tables.is_empty() || !new.tables.is_empty())
+                && indexes.body_tables.iter().any(Option::is_none)
+        {
+            return None;
+        }
+        let first_remove = self.first_item_of_slot(moved.removed_slot, moved.count, &old)?;
+        let (paragraphs_r, tables_r, cells_r) = items.before(first_remove);
+        let bases_remove = BlockBases {
+            first: first_remove,
+            slot: moved.removed_slot,
+            cells: cells_r,
+            paragraphs: paragraphs_r,
+            tables: tables_r,
+            links: items.links_before(first_remove),
+        };
+        let mut old_keys = Vec::with_capacity(old.addresses.len());
+        for address in &old.addresses {
+            old_keys.push(indexes.find(&self.owners, &bases_remove.address(address).location)?);
+        }
+        let paragraph_remove = if moved.insert_at < moved.removed_slot {
+            self.inner
+                .paragraph_count_before_content(moved.removed_slot + moved.count)
+                .checked_sub(old.paragraphs.len())?
+        } else {
+            self.inner
+                .paragraph_count_before_content(moved.removed_slot)
+        };
+        if indexes
+            .body_paragraphs
+            .as_ref()
+            .is_some_and(|routes| paragraph_remove + old.paragraphs.len() > routes.len())
+            || tables_r + old.tables.len() > indexes.body_tables.len()
+            || tables_r + old.tables.len() > indexes.cell_paragraphs.len()
+        {
+            return None;
+        }
+        let mut retired = Vec::new();
+        retired.try_reserve(old_keys.len() * 3).ok()?;
+        for key in &old_keys {
+            retired.extend(self.owners[*key].scope_states().cloned());
+        }
+        let dest_first = self.first_item_of_slot(moved.dest_slot, 0, &empty_insert)?;
+        let (dest_p, dest_t, dest_c) = items.before(dest_first);
+        let dest_links = items.links_before(dest_first);
+        let bases_insert = if moved.dest_slot < moved.removed_slot {
+            BlockBases {
+                first: dest_first,
+                slot: moved.insert_at,
+                cells: dest_c,
+                paragraphs: dest_p,
+                tables: dest_t,
+                links: dest_links,
+            }
+        } else {
+            let end_remove = first_remove + old.items;
+            let (end_p, end_t, end_c) = items.before(end_remove);
+            let end_links = items.links_before(end_remove);
+            BlockBases {
+                first: dest_first.checked_sub(old.items)?,
+                slot: moved.insert_at,
+                cells: dest_c.checked_sub(end_c - cells_r)?,
+                paragraphs: dest_p.checked_sub(end_p - paragraphs_r)?,
+                tables: dest_t.checked_sub(end_t - tables_r)?,
+                links: dest_links.checked_sub(end_links - bases_remove.links)?,
+            }
+        };
+        let paragraph_insert = self.inner.paragraph_count_before_content(moved.insert_at);
+        let born: Vec<WordOwnerAddress> = new
+            .addresses
+            .iter()
+            .map(|address| bases_insert.address(address))
+            .collect();
+        let mut births = Vec::new();
+        births.try_reserve(born.len() * 3).ok()?;
+        for address in &born {
+            births.extend_from_slice(address.location.scopes());
+        }
+        let plan_remove = BlocksSplice {
+            slot: moved.removed_slot,
+            removed: moved.count,
+            inserted: 0,
+            bases: bases_remove,
+            old,
+            new: empty_remove,
+            old_keys,
+            born: Vec::new(),
+            paragraph: paragraph_remove,
+            pieces: Vec::new(),
+            retired,
+            births: Vec::new(),
+        };
+        let plan_insert = BlocksSplice {
+            slot: moved.insert_at,
+            removed: 0,
+            inserted: moved.count,
+            bases: bases_insert,
+            old: empty_insert,
+            new,
+            old_keys: Vec::new(),
+            born,
+            paragraph: paragraph_insert,
+            pieces: new_owners,
+            retired: Vec::new(),
+            births,
+        };
+        Some((plan_remove, plan_insert))
     }
 }

@@ -370,6 +370,7 @@ mod staged_output;
 mod staging;
 use edit_in_place::InPlaceState;
 pub use edit_in_place::{BodyBlocksChange, EditReport, EditUndo, EditUnit};
+pub use story_edits::{BodyBlockMove, MovedBodyBlock};
 mod story_edits;
 mod story_items;
 mod story_pictures;

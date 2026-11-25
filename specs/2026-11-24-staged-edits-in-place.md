@@ -654,7 +654,6 @@ trusted. A table cell, a header or footer, a block content control, a
 text box, a hyperlink or a story item the caller built keep today's
 route; `insert_citation_after_text` (a text search) too.
 
-<<<<<<< HEAD
 ### S1c-2: note and comment removals (amended 2026-11-25)
 
 `remove_footnote`, `remove_endnote`, `FootnoteEndnote.delete` and
@@ -705,7 +704,7 @@ releases them).
   the model keeps verbatim still compares byte for byte. A whitespace
   change inside `w:t` or a text node that is not only whitespace still
   fails the oracle.
-=======
+
 ### XML: element and text replacements in a body paragraph (amended 2026-11-25)
 
 `Run.text`, `Paragraph.replace_xml`, `Run.replace_xml`,
@@ -798,28 +797,49 @@ documents (Word, Google Docs, python-docx) resolve in place too.
 and text replacements work: they share `EditUnit::BodySection` and
 two-range block publication.
 
-#### As built (amended 2026-11-25, bindings)
+#### As built (amended 2026-12-01, bindings & sections/moves)
 
-- **`Paragraph.replace_xml`** keeps its plain fast path first, then takes
-  the in-place route for a direct body paragraph (the owner's location read
-  from the inventory, `story_item_block`, `publish_blocks_edited_in_place`
-  with `replace_paragraph_xml_in_block`), else today's staged route. The edited
-  paragraph keeps its handle and its runs retire, as `Paragraph.text`
-  publishes it; the staged route retired the runs too. 54.9, 124.7 and
-  403.2 ms at 25, 100 and 400 paragraphs on `main`, 3.2, 3.2 and 3.2 ms in
-  place.
+- **`Paragraph.replace_xml`** (untracked & tracked) keeps its plain fast path
+  first (untracked only), then takes the in-place route for a direct body
+  paragraph (the owner's location read from the inventory, `story_item_block`,
+  `publish_blocks_edited_in_place` with `replace_paragraph_xml_in_block`),
+  else today's staged route. Under tracked changes, `replace_paragraph_xml_in_block`
+  redlines the single direct body paragraph inside `edit_in_place` (`BodyBlocks { slot, 1 }`)
+  and preserves `unsavable_body_edit_cache`. The edited paragraph keeps its
+  handle and its runs retire, as `Paragraph.text` publishes it.
+- **`Run.text`**, **`Run.add_tab`**, **`Run.add_break`** (untracked & tracked,
+  #859): direct body paragraph runs run through `edit_body_paragraph_in_place_with`
+  without cloning the document; untracked edits publish with
+  `EditedRunsKeepTheirOwners` (paragraph and runs keep their handles), tracked
+  edits publish with `EditedParagraphKeepsItsOwner` (paragraph keeps its handle,
+  runs retire as redlines split them).
+- **`Run.replace_xml`** (untracked): direct body paragraph runs resolve their
+  position from the inventory + that paragraph alone (`in_place_run_position`),
+  replace in place (`replace_run_xml_in_block`) and publish with
+  `EditedRunsKeepTheirOwners`.
 - **`SectionHandle.replace_xml`** goes through `edit_story_parts` and the
   facade's `replace_section_properties_xml`; the handle is refreshed with
   `capture_owner`, as the watermark setters do. A properties-only change
-  renews no owner state (`Renewal::Nothing`): every handle of that section,
-  the paragraph that holds the properties and the section's header and
-  footer handles keep working, which the staged `ElementXml` publication
-  did too but at the cost of the header handles. A change of what the
-  section shows renews its content view, retiring its header and footer
-  handles, as an S3 header edit does. The debug check of kept owners leaves
-  out the owners a properties-only change keeps over their own element
-  (`assert_kept_owners_name_their_elements_but`). 31.1, 65.4 and 206.4 ms
-  on `main`, 2.4, 2.5 and 2.8 ms in place.
+  renews no owner state (`Renewal::Nothing`); a change of what the section
+  shows renews its content view, retiring its header and footer handles.
+- **`Paragraph.replace_text`** & **`Document.replace_text_at`** (untracked &
+  tracked): direct body paragraphs resolve via `in_place_paragraph_location` /
+  `in_place_location` + `story_item_block` (without listing `stories()`), run
+  `replace_text_in_block` (scoped text replacement or tracked `with_replace_pattern`
+  + `try_replace_in_paragraph` + `redline_edited_paragraph`), and publish with
+  `EditedParagraphKeepsItsOwner`.
+- **`Document.insert_section`** & **`Document.remove_section`**: edit in place
+  under `EditUnit::BodyBlocks` + `EditUnit::BodySection` when the body is
+  savable (and for `remove_section`, when the removed section owns no
+  header/footer references), preserving `unsavable_body_edit_cache`. The
+  binding publishes the optional `BlocksSplice` (with `allow_section_break`)
+  together with retiring/bearing `WordOwnerLocation::Section` owners under one
+  revision (`publish_section_change_in_place`).
+- **`Document.move_content`**: direct body moves resolve slots in O(1) via
+  `direct_body_slot_argument` (avoiding `stories()`), move the block and its
+  contiguous owned bookmark markers under two disjoint `BodyBlocks` units with
+  `record_body_unit_after` (`move_body_block_in_place`), and publish the
+  removal and reinsertion halves under one revision (`publish_body_block_move`).
 
 ### What we do not do
 

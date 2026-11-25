@@ -922,7 +922,8 @@ impl PyParagraph {
                 .owner
                 .as_ref()
                 .ok_or_else(|| PyValueError::new_err("paragraph XML owner route is unsupported"))?;
-            if let Some((selected, slot)) = document.plain_paragraph_owner(owner)
+            if !document.inner.tracks_changes()
+                && let Some((selected, slot)) = document.plain_paragraph_owner(owner)
                 && document.inner.plain_direct_paragraph(slot)
                 && let Ok(parsed) = oxoffice_docx_oxml::CT_P::from_xml_fragment(xml.as_bytes())
             {
@@ -1067,6 +1068,19 @@ impl PyParagraph {
                 })
             }
             ParagraphLocation::Body(index) => {
+                if let Some(owner) = self.owner.as_ref()
+                    && let Some(location) = document.in_place_paragraph_location(py, owner)?
+                    && let Some(count) = document.replace_text_in_place(
+                        py,
+                        &location,
+                        "Paragraph.replace_text",
+                        old,
+                        new,
+                        expect,
+                    )?
+                {
+                    return Ok(count);
+                }
                 let location = document
                     .inner
                     .paragraph_story_location(index)

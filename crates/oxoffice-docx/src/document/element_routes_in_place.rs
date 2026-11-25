@@ -88,7 +88,7 @@ fn without_declarations_in_scope(
     block: &[u8],
     scope: &BTreeMap<String, String>,
 ) -> Option<Vec<u8>> {
-    let mut reader = quick_xml::Reader::from_reader(block);
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(block);
     reader.config_mut().trim_text(false);
     let (element, empty) = match reader.read_event().ok()? {
         Event::Start(element) => (element, false),
@@ -281,6 +281,59 @@ impl Document {
         let Some(selected) = self.direct_body_paragraph_xml(block.slot)? else {
             return Ok(None);
         };
+        if self.tracking.is_some() {
+            let mut paragraph = CT_P::from_xml_fragment_checked(xml.as_bytes())?;
+            if !same_paragraph_identities(&selected, xml.as_bytes()) {
+                return Ok(None);
+            }
+            let Some(BodyContent::Paragraph(current)) = self.document.body.content.get(block.slot)
+            else {
+                return Ok(None);
+            };
+            if current
+                .properties
+                .as_ref()
+                .and_then(|properties| properties.sect_pr.as_ref())
+                .is_some()
+                || paragraph
+                    .properties
+                    .as_ref()
+                    .and_then(|properties| properties.sect_pr.as_ref())
+                    .is_some()
+            {
+                return Ok(None);
+            }
+            let before = current.as_ref().clone();
+            self.localize_run_styles(&mut paragraph);
+            if validate_element_owner_relationships_in_checked_story(
+                self,
+                &location.story,
+                WordXmlOwner::Paragraph(&paragraph),
+            )
+            .is_err()
+            {
+                return Ok(None);
+            }
+            let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+            self.edit_in_place(
+                &[EditUnit::BodyBlocks {
+                    slot: block.slot,
+                    count: 1,
+                }],
+                |document| {
+                    let redlined = document.redline_edited_paragraph(&before, paragraph)?;
+                    document.document.body.content[block.slot] =
+                        BodyContent::Paragraph(Box::new(redlined));
+                    document.invalidate_layout();
+                    Ok(())
+                },
+            )?;
+            let changed = self.take_last_edit_changed();
+            if changed {
+                self.keep_body_savable_after_typed_insert(block.slot, savable_before);
+            }
+            return Ok(Some(changed));
+        }
         if selected == xml.as_bytes() {
             return Ok(Some(false));
         }
@@ -342,6 +395,9 @@ impl Document {
         block: crate::ControlBlock,
         xml: &str,
     ) -> Result<Option<bool>> {
+        if self.tracking.is_some() {
+            return Ok(None);
+        }
         let location = &position.location;
         let Some(source) = self.direct_paragraph_block_item(location, block)? else {
             return Ok(None);
@@ -448,6 +504,65 @@ impl Document {
         let Some(source) = self.direct_paragraph_block_item(location, block)? else {
             return Ok(None);
         };
+        if self.tracking.is_some() {
+            let Some(BodyContent::Paragraph(current)) = self.document.body.content.get(block.slot)
+            else {
+                return Ok(None);
+            };
+            if current
+                .properties
+                .as_ref()
+                .and_then(|properties| properties.sect_pr.as_ref())
+                .is_some()
+            {
+                return Ok(None);
+            }
+            let before = current.as_ref().clone();
+            let mut edited = before.clone();
+            let found = oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+                &mut edited,
+                placeholder,
+                replacement,
+            )?;
+            if let Some(expected) = expected
+                && found != expected
+            {
+                return Ok(Some(Err(ReplacementCountMismatch {
+                    index: 0,
+                    placeholder: placeholder.into(),
+                    expected,
+                    found,
+                    unreached: 0,
+                })));
+            }
+            if found == 0 {
+                return Ok(Some(Ok(0)));
+            }
+            let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+            self.with_replace_pattern(
+                || super::tracked::ReplacePattern::literal(placeholder, replacement),
+                |document| {
+                    document.edit_in_place(
+                        &[EditUnit::BodyBlocks {
+                            slot: block.slot,
+                            count: 1,
+                        }],
+                        |document| {
+                            let redlined = document.redline_edited_paragraph(&before, edited)?;
+                            document.document.body.content[block.slot] =
+                                BodyContent::Paragraph(Box::new(redlined));
+                            document.invalidate_layout();
+                            Ok(())
+                        },
+                    )
+                },
+            )?;
+            let changed = self.take_last_edit_changed();
+            if changed {
+                self.keep_body_savable_after_typed_insert(block.slot, savable_before);
+            }
+            return Ok(Some(Ok(found)));
+        }
         // The paragraph is a direct child of the body owner, which no
         // `mc:AlternateContent` text box holds: the scoped route pairs no
         // other copy with it (`paired_scoped_edits` selects a text box copy
@@ -472,6 +587,7 @@ impl Document {
                 placeholder: placeholder.into(),
                 expected,
                 found: count,
+                unreached: 0,
             })));
         }
         if count == 0 {

@@ -120,23 +120,34 @@ struct BodyBlocksCopy {
     slot: usize,
     blocks: Vec<oxoffice_docx_oxml::document::BodyContent>,
     length: usize,
+    /// The number of blocks left in place of this unit when an edit with
+    /// several `BodyBlocks` units changes the length of a unit before the
+    /// last (`Document::record_body_unit_after`).
+    after: Option<usize>,
     unsavable: Option<Option<String>>,
 }
 
 /// The ranges of the body that hold what the edit left in place of each
-/// copy, now that the body has `length` blocks: each unit but the last kept
-/// its length, the last takes the change of the body's length.
+/// copy, now that the body has `length` blocks: each unit whose count was
+/// recorded keeps that count, each other unit before the last keeps its
+/// original length, and the last takes the remainder of the length change.
 fn body_ranges(copies: &[BodyBlocksCopy], length: usize) -> Vec<std::ops::Range<usize>> {
     let last = copies.len().saturating_sub(1);
+    let mut shift: isize = 0;
     copies
         .iter()
         .enumerate()
         .map(|(index, copy)| {
-            if index < last {
-                return copy.slot..copy.slot + copy.blocks.len();
-            }
-            let end = (copy.slot + copy.blocks.len() + length).saturating_sub(copy.length);
-            copy.slot..end.max(copy.slot)
+            let start = (copy.slot as isize + shift).max(0) as usize;
+            let count = match copy.after {
+                Some(after) => after,
+                None if index < last => copy.blocks.len(),
+                None => ((copy.blocks.len() as isize + length as isize - copy.length as isize)
+                    - shift)
+                    .max(0) as usize,
+            };
+            shift += count as isize - copy.blocks.len() as isize;
+            start..start + count
         })
         .collect()
 }
@@ -257,6 +268,8 @@ pub(super) struct InPlaceState {
     held: Option<EditUndo>,
     /// Whether the last outermost in-place edit changed its units.
     last_changed: bool,
+    /// Post-edit block counts recorded for the open edit's `BodyBlocks` units.
+    body_unit_after: Vec<Option<usize>>,
 }
 
 impl Clone for InPlaceState {
@@ -362,6 +375,7 @@ impl Document {
                         slot: *slot,
                         blocks: content[(*slot).min(end)..end].to_vec(),
                         length: content.len(),
+                        after: None,
                         unsavable: self.unsavable_body_edit_cache.get().cloned(),
                     });
                 }
@@ -660,7 +674,11 @@ impl Document {
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
                 self.document.in_place.open = false;
+                let after = std::mem::take(&mut self.document.in_place.body_unit_after);
                 if let Some(mut undo) = self.undo.take() {
+                    for (copy, count) in undo.body.iter_mut().zip(after) {
+                        copy.after = count;
+                    }
                     undo.parts = self.document.package.close_part_journal();
                     undo.reservations = self.document.identifiers.close_journal();
                     self.document.undo_edit(undo);
@@ -673,6 +691,7 @@ impl Document {
         self.package.open_part_journal();
         self.identifiers.open_journal();
         self.in_place.open = true;
+        self.in_place.body_unit_after = vec![None; undo.body.len()];
         #[cfg(debug_assertions)]
         {
             self.in_place.open_units = units.to_vec();
@@ -684,6 +703,10 @@ impl Document {
         let value = edit(guard.document)?;
         let mut undo = guard.undo.take().expect("the edit is open");
         let document = &mut *guard.document;
+        let after = std::mem::take(&mut document.in_place.body_unit_after);
+        for (copy, count) in undo.body.iter_mut().zip(after) {
+            copy.after = count;
+        }
         undo.parts = document.package.close_part_journal();
         undo.reservations = document.identifiers.close_journal();
         document.in_place.open = false;
@@ -721,6 +744,16 @@ impl Document {
             }
         }
         Ok(value)
+    }
+
+    /// Record the number of direct body blocks now held in place of the
+    /// `unit`-th `BodyBlocks` unit of the open in-place edit (when an edit
+    /// names several `BodyBlocks` units and changes the count of one before
+    /// the last).
+    pub(crate) fn record_body_unit_after(&mut self, unit: usize, count: usize) {
+        if let Some(slot) = self.in_place.body_unit_after.get_mut(unit) {
+            *slot = Some(count);
+        }
     }
 
     /// Whether the last outermost in-place edit changed what it named: the

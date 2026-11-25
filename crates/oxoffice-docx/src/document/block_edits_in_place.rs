@@ -44,11 +44,13 @@ impl Document {
                 Err(_) => return Ok(None),
             }
         }
+        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
         let Some(BodyContent::Paragraph(current)) = self.document.body.content.get_mut(slot) else {
             unreachable!("a direct body paragraph's slot holds it");
         };
         let old = std::mem::replace(current.as_mut(), edited);
         self.invalidate_layout();
+        self.keep_body_savable_after_typed_insert(slot, savable_before);
         Ok(Some((value, old)))
     }
 
