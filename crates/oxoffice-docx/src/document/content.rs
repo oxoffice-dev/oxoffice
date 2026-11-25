@@ -1219,6 +1219,18 @@ impl Document {
         let Some(block) = self.document.body.content.get(slot) else {
             return Ok(None);
         };
+        let (xml, head_len, tail) = self.body_block_in_frame(block)?;
+        let head = xml[..head_len].to_vec();
+        Ok(Some(BodyBlockPart { head, xml, tail }))
+    }
+
+    /// `block`, a direct body block, written alone under the root and the
+    /// final section of the main part, at the cost of that block: the bytes
+    /// and the lengths of the head before the block and of the tail after it.
+    pub(crate) fn body_block_in_frame(
+        &self,
+        block: &BodyContent,
+    ) -> Result<(Vec<u8>, usize, usize)> {
         let child = self.document.body_item_xml(block)?;
         // The frame of the part with no body child, which costs the root and
         // the final section, not the body.
@@ -1240,12 +1252,8 @@ impl Document {
         let written = xml.len();
         // The declaration a save adds to the root when the block uses w14.
         declare_w14_on_part_root(&mut xml)?;
-        let head = xml[..head.len() + xml.len() - written].to_vec();
-        Ok(Some(BodyBlockPart {
-            head,
-            xml,
-            tail: tail.len(),
-        }))
+        let head_len = head.len() + xml.len() - written;
+        Ok((xml, head_len, tail.len()))
     }
 
     /// The direct body block at `slot` after `edit`, a byte edit of the
