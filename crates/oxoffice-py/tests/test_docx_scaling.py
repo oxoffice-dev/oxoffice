@@ -924,8 +924,8 @@ GROWING = {
     "Document.remove_content_control", "Document.remove_hyperlink",
     "Document.remove_section", "Document.repeat_content_control", "Document.replace_text_at",
     "Document.unwrap_content_control", "Paragraph.add_hyperlink", "Paragraph.add_internal_hyperlink",
-    "Paragraph.replace_text", "Paragraph.replace_xml", "Run.add_picture (tracked)", "Run.replace_xml", "Run.text",
-    "SectionHandle.replace_xml", "Table.add_row", "Table.clone_row", "Table.delete_column", "Table.insert_column",
+    "Paragraph.replace_text", "Run.add_picture (tracked)", "Run.replace_xml", "Run.text",
+    "Table.add_row", "Table.clone_row", "Table.delete_column", "Table.insert_column",
     "Table.remove_row", "Table.replace_xml", "Table.set_cell_grid_span",
 }
 # A tracked call costs what its untracked call does, so it grows only where that one does.

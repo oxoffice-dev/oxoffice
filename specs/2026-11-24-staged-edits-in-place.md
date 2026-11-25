@@ -743,7 +743,6 @@ section's properties.
   publish as `Paragraph.text` does.
 - Oracles: each in-place route runs the staged route on a copy in debug
   builds and compares the saved parts.
->>>>>>> b368bc5 (docs(specs): xml and text replacements of a body paragraph edit it in place)
 
 ### SEC: replies, comment moves and revision ids (amended 2026-12-01)
 
@@ -798,6 +797,29 @@ documents (Word, Google Docs, python-docx) resolve in place too.
 `insert_section`, `remove_section` and `move_content` follow with the XML
 and text replacements work: they share `EditUnit::BodySection` and
 two-range block publication.
+
+#### As built (amended 2026-11-25, bindings)
+
+- **`Paragraph.replace_xml`** keeps its plain fast path first, then takes
+  the in-place route for a direct body paragraph (the owner's location read
+  from the inventory, `story_item_block`, `publish_blocks_edited_in_place`
+  with `replace_paragraph_xml_in_block`), else today's staged route. The edited
+  paragraph keeps its handle and its runs retire, as `Paragraph.text`
+  publishes it; the staged route retired the runs too. 54.9, 124.7 and
+  403.2 ms at 25, 100 and 400 paragraphs on `main`, 3.2, 3.2 and 3.2 ms in
+  place.
+- **`SectionHandle.replace_xml`** goes through `edit_story_parts` and the
+  facade's `replace_section_properties_xml`; the handle is refreshed with
+  `capture_owner`, as the watermark setters do. A properties-only change
+  renews no owner state (`Renewal::Nothing`): every handle of that section,
+  the paragraph that holds the properties and the section's header and
+  footer handles keep working, which the staged `ElementXml` publication
+  did too but at the cost of the header handles. A change of what the
+  section shows renews its content view, retiring its header and footer
+  handles, as an S3 header edit does. The debug check of kept owners leaves
+  out the owners a properties-only change keeps over their own element
+  (`assert_kept_owners_name_their_elements_but`). 31.1, 65.4 and 206.4 ms
+  on `main`, 2.4, 2.5 and 2.8 ms in place.
 
 ### What we do not do
 
