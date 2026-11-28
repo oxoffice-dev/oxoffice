@@ -1090,3 +1090,190 @@ fn the_same_edits_give_the_same_bytes() {
     };
     assert_eq!(make(), make());
 }
+
+#[test]
+fn a_table_refused_leaves_the_workbook_as_it_was() {
+    // The totals row of a new table is checked before anything is written.
+    let mut workbook = budget();
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_value("A5", "x")
+        .unwrap();
+    let before = workbook.to_bytes().unwrap();
+    let mut data = workbook.sheet_mut("Data").unwrap();
+    let options = TableOptions {
+        totals_row: true,
+        ..TableOptions::default()
+    };
+    let error = data
+        .add_table("T", "A1:C4", options)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("A5 is not empty"), "{error}");
+    assert!(data.tables().is_empty());
+    assert_eq!(workbook.to_bytes().unwrap(), before);
+    let error = workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .add_table(
+            "T",
+            "A1:C4",
+            TableOptions {
+                style: Some("Nope".to_owned()),
+                ..TableOptions::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not a table style"), "{error}");
+    assert_eq!(workbook.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn the_rules_of_a_table_edit_each_refuse_or_rewrite() {
+    let mut workbook = budget();
+    {
+        let mut data = workbook.sheet_mut("Data").unwrap();
+        data.add_table("Sales", "A1:C4", TableOptions::default())
+            .unwrap();
+    }
+    workbook
+        .sheet_mut("Summary")
+        .unwrap()
+        .set_formula(
+            "A9",
+            "SUM(Sales[Price])+SUM(Sales[Qty])",
+            FormulaOptions::default(),
+        )
+        .unwrap();
+    // A table is edited from its own sheet.
+    let error = workbook
+        .sheet_mut("Ledger")
+        .unwrap()
+        .rename_table("Sales", "Other")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("is on sheet \"Data\""), "{error}");
+    // A style that is not Excel's, or the workbook's, is refused.
+    let error = workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_table_style("Sales", Some("TableStyleMedium99"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not a table style"), "{error}");
+    // The row under the table must be free.
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_value("B5", 1.0)
+        .unwrap();
+    let error = workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_totals_row("Sales", true)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("B5 is not empty"), "{error}");
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .clear("B5", oxoffice_xlsx::Clear::All)
+        .unwrap();
+    // A last column of numbers totals with a sum, a column of texts with a count.
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_totals_row("Sales", true)
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Data").unwrap().tables()[0].columns[2]
+            .total
+            .as_deref(),
+        Some("sum")
+    );
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_totals_row("Sales", false)
+        .unwrap();
+    {
+        let mut data = workbook.sheet_mut("Data").unwrap();
+        data.set_value("C2", "t").unwrap();
+        data.set_totals_row("Sales", true).unwrap();
+    }
+    let data = workbook.sheet("Data").unwrap();
+    assert_eq!(data.tables()[0].columns[2].total.as_deref(), Some("count"));
+    assert_eq!(
+        data.cell("C5").unwrap().stored_formula.unwrap(),
+        "SUBTOTAL(103,Sales[Price])"
+    );
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_totals_row("Sales", false)
+        .unwrap();
+    // A column the table loses is lost to the formulas that name it.
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .resize_table("Sales", "A1:B4")
+        .unwrap();
+    assert_eq!(
+        formula_of(&workbook, "Summary", "A9"),
+        "SUM(#REF!)+SUM(Sales[Qty])"
+    );
+}
+
+#[test]
+fn a_name_defined_again_keeps_what_the_library_does_not_model() {
+    let mut workbook = crate::support::edited(
+        "excel/budget.xlsx",
+        "xl/workbook.xml",
+        &[(
+            r#"<definedName name="TaxRate">"#,
+            r#"<definedName name="TaxRate" description="the tax" xr:x="1">"#,
+        )],
+    );
+    workbook
+        .define_name(
+            "TaxRate",
+            "0.3",
+            NameScope::Workbook,
+            NameOptions::default(),
+        )
+        .unwrap();
+    let book = parts_of(&workbook)["xl/workbook.xml"].clone();
+    assert!(
+        book.contains(
+            r#"<definedName name="TaxRate" description="the tax" xr:x="1">0.3</definedName>"#
+        ),
+        "{book}"
+    );
+}
+
+#[test]
+fn a_new_priority_counts_the_rules_of_the_extension_list_and_a_format_adds_no_cell_format() {
+    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="dataBar" priority="7" id="{A}"/></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#;
+    let mut workbook = workbook_with_sheet(sheet);
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .add_conditional_format(
+            "A1:A3",
+            Rule::Unique,
+            style(|s| s.number_format = Some("0.000%".to_owned())),
+        )
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().conditional_formats()[0].priority,
+        8
+    );
+    let styles = parts_of(&workbook)["xl/styles.xml"].clone();
+    assert!(
+        styles.contains(r#"<dxf><numFmt numFmtId="164" formatCode="0.000%"/></dxf>"#),
+        "{styles}"
+    );
+    assert!(!styles.contains("<numFmts"), "{styles}");
+}

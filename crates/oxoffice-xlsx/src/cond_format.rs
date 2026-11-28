@@ -58,7 +58,8 @@ pub enum Rule {
         value2: Option<String>,
     },
     /// A formula, relative to the top-left cell of the range, that is true
-    /// where the format applies.
+    /// where the format applies. For a range of several areas the anchor of
+    /// the text rules is the first area's top-left cell (proposed, Q43).
     Expression {
         formula: String,
     },
@@ -464,6 +465,8 @@ impl Workbook {
         }
         if let Some(code) = &patch.number_format {
             let mut format = element("numFmt");
+            // A dxf's number format is its own (id and code): the workbook's
+            // list of formats for cells is not touched.
             let id = {
                 let mut highest = 163;
                 let mut found = None;
@@ -475,6 +478,19 @@ impl Workbook {
                         }
                     }
                 }
+                for dxf in styles.list(StyleList::Dxfs).iter() {
+                    if let Some(own) = dxf.child("numFmt") {
+                        let id = own.tag.u32("numFmtId").unwrap_or(0);
+                        highest = highest.max(id);
+                        let same = own
+                            .tag
+                            .get("formatCode")
+                            .is_some_and(|text| xstring::decode(&text) == code.as_str());
+                        if same && found.is_none() {
+                            found = Some(id);
+                        }
+                    }
+                }
                 found
                     .or_else(|| {
                         (0..50).find(|&id| {
@@ -482,14 +498,7 @@ impl Workbook {
                                 && builtin_code(id, Locale::EnUs) == Some(code.as_str())
                         })
                     })
-                    .unwrap_or_else(|| {
-                        let id = highest + 1;
-                        let mut record = element("numFmt");
-                        record.tag.set("numFmtId", Some(&id.to_string()));
-                        record.tag.set("formatCode", Some(&xstring::encode(code)));
-                        styles.push(StyleList::NumFmts, record);
-                        id
-                    })
+                    .unwrap_or(highest + 1)
             };
             format.tag.set("numFmtId", Some(&id.to_string()));
             format.tag.set("formatCode", Some(&xstring::encode(code)));
@@ -531,6 +540,16 @@ impl Workbook {
         }
         Ok(styles.push(StyleList::Dxfs, dxf) as u32)
     }
+}
+
+/// The highest `priority` of a `cfRule` (any prefix) under `element`.
+fn highest_priority(element: &Element) -> u32 {
+    let own = if element.tag.is("cfRule") {
+        element.tag.u32("priority").unwrap_or(0)
+    } else {
+        0
+    };
+    element.elements().map(highest_priority).fold(own, u32::max)
 }
 
 /// One `conditionalFormatting` element of the sheet, with the bytes it was
@@ -662,13 +681,19 @@ impl WorksheetMut<'_> {
             ));
         }
         let mut groups = self.groups(&bytes, &index)?;
-        let priority = groups
+        let mut priority = groups
             .iter()
             .flat_map(|group| group.element.elements_named("cfRule"))
             .filter_map(|rule| rule.tag.u32("priority"))
             .max()
-            .unwrap_or(0)
-            + 1;
+            .unwrap_or(0);
+        // The rules only the extension list holds (x14) count too.
+        for block in children_named(&bytes, &index, "extLst") {
+            if let Ok(list) = Element::parse(block) {
+                priority = priority.max(highest_priority(&list));
+            }
+        }
+        let priority = priority + 1;
         // Everything that can refuse is built before the styles part changes.
         let anchor = areas.anchor().to_string();
         rule_element(&prefix, &rule, &anchor, None, priority)?;

@@ -341,6 +341,11 @@ impl WorksheetMut<'_> {
         let index = self.index_of(&bytes)?;
         let occupied = self.occupied(&bytes, &index, None)?;
         self.check_free(area, &occupied)?;
+        if options.totals_row {
+            // The totals row is checked now, as nothing may be written when it refuses.
+            let (row, totals) = self.totals_area(area)?;
+            self.check_totals_free(row, totals, &occupied)?;
+        }
 
         // Every refusal is behind: the parts are written.
         let tables = self.workbook.table_parts();
@@ -406,6 +411,40 @@ impl WorksheetMut<'_> {
         self.workbook.forget_guards();
         if options.totals_row {
             self.set_totals_row(name, true)?;
+        }
+        Ok(())
+    }
+
+    /// The row under `range` and the cells of a totals row there.
+    fn totals_area(&self, range: CellRange) -> Result<(u32, CellRange)> {
+        let row = range.last.row + 1;
+        if row >= oxoffice_xlsx_oxml::reference::MAX_ROWS {
+            return Err(Error::Refused(
+                "the table ends on the last row: there is no row under it for the totals"
+                    .to_owned(),
+            ));
+        }
+        Ok((
+            row,
+            CellRange::new(
+                CellRef::new(row, range.first.column),
+                CellRef::new(row, range.last.column),
+            ),
+        ))
+    }
+
+    /// Refuses a totals row over what is not free: a merge, an array formula,
+    /// another table, or a cell that holds something.
+    fn check_totals_free(&self, row: u32, totals: CellRange, occupied: &Occupied) -> Result<()> {
+        self.check_free(totals, occupied)?;
+        for column in totals.first.column..=totals.last.column {
+            let cell = self.read().cell_at(row, column)?;
+            if !cell.value.is_empty() || cell.formula.is_some() {
+                return Err(Error::Refused(format!(
+                    "{} is not empty: the totals row goes under the table, which must be free",
+                    CellRef::new(row, column)
+                )));
+            }
         }
         Ok(())
     }
@@ -557,7 +596,8 @@ impl WorksheetMut<'_> {
 
     /// Removes the table; its cells stay, and the formulas that named it
     /// read the cells (`Sales[Qty]` is `$B$2:$B$4`), as Convert to Range
-    /// does.
+    /// does. Unlike Excel's, it does not bake the table's banding and header
+    /// look into the cells: the range turns plain.
     pub fn remove_table(&mut self, name: &str) -> Result<()> {
         let found = self.table_here(name)?;
         self.workbook
@@ -599,30 +639,11 @@ impl WorksheetMut<'_> {
             self.workbook.mark_edited();
             return Ok(());
         }
-        let row = range.last.row + 1;
-        if row >= oxoffice_xlsx_oxml::reference::MAX_ROWS {
-            return Err(Error::Refused(
-                "the table ends on the last row: there is no row under it for the totals"
-                    .to_owned(),
-            ));
-        }
-        let totals = CellRange::new(
-            CellRef::new(row, range.first.column),
-            CellRef::new(row, range.last.column),
-        );
+        let (row, totals) = self.totals_area(range)?;
         let bytes = self.workbook.sheet_bytes(self.position)?;
         let index = self.index_of(&bytes)?;
         let occupied = self.occupied(&bytes, &index, Some(&display))?;
-        self.check_free(totals, &occupied)?;
-        for column in totals.first.column..=totals.last.column {
-            let cell = self.read().cell_at(row, column)?;
-            if !cell.value.is_empty() || cell.formula.is_some() {
-                return Err(Error::Refused(format!(
-                    "{} is not empty: the totals row goes under the table, which must be free",
-                    CellRef::new(row, column)
-                )));
-            }
-        }
+        self.check_totals_free(row, totals, &occupied)?;
         let last = columns.len() - 1;
         let numbers = {
             let mut numeric = false;

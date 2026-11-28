@@ -211,7 +211,15 @@ impl Workbook {
             ) && record.tag.u32("localSheetId") == local
         });
         match existing {
-            Some(at) => records[at] = record,
+            Some(at) => {
+                // The record stays what it was but for what is given: the
+                // attributes this library does not model are kept.
+                let mut kept = records[at].clone();
+                kept.tag.set("comment", options.comment.as_deref());
+                kept.tag.set("hidden", options.hidden.then_some("1"));
+                kept.children = record.children;
+                records[at] = kept;
+            }
             None => {
                 let key = sort_key(name, local);
                 let at = records

@@ -506,7 +506,7 @@ class Worksheet:
 
     def remove_table(self, name: str) -> None:
         """Removes the table: its cells stay, and the formulas that named it read the cells (``Sales[Qty]`` is
-        ``$B$2:$B$4``), as Convert to Range does."""
+        ``$B$2:$B$4``), as Convert to Range does, but the table's banding and header look is not baked into the cells."""
 
     @property
     def validations(self) -> list[Validation]:
