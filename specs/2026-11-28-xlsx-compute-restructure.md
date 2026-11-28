@@ -53,7 +53,7 @@ listed as a later tier.
 | # | What | Home | Built by | Used by |
 | --- | --- | --- | --- | --- |
 | M1 | **Public parse tree** `Expr`, lowered from the parser's `Node`, references resolved (sheet scope, area, `#REF!`) | `oxoffice-xlsx-formula::ast` | 2 | 2, 3 (7 for names) |
-| M2 | **One reference-rewrite module**: `rewrite(formula, home, order, change)` and `rewrite_area(sqref, home, change)`; token level, so a reference a change leaves alone keeps its spelling (as `move_references`, which becomes a thin case of it) | `oxoffice-xlsx-formula::rewrite` | 4 (the module, every `Change` variant's skeleton, sheet changes and table changes), 5 (rows and columns), 7 (name renames) | 4, 5, 7, 8 (alignment, after 5) |
+| M2 | **One reference-rewrite module**: `rewrite(formula, home, order, change)` and `rewrite_area(sqref, home, change)`; token level, so a reference a change leaves alone keeps its spelling (as `move_references`, which becomes a thin case of it) | `oxoffice-xlsx-formula::rewrite` | 4 (the module, every `Change` variant's skeleton, sheet changes and table changes), 5 (rows and columns), 7 (name renames) | 4, 5 (also the diff's alignment), 7 |
 | M3 | **Holders**: the one registry of every place a reference or a sheet name lives (cell formulas, shared and array `ref`, names, cf / validation formulas and `sqref`, `mergeCell`, hyperlink `ref` and `location`, `autoFilter`, `sortState`, table parts, chart `c:f`, comments, VML, drawing anchors, panes and selections, breaks, pivot locations and sources, x14 `xm:f` / `xm:sqref`). Each holder is *rewritten*, *removed with its target*, or *refuses the change*; none is left silently stale | `oxoffice-xlsx::holders` + `holders.toml` | 4 owns the shape of both (one entry per holder: part, element or attribute, action); 4 adds the formula, name and table holders, 5 the area and anchor holders, 7 only entries for what it writes | 4, 5, 7 |
 | M4 | **One dependency graph** and evaluator, no I/O: `Calc` over a `Source` trait the facade implements | new `oxoffice-xlsx-calc` (family crate, depends on `-formula` and `numfmt`) | 2 | 2, 3; 4, 5, 7 through the dirty hook |
 | M5 | **Staged row shift**: `SheetEdits::shift_rows(from, by)` renumbers `row@r`, `c@r` and `spans` of every row from `from` at the byte level, no row model built (an insertion costs the bytes below it, not a parse) | `oxoffice-xlsx-oxml::worksheet` | 5 | 5 |
@@ -72,7 +72,7 @@ dependency.
 2 evaluator ---> 3 functions
 4 sheets (M2, M3, M8, M9) ---> 5 rows/columns ---> 6 comments (M7)
                           \--> 7 names, tables, validation, cf
-8 diff (independent; alignment waits for 5)
+8 diff (independent; its alignment is piece 5's)
 ```
 
 2 does not need 4 or 5 to be correct, 4 and 5 do not need 2 (M6). When both exist, a structural change ends with a
@@ -387,7 +387,8 @@ the golden file); `shared.tsv`; **two invariants over every corpus workbook**: (
 at several positions, recalculate with piece 2: every cell's value is unchanged where it moved (blank rows add
 nothing), for every cell that does not hold a position-dependent function (the set above, a list in the test); the
 corpus cells that do (`SUM(OFFSET(E2,0,0,5,1))` of `stream.xlsx`) are asserted to their expected new value instead; (2) insert then delete the same rows: every formula, `ref` and `sqref` reads as it did; M3 completeness;
-reopen / LibreOffice open; one CLI and one Python smoke.
+reopen / LibreOffice open; a `diff --align` pair (a workbook and the same with rows inserted by this piece: no cell change
+but the inserted rows); one CLI and one Python smoke.
 **Oracle.** Blocking: Q26 to Q35. Not blocking: Q36.
 
 ### 6. Piece 6: comments written
@@ -514,13 +515,12 @@ Python smoke. **Oracle.** Q39 to Q43 not blocking other pieces; C4 after the bui
 ### 8. Piece 8: `oxoffice xlsx diff`
 
 **Scope.** What changed between two versions of a workbook, for a review: sheets, cells (values and formulas),
-comments, merged ranges, optionally resolved styles. No oracle (nothing here is Excel's behaviour); it reads through
-the set 1 API and so depends on nothing else. It uses set 1's `Cell` (no recomputation) and, once piece 5's `InsertRows` / `DeleteRows` rules of M2 have
-landed, M2 for the alignment below; before that, alignment is off (`--align auto` then behaves as `none`).
+comments, and merged ranges (set 1 reads them, so they cost a list compare). No oracle (nothing here is Excel's
+behaviour); it reads through the set 1 API and depends on nothing else. No alignment, no style comparison: see below.
 
 ```rust
 pub fn diff(old: &Workbook, new: &Workbook, options: &DiffOptions) -> Result<Diff>;
-pub struct DiffOptions { pub styles: bool, pub align: Align /* Auto | None */, pub sheets: Option<Vec<String>> }
+pub struct DiffOptions { pub sheets: Option<Vec<String>> }
 pub struct Diff { pub sheets: Vec<SheetChange>, pub cells: Vec<CellChange>, pub comments: Vec<CommentChange>,
                   pub merges: Vec<MergeChange>, pub summary: Summary }
 ```
@@ -528,38 +528,38 @@ pub struct Diff { pub sheets: Vec<SheetChange>, pub cells: Vec<CellChange>, pub 
 - **Sheets** are matched by `sheetId` (stable across renames), then by name: `added`, `removed`, `renamed`, `moved`,
   `state` (hidden / shown).
 - **Cells** matched by address in matched sheets, an empty cell and a missing one the same. `kind`: `added`, `removed`,
-  `value`, `formula`, and with `--styles` `style` (number format and resolved style). A formula compares as displayed
-  text; values as cached: numbers equal to 15 significant digits, text exactly, errors by code. When the formula is
-  equal and the cached value differs the change is `value` with `recalculated: true` (different producer, stale cache);
-  `--ignore-recalculated` hides them. A shared-formula member compares by its own moved text.
-- **Alignment** (`--align auto`, default when M2 exists): when row (or column) counts differ, rows are aligned by
-  longest common subsequence over row hashes of the **cached values and the R1C1-normalized formulas** (a formula
-  hashed by its text would differ in every row below an inserted one); unmatched rows are `rows_inserted` / `rows_removed`, and the old
-  formulas are rewritten with those changes (`InsertRows` / `DeleteRows` of M2) before comparing, so
-  `SUM(A1:A10)` against `SUM(A1:A11)` over an inserted row is no change. `--align none` compares addresses.
+  `value`, `formula`. A formula compares **R1C1-normalized** (references as offsets from the cell, so the members of a
+  shared group and a formula filled down compare by meaning, and `D3` = `B3*C3` equals `D2` = `B2*C2` shifted); it is
+  reported as read (displayed text). Values compare as cached: numbers equal to 15 significant digits, text exactly,
+  errors by code. When the formula is equal and the cached value differs the change is `value` with
+  `recalculated: true` (different producer, stale cache).
 - **Comments** by cell: `added`, `removed`, `text` (note text or thread root), `reply_added`, `reply_removed`,
   `resolved`, `reopened`, author and date read from the model.
 - **Merges**: added / removed ranges per sheet.
 - **Output.** Text: per sheet `## name`, one line per change (`D2  value  12 -> 13`, `H2  formula  B2*C2 -> B2*C3`),
   a summary line. `--json` (schema 1): `{"schema": 1, "summary": {...}, "sheets": [...], "cells": [{"sheet": "Data",
-  "ref": "D2", "kind": "value", "old": 12, "new": 13, "recalculated": false}], "comments": [...], "merges": [...],
-  "rows": [{"sheet": "Data", "inserted": [5, 6]}]}`. CLI `diff OLD NEW [--sheet S]... [--styles] [--align auto|none]
-  [--json] [--exit-code]` (exit 0 unless `--exit-code` and differences, then 1); at most 100,000 changes are listed,
-  the summary counts all. Python `oxoffice.xlsx.diff(old, new, *, styles=False, align="auto") -> Diff` with `.cells`,
-  `.comments`, `.sheets`, `.summary`, `.to_json()`; `old` and `new` are `Workbook` or paths.
+  "ref": "D2", "kind": "value", "old": 12, "new": 13, "recalculated": false}], "comments": [...], "merges": [...]}`.
+  CLI `diff OLD NEW [--sheet S]... [--json] [--exit-code]` (exit 0 unless `--exit-code` and differences, then 1); at
+  most 100,000 changes are listed, the summary counts all. Python `oxoffice.xlsx.diff(old, new) -> Diff` with `.cells`,
+  `.comments`, `.sheets`, `.merges`, `.summary`, `.to_json()`; `old` and `new` are `Workbook` or paths.
 - Refused: a chartsheet's cells are not compared (listed as sheet only).
-**Tests.** Pairs built in the test from the corpus (edit one cell, a formula, a comment, insert rows with piece 5 or by
-hand in the sheet bytes, rename and move a sheet): expected change tables with one driver; two producers' copies of
-`review` give exactly the listed differences (a table in the test: the cells where the producers' cached values or text
-spelling differ, empty for the Excel copy against itself); one CLI and one Python smoke.
+- **Row and column alignment** (rows inserted or deleted between the versions, so the cells below do not read as all
+  changed) is **piece 5's**: it adds `--align auto|none` (Python `align=`) to `diff` once `InsertRows` / `DeleteRows`
+  exist: rows aligned by longest common subsequence over row hashes of cached values and R1C1-normalized formulas,
+  unmatched rows reported `rows_inserted` / `rows_removed`, the old formulas rewritten with those changes by M2 before
+  comparing. Piece 8 ships no flag that does nothing.
+**Tests.** Pairs built in the test from the corpus (edit one cell, a formula, a comment, rename and move a sheet, a
+filled-down formula): expected change tables with one driver; two producers' copies of `review` give exactly the listed
+differences (a table in the test: the cells where the producers' cached values or text spelling differ, empty for the
+Excel copy against itself); one CLI and one Python smoke.
 
 ### Not in this set
 
 `LAMBDA` and its helpers, statistics, financial and engineering functions beyond tier 1, iterative calculation, external
 references, data tables (`what-if`), copy and cut / paste of ranges, sheet copy, sorting a range, filter application,
 pivot table creation, charts, hidden rows and columns as a feature (they travel with the rows), a per-sheet theme, the
-render (#725), the diff of names, tables, validation, conditional formats and styles other than number format and
-resolved style.
+render (#725), the diff of names, tables, validation, conditional formats and styles (`--styles`), and a diff option that hides
+recalculated values (`--ignore-recalculated`): not planned now.
 
 ## Plan
 
@@ -569,10 +569,10 @@ resolved style.
 | 2 | `feat(xlsx): evaluate formulas` | M1, M4, M6, `oxoffice-xlsx-calc` (core, no functions beyond a test stub), recalculation, `calc`, spill mechanism | blocking Q1 to Q7 | section 2 tests; corpus recompute against Excel's values |
 | 3 | `feat(xlsx): tier-1 functions` | the 84 functions, golden tables | 2; Q12 to Q19 | group tables, arity and corpus gates |
 | 4 | `feat(xlsx): rename, remove, move and hide sheets` | M2 (module and skeleton), M3 (shape of `holders.toml`; formula, name and table holders), M8 (table model), M9, the workbook part's list edits | blocking Q20 to Q22, Q25 | rewrite table, holders walk, reopen |
-| 5 | `feat(xlsx): insert and delete rows and columns` | M2 (grid rules), M3 (areas, anchors), M5, M7 read and shift | 4; blocking Q26 to Q35 | scenario table on `budget.xlsx`, two invariants |
+| 5 | `feat(xlsx): insert and delete rows and columns` | M2 (grid rules), M3 (areas, anchors), M5, M7 read and shift, `diff --align` | 4; blocking Q26 to Q35 | scenario table on `budget.xlsx`, two invariants |
 | 6 | `feat(xlsx): write notes and threaded comments` | M7 write, parts | 5 (M7) | golden XML from Q37, Q38 |
 | 7 | `feat(xlsx): write names, tables, validation and conditional formats` | read and write APIs; table creation and resize on M8; `RenameName` | 4 (M2, M3, M8); Q39 to Q43 | per-object tables, rename-table-column table |
-| 8 | `feat(xlsx): diff` | `diff`, CLI, Python | none (M2 for alignment) | pairs table |
+| 8 | `feat(xlsx): diff` | `diff`, CLI, Python | none | pairs table |
 
 Docs, each piece: the README read / edit examples for its surface and `docs/ARCHITECTURE.md` for `oxoffice-xlsx-calc`
 (piece 2) and M2 / M3 (piece 4); set 1's `LIMITATIONS` rule applies (one file per case, with its issue). The first
@@ -599,7 +599,7 @@ expected values.
    sheet's handle raises.
 9. **Beyond the issue's wording, proposed here and kept unless the review of this spec cuts them**: the `calc` checking
    command, `set_table_style` and `set_totals_row`, writing `dataBar` and `colorScale` rules, `LET` and `TRANSPOSE` in
-   tier 1, the diff's alignment, `--styles`, merges and `--ignore-recalculated`.
+   tier 1, the diff's merges and (in piece 5) its alignment.
 10. **Table part model in piece 4 (M8)**, so pieces 5 and 7 are parallel; piece 4 grows by one typed part and its
     splice writer, not by an API.
 
