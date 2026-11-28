@@ -13,7 +13,7 @@ mod panes;
 
 use std::collections::BTreeMap;
 
-pub use fit::{Autofit, AutofitOptions};
+pub use fit::{Autofit, AutofitOptions, AutofitRows};
 pub use merge::Merged;
 pub(crate) use ops::Axis;
 pub use panes::Panes;

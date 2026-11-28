@@ -6,8 +6,8 @@ bold is wider	A1=Quarterly revenue report|bold	autofit A	A=19.67	<col min="1" ma
 plain text for comparison	A1=Quarterly revenue report	autofit A	A=18.67	<col min="1" max="1" width="19.5" customWidth="1" bestFit="1"/>
 14 pt text	A1=Quarterly revenue report|size:14	autofit A	A=23.67	<col min="1" max="1" width="24.5" customWidth="1" bestFit="1"/>
 the widest cell of the column wins	A1=short&&A2=a much longer text than the others&&A3=mid	autofit A	A=25.83	<col min="1" max="1" width="26.6640625" customWidth="1" bestFit="1"/>
-General number shows 11 characters at most	A1=#123456789012	autofit A	A=10.17	<col min="1" max="1" width="11" customWidth="1" bestFit="1"/>
-General fraction	A1=#0.1234567890123	autofit A	A=10.5	<col min="1" max="1" width="11.33203125" customWidth="1" bestFit="1"/>
+General number shows 11 characters at most	A1=#123456789012	autofit A	A=11	<col min="1" max="1" width="11.83203125" customWidth="1" bestFit="1"/>
+General fraction	A1=#0.1234567890123	autofit A	A=11	<col min="1" max="1" width="11.83203125" customWidth="1" bestFit="1"/>
 two decimals	A1=#3.14159|fmt:0.00	autofit A	A=3.5	<col min="1" max="1" width="4.33203125" customWidth="1" bestFit="1"/>
 currency	A1=#-1234.5|fmt:$#,##0.00	autofit A	A=8.5	<col min="1" max="1" width="9.33203125" customWidth="1" bestFit="1"/>
 negative in parentheses	A1=#-1234.5|fmt:#,##0.00_);(#,##0.00)	autofit A	A=8	<col min="1" max="1" width="8.83203125" customWidth="1" bestFit="1"/>
@@ -23,6 +23,6 @@ an empty column is not written	A1=ab	autofit A:C	A=1.83	<col min="1" max="1" wid
 a hidden column is left alone	A1=a long text in a hidden column	hide_columns A&&autofit A		<col min="1" max="1" width="9.140625" hidden="1" customWidth="1"/>
 a header with a filter button gets its room	A1=Name&&A2=x&&B1=Amount&&B2=y	filter A1:A2&&autofit A:B	A=7 B=6.17	<col min="1" max="1" width="7.83203125" customWidth="1" bestFit="1"/><col min="2" max="2" width="7" customWidth="1" bestFit="1"/>
 a width set by hand is replaced and bestFit comes back	A1=hello	set_width A 30&&autofit A	A=3.83	<col min="1" max="1" width="4.6640625" customWidth="1" bestFit="1"/>
-a text past 255 characters stops at 255	A1=x*400	autofit A	A=255	<col min="1" max="1" width="255.83203125" customWidth="1" bestFit="1"/>
+a text past 255 characters stops at 255	A1=x*400	autofit A	A=254.83	<col min="1" max="1" width="255.6640625" customWidth="1" bestFit="1"/>
 min above max is refused	A1=ab	autofit A min=20 max=10	refused: min 20 is above max 10	
 not a column is refused	A1=ab	autofit 1:2	refused: "1:2" is not a column or columns such as B or A:D	

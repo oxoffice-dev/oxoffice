@@ -15,6 +15,13 @@ use oxoffice_layout::{FontId, FontManager};
 /// `family<TAB>size<TAB>digit width<TAB>default row<TAB>text row<TAB>source`.
 const MEASURED: &str = include_str!("../metrics/measured.tsv");
 
+/// `normal family<TAB>normal size<TAB>text size<TAB>row<TAB>source`: the rows
+/// of a text in the Normal font's own family, by Normal font (kit k11). The
+/// probes were regular text: bold and italic take the same row until measured.
+/// Calibri 12 and up equal `measured.tsv`; below the Normal size a row is the
+/// Normal font's default (k11), where `measured.tsv` has the font's own.
+const ROWS_BY_NORMAL: &str = include_str!("../metrics/rows-by-normal.tsv");
+
 /// One measured pair.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Measured {
@@ -53,6 +60,10 @@ pub struct Metrics<'a> {
     table: Vec<Measured>,
     digits: HashMap<(String, u64), f64>,
     lines: HashMap<(String, u64, bool, bool), f64>,
+    /// The workbook's Normal font, when known: its own family's rows are the
+    /// ones measured in a workbook of that Normal font.
+    normal: Option<(String, f64)>,
+    by_normal: Vec<(String, f64, f64, f64)>,
     unmeasured: BTreeSet<String>,
 }
 
@@ -63,8 +74,31 @@ impl<'a> Metrics<'a> {
             table: measured(),
             digits: HashMap::new(),
             lines: HashMap::new(),
+            normal: None,
+            by_normal: ROWS_BY_NORMAL
+                .lines()
+                .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+                .map(|line| {
+                    let mut fields = line.split('\t');
+                    let mut next = || fields.next().expect("a field of rows-by-normal.tsv");
+                    (
+                        next().to_owned(),
+                        next().parse().expect("a size"),
+                        next().parse().expect("a size"),
+                        next().parse().expect("a row"),
+                    )
+                })
+                .collect(),
             unmeasured: BTreeSet::new(),
         }
+    }
+
+    /// Says which font is the workbook's Normal font, so that a text in its
+    /// family takes the row measured in a workbook of that Normal font.
+    #[must_use]
+    pub fn with_normal(mut self, family: &str, size: f64) -> Self {
+        self.normal = Some((family.to_owned(), size));
+        self
     }
 
     /// The font manager the measures are made with.
@@ -164,6 +198,16 @@ impl<'a> Metrics<'a> {
 
     /// The height of a row whose tallest text is this font, in points.
     pub fn line_height(&mut self, family: &str, size: f64, bold: bool, italic: bool) -> f64 {
+        if let Some((name, normal_size)) = &self.normal
+            && name.eq_ignore_ascii_case(family)
+            && let Some((_, _, _, row)) = self.by_normal.iter().find(|(normal, at, text, _)| {
+                normal.eq_ignore_ascii_case(name)
+                    && (at - normal_size).abs() < 1e-6
+                    && (text - size).abs() < 1e-6
+            })
+        {
+            return *row;
+        }
         if let Some(height) = self
             .measured_text_row(family, size)
             .or_else(|| self.measured_default_row(family, size))
@@ -291,6 +335,22 @@ mod tests {
                 .unwrap_or_else(|| panic!("{family} {size} is not in measured.tsv"));
             assert_eq!(pair.digit_width, Some((d - c) / 10.0), "{family} {size}");
         }
+    }
+
+    /// Kit k11: the same Arial 12 is 15 in a Calibri workbook (`measured.tsv`) and 16 in one whose
+    /// Normal font is Arial 10, and a text of another family keeps the Calibri-workbook rows.
+    #[test]
+    fn a_row_of_the_normal_fonts_own_family_takes_the_row_measured_in_that_normal_font() {
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let mut metrics = Metrics::new(&mut fonts).with_normal("Arial", 10.0);
+        assert_eq!(metrics.line_height("Arial", 12.0, false, false), 16.0);
+        assert_eq!(metrics.line_height("Arial", 28.0, false, false), 35.0);
+        assert_eq!(
+            metrics.line_height("Aptos Narrow", 12.0, false, false),
+            15.0
+        );
+        let mut metrics = Metrics::new(&mut fonts);
+        assert_eq!(metrics.line_height("Arial", 12.0, false, false), 15.0);
     }
 
     #[test]

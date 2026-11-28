@@ -129,3 +129,57 @@ fn a_column_takes_the_width_its_content_needs() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// `autofit_rows`: a wrapped text grows its row (an `ht` without `customHeight`), a row that
+/// needs no more than the Normal font loses a height it was given, a hidden row is left alone.
+#[test]
+fn a_row_takes_the_height_its_cells_need() {
+    let mut workbook = Workbook::new();
+    {
+        let mut sheet = workbook.sheet_at_mut(0).unwrap();
+        sheet.set_value("A1", "a\nb\nc").unwrap();
+        sheet
+            .set_style(
+                "A1",
+                &StylePatch {
+                    wrap_text: Some(true),
+                    ..StylePatch::default()
+                },
+            )
+            .unwrap();
+        sheet.set_value("A2", "plain").unwrap();
+        sheet.set_value("A3", "tall").unwrap();
+        sheet
+            .set_style(
+                "A3",
+                &StylePatch {
+                    font_size: Some(20.0),
+                    ..StylePatch::default()
+                },
+            )
+            .unwrap();
+        sheet.set_value("A4", "hidden").unwrap();
+        sheet.set_row_height("2", 40.0).unwrap();
+        sheet.hide_rows("4").unwrap();
+        let fit = sheet.autofit_rows("1:4").unwrap();
+        assert_eq!(
+            (fit.heights, fit.reset),
+            (vec![(0, 47.25), (2, 26.25)], vec![1])
+        );
+    }
+    let xml = crate::support::part_text(&workbook.to_bytes().unwrap(), "xl/worksheets/sheet1.xml");
+    let rows: Vec<&str> = xml
+        .split("<row ")
+        .skip(1)
+        .map(|row| row.split('>').next().unwrap())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            r#"r="1" ht="47.25""#,
+            r#"r="2""#,
+            r#"r="3" ht="26.25""#,
+            r#"r="4" hidden="1""#,
+        ]
+    );
+}

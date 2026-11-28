@@ -409,10 +409,14 @@ class Worksheet:
         max: float | None = None,
         rows: str | None = None,
     ) -> dict[str, float]:
-        """Sets columns to the width their cells need, in characters; returns {letter: width}.
+        """Sets columns to the width their cells need, in characters; returns {letter: width} in characters of the Mac's 6-pixel digit
+        (column_dimension reads the 7-pixel one).
 
         `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
         not measured gives a UserWarning: its widths are an estimate."""
+
+    def autofit_rows(self, rows: str) -> dict[int, float]:
+        """Fits rows (such as "2:40") to their cells; returns {row number: ht} for the rows given a height."""
 
     def reset_row_height(self, rows: str) -> None:
         """Takes rows back to the height of their font; Excel measures them on open."""

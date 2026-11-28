@@ -16,8 +16,10 @@ use oxoffice_layout::FontManager;
 use oxoffice_xlsx_oxml::CellRange;
 
 use crate::cell_text::lines;
+use crate::fit::TextFitter;
+use crate::geometry::SheetGeometry;
 use crate::input::{SheetInput, ValueKind, WorkbookInput};
-use crate::items::Diagnostics;
+use crate::items::{Diagnostics, RowFitter};
 use crate::metrics::Metrics;
 use crate::text::{Display, Side, side_of};
 use crate::view::kept_merges;
@@ -58,10 +60,11 @@ pub fn fit_columns(
     request: &FitRequest,
     fonts: &mut FontManager,
 ) -> ColumnFit {
-    let mut metrics = Metrics::new(fonts);
     let normal = &*workbook.normal;
     let normal_name = normal.font.name.as_deref().unwrap_or("Calibri");
-    let digit = metrics.digit_width(normal_name, normal.font.size.unwrap_or(11.0));
+    let normal_size = normal.font.size.unwrap_or(11.0);
+    let mut metrics = Metrics::new(fonts).with_normal(normal_name, normal_size);
+    let digit = metrics.digit_width(normal_name, normal_size);
     let (merges, _) = kept_merges(&sheet.merges);
     let hidden_rows: BTreeSet<u32> = sheet
         .rows
@@ -115,6 +118,14 @@ pub fn fit_columns(
         let all = lines(&shown.pieces, 1e9, wrap);
         let widest_line = all.iter().map(|line| line.width()).fold(0.0, f64::max);
         let tallest = all.iter().map(|line| line.height).fold(0.0, f64::max);
+        // The render fits a General number by a count of digits, and a point
+        // is narrower than a digit: the width is a whole number of them.
+        let widest_line = if general {
+            let characters: usize = shown.pieces.iter().map(|piece| piece.chars.len()).sum();
+            widest_line.max(characters as f64 * digit)
+        } else {
+            widest_line
+        };
         let mut width = match alignment.text_rotation {
             0 => widest_line,
             255 => tallest,
@@ -158,5 +169,239 @@ pub fn fit_columns(
             .into_iter()
             .filter(|family| !metrics.knows_family(family))
             .collect(),
+    }
+}
+
+/// The heights the rows of a range need.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowFit {
+    /// Each visible row of the range and the height its cells need, in the
+    /// points the render draws (the Mac's).
+    pub heights: Vec<(u32, f64)>,
+    /// The height of a row with nothing taller than the Normal font.
+    pub default: f64,
+}
+
+/// Measures the rows `rows` (0-based, both ends included) of `sheet`, whose
+/// cells are those of whole rows: what a row states (`ht`, a default
+/// height) is ignored, the row is fitted to its text as Excel does when it
+/// opens a row with none (`TextFitter`: fonts, wrapped lines against the
+/// column's width, rotation; a merge is not fitted). Hidden rows are left out.
+pub fn fit_rows(
+    workbook: &WorkbookInput,
+    mut sheet: SheetInput,
+    rows: (u32, u32),
+    fonts: &mut FontManager,
+) -> RowFit {
+    let normal = &*workbook.normal;
+    let normal_name = normal.font.name.as_deref().unwrap_or("Calibri");
+    let normal_size = normal.font.size.unwrap_or(11.0);
+    let mut metrics = Metrics::new(fonts).with_normal(normal_name, normal_size);
+    let digit = metrics.digit_width(normal_name, normal_size);
+    sheet.format.default_row_height = None;
+    sheet.format.custom_height = false;
+    for record in &mut sheet.rows {
+        record.height = None;
+        record.custom_height = false;
+    }
+    let (merges, _) = kept_merges(&sheet.merges);
+    let columns = SheetGeometry::columns(&sheet, digit);
+    let mut fitters: Vec<Box<dyn RowFitter>> = vec![Box::new(TextFitter)];
+    let fitted = SheetGeometry::rows(
+        &sheet,
+        &mut metrics,
+        normal,
+        &merges,
+        &columns,
+        digit,
+        &mut fitters,
+    );
+    RowFit {
+        heights: (rows.0..=rows.1)
+            .map(|row| (row, fitted.size(row)))
+            .filter(|(_, height)| *height > 0.0)
+            .collect(),
+        default: metrics.default_row(normal_name, normal_size),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
+
+    use super::*;
+    use crate::input::{CellInput, TextRun};
+
+    fn style(edit: impl FnOnce(&mut ResolvedStyle)) -> Arc<ResolvedStyle> {
+        let mut style = crate::tests::blank_style();
+        edit(&mut style);
+        Arc::new(style)
+    }
+
+    fn text(text: &str, style: Arc<ResolvedStyle>) -> CellInput {
+        CellInput {
+            text: text.to_owned(),
+            kind: ValueKind::Text,
+            style,
+            ..CellInput::default()
+        }
+    }
+
+    /// The width in points the one cell needs in column A (Calibri 11: a digit is 6).
+    fn width(cell: CellInput) -> Option<f64> {
+        let sheet = SheetInput {
+            cells: vec![cell],
+            ..SheetInput::default()
+        };
+        let workbook = WorkbookInput {
+            normal: Arc::new(crate::tests::blank_style()),
+            ..WorkbookInput::default()
+        };
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let request = FitRequest::default();
+        fit_columns(&workbook, &sheet, &request, &mut fonts)
+            .widths
+            .first()
+            .map(|(_, width)| *width)
+    }
+
+    /// One row for each rule: the cell, and the width it makes (the text, then 5 of padding).
+    #[test]
+    fn indent_rotation_rich_runs_and_the_general_cap_make_the_width_they_say() {
+        let plain = style(|_| {});
+        let aligned = |horizontal: &str, indent: u32| {
+            style(|style| {
+                style.alignment.horizontal = horizontal.to_owned();
+                style.alignment.indent = indent;
+            })
+        };
+        let turned = |degrees: u32| style(|style| style.alignment.text_rotation = degrees);
+        let number = |value: f64| CellInput {
+            kind: ValueKind::Number,
+            number: Some(value),
+            text: value.to_string(),
+            style: plain.clone(),
+            ..CellInput::default()
+        };
+        let runs = |texts: &[(&str, bool)]| CellInput {
+            runs: texts
+                .iter()
+                .map(|(text, bold)| TextRun {
+                    text: (*text).to_owned(),
+                    font: Font {
+                        bold: *bold,
+                        ..plain.font.clone()
+                    },
+                })
+                .collect(),
+            ..text("000000", plain.clone())
+        };
+        let empty = CellInput {
+            style: plain.clone(),
+            ..CellInput::default()
+        };
+        let cases: Vec<(&str, CellInput, Option<f64>)> = vec![
+            ("eight digits", text("00000000", plain.clone()), Some(53.0)),
+            (
+                "a left indent of 2 adds 2 digits",
+                text("00000000", aligned("left", 2)),
+                Some(65.0),
+            ),
+            (
+                "a right indent counts too",
+                text("00000000", aligned("right", 2)),
+                Some(65.0),
+            ),
+            (
+                "a centred text has no indent",
+                text("00000000", aligned("center", 2)),
+                Some(53.0),
+            ),
+            (
+                "vertical text is one line wide",
+                text("00000000", turned(255)),
+                Some(19.0),
+            ),
+            (
+                "90 degrees is one line wide",
+                text("00000000", turned(90)),
+                Some(19.0),
+            ),
+            (
+                "45 degrees takes both sides",
+                text("00000000", turned(45)),
+                Some(49.0),
+            ),
+            (
+                "135 degrees is 45 the other way",
+                text("00000000", turned(135)),
+                Some(49.0),
+            ),
+            (
+                "rich runs are summed",
+                runs(&[("000", false), ("000", true)]),
+                Some(41.0),
+            ),
+            ("an empty cell measures nothing", empty, None),
+            (
+                "General stops at 11 characters",
+                number(123_456_789_012_345.0),
+                Some(71.0),
+            ),
+            (
+                "General with a point is a whole number of digits",
+                number(0.123_456_789_012_3),
+                Some(71.0),
+            ),
+        ];
+        for (name, cell, expected) in cases {
+            assert_eq!(width(cell), expected, "{name}");
+        }
+    }
+
+    /// A row with one wrapped cell of three lines in a narrow column is three lines tall; the
+    /// text of a merge and a hidden row are left alone.
+    #[test]
+    fn a_wrapped_text_grows_its_row_a_bigger_font_too_and_a_merge_or_hidden_row_not() {
+        use crate::input::{ColumnRecord, RowRecord};
+        let wrapped = style(|style| style.alignment.wrap_text = true);
+        let big = style(|style| style.font.size = Some(20.0));
+        let cell = |row: u32, text_of: &str, style: &Arc<ResolvedStyle>| CellInput {
+            row,
+            column: 0,
+            ..text(text_of, style.clone())
+        };
+        let sheet = SheetInput {
+            columns: vec![ColumnRecord {
+                first: 0,
+                last: 0,
+                width: Some(10.7109375),
+                ..ColumnRecord::default()
+            }],
+            rows: vec![RowRecord {
+                row: 4,
+                hidden: true,
+                ..RowRecord::default()
+            }],
+            cells: vec![
+                cell(0, "a\nb\nc", &wrapped),
+                cell(1, "big", &big),
+                cell(2, "plain", &style(|_| {})),
+                cell(3, "merged\nmerged\nmerged", &wrapped),
+                cell(4, "hidden\nhidden", &wrapped),
+            ],
+            merges: vec![oxoffice_xlsx_oxml::CellRange::parse("A4:B4").unwrap()],
+            ..SheetInput::default()
+        };
+        let workbook = WorkbookInput {
+            normal: Arc::new(crate::tests::blank_style()),
+            ..WorkbookInput::default()
+        };
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let fit = fit_rows(&workbook, sheet, (0, 4), &mut fonts);
+        assert_eq!(fit.default, 14.0);
+        assert_eq!(fit.heights, [(0, 44.0), (1, 24.0), (2, 14.0), (3, 14.0)]);
     }
 }

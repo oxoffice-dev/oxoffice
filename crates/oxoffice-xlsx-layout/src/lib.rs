@@ -41,7 +41,7 @@ use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS, parse_column_span, pa
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
-pub use autofit::{ColumnFit, FitRequest, fit_columns};
+pub use autofit::{ColumnFit, FitRequest, RowFit, fit_columns, fit_rows};
 pub use cond::{CondFormats, CondSource, conditional_formats};
 pub use drawings::{DrawingSource, anchor_cells, anchor_rect, drawings_extent};
 pub use fit::TextFitter;
@@ -424,10 +424,10 @@ pub fn layout_with(
     let mut diagnostics = Diagnostics::default();
     let mut pages: Vec<Arc<PageFrame>> = Vec::new();
     let mut outlines = Vec::new();
-    let mut metrics = Metrics::new(fonts);
     let normal = &*input.normal;
     let normal_name = normal.font.name.as_deref().unwrap_or("Calibri").to_owned();
     let normal_size = normal.font.size.unwrap_or(11.0);
+    let mut metrics = Metrics::new(fonts).with_normal(&normal_name, normal_size);
     let digit = metrics.digit_width(&normal_name, normal_size);
     // The paper of the first sheet, upright: the export's PDF pages.
     let mut export_paper: Option<(f64, f64)> = None;

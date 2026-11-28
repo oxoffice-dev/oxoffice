@@ -43,7 +43,8 @@ pub(crate) enum LayoutCommand {
     /// Hide, show, group, collapse or size rows
     ///
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
-    /// height back to automatic), `level N` (0 to 7) or `height H` (points).
+    /// height back to automatic), `level N` (0 to 7), `height H` (points) or
+    /// autofit (the height the cells need, from the render's measures).
     Rows {
         file: PathBuf,
         /// The rows, such as 3 or 3:5
@@ -61,7 +62,8 @@ pub(crate) enum LayoutCommand {
     ///
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
     /// width back to the default), `level N` (0 to 7), `width W` (characters)
-    /// or autofit (the width the cells need: `--min`, `--max`, `--rows`).
+    /// or autofit (the width the cells need: `--min`, `--max`, `--rows`; the
+    /// widths printed count the Mac's 6-pixel digit, `grid` reads the 7-pixel one).
     Columns {
         file: PathBuf,
         /// The columns, such as B or B:D
@@ -189,7 +191,25 @@ pub(crate) fn run(command: LayoutCommand) -> Result<()> {
             sheet,
             output,
         } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
+            let mut detail = json!({"action": action, "rows": rows});
             match action.as_str() {
+                "autofit" => {
+                    let fit = sheet.autofit_rows(&rows)?;
+                    let heights: Vec<String> = fit
+                        .heights
+                        .iter()
+                        .map(|(row, height)| format!("{} {height}", row + 1))
+                        .collect();
+                    eprintln!("{}", heights.join(" "));
+                    detail["heights"] = fit
+                        .heights
+                        .iter()
+                        .map(|(row, height)| ((row + 1).to_string(), json!(height)))
+                        .collect::<serde_json::Map<_, _>>()
+                        .into();
+                    detail["reset"] =
+                        json!(fit.reset.iter().map(|row| row + 1).collect::<Vec<_>>());
+                }
                 "hide" => sheet.hide_rows(&rows)?,
                 "show" => sheet.show_rows(&rows)?,
                 "group" => sheet.group_rows(&rows)?,
@@ -207,12 +227,12 @@ pub(crate) fn run(command: LayoutCommand) -> Result<()> {
                 "height" => sheet.set_row_height(&rows, number(value, "height")?)?,
                 other => {
                     return Err(format!(
-                        "{other:?} is not an action of rows: hide, show, group, ungroup, collapse, expand, reset, level N or height H"
+                        "{other:?} is not an action of rows: hide, show, group, ungroup, collapse, expand, reset, level N, height H or autofit"
                     )
                     .into());
                 }
             }
-            Ok(json!({"action": action, "rows": rows}))
+            Ok(detail)
         }),
         LayoutCommand::Columns {
             file,

@@ -126,7 +126,7 @@ pub use filter::{
     Target,
 };
 pub use format::StylePatch;
-pub use layout::{Autofit, AutofitOptions, Merged, Panes};
+pub use layout::{Autofit, AutofitOptions, AutofitRows, Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_calc::CalcOptions;

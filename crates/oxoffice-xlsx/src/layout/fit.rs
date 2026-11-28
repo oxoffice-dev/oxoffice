@@ -10,6 +10,9 @@ use crate::{Result, WorksheetMut};
 /// The widest column Excel makes, in characters.
 #[cfg(feature = "render")]
 const MAX_CHARACTERS: f64 = 255.0;
+/// The widest `width` Excel stores.
+#[cfg(feature = "render")]
+const MAX_STORED_WIDTH: f64 = 255.710_937_5;
 
 /// How `autofit_columns` clamps and what it reads.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,7 +28,10 @@ pub struct AutofitOptions {
 /// What `autofit_columns` wrote.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Autofit {
-    /// Each column written (0-based) and its width in characters.
+    /// Each column written (0-based) and its width in characters of the
+    /// Normal font's digit as Excel for Mac counts it (6 pixels for Calibri
+    /// 11). `column_dimension` reads the same file by the 7-pixel digit of
+    /// Windows, so it reports a larger number for the same column.
     pub widths: Vec<(u32, f64)>,
     /// The fonts the metrics do not hold: their widths are an estimate.
     pub substituted: Vec<String>,
@@ -53,7 +59,8 @@ impl WorksheetMut<'_> {
     /// Not measured: empty cells, cells of hidden rows, cells of a merge
     /// that spans columns. A column with nothing to measure, and a hidden
     /// one, is left as it is. `min` and `max` clamp (0 to 255). The values
-    /// read are the cached ones. Fonts the metrics do not hold are listed
+    /// read are the cached ones. The widths returned are in the Mac's
+    /// characters (see [`Autofit::widths`]). Fonts the metrics do not hold are listed
     /// in `substituted`.
     pub fn autofit_columns(&mut self, columns: &str, options: AutofitOptions) -> Result<Autofit> {
         use oxoffice_xlsx_layout::{FitRequest, WorkbookInput, fit_columns};
@@ -154,10 +161,12 @@ impl WorksheetMut<'_> {
             // Whole pixels: the text and its padding, clamped to the range
             // the caller and Excel allow.
             let lowest = options.min.map_or(0.0, |min| pixels_of(min, digit));
+            // Excel stores 255.7109375 at most (255 characters of a 7-pixel digit).
             let highest = pixels_of(
                 options.max.unwrap_or(MAX_CHARACTERS).min(MAX_CHARACTERS),
                 digit,
-            );
+            )
+            .min((MAX_STORED_WIDTH * digit).trunc());
             let pixels = points.ceil().clamp(lowest, highest.max(lowest));
             let stored = (pixels / digit * 256.0).trunc() / 256.0;
             let before = self.child("cols")?;
@@ -208,4 +217,125 @@ fn header_of(range: oxoffice_xlsx_oxml::CellRange) -> oxoffice_xlsx_oxml::CellRa
         range.first,
         oxoffice_xlsx_oxml::CellRef::new(range.first.row, range.last.column),
     )
+}
+
+/// What `autofit_rows` wrote.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AutofitRows {
+    /// Each row (0-based) given the height its cells need, in points as `ht`
+    /// stores it (Excel for Windows' points).
+    pub heights: Vec<(u32, f64)>,
+    /// The rows that fell back to the Normal font's height: their `ht` and
+    /// `customHeight` were removed.
+    pub reset: Vec<u32>,
+}
+
+#[cfg(not(feature = "render"))]
+impl WorksheetMut<'_> {
+    /// Needs the `render` feature (the measures of the layout crate).
+    pub fn autofit_rows(&mut self, _rows: &str) -> Result<AutofitRows> {
+        Err(crate::Error::Refused(
+            "autofit needs the render feature".to_owned(),
+        ))
+    }
+}
+
+#[cfg(feature = "render")]
+impl WorksheetMut<'_> {
+    /// Fits rows (`"2:40"`) to their cells as Excel's AutoFit does: each
+    /// row's text in its fonts, wrapped against its column's width, rotated
+    /// text, rich runs; a merged cell is not fitted, a hidden row is left
+    /// alone. A row that needs more than the Normal font's height gets an
+    /// `ht` without `customHeight`, so Excel keeps fitting it; a row that
+    /// needs no more has its `ht` and `customHeight` removed
+    /// ([`WorksheetMut::reset_row_height`]). The heights are the render's:
+    /// the Mac's whole points, written as the pixels of a 96 dpi screen.
+    pub fn autofit_rows(&mut self, rows: &str) -> Result<AutofitRows> {
+        use oxoffice_xlsx_layout::{WorkbookInput, fit_rows};
+        use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, parse_row_span};
+
+        use crate::grid::MAX_ROWS_AT_ONCE;
+        use crate::render::{RenderOptions, font_manager};
+        use crate::{DateSystem, Error};
+
+        let (first, last) = parse_row_span(rows).ok_or_else(|| {
+            Error::InvalidArgument(format!("{rows:?} is not a row or rows such as 3 or 2:40"))
+        })?;
+        if last - first >= MAX_ROWS_AT_ONCE {
+            return Err(Error::Refused(format!(
+                "{rows:?} names {} rows, and at most {MAX_ROWS_AT_ONCE} are written at once",
+                last - first + 1
+            )));
+        }
+        self.require_worksheet("rows")?;
+        let (sheet, input) = {
+            let read = self.read();
+            let mut sheet = read.render_records()?;
+            let range = oxoffice_xlsx_oxml::CellRange::new(
+                oxoffice_xlsx_oxml::CellRef::new(first, 0),
+                oxoffice_xlsx_oxml::CellRef::new(last, MAX_COLUMNS - 1),
+            );
+            let mut budget = MAX_CELLS;
+            sheet.cells = read.render_cells(&[range], &mut budget)?;
+            let workbook = read.workbook;
+            let input = WorkbookInput {
+                normal: std::sync::Arc::clone(&workbook.style_table()?.get(0).style),
+                date_1904: workbook.date_system() == DateSystem::Date1904,
+                indexed_colors: workbook.style_table()?.indexed_colors(),
+                ..WorkbookInput::default()
+            };
+            (sheet, input)
+        };
+        let mut fonts = font_manager(&[], &RenderOptions::default().with_bundled_fonts_only(true))?;
+        let fit = fit_rows(&input, sheet, (first, last), &mut fonts);
+        let existing = self.rows_in(first, last)?;
+        let mut done = AutofitRows::default();
+        for (row, mac) in fit.heights {
+            let Some(before) = existing.get(&row) else {
+                continue;
+            };
+            if mac > fit.default {
+                let mut after = before.clone();
+                after.tag.set_f64("ht", Some(stored_height(mac)));
+                after.tag.set("customHeight", None);
+                if self.stage_rows(vec![(row, Some(before.clone()), after)]) {
+                    done.heights.push((row, stored_height(mac)));
+                }
+            } else if before.ht().is_some() || before.custom_height() {
+                self.reset_row_height(&(row + 1).to_string())?;
+                done.reset.push(row);
+            }
+        }
+        Ok(done)
+    }
+}
+
+/// The `ht` that draws as `mac` points on the Mac: the pixels of a 96 dpi
+/// screen that make it (`mac_row_height`'s inverse), at 0.75 points each.
+#[cfg(feature = "render")]
+fn stored_height(mac: f64) -> f64 {
+    ((mac / 0.7 - 1e-9).ceil()) * 0.75
+}
+
+#[cfg(all(test, not(feature = "render")))]
+mod tests {
+    use crate::{AutofitOptions, Workbook};
+
+    #[test]
+    fn without_the_render_feature_a_fit_is_refused_naming_it() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_at_mut(0).unwrap();
+        for message in [
+            sheet
+                .autofit_columns("A", AutofitOptions::default())
+                .unwrap_err()
+                .to_string(),
+            sheet.autofit_rows("1").unwrap_err().to_string(),
+        ] {
+            assert!(
+                message.contains("autofit needs the render feature"),
+                "{message}"
+            );
+        }
+    }
 }
