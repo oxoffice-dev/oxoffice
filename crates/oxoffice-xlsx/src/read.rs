@@ -346,10 +346,10 @@ fn duration(value: &Value, format: &CellFormat) -> Option<std::time::Duration> {
 }
 
 /// What reads the cells of one worksheet.
-struct SheetReader<'a> {
-    sheet: Worksheet<'a>,
-    index: &'a SheetIndex,
-    ranges: &'a RangeLookup,
+pub(crate) struct SheetReader<'a> {
+    pub(crate) sheet: Worksheet<'a>,
+    pub(crate) index: &'a SheetIndex,
+    pub(crate) ranges: &'a RangeLookup,
     options: FormatOptions,
     recalculation: bool,
 }
@@ -359,7 +359,7 @@ impl<'a> SheetReader<'a> {
         &self.sheet.entry().part
     }
 
-    fn malformed(&self, message: String) -> Error {
+    pub(crate) fn malformed(&self, message: String) -> Error {
         Error::MalformedPart {
             part: self.part().to_owned(),
             message,
@@ -369,7 +369,7 @@ impl<'a> SheetReader<'a> {
     /// The rows from `first` to `last`, read, with their 0-based numbers,
     /// as edits staged them or as written; a row written twice keeps its
     /// first writing.
-    fn rows(&self, first: u32, last: u32) -> Result<Vec<(u32, CT_Row)>> {
+    pub(crate) fn rows(&self, first: u32, last: u32) -> Result<Vec<(u32, CT_Row)>> {
         Ok(self.sheet.rows_in(first, last)?.into_iter().collect())
     }
 
@@ -476,7 +476,7 @@ impl<'a> SheetReader<'a> {
     /// array formula's or data table's `range` when one holds it. A cell of
     /// such a range without its own formula takes the range's kind, range
     /// and staleness.
-    fn cell(
+    pub(crate) fn cell(
         &self,
         address: CellRef,
         row: Option<&CT_Row>,
@@ -659,7 +659,7 @@ impl<'a> Worksheet<'a> {
 
     /// What reads this sheet's cells; a sheet that holds no cells is
     /// refused.
-    fn reader(&self) -> Result<SheetReader<'a>> {
+    pub(crate) fn reader(&self) -> Result<SheetReader<'a>> {
         self.require_cells()?;
         let (_, index) = self.index()?;
         Ok(SheetReader {

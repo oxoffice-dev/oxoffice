@@ -1,0 +1,11 @@
+{
+  "file": "libreoffice/review.xlsx",
+  "reason": "xlsx render grid: corners, ties, rows",
+  "resources": "11db567df6c6dfc796d5adb601efae53313b3a924b5d3514ac8b6958ec256ab9",
+  "outline_and_tags": "ddd81683c15648e3053cdc1badba99d7eebb14cae9d500c2dc0f2e1212f4cdb7",
+  "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
+  "pages": [
+    {"page": 1, "pixels": "d70b8ef5b0740ce787ea4f1ff833491d90fd0cd96c91486889f754da18d5a37f", "content": "0789cefef7903ffc557e0cd2bb9d2824eb0712555ed486b45e76c2f38149ffd2", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 2, "pixels": "50b9b7952974ad0b994361a3c646578f26628298c8769ac1b054e2bd26266df4", "content": "b7a032daf1f895e8295e2318fc878f210025bc45af04b2d51b694cb034250887", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+  ]
+}

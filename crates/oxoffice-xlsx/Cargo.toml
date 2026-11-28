@@ -14,16 +14,27 @@ categories = ["parser-implementations"]
 publish = true
 
 [features]
-default = []
+default = ["render", "system-fonts"]
+# Render a workbook to PDF and PNG; a build that must not carry the render
+# leaves it off, as oxoffice-pptx does.
+render = [
+    "dep:oxoffice-layout",
+    "dep:oxoffice-pdf",
+    "dep:oxoffice-xlsx-layout",
+]
+system-fonts = ["oxoffice-layout?/system-fonts"]
 agile-encryption = ["oxoffice-opc/agile-encryption"]
 digital-signatures = ["oxoffice-opc/digital-signatures"]
 
 [dependencies]
 oxoffice-core.workspace = true
 oxoffice-drawing.workspace = true
+oxoffice-layout = { workspace = true, default-features = false, optional = true }
 oxoffice-numfmt.workspace = true
 oxoffice-opc.workspace = true
 oxoffice-xlsx-calc.workspace = true
+oxoffice-pdf = { workspace = true, optional = true }
+oxoffice-xlsx-layout = { workspace = true, optional = true }
 oxoffice-xlsx-formula.workspace = true
 oxoffice-xlsx-oxml.workspace = true
 serde_json.workspace = true
@@ -34,6 +45,9 @@ zip.workspace = true
 cfb.workspace = true
 # The encrypted round trip runs in every test build, CI's included.
 oxoffice-xlsx = { workspace = true, features = ["agile-encryption", "digital-signatures"] }
+oxoffice-layout.workspace = true
+oxoffice-pdf.workspace = true
+oxoffice-render-test.workspace = true
 oxoffice-xml-test.workspace = true
 quick-xml.workspace = true
 

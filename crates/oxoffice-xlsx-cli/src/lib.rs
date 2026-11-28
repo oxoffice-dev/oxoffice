@@ -7,6 +7,7 @@ mod json;
 mod edit;
 mod layout;
 mod objects;
+mod render;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -232,6 +233,78 @@ enum Command {
         /// Exit with status 1 when the workbooks differ (0 when equal, 2 on an error)
         #[arg(long)]
         exit_code: bool,
+    },
+    /// Convert a workbook to PDF or page images
+    ///
+    /// Every visible sheet prints, one after the other, as Excel's own
+    /// export does. Each sheet prints its print area, else its used range, on
+    /// its own paper and margins, at 100 %, with automatic page breaks only.
+    Convert {
+        file: PathBuf,
+        /// The format: pdf, png, jpeg or tiff
+        #[arg(long, short = 't')]
+        to: String,
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+        /// Replace existing output files, but never the input file
+        #[arg(long)]
+        force: bool,
+        /// A sheet to print, by name or number from 1 (repeatable; every
+        /// visible sheet by default)
+        #[arg(long)]
+        sheet: Vec<String>,
+        /// Directory containing caller font files (.ttf/.otf/.ttc)
+        #[arg(long)]
+        font_dir: Option<PathBuf>,
+        /// Use the caller and bundled fonts only, never a system font
+        #[arg(long, conflicts_with = "system_fonts")]
+        bundled_fonts_only: bool,
+        /// Resolve font families in the system fonts first
+        #[arg(long)]
+        system_fonts: bool,
+        /// Raster resolution, default 150
+        #[arg(long, default_value = "150")]
+        dpi: f64,
+        /// One-based pages for image output, such as 1,3-5
+        #[arg(long)]
+        pages: Option<String>,
+        /// JPEG quality from 1 through 100
+        #[arg(long, default_value = "90")]
+        quality: u8,
+        /// Preserve unpainted PNG pixels as transparent
+        #[arg(long)]
+        transparent: bool,
+    },
+    /// Render selected pages to image files in a folder
+    Render {
+        file: PathBuf,
+        /// The folder of the images, the current one by default
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+        /// Replace existing images, but never the input file
+        #[arg(long)]
+        force: bool,
+        /// A sheet to print, by name or number from 1 (repeatable)
+        #[arg(long)]
+        sheet: Vec<String>,
+        #[arg(long)]
+        font_dir: Option<PathBuf>,
+        #[arg(long, conflicts_with = "system_fonts")]
+        bundled_fonts_only: bool,
+        #[arg(long)]
+        system_fonts: bool,
+        #[arg(long, default_value = "150")]
+        dpi: f64,
+        /// One-based pages, such as 1,3-5 (every page by default)
+        #[arg(long)]
+        pages: Option<String>,
+        /// Output format: png, jpeg, tiff
+        #[arg(long, default_value = "png")]
+        format: String,
+        #[arg(long, default_value = "90")]
+        quality: u8,
+        #[arg(long)]
+        transparent: bool,
     },
     /// Make a workbook with one empty sheet, or one for each --sheet
     ///
@@ -489,6 +562,68 @@ pub fn run(cli: Cli) {
             exit_code: _,
         } => diff(&old, &new, &sheet, json).map(|found| differs = found),
         Command::Inspect { file, json } => inspect(&file, json),
+        Command::Convert {
+            file,
+            to,
+            output,
+            force,
+            sheet,
+            font_dir,
+            bundled_fonts_only,
+            system_fonts,
+            dpi,
+            pages,
+            quality,
+            transparent,
+        } => render::convert(
+            &file,
+            &to,
+            output.as_deref(),
+            force,
+            &render::Render {
+                sheets: &sheet,
+                font_dir: font_dir.as_deref(),
+                bundled_fonts_only,
+                system_fonts,
+            },
+            &render::Images {
+                dpi,
+                pages: pages.as_deref(),
+                quality,
+                transparent,
+            },
+        ),
+        Command::Render {
+            file,
+            output,
+            force,
+            sheet,
+            font_dir,
+            bundled_fonts_only,
+            system_fonts,
+            dpi,
+            pages,
+            format,
+            quality,
+            transparent,
+        } => render::render_pages(
+            &file,
+            output.as_deref(),
+            force,
+            &format,
+            &render::Render {
+                sheets: &sheet,
+                font_dir: font_dir.as_deref(),
+                bundled_fonts_only,
+                system_fonts,
+            },
+            &render::Images {
+                dpi,
+                pages: pages.as_deref(),
+                quality,
+                transparent,
+            },
+        ),
         Command::New {
             sheets,
             output,

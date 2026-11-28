@@ -1,0 +1,18 @@
+[package]
+name = "oxoffice-xlsx-layout"
+description = "Worksheet layout for Excel-compatible workbooks: the grid, its pages and what is drawn on them"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["xlsx", "excel", "ooxml", "spreadsheet", "rendering"]
+categories = ["parser-implementations", "text-processing"]
+publish = true
+
+[dependencies]
+oxoffice-layout = { workspace = true, default-features = false }
+oxoffice-xlsx-oxml.workspace = true

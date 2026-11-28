@@ -6,6 +6,7 @@ mod dimensions;
 mod layout;
 mod objects;
 mod page_setup;
+mod render;
 mod style;
 mod write;
 
@@ -485,6 +486,244 @@ impl PyWorkbook {
                 .map(|cycle| cycle.iter().map(|at| place(&at.sheet, &at.cell)).collect())
                 .collect(),
         })
+    }
+
+    /// The workbook as PDF bytes: every visible sheet (or the `sheets`
+    /// named, by name or number from 1) on its own paper, one after the other.
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn to_pdf<'py>(
+        &self,
+        py: Python<'py>,
+        sheets: Option<Vec<Bound<'py, PyAny>>>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        bundled_fonts_only: bool,
+        system_fonts: bool,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        self.to_pdf_with_diagnostics(
+            py,
+            sheets,
+            fonts,
+            font_dir,
+            font_dirs,
+            bundled_fonts_only,
+            system_fonts,
+        )
+        .map(|(bytes, _)| bytes)
+    }
+
+    /// `to_pdf` and what the render approximated or left out, as a tuple of
+    /// messages.
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn to_pdf_with_diagnostics<'py>(
+        &self,
+        py: Python<'py>,
+        sheets: Option<Vec<Bound<'py, PyAny>>>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        bundled_fonts_only: bool,
+        system_fonts: bool,
+    ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyTuple>)> {
+        let prepared = render::Prepared::new(
+            py,
+            sheets,
+            fonts,
+            font_dir,
+            font_dirs,
+            bundled_fonts_only,
+            system_fonts,
+        )?;
+        let (bytes, diagnostics) = py
+            .detach(|| {
+                self.inner
+                    .to_pdf_with_diagnostics(&prepared.refs(), &prepared.options)
+            })
+            .map_err(|error| xlsx_to_pyerr(py, error))?;
+        Ok((
+            PyBytes::new(py, &bytes),
+            render::messages(py, &diagnostics)?,
+        ))
+    }
+
+    /// How many pages the render has.
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn page_count<'py>(
+        &self,
+        py: Python<'py>,
+        sheets: Option<Vec<Bound<'py, PyAny>>>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        bundled_fonts_only: bool,
+        system_fonts: bool,
+    ) -> PyResult<usize> {
+        let prepared = render::Prepared::new(
+            py,
+            sheets,
+            fonts,
+            font_dir,
+            font_dirs,
+            bundled_fonts_only,
+            system_fonts,
+        )?;
+        py.detach(|| {
+            self.inner
+                .render_layout(&prepared.refs(), &prepared.options)
+                .map(|layout| layout.pages.len())
+        })
+        .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// The pages at the 0-based `pages` as PNG images at `dpi`, with the
+    /// render's messages.
+    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_pages_with_diagnostics<'py>(
+        &self,
+        py: Python<'py>,
+        pages: Vec<i64>,
+        dpi: f64,
+        sheets: Option<Vec<Bound<'py, PyAny>>>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        bundled_fonts_only: bool,
+        system_fonts: bool,
+    ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyTuple>)> {
+        let pages = render::check_pages(&pages)?;
+        let prepared = render::Prepared::new(
+            py,
+            sheets,
+            fonts,
+            font_dir,
+            font_dirs,
+            bundled_fonts_only,
+            system_fonts,
+        )?;
+        let (images, diagnostics) = py
+            .detach(|| {
+                self.inner.render_pages_with_diagnostics(
+                    &pages,
+                    dpi,
+                    &prepared.refs(),
+                    &prepared.options,
+                )
+            })
+            .map_err(|error| xlsx_to_pyerr(py, error))?;
+        Ok((
+            PyList::new(py, images.iter().map(|image| PyBytes::new(py, image)))?,
+            render::messages(py, &diagnostics)?,
+        ))
+    }
+
+    /// The pages at the 0-based `pages` as PNG images at `dpi`.
+    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_pages<'py>(
+        &self,
+        py: Python<'py>,
+        pages: Vec<i64>,
+        dpi: f64,
+        sheets: Option<Vec<Bound<'py, PyAny>>>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        bundled_fonts_only: bool,
+        system_fonts: bool,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.render_pages_with_diagnostics(
+            py,
+            pages,
+            dpi,
+            sheets,
+            fonts,
+            font_dir,
+            font_dirs,
+            bundled_fonts_only,
+            system_fonts,
+        )
+        .map(|(images, _)| images)
+    }
+
+    /// The page at the 0-based `page` as a PNG image, `None` past the last
+    /// page.
+    #[pyo3(signature = (page, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_page_to_png<'py>(
+        &self,
+        py: Python<'py>,
+        page: i64,
+        dpi: f64,
+        sheets: Option<Vec<Bound<'py, PyAny>>>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        bundled_fonts_only: bool,
+        system_fonts: bool,
+    ) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let page = render::check_pages(&[page])?[0];
+        let prepared = render::Prepared::new(
+            py,
+            sheets,
+            fonts,
+            font_dir,
+            font_dirs,
+            bundled_fonts_only,
+            system_fonts,
+        )?;
+        let image = py
+            .detach(|| {
+                let layout = self
+                    .inner
+                    .render_layout(&prepared.refs(), &prepared.options)?;
+                if page >= layout.pages.len() {
+                    return Ok(None);
+                }
+                oxoffice_xlsx::layout_pages_to_png(&layout, &[page], dpi)
+                    .map(|mut images| images.pop())
+            })
+            .map_err(|error| xlsx_to_pyerr(py, error))?;
+        Ok(image.map(|image| PyBytes::new(py, &image)))
+    }
+
+    /// Every page as a PNG image at `dpi`.
+    #[pyo3(signature = (dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_all_pages<'py>(
+        &self,
+        py: Python<'py>,
+        dpi: f64,
+        sheets: Option<Vec<Bound<'py, PyAny>>>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        bundled_fonts_only: bool,
+        system_fonts: bool,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let prepared = render::Prepared::new(
+            py,
+            sheets,
+            fonts,
+            font_dir,
+            font_dirs,
+            bundled_fonts_only,
+            system_fonts,
+        )?;
+        let images = py
+            .detach(|| {
+                let layout = self
+                    .inner
+                    .render_layout(&prepared.refs(), &prepared.options)?;
+                let all: Vec<usize> = (0..layout.pages.len()).collect();
+                oxoffice_xlsx::layout_pages_to_png(&layout, &all, dpi)
+            })
+            .map_err(|error| xlsx_to_pyerr(py, error))?;
+        PyList::new(py, images.iter().map(|image| PyBytes::new(py, image)))
     }
 
     /// The workbook as Markdown: `## <name>` and a table per worksheet,

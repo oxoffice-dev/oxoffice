@@ -1,0 +1,11 @@
+{
+  "file": "excel/stream.xlsx",
+  "reason": "xlsx render grid: corners, ties, rows",
+  "resources": "339478dc6a0fb3b8afdf30d15f94ff400bf1f9ab7a79ea0070cda33007506bc5",
+  "outline_and_tags": "6fea94257a87293085e2c27bc4ec93f7d51b8140fc5c485b55e34c8ec130aff5",
+  "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
+  "pages": [
+    {"page": 1, "pixels": "a98bd9292642ad3af4908048151ebcb08f2c0f7828c0aae15f75c6b019271635", "content": "6d6798e15c69995e15d47e1981e58e23e802ae28f732b317b7a3ce44e220271f", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 2, "pixels": "09abc51eeae361fcaddf9fd60c5b86a1e4a2da8b0b414e7a09b6b9bab3d4b8e6", "content": "8606494a9924305518eeac4552dade7c50ee269675f98b056bb377cf8821f1f0", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+  ]
+}

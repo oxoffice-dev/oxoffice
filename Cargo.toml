@@ -32,6 +32,7 @@ members = [
     "crates/oxoffice-xlsx-calc",
     "crates/oxoffice-xlsx",
     "crates/oxoffice-xlsx-oxml",
+    "crates/oxoffice-xlsx-layout",
     "crates/oxoffice-xlsx-cli",
     "crates/oxoffice-xlsx-py",
     "crates/oxoffice-py",
@@ -81,7 +82,8 @@ oxoffice-xlsx-calc = { path = "crates/oxoffice-xlsx-calc", version = "0.9.0" }
 oxoffice-xlsx-formula = { path = "crates/oxoffice-xlsx-formula", version = "0.9.0" }
 oxoffice-xlsx = { path = "crates/oxoffice-xlsx", version = "0.9.0", default-features = false }
 oxoffice-xlsx-oxml = { path = "crates/oxoffice-xlsx-oxml", version = "0.9.0" }
-oxoffice-xlsx-cli = { path = "crates/oxoffice-xlsx-cli", version = "0.9.0" }
+oxoffice-xlsx-layout = { path = "crates/oxoffice-xlsx-layout", version = "0.9.0" }
+oxoffice-xlsx-cli = { path = "crates/oxoffice-xlsx-cli", version = "0.9.0", default-features = false }
 oxoffice-xlsx-py = { path = "crates/oxoffice-xlsx-py", version = "0.9.0" }
 
 # External dependencies

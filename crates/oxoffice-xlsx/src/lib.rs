@@ -80,6 +80,10 @@ mod page_setup;
 mod ranges;
 mod read;
 mod recalc;
+#[cfg(feature = "render")]
+mod render;
+#[cfg(feature = "render")]
+mod render_input;
 mod save;
 mod sheet;
 mod sheet_ops;
@@ -112,19 +116,21 @@ pub use layout::{Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_calc::CalcOptions;
-pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
-pub use page_setup::{
+pub use oxoffice_xlsx_oxml::page_setup::{
     CellComments, HeaderFooter, Orientation, PageBreak, PageMargins, PageOrder, PageSetup,
     PrintErrors,
 };
-pub use read::MAX_BULK_CELLS;
-pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
-pub use save::{SaveOptions, WorkbookClass};
-pub use sheet::{SheetKind, SheetState, Worksheet};
-pub use style::{
+pub use oxoffice_xlsx_oxml::resolved_style::{
     Alignment, Border, BorderSide, Color, ColorSource, Fill, Font, GradientStop, Protection,
     ResolvedStyle,
 };
+pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
+pub use read::MAX_BULK_CELLS;
+pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
+#[cfg(feature = "render")]
+pub use render::{RenderOptions, SheetSelector, check_raster, layout_pages_to_png};
+pub use save::{SaveOptions, WorkbookClass};
+pub use sheet::{SheetKind, SheetState, Worksheet};
 pub use tables::{Table, TableColumn, TableOptions};
 pub use text::CsvOptions;
 pub use validation::{ErrorStyle, Operator, Validation, ValidationKind};

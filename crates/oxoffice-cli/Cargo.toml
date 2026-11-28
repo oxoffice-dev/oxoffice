@@ -14,7 +14,11 @@ categories = ["command-line-utilities", "parser-implementations"]
 
 [features]
 default = ["system-fonts"]
-system-fonts = ["oxoffice-docx-cli/system-fonts", "oxoffice-pptx-cli/system-fonts"]
+system-fonts = [
+    "oxoffice-docx-cli/system-fonts",
+    "oxoffice-pptx-cli/system-fonts",
+    "oxoffice-xlsx-cli/system-fonts",
+]
 
 [lib]
 name = "oxoffice_cli"
@@ -31,7 +35,7 @@ serde_json.workspace = true
 oxoffice-cli-support.workspace = true
 oxoffice-docx-cli = { workspace = true, default-features = false }
 oxoffice-pptx-cli = { workspace = true, default-features = false }
-oxoffice-xlsx-cli = { workspace = true }
+oxoffice-xlsx-cli = { workspace = true, default-features = false }
 
 [build-dependencies]
 serde_json.workspace = true

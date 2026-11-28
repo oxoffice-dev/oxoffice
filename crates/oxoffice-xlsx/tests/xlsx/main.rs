@@ -17,6 +17,7 @@ mod objects;
 mod page_setup;
 mod recalculation;
 mod refusals;
+mod render;
 mod saving;
 mod sheet_ops;
 mod signatures;

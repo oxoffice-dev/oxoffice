@@ -1,0 +1,10 @@
+{
+  "file": "excel/dates1904.xlsx",
+  "reason": "xlsx render grid: corners, ties, rows",
+  "resources": "2c228b1cafe11eb60d6fe7e9455eeb9d648d47afc67f8634b5bcdae629655217",
+  "outline_and_tags": "24afa34b2da43d0552199024b5a1f133017bfed979ab0534efe5b0b6500ab14a",
+  "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
+  "pages": [
+    {"page": 1, "pixels": "2fe1bca670aaa5e634e4b926cd89d72bc5d46eb5ece255ca2fa59390cd21e988", "content": "1ef21ce5609b93442bfc1e9f59e5986956e666c9dc4a19bfc4cefb44fa59c5f3", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+  ]
+}

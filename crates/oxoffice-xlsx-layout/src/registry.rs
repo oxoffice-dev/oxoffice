@@ -1,0 +1,45 @@
+//! What a render is made of: the rule that cuts a printed range into pages,
+//! the style overlays, the row fitters, the sources of items and the page
+//! decorators. The later pieces register theirs here, one line each, and edit
+//! no other file of the layout:
+//!
+//! | piece | registers |
+//! | --- | --- |
+//! | 3 text | a row fitter (wrap, rotation, rich text) and the text source in place of `TextSource` |
+//! | 4 pages | its break rule in place of `SimpleBreaks`, a gridlines source first, decorators for the header, footer and headings |
+//! | 5 drawings | a source after the text |
+//! | 6 formats | style overlays (rules, table styles), a source for data bars and icon sets after the fills |
+//!
+//! The order of `sources` is the order of ink: gridlines, fills, conditional
+//! fills, borders, text, drawings.
+
+use crate::ink::{BorderSource, FillSource};
+use crate::items::{ItemSource, RowFitter, StyleOverlay};
+use crate::paginate::{BreakRule, PageDecorator, SimpleBreaks};
+use crate::text::TextSource;
+
+/// The parts of a render, as a layout is asked to use them.
+pub struct Pipeline {
+    pub rule: Box<dyn BreakRule>,
+    pub overlays: Vec<Box<dyn StyleOverlay>>,
+    pub fitters: Vec<Box<dyn RowFitter>>,
+    pub sources: Vec<Box<dyn ItemSource>>,
+    pub decorators: Vec<Box<dyn PageDecorator>>,
+}
+
+impl Pipeline {
+    /// What a render of the workbook is made of today.
+    pub fn standard() -> Self {
+        Pipeline {
+            rule: Box::new(SimpleBreaks),
+            overlays: vec![],
+            fitters: vec![],
+            sources: vec![
+                Box::new(FillSource),
+                Box::new(BorderSource),
+                Box::new(TextSource),
+            ],
+            decorators: vec![],
+        }
+    }
+}

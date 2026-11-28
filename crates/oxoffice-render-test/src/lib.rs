@@ -7,4 +7,5 @@
 pub mod checks;
 pub mod fingerprint;
 pub mod pdf;
+pub mod reference;
 pub mod xml;

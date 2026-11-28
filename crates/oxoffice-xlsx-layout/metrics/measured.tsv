@@ -1,0 +1,147 @@
+# Measured in the PDFs Excel for Mac 16.115 exported (1 pixel = 1 point). "-": not measured.
+# family	size	digit width	default row	text row	source
+# digit width and default row: the font is the workbook's Normal font (answers-725 Q02: the widths of columns of 1, 5, 10, 20, 40 characters; the
+#   default row is the height of row 1 of the probe, the label in the named font: its first border sits at 18 + that height in every probe PDF; rows 2 and 3 hold Calibri text, the probe cells did not take the named font).
+# text row: the height of a row whose tallest text is this font, in a workbook whose Normal font is Calibri 11 (answers-725 Q03, sheet "fonts"; sizes up to 11 print at the 14 of the Normal font and are not a measure).
+Aptos	11	6	14	-	Q02
+Aptos Narrow	11	6	14	-	Q02
+Aptos Narrow	12	-	-	15	Q03
+Aptos Narrow	13	-	-	16	Q03
+Aptos Narrow	14	-	-	17	Q03
+Aptos Narrow	15	-	-	18	Q03
+Aptos Narrow	16	-	-	20	Q03
+Aptos Narrow	17	-	-	21	Q03
+Aptos Narrow	18	-	-	22	Q03
+Aptos Narrow	19	-	-	23	Q03
+Aptos Narrow	20	-	-	25	Q03
+Aptos Narrow	21	-	-	26	Q03
+Aptos Narrow	22	-	-	27	Q03
+Aptos Narrow	23	-	-	28	Q03
+Aptos Narrow	24	-	-	29	Q03
+Aptos Narrow	25	-	-	30	Q03
+Aptos Narrow	26	-	-	31	Q03
+Aptos Narrow	27	-	-	33	Q03
+Aptos Narrow	28	-	-	34	Q03
+Aptos Narrow	29	-	-	35	Q03
+Aptos Narrow	30	-	-	36	Q03
+Aptos Narrow	36	-	-	43	Q03
+Aptos Narrow	48	-	-	58	Q03
+Aptos Narrow	72	-	-	86	Q03
+Arial	8	4	11	-	Q02
+Arial	10	6	13	-	Q02
+Arial	11	6	14	-	Q02
+Arial	12	7	15	15	Q02 Q03
+Arial	13	-	-	15	Q03
+Arial	14	-	-	16	Q03
+Arial	15	-	-	17	Q03
+Arial	16	-	-	18	Q03
+Arial	17	-	-	20	Q03
+Arial	18	-	-	21	Q03
+Arial	19	-	-	22	Q03
+Arial	20	-	-	23	Q03
+Arial	21	-	-	24	Q03
+Arial	22	-	-	26	Q03
+Arial	23	-	-	27	Q03
+Arial	24	-	-	28	Q03
+Arial	25	-	-	29	Q03
+Arial	26	-	-	30	Q03
+Arial	27	-	-	31	Q03
+Arial	28	-	-	32	Q03
+Arial	29	-	-	33	Q03
+Arial	30	-	-	34	Q03
+Arial	36	-	-	42	Q03
+Arial	48	-	-	55	Q03
+Arial	72	-	-	82	Q03
+Calibri	9	5	12	-	Q02
+Calibri	10	5	14	-	Q02
+Calibri	11	6	14	-	Q02 and tests/render/references/excel/excel/review.pdf (columns at x = 50, 186, 322, 398; rows 14)
+Calibri	12	6	15	15	Q02 Q03
+Calibri	13	-	-	15	Q03
+Calibri	14	7	18	17	Q02 Q03
+Calibri	15	-	-	18	Q03
+Calibri	16	-	-	19	Q03
+Calibri	17	-	-	21	Q03
+Calibri	18	-	-	22	Q03
+Calibri	19	-	-	23	Q03
+Calibri	20	-	-	24	Q03
+Calibri	21	-	-	26	Q03
+Calibri	22	-	-	27	Q03
+Calibri	23	-	-	28	Q03
+Calibri	24	-	-	29	Q03
+Calibri	25	-	-	30	Q03
+Calibri	26	-	-	31	Q03
+Calibri	27	-	-	32	Q03
+Calibri	28	-	-	34	Q03
+Calibri	29	-	-	35	Q03
+Calibri	30	-	-	36	Q03
+Calibri	36	-	-	43	Q03
+Calibri	48	-	-	57	Q03
+Calibri	72	-	-	85	Q03
+Cambria	11	6	14	-	Q02
+Cambria	12	-	-	15	Q03
+Cambria	13	-	-	15	Q03
+Cambria	14	-	-	16	Q03
+Cambria	15	-	-	17	Q03
+Cambria	16	-	-	19	Q03
+Cambria	17	-	-	20	Q03
+Cambria	18	-	-	21	Q03
+Cambria	19	-	-	22	Q03
+Cambria	20	-	-	23	Q03
+Cambria	21	-	-	25	Q03
+Cambria	22	-	-	26	Q03
+Cambria	23	-	-	27	Q03
+Cambria	24	-	-	28	Q03
+Cambria	25	-	-	29	Q03
+Cambria	26	-	-	30	Q03
+Cambria	27	-	-	31	Q03
+Cambria	28	-	-	32	Q03
+Cambria	29	-	-	33	Q03
+Cambria	30	-	-	35	Q03
+Cambria	36	-	-	42	Q03
+Cambria	48	-	-	56	Q03
+Cambria	72	-	-	83	Q03
+Courier New	10	6	13	-	Q02
+Courier New	12	-	-	15	Q03
+Courier New	13	-	-	16	Q03
+Courier New	14	-	-	17	Q03
+Courier New	15	-	-	19	Q03
+Courier New	16	-	-	20	Q03
+Courier New	17	-	-	21	Q03
+Courier New	18	-	-	22	Q03
+Courier New	19	-	-	24	Q03
+Courier New	20	-	-	25	Q03
+Courier New	21	-	-	26	Q03
+Courier New	22	-	-	28	Q03
+Courier New	23	-	-	29	Q03
+Courier New	24	-	-	29	Q03
+Courier New	25	-	-	31	Q03
+Courier New	26	-	-	32	Q03
+Courier New	27	-	-	33	Q03
+Courier New	28	-	-	34	Q03
+Courier New	29	-	-	36	Q03
+Courier New	30	-	-	37	Q03
+Courier New	36	-	-	44	Q03
+Courier New	48	-	-	58	Q03
+Courier New	72	-	-	88	Q03
+Times New Roman	12	6	15	15	Q02 Q03
+Times New Roman	13	-	-	15	Q03
+Times New Roman	14	-	-	16	Q03
+Times New Roman	15	-	-	17	Q03
+Times New Roman	16	-	-	18	Q03
+Times New Roman	17	-	-	20	Q03
+Times New Roman	18	-	-	21	Q03
+Times New Roman	19	-	-	22	Q03
+Times New Roman	20	-	-	23	Q03
+Times New Roman	21	-	-	25	Q03
+Times New Roman	22	-	-	26	Q03
+Times New Roman	23	-	-	27	Q03
+Times New Roman	24	-	-	28	Q03
+Times New Roman	25	-	-	29	Q03
+Times New Roman	26	-	-	30	Q03
+Times New Roman	27	-	-	31	Q03
+Times New Roman	28	-	-	32	Q03
+Times New Roman	29	-	-	33	Q03
+Times New Roman	30	-	-	34	Q03
+Times New Roman	36	-	-	42	Q03
+Times New Roman	48	-	-	55	Q03
+Times New Roman	72	-	-	83	Q03

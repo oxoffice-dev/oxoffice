@@ -1,0 +1,13 @@
+{
+  "file": "google/budget.xlsx",
+  "reason": "xlsx render grid: corners, ties, rows",
+  "resources": "53a3b82f5b63f7aa5468ab2f37411f2a1359c2813b58250b1630f762fd5e1a5f",
+  "outline_and_tags": "83278fddde0b9bbfd9f4c42cdf29903770fb9214c7f245ac7abce44d342d2baa",
+  "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
+  "pages": [
+    {"page": 1, "pixels": "0502f50ba4767469489abc789a24e02b3790bbbdfc4c80cb1bec7c6ac4bebc07", "content": "595af64d203735875db65e6e8c03c744f6ee9f186a89d8ab26597b4db2182d5f", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"},
+    {"page": 2, "pixels": "6850e1be9ad8bf59e09c01f2caf2ec0c3f5fcc00e5aeb034f6d7814b9f956475", "content": "f419dce1de270f819184618a31cf5a6839f8ae6de60d1457884809cc82653d32", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"},
+    {"page": 3, "pixels": "76d530e4a747e691927fb923f76655042b412b027afde72cf024a7dceb3d5d45", "content": "9415c8528a228cfaa0043e53d704618e9aa8c9c08389bcda437bc4cf3eaccc2c", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
+    {"page": 4, "pixels": "7b68d3063b54a1ed0fd92cc4626ed022f769b7b8949300692ae0161626cea8a1", "content": "aff71c139ad56efae62d8f8b961da864594d95dfc4e1007a6a8fbc0e6c12fbd4", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"}
+  ]
+}
