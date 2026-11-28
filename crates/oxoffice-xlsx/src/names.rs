@@ -89,10 +89,32 @@ fn same(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
 }
 
-/// The order Excel writes `definedName` in: the name without regard to
-/// case, a workbook name before a sheet's.
+/// A letter without its accent, for the order Excel sorts names in.
+fn base_letter(c: char) -> char {
+    match c {
+        'à'..='å' => 'a',
+        'ç' => 'c',
+        'è'..='ë' => 'e',
+        'ì'..='ï' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' | 'ø' => 'o',
+        'ù'..='ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        c => c,
+    }
+}
+
+/// The order Excel writes `definedName` in (answered by Excel, Q39): the name
+/// without regard to case or accents, a built-in `_xlnm.` name by what follows
+/// its prefix, and, for one name, the sheets' own in the order of their
+/// sheets before the workbook's.
 fn sort_key(name: &str, local: Option<u32>) -> (String, i64) {
-    (name.to_lowercase(), local.map_or(-1, i64::from))
+    let lower = name.to_lowercase();
+    let plain = lower.strip_prefix("_xlnm.").unwrap_or(&lower);
+    (
+        plain.chars().map(base_letter).collect(),
+        local.map_or(i64::MAX, i64::from),
+    )
 }
 
 impl Workbook {
@@ -321,5 +343,36 @@ fn scope_text(scope: NameScope<'_>) -> String {
     match scope {
         NameScope::Workbook => "in the workbook".to_owned(),
         NameScope::Sheet(sheet) => format!("on sheet {sheet:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sort_key;
+
+    #[test]
+    fn names_sort_as_excel_wrote_them() {
+        // The order of `definedNames` in a workbook saved by Excel 16.115 (answers-724/k7/q39).
+        let written: [(&str, Option<u32>); 16] = [
+            ("_x", None),
+            ("a.b", None),
+            ("a\\b", None),
+            ("Alias", None),
+            ("Alpha", None),
+            ("Broken", None),
+            ("Constant", None),
+            ("\u{e9}", None),
+            ("Formula", None),
+            ("Naaa", None),
+            ("_xlnm.Print_Area", Some(0)),
+            ("_xlnm.Print_Area", Some(1)),
+            ("Rate", Some(0)),
+            ("Rate", Some(1)),
+            ("Rate", None),
+            ("Total", None),
+        ];
+        let keys: Vec<_> = written.iter().map(|(n, l)| sort_key(n, *l)).collect();
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
+        assert!(sort_key("zeta", None) > sort_key("Total", None));
     }
 }

@@ -101,7 +101,7 @@ fn a_name_is_defined_changed_removed_and_renamed_in_the_order_excel_writes() {
                 )
                 .unwrap()
             },
-            r#"<definedName name="Local" comment="a rate" localSheetId="1" hidden="1">0.2</definedName><definedName name="TaxRate">"#,
+            r#"<definedName name="Local" comment="a rate" localSheetId="1" hidden="1">0.2</definedName><definedName name="_xlnm.Print_Titles""#,
         ),
         (
             "a name defined again changes in place",
@@ -1276,4 +1276,57 @@ fn a_new_priority_counts_the_rules_of_the_extension_list_and_a_format_adds_no_ce
         "{styles}"
     );
     assert!(!styles.contains("<numFmts"), "{styles}");
+}
+
+#[test]
+fn defined_names_are_listed_in_the_order_excel_wrote_them() {
+    // Rows of answers-724/k7/q39: case and accents ignored, a sheet's own name before the workbook's.
+    let mut workbook =
+        Workbook::with_sheet_names(&["Sheet1".to_owned(), "Sheet2".to_owned()]).unwrap();
+    for (name, scope) in [
+        ("zeta", NameScope::Workbook),
+        ("Rate", NameScope::Workbook),
+        ("Rate", NameScope::Sheet("Sheet2")),
+        ("\u{e9}", NameScope::Workbook),
+        ("Formula", NameScope::Workbook),
+        ("Rate", NameScope::Sheet("Sheet1")),
+        ("a\\b", NameScope::Workbook),
+        ("Constant", NameScope::Workbook),
+        ("_x", NameScope::Workbook),
+        ("a.b", NameScope::Workbook),
+        ("Alias", NameScope::Workbook),
+    ] {
+        workbook
+            .define_name(name, "0", scope, NameOptions::default())
+            .unwrap();
+    }
+    let order: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|n| {
+            format!(
+                "{}{}",
+                n.name,
+                n.scope
+                    .as_deref()
+                    .map_or(String::new(), |s| format!("@{s}"))
+            )
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "_x",
+            "a.b",
+            "a\\b",
+            "Alias",
+            "Constant",
+            "\u{e9}",
+            "Formula",
+            "Rate@Sheet1",
+            "Rate@Sheet2",
+            "Rate",
+            "zeta"
+        ]
+    );
 }
