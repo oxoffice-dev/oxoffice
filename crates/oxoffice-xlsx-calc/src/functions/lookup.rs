@@ -52,6 +52,8 @@ struct Grid {
     used_rows: usize,
     used_columns: usize,
     data: Vec<Value>,
+    /// The range it was read from, when it is one.
+    origin: Option<(usize, Area)>,
 }
 
 impl Grid {
@@ -70,6 +72,7 @@ impl Grid {
             used_rows: array.rows,
             used_columns: array.columns,
             data: array.data.clone(),
+            origin: None,
         }
     }
 }
@@ -113,6 +116,7 @@ fn grid(eval: &mut Eval<'_, '_>, operand: Operand) -> Res<Result<Grid, ErrorValu
                 used_rows,
                 used_columns,
                 data,
+                origin: Some((*sheet, *area)),
             }))
         }
     }
@@ -196,6 +200,13 @@ fn binary_position<'a>(
         return None;
     }
     let positions: Vec<usize> = (0..len).filter(|i| kind(at(*i)) == wanted_kind).collect();
+    // Excel finds nothing when the first value is already past the key.
+    if let Some(&first) = positions.first() {
+        let order = compare(at(first), wanted);
+        if (ascending && order == Ordering::Greater) || (!ascending && order == Ordering::Less) {
+            return None;
+        }
+    }
     let (mut low, mut high) = (0, positions.len());
     let mut best = None;
     while low < high {
@@ -283,6 +294,10 @@ fn table_lookup(eval: &mut Eval<'_, '_>, args: &[Option<Expr>], by_row: bool) ->
         Ok(table) => table,
         Err(error) => return error_of(error),
     };
+    // An error looked up is that error: no cell is found equal to it.
+    if let Value::Error(error) = lookup {
+        return error_of(error);
+    }
     let approximate = match approximate {
         Ok(approximate) => approximate,
         Err(error) => return error_of(error),
@@ -320,18 +335,19 @@ fn table_lookup(eval: &mut Eval<'_, '_>, args: &[Option<Expr>], by_row: bool) ->
             exact_position(used, &key, &wanted, true, false)
         };
         match found {
-            Some(at) => zero_empty(
-                (if by_row {
-                    table.get(position, at)
-                } else {
-                    table.get(at, position)
-                })
-                .clone(),
-            ),
+            Some(at) => (if by_row {
+                table.get(position, at)
+            } else {
+                table.get(at, position)
+            })
+            .clone(),
             None => Value::Error(ErrorValue::Na),
         }
     });
-    value_of(result)
+    value_of(match result {
+        Value::Array(_) => zero_empty(result),
+        scalar => scalar,
+    })
 }
 
 // MATCH -----------------------------------------------------------------------
@@ -350,6 +366,9 @@ fn match_function(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand
     };
     if array.rows > 1 && array.columns > 1 {
         return error_of(ErrorValue::Na);
+    }
+    if let Value::Error(error) = lookup {
+        return error_of(error);
     }
     let len = array.used_rows.max(array.used_columns);
     let vertical = array.columns == 1;
@@ -458,8 +477,29 @@ fn xlookup(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
         Some(fallback) => eval.eval(fallback),
         None => error_of(ErrorValue::Na),
     };
+    if let Value::Error(error) = lookup {
+        return error_of(error);
+    }
     let Value::Array(lookups) = lookup else {
         return match find(&searched(lookup)) {
+            Some(at) if returns.origin.is_some() && rows * columns == 1 => {
+                // The cells themselves, as Excel gives them.
+                let (sheet, range) = returns.origin.expect("an origin");
+                let area = if vertical {
+                    Area {
+                        first_row: range.first_row + at as u32,
+                        last_row: range.first_row + at as u32,
+                        ..range
+                    }
+                } else {
+                    Area {
+                        first_column: range.first_column + at as u32,
+                        last_column: range.first_column + at as u32,
+                        ..range
+                    }
+                };
+                Ok(Operand::Ref(vec![(sheet, area)]))
+            }
             Some(at) => value_of(found(at)),
             None => missing(eval),
         };
@@ -766,12 +806,22 @@ fn offset(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     } else {
         i64::from(area.columns())
     };
-    if height < 1 || width < 1 {
+    if height == 0 || width == 0 {
         return error_of(ErrorValue::Ref);
     }
-    let first_row = i64::from(area.first_row) + numbers[0];
-    let first_column = i64::from(area.first_column) + numbers[1];
-    let (last_row, last_column) = (first_row + height - 1, first_column + width - 1);
+    // A negative height or width extends up or left from the corner.
+    let corner_row = i64::from(area.first_row) + numbers[0];
+    let corner_column = i64::from(area.first_column) + numbers[1];
+    let (first_row, last_row) = if height > 0 {
+        (corner_row, corner_row + height - 1)
+    } else {
+        (corner_row + height + 1, corner_row)
+    };
+    let (first_column, last_column) = if width > 0 {
+        (corner_column, corner_column + width - 1)
+    } else {
+        (corner_column + width + 1, corner_column)
+    };
     if first_row < 0
         || first_column < 0
         || last_row >= i64::from(MAX_ROWS)

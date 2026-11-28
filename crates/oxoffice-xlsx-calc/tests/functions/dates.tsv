@@ -76,7 +76,7 @@
 -	plain	-	EDATE(2958465,-1)	2958434
 -	plain	-	EDATE(43831,1200000)	#NUM!
 Q17	plain	-	EDATE(1,1)	32
-Q17	plain	-	EDATE(31,1)	60
+Q17	plain	-	EDATE(31,1)	59
 Q17	plain	-	EDATE(60,12)	425
 -	plain	-	EOMONTH(43831,0)	43861
 -	plain	-	EOMONTH(43831,1)	43890
@@ -87,7 +87,7 @@ Q17	plain	-	EDATE(60,12)	425
 -	plain	-	EOMONTH(2958465,0)	2958465
 -	plain	-	EOMONTH(2958465,1)	#NUM!
 Q17	plain	-	EOMONTH(1,0)	31
-Q17	plain	-	EOMONTH(32,0)	60
+Q17	plain	-	EOMONTH(32,0)	59
 -	dynamic	-	EOMONTH(43831,{0;1})	{43861;43890}
 # WEEKDAY
 -	plain	-	WEEKDAY(TODAY())	7

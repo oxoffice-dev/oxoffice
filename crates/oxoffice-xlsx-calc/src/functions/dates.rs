@@ -201,7 +201,7 @@ enum Part {
 
 fn part(env: &Env, args: &[Arg], part: Part) -> Value {
     let serial = number(&args[0]);
-    match Calendar(env.date_system).split(serial.floor() as i64) {
+    match Calendar(env.date_system).split(whole_day(serial)) {
         Some((year, month, day, _)) if serial >= 0.0 => Value::Number(match part {
             Part::Day => f64::from(day),
             Part::Month => f64::from(month),
@@ -209,6 +209,11 @@ fn part(env: &Env, args: &[Arg], part: Part) -> Value {
         }),
         _ => error(ErrorValue::Num),
     }
+}
+
+/// The day of a serial, which Excel rounds to the millisecond first.
+fn whole_day(serial: f64) -> i64 {
+    ((serial * 86_400_000.0).round() / 86_400_000.0).floor() as i64
 }
 
 fn now(env: &Env, with_time: bool) -> Value {
@@ -245,7 +250,11 @@ fn shift(env: &Env, args: &[Arg], month_end: bool) -> Value {
     if !(calendar.first_year()..=MAX_YEAR).contains(&year) {
         return error(ErrorValue::Num);
     }
-    let last = calendar.month_days(year, month);
+    // The functions of the Analysis ToolPak count February 1900 as 28 days.
+    let last = match (year, month) {
+        (1900, 2) => 28,
+        _ => calendar.month_days(year, month),
+    };
     let day = if month_end { last } else { day.min(last) };
     match calendar.serial(year, month, i64::from(day)) {
         Some(serial) => Value::Number(serial as f64),

@@ -197,7 +197,10 @@ impl<'r, 'a> Eval<'r, 'a> {
     /// The reference or name a text stands for (`INDIRECT`), as written
     /// with no cell to be relative to; anything else is `#REF!`.
     pub(crate) fn text_reference(&mut self, text: &str) -> Res<Operand> {
-        let Some(formula) = self.run.name_formula(text.trim()) else {
+        if text != text.trim() {
+            return Ok(Operand::Value(Value::Error(ErrorValue::Ref)));
+        }
+        let Some(formula) = self.run.name_formula(text) else {
             return Ok(Operand::Value(Value::Error(ErrorValue::Ref)));
         };
         if !matches!(

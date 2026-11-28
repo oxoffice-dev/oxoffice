@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use oxoffice_xlsx_formula::{ErrorValue, Expr, NameRef, Scope};
 
-use super::{error_of, shaped, value_of, zero_empty};
 use super::logic::truthy;
+use super::{error_of, shaped, value_of, zero_empty};
 use crate::eval::{Eval, Operand, Res, number_of_at};
 use crate::registry::{Arg, ArgKind, Body, Eager, Env, FunctionDef, Lazy, Registry};
 use crate::value::{ArrayValue, Value, compare, fifteen_digits};
