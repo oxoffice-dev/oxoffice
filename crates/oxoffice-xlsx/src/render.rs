@@ -247,20 +247,21 @@ impl Workbook {
                     name: sheet.name().to_owned(),
                     kind: LayoutKind::Chartsheet,
                     page_setup: sheet.page_setup()?,
-                    format: Default::default(),
-                    columns: Vec::new(),
-                    rows: Vec::new(),
-                    cells: Vec::new(),
-                    merges: Vec::new(),
-                    print_ranges: Vec::new(),
+                    ..SheetInput::default()
                 });
                 continue;
             }
             let input = sheet.render_records()?;
-            if !input.print_ranges.is_empty() {
+            // A print area says what is printed; without one the rows the
+            // sheet lists do, as far as they can be told before its cells.
+            let ranges = if input.print_ranges.is_empty() {
+                sheet.render_extent()?.into_iter().collect()
+            } else {
+                printed_ranges(&input)
+            };
+            if !ranges.is_empty() {
                 let mut ignored = oxoffice_xlsx_layout::Diagnostics::default();
                 let page = page_box(&input.page_setup, &input.name, &mut ignored);
-                let ranges = printed_ranges(&input);
                 estimate += page_estimate(&input, &ranges, &page, digit, line);
                 if estimate > MAX_PAGES {
                     return Err(refused(format!(
@@ -332,7 +333,7 @@ impl Workbook {
         options: &RenderOptions,
     ) -> Result<(Vec<Vec<u8>>, Vec<Diagnostic>)> {
         let layout = self.render_layout(fonts, options)?;
-        let images = png_pages(&layout, pages, dpi)?;
+        let images = layout_pages_to_png(&layout, pages, dpi)?;
         Ok((images, layout.diagnostics))
     }
 
@@ -348,14 +349,14 @@ impl Workbook {
         if page >= layout.pages.len() {
             return Ok(None);
         }
-        Ok(png_pages(&layout, &[page], dpi)?.pop())
+        Ok(layout_pages_to_png(&layout, &[page], dpi)?.pop())
     }
 
     /// Every page as a PNG image at `dpi`.
     pub fn render_all_pages(&self, dpi: f64, options: &RenderOptions) -> Result<Vec<Vec<u8>>> {
         let layout = self.render_layout(&[], options)?;
         let all: Vec<usize> = (0..layout.pages.len()).collect();
-        png_pages(&layout, &all, dpi)
+        layout_pages_to_png(&layout, &all, dpi)
     }
 
     /// The pages at the 0-based `pages` as PNG images at `dpi`.
@@ -398,7 +399,14 @@ pub fn check_raster(layout: &LayoutResult, pages: &[usize], dpi: f64) -> Result<
     Ok(())
 }
 
-fn png_pages(layout: &LayoutResult, pages: &[usize], dpi: f64) -> Result<Vec<Vec<u8>>> {
+/// The pages at the 0-based `pages` of a layout already made, as PNG images at
+/// `dpi`: what `render_pages` and the bindings that hold the layout draw from,
+/// so that a render is laid out once, with the fonts it was asked for.
+pub fn layout_pages_to_png(
+    layout: &LayoutResult,
+    pages: &[usize],
+    dpi: f64,
+) -> Result<Vec<Vec<u8>>> {
     check_raster(layout, pages, dpi)?;
     pages
         .iter()

@@ -299,7 +299,7 @@ impl FillSource {
 
 impl ItemSource for FillSource {
     fn items(
-        &self,
+        &mut self,
         sheet: &SheetView<'_>,
         services: &mut Services<'_, '_>,
         cells: &CellRange,
@@ -336,7 +336,7 @@ impl ItemSource for FillSource {
                         Some(style) => {
                             let range = cells_of(row, column, row, column);
                             let bounds = Self::box_of(sheet, &range);
-                            match paint_of(style, bounds, services) {
+                            match paint_of(&style, bounds, services) {
                                 Some(Painted::Solid(color)) => Some(color),
                                 Some(other) => {
                                     Self::emit(bounds, other, range, out);
@@ -396,7 +396,7 @@ impl ItemSource for FillSource {
         for merge in &merges {
             if let Some(style) = sheet.style_at(merge.first.row, merge.first.column) {
                 let bounds = Self::box_of(sheet, merge);
-                if let Some(painted) = paint_of(style, bounds, services) {
+                if let Some(painted) = paint_of(&style, bounds, services) {
                     Self::emit(bounds, painted, *merge, out);
                 }
             }
@@ -475,12 +475,29 @@ fn edge_of(side: &oxoffice_xlsx_oxml::resolved_style::BorderSide) -> Option<Edge
     })
 }
 
-/// The side that wins a shared edge: the heavier, and of two alike the
-/// second (the lower or right cell's), as `Q05` and `Q07` read from Excel
-/// (a hidden column or row between the two does not change it).
+/// The colour as the number Excel's tie between two lines of one weight
+/// seems to go by: thin red against thin blue, in either order, is blue
+/// (`Q05`, pairs 9 and 10), the colour of the smaller value. That is the one
+/// pair measured: the rule wants a probe with more colours before it is
+/// trusted (red against green, black against red, blue against black).
+fn colour_value(color: Color) -> u32 {
+    let byte = |channel: f64| (channel.clamp(0.0, 1.0) * 255.0).round() as u32;
+    byte(color.r) << 16 | byte(color.g) << 8 | byte(color.b)
+}
+
+/// The side that wins a shared edge: the heavier (`Q05` thick, medium, double,
+/// dashed and hair against thin; `Q07` across a hidden unit); of two of one
+/// weight the one with the smaller colour value, of two alike the second (the
+/// lower or right cell's).
 fn winner(first: Option<Edge>, second: Option<Edge>) -> Option<Edge> {
     match (first, second) {
-        (Some(a), Some(b)) => Some(if a.line.rank > b.line.rank { a } else { b }),
+        (Some(a), Some(b)) => Some(if a.line.rank != b.line.rank {
+            if a.line.rank > b.line.rank { a } else { b }
+        } else if a.color != b.color && colour_value(a.color) < colour_value(b.color) {
+            a
+        } else {
+            b
+        }),
         (a, b) => a.or(b),
     }
 }
@@ -617,6 +634,11 @@ fn draw(
     }
 }
 
+/// The unit after `unit` among the visible units `along`.
+fn next_along(along: &[u32], unit: u32) -> Option<u32> {
+    along.iter().find(|candidate| **candidate > unit).copied()
+}
+
 /// The borders of the cells of a page.
 pub struct BorderSource;
 
@@ -656,51 +678,47 @@ impl BorderSource {
         (units, before, after)
     }
 
-    /// The band of the line that crosses a run at one of its ends, if any:
-    /// the vertical edge at column boundary `at` for a horizontal run,
-    /// between the cells of the two rows on either side of the run; the
-    /// horizontal edge at row boundary `at` for a vertical one. A run
-    /// starts or ends where that line's band does, so the corner is drawn
-    /// once.
+    /// The lines that cross a run at one of its ends: the edge a unit
+    /// (the row above and the row below a horizontal run, the columns left
+    /// and right of a vertical one) has at the boundary `(before, after)` of
+    /// the units along the run, perpendicular to it.
     fn crossing(
         sheet: &SheetView<'_>,
         merges: &[CellRange],
         axis: Axis,
-        at: Option<u32>,
-        previous: Option<u32>,
-        next: Option<u32>,
-        beyond: Option<u32>,
-    ) -> Option<(f64, f64)> {
-        // `at` is the unit after the boundary; `beyond` the one before it.
-        let (before_unit, after_unit) = (beyond?, at?);
-        let across = [previous, next];
-        let mut band: Option<(f64, f64)> = None;
-        for unit in across.into_iter().flatten() {
-            let (before, after) = match axis {
-                // A horizontal run: a vertical edge between two columns.
-                Axis::Horizontal => ((unit, before_unit), (unit, after_unit)),
-                Axis::Vertical => ((before_unit, unit), (after_unit, unit)),
+        along: (Option<u32>, Option<u32>),
+        across: (Option<u32>, Option<u32>),
+    ) -> (Option<Edge>, Option<Edge>) {
+        let perpendicular = if axis == Axis::Horizontal {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+        let at = |unit: Option<u32>| {
+            let unit = unit?;
+            let cell = |along: Option<u32>| {
+                along.map(|along| match axis {
+                    Axis::Horizontal => (unit, along),
+                    Axis::Vertical => (along, unit),
+                })
             };
-            let perpendicular = if axis == Axis::Horizontal {
-                Axis::Vertical
-            } else {
-                Axis::Horizontal
-            };
-            if let Some(edge) =
-                edge_between(sheet, merges, perpendicular, Some(before), Some(after))
-            {
-                band = Some(match band {
-                    Some((lo, hi)) => (lo.min(edge.line.band.0), hi.max(edge.line.band.1)),
-                    None => edge.line.band,
-                });
-            }
-        }
-        band
+            edge_between(sheet, merges, perpendicular, cell(along.0), cell(along.1))
+        };
+        (at(across.0), at(across.1))
     }
 
     /// The edges of one axis: `across` are the units (rows for horizontal
     /// edges) whose boundaries are drawn, `along` the units each edge runs
     /// over.
+    ///
+    /// A run of cells with one line is one rectangle, and where a vertical
+    /// and a horizontal line meet, one of them takes the corner as Excel
+    /// draws it (`Q04`, `Q06`): a horizontal run starts after the vertical
+    /// line at its start and ends at the outer edge of the one at its end; a
+    /// vertical run starts at the outer edge of a horizontal line that begins
+    /// at it, and after one that ends at it. Without a crossing line a run
+    /// goes from its boundary to one point past the last. Of two runs that
+    /// meet, the heavier keeps the pixel they share.
     #[allow(clippy::too_many_arguments)]
     fn edges(
         sheet: &SheetView<'_>,
@@ -712,6 +730,13 @@ impl BorderSource {
         along: &[u32],
         out: &mut Vec<SheetItem>,
     ) {
+        struct Run {
+            first: u32,
+            last: u32,
+            edge: Edge,
+            start: f64,
+            end: f64,
+        }
         let g = sheet.geometry;
         let cell = |across: u32, along: u32| match axis {
             Axis::Horizontal => (across, along),
@@ -724,6 +749,10 @@ impl BorderSource {
         let along_at = |unit: u32| match axis {
             Axis::Horizontal => g.x(unit),
             Axis::Vertical => g.y(unit),
+        };
+        let visible = |unit: u32| match axis {
+            Axis::Horizontal => g.column_width(unit) > 0.0,
+            Axis::Vertical => g.row_height(unit) > 0.0,
         };
         // One boundary for each visible unit, and the last one past the end.
         let mut boundaries: Vec<(Option<u32>, Option<u32>, f64)> = Vec::new();
@@ -738,67 +767,9 @@ impl BorderSource {
         if let Some(&last) = across.last() {
             boundaries.push((Some(last), after, boundary_of(last + 1)));
         }
-        let previous_along = |unit: u32| {
-            along
-                .iter()
-                .position(|candidate| *candidate == unit)
-                .and_then(|at| at.checked_sub(1).map(|at| along[at]))
-        };
         for (previous, next, position) in boundaries {
-            // The run of cells with the same line: first, last, the edge.
-            let mut run: Option<(u32, u32, Edge)> = None;
-            let flush = |run: &mut Option<(u32, u32, Edge)>, out: &mut Vec<SheetItem>| {
-                let Some((first, last, edge)) = run.take() else {
-                    return;
-                };
-                // Where the run starts and ends: at the band of the line
-                // that crosses it, or at the boundary and one point past.
-                let first_before = previous_along(first).or_else(|| {
-                    first.checked_sub(1).filter(|unit| match axis {
-                        Axis::Horizontal => g.column_width(*unit) > 0.0,
-                        Axis::Vertical => g.row_height(*unit) > 0.0,
-                    })
-                });
-                let after_last = along
-                    .iter()
-                    .find(|unit| **unit > last)
-                    .copied()
-                    .or(Some(last + 1));
-                let starts = Self::crossing(
-                    sheet,
-                    merges,
-                    axis,
-                    Some(first),
-                    previous,
-                    next,
-                    first_before,
-                )
-                .map_or(0.0, |band| match axis {
-                    Axis::Horizontal => band.1,
-                    Axis::Vertical => band.0,
-                });
-                let ends =
-                    Self::crossing(sheet, merges, axis, after_last, previous, next, Some(last))
-                        .map_or(1.0, |band| band.1);
-                let (start, end) = (along_at(first) + starts, along_at(last + 1) + ends);
-                let (a, b) = (
-                    previous.or(next).unwrap_or(0),
-                    next.or(previous).unwrap_or(0),
-                );
-                let ((r0, c0), (r1, c1)) = match axis {
-                    Axis::Horizontal => ((a.min(b), first), (a.max(b), last)),
-                    Axis::Vertical => ((first, a.min(b)), (last, a.max(b))),
-                };
-                draw(
-                    axis,
-                    position,
-                    start,
-                    end,
-                    edge,
-                    cells_of(r0, c0, r1, c1),
-                    out,
-                );
-            };
+            // The runs of cells with the same line, in order.
+            let mut runs: Vec<Run> = Vec::new();
             for &unit in along {
                 let edge = edge_between(
                     sheet,
@@ -807,16 +778,100 @@ impl BorderSource {
                     previous.map(|across| cell(across, unit)),
                     next.map(|across| cell(across, unit)),
                 );
-                match (edge, &mut run) {
-                    (Some(edge), Some((_, last, same))) if *same == edge => *last = unit,
-                    (Some(edge), _) => {
-                        flush(&mut run, out);
-                        run = Some((unit, unit, edge));
+                match (edge, runs.last_mut()) {
+                    (Some(edge), Some(run))
+                        if run.edge == edge && next_along(along, run.last) == Some(unit) =>
+                    {
+                        run.last = unit;
                     }
-                    (None, _) => flush(&mut run, out),
+                    (Some(edge), _) => runs.push(Run {
+                        first: unit,
+                        last: unit,
+                        edge,
+                        start: 0.0,
+                        end: 0.0,
+                    }),
+                    (None, _) => {}
                 }
             }
-            flush(&mut run, out);
+            for run in &mut runs {
+                let first_before = along
+                    .iter()
+                    .position(|unit| *unit == run.first)
+                    .and_then(|at| at.checked_sub(1).map(|at| along[at]))
+                    .or_else(|| (0..run.first).rev().find(|unit| visible(*unit)));
+                let after_last = along
+                    .iter()
+                    .find(|unit| **unit > run.last)
+                    .copied()
+                    .or_else(|| Some(run.last + 1));
+                let (at_start, at_end) = (
+                    Self::crossing(
+                        sheet,
+                        merges,
+                        axis,
+                        (first_before, Some(run.first)),
+                        (previous, next),
+                    ),
+                    Self::crossing(
+                        sheet,
+                        merges,
+                        axis,
+                        (Some(run.last), after_last),
+                        (previous, next),
+                    ),
+                );
+                let hi = |edge: Option<Edge>| edge.map(|edge| edge.line.band.1);
+                let lo = |edge: Option<Edge>| edge.map(|edge| edge.line.band.0);
+                let most = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                let start = match axis {
+                    // The vertical line at the start has the corner.
+                    Axis::Horizontal => most(hi(at_start.0), hi(at_start.1)),
+                    // A line that ends here is drawn over the corner; one that
+                    // begins here is under the vertical.
+                    Axis::Vertical => match (at_start.0, at_start.1) {
+                        (None, Some(right)) => lo(Some(right)),
+                        (left, right) => most(hi(left), hi(right)),
+                    },
+                };
+                let end = most(hi(at_end.0), hi(at_end.1));
+                run.start = along_at(run.first) + start.unwrap_or(0.0);
+                run.end = along_at(run.last + 1) + end.unwrap_or(1.0);
+            }
+            // Two runs that meet share a pixel: the heavier keeps it.
+            for at in 1..runs.len() {
+                let (head, tail) = runs.split_at_mut(at);
+                let (earlier, later) = (&mut head[at - 1], &mut tail[0]);
+                if earlier.end > later.start {
+                    if earlier.edge.line.rank >= later.edge.line.rank {
+                        later.start = earlier.end;
+                    } else {
+                        earlier.end = later.start;
+                    }
+                }
+            }
+            for run in runs {
+                let (a, b) = (
+                    previous.or(next).unwrap_or(0),
+                    next.or(previous).unwrap_or(0),
+                );
+                let ((r0, c0), (r1, c1)) = match axis {
+                    Axis::Horizontal => ((a.min(b), run.first), (a.max(b), run.last)),
+                    Axis::Vertical => ((run.first, a.min(b)), (run.last, a.max(b))),
+                };
+                draw(
+                    axis,
+                    position,
+                    run.start,
+                    run.end,
+                    run.edge,
+                    cells_of(r0, c0, r1, c1),
+                    out,
+                );
+            }
         }
     }
 
@@ -867,13 +922,13 @@ impl BorderSource {
                     continue;
                 }
                 if let Some(style) = sheet.style_at(row, column) {
-                    draw_box(cells_of(row, column, row, column), style);
+                    draw_box(cells_of(row, column, row, column), &style);
                 }
             }
         }
         for merge in merges {
             if let Some(style) = sheet.style_at(merge.first.row, merge.first.column) {
-                draw_box(*merge, style);
+                draw_box(*merge, &style);
             }
         }
     }
@@ -881,7 +936,7 @@ impl BorderSource {
 
 impl ItemSource for BorderSource {
     fn items(
-        &self,
+        &mut self,
         sheet: &SheetView<'_>,
         _services: &mut Services<'_, '_>,
         cells: &CellRange,
@@ -984,6 +1039,17 @@ mod tests {
     }
 
     fn items_of(cells: Vec<CellInput>, merges: &[&str]) -> Vec<SheetItem> {
+        items_with(cells, merges, 53.0, "A1:C3")
+    }
+
+    /// The fills and borders of `region` of a sheet of columns `width` points
+    /// wide and rows 14 high.
+    fn items_with(
+        cells: Vec<CellInput>,
+        merges: &[&str],
+        width: f64,
+        region: &str,
+    ) -> Vec<SheetItem> {
         let input = SheetInput {
             name: "S".to_owned(),
             kind: SheetKind::Worksheet,
@@ -996,7 +1062,7 @@ mod tests {
             print_ranges: Vec::new(),
         };
         let geometry = SheetGeometry::new(
-            Runs::new(16_384, 53.0, &[]),
+            Runs::new(16_384, width, &[]),
             Runs::new(1_048_576, 14.0, &[]),
         );
         let merges: Vec<CellRange> = merges
@@ -1004,7 +1070,7 @@ mod tests {
             .map(|merge| CellRange::parse(merge).unwrap())
             .collect();
         let normal = crate::tests::blank_style();
-        let view = SheetView::new(&input, &geometry, &merges, &normal);
+        let view = SheetView::new(&input, &geometry, &merges, &normal, &[]);
         let mut fonts = FontManager::new_deterministic().unwrap();
         let mut metrics = Metrics::new(&mut fonts);
         let mut diagnostics = Diagnostics::default();
@@ -1012,7 +1078,7 @@ mod tests {
             metrics: &mut metrics,
             diagnostics: &mut diagnostics,
         };
-        let region = CellRange::parse("A1:C3").unwrap();
+        let region = CellRange::parse(region).unwrap();
         let mut items = Vec::new();
         FillSource.items(&view, &mut services, &region, &mut items);
         BorderSource.items(&view, &mut services, &region, &mut items);
@@ -1091,28 +1157,222 @@ mod tests {
         );
     }
 
+    /// `Q06`, the six merged ranges of the probe in one sheet (columns of 64
+    /// points, rows of 14, three by three each), against the rectangles of
+    /// Excel's export: `[x, y, width, height]` from the top-left of A1.
     #[test]
-    fn a_merged_range_has_the_fill_of_its_first_cell_and_the_borders_of_its_outline() {
-        // `Q06`: the first cell's border outlines the whole range, a line
-        // between two cells of the range is not drawn, and the cells along
-        // an edge draw their own.
-        let red = style(Some("FF0000"), |s| {
-            s.border.right = side("thin", "000000");
-            s.border.top = side("thin", "0000FF");
+    fn merged_ranges_draw_the_fill_and_outline_excel_draws() {
+        let red = |edit: &dyn Fn(&mut ResolvedStyle)| style(None, |s| edit(s));
+        let all = |rgb: &'static str| {
+            move |s: &mut ResolvedStyle| {
+                s.border.left = side("thin", rgb);
+                s.border.right = side("thin", rgb);
+                s.border.top = side("thin", rgb);
+                s.border.bottom = side("thin", rgb);
+            }
+        };
+        fn block(
+            cells: &mut Vec<CellInput>,
+            top: u32,
+            left: u32,
+            master: Arc<ResolvedStyle>,
+            others: &dyn Fn(u32, u32) -> Option<Arc<ResolvedStyle>>,
+        ) {
+            for r in 0..3 {
+                for c in 0..3 {
+                    let at = format!("{}{}", (b'A' + (left + c) as u8) as char, top + r + 1);
+                    let style = if (r, c) == (0, 0) {
+                        Some(master.clone())
+                    } else {
+                        others(r, c)
+                    };
+                    if let Some(style) = style {
+                        cells.push(cell(&at, style));
+                    }
+                }
+            }
+        }
+        let mut cells = Vec::new();
+        // a: the first cell's border alone.
+        block(&mut cells, 2, 0, red(&all("FF0000")), &|_, _| None);
+        // b: the border of the other cells alone.
+        block(&mut cells, 2, 4, red(&|_| {}), &|_, _| {
+            Some(red(&all("0000FF")))
         });
-        let blank = style(None, |s| s.border.left = side("thin", "000000"));
-        let drawn = ink(vec![cell("A1", red), cell("B1", blank)], &["A1:B1"]);
-        assert_eq!(
-            drawn,
-            [
-                // One fill over both cells.
-                ([0.0, 0.0, 107.0, 15.0], "FF0000".to_owned()),
-                // A1's top, over the cell and over B1 too, and its right
-                // edge on the range's right side; B1's own left is inside.
-                ([0.0, 0.0, 107.0, 1.0], "0000FF".to_owned()),
-                ([106.0, 0.0, 1.0, 15.0], "000000".to_owned()),
-            ]
+        // c: the outer sides on the cells along each edge, the first cell none.
+        block(&mut cells, 2, 8, red(&|_| {}), &|r, c| {
+            Some(red(&move |s| {
+                if r == 0 {
+                    s.border.top = side("thin", "000000");
+                }
+                if r == 2 {
+                    s.border.bottom = side("thin", "000000");
+                }
+                if c == 0 {
+                    s.border.left = side("thin", "000000");
+                }
+                if c == 2 {
+                    s.border.right = side("thin", "000000");
+                }
+            }))
+        });
+        // d: a yellow first cell, green others.
+        block(&mut cells, 8, 0, style(Some("FFFF00"), |_| {}), &|_, _| {
+            Some(style(Some("00FF00"), |_| {}))
+        });
+        // e: the first cell thin red all round, a thick blue left on the cell
+        // right of the middle row.
+        block(&mut cells, 8, 4, red(&all("FF0000")), &|_, _| None);
+        cells.push(cell(
+            "H10",
+            red(&|s| s.border.left = side("thick", "0000FF")),
+        ));
+        // f: a thick bottom on the first cell, a thin red top on the cell below.
+        block(
+            &mut cells,
+            8,
+            9,
+            red(&|s| s.border.bottom = side("thick", "000000")),
+            &|_, _| None,
         );
+        cells.push(cell("J12", red(&|s| s.border.top = side("thin", "FF0000"))));
+        cells.sort_by_key(|cell| (cell.row, cell.column));
+        let merges = ["A3:C5", "E3:G5", "I3:K5", "A9:C11", "E9:G11", "J9:L11"];
+        let mut drawn: Vec<([f64; 4], String)> = items_with(cells, &merges, 64.0, "A1:N14")
+            .into_iter()
+            .filter_map(|item| match item.element {
+                PositionedElement::FilledRect { rect, color } => Some((
+                    [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height],
+                    color.to_hex(),
+                )),
+                _ => None,
+            })
+            .collect();
+        drawn.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        let (red, blue, black, yellow) = ("FF0000", "0000FF", "000000", "FFFF00");
+        let mut expected: Vec<([f64; 4], String)> = [
+            ([0.0, 112.0, 193.0, 155.0], yellow),
+            ([1.0, 28.0, 193.0, 29.0], red),
+            ([320.0, 28.0, 449.0, 29.0], blue),
+            ([1.0, 70.0, 193.0, 71.0], red),
+            ([257.0, 70.0, 449.0, 71.0], blue),
+            ([256.0, 42.0, 257.0, 71.0], blue),
+            ([448.0, 29.0, 449.0, 71.0], blue),
+            ([448.0, 113.0, 449.0, 126.0], red),
+            ([447.0, 126.0, 450.0, 141.0], blue),
+            ([257.0, 154.0, 449.0, 155.0], red),
+            ([0.0, 28.0, 1.0, 71.0], red),
+            ([192.0, 29.0, 193.0, 71.0], red),
+            ([448.0, 141.0, 449.0, 155.0], red),
+            ([704.0, 29.0, 705.0, 71.0], black),
+            ([256.0, 112.0, 257.0, 155.0], red),
+            ([512.0, 42.0, 513.0, 71.0], black),
+            ([576.0, 28.0, 705.0, 29.0], black),
+            ([513.0, 70.0, 705.0, 71.0], black),
+            ([257.0, 112.0, 449.0, 113.0], red),
+            ([576.0, 153.0, 769.0, 156.0], black),
+        ]
+        .into_iter()
+        .map(|(rect, color)| (rect, color.to_owned()))
+        .collect();
+        expected.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        assert_eq!(drawn, expected);
+    }
+
+    /// `Q05` pairs 9 and 10 (thin red against thin blue, then the reverse), on
+    /// a vertical and a horizontal edge: Excel draws blue both times.
+    #[test]
+    fn two_lines_of_one_weight_are_decided_by_colour_not_by_position() {
+        for (first, second) in [("FF0000", "0000FF"), ("0000FF", "FF0000")] {
+            let drawn = ink(
+                vec![
+                    cell(
+                        "A1",
+                        style(None, |s| {
+                            s.border.right = side("thin", first);
+                            s.border.bottom = side("thin", first);
+                        }),
+                    ),
+                    cell("B1", style(None, |s| s.border.left = side("thin", second))),
+                    cell("A2", style(None, |s| s.border.top = side("thin", second))),
+                ],
+                &[],
+            );
+            assert_eq!(
+                drawn,
+                [
+                    ([0.0, 14.0, 54.0, 1.0], "0000FF".to_owned()),
+                    ([53.0, 0.0, 1.0, 15.0], "0000FF".to_owned()),
+                ],
+                "{first} then {second}"
+            );
+        }
+        // A heavier line wins whatever its colour, or its cell.
+        let drawn = ink(
+            vec![
+                cell(
+                    "A1",
+                    style(None, |s| s.border.right = side("medium", "FF0000")),
+                ),
+                cell(
+                    "B1",
+                    style(None, |s| s.border.left = side("thin", "0000FF")),
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(drawn, [([52.0, 0.0, 2.0, 15.0], "FF0000".to_owned())]);
+    }
+
+    /// `Q04`: the cycle of dash and gap of each style that has one, thin
+    /// (1 point) or medium (2), each dash a rectangle of its own.
+    #[test]
+    fn a_dashed_border_is_a_run_of_rectangles_in_the_cycle_excel_draws() {
+        for (name, height, widths, gaps) in [
+            ("dashed", 1.0, &[3.0][..], &[1.0][..]),
+            ("mediumDashed", 2.0, &[9.0], &[3.0]),
+            ("dashDot", 1.0, &[9.0, 3.0], &[3.0]),
+            ("mediumDashDot", 2.0, &[9.0, 3.0], &[3.0]),
+            ("dashDotDot", 1.0, &[9.0, 3.0, 3.0], &[3.0]),
+            ("mediumDashDotDot", 2.0, &[9.0, 3.0, 3.0], &[3.0]),
+            ("slantDashDot", 1.0, &[11.0, 5.0], &[1.0]),
+        ] {
+            let items = items_with(
+                vec![cell(
+                    "A1",
+                    style(None, |s| s.border.top = side(name, "000000")),
+                )],
+                &[],
+                200.0,
+                "A1:A1",
+            );
+            let rects: Vec<Rect> = items
+                .iter()
+                .filter_map(|item| match &item.element {
+                    PositionedElement::FilledRect { rect, .. }
+                        if rect.width > 1.0 || rect.height == height =>
+                    {
+                        Some(*rect)
+                    }
+                    _ => None,
+                })
+                .filter(|rect| rect.height == height && rect.y <= 0.0 + 1.0)
+                .collect();
+            // Leave out the first and the last, which the ends cut.
+            let inner = &rects[1..rects.len() - 1];
+            assert!(inner.len() >= 6, "{name}: {rects:?}");
+            for (at, rect) in inner.iter().enumerate() {
+                assert_eq!(
+                    rect.width,
+                    widths[(at + 1) % widths.len()],
+                    "{name} dash {at}"
+                );
+            }
+            for (at, pair) in inner.windows(2).enumerate() {
+                let gap = pair[1].x - (pair[0].x + pair[0].width);
+                assert_eq!(gap, gaps[(at + 1) % gaps.len()], "{name} gap {at}");
+            }
+        }
     }
 
     #[test]

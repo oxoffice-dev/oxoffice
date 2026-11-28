@@ -11,7 +11,7 @@ use oxoffice_layout::PositionedElement;
 use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
-use crate::items::{Diagnostics, Services};
+use crate::items::{Diagnostics, PageRegion, Services};
 use crate::view::SheetView;
 
 /// The cap of pages of one render.
@@ -30,9 +30,28 @@ pub struct PageBox {
     pub printable_height: f64,
 }
 
+/// One block of a page, before it is placed: its cells and where its first
+/// cell lands on the paper.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanPart {
+    pub cells: CellRange,
+    /// The paper point, in points from the top-left of the page, where the top-left
+    /// of the block's first cell goes.
+    pub origin: (f64, f64),
+}
+
+/// A page: the blocks it holds (the body, the print titles repeated before
+/// it) and its scale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePlan {
+    pub parts: Vec<PlanPart>,
+    /// 1.0 at 100 %.
+    pub scale: f64,
+}
+
 /// Cuts a printed range into pages, in the order they print.
 pub trait BreakRule {
-    fn cut(&self, sheet: &SheetView<'_>, range: &CellRange, page: &PageBox) -> Vec<CellRange>;
+    fn cut(&self, sheet: &SheetView<'_>, range: &CellRange, page: &PageBox) -> Vec<PagePlan>;
 }
 
 /// What a page decorator knows of the page it draws on.
@@ -45,14 +64,19 @@ pub struct PageInfo<'a> {
     pub page_in_sheet: usize,
     pub pages_in_sheet: usize,
     pub page: PageBox,
-    pub cells: CellRange,
+    pub plan: &'a PagePlan,
+    /// Where each block of the page is and what moves it to the paper.
+    pub region: &'a PageRegion,
+    pub view: &'a SheetView<'a>,
 }
 
 /// Draws on a page what belongs to the page, not to a cell: header, footer,
-/// headings, gridlines. Its elements are in paper coordinates.
+/// headings. Its elements are in paper coordinates, drawn over everything the
+/// sources drew; what must sit under the cells (gridlines) is a source placed
+/// first.
 pub trait PageDecorator {
     fn decorate(
-        &self,
+        &mut self,
         info: &PageInfo<'_>,
         services: &mut Services<'_, '_>,
         out: &mut Vec<PositionedElement>,
@@ -82,7 +106,7 @@ fn band_end(
 pub struct SimpleBreaks;
 
 impl BreakRule for SimpleBreaks {
-    fn cut(&self, sheet: &SheetView<'_>, range: &CellRange, page: &PageBox) -> Vec<CellRange> {
+    fn cut(&self, sheet: &SheetView<'_>, range: &CellRange, page: &PageBox) -> Vec<PagePlan> {
         let g = sheet.geometry;
         let mut column_bands = Vec::new();
         let mut column = range.first.column;
@@ -121,7 +145,13 @@ impl BreakRule for SimpleBreaks {
         let mut pages = Vec::new();
         for &(c0, c1) in &column_bands {
             for &(r0, r1) in &row_bands {
-                pages.push(CellRange::new(CellRef::new(r0, c0), CellRef::new(r1, c1)));
+                pages.push(PagePlan {
+                    parts: vec![PlanPart {
+                        cells: CellRange::new(CellRef::new(r0, c0), CellRef::new(r1, c1)),
+                        origin: (page.left, page.top),
+                    }],
+                    scale: 1.0,
+                });
             }
         }
         pages
@@ -185,11 +215,11 @@ mod tests {
             Runs::new(MAX_ROWS, 14.0, rows),
         );
         let normal = blank_style();
-        let view = SheetView::new(&input, &geometry, &[], &normal);
+        let view = SheetView::new(&input, &geometry, &[], &normal, &[]);
         SimpleBreaks
             .cut(&view, &CellRange::parse(range).unwrap(), &page)
             .iter()
-            .map(ToString::to_string)
+            .map(|plan| plan.parts[0].cells.to_string())
             .collect()
     }
 

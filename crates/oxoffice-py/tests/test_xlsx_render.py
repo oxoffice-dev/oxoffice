@@ -34,3 +34,15 @@ def test_sheets_are_named_by_their_name_or_number_and_refusals_say_why():
         wb.render_pages([98], 36)
     with pytest.raises(TypeError):
         wb.to_pdf(sheets=[True])
+
+
+def test_the_images_are_drawn_from_the_fonts_the_caller_passed_like_the_pdf():
+    fonts_dir = Path(__file__).resolve().parents[2] / "oxoffice-layout" / "fonts"
+    mono = [("Calibri", (fonts_dir / "LiberationMono-Regular.ttf").read_bytes())]
+    wb = oxlsx.Workbook(CORPUS / "excel" / "review.xlsx")
+    plain = wb.render_page_to_png(0, 36)
+    with_font = wb.render_page_to_png(0, 36, fonts=mono)
+    assert plain != with_font
+    assert wb.render_all_pages(36, fonts=mono)[0] == with_font
+    assert wb.render_pages([0], 36, fonts=mono)[0] == with_font
+    assert wb.to_pdf(fonts=mono) != wb.to_pdf()

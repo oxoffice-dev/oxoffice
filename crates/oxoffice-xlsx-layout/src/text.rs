@@ -175,7 +175,7 @@ impl TextSource {
 
 impl ItemSource for TextSource {
     fn items(
-        &self,
+        &mut self,
         sheet: &SheetView<'_>,
         services: &mut Services<'_, '_>,
         cells: &CellRange,

@@ -94,6 +94,22 @@ fn a_render_that_cannot_be_made_exits_with_one_and_says_how_to_go_on() {
             vec!["convert", multi, "-t", "gif", "-o", out],
             "Unknown format: gif",
         ),
+        (
+            vec!["convert", multi, "-t", "png", "-o", out, "--pages", "0"],
+            "invalid one-based range component: \"0\"",
+        ),
+        (
+            vec!["convert", multi, "-t", "png", "-o", out, "--pages", "3-1"],
+            "invalid one-based range component: \"3-1\"",
+        ),
+        (
+            vec!["convert", multi, "-t", "png", "-o", out, "--pages", ","],
+            "invalid one-based range component: \"\"",
+        ),
+        (
+            vec!["convert", multi, "-t", "png", "-o", out, "--dpi", "601"],
+            "from above 0 to 600, not 601",
+        ),
     ] {
         let output = oxoffice(&args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
@@ -108,4 +124,25 @@ fn a_render_that_cannot_be_made_exits_with_one_and_says_how_to_go_on() {
     assert_eq!(std::fs::read(out).unwrap(), b"kept");
     let output = oxoffice(&["convert", multi, "-t", "pdf", "-o", multi, "--force"]);
     assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn render_keeps_an_image_that_exists_unless_forced() {
+    let dir = folder("keep");
+    let review = corpus("excel/review.xlsx");
+    let review = review.to_str().unwrap();
+    let folder = dir.to_str().unwrap();
+    let args = [
+        "render", review, "-o", folder, "--pages", "1", "--dpi", "36",
+    ];
+    assert!(oxoffice(&args).status.success());
+    let image = dir.join("review_page1.png");
+    std::fs::write(&image, b"kept").unwrap();
+    let output = oxoffice(&args);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("output already exists"));
+    assert_eq!(std::fs::read(&image).unwrap(), b"kept");
+    let forced = oxoffice(&[&args[..], &["--force"]].concat());
+    assert!(forced.status.success());
+    assert!(std::fs::read(&image).unwrap().starts_with(b"\x89PNG"));
 }

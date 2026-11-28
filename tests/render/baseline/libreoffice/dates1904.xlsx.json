@@ -1,10 +1,10 @@
 {
   "file": "libreoffice/dates1904.xlsx",
-  "reason": "xlsx render grid, first baselines",
-  "resources": "0594ef9d620965a519b3758920de583e62b9abab14604cc17e680eb6783c7590",
+  "reason": "xlsx render grid: corners, ties, rows",
+  "resources": "03d7f5735c6c20200507c9083bee568e6ff5c7e1f5343f32cd08ed55ded00dc8",
   "outline_and_tags": "24afa34b2da43d0552199024b5a1f133017bfed979ab0534efe5b0b6500ab14a",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "833c8edb87a0cb54dd44984a834de662a08243b693e44e7c5b42d9839e36b86a", "content": "ed7c9fd0864e000673f10e5c9dc3664e74bb14a69d4c7ac9d74a3cb043884557", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+    {"page": 1, "pixels": "833c8edb87a0cb54dd44984a834de662a08243b693e44e7c5b42d9839e36b86a", "content": "e4bc330e34a113d9e73b95194db38a3bf38e6311601a08120999ff7a4c9f1ce9", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
   ]
 }

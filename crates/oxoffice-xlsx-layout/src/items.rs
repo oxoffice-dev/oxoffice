@@ -2,15 +2,18 @@
 //! top-left of A1), each with its bounds and the cell range it belongs to,
 //! and the one function that places an item on a page.
 //!
-//! These are the extension points of the later pieces: a source of items
-//! (cell text, drawings, conditional format marks) implements [`ItemSource`]
-//! and is registered in [`crate::sources`]; the paginator does the rest.
+//! These are the extension points of the later pieces; the crate README says
+//! which piece uses which, and `registry.rs` is where each is registered.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use oxoffice_layout::{GroupElement, Path, PositionedElement, Rect, Transform};
 use oxoffice_xlsx_oxml::CellRange;
+use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
+use crate::geometry::SheetGeometry;
+use crate::input::{CellInput, SheetInput, WorkbookInput};
 use crate::metrics::Metrics;
 use crate::view::SheetView;
 
@@ -24,16 +27,26 @@ pub struct SheetItem {
     pub element: PositionedElement,
 }
 
+/// One block of cells on a page: the body, or the titles repeated above or
+/// left of it.
+#[derive(Clone, Debug)]
+pub struct PagePart {
+    /// The cells of the block.
+    pub cells: CellRange,
+    /// What of the sheet the block shows, in sheet coordinates: the cells
+    /// with the pixel and the border width a cell's lines may lie beyond it.
+    pub clip: Rect,
+    /// What moves a sheet point to its place on the paper, after the scale:
+    /// `paper = scale * sheet + offset`.
+    pub offset: (f64, f64),
+}
+
 /// What a page shows of the sheet and where it goes on the paper.
 #[derive(Clone, Debug)]
 pub struct PageRegion {
-    /// The cells of the page.
-    pub cells: CellRange,
-    /// What of the sheet the page shows, in sheet coordinates: the cells
-    /// with the pixel and the border width a cell's lines may lie beyond it.
-    pub clip: Rect,
-    /// What moves a sheet point to its place on the paper.
-    pub offset: (f64, f64),
+    pub parts: Vec<PagePart>,
+    /// The page's scale (1.0 at 100 %).
+    pub scale: f64,
 }
 
 /// Diagnostics, each told once, in the order first told.
@@ -73,14 +86,52 @@ pub struct Services<'a, 'f> {
 /// A source of items: for the cells of a page, the items that belong to
 /// them. An item may reach past the page (an overflowing text, a drawing
 /// that crosses a break): [`clip_to_page`] cuts it.
+///
+/// A source is made once for a render and kept across its sheets and pages,
+/// so range-wide state (the extremes a colour scale needs, the anchors of
+/// a sheet) is computed in [`ItemSource::begin_sheet`] and read by every page.
 pub trait ItemSource {
+    /// A render starts: what a source reads of the workbook as a whole.
+    fn begin_workbook(&mut self, _input: &WorkbookInput) {}
+
+    /// A sheet starts, before any of its pages.
+    fn begin_sheet(&mut self, _sheet: &SheetView<'_>, _services: &mut Services<'_, '_>) {}
+
+    /// The items of the `cells` of one page.
     fn items(
-        &self,
+        &mut self,
         sheet: &SheetView<'_>,
         services: &mut Services<'_, '_>,
         cells: &CellRange,
         out: &mut Vec<SheetItem>,
     );
+}
+
+/// Changes the style a cell has before anything is drawn of it: a `dxf` of a
+/// conditional format or a table style gives a cell its fill, border, font or
+/// number format. Every source reads styles through
+/// [`SheetView::style_at`], which applies the overlays in order.
+pub trait StyleOverlay {
+    /// A sheet starts: the rules of the overlay are read for it.
+    fn begin_sheet(&mut self, _input: &SheetInput, _geometry: &SheetGeometry) {}
+
+    /// The style of a cell once changed, or `None` when the overlay leaves it
+    /// as it is. `base` is the style so far, `None` for a cell that has none.
+    fn apply(&self, row: u32, column: u32, base: Option<&ResolvedStyle>) -> Option<ResolvedStyle>;
+}
+
+/// Fits a row to what its cells need beyond their font: wrapped lines,
+/// rotated text, rich runs, a conditional number format that changes the text.
+pub trait RowFitter {
+    /// The height, in points, the cells of one row need, or `None` when the
+    /// row is none of this fitter's. The row takes the tallest answer and the
+    /// height of its fonts.
+    fn fit(
+        &mut self,
+        sheet: &SheetInput,
+        metrics: &mut Metrics<'_>,
+        cells: &[&CellInput],
+    ) -> Option<f64>;
 }
 
 fn intersection(a: Rect, b: Rect) -> Option<Rect> {
@@ -174,30 +225,68 @@ fn translated(element: &PositionedElement, dx: f64, dy: f64) -> PositionedElemen
     }
 }
 
-/// An item as the page shows it, in paper coordinates, or `None` when the
-/// page shows none of it. An item inside the page's clip is moved as it
-/// is; a filled rectangle is cut to the clip; anything else that crosses
-/// the clip is drawn in a group clipped to it.
-pub fn clip_to_page(item: &SheetItem, region: &PageRegion) -> Option<PositionedElement> {
-    let (dx, dy) = region.offset;
-    if contains(region.clip, item.bounds) {
-        return Some(translated(&item.element, dx, dy));
-    }
-    intersection(item.bounds, region.clip)?;
-    if let PositionedElement::FilledRect { rect, color } = &item.element {
-        let cut = intersection(*rect, region.clip)?;
-        return Some(PositionedElement::FilledRect {
-            rect: moved(cut, dx, dy),
-            color: *color,
-        });
+/// An item as the page shows it, in paper coordinates: for each part of the
+/// page that holds its cells, nothing when the item lies outside the part's
+/// clip. At a scale of 1 an item inside the clip is moved as it is, and a
+/// filled rectangle is cut to the clip; anything else that crosses the clip,
+/// or any item at another scale, is drawn in a group (scaled and moved, clipped
+/// to the part when it crosses the clip).
+pub fn clip_to_page(item: &SheetItem, region: &PageRegion) -> Vec<PositionedElement> {
+    region
+        .parts
+        .iter()
+        .filter(|part| part.cells.intersects(&item.cells))
+        .filter_map(|part| clip_to_part(item, part, region.scale))
+        .collect()
+}
+
+fn clip_to_part(item: &SheetItem, part: &PagePart, scale: f64) -> Option<PositionedElement> {
+    let (dx, dy) = part.offset;
+    let inside = contains(part.clip, item.bounds);
+    if scale == 1.0 {
+        if inside {
+            return Some(translated(&item.element, dx, dy));
+        }
+        intersection(item.bounds, part.clip)?;
+        if let PositionedElement::FilledRect { rect, color } = &item.element {
+            let cut = intersection(*rect, part.clip)?;
+            return Some(PositionedElement::FilledRect {
+                rect: moved(cut, dx, dy),
+                color: *color,
+            });
+        }
+    } else if !inside {
+        intersection(item.bounds, part.clip)?;
     }
     Some(PositionedElement::Group(GroupElement {
-        transform: translation(dx, dy),
-        clip: Some(Path::rect(region.clip)),
+        transform: Transform {
+            a: scale,
+            d: scale,
+            e: dx,
+            f: dy,
+            ..Transform::IDENTITY
+        },
+        clip: (!inside).then(|| Path::rect(part.clip)),
         opacity: 1.0,
         effects: Vec::new(),
         children: vec![item.element.clone()],
     }))
+}
+
+/// Styles of a cell, as an overlay chain gives them.
+pub(crate) fn overlaid<'a>(
+    overlays: &[Box<dyn StyleOverlay>],
+    row: u32,
+    column: u32,
+    base: Option<&'a ResolvedStyle>,
+) -> Option<Cow<'a, ResolvedStyle>> {
+    let mut style: Option<Cow<'a, ResolvedStyle>> = base.map(Cow::Borrowed);
+    for overlay in overlays {
+        if let Some(changed) = overlay.apply(row, column, style.as_deref()) {
+            style = Some(Cow::Owned(changed));
+        }
+    }
+    style
 }
 
 #[cfg(test)]
@@ -223,25 +312,29 @@ mod tests {
         }
     }
 
-    fn region() -> PageRegion {
+    fn region(scale: f64) -> PageRegion {
         PageRegion {
-            cells: CellRange::new(CellRef::new(0, 0), CellRef::new(3, 3)),
-            clip: rect(100.0, 50.0, 200.0, 100.0),
-            offset: (-50.0, 4.0),
+            parts: vec![PagePart {
+                cells: CellRange::new(CellRef::new(0, 0), CellRef::new(3, 3)),
+                clip: rect(100.0, 50.0, 200.0, 100.0),
+                offset: (-50.0, 4.0),
+            }],
+            scale,
         }
+    }
+
+    fn fill(bounds: Rect) -> SheetItem {
+        item(
+            bounds,
+            PositionedElement::FilledRect {
+                rect: bounds,
+                color: Color::BLACK,
+            },
+        )
     }
 
     #[test]
     fn an_item_is_moved_cut_wrapped_or_left_out() {
-        let fill = |bounds: Rect| {
-            item(
-                bounds,
-                PositionedElement::FilledRect {
-                    rect: bounds,
-                    color: Color::BLACK,
-                },
-            )
-        };
         let line = item(
             rect(90.0, 60.0, 40.0, 1.0),
             PositionedElement::Line {
@@ -252,38 +345,72 @@ mod tests {
                 dash_pattern: None,
             },
         );
-        let region = region();
+        let region = region(1.0);
         // Inside: moved by the offset.
         assert_eq!(
             clip_to_page(&fill(rect(110.0, 60.0, 20.0, 10.0)), &region),
-            Some(PositionedElement::FilledRect {
+            [PositionedElement::FilledRect {
                 rect: rect(60.0, 64.0, 20.0, 10.0),
                 color: Color::BLACK
-            })
+            }]
         );
         // Across the left edge: a filled rectangle is cut.
         assert_eq!(
             clip_to_page(&fill(rect(80.0, 60.0, 40.0, 10.0)), &region),
-            Some(PositionedElement::FilledRect {
+            [PositionedElement::FilledRect {
                 rect: rect(50.0, 64.0, 20.0, 10.0),
                 color: Color::BLACK
-            })
+            }]
         );
         // Outside, or only touching the clip: nothing.
-        assert_eq!(
-            clip_to_page(&fill(rect(300.0, 60.0, 20.0, 10.0)), &region),
-            None
-        );
-        assert_eq!(
-            clip_to_page(&fill(rect(60.0, 60.0, 40.0, 10.0)), &region),
-            None
-        );
+        assert!(clip_to_page(&fill(rect(300.0, 60.0, 20.0, 10.0)), &region).is_empty());
+        assert!(clip_to_page(&fill(rect(60.0, 60.0, 40.0, 10.0)), &region).is_empty());
         // Another element across an edge: a group clipped to the page.
-        let Some(PositionedElement::Group(group)) = clip_to_page(&line, &region) else {
+        let drawn = clip_to_page(&line, &region);
+        let [PositionedElement::Group(group)] = drawn.as_slice() else {
             panic!("a clipped group");
         };
-        assert_eq!(group.clip, Some(Path::rect(region.clip)));
+        assert_eq!(group.clip, Some(Path::rect(region.parts[0].clip)));
         assert_eq!((group.transform.e, group.transform.f), (-50.0, 4.0));
         assert_eq!(group.children.len(), 1);
+    }
+
+    #[test]
+    fn a_scaled_page_draws_an_item_in_a_scaled_group_and_a_page_of_parts_asks_each_for_its_cells() {
+        // At 50 % even an item inside the clip is a group, scaled and moved.
+        let scaled = region(0.5);
+        let drawn = clip_to_page(&fill(rect(110.0, 60.0, 20.0, 10.0)), &scaled);
+        let [PositionedElement::Group(group)] = drawn.as_slice() else {
+            panic!("a scaled group");
+        };
+        assert_eq!(
+            (
+                group.transform.a,
+                group.transform.d,
+                group.transform.e,
+                group.transform.f
+            ),
+            (0.5, 0.5, -50.0, 4.0)
+        );
+        assert!(group.clip.is_none());
+        // Two parts (titles above the body): an item is drawn by the part
+        // that holds its cells, once, whatever the other part's clip reaches.
+        let mut two = region(1.0);
+        two.parts.push(PagePart {
+            cells: CellRange::new(CellRef::new(10, 0), CellRef::new(12, 3)),
+            clip: rect(100.0, 50.0, 200.0, 100.0),
+            offset: (0.0, 0.0),
+        });
+        let drawn = clip_to_page(&fill(rect(110.0, 60.0, 20.0, 10.0)), &two);
+        assert_eq!(drawn.len(), 1);
+        let mut below = fill(rect(110.0, 60.0, 20.0, 10.0));
+        below.cells = CellRange::new(CellRef::new(11, 1), CellRef::new(11, 1));
+        assert_eq!(
+            clip_to_page(&below, &two),
+            [PositionedElement::FilledRect {
+                rect: rect(110.0, 60.0, 20.0, 10.0),
+                color: Color::BLACK
+            }]
+        );
     }
 }

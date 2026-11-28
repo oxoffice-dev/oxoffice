@@ -90,7 +90,9 @@ impl Worksheet<'_> {
                     .flatten()
                     .filter(|style| *style != 0)
                     .map(|style| Arc::clone(&table.get(style).style));
-                if row.ht().is_some() || row.hidden() || style.is_some() {
+                // Under `zeroHeight` the rows the file lists are the ones that
+                // show, so every listed row is a record.
+                if row.ht().is_some() || row.hidden() || style.is_some() || format.zero_height {
                     rows.push(RowRecord {
                         row: number,
                         height: row.ht(),
@@ -108,10 +110,30 @@ impl Worksheet<'_> {
             format,
             columns,
             rows,
-            cells: Vec::new(),
             merges: self.merged_ranges()?,
             print_ranges,
+            ..SheetInput::default()
         })
+    }
+
+    /// A lower bound of what a sheet without a print area prints, read before
+    /// any cell: from A1 to the last row the sheet lists, and the last column
+    /// its `dimension` says. It cuts a render that would only stop at the
+    /// page cap after reading every cell.
+    pub(crate) fn render_extent(&self) -> Result<Option<CellRange>> {
+        let last_row = self.row_numbers()?.last().copied();
+        let Some(last_row) = last_row else {
+            return Ok(None);
+        };
+        let last_column = self
+            .render_child("dimension")?
+            .and_then(|dimension| dimension.tag.get("ref"))
+            .and_then(|reference| CellRange::parse(&reference))
+            .map_or(0, |range| range.last.column);
+        Ok(Some(CellRange::new(
+            CellRef::new(0, 0),
+            CellRef::new(last_row, last_column),
+        )))
     }
 
     /// The cells the sheet writes inside `ranges` (every cell when there are
@@ -149,7 +171,7 @@ impl Worksheet<'_> {
                     let read = reader.cell(address, Some(&row), Some(cell), lookup.find(column))?;
                     *budget = budget.checked_sub(1).ok_or_else(|| {
                         Error::Refused(format!(
-                            "{} holds more than {MAX_BULK_CELLS} cells to print: render fewer sheets (CLI --sheet) or set a print area",
+                            "the printed ranges hold more than {MAX_BULK_CELLS} cells (sheet {} went over): render fewer sheets (CLI --sheet) or set a print area",
                             self.name()
                         ))
                     })?;

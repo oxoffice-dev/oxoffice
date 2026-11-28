@@ -51,7 +51,7 @@ impl ColorSource {
 }
 
 /// The font of a style.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Font {
     pub name: Option<String>,
     /// In points.
@@ -154,4 +154,81 @@ pub struct ResolvedStyle {
     pub protection: Protection,
     /// The name of the cell style the record follows (`Normal`).
     pub style_name: Option<String>,
+}
+
+impl Default for Fill {
+    /// No fill: the pattern `none`.
+    fn default() -> Self {
+        Fill::Pattern {
+            pattern: "none".to_owned(),
+            foreground: None,
+            background: None,
+        }
+    }
+}
+
+impl Default for BorderSide {
+    /// No line.
+    fn default() -> Self {
+        BorderSide {
+            style: "none".to_owned(),
+            color: None,
+        }
+    }
+}
+
+impl Default for Border {
+    /// No line on any side, no diagonal.
+    fn default() -> Self {
+        Border {
+            left: BorderSide::default(),
+            right: BorderSide::default(),
+            top: BorderSide::default(),
+            bottom: BorderSide::default(),
+            diagonal: BorderSide::default(),
+            diagonal_up: false,
+            diagonal_down: false,
+        }
+    }
+}
+
+impl Default for Alignment {
+    /// General, bottom, no wrap, no indent, no rotation.
+    fn default() -> Self {
+        Alignment {
+            horizontal: "general".to_owned(),
+            vertical: "bottom".to_owned(),
+            wrap_text: false,
+            shrink_to_fit: false,
+            indent: 0,
+            text_rotation: 0,
+            reading_order: 0,
+        }
+    }
+}
+
+impl Default for Protection {
+    /// Locked, not hidden.
+    fn default() -> Self {
+        Protection {
+            locked: true,
+            hidden: false,
+        }
+    }
+}
+
+impl Default for ResolvedStyle {
+    /// The style of a cell that says nothing: General, no font properties, no
+    /// fill, no border.
+    fn default() -> Self {
+        ResolvedStyle {
+            number_format: "General".to_owned(),
+            font: Font::default(),
+            fill: Fill::default(),
+            border: Border::default(),
+            alignment: Alignment::default(),
+            protection: Protection::default(),
+            style_name: None,
+        }
+    }
 }

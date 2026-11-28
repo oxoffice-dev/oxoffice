@@ -1,6 +1,7 @@
 //! What the sources of items read of a sheet: its input, its geometry, its
 //! merges and a way to find the cell, and the style, at a position.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
 use crate::geometry::SheetGeometry;
 use crate::input::{CellInput, SheetInput};
+use crate::items::{StyleOverlay, overlaid};
 
 pub struct SheetView<'a> {
     pub input: &'a SheetInput,
@@ -16,6 +18,9 @@ pub struct SheetView<'a> {
     /// The merged ranges that remain after overlapping ones are dropped.
     pub merges: &'a [CellRange],
     pub normal: &'a ResolvedStyle,
+    /// The overlays that change a cell's style (conditional formats, table
+    /// styles), applied in order by [`SheetView::style_at`].
+    overlays: &'a [Box<dyn StyleOverlay>],
     row_styles: HashMap<u32, &'a Arc<ResolvedStyle>>,
 }
 
@@ -25,6 +30,7 @@ impl<'a> SheetView<'a> {
         geometry: &'a SheetGeometry,
         merges: &'a [CellRange],
         normal: &'a ResolvedStyle,
+        overlays: &'a [Box<dyn StyleOverlay>],
     ) -> Self {
         let row_styles = input
             .rows
@@ -36,6 +42,7 @@ impl<'a> SheetView<'a> {
             geometry,
             merges,
             normal,
+            overlays,
             row_styles,
         }
     }
@@ -57,8 +64,9 @@ impl<'a> SheetView<'a> {
         &cells[from..to]
     }
 
-    /// The style a cell has: its own, else its row's, else its column's.
-    pub fn style_at(&self, row: u32, column: u32) -> Option<&'a ResolvedStyle> {
+    /// The style a cell has before any overlay: its own, else its row's, else
+    /// its column's.
+    pub fn base_style_at(&self, row: u32, column: u32) -> Option<&'a ResolvedStyle> {
         if let Some(cell) = self.cell(row, column) {
             return Some(&cell.style);
         }
@@ -70,6 +78,12 @@ impl<'a> SheetView<'a> {
             .iter()
             .find(|record| (record.first..=record.last).contains(&column))
             .and_then(|record| record.style.as_deref())
+    }
+
+    /// The style a cell is drawn with: its base style, changed by the
+    /// overlays. Everything that draws a cell reads its style here.
+    pub fn style_at(&self, row: u32, column: u32) -> Option<Cow<'a, ResolvedStyle>> {
+        overlaid(self.overlays, row, column, self.base_style_at(row, column))
     }
 
     /// The visible rows of `cells`, in order.
@@ -133,7 +147,13 @@ pub fn kept_merges(merges: &[CellRange]) -> (Vec<CellRange>, usize) {
         }
     }
     kept.sort_unstable();
-    let dropped = merges.len() - kept.len();
+    // A range of one cell is no merge and loses nothing; only the ones that
+    // clashed are counted.
+    let singles = merges
+        .iter()
+        .filter(|merge| merge.first == merge.last)
+        .count();
+    let dropped = merges.len() - singles - kept.len();
     (kept.into_iter().map(|at| merges[at]).collect(), dropped)
 }
 
@@ -156,7 +176,7 @@ mod tests {
         ];
         let (kept, dropped) = kept_merges(&merges);
         assert_eq!(kept, vec![range("A1:B2"), range("D1:E1")]);
-        // B2:C3 and A2:A4 clash with A1:B2; A1 alone is no merge.
-        assert_eq!(dropped, 3);
+        // B2:C3 and A2:A4 clash with A1:B2; A1 alone is no merge and is not counted.
+        assert_eq!(dropped, 2);
     }
 }

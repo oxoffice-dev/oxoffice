@@ -157,7 +157,10 @@ impl<'a> Metrics<'a> {
 
     /// The height of a row whose tallest text is this font, in points.
     pub fn line_height(&mut self, family: &str, size: f64, bold: bool, italic: bool) -> f64 {
-        if let Some(height) = self.measured_text_row(family, size) {
+        if let Some(height) = self
+            .measured_text_row(family, size)
+            .or_else(|| self.measured_default_row(family, size))
+        {
             return height;
         }
         let key = (family.to_ascii_lowercase(), size.to_bits(), bold, italic);
@@ -217,20 +220,99 @@ mod tests {
         );
     }
 
+    /// The table is the Mac's reading of its own PDFs (`answers-Q02.md`,
+    /// `answers-Q03.md`, kept beside it): every text row of Q03 and every digit
+    /// width of Q02 is in `measured.tsv`.
+    #[test]
+    fn the_table_holds_what_the_answers_of_the_mac_say() {
+        let table = measured();
+        let cells = |line: &str| -> Vec<String> {
+            line.trim_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_owned())
+                .collect()
+        };
+        // Q03, sheet "fonts": one row of heights for each size, a column for each font.
+        let q03 = include_str!("../metrics/answers-Q03.md");
+        let families: Vec<String> = q03
+            .lines()
+            .find(|line| line.starts_with("| size |"))
+            .map(|line| cells(line)[1..].to_vec())
+            .expect("the header of the fonts table");
+        let mut checked = 0;
+        for line in q03.lines().filter(|line| line.starts_with("| ")) {
+            let fields = cells(line);
+            let Ok(size) = fields[0].parse::<f64>() else {
+                continue;
+            };
+            if fields.len() != families.len() + 1 || size <= 11.0 {
+                // Up to 11 points a row prints at the 14 of the Normal font: no measure.
+                continue;
+            }
+            for (family, height) in families.iter().zip(&fields[1..]) {
+                let pair = table
+                    .iter()
+                    .find(|pair| pair.family == *family && pair.size == size)
+                    .unwrap_or_else(|| panic!("{family} {size} is not in measured.tsv"));
+                assert_eq!(
+                    pair.text_row,
+                    Some(height.parse().unwrap()),
+                    "{family} {size}"
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 6 * 22);
+        // Q02: the digit is what the widths of 10 and 20 characters differ by.
+        let q02 = include_str!("../metrics/answers-Q02.md");
+        for line in q02
+            .lines()
+            .filter(|line| line.starts_with("| ") && line.contains("-"))
+        {
+            let fields = cells(line);
+            if fields.len() < 10
+                || !fields[0].starts_with(|c: char| c.is_ascii_lowercase())
+                || fields[1] == "Normal font"
+            {
+                continue;
+            }
+            let (family, size) = fields[1].rsplit_once(' ').unwrap();
+            let (c, d): (f64, f64) = (fields[4].parse().unwrap(), fields[5].parse().unwrap());
+            let pair = table
+                .iter()
+                .find(|pair| pair.family == family && pair.size == size.parse::<f64>().unwrap())
+                .unwrap_or_else(|| panic!("{family} {size} is not in measured.tsv"));
+            assert_eq!(pair.digit_width, Some((d - c) / 10.0), "{family} {size}");
+        }
+    }
+
     #[test]
     fn an_unmeasured_pair_takes_the_bundled_face_and_says_so() {
         let mut fonts = FontManager::new_deterministic().unwrap();
         let mut metrics = Metrics::new(&mut fonts);
         assert_eq!(metrics.digit_width("Calibri", 11.0), 6.0);
         assert_eq!(metrics.default_row("Calibri", 11.0), 14.0);
+        // `Q02`, row 1 of the probes (the label in the Normal font itself).
+        for (family, size, row) in [
+            ("Arial", 10.0, 13.0),
+            ("Arial", 11.0, 14.0),
+            ("Cambria", 11.0, 14.0),
+            ("Calibri", 9.0, 12.0),
+            ("Courier New", 10.0, 13.0),
+        ] {
+            assert_eq!(metrics.default_row(family, size), row, "{family} {size}");
+            // A text of the Normal font's size, in a workbook of another Normal
+            // font, takes the same row rather than the bundled face's.
+            assert_eq!(metrics.line_height(family, size, false, false), row);
+        }
+        assert!(metrics.diagnostics().is_empty());
         // Measured, or between two measured sizes of the family.
         assert_eq!(metrics.line_height("Calibri", 14.0, true, false), 17.0);
         assert_eq!(metrics.line_height("Arial", 31.0, false, false), 35.0);
         assert!(metrics.diagnostics().is_empty());
         // Not measured: the bundled face, and a diagnostic.
-        assert_eq!(metrics.line_height("Arial", 10.0, false, false), 11.0);
+        assert_eq!(metrics.line_height("Arial", 9.0, false, false), 11.0);
         assert_eq!(metrics.diagnostics().len(), 1);
-        assert_eq!(metrics.digit_width("Arial", 10.0), 6.0);
         assert_eq!(metrics.digit_width("Segoe UI", 10.0), 5.0);
         assert_eq!(metrics.diagnostics().len(), 2);
     }

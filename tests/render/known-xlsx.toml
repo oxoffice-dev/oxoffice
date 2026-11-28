@@ -10,15 +10,22 @@
 
 # ---- Grid (piece 2) ----
 #
-# The borders of render-grid: Excel draws a diagonal as a staircase of half-point polygons
-# and cuts its dashes its own way at the ends of a run; the print range of Styled
-# takes in the columns a text overflows into (the text piece).
+# Issue 749: the borders of render-grid (Excel draws a diagonal as a staircase of half-point polygons and
+# its dashed runs on their own phase) and the print range of Styled (it takes in the columns a text spills into).
 
 [[known]]
 file = "authored/render-grid.xlsx"
 check = "reference-grid"
-pages = [8, 10]
-issue = 725 # diagonals as polygons and the ends of dashed runs (borders of this piece)
+pages = [8]
+finding = "x 105/252 y 141/334 edges"
+issue = 749 # diagonals and the ends of dashed runs
+
+[[known]]
+file = "authored/render-grid.xlsx"
+check = "reference-grid"
+pages = [10]
+finding = "x 7/6 y 7/7 edges"
+issue = 749 # the print range takes in the columns an overflowing text spills into
 
 
 # ---- Text (piece 3): overflow, wrap with row autofit, shaping, underline widths, alignment ----
@@ -27,13 +34,24 @@ issue = 725 # diagonals as polygons and the ends of dashed runs (borders of this
 file = "authored/multi.xlsx"
 check = "reference-grid"
 pages = [1]
+finding = "x 4/4 y 4/4 edges"
 issue = 725 # the underline of a hyperlink is one point shorter than ours in this copy of the same text (Q17)
+
 
 [[known]]
 file = "authored/render-text.xlsx"
 check = "reference-grid"
-pages = [5, 6]
+pages = [5]
+finding = "x 16/26 y 4/6 edges"
 issue = 725 # alignment, indent, rotation and overflow of the text sheets (Q12, Q13, Q16)
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "reference-grid"
+pages = [6]
+finding = "x 8/11 y 16/22 edges"
+issue = 725 # alignment, indent, rotation and overflow of the text sheets (Q12, Q13, Q16)
+
 
 [[known]]
 file = "google/multi.xlsx"
@@ -79,30 +97,6 @@ pages = [7]
 issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
 
 [[known]]
-file = "authored/budget.xlsx"
-check = "off-page"
-pages = [3]
-issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
-
-[[known]]
-file = "excel/budget.xlsx"
-check = "off-page"
-pages = [3]
-issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
-
-[[known]]
-file = "google/budget.xlsx"
-check = "off-page"
-pages = [2]
-issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
-
-[[known]]
-file = "libreoffice/budget.xlsx"
-check = "off-page"
-pages = [3]
-issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
-
-[[known]]
 file = "authored/multi.xlsx"
 check = "missing-glyph"
 pages = [7]
@@ -134,6 +128,30 @@ issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the r
 
 
 # ---- Pages (piece 4): fit to pages, scale, print titles, breaks, columns wider than a page, headers ----
+
+[[known]]
+file = "authored/budget.xlsx"
+check = "off-page"
+pages = [3]
+issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
+
+[[known]]
+file = "excel/budget.xlsx"
+check = "off-page"
+pages = [3]
+issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
+
+[[known]]
+file = "google/budget.xlsx"
+check = "off-page"
+pages = [2]
+issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
+
+[[known]]
+file = "libreoffice/budget.xlsx"
+check = "off-page"
+pages = [3]
+issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
 
 [[known]]
 file = "authored/budget.xlsx"
@@ -224,5 +242,28 @@ issue = 725 # the chartsheet is drawn by the drawings piece
 [[known]]
 file = "authored/render-formats.xlsx"
 check = "reference-grid"
-pages = [1, 2, 3, 4]
+pages = [1]
+finding = "x 0/14 y 0/61 edges"
 issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
+
+[[known]]
+file = "authored/render-formats.xlsx"
+check = "reference-grid"
+pages = [2]
+finding = "x 0/2 y 0/10 edges"
+issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
+
+[[known]]
+file = "authored/render-formats.xlsx"
+check = "reference-grid"
+pages = [3]
+finding = "x 0/45 y 0/120 edges"
+issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
+
+[[known]]
+file = "authored/render-formats.xlsx"
+check = "reference-grid"
+pages = [4]
+finding = "x 0/24 y 0/44 edges"
+issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
+

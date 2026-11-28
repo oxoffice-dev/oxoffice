@@ -9,6 +9,7 @@
 //! The model is Excel for Mac's, which the spec decided: a pixel is a point,
 //! and the digit of Calibri 11 is 6 of them.
 
+// The modules of the layout, one block for each piece that adds some.
 mod geometry;
 mod ink;
 mod input;
@@ -16,6 +17,7 @@ mod items;
 mod metrics;
 mod paginate;
 mod paper;
+mod registry;
 mod text;
 mod view;
 
@@ -24,23 +26,28 @@ use std::sync::Arc;
 use oxoffice_layout::{
     DocumentMetadata, FontManager, LayoutResult, OutlineEntry, PageFrame, PositionedElement,
 };
-use oxoffice_xlsx_oxml::page_setup::{Orientation, PageSetup};
+use oxoffice_xlsx_oxml::page_setup::{Orientation, PageOrder, PageSetup};
 use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS, parse_column_span, parse_row_span};
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
-pub use geometry::{MAX_ROW_HEIGHT, Runs, SheetGeometry, column_pixels};
+pub use geometry::{MAX_ROW_HEIGHT, Runs, SheetGeometry, column_pixels, mac_row_height};
 pub use ink::{BorderSource, FillSource};
 pub use input::{
     CellInput, ColumnRecord, RowRecord, SheetFormat, SheetInput, SheetKind, ValueKind,
     WorkbookInput,
 };
-pub use items::{Diagnostics, ItemSource, PageRegion, Services, SheetItem, clip_to_page};
+pub use items::{
+    Diagnostics, ItemSource, PagePart, PageRegion, RowFitter, Services, SheetItem, StyleOverlay,
+    clip_to_page,
+};
 pub use metrics::{Measured, Metrics, measured};
 pub use paginate::{
-    BreakRule, MAX_PAGES, PageBox, PageDecorator, PageInfo, SimpleBreaks, page_count_bound,
+    BreakRule, MAX_PAGES, PageBox, PageDecorator, PageInfo, PagePlan, PlanPart, SimpleBreaks,
+    page_count_bound,
 };
 pub use paper::paper_points;
+pub use registry::Pipeline;
 pub use text::TextSource;
 pub use view::{SheetView, kept_merges};
 
@@ -61,22 +68,6 @@ impl std::error::Error for LayoutError {}
 /// What the layout may add to the facade's wording of a refusal.
 pub const MISSING_GLYPH_WAY_OUT: &str = "pass a font file for it (CLI --font-dir, Python fonts= or \
      font_dir=, Rust a caller font) or render on a machine with a font for it";
-
-/// The sources of items, in the order they draw: fills, borders, text. A
-/// piece that draws more adds its source here.
-pub fn sources() -> Vec<Box<dyn ItemSource>> {
-    vec![
-        Box::new(FillSource),
-        Box::new(BorderSource),
-        Box::new(TextSource),
-    ]
-}
-
-/// The decorators of a page, in the order they draw. Piece 4 adds the
-/// header, the footer, the headings and the gridlines.
-pub fn decorators() -> Vec<Box<dyn PageDecorator>> {
-    Vec::new()
-}
 
 /// The ranges a print area names (`'Q1 data'!$A$1:$F$20,$H:$H`), whole rows
 /// and columns reaching to the last row or column of the sheet. A part that
@@ -266,10 +257,69 @@ fn error(message: impl Into<String>) -> LayoutError {
     }
 }
 
-/// Lays the workbook out on pages.
+/// The page settings of a sheet that this render does not apply yet (the
+/// pages piece does): a diagnostic names them.
+fn unapplied_settings(setup: &PageSetup) -> Vec<&'static str> {
+    let flags = [
+        (
+            setup.scale != 100 || setup.fit_to_page,
+            "its scale and fit to pages",
+        ),
+        (
+            setup.page_order == PageOrder::OverThenDown,
+            "the page order",
+        ),
+        (
+            !setup.row_breaks.is_empty() || !setup.column_breaks.is_empty(),
+            "its manual page breaks",
+        ),
+        (setup.print_titles.is_some(), "its print titles"),
+        (
+            setup.horizontal_centered || setup.vertical_centered,
+            "its centring",
+        ),
+        (
+            setup.grid_lines || setup.headings,
+            "its gridlines and headings",
+        ),
+        (
+            [
+                &setup.header_footer.odd_header,
+                &setup.header_footer.odd_footer,
+                &setup.header_footer.even_header,
+                &setup.header_footer.even_footer,
+                &setup.header_footer.first_header,
+                &setup.header_footer.first_footer,
+            ]
+            .iter()
+            .any(|text| text.as_deref().is_some_and(|text| !text.is_empty())),
+            "its header and footer",
+        ),
+    ];
+    flags
+        .into_iter()
+        .filter_map(|(set, name)| set.then_some(name))
+        .collect()
+}
+
+/// Lays the workbook out on pages, as the registry says.
 pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutResult, LayoutError> {
-    let sources = sources();
-    let decorators = decorators();
+    layout_with(input, fonts, Pipeline::standard())
+}
+
+/// Lays the workbook out on pages with the parts of `pipeline`.
+pub fn layout_with(
+    input: &WorkbookInput,
+    fonts: &mut FontManager,
+    pipeline: Pipeline,
+) -> Result<LayoutResult, LayoutError> {
+    let Pipeline {
+        rule,
+        mut overlays,
+        mut fitters,
+        mut sources,
+        mut decorators,
+    } = pipeline;
     let mut diagnostics = Diagnostics::default();
     let mut pages: Vec<Arc<PageFrame>> = Vec::new();
     let mut outlines = Vec::new();
@@ -280,6 +330,9 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
     let digit = metrics.digit_width(&normal_name, normal_size);
     let mut first_page_box: Option<PageBox> = None;
     let mut stale = 0;
+    for source in &mut sources {
+        source.begin_workbook(input);
+    }
     for (position, sheet) in input.sheets.iter().enumerate() {
         if sheet.kind == SheetKind::Chartsheet {
             diagnostics.push(format!(
@@ -295,11 +348,12 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
             diagnostics.push(format!("sheet {} has nothing to print", sheet.name));
             continue;
         }
-        let setup = &sheet.page_setup;
-        if setup.scale != 100 || setup.fit_to_page {
+        let unapplied = unapplied_settings(&sheet.page_setup);
+        if !unapplied.is_empty() {
             diagnostics.push(format!(
-                "sheet {}: its scale and fit to pages are not applied, it prints at 100 %",
-                sheet.name
+                "sheet {}: {} are not applied yet",
+                sheet.name,
+                unapplied.join(", ")
             ));
         }
         stale += sheet.cells.iter().filter(|cell| cell.stale).count();
@@ -312,11 +366,22 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
         }
         let geometry = SheetGeometry::new(
             SheetGeometry::columns(sheet, digit),
-            SheetGeometry::rows(sheet, &mut metrics, normal, &merges),
+            SheetGeometry::rows(sheet, &mut metrics, normal, &merges, &mut fitters),
         );
-        let view = SheetView::new(sheet, &geometry, &merges, normal);
-        let rule = SimpleBreaks;
-        let sheet_pages: Vec<CellRange> = ranges
+        for overlay in &mut overlays {
+            overlay.begin_sheet(sheet, &geometry);
+        }
+        let view = SheetView::new(sheet, &geometry, &merges, normal, &overlays);
+        {
+            let mut services = Services {
+                metrics: &mut metrics,
+                diagnostics: &mut diagnostics,
+            };
+            for source in &mut sources {
+                source.begin_sheet(&view, &mut services);
+            }
+        }
+        let sheet_pages: Vec<PagePlan> = ranges
             .iter()
             .flat_map(|range| rule.cut(&view, range, &page))
             .collect();
@@ -332,19 +397,30 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
             y_position: 0.0,
         });
         let pages_in_sheet = sheet_pages.len();
-        for (page_in_sheet, cells) in sheet_pages.into_iter().enumerate() {
+        for (page_in_sheet, plan) in sheet_pages.iter().enumerate() {
             let region = PageRegion {
-                cells,
-                clip: oxoffice_layout::Rect {
-                    x: geometry.x(cells.first.column) - 2.0,
-                    y: geometry.y(cells.first.row) - 2.0,
-                    width: geometry.x(cells.last.column + 1) - geometry.x(cells.first.column) + 5.0,
-                    height: geometry.y(cells.last.row + 1) - geometry.y(cells.first.row) + 5.0,
-                },
-                offset: (
-                    page.left - geometry.x(cells.first.column),
-                    page.top - geometry.y(cells.first.row),
-                ),
+                parts: plan
+                    .parts
+                    .iter()
+                    .map(|part| {
+                        let cells = part.cells;
+                        let (x, y) = (geometry.x(cells.first.column), geometry.y(cells.first.row));
+                        PagePart {
+                            cells,
+                            clip: oxoffice_layout::Rect {
+                                x: x - 2.0,
+                                y: y - 2.0,
+                                width: geometry.x(cells.last.column + 1) - x + 5.0,
+                                height: geometry.y(cells.last.row + 1) - y + 5.0,
+                            },
+                            offset: (
+                                part.origin.0 - plan.scale * x,
+                                part.origin.1 - plan.scale * y,
+                            ),
+                        }
+                    })
+                    .collect(),
+                scale: plan.scale,
             };
             let mut services = Services {
                 metrics: &mut metrics,
@@ -352,10 +428,12 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
             };
             let mut elements: Vec<PositionedElement> = Vec::new();
             let mut items = Vec::new();
-            for source in &sources {
-                items.clear();
-                source.items(&view, &mut services, &cells, &mut items);
-                elements.extend(items.iter().filter_map(|item| clip_to_page(item, &region)));
+            for source in &mut sources {
+                for part in &plan.parts {
+                    items.clear();
+                    source.items(&view, &mut services, &part.cells, &mut items);
+                    elements.extend(items.iter().flat_map(|item| clip_to_page(item, &region)));
+                }
             }
             let info = PageInfo {
                 sheet: position,
@@ -364,9 +442,11 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
                 page_in_sheet,
                 pages_in_sheet,
                 page,
-                cells,
+                plan,
+                region: &region,
+                view: &view,
             };
-            for decorator in &decorators {
+            for decorator in &mut decorators {
                 decorator.decorate(&info, &mut services, &mut elements);
             }
             pages.push(Arc::new(PageFrame::new(
@@ -425,101 +505,229 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use oxoffice_xlsx_oxml::page_setup::{CellComments, HeaderFooter, PageOrder, PrintErrors};
 
     pub(crate) fn blank_setup() -> PageSetup {
-        PageSetup {
-            margins: None,
-            paper_size: 1,
-            paper_width: None,
-            paper_height: None,
-            orientation: Orientation::Default,
-            scale: 100,
-            fit_to_page: false,
-            fit_to_width: 1,
-            fit_to_height: 1,
-            first_page_number: 1,
-            use_first_page_number: false,
-            page_order: PageOrder::DownThenOver,
-            black_and_white: false,
-            draft: false,
-            cell_comments: CellComments::None,
-            errors: PrintErrors::Displayed,
-            horizontal_dpi: 600,
-            vertical_dpi: 600,
-            copies: 1,
-            horizontal_centered: false,
-            vertical_centered: false,
-            headings: false,
-            grid_lines: false,
-            header_footer: HeaderFooter {
-                odd_header: None,
-                odd_footer: None,
-                even_header: None,
-                even_footer: None,
-                first_header: None,
-                first_footer: None,
-                different_odd_even: false,
-                different_first: false,
-                scale_with_doc: true,
-                align_with_margins: true,
-            },
-            row_breaks: Vec::new(),
-            column_breaks: Vec::new(),
-            print_area: None,
-            print_titles: None,
-        }
+        PageSetup::default()
     }
 
+    /// A style with a Calibri 11 font and nothing else.
     pub(crate) fn blank_style() -> ResolvedStyle {
-        use oxoffice_xlsx_oxml::resolved_style::{
-            Alignment, Border, BorderSide, Fill, Font, Protection,
-        };
-        let side = || BorderSide {
-            style: "none".to_owned(),
-            color: None,
-        };
-        ResolvedStyle {
-            number_format: "General".to_owned(),
-            font: Font {
-                name: Some("Calibri".to_owned()),
-                size: Some(11.0),
-                bold: false,
-                italic: false,
-                underline: None,
-                strike: false,
-                vertical_align: None,
-                color: None,
-            },
-            fill: Fill::Pattern {
-                pattern: "none".to_owned(),
-                foreground: None,
-                background: None,
-            },
-            border: Border {
-                left: side(),
-                right: side(),
-                top: side(),
-                bottom: side(),
-                diagonal: side(),
-                diagonal_up: false,
-                diagonal_down: false,
-            },
-            alignment: Alignment {
-                horizontal: "general".to_owned(),
-                vertical: "bottom".to_owned(),
-                wrap_text: false,
-                shrink_to_fit: false,
-                indent: 0,
-                text_rotation: 0,
-                reading_order: 0,
-            },
-            protection: Protection {
-                locked: true,
-                hidden: false,
-            },
-            style_name: None,
+        let mut style = ResolvedStyle::default();
+        style.font.name = Some("Calibri".to_owned());
+        style.font.size = Some(11.0);
+        style
+    }
+
+    /// A piece registers what it adds in the pipeline and edits nothing else:
+    /// a rule that gives a page two blocks at a scale, an overlay that gives a
+    /// cell a fill, a row fitter, a source that keeps range-wide state from
+    /// `begin_sheet`, and a decorator that reads the page's region and view.
+    #[test]
+    fn a_piece_registers_its_rule_overlay_fitter_source_and_decorator() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use oxoffice_layout::{Color, Rect};
+        use oxoffice_xlsx_oxml::resolved_style::{Color as StyleColor, ColorSource, Fill};
+
+        struct Titles;
+        impl BreakRule for Titles {
+            fn cut(&self, _: &SheetView<'_>, range: &CellRange, _: &PageBox) -> Vec<PagePlan> {
+                let at = |row: u32| {
+                    CellRange::new(CellRef::new(row, 0), CellRef::new(row, range.last.column))
+                };
+                vec![PagePlan {
+                    parts: vec![
+                        PlanPart {
+                            cells: at(0),
+                            origin: (10.0, 10.0),
+                        },
+                        PlanPart {
+                            cells: at(2),
+                            origin: (10.0, 100.0),
+                        },
+                    ],
+                    scale: 0.5,
+                }]
+            }
         }
+        struct Red;
+        impl StyleOverlay for Red {
+            fn apply(
+                &self,
+                row: u32,
+                column: u32,
+                base: Option<&ResolvedStyle>,
+            ) -> Option<ResolvedStyle> {
+                ((row, column) == (0, 0)).then(|| {
+                    let mut style = base.cloned().unwrap_or_default();
+                    style.fill = Fill::Pattern {
+                        pattern: "solid".to_owned(),
+                        foreground: Some(StyleColor {
+                            rgb: Some("FF0000".to_owned()),
+                            source: ColorSource::Rgb,
+                            tint: 0.0,
+                        }),
+                        background: None,
+                    };
+                    style
+                })
+            }
+        }
+        struct Tall;
+        impl RowFitter for Tall {
+            fn fit(
+                &mut self,
+                _: &SheetInput,
+                _: &mut Metrics<'_>,
+                cells: &[&CellInput],
+            ) -> Option<f64> {
+                (cells[0].row == 1).then_some(40.0)
+            }
+        }
+        struct Marker {
+            sheets: Rc<Cell<usize>>,
+            row_one: f64,
+        }
+        impl ItemSource for Marker {
+            fn begin_sheet(&mut self, sheet: &SheetView<'_>, _: &mut Services<'_, '_>) {
+                self.sheets.set(self.sheets.get() + 1);
+                self.row_one = sheet.geometry.row_height(1);
+            }
+            fn items(
+                &mut self,
+                sheet: &SheetView<'_>,
+                _: &mut Services<'_, '_>,
+                cells: &CellRange,
+                out: &mut Vec<SheetItem>,
+            ) {
+                let bounds = Rect {
+                    x: sheet.geometry.x(cells.first.column),
+                    y: sheet.geometry.y(cells.first.row),
+                    width: self.row_one,
+                    height: 1.0,
+                };
+                out.push(SheetItem {
+                    bounds,
+                    cells: *cells,
+                    element: PositionedElement::FilledRect {
+                        rect: bounds,
+                        color: Color::BLACK,
+                    },
+                });
+            }
+        }
+        struct Count;
+        impl PageDecorator for Count {
+            fn decorate(
+                &mut self,
+                info: &PageInfo<'_>,
+                _: &mut Services<'_, '_>,
+                out: &mut Vec<PositionedElement>,
+            ) {
+                let parts = info.region.parts.len() as f64;
+                out.push(PositionedElement::FilledRect {
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: parts,
+                        height: info.view.geometry.column_width(0),
+                    },
+                    color: Color::WHITE,
+                });
+            }
+        }
+        let cell = |row: u32, text: &str| CellInput {
+            row,
+            column: 0,
+            text: text.to_owned(),
+            kind: ValueKind::Text,
+            style: Arc::new(blank_style()),
+            stale: false,
+        };
+        let input = WorkbookInput {
+            sheets: vec![SheetInput {
+                name: "S".to_owned(),
+                cells: vec![cell(0, "title"), cell(1, "x"), cell(2, "body")],
+                ..SheetInput::default()
+            }],
+            normal: Arc::new(blank_style()),
+            ..WorkbookInput::default()
+        };
+        let sheets = Rc::new(Cell::new(0));
+        let pipeline = Pipeline {
+            rule: Box::new(Titles),
+            overlays: vec![Box::new(Red)],
+            fitters: vec![Box::new(Tall)],
+            sources: vec![
+                Box::new(FillSource),
+                Box::new(Marker {
+                    sheets: sheets.clone(),
+                    row_one: 0.0,
+                }),
+            ],
+            decorators: vec![Box::new(Count)],
+        };
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let result = layout_with(&input, &mut fonts, pipeline).unwrap();
+        assert_eq!(result.pages.len(), 1);
+        assert_eq!(sheets.get(), 1, "begin_sheet runs once for the sheet");
+        let elements = &result.pages[0].elements;
+        // Both parts are scaled: their items are scaled groups, none a bare rectangle.
+        let groups: Vec<&oxoffice_layout::GroupElement> = elements
+            .iter()
+            .filter_map(|element| match element {
+                PositionedElement::Group(group) => Some(group),
+                _ => None,
+            })
+            .collect();
+        // The overlay's red fill of A1 (title part), the marker of each part.
+        assert_eq!(groups.len(), 3, "{elements:?}");
+        assert!(groups.iter().all(|group| group.transform.a == 0.5));
+        // The title part is at (10, 10), the body at (10, 100): offset = origin - 0.5 * sheet.
+        let offsets: Vec<(f64, f64)> = groups
+            .iter()
+            .map(|g| (g.transform.e, g.transform.f))
+            .collect();
+        assert!(
+            offsets.contains(&(10.0, 10.0)) && offsets.contains(&(10.0, 100.0 - 0.5 * 54.0)),
+            "{offsets:?}"
+        );
+        // The marker read the row the fitter made 40 points tall; the
+        // decorator saw two parts and the first column's width.
+        let widths: Vec<f64> = groups
+            .iter()
+            .filter_map(|g| match g.children.first() {
+                Some(PositionedElement::FilledRect { rect, color }) if *color == Color::BLACK => {
+                    Some(rect.width)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(widths, [40.0, 40.0]);
+        assert!(elements.iter().any(|element| matches!(
+            element,
+            PositionedElement::FilledRect { rect, color } if *color == Color::WHITE && rect.width == 2.0 && rect.height == 53.0
+        )));
+    }
+
+    #[test]
+    fn the_page_settings_the_render_does_not_apply_yet_are_named() {
+        let mut setup = PageSetup::default();
+        assert!(unapplied_settings(&setup).is_empty());
+        setup.fit_to_page = true;
+        setup.print_titles = Some("Budget!$3:$3".to_owned());
+        setup.header_footer.odd_footer = Some("&P".to_owned());
+        setup.grid_lines = true;
+        assert_eq!(
+            unapplied_settings(&setup),
+            [
+                "its scale and fit to pages",
+                "its print titles",
+                "its gridlines and headings",
+                "its header and footer"
+            ]
+        );
     }
 
     #[test]

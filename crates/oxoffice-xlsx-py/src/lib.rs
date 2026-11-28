@@ -684,8 +684,7 @@ impl PyWorkbook {
                 if page >= layout.pages.len() {
                     return Ok(None);
                 }
-                self.inner
-                    .render_pages(&[page], dpi, &prepared.options)
+                oxoffice_xlsx::layout_pages_to_png(&layout, &[page], dpi)
                     .map(|mut images| images.pop())
             })
             .map_err(|error| xlsx_to_pyerr(py, error))?;
@@ -721,7 +720,7 @@ impl PyWorkbook {
                     .inner
                     .render_layout(&prepared.refs(), &prepared.options)?;
                 let all: Vec<usize> = (0..layout.pages.len()).collect();
-                self.inner.render_pages(&all, dpi, &prepared.options)
+                oxoffice_xlsx::layout_pages_to_png(&layout, &all, dpi)
             })
             .map_err(|error| xlsx_to_pyerr(py, error))?;
         PyList::new(py, images.iter().map(|image| PyBytes::new(py, image)))

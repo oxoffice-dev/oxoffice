@@ -128,7 +128,7 @@ pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
 pub use read::MAX_BULK_CELLS;
 pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
 #[cfg(feature = "render")]
-pub use render::{RenderOptions, SheetSelector, check_raster};
+pub use render::{RenderOptions, SheetSelector, check_raster, layout_pages_to_png};
 pub use save::{SaveOptions, WorkbookClass};
 pub use sheet::{SheetKind, SheetState, Worksheet};
 pub use tables::{Table, TableColumn, TableOptions};

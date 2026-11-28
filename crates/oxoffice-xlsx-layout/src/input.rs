@@ -8,8 +8,9 @@ use oxoffice_xlsx_oxml::page_setup::PageSetup;
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
 /// What kind of sheet is printed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SheetKind {
+    #[default]
     Worksheet,
     Chartsheet,
 }
@@ -26,7 +27,7 @@ pub enum ValueKind {
 }
 
 /// A cell the sheet writes: its displayed text and its resolved style.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CellInput {
     /// 0-based.
     pub row: u32,
@@ -40,7 +41,7 @@ pub struct CellInput {
 }
 
 /// A `col` record: a span of columns (0-based, both ends included).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ColumnRecord {
     pub first: u32,
     pub last: u32,
@@ -51,7 +52,7 @@ pub struct ColumnRecord {
 }
 
 /// A `row` record that says something about the row's size or style.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct RowRecord {
     pub row: u32,
     /// `ht`, in points.
@@ -73,7 +74,7 @@ pub struct SheetFormat {
 }
 
 /// A sheet to print.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SheetInput {
     pub name: String,
     pub kind: SheetKind,
@@ -92,7 +93,7 @@ pub struct SheetInput {
 }
 
 /// The workbook, as far as the layout reads it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WorkbookInput {
     /// The printed sheets in workbook order.
     pub sheets: Vec<SheetInput>,

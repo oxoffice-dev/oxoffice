@@ -115,31 +115,7 @@ impl CellFormat {
 
 /// The style of a workbook without styles.
 fn default_style() -> ResolvedStyle {
-    ResolvedStyle {
-        number_format: "General".to_owned(),
-        font: Font {
-            name: None,
-            size: None,
-            bold: false,
-            italic: false,
-            underline: None,
-            strike: false,
-            vertical_align: None,
-            color: None,
-        },
-        fill: Fill::Pattern {
-            pattern: "none".to_owned(),
-            foreground: None,
-            background: None,
-        },
-        border: border_from_element(None, &|_| None),
-        alignment: alignment_from_element(None),
-        protection: Protection {
-            locked: true,
-            hidden: false,
-        },
-        style_name: None,
-    }
+    ResolvedStyle::default()
 }
 
 /// The default indexed palette (ECMA-376 Part 1, 18.8.27), indexes 0 to 63.

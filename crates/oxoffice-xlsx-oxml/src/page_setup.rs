@@ -163,3 +163,57 @@ pub struct PageSetup {
     /// What the sheet's `_xlnm.Print_Titles` name refers to, as stored.
     pub print_titles: Option<String>,
 }
+
+impl Default for HeaderFooter {
+    fn default() -> Self {
+        HeaderFooter {
+            odd_header: None,
+            odd_footer: None,
+            even_header: None,
+            even_footer: None,
+            first_header: None,
+            first_footer: None,
+            different_odd_even: false,
+            different_first: false,
+            scale_with_doc: true,
+            align_with_margins: true,
+        }
+    }
+}
+
+impl Default for PageSetup {
+    /// What a sheet that says nothing about its pages has: the schema
+    /// defaults (Letter, portrait, 100 %, no margins element).
+    fn default() -> Self {
+        PageSetup {
+            margins: None,
+            paper_size: 1,
+            paper_width: None,
+            paper_height: None,
+            orientation: Orientation::Default,
+            scale: 100,
+            fit_to_page: false,
+            fit_to_width: 1,
+            fit_to_height: 1,
+            first_page_number: 1,
+            use_first_page_number: false,
+            page_order: PageOrder::DownThenOver,
+            black_and_white: false,
+            draft: false,
+            cell_comments: CellComments::None,
+            errors: PrintErrors::Displayed,
+            horizontal_dpi: 600,
+            vertical_dpi: 600,
+            copies: 1,
+            horizontal_centered: false,
+            vertical_centered: false,
+            headings: false,
+            grid_lines: false,
+            header_footer: HeaderFooter::default(),
+            row_breaks: Vec::new(),
+            column_breaks: Vec::new(),
+            print_area: None,
+            print_titles: None,
+        }
+    }
+}

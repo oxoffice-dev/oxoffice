@@ -326,6 +326,10 @@ fn a_sheet_with_nothing_to_print_is_left_out_and_a_workbook_of_nothing_is_one_bl
 #[test]
 fn a_formula_without_a_cached_value_is_drawn_empty_and_counted() {
     let mut workbook = Workbook::new();
+    // The evaluator would cache the result: a manual workbook does not.
+    workbook
+        .set_calculation(oxoffice_xlsx::Calculation::Manual)
+        .unwrap();
     {
         let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
         sheet.set_value("A1", "total").unwrap();
@@ -392,5 +396,149 @@ fn a_page_image_is_the_size_of_its_paper_at_the_resolution_asked() {
     assert_eq!(
         workbook.render_all_pages(36.0, &options()).unwrap().len(),
         2
+    );
+}
+
+/// `Q03`, sheet "zeroheight": rows 1 to 3 and 11 are listed with a cell and
+/// no `ht`, the sheet hides the rows it does not list, and Excel prints the
+/// four rows one under the other, 14 points each.
+#[test]
+fn a_sheet_that_hides_the_rows_it_does_not_list_prints_the_rows_it_lists() {
+    let row = |number: u32| {
+        format!(
+            r#"<row r="{number}"><c r="A{number}" t="inlineStr"><is><t>row {number}</t></is></c></row>"#
+        )
+    };
+    let xml = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><sheetData>{}{}{}{}</sheetData></worksheet>"#,
+        row(1),
+        row(2),
+        row(3),
+        row(11)
+    );
+    let workbook = crate::support::workbook_with_sheet(&xml);
+    let layout = workbook.render_layout(&[], &options()).unwrap();
+    let pdf = Pdf::read(&oxoffice_pdf::render_to_pdf_checked(&layout).unwrap());
+    let rows: Vec<(String, f64)> = pdf
+        .drawn(0)
+        .into_iter()
+        .map(|piece| (piece.text, pdf.page_size(0).1 - piece.y))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("row 1", 65.0),
+            ("row 2", 79.0),
+            ("row 3", 93.0),
+            ("row 11", 107.0)
+        ]
+        .map(|(text, y)| (text.to_owned(), y))
+    );
+}
+
+/// The page cap is checked from the rows a sheet lists before any of its
+/// cells is read, with a print area or without one.
+#[test]
+fn a_sheet_without_a_print_area_that_would_pass_the_page_cap_is_refused_before_its_cells_are_read()
+{
+    let xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>first</t></is></c></row><row r="900000"><c r="A900000" t="inlineStr"><is><t>last</t></is></c></row></sheetData></worksheet>"#;
+    let error = crate::support::workbook_with_sheet(xml)
+        .to_pdf(&options())
+        .expect_err("more than 10,000 pages");
+    assert!(
+        matches!(&error, Error::Refused(message) if message.starts_with("more than 10000 pages to print: render fewer sheets (--sheet)")),
+        "{error}"
+    );
+}
+
+/// Every workbook of the corpus has the Excel PDF it is compared with, and
+/// each PDF names the workbook it was exported from: a stale reference shows.
+#[test]
+fn every_corpus_workbook_has_a_reference_exported_from_its_bytes() {
+    let listed = std::fs::read_to_string(
+        oxoffice_render_test::checks::render_root().join("references.toml"),
+    )
+    .expect("references.toml is readable");
+    let mut sources: BTreeMap<String, String> = BTreeMap::new();
+    let mut current = String::new();
+    for line in listed.lines() {
+        if let Some(name) = line
+            .strip_prefix("[\"")
+            .and_then(|rest| rest.strip_suffix("\"]"))
+        {
+            current = format!("{name}.xlsx");
+        } else if let Some(hash) = line.strip_prefix("source_sha256 = \"") {
+            sources.insert(current.clone(), hash.trim_end_matches('"').to_owned());
+        }
+    }
+    for file in corpus_workbooks() {
+        assert!(
+            reference_path(&file.path).exists(),
+            "{} has no reference PDF",
+            file.path
+        );
+        let expected = sources
+            .get(&file.path)
+            .unwrap_or_else(|| panic!("{} is not in references.toml", file.path));
+        assert_eq!(
+            &oxoffice_render_test::fingerprint::sha256(&file.bytes()),
+            expected,
+            "{} changed since its reference was exported",
+            file.path
+        );
+    }
+}
+
+/// A dialog sheet and a macro sheet are left out with a diagnostic that names
+/// their kind; a workbook of nothing else has nothing to print.
+#[test]
+fn a_dialog_sheet_and_a_macro_sheet_are_skipped_with_their_kind_named() {
+    const WORKSHEET: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
+    let kinds = |sales: &str, values: &str| {
+        crate::support::edited(
+            "authored/multi.xlsx",
+            "xl/_rels/workbook.xml.rels",
+            &[
+                (
+                    &format!(r#"Type="{WORKSHEET}" Target="worksheets/sheet2.xml""#),
+                    &format!(r#"Type="{sales}" Target="worksheets/sheet2.xml""#),
+                ),
+                (
+                    &format!(r#"Type="{WORKSHEET}" Target="worksheets/sheet5.xml""#),
+                    &format!(r#"Type="{values}" Target="worksheets/sheet5.xml""#),
+                ),
+            ],
+        )
+    };
+    const DIALOG: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/dialogsheet";
+    const MACRO: &str = "http://schemas.microsoft.com/office/2006/relationships/xlMacrosheet";
+    let layout = kinds(DIALOG, MACRO).render_layout(&[], &options()).unwrap();
+    let told = messages(&layout);
+    assert!(
+        told.contains(&"sheet Sales is a dialog sheet and is not printed"),
+        "{told:?}"
+    );
+    assert!(
+        told.contains(&"sheet Values is a macro sheet and is not printed"),
+        "{told:?}"
+    );
+    assert_eq!(
+        layout
+            .outlines
+            .iter()
+            .map(|entry| entry.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Summary", "Q1 Forecast"]
+    );
+    let error = kinds(DIALOG, MACRO)
+        .to_pdf(&options().with_sheets(vec!["Sales".into(), "Values".into()]))
+        .expect_err("only skipped sheets");
+    assert!(
+        error
+            .to_string()
+            .contains("no sheet to print: Sales (a dialog sheet), Values (a macro sheet)"),
+        "{error}"
     );
 }

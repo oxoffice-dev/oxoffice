@@ -17,6 +17,7 @@ use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use crate::input::SheetInput;
 #[cfg(test)]
 use crate::input::{ColumnRecord, RowRecord, SheetFormat};
+use crate::items::RowFitter;
 use crate::metrics::Metrics;
 
 /// The tallest a row is, in points.
@@ -197,6 +198,7 @@ impl SheetGeometry {
         metrics: &mut Metrics<'_>,
         normal: &ResolvedStyle,
         merges: &[CellRange],
+        fitters: &mut [Box<dyn RowFitter>],
     ) -> Runs {
         let normal_name = normal.font.name.as_deref().unwrap_or("Calibri");
         let normal_size = normal.font.size.unwrap_or(11.0);
@@ -209,10 +211,13 @@ impl SheetGeometry {
                 metrics.line_height(name, size, style.font.bold, style.font.italic)
             }
         };
+        // A row the sheet lists is as tall as the default; one it does not
+        // list is too, unless `zeroHeight` hides the rows the file leaves out.
+        let listed = metrics.default_row(normal_name, normal_size);
         let default = if sheet.format.zero_height {
             0.0
         } else {
-            metrics.default_row(normal_name, normal_size)
+            listed
         };
         // The tallest text of each row that has no height of its own.
         let mut tallest: BTreeMap<u32, f64> = BTreeMap::new();
@@ -233,6 +238,22 @@ impl SheetGeometry {
             let slot = tallest.entry(cell.row).or_insert(0.0);
             *slot = slot.max(height);
         }
+        // What the fitters of the later pieces need (wrapped lines, rotated
+        // text...) joins the height of the fonts.
+        if !fitters.is_empty() {
+            for row_cells in sheet.cells.chunk_by(|a, b| a.row == b.row) {
+                let cells: Vec<&crate::input::CellInput> = row_cells
+                    .iter()
+                    .filter(|cell| !tall_merges.contains(&(cell.row, cell.column)))
+                    .collect();
+                for fitter in fitters.iter_mut() {
+                    if let Some(height) = fitter.fit(sheet, metrics, &cells) {
+                        let slot = tallest.entry(row_cells[0].row).or_insert(0.0);
+                        *slot = slot.max(height);
+                    }
+                }
+            }
+        }
         // Rows whose text wraps or turns keep the height they store until
         // the text piece fits them.
         let fitted_by_text: HashSet<u32> = sheet
@@ -244,9 +265,6 @@ impl SheetGeometry {
             .map(|cell| cell.row)
             .collect();
         let mut heights: BTreeMap<u32, f64> = tallest;
-        if sheet.format.zero_height {
-            heights.clear();
-        }
         for record in &sheet.rows {
             // Excel keeps the height of a row it was told (`customHeight`)
             // and fits the others to their text, whatever `ht` says
@@ -260,10 +278,7 @@ impl SheetGeometry {
             let height = match stored {
                 _ if record.hidden => 0.0,
                 Some(height) => mac_row_height(height.clamp(0.0, MAX_ROW_HEIGHT)),
-                None if sheet.format.zero_height => {
-                    heights.get(&record.row).copied().unwrap_or(0.0)
-                }
-                None => heights.get(&record.row).copied().unwrap_or(default),
+                None => heights.get(&record.row).copied().unwrap_or(listed),
             };
             heights.insert(record.row, height);
         }
@@ -416,6 +431,7 @@ mod tests {
                 &mut metrics,
                 &normal,
                 &[],
+                &mut [],
             );
             (0..5).map(|index| runs.size(index)).collect::<Vec<_>>()
         };
@@ -429,15 +445,57 @@ mod tests {
             rows(SheetFormat::default(), records),
             [28.0, 14.0, 14.0, 0.0, 14.0]
         );
-        // `zeroHeight` hides the rows the sheet does not list.
+        // `zeroHeight` hides the rows the sheet does not list, and shows the
+        // ones it lists, with a height or without (`Q03`, sheet "zeroheight":
+        // rows 1 to 3 and 11 print, 14 points each).
         let hidden = SheetFormat {
             zero_height: true,
             ..SheetFormat::default()
         };
         assert_eq!(
-            rows(hidden, vec![record(1, Some(15.0), true, false)]),
-            [0.0, 14.0, 0.0, 0.0, 0.0]
+            rows(
+                hidden,
+                vec![
+                    record(0, None, false, false),
+                    record(1, Some(15.0), true, false),
+                    record(3, None, false, true),
+                ]
+            ),
+            [14.0, 14.0, 0.0, 0.0, 0.0]
         );
+    }
+
+    /// `Q02`: in a workbook whose Normal font is Arial 10 a row of text in Arial
+    /// 10 is 13 points, as the default row; Arial 11 and Cambria 11 are 14.
+    #[test]
+    fn a_row_of_text_in_the_normal_font_is_the_default_row_of_that_font() {
+        for (family, size, height) in [
+            ("Arial", 10.0, 13.0),
+            ("Arial", 11.0, 14.0),
+            ("Cambria", 11.0, 14.0),
+        ] {
+            let mut style = crate::tests::blank_style();
+            style.font.name = Some(family.to_owned());
+            style.font.size = Some(size);
+            let style = std::sync::Arc::new(style);
+            let mut input = sheet(SheetFormat::default(), Vec::new(), Vec::new());
+            input.cells.push(crate::input::CellInput {
+                row: 1,
+                column: 0,
+                text: "text".to_owned(),
+                kind: crate::input::ValueKind::Text,
+                style: style.clone(),
+                stale: false,
+            });
+            let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
+            let mut metrics = Metrics::new(&mut fonts);
+            let runs = SheetGeometry::rows(&input, &mut metrics, &style, &[], &mut []);
+            assert_eq!(
+                (runs.size(0), runs.size(1)),
+                (height, height),
+                "{family} {size}"
+            );
+        }
     }
 
     #[test]

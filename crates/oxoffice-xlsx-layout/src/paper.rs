@@ -15,7 +15,8 @@ pub fn paper_points(id: u32) -> Option<(f64, f64)> {
         5 => inches(8.5, 14.0),
         6 => inches(5.5, 8.5),
         7 => inches(7.25, 10.5),
-        8 => millimetres(297.0, 420.0),
+        // Excel's A3 pages are 1191 x 842 whole points (`Q01`), unlike its A4.
+        8 => Some((842.0, 1191.0)),
         9 | 10 => millimetres(210.0, 297.0),
         11 => millimetres(148.0, 210.0),
         12 => millimetres(257.0, 364.0),
@@ -37,6 +38,7 @@ mod tests {
         assert_eq!(paper_points(1), Some((612.0, 792.0)));
         let (width, height) = paper_points(9).unwrap();
         assert!((width - 595.2756).abs() < 1e-3 && (height - 841.8898).abs() < 1e-3);
+        assert_eq!(paper_points(8), Some((842.0, 1191.0)));
         assert_eq!(paper_points(0), None);
     }
 }
