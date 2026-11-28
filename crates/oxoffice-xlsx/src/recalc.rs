@@ -119,6 +119,9 @@ pub(crate) struct CalcState {
     /// workbook (oracle Q10).
     trusts: bool,
     chain_dropped: bool,
+    /// The file opened with oxoffice's mark (its values are fresh) and no
+    /// edit since could have changed a value: a save keeps the mark.
+    opened_current: bool,
 }
 
 pub(crate) fn from_cell(value: &Value) -> calc::Value {
@@ -196,6 +199,11 @@ impl Stored {
 }
 
 impl CalcState {
+    /// Notes an edit that may change a value the graph does not see.
+    pub(crate) fn values_changed(&mut self) {
+        self.opened_current = false;
+    }
+
     pub(crate) fn trusts_computed_values(&self) -> bool {
         self.trusts
     }
@@ -215,9 +223,10 @@ impl CalcState {
 
     /// The state of a workbook as it opens: calculated whole at its first
     /// calculation when the file asks Excel to calculate it on open.
-    pub(crate) fn opened(asks_to_calculate: bool) -> CalcState {
+    pub(crate) fn opened(asks_to_calculate: bool, marked_current: bool) -> CalcState {
         CalcState {
             first_complete: asks_to_calculate,
+            opened_current: marked_current,
             trusts: EXCEL_KEEPS_COMPUTED_VALUES,
             ..CalcState::default()
         }
@@ -422,6 +431,20 @@ impl Workbook {
                 .store
                 .as_ref()
                 .is_some_and(|store| store.calc.skipped().is_empty())
+    }
+
+    /// Whether a save may write the mark that the values are fresh: every
+    /// formula was calculated, or the file opened with the mark and nothing
+    /// since could change a value (an edit that does goes through the graph,
+    /// which then calculates or is pending, or calls
+    /// [`CalcState::values_changed`]).
+    pub(crate) fn values_fresh(&self) -> bool {
+        self.every_formula_calculated()
+            || (self.calc.opened_current
+                && self.calc.broken.is_none()
+                && !self.calc.pending
+                && !self.calc.first_complete
+                && self.calc.store.is_none())
     }
 
     /// Whether a formula keeps an old value the last calculation could not

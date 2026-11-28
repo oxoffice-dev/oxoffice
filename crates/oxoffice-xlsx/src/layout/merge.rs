@@ -299,6 +299,7 @@ impl WorksheetMut<'_> {
         // The merges a write checks and a calculation reads are read again.
         self.workbook.sheets[self.position].guards = Default::default();
         self.workbook.calc.invalidate();
+        self.workbook.calc.values_changed();
         Ok(())
     }
 }

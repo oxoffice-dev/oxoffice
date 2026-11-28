@@ -380,6 +380,7 @@ impl Workbook {
 
     /// Asks for a calculation on open when the workbook holds a formula.
     fn require_calculation_if_formulas(&mut self) {
+        self.calc.values_changed();
         if self.holds_formula() {
             self.require_calculation();
         }
