@@ -304,11 +304,12 @@ impl WorksheetMut<'_> {
                         axis.word()
                     )));
                 }
-                if axis == Axis::Rows && matches!(action, Action::Expand) {
-                    // What a filter of the sheet hides stays hidden (L8).
-                    self.rehide_filtered(&before, &mut after);
-                }
             }
+        }
+        if axis == Axis::Rows {
+            // A call that shows rows (expand, ungroup...) leaves hidden what
+            // a filter of the sheet hides (L8).
+            self.rehide_filtered(&before, &mut after);
         }
         self.store(axis, &before, &after)?;
         let changed = before.changed(&after);

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use oxoffice_numfmt::DateSystem;
-use oxoffice_xlsx_calc::{Criterion as Matcher, Value as CalcValue, number_to_text};
+use oxoffice_xlsx_calc::{Criterion as Matcher, Value as CalcValue};
 
 use super::xml::stored;
 use super::{Comparison, Criterion, Join};
@@ -19,15 +19,33 @@ pub(super) enum Compiled {
         blanks: bool,
     },
     Custom {
-        first: Matcher,
-        second: Option<(Join, Matcher)>,
+        first: Test,
+        second: Option<(Join, Test)>,
     },
     Blanks,
     NonBlanks,
 }
 
+/// A comparison ready to test a cell.
+pub(super) struct Test {
+    matcher: Matcher,
+    /// An equality to a number: a text cell is never equal to it (COUNTIF
+    /// would read the text as a number).
+    numeric_equal: bool,
+}
+
+impl Test {
+    fn matches(&self, cell: Option<&Cell>) -> bool {
+        if self.numeric_equal && cell.is_some_and(|cell| matches!(cell.value, Value::Text(_))) {
+            return false;
+        }
+        let value = cell.map_or(CalcValue::Empty, |cell| from_cell(&cell.value));
+        self.matcher.matches(&value)
+    }
+}
+
 /// The `COUNTIF` criterion a comparison stands for.
-fn matcher(comparison: &Comparison, system: DateSystem) -> Result<Matcher> {
+fn matcher(comparison: &Comparison, system: DateSystem) -> Result<Test> {
     let (operator, val) = stored(comparison)?;
     let prefix = match operator {
         "notEqual" => "<>",
@@ -37,11 +55,17 @@ fn matcher(comparison: &Comparison, system: DateSystem) -> Result<Matcher> {
         "greaterThanOrEqual" => ">=",
         _ => "=",
     };
-    Matcher::new(&CalcValue::Text(format!("{prefix}{val}")), system).map_err(|_| {
-        Error::InvalidArgument(format!(
-            "a text of a comparison is at most 255 characters, not {}",
-            val.chars().count()
-        ))
+    let numeric_equal = prefix == "=" && matches!(comparison.operand, Value::Number(_));
+    let matcher =
+        Matcher::new(&CalcValue::Text(format!("{prefix}{val}")), system).map_err(|_| {
+            Error::InvalidArgument(format!(
+                "a text of a comparison is at most 255 characters, not {}",
+                val.chars().count()
+            ))
+        })?;
+    Ok(Test {
+        matcher,
+        numeric_equal,
     })
 }
 
@@ -56,12 +80,9 @@ pub(super) fn compile(criterion: &Criterion, system: DateSystem) -> Result<Compi
                         texts.insert(text.to_lowercase());
                     }
                     Value::Number(number) => numbers.push(*number),
-                    Value::Boolean(boolean) => {
-                        texts.insert(if *boolean { "true" } else { "false" }.to_owned());
-                    }
                     other => {
                         return Err(Error::InvalidArgument(format!(
-                            "a value of a filter is a text, a number or a boolean, not {other:?}"
+                            "a value of a filter read from a file is a text or a number, not {other:?}"
                         )));
                     }
                 }
@@ -113,17 +134,15 @@ pub(super) fn passes(compiled: &Compiled, cell: Option<&Cell>) -> bool {
                     || matches!(cell.value, Value::Number(x) if numbers.iter().any(|&n| {
                         n == x
                             || (cell.datetime.is_some() && n.floor() == x.floor())
-                            || number_to_text(n) == cell.text
                     }))
             }
         },
         Compiled::Custom { first, second } => {
-            let value = cell.map_or(CalcValue::Empty, |cell| from_cell(&cell.value));
-            let first = first.matches(&value);
+            let first = first.matches(cell);
             match second {
                 None => first,
-                Some((Join::And, second)) => first && second.matches(&value),
-                Some((Join::Or, second)) => first || second.matches(&value),
+                Some((Join::And, second)) => first && second.matches(cell),
+                Some((Join::Or, second)) => first || second.matches(cell),
             }
         }
     }

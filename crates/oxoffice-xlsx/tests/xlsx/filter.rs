@@ -151,6 +151,7 @@ fn run_on(mut workbook: Workbook, script: &str) -> Result<Ran, String> {
                 ["remove"] => sheet.remove_autofilter(Target::Sheet).map(|_| ()),
                 ["hide", rows] => sheet.hide_rows(rows),
                 ["expand", rows] => sheet.expand_rows(rows),
+                ["ungroup", rows] => sheet.ungroup_rows(rows),
                 other => panic!("no call {other:?}"),
             };
             result.map_err(|error| error.to_string())?;
@@ -181,7 +182,7 @@ fn run(xml: &str, script: &str) -> Result<Ran, String> {
 fn a_criterion_hides_the_rows_that_do_not_pass_and_writes_what_excel_writes() {
     let base = data("", "");
     // (case, script, rows hidden, a piece of the sheet part)
-    let cases: [(&str, &str, Vec<u32>, &str); 14] = [
+    let cases: [(&str, &str, Vec<u32>, &str); 15] = [
         (
             "values compare the displayed text, ignoring case (L12)",
             "autofilter A1:B7\nset A values apple,BANANA",
@@ -241,6 +242,12 @@ fn a_criterion_hides_the_rows_that_do_not_pass_and_writes_what_excel_writes() {
             "autofilter A1:B7\nset B eq 25",
             vec![2, 4, 5, 6, 7],
             r#"<customFilter val="25"/>"#,
+        ),
+        (
+            "less or equal keeps the equal (L13)",
+            "autofilter A1:B7\nset B le 10",
+            vec![3, 5, 6, 7],
+            r#"operator="lessThanOrEqual" val="10""#,
         ),
         (
             "blanks (L13)",
@@ -393,6 +400,9 @@ fn a_collapsed_group_keeps_its_rows_hidden_and_nothing_of_the_outline_changes() 
     }
     let removed = run(&xml, "autofilter A1:A5\nset A values pear\nremove").unwrap();
     assert_eq!(removed.hidden, vec![3, 4], "{}", removed.sheet);
+    // So does ungrouping it: row 4 fails the criterion and stays hidden (L8).
+    let ungrouped = run(&xml, "autofilter A1:A5\nset A values apple\nungroup 3:4").unwrap();
+    assert_eq!(ungrouped.hidden, vec![4], "{}", ungrouped.sheet);
     // Expanding the group shows what the filter lets through only (L8).
     let expanded = run(&xml, "autofilter A1:A5\nset A values apple\nexpand 3:4").unwrap();
     assert_eq!(expanded.hidden, vec![4], "{}", expanded.sheet);
@@ -707,4 +717,143 @@ fn a_column_of_dates_is_filtered_by_day_as_excel_writes_it() {
         part.contains(r#"<dateGroupItem year="2026" month="1" day="5" dateTimeGrouping="day"/>"#),
         "{part}"
     );
+}
+
+#[test]
+fn a_comparison_to_a_number_never_matches_a_text_and_a_wildcard_in_an_operand_is_literal() {
+    let xml = format!(
+        r#"<worksheet {MAIN}><sheetData><row r="1">{}</row><row r="2">{}{}</row><row r="3">{}{}</row><row r="4">{}</row></sheetData></worksheet>"#,
+        text("A1", "H"),
+        text("A2", "a*b"),
+        number("B2", 5.0),
+        text("A3", "axb"),
+        text("B3", "5"),
+        text("A4", "a?b"),
+    );
+    let numbers = run(&xml, "autofilter A1:B4\nset B eq 5").unwrap();
+    assert_eq!(numbers.hidden, vec![3, 4], "{}", numbers.sheet);
+    let literal = run(&xml, "autofilter A1:B4\nset A contains a*b").unwrap();
+    assert_eq!(literal.hidden, vec![3, 4], "{}", literal.sheet);
+    assert!(
+        literal.sheet.contains(r#"val="*a~*b*""#),
+        "{}",
+        literal.sheet
+    );
+    let mut workbook = workbook_with_sheet(&xml);
+    let mut sheet = workbook.sheet_at_mut(0).unwrap();
+    sheet.set_autofilter("A1:B4").unwrap();
+    let criterion = criterion(&["contains", "a?b"]);
+    sheet
+        .set_filter(Target::Sheet, Col::Letter("A"), criterion.clone())
+        .unwrap();
+    let read = sheet.autofilter(Target::Sheet).unwrap().unwrap();
+    assert_eq!(read.columns[0].criterion, criterion);
+}
+
+#[test]
+fn values_follow_what_a_cell_shows_and_blanks_include_an_empty_text() {
+    use oxoffice_xlsx::{CellInput, DateTime, DateValue};
+    let mut workbook = Workbook::with_sheet_names(&["S".to_owned()]).unwrap();
+    let mut sheet = workbook.sheet_at_mut(0).unwrap();
+    sheet
+        .write(
+            "A1",
+            vec![vec!["H".into()], vec![10.4.into()], vec![11.0.into()]],
+        )
+        .unwrap();
+    sheet.set_number_format("A2", "0").unwrap();
+    sheet.set_autofilter("A1:A3").unwrap();
+    let values = |list: Vec<Value>, blanks| Criterion::Values {
+        values: list,
+        blanks,
+    };
+    // A number chosen as the text it shows: 10.4 shows 10.
+    let outcome = sheet
+        .set_filter(
+            Target::Sheet,
+            Col::Letter("A"),
+            values(vec![Value::Number(10.0)], false),
+        )
+        .unwrap();
+    assert_eq!((outcome.shown, outcome.hidden), (1, 1));
+    sheet.remove_autofilter(Target::Sheet).unwrap();
+
+    // A date with a time of day is the day.
+    let at = |hour| DateTime {
+        year: 2026,
+        month: 1,
+        day: 5,
+        hour,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+    };
+    sheet
+        .set_value("A2", CellInput::Date(DateValue::DateTime(at(18))))
+        .unwrap();
+    sheet
+        .set_value(
+            "A3",
+            CellInput::Date(DateValue::DateTime(DateTime { day: 6, ..at(1) })),
+        )
+        .unwrap();
+    sheet
+        .set_number_format("A2:A3", "yyyy-mm-dd hh:mm")
+        .unwrap();
+    sheet.set_autofilter("A1:A3").unwrap();
+    let outcome = sheet
+        .set_filter(
+            Target::Sheet,
+            Col::Letter("A"),
+            values(vec![Value::Number(46027.0)], false),
+        )
+        .unwrap();
+    assert_eq!((outcome.shown, outcome.hidden), (1, 1));
+    sheet.remove_autofilter(Target::Sheet).unwrap();
+
+    // A boolean, and an empty text from a formula that counts as blank.
+    sheet.set_value("A2", true).unwrap();
+    sheet
+        .set_formula("A3", "LEFT(\"a\",0)", FormulaOptions::default())
+        .unwrap();
+    sheet.set_autofilter("A1:A3").unwrap();
+    let outcome = sheet
+        .set_filter(
+            Target::Sheet,
+            Col::Letter("A"),
+            values(vec![Value::Boolean(true)], false),
+        )
+        .unwrap();
+    assert_eq!((outcome.shown, outcome.hidden), (1, 1));
+    let outcome = sheet
+        .set_filter(Target::Sheet, Col::Letter("A"), Criterion::Blanks)
+        .unwrap();
+    assert_eq!((outcome.shown, outcome.hidden), (1, 1));
+}
+
+#[test]
+fn a_formula_the_evaluator_skipped_refuses_the_filter_and_an_extlst_column_is_no_criterion() {
+    let mut workbook = workbook_with_sheet(&data("", ""));
+    let mut sheet = workbook.sheet_at_mut(0).unwrap();
+    sheet
+        .set_formula("C2", "MYFUNCTION(B2)", FormulaOptions::default())
+        .unwrap();
+    sheet.set_autofilter("A1:C7").unwrap();
+    let error = sheet
+        .set_filter(Target::Sheet, Col::Letter("C"), criterion(&["gt", "5"]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("Sheet1!C2 holds a formula whose value is not current"),
+        "{error}"
+    );
+
+    let xml = data(
+        "",
+        r#"<autoFilter ref="A1:B7"><filterColumn colId="1"><extLst><ext uri="x"/></extLst></filterColumn></autoFilter>"#,
+    );
+    let ran = run(&xml, "set A begins a").unwrap();
+    assert_eq!(ran.hidden, vec![3, 4, 5, 7]);
+    let plain = run(&xml, "").unwrap();
+    assert!(!plain.sheet.contains("filterMode"), "{}", plain.sheet);
 }

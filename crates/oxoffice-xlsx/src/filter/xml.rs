@@ -14,10 +14,15 @@ pub(super) enum Item {
     Day(DateTime),
 }
 
+/// The element of a `filterColumn` that is its criterion: not `extLst`.
+pub(super) fn criterion_element(column: &Element) -> Option<&Element> {
+    column.elements().find(|child| !child.tag.is("extLst"))
+}
+
 /// The criterion a `filterColumn` holds, `None` when it holds none (the
 /// column only keeps its buttons).
 pub(super) fn read(column: &Element, system: DateSystem) -> Option<Criterion> {
-    let child = column.elements().next()?;
+    let child = criterion_element(column)?;
     let other = |kind: &str| {
         Some(Criterion::Other {
             kind: kind.to_owned(),
@@ -95,16 +100,39 @@ pub(super) fn read(column: &Element, system: DateSystem) -> Option<Criterion> {
 /// wildcards Excel stores them as.
 fn comparison(item: &Element) -> Option<Comparison> {
     let val = item.tag.get("val").unwrap_or_default();
-    let plain = |text: &str| !text.contains(['*', '?', '~']);
+    // The literal text a wildcard-free pattern stands for: `~` escapes `*`,
+    // `?` and `~`, a bare `*` or `?` is a wildcard.
+    let literal = |text: &str| -> Option<String> {
+        let mut out = String::new();
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '~' => out.push(chars.next().filter(|n| matches!(n, '*' | '?' | '~'))?),
+                '*' | '?' => return None,
+                c => out.push(c),
+            }
+        }
+        Some(out)
+    };
     let (operator, operand) = match item.tag.get("operator").as_deref().unwrap_or("equal") {
         "equal" => {
             let (starts, ends) = (val.starts_with('*'), val.ends_with('*'));
-            if val.len() > 2 && starts && ends && plain(&val[1..val.len() - 1]) {
-                (FilterOperator::Contains, val[1..val.len() - 1].to_owned())
-            } else if val.len() > 1 && starts && !ends && plain(&val[1..]) {
-                (FilterOperator::EndsWith, val[1..].to_owned())
-            } else if val.len() > 1 && ends && !starts && plain(&val[..val.len() - 1]) {
-                (FilterOperator::BeginsWith, val[..val.len() - 1].to_owned())
+            let inner = |from: usize, to: usize| literal(&val[from..to]);
+            if val.len() > 2 && starts && ends && inner(1, val.len() - 1).is_some() {
+                (
+                    FilterOperator::Contains,
+                    inner(1, val.len() - 1).unwrap_or_default(),
+                )
+            } else if val.len() > 1 && starts && !ends && inner(1, val.len()).is_some() {
+                (
+                    FilterOperator::EndsWith,
+                    inner(1, val.len()).unwrap_or_default(),
+                )
+            } else if val.len() > 1 && ends && !starts && inner(0, val.len() - 1).is_some() {
+                (
+                    FilterOperator::BeginsWith,
+                    inner(0, val.len() - 1).unwrap_or_default(),
+                )
             } else {
                 (FilterOperator::Equal, val)
             }
@@ -112,10 +140,9 @@ fn comparison(item: &Element) -> Option<Comparison> {
         "notEqual" => match val
             .strip_prefix('*')
             .and_then(|rest| rest.strip_suffix('*'))
+            .and_then(literal)
         {
-            Some(rest) if val.len() > 2 && plain(rest) => {
-                (FilterOperator::NotContains, rest.to_owned())
-            }
+            Some(rest) if val.len() > 2 => (FilterOperator::NotContains, rest),
             _ => (FilterOperator::NotEqual, val),
         },
         "lessThan" => (FilterOperator::Less, val),
@@ -158,6 +185,13 @@ pub(super) fn stored(comparison: &Comparison) -> Result<(&'static str, String)> 
             "begins with, ends with and contains take a text".to_owned(),
         ));
     }
+    let escaped: String = text
+        .chars()
+        .flat_map(|c| {
+            let escape = wild && matches!(c, '*' | '?' | '~');
+            escape.then_some('~').into_iter().chain([c])
+        })
+        .collect();
     Ok(match comparison.operator {
         FilterOperator::Equal => ("equal", text),
         FilterOperator::NotEqual => ("notEqual", text),
@@ -165,10 +199,10 @@ pub(super) fn stored(comparison: &Comparison) -> Result<(&'static str, String)> 
         FilterOperator::LessEqual => ("lessThanOrEqual", text),
         FilterOperator::Greater => ("greaterThan", text),
         FilterOperator::GreaterEqual => ("greaterThanOrEqual", text),
-        FilterOperator::BeginsWith => ("equal", format!("{text}*")),
-        FilterOperator::EndsWith => ("equal", format!("*{text}")),
-        FilterOperator::Contains => ("equal", format!("*{text}*")),
-        FilterOperator::NotContains => ("notEqual", format!("*{text}*")),
+        FilterOperator::BeginsWith => ("equal", format!("{escaped}*")),
+        FilterOperator::EndsWith => ("equal", format!("*{escaped}")),
+        FilterOperator::Contains => ("equal", format!("*{escaped}*")),
+        FilterOperator::NotContains => ("notEqual", format!("*{escaped}*")),
     })
 }
 

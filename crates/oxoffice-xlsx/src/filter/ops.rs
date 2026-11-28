@@ -29,7 +29,7 @@ struct Located {
 fn has_criterion(filter: &Element) -> bool {
     filter
         .elements_named("filterColumn")
-        .any(|column| column.elements().next().is_some())
+        .any(|column| xml::criterion_element(column).is_some())
 }
 
 fn refused<T>(message: String) -> Result<T> {
@@ -309,6 +309,12 @@ impl WorksheetMut<'_> {
         let Some((first, last)) = body(range) else {
             return Ok(Vec::new());
         };
+        // The values of formulas are current once an edit calculated them
+        // (automatic mode); a file that asks to be calculated on open, or a
+        // manual calculation not run, leaves them stale.
+        let workbook = &*self.workbook;
+        let current =
+            !workbook.recalculation_needed() || (workbook.calculates && !workbook.calc.pending);
         let mut fail = vec![false; (last - first + 1) as usize];
         for column in filter.elements_named("filterColumn") {
             let Some(criterion) = xml::read(column, system) else {
@@ -330,10 +336,7 @@ impl WorksheetMut<'_> {
             ))?;
             for cell in &cells {
                 let formula = cell.formula.is_some() || cell.formula_kind.is_some();
-                if formula
-                    && (self.workbook.recalculation_needed()
-                        || self.workbook.is_skipped(self.position, cell.address))
-                {
+                if formula && (!current || self.workbook.is_skipped(self.position, cell.address)) {
                     return refused(format!(
                         "{}!{} holds a formula whose value is not current: calculate the workbook first",
                         self.name(),
