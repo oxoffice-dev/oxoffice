@@ -1,0 +1,47 @@
+# A kind of part, the element, its attribute (- for its text), the sheet that changes, rows or columns, a snippet of the part, then the
+# fragment the part holds once a row (a column) is inserted at 2 (B) of that sheet, and once it is deleted. refused is a refusal.
+# The rows and columns of a workbook of `Data` and `Other`; a holder that only a related part reaches (notes, shapes, a pivot
+# table's location, the table of the changed sheet, panes, breaks, column spans, links of shapes) is covered by rows-columns.tsv.
+worksheet	f	-	Data	rows	<sheetData><row r="1"><c r="A1"><f>$A$5+Other!$A$5</f></c></row></sheetData>	$A$6+Other!$A$5	$A$4+Other!$A$5
+worksheet	f	-	Other	rows	<sheetData><row r="1"><c r="A1"><f>$A$5+Other!$A$5</f></c></row></sheetData>	$A$5+Other!$A$6	$A$5+Other!$A$4
+worksheet	f	ref	Data	rows	<sheetData><row r="5"><c r="A5"><f t="array" ref="A5:A6">1</f></c></row></sheetData>	ref="A6:A7"	ref="A4:A5"
+worksheet	f	r1	Data	rows	<sheetData><row r="5"><c r="B5"><f t="dataTable" ref="B5:B6" dt2D="1" dtr="1" r1="A9" r2="A10"/></c></row></sheetData>	r1="A10"	r1="A8"
+worksheet	f	r2	Data	rows	<sheetData><row r="5"><c r="B5"><f t="dataTable" ref="B5:B6" dt2D="1" dtr="1" r1="A9" r2="A10"/></c></row></sheetData>	r2="A11"	r2="A9"
+worksheet	formula	-	Other	rows	<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>Other!$A$5</formula></cfRule></conditionalFormatting>	<formula>Other!$A$6</formula>	<formula>Other!$A$4</formula>
+worksheet	formula1	-	Other	rows	<dataValidations count="1"><dataValidation type="between" sqref="A1"><formula1>Other!$A$5</formula1><formula2>Other!$A$7</formula2></dataValidation></dataValidations>	<formula1>Other!$A$6</formula1>	<formula1>Other!$A$4</formula1>
+worksheet	formula2	-	Other	rows	<dataValidations count="1"><dataValidation type="between" sqref="A1"><formula1>Other!$A$5</formula1><formula2>Other!$A$7</formula2></dataValidation></dataValidations>	<formula2>Other!$A$8</formula2>	<formula2>Other!$A$6</formula2>
+worksheet	cfvo	val	Other	rows	<conditionalFormatting sqref="A1"><cfRule type="colorScale" priority="1"><colorScale><cfvo type="formula" val="Other!$A$5"/></colorScale></cfRule></conditionalFormatting>	val="Other!$A$6"	val="Other!$A$4"
+worksheet	hyperlink	location	Other	rows	<hyperlinks><hyperlink ref="A1" location="Other!A5"/></hyperlinks>	location="Other!A6"	location="Other!A4"
+worksheet	hyperlink	ref	Data	rows	<hyperlinks><hyperlink ref="A5" location="Other!A1"/></hyperlinks>	ref="A6"	ref="A4"
+worksheet	controlPr	linkedCell	Other	rows	<controls><control shapeId="1"><controlPr linkedCell="Other!$A$5" listFillRange="Other!$A$7:$A$9"/></control></controls>	linkedCell="Other!$A$6"	linkedCell="Other!$A$4"
+worksheet	controlPr	listFillRange	Other	rows	<controls><control shapeId="1"><controlPr linkedCell="Other!$A$5" listFillRange="Other!$A$7:$A$9"/></control></controls>	listFillRange="Other!$A$8:$A$10"	listFillRange="Other!$A$6:$A$8"
+worksheet	dataRef	ref	Data	rows	<dataConsolidate><dataRefs><dataRef sheet="Data" ref="A5:A6"/></dataRefs></dataConsolidate>	ref="A6:A7"	ref="A4:A5"
+worksheet	c	r	Data	columns	<sheetData><row r="1"><c r="D1"/></row></sheetData>	r="E1"	r="C1"
+worksheet	c	r	Data	rows	<sheetData><row r="5"><c r="B5"/></row></sheetData>	<c r="B6"/>	<c r="B4"/>
+worksheet	row	r	Data	rows	<sheetData><row r="5"><c r="B5"/></row></sheetData>	<row r="6">	<row r="4">
+worksheet	mergeCell	ref	Data	rows	<mergeCells count="1"><mergeCell ref="A5:B6"/></mergeCells>	ref="A6:B7"	ref="A4:B5"
+worksheet	autoFilter	ref	Data	rows	<autoFilter ref="A5:B9"><sortState ref="A6:B9"><sortCondition ref="A6:A9"/></sortState></autoFilter>	<autoFilter ref="A6:B10">	<autoFilter ref="A4:B8">
+worksheet	sortState	ref	Data	rows	<autoFilter ref="A5:B9"><sortState ref="A6:B9"><sortCondition ref="A6:A9"/></sortState></autoFilter>	<sortState ref="A7:B10">	<sortState ref="A5:B8">
+worksheet	sortCondition	ref	Data	rows	<autoFilter ref="A5:B9"><sortState ref="A6:B9"><sortCondition ref="A6:A9"/></sortState></autoFilter>	<sortCondition ref="A7:A10"/>	<sortCondition ref="A5:A8"/>
+worksheet	conditionalFormatting	sqref	Data	rows	<conditionalFormatting sqref="A5:A6"><cfRule type="cellIs" priority="1" operator="equal"><formula>1</formula></cfRule></conditionalFormatting>	sqref="A6:A7"	sqref="A4:A5"
+worksheet	dataValidation	sqref	Data	rows	<dataValidations count="1"><dataValidation type="whole" sqref="A5:A6"><formula1>1</formula1></dataValidation></dataValidations>	sqref="A6:A7"	sqref="A4:A5"
+worksheet	sqref	-	Data	rows	<extLst><ext uri="{x}"><x14:conditionalFormattings xmlns:x14="urn:x14" xmlns:xm="urn:xm"><x14:conditionalFormatting><x14:cfRule type="dataBar" id="{1}"/><xm:sqref>A5:A6</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>	<xm:sqref>A6:A7</xm:sqref>	<xm:sqref>A4:A5</xm:sqref>
+worksheet	ignoredError	sqref	Data	rows	<ignoredErrors><ignoredError sqref="A5:A6" numberStoredAsText="1"/></ignoredErrors>	sqref="A6:A7"	sqref="A4:A5"
+worksheet	protectedRange	sqref	Data	rows	<protectedRanges><protectedRange sqref="A5:A6" name="r"/></protectedRanges>	sqref="A6:A7"	sqref="A4:A5"
+worksheet	cellWatch	r	Data	rows	<cellWatches><cellWatch r="A5"/></cellWatches>	r="A6"	r="A4"
+workbook	definedName	-	Other	rows	<definedNames><definedName name="N">Other!$A$5</definedName></definedNames>	>Other!$A$6<	>Other!$A$4<
+workbook	oleSize	ref	Data	rows	<oleSize ref="A1:B2"/>	refused	refused
+table	calculatedColumnFormula	-	Other	rows	<tableColumns count="1"><tableColumn id="1" name="a"><calculatedColumnFormula>Other!$A$5</calculatedColumnFormula></tableColumn></tableColumns>	>Other!$A$6<	>Other!$A$4<
+table	totalsRowFormula	-	Other	rows	<tableColumns count="1"><tableColumn id="1" name="a"><totalsRowFormula>Other!$A$5</totalsRowFormula></tableColumn></tableColumns>	>Other!$A$6<	>Other!$A$4<
+chart	f	-	Other	rows	<c:ser xmlns:c="urn:c"><c:val><c:numRef><c:f>Other!$A$5</c:f></c:numRef></c:val></c:ser>	>Other!$A$6<	>Other!$A$4<
+drawing	sp	textlink	Other	rows	<xdr:sp xmlns:xdr="urn:xdr" textlink="Other!$A$5"/>	textlink="Other!$A$6"	textlink="Other!$A$4"
+drawing	graphicFrame	textlink	Other	rows	<xdr:graphicFrame xmlns:xdr="urn:xdr" textlink="Other!$A$5"/>	textlink="Other!$A$6"	textlink="Other!$A$4"
+vmlDrawing	FmlaLink	-	Other	rows	<v:shape xmlns:v="urn:v" xmlns:x="urn:x" id="s"><x:ClientData><x:FmlaLink>Other!$A$5</x:FmlaLink></x:ClientData></v:shape>	>Other!$A$6<	>Other!$A$4<
+vmlDrawing	FmlaRange	-	Other	rows	<v:shape xmlns:v="urn:v" xmlns:x="urn:x" id="s"><x:ClientData><x:FmlaRange>Other!$A$5:$A$6</x:FmlaRange></x:ClientData></v:shape>	>Other!$A$6:$A$7<	>Other!$A$4:$A$5<
+vmlDrawing	FmlaTxbx	-	Other	rows	<v:shape xmlns:v="urn:v" xmlns:x="urn:x" id="s"><x:ClientData><x:FmlaTxbx>Other!$A$5</x:FmlaTxbx></x:ClientData></v:shape>	>Other!$A$6<	>Other!$A$4<
+vmlDrawing	FmlaGroup	-	Other	rows	<v:shape xmlns:v="urn:v" xmlns:x="urn:x" id="s"><x:ClientData><x:FmlaGroup>Other!$A$5</x:FmlaGroup></x:ClientData></v:shape>	>Other!$A$6<	>Other!$A$4<
+ctrlProp	formControlPr	fmlaLink	Other	rows	<formControlPr fmlaLink="Other!$A$5"/>	fmlaLink="Other!$A$6"	fmlaLink="Other!$A$4"
+ctrlProp	formControlPr	fmlaRange	Other	rows	<formControlPr fmlaRange="Other!$A$5:$A$6"/>	fmlaRange="Other!$A$6:$A$7"	fmlaRange="Other!$A$4:$A$5"
+ctrlProp	formControlPr	fmlaGroup	Other	rows	<formControlPr fmlaGroup="Other!$A$5"/>	fmlaGroup="Other!$A$6"	fmlaGroup="Other!$A$4"
+ctrlProp	formControlPr	fmlaTxbx	Other	rows	<formControlPr fmlaTxbx="Other!$A$5"/>	fmlaTxbx="Other!$A$6"	fmlaTxbx="Other!$A$4"
+pivotCacheDefinition	worksheetSource	ref	Data	rows	<cacheSource type="worksheet"><worksheetSource sheet="Data" ref="A5:B6"/></cacheSource>	ref="A6:B7"	ref="A4:B5"

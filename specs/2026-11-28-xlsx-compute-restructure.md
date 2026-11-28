@@ -391,6 +391,36 @@ reopen / LibreOffice open; a `diff --align` pair (a workbook and the same with r
 but the inserted rows); one CLI and one Python smoke.
 **Oracle.** Blocking: Q26 to Q35. Not blocking: Q36.
 
+**As built (Excel's answers, Q26 to Q35, win over the proposals above).** `rows-columns.tsv` is the golden table, written from Excel's
+files; where the library differs it says so in `DEVIATIONS` of the test.
+- *References* (Q26, Q27): as the table; 3D references keep their text; a reference to deleted rows is `Sheet!#REF!`.
+- *Conditional formats and validations* (Q31): the inserted rows or columns copy the format of the one before them, so an insertion
+  right after a range grows its `sqref`; the formulas are stored relative to the **top-left cell of the bounding box** of the `sqref`
+  (not of its first range); a block whose relative formulas stop reading what they read (a reference that does not move with its cell)
+  is **cut into several rules**, one for each run of cells that read alike (`read_groups` of the formula crate), the cells that moved
+  keep the original rule and priority, the others get new priorities. The same test keeps a shared formula group one.
+- *Names* (Q32): a relative reference of a name is an offset and stays; only absolute parts follow. A filter whose header row is
+  deleted goes with its name `_FilterDatabase` and the rows it hid show again; a `sortState` grows when rows are inserted at its first
+  row; `filterColumn@colId` follows its column, one of a deleted column goes. Hyperlink `location` follows (a decision of this spec; Excel
+  leaves it).
+- *Arrays* (Q29): Excel refuses an insertion through a CSE array or a data table, and a deletion that cuts one (silently): refused
+  here with a plain message; a dynamic array's spill range grows and shrinks.
+- *Tables* (Q30): rows inserted inside the body or just above the totals row grow the table (and take the column formulas, and the
+  formats of the row above); the totals row alone can be deleted (the table loses its totals); the header row cannot; a table whose
+  cells all go goes with its part. Excel keeps one blank data row when every data row is deleted: this library refuses that. New columns
+  inside a table are `Column1`... with a header cell of that name.
+- *Panes and breaks* (Q33): a frozen split grows with rows or columns inserted before its edge, shrinks with those deleted, never below
+  one; a split that is not frozen, the selections and the scroll position are left alone; a break goes with the row it is above.
+- *Formats of new rows and columns* (Q34): the row above's height, outline level, style and the styles of its cells that differ from
+  what their place has; its hidden state is not copied; a new column takes the style and outline level of the column to its left, and its
+  width when the width was set, else the default width.
+- *Drawings and notes* (Q35): a shape that stretches (`twoCell`) stretches, shrinks, or goes when all its cells go; `oneCell` shapes move
+  and are never removed; `absolute` ones stay (Excel recalculates them from row heights, which this library does not know). A note's shape
+  and a thread follow their cell, one whose cell is deleted goes with it; when every note goes, so do the comments part and the legacy
+  drawing.
+- *Not done*: the position-dependent invariant (insert, recalculate, compare values) waits for piece 2; Excel's filtered-list delete
+  (it deletes the visible rows only) and its re-applying of a filter are not reproduced.
+
 ### 6. Piece 6: comments written
 
 **Scope.** Notes (the `comments` part and the VML legacy drawing) and threaded comments (`threadedComments`,

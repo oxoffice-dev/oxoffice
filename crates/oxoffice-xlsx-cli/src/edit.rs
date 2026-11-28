@@ -6,7 +6,9 @@
 //! `clear` of a `range`; `add_sheet`, `columns` (with `width`), `rows` (with
 //! `height`) or `freeze`; and the sheets themselves: `add_sheet` (at a
 //! position with `at`), `rename_sheet`, `remove_sheet`, `move_sheet` (to a
-//! position with `to`) and `sheet_state`. An entry names the sheet it edits with `sheet`, a
+//! position with `to`) and `sheet_state`; and the grid of a sheet:
+//! `insert_rows`, `delete_rows`, `insert_columns` and `delete_columns` (`"5:6"`,
+//! `"C:D"`). An entry names the sheet it edits with `sheet`, a
 //! name or a number from 1; without it, it edits the sheet of the entry
 //! before it, and the first entry the first visible worksheet. A refusal
 //! names the entry, counted from 0.
@@ -70,6 +72,13 @@ enum Operation {
     Unmerge(String),
     /// A split at `x`, `y` points, or no panes at all.
     Panes(Option<(f64, f64)>),
+    /// Rows or columns inserted or deleted, as the selection of Excel names
+    /// them (`5:6`, `C:D`).
+    Grid {
+        insert: bool,
+        columns: bool,
+        span: String,
+    },
     /// A value, a formula or a date written into a cell.
     Write {
         cell: String,
@@ -110,7 +119,7 @@ pub(crate) struct Edit {
 }
 
 /// The operations of an entry, by the key that names each.
-const OPERATIONS: [&str; 17] = [
+const OPERATIONS: [&str; 21] = [
     "add_sheet",
     "rename_sheet",
     "remove_sheet",
@@ -122,6 +131,10 @@ const OPERATIONS: [&str; 17] = [
     "merge",
     "unmerge",
     "panes",
+    "insert_rows",
+    "delete_rows",
+    "insert_columns",
+    "delete_columns",
     "value",
     "formula",
     "date",
@@ -177,7 +190,7 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
     let (operation, allowed): (Operation, &[&str]) = match named.as_slice() {
         [] => {
             return Err(
-                "an entry names its operation: a cell and its value, formula or date; a range and its style, number_format or clear; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, or freeze"
+                "an entry names its operation: a cell and its value, formula or date; a range and its style, number_format or clear; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, freeze, or insert_rows, delete_rows, insert_columns, delete_columns"
                     .to_owned(),
             );
         }
@@ -296,6 +309,19 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
                     _ => return Err("freeze is a cell such as \"B2\", or null".to_owned()),
                 }),
                 &["sheet", "freeze"],
+            ),
+            key @ ("insert_rows" | "delete_rows" | "insert_columns" | "delete_columns") => (
+                Operation::Grid {
+                    insert: key.starts_with("insert"),
+                    columns: key.ends_with("columns"),
+                    span: text(entry, key)?,
+                },
+                match key {
+                    "insert_rows" => &["sheet", "insert_rows"],
+                    "delete_rows" => &["sheet", "delete_rows"],
+                    "insert_columns" => &["sheet", "insert_columns"],
+                    _ => &["sheet", "delete_columns"],
+                },
             ),
             "value" => (
                 Operation::Write {
@@ -754,6 +780,16 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Unmerge(range) => sheet.unmerge_cells(range).map(|_| ()),
                     Operation::Panes(Some((x, y))) => sheet.split_panes(*x, *y),
                     Operation::Panes(None) => sheet.remove_panes(),
+                    Operation::Grid {
+                        insert,
+                        columns,
+                        span,
+                    } => match (insert, columns) {
+                        (true, false) => sheet.insert_rows(span),
+                        (false, false) => sheet.delete_rows(span),
+                        (true, true) => sheet.insert_columns(span),
+                        (false, true) => sheet.delete_columns(span),
+                    },
                     Operation::Write { cell, input } => sheet.set_value(cell, input.clone()),
                     Operation::Style { range, patch } => sheet.set_style(range, patch),
                     Operation::Clear { range, what } => sheet.clear(range, *what),

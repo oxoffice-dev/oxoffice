@@ -976,6 +976,27 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_column_width(columns, width))
     }
 
+    /// Inserts rows before the rows `rows` names (`"5:6"` inserts two): every
+    /// reference follows; the new rows take the formats of the row above.
+    fn insert_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.insert_rows(rows))
+    }
+
+    /// Deletes the rows `rows` names; references to them become `#REF!`.
+    fn delete_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.delete_rows(rows))
+    }
+
+    /// Inserts columns before the columns `columns` names (`"C:D"`).
+    fn insert_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.insert_columns(columns))
+    }
+
+    /// Deletes the columns `columns` names; references to them become `#REF!`.
+    fn delete_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.delete_columns(columns))
+    }
+
     /// Sets the height of rows, in points: `"3"`, or `"2:5"` for several.
     fn set_row_height(
         &self,
@@ -1866,13 +1887,23 @@ fn displayed_texts(
 
 /// The JSON of the diff of two workbooks, each a `Workbook` or a path.
 #[pyfunction]
-#[pyo3(signature = (old, new, sheets = None))]
+#[pyo3(signature = (old, new, sheets = None, align = "auto"))]
 fn diff_json(
     py: Python<'_>,
     old: &Bound<'_, PyAny>,
     new: &Bound<'_, PyAny>,
     sheets: Option<Vec<String>>,
+    align: &str,
 ) -> PyResult<String> {
+    let align = match align {
+        "auto" => oxoffice_xlsx::Align::Auto,
+        "none" => oxoffice_xlsx::Align::None,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "align is \"auto\" or \"none\", not {other:?}"
+            )));
+        }
+    };
     let load = |value: &Bound<'_, PyAny>| -> PyResult<oxoffice_xlsx::Workbook> {
         if let Ok(workbook) = value.extract::<PyRef<'_, PyWorkbook>>() {
             return Ok(workbook.inner.clone());
@@ -1884,7 +1915,7 @@ fn diff_json(
             .map_err(|error| xlsx_to_pyerr(py, error))
     };
     let (old, new) = (load(old)?, load(new)?);
-    let options = oxoffice_xlsx::DiffOptions { sheets };
+    let options = oxoffice_xlsx::DiffOptions { sheets, align };
     oxoffice_xlsx::diff(&old, &new, &options)
         .map(|diff| diff.to_json())
         .map_err(|error| xlsx_to_pyerr(py, error))

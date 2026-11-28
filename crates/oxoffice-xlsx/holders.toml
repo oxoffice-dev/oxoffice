@@ -7,7 +7,7 @@
 #   holds   what the value is: formula (a stored formula), location (a hyperlink target: `Sheet!A1` or a name),
 #           sheet-name, sheet-id, sheet-index (a 0-based tab position), area, cell, column-name, name, flag
 #   rename / remove / move   what renaming, removing, and reordering or inserting a sheet does
-#   rows / columns           what inserting or deleting rows or columns does (piece 5 of #724; `todo` until then)
+#   rows / columns           what inserting or deleting rows or columns does (piece 5 of #724)
 #
 # Actions: rewritten (the value follows), removed (goes with its part or its sheet), kept (Excel keeps it as it is),
 # refuses (the change is refused when the value names the sheet), unaffected (nothing to do), todo (not written yet).
@@ -85,8 +85,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "workbook"
@@ -140,8 +140,8 @@ holds = "area"
 rename = "unaffected"
 remove = "unaffected"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "refuses"
+columns = "refuses"
 
 # ---- worksheet and the other sheets
 
@@ -152,8 +152,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -163,8 +163,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -174,8 +174,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -185,8 +185,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -195,8 +195,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -205,8 +205,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -215,8 +215,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 # A value of a conditional format's scale or bar is a formula when its type says so.
 [[holder]]
@@ -227,8 +227,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -238,8 +238,8 @@ holds = "location"
 rename = "rewritten"
 remove = "kept"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -249,8 +249,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -260,8 +260,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -271,8 +271,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -293,8 +293,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -315,8 +315,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "kept"
+columns = "kept"
 
 [[holder]]
 part = "worksheet"
@@ -326,8 +326,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -337,8 +337,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "kept"
+columns = "kept"
 
 [[holder]]
 part = "worksheet"
@@ -348,8 +348,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "kept"
+columns = "kept"
 
 [[holder]]
 part = "worksheet"
@@ -359,8 +359,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -370,8 +370,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -381,8 +381,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -392,8 +392,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -403,8 +403,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -414,8 +414,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -425,8 +425,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -436,8 +436,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -446,8 +446,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -457,8 +457,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -468,8 +468,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -479,8 +479,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "worksheet"
@@ -522,8 +522,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "table"
@@ -532,8 +532,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "table"
@@ -543,8 +543,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "table"
@@ -554,8 +554,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "table"
@@ -565,8 +565,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "table"
@@ -576,8 +576,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "table"
@@ -588,7 +588,7 @@ rename = "unaffected"
 remove = "removed"
 move = "unaffected"
 rows = "unaffected"
-columns = "todo"
+columns = "rewritten"
 
 # ---- charts and drawings
 
@@ -599,8 +599,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "drawing"
@@ -610,8 +610,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "drawing"
@@ -621,8 +621,8 @@ holds = "formula"
 rename = "rewritten"
 remove = "rewritten"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "drawing"
@@ -632,7 +632,7 @@ rename = "unaffected"
 remove = "removed"
 move = "unaffected"
 rows = "unaffected"
-columns = "todo"
+columns = "rewritten"
 
 [[holder]]
 part = "drawing"
@@ -641,7 +641,7 @@ holds = "anchor"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
+rows = "rewritten"
 columns = "unaffected"
 
 # ---- comments, notes and form controls
@@ -654,8 +654,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "threadedComments"
@@ -665,8 +665,8 @@ holds = "cell"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "vmlDrawing"
@@ -675,8 +675,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "vmlDrawing"
@@ -685,8 +685,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "vmlDrawing"
@@ -695,8 +695,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "vmlDrawing"
@@ -705,8 +705,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "vmlDrawing"
@@ -715,7 +715,7 @@ holds = "anchor"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
+rows = "rewritten"
 columns = "unaffected"
 
 [[holder]]
@@ -726,7 +726,7 @@ rename = "unaffected"
 remove = "removed"
 move = "unaffected"
 rows = "unaffected"
-columns = "todo"
+columns = "rewritten"
 
 [[holder]]
 part = "vmlDrawing"
@@ -735,8 +735,8 @@ holds = "anchor"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "ctrlProp"
@@ -746,8 +746,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "ctrlProp"
@@ -757,8 +757,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "ctrlProp"
@@ -768,8 +768,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "ctrlProp"
@@ -779,8 +779,8 @@ holds = "formula"
 rename = "refuses"
 remove = "refuses"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 # ---- pivot tables and slicers: the cache keeps its source, whatever happens to the sheet
 
@@ -814,8 +814,8 @@ holds = "area"
 rename = "unaffected"
 remove = "kept"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "pivotTable"
@@ -825,8 +825,8 @@ holds = "area"
 rename = "unaffected"
 remove = "removed"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 [[holder]]
 part = "slicerCache"
@@ -859,8 +859,8 @@ holds = "pivot-source"
 rename = "rewritten"
 remove = "rewritten"
 move = "unaffected"
-rows = "todo"
-columns = "todo"
+rows = "unaffected"
+columns = "unaffected"
 
 # ---- relationships of any part: an internal link of a shape is a relationship whose target is `#Sheet!A1`
 
@@ -872,8 +872,8 @@ holds = "location"
 rename = "rewritten"
 remove = "kept"
 move = "rewritten"
-rows = "todo"
-columns = "todo"
+rows = "rewritten"
+columns = "rewritten"
 
 # ---- values that read as a reference and are not: markup-compatibility lists, cached values, authors, dates
 
@@ -1011,4 +1011,73 @@ rename = "unaffected"
 remove = "removed"
 move = "unaffected"
 rows = "unaffected"
-columns = "todo"
+columns = "rewritten"
+
+# ---- positions that are numbers and not references (rows and columns only)
+
+[[holder]]
+part = "worksheet"
+element = "row"
+attr = "r"
+holds = "anchor"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "rewritten"
+columns = "unaffected"
+
+[[holder]]
+part = "worksheet"
+element = "col"
+attr = "min"
+holds = "anchor"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "rewritten"
+
+[[holder]]
+part = "worksheet"
+element = "col"
+attr = "max"
+holds = "anchor"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "rewritten"
+
+[[holder]]
+part = "worksheet"
+element = "pane"
+attr = "xSplit"
+holds = "anchor"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "rewritten"
+
+[[holder]]
+part = "worksheet"
+element = "pane"
+attr = "ySplit"
+holds = "anchor"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "rewritten"
+columns = "unaffected"
+
+[[holder]]
+part = "worksheet"
+element = "brk"
+attr = "id"
+holds = "anchor"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "rewritten"
+columns = "rewritten"
+

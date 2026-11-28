@@ -15,8 +15,8 @@
 //! - `tables`: renaming and removing a table, renaming and dropping one of
 //!   its columns;
 //! - `names`: renaming a defined name;
-//! - `grid`: inserting and deleting rows and columns (the rules of piece 5
-//!   of #724 go there).
+//! - `grid`: inserting and deleting rows and columns, and the shift of
+//!   relative references (`move_references` is its thin case).
 //!
 //! ```
 //! use oxoffice_xlsx_formula::{Change, Order, rewrite};
@@ -43,6 +43,7 @@ mod tables;
 use crate::SyntaxError;
 use crate::lexer::{TokenKind, tokenize};
 
+pub use grid::{AreaRule, Axis, GridChange, ReadGroup, formula_follows, read_groups};
 pub use prefix::{needs_quotes, quote_sheet_name, sheet_spans};
 pub use tables::{TableShape, column_reference};
 
@@ -104,6 +105,15 @@ pub enum Change<'a> {
     /// The table is converted to a range (Convert to Range): its structured
     /// references read the cells they named.
     TableToRange(&'a TableShape<'a>),
+    /// Every relative reference moves `rows` down and `columns` to the right
+    /// (negative: up, to the left), the way the members of a shared formula
+    /// read their master's, and a conditional format or a validation reads
+    /// its formula in each cell of its range. Absolute parts stay; what
+    /// leaves the grid is `#REF!`.
+    MoveRelative {
+        rows: i64,
+        columns: i64,
+    },
     /// A defined name is renamed; `scope` is the sheet it belongs to, `None`
     /// for a workbook name.
     RenameName {
@@ -147,7 +157,10 @@ pub fn rewrite(
     change: &Change<'_>,
 ) -> Result<Rewritten, SyntaxError> {
     if grid::is_grid_change(change) {
-        return grid::rewrite_formula(formula, home, order, change);
+        return grid::rewrite_formula(formula, home, order, change, false);
+    }
+    if let Change::MoveRelative { rows, columns } = *change {
+        return grid::shift_formula(formula, rows, columns);
     }
     let tokens = tokenize(formula)?;
     let mut text = String::with_capacity(formula.len());
@@ -178,6 +191,22 @@ pub fn rewrite(
 
 fn same_name(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
+}
+
+/// [`rewrite`] for a defined name: a name's relative references are offsets
+/// from the cell that uses it (oracle Q32: Excel leaves them as they are
+/// when rows or columns change), so only its absolute parts follow an
+/// insertion or a deletion. Any other change is [`rewrite`]'s.
+pub fn rewrite_name(
+    formula: &str,
+    home: &str,
+    order: &Order<'_>,
+    change: &Change<'_>,
+) -> Result<Rewritten, SyntaxError> {
+    if grid::is_grid_change(change) {
+        return grid::rewrite_formula(formula, home, order, change, true);
+    }
+    rewrite(formula, home, order, change)
 }
 
 fn rewrite_token(
@@ -234,8 +263,19 @@ pub fn rewrite_area(
     home: &str,
     change: &Change<'_>,
 ) -> Result<Rewritten, SyntaxError> {
+    rewrite_area_by(sqref, home, change, AreaRule::Plain)
+}
+
+/// [`rewrite_area`] with the way an insertion at an edge is read: see
+/// [`AreaRule`].
+pub fn rewrite_area_by(
+    sqref: &str,
+    home: &str,
+    change: &Change<'_>,
+    rule: AreaRule,
+) -> Result<Rewritten, SyntaxError> {
     if grid::is_grid_change(change) {
-        return grid::rewrite_area(sqref, home, change);
+        return grid::rewrite_area(sqref, home, change, rule);
     }
     Ok(Rewritten {
         text: sqref.to_owned(),

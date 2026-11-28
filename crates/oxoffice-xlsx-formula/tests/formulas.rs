@@ -672,3 +672,28 @@ fn sheets_tables_and_names_rewrite_the_references_that_follow_them() {
         assert_eq!(result.changed, result.text != formula, "{change} {formula}");
     }
 }
+
+#[test]
+fn inserted_and_deleted_rows_and_columns_move_the_references_they_cross() {
+    use oxoffice_xlsx_formula::{Change, Order, rewrite};
+    for case in cases(include_str!("rows.tsv")) {
+        let [change, home, formula, expected, lost] = case[..] else {
+            panic!("{case:?}")
+        };
+        let [kind, sheet, first, count] = change.split(':').collect::<Vec<_>>()[..] else {
+            panic!("{change}")
+        };
+        let (at, count) = (first.parse::<u32>().unwrap() - 1, count.parse().unwrap());
+        let change = match kind {
+            "insert_rows" => Change::InsertRows { sheet, at, count },
+            "delete_rows" => Change::DeleteRows { sheet, at, count },
+            "insert_columns" => Change::InsertColumns { sheet, at, count },
+            "delete_columns" => Change::DeleteColumns { sheet, at, count },
+            other => panic!("{other}"),
+        };
+        let result = rewrite(formula, home, &Order(&[]), &change).unwrap();
+        assert_eq!(result.text, expected, "{kind} {sheet}:{first} {formula}");
+        assert_eq!(result.lost, lost.parse::<usize>().unwrap(), "{formula}");
+        assert_eq!(result.changed, result.text != formula, "{formula}");
+    }
+}

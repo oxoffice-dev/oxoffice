@@ -2,8 +2,8 @@
 //! made by editing one copy, as one line per change.
 
 use oxoffice_xlsx::{
-    CellChange, CellChangeKind, CellInput, Clear, Diff, DiffOptions, FormulaOptions, Value,
-    Workbook, diff,
+    Align, CellChange, CellChangeKind, CellInput, Clear, Diff, DiffOptions, FormulaOptions,
+    RowChangeKind, Value, Workbook, diff,
 };
 
 use crate::support::{corpus_bytes, edited};
@@ -340,6 +340,7 @@ fn a_sheet_filter_limits_the_comparison_and_the_counts() {
     });
     let only_other = DiffOptions {
         sheets: Some(vec!["sales".into()]),
+        ..DiffOptions::default()
     };
     assert!(diff(&open(MULTI), &new, &only_other).unwrap().is_empty());
     assert!(
@@ -348,6 +349,7 @@ fn a_sheet_filter_limits_the_comparison_and_the_counts() {
             &new,
             &DiffOptions {
                 sheets: Some(vec!["Nope".into()]),
+                ..DiffOptions::default()
             }
         )
         .is_err()
@@ -469,6 +471,77 @@ fn a_merged_range_removed_and_an_empty_filter() {
     assert_eq!(found, vec!["Summary merge removed A1:C1"]);
     let every = DiffOptions {
         sheets: Some(vec![]),
+        ..DiffOptions::default()
     };
     assert_eq!(lines(&diff(&merged, &open(MULTI), &every).unwrap()), found);
+}
+
+/// Rows inserted or deleted between two versions are the only change: the
+/// cells below them are the cells they were, and the old formulas, read with
+/// the rows moved, equal the new ones (what `--align auto` is for).
+#[test]
+fn rows_inserted_or_deleted_between_the_versions_are_the_only_change_when_aligned() {
+    let old = open("excel/budget.xlsx");
+    let rows = |found: &Diff| -> Vec<String> {
+        found
+            .rows
+            .iter()
+            .map(|row| {
+                format!(
+                    "{} {} {}+{}",
+                    row.sheet,
+                    row.kind.as_str(),
+                    row.first + 1,
+                    row.count
+                )
+            })
+            .collect()
+    };
+    for (change, expected) in [
+        (("insert", "6:7"), vec!["Budget rows_inserted 6+2"]),
+        (("insert", "1"), vec!["Budget rows_inserted 1+1"]),
+        (("delete", "9"), vec!["Budget rows_removed 9+1"]),
+    ] {
+        let mut new = open("excel/budget.xlsx");
+        let mut sheet = new.sheet_mut("Budget").unwrap();
+        match change.0 {
+            "insert" => sheet.insert_rows(change.1).unwrap(),
+            _ => sheet.delete_rows(change.1).unwrap(),
+        }
+        let found = diff(&old, &new, &DiffOptions::default()).unwrap();
+        assert_eq!(rows(&found), expected, "{change:?}");
+        assert_eq!(
+            (
+                found.summary.cells,
+                found.summary.merges,
+                found.summary.comments
+            ),
+            (0, 0, 0),
+            "{change:?}: {:?}",
+            lines(&found)
+        );
+        // Without the alignment every cell below the change reads as changed.
+        let none = DiffOptions {
+            align: Align::None,
+            ..DiffOptions::default()
+        };
+        let unaligned = diff(&old, &new, &none).unwrap();
+        assert!(
+            unaligned.rows.is_empty() && unaligned.summary.cells > 5,
+            "{change:?}"
+        );
+    }
+    // An edited row is an edited row, and not a row removed and one inserted.
+    let mut new = open("excel/budget.xlsx");
+    new.sheet_mut("Budget").unwrap().insert_rows("6").unwrap();
+    new.sheet_mut("Budget")
+        .unwrap()
+        .set_value("B8", number(1))
+        .unwrap();
+    let found = diff(&old, &new, &DiffOptions::default()).unwrap();
+    assert_eq!(
+        (found.rows.len(), found.rows[0].kind),
+        (1, RowChangeKind::Inserted)
+    );
+    assert_eq!(found.cells.len(), 1, "{:?}", lines(&found));
 }

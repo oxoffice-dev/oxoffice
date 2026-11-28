@@ -116,6 +116,13 @@ enum SheetCommand {
     },
 }
 
+/// `--align` of `diff`.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum AlignArg {
+    Auto,
+    None,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Print the sheets of a workbook, their used ranges, the date system and class
@@ -228,6 +235,12 @@ enum Command {
         /// Compare only this sheet, by name or number from 1 in each workbook (repeatable; every sheet by default)
         #[arg(long)]
         sheet: Vec<String>,
+        /// How rows inserted or deleted between the versions are read: `auto`
+        /// aligns the rows (they are listed as rows, the cells below them are
+        /// not all changed, the old formulas are read with the rows moved),
+        /// `none` compares each cell with the cell at its address
+        #[arg(long, value_enum, default_value = "auto")]
+        align: AlignArg,
         /// Output schema-1 JSON
         #[arg(long)]
         json: bool,
@@ -346,6 +359,9 @@ enum Command {
     /// {"add_sheet": "Summary"} adds a sheet after the others (at a position
     /// from 1 with "at") and makes it the sheet of the entries after it;
     /// {"rename_sheet": {"from": "Old", "to": "New"}}, {"remove_sheet": "Old"},
+    /// {"insert_rows": "5:6"}, {"delete_rows": "5"}, {"insert_columns":
+    /// "C:D"} and {"delete_columns": "C"} change the grid of the sheet of
+    /// the entry, every reference following;
     /// {"move_sheet": "Old", "to": 1} and {"sheet_state": "Old", "state":
     /// "hidden"} (visible, hidden or veryHidden) name a sheet by its name or
     /// its number from 1; {"columns": "A:C", "width": 20}
@@ -431,6 +447,56 @@ enum Command {
         file: PathBuf,
         #[command(subcommand)]
         command: SheetCommand,
+    },
+    /// Insert rows before the rows ROWS names (`5:6` inserts two)
+    ///
+    /// Every reference follows: formulas, names, tables, merges, validations,
+    /// conditional formats, links, shapes, notes, the filter, panes and
+    /// breaks. The new rows take the formats of the row above. A change that
+    /// cannot be made whole (rows through an array formula, a table's header
+    /// cut, content pushed off the sheet) is refused and writes nothing.
+    InsertRows {
+        file: PathBuf,
+        /// The rows, as Excel's selection reads: `5`, `5:6`
+        rows: String,
+        /// The sheet, by name or number from 1 (the first visible worksheet by default)
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Delete the rows ROWS names (`5:6`); references to them become #REF!
+    DeleteRows {
+        file: PathBuf,
+        /// The rows, as Excel's selection reads: `5`, `5:6`
+        rows: String,
+        /// The sheet, by name or number from 1 (the first visible worksheet by default)
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Insert columns before the columns COLUMNS names (`C:D` inserts two)
+    InsertColumns {
+        file: PathBuf,
+        /// The columns, as Excel's selection reads: `C`, `C:D`
+        columns: String,
+        /// The sheet, by name or number from 1 (the first visible worksheet by default)
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Delete the columns COLUMNS names (`C:D`); references to them become #REF!
+    DeleteColumns {
+        file: PathBuf,
+        /// The columns, as Excel's selection reads: `C`, `C:D`
+        columns: String,
+        /// The sheet, by name or number from 1 (the first visible worksheet by default)
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
     },
     /// Write a value or a formula into a cell
     ///
@@ -574,9 +640,10 @@ pub fn run(cli: Cli) {
             old,
             new,
             sheet,
+            align,
             json,
             exit_code: _,
-        } => diff(&old, &new, &sheet, json).map(|found| differs = found),
+        } => diff(&old, &new, &sheet, align, json).map(|found| differs = found),
         Command::Inspect { file, json } => inspect(&file, json),
         Command::Convert {
             file,
@@ -668,6 +735,42 @@ pub fn run(cli: Cli) {
         Command::Sheet { file, command } => sheet_command(&file, command),
         Command::Layout(command) => layout::run(command),
         Command::Filter { file, command } => filter::run(file, *command),
+        Command::InsertRows {
+            file,
+            rows,
+            sheet,
+            output,
+        } => grid_change(&file, sheet.as_deref(), "insert-rows", &rows, output.into()),
+        Command::DeleteRows {
+            file,
+            rows,
+            sheet,
+            output,
+        } => grid_change(&file, sheet.as_deref(), "delete-rows", &rows, output.into()),
+        Command::InsertColumns {
+            file,
+            columns,
+            sheet,
+            output,
+        } => grid_change(
+            &file,
+            sheet.as_deref(),
+            "insert-columns",
+            &columns,
+            output.into(),
+        ),
+        Command::DeleteColumns {
+            file,
+            columns,
+            sheet,
+            output,
+        } => grid_change(
+            &file,
+            sheet.as_deref(),
+            "delete-columns",
+            &columns,
+            output.into(),
+        ),
         Command::Set {
             file,
             cell,
@@ -1016,6 +1119,35 @@ fn sheet_command(file: &Path, command: SheetCommand) -> Result<()> {
             Ok(json!({"action": "show", "name": name}))
         }),
     }
+}
+
+/// `insert-rows`, `delete-rows`, `insert-columns`, `delete-columns`: one
+/// change of the grid of a sheet.
+fn grid_change(
+    file: &Path,
+    spec: Option<&str>,
+    action: &str,
+    span: &str,
+    output: Output,
+) -> Result<()> {
+    ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
+    let mut workbook = Workbook::open(file)?;
+    let position = sheet_or_first(&workbook, spec)?.position();
+    let mut sheet = workbook
+        .sheet_at_mut(position)
+        .expect("a position just found");
+    match action {
+        "insert-rows" => sheet.insert_rows(span)?,
+        "delete-rows" => sheet.delete_rows(span)?,
+        "insert-columns" => sheet.insert_columns(span)?,
+        _ => sheet.delete_columns(span)?,
+    }
+    let name = sheet.name().to_owned();
+    output.save(
+        &workbook,
+        action,
+        json!({"sheet": position + 1, "name": name, "span": span}),
+    )
 }
 
 /// Opens `file`, makes the change `edit` makes, and writes the result.
@@ -1652,7 +1784,7 @@ fn diff_value(value: &Option<Value>) -> String {
 }
 
 /// The `diff` of two workbooks, printed; whether they differ.
-fn diff(old: &Path, new: &Path, specs: &[String], as_json: bool) -> Result<bool> {
+fn diff(old: &Path, new: &Path, specs: &[String], align: AlignArg, as_json: bool) -> Result<bool> {
     let (before, after) = (Workbook::open(old)?, Workbook::open(new)?);
     // A name, or a number from 1: each workbook names the sheet it has.
     let mut names: Vec<String> = Vec::new();
@@ -1673,6 +1805,10 @@ fn diff(old: &Path, new: &Path, specs: &[String], as_json: bool) -> Result<bool>
     }
     let options = DiffOptions {
         sheets: (!names.is_empty()).then_some(names),
+        align: match align {
+            AlignArg::Auto => oxoffice_xlsx::Align::Auto,
+            AlignArg::None => oxoffice_xlsx::Align::None,
+        },
     };
     let changes = oxoffice_xlsx::diff(&before, &after, &options)?;
     let mut out = io::stdout().lock();
@@ -1687,7 +1823,8 @@ fn diff(old: &Path, new: &Path, specs: &[String], as_json: bool) -> Result<bool>
         .map(|change| &change.sheet)
         .chain(changes.cells.iter().map(|change| &change.sheet))
         .chain(changes.comments.iter().map(|change| &change.sheet))
-        .chain(changes.merges.iter().map(|change| &change.sheet));
+        .chain(changes.merges.iter().map(|change| &change.sheet))
+        .chain(changes.rows.iter().map(|change| &change.sheet));
     for name in named {
         if !order.contains(&name.as_str()) {
             order.push(name);
@@ -1768,15 +1905,25 @@ fn diff(old: &Path, new: &Path, specs: &[String], as_json: bool) -> Result<bool>
         for change in changes.merges.iter().filter(|change| change.sheet == name) {
             writeln!(out, "{}  merge {}", change.range, change.kind.as_str())?;
         }
+        for change in changes.rows.iter().filter(|change| change.sheet == name) {
+            let last = change.first + change.count;
+            let rows = if change.count == 1 {
+                format!("{last}")
+            } else {
+                format!("{}:{last}", change.first + 1)
+            };
+            writeln!(out, "{rows}  {}", change.kind.as_str())?;
+        }
     }
     let summary = &changes.summary;
     writeln!(
         out,
-        "{} sheet, {} cell, {} comment and {} merge changes{}{}",
+        "{} sheet, {} cell, {} comment, {} merge and {} row changes{}{}",
         summary.sheets,
         summary.cells,
         summary.comments,
         summary.merges,
+        summary.rows,
         if summary.recalculated > 0 {
             format!(" ({} cells recalculated)", summary.recalculated)
         } else {

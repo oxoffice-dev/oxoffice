@@ -57,7 +57,7 @@ fn action(holder: &Holder, class: Class) -> Action {
 }
 
 /// A reason to stop a pass over a part.
-enum Stop {
+pub(crate) enum Stop {
     Refused(String),
     Xml(OxmlError),
 }
@@ -69,7 +69,7 @@ impl From<OxmlError> for Stop {
 }
 
 impl Stop {
-    fn into_error(self, part: &str) -> Error {
+    pub(crate) fn into_error(self, part: &str) -> Error {
         match self {
             Stop::Refused(message) => Error::Refused(message),
             Stop::Xml(error) => Error::MalformedPart {
@@ -104,7 +104,7 @@ fn same(a: &str, b: &str) -> bool {
 
 /// Whether `hay` may mention `needle`, in any case. A name with a character
 /// the XML writes in several ways, or outside ASCII, is always read.
-fn bytes_mention(hay: &[u8], needle: &str) -> bool {
+pub(crate) fn bytes_mention(hay: &[u8], needle: &str) -> bool {
     if !needle.is_ascii() || needle.contains(['\'', '&', '<', '>', '"']) || needle.is_empty() {
         return true;
     }
@@ -116,7 +116,7 @@ fn bytes_mention(hay: &[u8], needle: &str) -> bool {
 /// Whether the bytes of a part of an unknown kind seem to refer to a sheet or
 /// a table of `ctx`: its name followed by what follows a name in a
 /// reference (`!`, `'!`, `:` or `[`), written as XML writes it or not.
-fn unknown_part_refers(bytes: &[u8], ctx: &Context<'_>) -> bool {
+pub(crate) fn unknown_part_refers(bytes: &[u8], needles: &[String]) -> bool {
     let contains = |needle: &str, ascii_case: bool| {
         let needle = needle.as_bytes();
         bytes.windows(needle.len()).any(|window| {
@@ -127,7 +127,7 @@ fn unknown_part_refers(bytes: &[u8], ctx: &Context<'_>) -> bool {
             }
         })
     };
-    ctx.needles.iter().any(|name| {
+    needles.iter().any(|name| {
         let escaped = name
             .replace('&', "&amp;")
             .replace('\'', "&apos;")
@@ -142,7 +142,7 @@ fn unknown_part_refers(bytes: &[u8], ctx: &Context<'_>) -> bool {
     })
 }
 
-fn text_mentions(text: &str, needles: &[String]) -> bool {
+pub(crate) fn text_mentions(text: &str, needles: &[String]) -> bool {
     let lower = text.to_lowercase();
     needles
         .iter()
@@ -257,13 +257,15 @@ impl Context<'_> {
 
 /// What a change writes, once it has passed.
 #[derive(Default)]
-struct Plan {
-    parts: BTreeMap<String, Vec<u8>>,
-    removed: BTreeSet<String>,
-    targets: Vec<(String, String, String)>,
-    sheets: Option<Vec<Element>>,
-    names: Option<Vec<Element>>,
-    book_views: Option<Element>,
+pub(crate) struct Plan {
+    pub(crate) parts: BTreeMap<String, Vec<u8>>,
+    pub(crate) removed: BTreeSet<String>,
+    pub(crate) targets: Vec<(String, String, String)>,
+    /// Relationships that go: the owner part and the id.
+    pub(crate) unrelated: Vec<(String, String)>,
+    pub(crate) sheets: Option<Vec<Element>>,
+    pub(crate) names: Option<Vec<Element>>,
+    pub(crate) book_views: Option<Element>,
 }
 
 impl SheetEntry {
@@ -279,19 +281,19 @@ impl SheetEntry {
 }
 
 impl Workbook {
-    fn require_sheet(&self, name: &str) -> Result<usize> {
+    pub(crate) fn require_sheet(&self, name: &str) -> Result<usize> {
         self.sheet(name)
             .map(|sheet| sheet.position())
             .ok_or_else(|| Error::InvalidArgument(format!("no sheet is named {name:?}")))
     }
 
-    fn sheet_names(&self) -> Vec<String> {
+    pub(crate) fn sheet_names(&self) -> Vec<String> {
         self.sheets.iter().map(|sheet| sheet.name.clone()).collect()
     }
 
     /// The bytes of a part as a plan leaves them: as the plan wrote them, as a
     /// sheet's staged edits make them, or as the package holds them.
-    fn current_bytes<'a>(&'a self, plan: &'a Plan, part: &str) -> Result<Cow<'a, [u8]>> {
+    pub(crate) fn current_bytes<'a>(&'a self, plan: &'a Plan, part: &str) -> Result<Cow<'a, [u8]>> {
         if let Some(bytes) = plan.parts.get(part) {
             return Ok(Cow::Borrowed(bytes));
         }
@@ -345,7 +347,7 @@ impl Workbook {
                     let xml = content_type.ends_with("+xml") || content_type.ends_with("/xml");
                     if xml
                         && let Some(bytes) = self.package.get_part(part)
-                        && unknown_part_refers(bytes, ctx)
+                        && unknown_part_refers(bytes, &ctx.needles)
                     {
                         return Err(Error::Refused(format!(
                             "cannot {}: {part} ({content_type}) is a kind of part this library does not know, and it seems to refer to it",
@@ -499,7 +501,7 @@ impl Workbook {
     }
 
     /// The tab the workbook opens on, and the first tab shown.
-    fn view_tabs(&self) -> (usize, usize) {
+    pub(crate) fn view_tabs(&self) -> (usize, usize) {
         let view = self
             .workbook
             .book_views()
@@ -573,7 +575,7 @@ impl Workbook {
     }
 
     /// Writes a plan: infallible, everything that can fail has passed.
-    fn commit(&mut self, plan: Plan, app: Option<(String, Vec<u8>)>) {
+    pub(crate) fn commit(&mut self, plan: Plan, app: Option<(String, Vec<u8>)>) {
         for (part, bytes) in plan.parts {
             self.package.set_part(&part, bytes);
             if let Some(entry) = self
@@ -588,6 +590,10 @@ impl Workbook {
             self.package.remove_part(part);
             self.package.remove_part_rels(part);
             self.package.remove_content_type_override(part);
+        }
+        for (owner, id) in &plan.unrelated {
+            self.package
+                .remove_relationships_where(owner, |relationship| relationship.id == *id);
         }
         for (owner, id, target) in &plan.targets {
             self.package.set_relationship_target(owner, id, target);

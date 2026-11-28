@@ -148,6 +148,13 @@ impl Table {
             .collect()
     }
 
+    /// Edits the root element (its attributes, its columns, its filter) with
+    /// `edit`, and marks the part changed.
+    pub fn edit<R>(&mut self, edit: impl FnOnce(&mut Element) -> R) -> R {
+        self.changed = true;
+        edit(&mut self.root)
+    }
+
     /// Whether an edit changed the part.
     pub fn is_changed(&self) -> bool {
         self.changed

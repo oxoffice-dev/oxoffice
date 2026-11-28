@@ -90,6 +90,7 @@ crates/
                          assets/default/, sheets added, renamed, removed,
                          moved, hidden and shown (every reference following,
                          driven by the registry of holders, holders.toml),
+                         rows and columns inserted and deleted (grid_ops.rs),
                          column widths, row heights and frozen panes
   oxoffice-xlsx-cli      the `oxoffice xlsx` commands (library)
   oxoffice-xlsx-py       the `oxoffice.xlsx` bindings (library)
@@ -180,6 +181,18 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   array's range as its `ref` and the cells it fills as plain values; a formula
   the evaluator lacks keeps its old value, as does every formula that reads
   it, and the save asks Excel to calculate the workbook on open
+  rows and columns (grid_ops/): planned as the sheet changes are. The
+  changed sheet is one pass over its rows (a row that holds no formula is
+  renumbered at the byte level, a row above the change that holds none is
+  not read; a shared formula group stays one while its cells keep reading
+  what they read, else it dissolves), its other children are read as
+  elements (a conditional format or validation whose relative formulas stop
+  reading the same cells is cut into rules that do, as Excel does), and the
+  other parts follow: tables (the oxml table model), drawing anchors
+  (`oxoffice-xlsx-oxml::drawing`), notes and their legacy drawing shapes
+  (`vml`), pivot tables, charts, names (a relative reference of a name is an
+  offset and stays), links. The geometry (a cell, an area, the row before a
+  row, which cells read alike) is the formula crate's `GridChange`.
   new workbook: Workbook::new assembles a package from text files and the
   package writer's sorted entries and fixed ZIP date give the same bytes
   every time

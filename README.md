@@ -189,6 +189,8 @@ oxoffice xlsx calc review.xlsx -o computed.xlsx             # write the computed
 oxoffice xlsx new --sheet Data --sheet Summary -o book.xlsx
 oxoffice xlsx sheet review.xlsx rename Orders "Q1 orders" -o edited.xlsx   # every formula, name and chart that reads it follows
 oxoffice xlsx sheet review.xlsx add Notes --at 1 -o edited.xlsx             # also remove, move --to N, hide [--very], show
+oxoffice xlsx insert-rows review.xlsx 5:6 --sheet Orders -o edited.xlsx      # also delete-rows, insert-columns C:D, delete-columns
+oxoffice xlsx diff old.xlsx new.xlsx                                         # rows inserted between the versions are one change (--align none: off)
 oxoffice xlsx edit book.xlsx --map grid.json -o formatted.xlsx   # [{"columns": "A:C", "width": 20}, {"rows": "1", "height": 30}, {"freeze": "A2"}]
 oxoffice xlsx merge book.xlsx A1:D1 -o merged.xlsx                     # the cells that lost a value are listed; also unmerge, --across
 oxoffice xlsx rows book.xlsx 3:8 group -o grouped.xlsx                  # also hide, show, collapse, expand, ungroup, level N, reset, height H; columns the same
@@ -236,6 +238,8 @@ wb.save("book.xlsx")
 wb.rename_sheet("Data", "Q1 data")   # formulas, names, charts and links that read it follow
 wb.add_sheet("Notes", at=0)          # at a position; remove_sheet, move_sheet, set_sheet_state,
 data.hide()                          # and rename, remove, move, hide, show on the sheet itself
+data.insert_rows("5:6")              # two rows before row 5: formulas, names, tables, merges, validations,
+data.delete_columns("C")             # shapes, notes, the filter... follow; delete_rows, insert_columns too
 ```
 
 ```rust
@@ -265,6 +269,7 @@ data.set_row_height("1", 30.0)?;
 data.freeze_panes(Some("A2"))?;
 workbook.rename_sheet("Data", "Q1 data")?;   // every reference to it follows
 workbook.insert_sheet("Notes", 0)?;          // also remove_sheet, move_sheet, set_sheet_state
+workbook.sheet_mut("Q1 data").unwrap().insert_rows("5:6")?;   // also delete_rows, insert_columns, delete_columns
 workbook.save("book.xlsx")?;
 ```
 

@@ -160,6 +160,7 @@ __all__ = [
     "Recalculation",
     "Reply",
     "RowDimension",
+    "RowChange",
     "SheetChange",
     "SheetFormat",
     "Style",
@@ -295,6 +296,17 @@ class MergeChange:
 
 
 @_dataclasses.dataclass(frozen=True)
+class RowChange:
+    """A run of rows ``rows_inserted`` (in the new sheet) or ``rows_removed`` (in the old one): ``first`` is the
+    first row, from 1, and ``count`` how many."""
+
+    sheet: str
+    kind: str
+    first: int
+    count: int
+
+
+@_dataclasses.dataclass(frozen=True)
 class DiffSummary:
     """How many changes there are, those beyond the 100,000 listed included."""
 
@@ -302,6 +314,7 @@ class DiffSummary:
     cells: int
     comments: int
     merges: int
+    rows: int
     recalculated: int
     truncated: bool
 
@@ -314,6 +327,7 @@ class Diff:
     cells: tuple[CellChange, ...]
     comments: tuple[CommentChange, ...]
     merges: tuple[MergeChange, ...]
+    rows: tuple[RowChange, ...]
     summary: DiffSummary
     _json: str = _dataclasses.field(repr=False, compare=False)
 
@@ -323,7 +337,7 @@ class Diff:
 
     def __bool__(self) -> bool:
         s = self.summary
-        return bool(s.sheets or s.cells or s.comments or s.merges)
+        return bool(s.sheets or s.cells or s.comments or s.merges or s.rows)
 
 
 def diff(
@@ -331,13 +345,17 @@ def diff(
     new: "Workbook | str | _os.PathLike[str]",
     *,
     sheets: "list[str] | None" = None,
+    align: str = "auto",
 ) -> Diff:
-    """What changed between two versions of a workbook: sheets, cells, formulas, comments and merged ranges.
+    """What changed between two versions of a workbook: sheets, cells, formulas, comments, merged ranges and rows.
 
     ``old`` and ``new`` are a ``Workbook`` or a path. Cells match by address, formulas by what they mean there, values
     as cached; ``sheets`` limits the comparison to the sheets of these names (none or an empty list: every sheet).
+    ``align="auto"`` aligns the rows when some were inserted or deleted between the versions: they are listed in
+    ``rows``, the cells below them are not all changed and the old formulas are read with the rows moved;
+    ``align="none"`` compares each cell with the cell at its address; any other value raises ``ValueError``.
     """
-    text = _diff_json(old, new, sheets)
+    text = _diff_json(old, new, sheets, align)
     data = _json.loads(text)
     return Diff(
         sheets=tuple(SheetChange(c["sheet"], c["kind"], c["old"], c["new"]) for c in data["sheets"]),
@@ -359,6 +377,7 @@ def diff(
             for c in data["comments"]
         ),
         merges=tuple(MergeChange(c["sheet"], c["range"], c["kind"]) for c in data["merges"]),
+        rows=tuple(RowChange(c["sheet"], c["kind"], c["first"], c["count"]) for c in data["rows"]),
         summary=DiffSummary(**data["summary"]),
         _json=text,
     )

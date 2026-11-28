@@ -219,6 +219,136 @@ pub(super) fn edit_spans(
     cols
 }
 
+/// The spans of `cols` read, and the nodes that are no span, kept.
+fn read_spans(cols: &mut Element) -> (Vec<Span>, Vec<Node>) {
+    let mut spans = Vec::new();
+    let mut kept = Vec::new();
+    for node in std::mem::take(&mut cols.children) {
+        match &node {
+            Node::Element(element) => match Span::read(element) {
+                Some(span) => spans.push(span),
+                None => kept.push(node),
+            },
+            _ => kept.push(node),
+        }
+    }
+    (spans, kept)
+}
+
+/// The spans written, in order, the neighbours that say the same merged.
+fn write_spans(cols: &mut Element, mut spans: Vec<Span>, kept: Vec<Node>) {
+    spans.sort_by_key(|span| span.first);
+    let mut merged: Vec<Span> = Vec::new();
+    for span in spans {
+        match merged.last_mut() {
+            Some(before)
+                if before.last + 1 == span.first
+                    && before.element.tag.attributes_except(&["min", "max"])
+                        == span.element.tag.attributes_except(&["min", "max"]) =>
+            {
+                before.last = span.last;
+            }
+            _ => merged.push(span),
+        }
+    }
+    cols.children = merged
+        .into_iter()
+        .map(|span| Node::Element(span.written()))
+        .chain(kept)
+        .collect();
+}
+
+/// `cols` after `count` columns were inserted at the 0-based column `at`:
+/// the spans from `at` on move right, one that crosses `at` is cut in two,
+/// and the new columns take what the column to their left has (oracle Q34):
+/// its style and outline level, and its width when that width was set
+/// (`customWidth`), else `default_width`. Spans pushed off the grid go.
+pub fn insert_columns(mut cols: Element, at: u32, count: u32, default_width: f64) -> Element {
+    let (spans, kept) = read_spans(&mut cols);
+    let mut written = Vec::new();
+    let mut neighbour: Option<Span> = None;
+    for span in spans {
+        if at > 0 && span.first < at && span.last >= at - 1 {
+            neighbour = Some(span.cut(span.first, span.last));
+        }
+        if span.first >= at {
+            let first = span.first.saturating_add(count);
+            if first < MAX_COLUMNS {
+                let last = span.last.saturating_add(count).min(MAX_COLUMNS - 1);
+                written.push(span.cut(first, last));
+            }
+        } else if span.last >= at {
+            written.push(span.cut(span.first, at - 1));
+            let first = at.saturating_add(count);
+            if first < MAX_COLUMNS {
+                let last = span.last.saturating_add(count).min(MAX_COLUMNS - 1);
+                written.push(span.cut(first, last));
+            }
+        } else {
+            written.push(span);
+        }
+    }
+    if let Some(left) = neighbour {
+        let tag = &left.element.tag;
+        let custom = tag.bool("customWidth").unwrap_or(false);
+        let style = tag.get("style").filter(|style| style != "0");
+        let outline = tag.get("outlineLevel").filter(|level| level != "0");
+        if custom || style.is_some() || outline.is_some() {
+            let name = left.element.tag.name();
+            let prefix = prefix_of_name(&name).to_owned();
+            let mut element = Element::new(&qualified(&prefix, "col"));
+            let last = at.saturating_add(count - 1).min(MAX_COLUMNS - 1);
+            element.tag.set("min", Some(&(at + 1).to_string()));
+            element.tag.set("max", Some(&(last + 1).to_string()));
+            let width = if custom {
+                tag.f64("width").unwrap_or(default_width)
+            } else {
+                default_width
+            };
+            element.tag.set_f64("width", Some(width));
+            if let Some(style) = &style {
+                element.tag.set("style", Some(style));
+            }
+            if let Some(level) = &outline {
+                element.tag.set("outlineLevel", Some(level));
+            }
+            if custom {
+                element.tag.set_bool("customWidth", Some(true));
+            }
+            written.push(Span {
+                first: at,
+                last,
+                element,
+            });
+        }
+    }
+    write_spans(&mut cols, written, kept);
+    cols
+}
+
+/// `cols` after the columns `at..at + count` (0-based) were deleted: the
+/// part of each span inside goes, the spans after it move left.
+pub fn delete_columns(mut cols: Element, at: u32, count: u32) -> Element {
+    let end = at.saturating_add(count) - 1;
+    let (spans, kept) = read_spans(&mut cols);
+    let mut written = Vec::new();
+    for span in spans {
+        if span.last < at {
+            written.push(span);
+            continue;
+        }
+        if span.first < at {
+            written.push(span.cut(span.first, at - 1));
+        }
+        if span.last > end {
+            let first = span.first.max(end + 1) - count;
+            written.push(span.cut(first, span.last - count));
+        }
+    }
+    write_spans(&mut cols, written, kept);
+    cols
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
