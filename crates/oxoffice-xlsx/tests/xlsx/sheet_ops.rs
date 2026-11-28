@@ -350,11 +350,11 @@ fn a_three_d_reference_follows_the_tabs_it_spans() {
             },
             ["SUM('Start:End of year'!B2)", "SUM(Feb:Mar!B2)"],
         ),
-        // The text stays, the tabs it spans change.
+        // An end that crosses the other becomes its former neighbour (Q22).
         (
             "move Dec before Jan",
             |w| w.move_sheet("Dec", 1).unwrap(),
-            ["SUM(Jan:Dec!B2)", "SUM(Feb:Mar!B2)"],
+            ["SUM(Jan:Mar!B2)", "SUM(Feb:Mar!B2)"],
         ),
         (
             "insert Apr between",
@@ -434,7 +434,7 @@ fn a_shared_formula_is_rewritten_by_its_master() {
         .iter()
         .map(|cell| formula(&workbook, "Sheet1", cell))
         .collect();
-    assert_eq!(cells, ["#REF!B1*2", "#REF!B3*2"]);
+    assert_eq!(cells, ["#REF!*2", "#REF!*2"]);
 }
 
 #[test]
@@ -572,6 +572,10 @@ fn a_change_that_changes_nothing_leaves_the_workbook_as_it_was() {
     assert_eq!(workbook.to_bytes().unwrap(), before);
 }
 
+// Oracle Q25 (Excel for Mac): a deleted sheet takes its drawing, VML, notes,
+// threaded comments, table, form controls and the media only it used; the
+// persons part stays. The pivot table and slicer case could not be made on the
+// Mac: its rule (the pivot cache stays, a slicer refuses) is proposed.
 #[test]
 fn a_sheet_removed_takes_the_parts_only_it_used_and_keeps_the_others() {
     let mut workbook = budget();
@@ -814,7 +818,225 @@ fn conditional_formats_validations_and_links_follow_a_rename_and_a_removal() {
     // A link to a sheet that is gone stays as Excel keeps it.
     assert_eq!(
         read(&workbook),
-        ["#REF!$A$1>0", "#REF!$A$1:$A$5", "Other!A1", "#Other!B2"]
+        ["#REF!>0", "#REF!", "Other!A1", "#Other!B2"]
     );
     assert_valid(&workbook, "remove");
+}
+
+/// A new workbook of `names` whose parts `edit` changes.
+fn made(names: &[&str], edit: impl FnOnce(&mut BTreeMap<String, Vec<u8>>)) -> Workbook {
+    let workbook = Workbook::with_sheet_names(names).unwrap();
+    let mut parts = package_parts(&workbook.to_bytes().unwrap());
+    edit(&mut parts);
+    reopened(&parts)
+}
+
+/// Adds the part `name` of `content_type` to a package.
+fn add_part(parts: &mut BTreeMap<String, Vec<u8>>, name: &str, content_type: &str, xml: &str) {
+    parts.insert(name.to_owned(), xml.as_bytes().to_vec());
+    let types = text_of(parts, "[Content_Types].xml").replacen(
+        "</Types>",
+        &format!(r#"<Override PartName="/{name}" ContentType="{content_type}"/></Types>"#),
+        1,
+    );
+    parts.insert("[Content_Types].xml".to_owned(), types.into_bytes());
+}
+
+/// Edits the text of a part.
+fn edit_text(parts: &mut BTreeMap<String, Vec<u8>>, part: &str, from: &str, to: &str) {
+    let text = text_of(parts, part);
+    assert!(text.contains(from), "{part} holds {from}");
+    parts.insert(part.to_owned(), text.replacen(from, to, 1).into_bytes());
+}
+
+#[test]
+fn a_part_of_a_kind_nobody_decided_about_refuses_a_change_that_reaches_it() {
+    let activex = |reference: &str| {
+        made(&["Data", "Other"], |parts| {
+            add_part(
+                parts,
+                "xl/activeX/activeX1.xml",
+                "application/vnd.ms-office.activeX+xml",
+                &format!(r#"<ocx xmlns="urn:ax" LinkedCell="{reference}"/>"#),
+            )
+        })
+    };
+    for (case, change) in [
+        (
+            "rename",
+            (|w: &mut Workbook| w.rename_sheet("Other", "New")) as fn(&mut Workbook) -> _,
+        ),
+        ("remove", |w| w.remove_sheet("Other")),
+    ] {
+        let mut workbook = activex("Other!A1");
+        let before = workbook.to_bytes().unwrap();
+        let error = change(&mut workbook).unwrap_err().to_string();
+        assert!(error.contains("does not know"), "{case}: {error}");
+        assert_eq!(workbook.to_bytes().unwrap(), before, "{case}");
+        // A part that names another sheet is no reason.
+        change(&mut activex("Data!A1")).unwrap();
+    }
+}
+
+#[test]
+fn removing_the_only_sheet_with_formulas_drops_the_calculation_chain() {
+    let sheet = |cell: &str| {
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>{cell}</f><v>1</v></c></row></sheetData></worksheet>"#
+        )
+    };
+    let plain = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#;
+    let mut workbook = crate::support::workbook_with_sheets(&[&sheet("1+1"), plain], true);
+    workbook.remove_sheet("Sheet1").unwrap();
+    let parts = parts_of(&workbook);
+    assert!(!parts.contains_key("xl/calcChain.xml"));
+    assert!(text_of(&parts, "xl/workbook.xml").contains("fullCalcOnLoad"));
+    assert!(!text_of(&parts, "[Content_Types].xml").contains("calcChain"));
+}
+
+#[test]
+fn the_names_of_later_sheets_and_the_tabs_follow_a_removal() {
+    let build = || {
+        made(&["A", "B", "C", "D"], |parts| {
+            edit_text(
+                parts,
+                "xl/workbook.xml",
+                "</sheets>",
+                r#"</sheets><definedNames><definedName name="OnA" localSheetId="0">A!$A$1</definedName><definedName name="OnC" localSheetId="2">C!$A$1</definedName><definedName name="OnD" localSheetId="3">D!$A$1</definedName></definedNames>"#,
+            );
+            edit_text(
+                parts,
+                "xl/workbook.xml",
+                "<workbookView ",
+                r#"<workbookView firstSheet="2" activeTab="2" "#,
+            );
+        })
+    };
+    let tabs = |workbook: &Workbook| {
+        let book = text_of(&parts_of(workbook), "xl/workbook.xml");
+        let view = elements(&book, "workbookView")[0].clone();
+        let names: Vec<String> = elements(&book, "definedName")
+            .iter()
+            .map(|name| {
+                format!(
+                    "{}@{}",
+                    attribute(name, "name").unwrap(),
+                    attribute(name, "localSheetId").unwrap()
+                )
+            })
+            .collect();
+        (
+            attribute(&view, "activeTab").unwrap_or_default(),
+            attribute(&view, "firstSheet").unwrap_or_default(),
+            names.join(" "),
+        )
+    };
+    // B goes: the names of C and D move up a tab, the view with them.
+    let mut workbook = build();
+    workbook.remove_sheet("B").unwrap();
+    assert_eq!(
+        tabs(&workbook),
+        ("1".into(), "1".into(), "OnA@0 OnC@1 OnD@2".into())
+    );
+    // C, in view, goes: the next visible sheet to the right takes the view (D)...
+    let mut workbook = build();
+    workbook.remove_sheet("C").unwrap();
+    assert_eq!(
+        tabs(&workbook),
+        ("2".into(), "2".into(), "OnA@0 OnD@2".into())
+    );
+    assert_eq!(workbook.sheet_at(2).unwrap().name(), "D");
+    // ...unless it is hidden: the sheet to the left does.
+    let mut workbook = build();
+    workbook.set_sheet_state("D", SheetState::Hidden).unwrap();
+    workbook.remove_sheet("C").unwrap();
+    assert_eq!(tabs(&workbook).0, "1");
+}
+
+#[test]
+fn a_part_two_sheets_use_goes_with_the_last_of_them() {
+    let mut workbook = made(&["Data", "Other", "Third"], |parts| {
+        add_part(
+            parts,
+            "xl/drawings/drawing1.xml",
+            "application/vnd.openxmlformats-officedocument.drawing+xml",
+            "<wsDr/>",
+        );
+        for sheet in ["sheet1", "sheet2"] {
+            parts.insert(
+                format!("xl/worksheets/_rels/{sheet}.xml.rels"),
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#.to_vec(),
+            );
+        }
+    });
+    workbook.remove_sheet("Data").unwrap();
+    assert!(parts_of(&workbook).contains_key("xl/drawings/drawing1.xml"));
+    workbook.remove_sheet("Other").unwrap();
+    assert!(!parts_of(&workbook).contains_key("xl/drawings/drawing1.xml"));
+}
+
+#[test]
+fn a_slicer_of_a_table_of_the_removed_sheet_refuses_the_removal() {
+    let mut workbook = made(&["Data", "Other"], |parts| {
+        add_part(
+            parts,
+            "xl/tables/table1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+            r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="5" name="T" displayName="T" ref="A1:A2"/>"#,
+        );
+        parts.insert(
+            "xl/worksheets/_rels/sheet2.xml.rels".to_owned(),
+            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#.to_vec(),
+        );
+        add_part(
+            parts,
+            "xl/slicerCaches/slicerCache1.xml",
+            "application/vnd.ms-excel.slicerCache+xml",
+            r#"<slicerCacheDefinition xmlns="urn:s"><extLst><x15:tableSlicerCache xmlns:x15="urn:x15" tableId="5"/></extLst></slicerCacheDefinition>"#,
+        );
+    });
+    let error = workbook.remove_sheet("Other").unwrap_err().to_string();
+    assert!(error.contains("tableSlicerCache"), "{error}");
+}
+
+/// A workbook with a chartsheet after `Data`, `Jan` and `Dec`, and a 3D sum.
+fn with_a_chartsheet() -> Workbook {
+    let mut workbook = made(&["Data", "Jan", "Dec"], |parts| {
+        add_part(
+            parts,
+            "xl/chartsheets/sheet1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml",
+            r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"#,
+        );
+        edit_text(
+            parts,
+            "xl/_rels/workbook.xml.rels",
+            "</Relationships>",
+            r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>"#,
+        );
+        edit_text(
+            parts,
+            "xl/workbook.xml",
+            "</sheets>",
+            r#"<sheet name="Chart" sheetId="9" r:id="rId99"/></sheets>"#,
+        );
+    });
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_formula("A1", "SUM(Jan:Dec!B2)", FormulaOptions::default())
+        .unwrap();
+    workbook
+}
+
+#[test]
+fn a_chartsheet_is_not_moved_into_a_three_d_span() {
+    let mut workbook = with_a_chartsheet();
+    let before = workbook.to_bytes().unwrap();
+    let error = workbook.move_sheet("Chart", 2).unwrap_err().to_string();
+    assert!(error.contains("Jan:Dec"), "{error}");
+    assert_eq!(workbook.to_bytes().unwrap(), before);
+    // Next to the span, it is no part of it.
+    workbook.move_sheet("Chart", 1).unwrap();
+    workbook.move_sheet("Chart", 3).unwrap();
 }

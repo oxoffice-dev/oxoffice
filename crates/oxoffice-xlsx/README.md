@@ -39,7 +39,7 @@ Transitional or Strict Open XML.
   `set_sheet_state`): every holder of a reference follows the sheet, as
   `holders.toml` lists them (cell, name, conditional format, validation,
   table and chart formulas, hyperlinks, shapes' links, pivot cache
-  sources); a removed sheet's references become `#REF!` (3D spans lose the
+  sources); a removed sheet's references become `#REF!` alone, as Excel writes it (3D spans lose the
   sheet), its parts and tables go with it, the names scoped to the sheets
   after it and the tab the workbook opens on follow the sheets; a change
   that cannot be made whole is refused and changes nothing.

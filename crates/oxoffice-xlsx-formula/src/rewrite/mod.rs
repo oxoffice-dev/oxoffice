@@ -30,7 +30,7 @@
 //! )?;
 //! assert_eq!(renamed.text, "SUM('Q1 data'!A1:B2)+A1");
 //! let removed = rewrite("Other!A1", "Data", &order, &Change::RemoveSheet { name: "Other" })?;
-//! assert_eq!((removed.text.as_str(), removed.lost), ("#REF!A1", 1));
+//! assert_eq!((removed.text.as_str(), removed.lost), ("#REF!", 1));
 //! # Ok::<(), oxoffice_xlsx_formula::SyntaxError>(())
 //! ```
 
@@ -55,6 +55,13 @@ pub enum Change<'a> {
     },
     RemoveSheet {
         name: &'a str,
+    },
+    /// The sheet `name` is moved to the 0-based position `to` it has once
+    /// moved; the [`Order`] is the one from before. Only a 3D span with the
+    /// sheet at one end can change.
+    MoveSheet {
+        name: &'a str,
+        to: usize,
     },
     /// Rows `at..at + count` (0-based) of `sheet` are inserted, or deleted.
     InsertRows {
@@ -176,6 +183,9 @@ fn rewrite_token(
     match *change {
         Change::RenameSheet { from, to } => sheets::rename(source, from, to),
         Change::RemoveSheet { name } => sheets::remove(source, kind, name, order, lost),
+        Change::MoveSheet { name, to } => {
+            (kind == TokenKind::Reference).then(|| sheets::move_sheet(source, name, to, order))?
+        }
         Change::RenameTable { from, to } => {
             (kind == TokenKind::StructuredReference).then(|| tables::rename(source, from, to))?
         }

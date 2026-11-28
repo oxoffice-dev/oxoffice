@@ -481,7 +481,15 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
         }
         match &edit.operation {
             Operation::AddSheet { name, at } => {
-                let at = at.unwrap_or_else(|| workbook.sheets().len());
+                let count = workbook.sheets().len();
+                if at.is_some_and(|at| at > count) {
+                    return Err(refused(format!(
+                        "at {} is past the end: the workbook has {count} sheets, numbered from 1",
+                        at.unwrap_or(0) + 1
+                    ))
+                    .into());
+                }
+                let at = at.unwrap_or(count);
                 current = workbook
                     .insert_sheet(name, at)
                     .map_err(|e| refused(e.to_string()))?
@@ -503,6 +511,14 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
             }
             Operation::MoveSheet { sheet, to } => {
                 let name = named(workbook, sheet).map_err(refused)?;
+                let count = workbook.sheets().len();
+                if *to >= count {
+                    return Err(refused(format!(
+                        "to {} is past the end: the workbook has {count} sheets, numbered from 1",
+                        to + 1
+                    ))
+                    .into());
+                }
                 let keep = relationship_of(workbook, current);
                 workbook
                     .move_sheet(&name, *to)

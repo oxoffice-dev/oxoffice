@@ -10,8 +10,8 @@ rename Ledger to Costs	sheets	Budget, Costs, Formats, Summary
 rename Ledger to Costs	xl/charts/chart1.xml	Costs!$B$3:$E$3 ; Budget!$B$12:$E$12
 rename Ledger to Costs	xl/worksheets/sheet4.xml f	Budget!B15*TaxRate ; SUM(Budget!$B$4:$E$4)+Costs!A1 ; INDEX(Budget!A:A,1)
 remove Budget	sheets	Ledger, Formats, Summary
-remove Budget	name TaxRate	@- #REF!$B$15
-remove Budget	xl/worksheets/sheet4.xml f	#REF!B15*TaxRate ; SUM(#REF!$B$4:$E$4)+Ledger!A1 ; INDEX(#REF!A:A,1)
+remove Budget	name TaxRate	@- #REF!
+remove Budget	xl/worksheets/sheet4.xml f	#REF!*TaxRate ; SUM(#REF!)+Ledger!A1 ; INDEX(#REF!,1)
 remove Budget	tabSelected	xl/worksheets/sheet2.xml
 remove Budget	name _xlnm._FilterDatabase	(gone)
 remove Budget	name _xlnm.Print_Titles	(gone)
@@ -23,8 +23,8 @@ remove Budget	part xl/charts/chart1.xml	(gone)
 remove Budget	part xl/drawings/drawing1.xml	(gone)
 remove Budget	part xl/worksheets/sheet1.xml	(gone)
 remove Ledger	sheets	Budget, Formats, Summary
-remove Ledger	xl/charts/chart1.xml	#REF!$B$3:$E$3 ; Budget!$B$12:$E$12
-remove Ledger	xl/worksheets/sheet4.xml f	Budget!B15*TaxRate ; SUM(Budget!$B$4:$E$4)+#REF!A1 ; INDEX(Budget!A:A,1) ; SUM(#REF!)
+remove Ledger	xl/charts/chart1.xml	#REF! ; Budget!$B$12:$E$12
+remove Ledger	xl/worksheets/sheet4.xml f	Budget!B15*TaxRate ; SUM(Budget!$B$4:$E$4)+#REF! ; INDEX(Budget!A:A,1) ; SUM(#REF!)
 remove Ledger	part xl/tables/table1.xml	(gone)
 remove Ledger	part xl/worksheets/sheet2.xml	(gone)
 move Formats to 0	sheets	Formats, Budget, Ledger, Summary

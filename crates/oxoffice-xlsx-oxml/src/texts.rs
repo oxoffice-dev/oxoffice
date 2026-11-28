@@ -9,7 +9,7 @@
 use oxoffice_core::OxmlError;
 use oxoffice_core::xml::escape_text;
 
-use crate::xml::{Element, Splice, Tag, XmlSource};
+use crate::xml::{Splice, Tag, XmlSource};
 
 /// An element, by its local name, and one of its attributes, or its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +43,6 @@ pub fn rewrite_values<E: From<OxmlError>>(
     let mut changed = false;
     let root = source.root()?;
     walk::<E>(
-        xml,
         &mut source,
         &root,
         targets,
@@ -55,7 +54,6 @@ pub fn rewrite_values<E: From<OxmlError>>(
 }
 
 fn walk<E: From<OxmlError>>(
-    xml: &[u8],
     source: &mut XmlSource<'_>,
     opened: &crate::xml::Opened<'_>,
     targets: &[Target<'_>],
@@ -107,36 +105,41 @@ fn walk<E: From<OxmlError>>(
     if opened.empty {
         return Ok(());
     }
-    if let Some(index) = text_target {
-        let span = source.finish(opened)?;
-        let element = Element::parse(&xml[span.range()])?;
-        if element.elements().next().is_none() {
-            let text = element.text();
-            match rewrite(index, Some(&text))? {
-                Edit::Keep => {}
-                Edit::Set(new) => {
-                    if new != text {
-                        splice.replace(span.content, escape_text(&new).into_owned().into_bytes());
-                        *changed = true;
-                    }
-                }
-                Edit::Remove => {
-                    if !text.is_empty() {
-                        splice.replace(span.content, Vec::new());
-                        *changed = true;
-                    }
-                }
-            }
-        }
-        return Ok(());
-    }
+    // The content of the element: its text, and the elements it holds are
+    // walked too (`x14:formula1` holds an `xm:f`). An element that holds
+    // elements, or a comment, has no text of its own to rewrite.
+    let mut text = String::new();
+    let mut plain = true;
     loop {
         match source.next_node()? {
             crate::xml::Content::Element(child) => {
-                walk::<E>(xml, source, &child, targets, rewrite, splice, changed)?;
+                plain = false;
+                walk::<E>(source, &child, targets, rewrite, splice, changed)?;
             }
-            crate::xml::Content::End(_) => return Ok(()),
-            _ => {}
+            crate::xml::Content::Text(more) => text.push_str(&more),
+            crate::xml::Content::Raw(_) => plain = false,
+            crate::xml::Content::End(end) => {
+                let Some(index) = text_target.filter(|_| plain) else {
+                    return Ok(());
+                };
+                let content = opened.tag.end..end.start;
+                match rewrite(index, Some(&text))? {
+                    Edit::Keep => {}
+                    Edit::Set(new) => {
+                        if new != text {
+                            splice.replace(content, escape_text(&new).into_owned().into_bytes());
+                            *changed = true;
+                        }
+                    }
+                    Edit::Remove => {
+                        if !text.is_empty() {
+                            splice.replace(content, Vec::new());
+                            *changed = true;
+                        }
+                    }
+                }
+                return Ok(());
+            }
         }
     }
 }
@@ -149,7 +152,7 @@ mod tests {
     fn values_are_rewritten_where_they_are_and_nothing_else_moves() {
         let xml = concat!(
             r#"<?xml version="1.0"?><root a:x="1" xmlns:a="urn:a"><f>Sheet1!A1</f><g><f>B2 &amp; 1</f></g>"#,
-            r#"<v n = 'Old' keep="1"/><v keep="2"></v><f/></root>"#
+            r#"<v n = 'Old' keep="1"/><v keep="2"></v><f/><formula1><f>Sheet1!B1</f></formula1></root>"#
         );
         let targets = [
             Target {
@@ -159,6 +162,12 @@ mod tests {
             Target {
                 element: "v",
                 attribute: Some("n"),
+            },
+            // An element that holds text and elements: the elements are
+            // walked (`x14:formula1` holds an `xm:f`).
+            Target {
+                element: "formula1",
+                attribute: None,
             },
         ];
         let out = rewrite_values::<OxmlError>(xml.as_bytes(), &targets, |index, value| {
@@ -178,7 +187,7 @@ mod tests {
             String::from_utf8(out).unwrap(),
             concat!(
                 r#"<?xml version="1.0"?><root a:x="1" xmlns:a="urn:a"><f>S&amp;T!A1</f><g><f>B2&lt;1</f></g>"#,
-                r#"<v n="New" keep="1"/><v keep="2" n="Added"/><f/></root>"#
+                r#"<v n="New" keep="1"/><v keep="2" n="Added"/><f/><formula1><f>S&amp;T!B1</f></formula1></root>"#
             )
         );
         let kept = rewrite_values::<OxmlError>(xml.as_bytes(), &targets, |_, _| Ok(Edit::Keep));

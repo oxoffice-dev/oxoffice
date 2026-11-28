@@ -64,6 +64,12 @@ pub enum Holds {
     ColumnName,
     /// A flag of a view.
     Flag,
+    /// The `[Book.xlsx]Sheet1!PivotTable1` a pivot chart reads.
+    PivotSource,
+    /// The `id` of a table.
+    TableId,
+    /// The name of a table or a defined name.
+    Name,
     /// Looks like a reference and is not one.
     NotAReference,
 }
@@ -81,6 +87,9 @@ impl Holds {
             "anchor" => Holds::Anchor,
             "column-name" => Holds::ColumnName,
             "flag" => Holds::Flag,
+            "pivot-source" => Holds::PivotSource,
+            "table-id" => Holds::TableId,
+            "name" => Holds::Name,
             "not-a-reference" => Holds::NotAReference,
             _ => return None,
         })

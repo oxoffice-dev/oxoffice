@@ -670,23 +670,34 @@ impl Output {
     }
 }
 
-/// A position counted from 1 as a 0-based one.
-fn from_one(position: usize, what: &str) -> Result<usize> {
-    position
-        .checked_sub(1)
-        .ok_or_else(|| format!("{what} is a position, a number from 1").into())
+/// A position counted from 1 as a 0-based one, in a workbook of `count`
+/// sheets (`at_end`: the place after the last counts): the facade's messages
+/// count from 0, the command line's from 1.
+fn from_one(position: usize, what: &str, count: usize, at_end: bool) -> Result<usize> {
+    let last = count + usize::from(at_end);
+    if position == 0 {
+        return Err(format!("{what} is a position, a number from 1").into());
+    }
+    if position > last {
+        return Err(format!(
+            "{what} {position} is past the end: the workbook has {count} sheets, numbered from 1"
+        )
+        .into());
+    }
+    Ok(position - 1)
 }
 
 fn sheet_command(file: &Path, command: SheetCommand) -> Result<()> {
     match command {
-        SheetCommand::Add { name, at, output } => {
-            let at = at.map(|at| from_one(at, "--at")).transpose()?;
-            sheet_edit(file, output.into(), |workbook| {
-                let at = at.unwrap_or_else(|| workbook.sheets().len());
-                workbook.insert_sheet(&name, at)?;
-                Ok(json!({"action": "add", "sheet": at + 1, "name": name}))
-            })
-        }
+        SheetCommand::Add { name, at, output } => sheet_edit(file, output.into(), |workbook| {
+            let count = workbook.sheets().len();
+            let at = match at {
+                Some(at) => from_one(at, "--at", count, true)?,
+                None => count,
+            };
+            workbook.insert_sheet(&name, at)?;
+            Ok(json!({"action": "add", "sheet": at + 1, "name": name}))
+        }),
         SheetCommand::Rename { old, new, output } => sheet_edit(file, output.into(), |workbook| {
             let old = sheet(workbook, &old)?.name().to_owned();
             workbook.rename_sheet(&old, &new)?;
@@ -697,14 +708,12 @@ fn sheet_command(file: &Path, command: SheetCommand) -> Result<()> {
             workbook.remove_sheet(&name)?;
             Ok(json!({"action": "remove", "name": name}))
         }),
-        SheetCommand::Move { name, to, output } => {
-            let to = from_one(to, "--to")?;
-            sheet_edit(file, output.into(), |workbook| {
-                let name = sheet(workbook, &name)?.name().to_owned();
-                workbook.move_sheet(&name, to)?;
-                Ok(json!({"action": "move", "name": name, "sheet": to + 1}))
-            })
-        }
+        SheetCommand::Move { name, to, output } => sheet_edit(file, output.into(), |workbook| {
+            let to = from_one(to, "--to", workbook.sheets().len(), false)?;
+            let name = sheet(workbook, &name)?.name().to_owned();
+            workbook.move_sheet(&name, to)?;
+            Ok(json!({"action": "move", "name": name, "sheet": to + 1}))
+        }),
         SheetCommand::Hide { name, very, output } => sheet_edit(file, output.into(), |workbook| {
             let name = sheet(workbook, &name)?.name().to_owned();
             let state = if very {

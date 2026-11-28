@@ -24,7 +24,8 @@ and as Excel displays them.
   at the token level, so a reference the change leaves alone keeps its
   spelling; the sheet prefix is quoted when Excel quotes it, a 3D span
   loses an end sheet inward, a reference to a removed sheet becomes
-  `#REF!` before its area. Rows and columns come with their own rules.
+  `#REF!`, and a moved end that crosses the other end of a 3D span is
+  replaced by its former neighbour. Rows and columns come with their own rules.
 - The syntax check a written formula passes: operands, operators, calls,
   array constants, `,` between arguments, each built-in function's argument
   count, at most 255 arguments, 64 nested functions and 8,192 characters,

@@ -32,7 +32,7 @@ pub(super) fn rename(source: &str, from: &str, to: &str) -> Option<String> {
 /// before.
 pub(super) fn remove(
     source: &str,
-    kind: TokenKind,
+    _kind: TokenKind,
     name: &str,
     order: &Order<'_>,
     lost: &mut usize,
@@ -41,14 +41,11 @@ pub(super) fn remove(
         return None;
     };
     let target = &source[end..];
+    // Excel writes a reference to a removed sheet as `#REF!` alone (oracle
+    // Q21): `Other!A1:B2` is `#REF!`, as is a name or a table reference.
     let deleted = |lost: &mut usize| {
         *lost += 1;
-        Some(match kind {
-            TokenKind::Reference if !target.eq_ignore_ascii_case("#REF!") => {
-                format!("#REF!{target}")
-            }
-            _ => "#REF!".to_owned(),
-        })
+        Some("#REF!".to_owned())
     };
     let Some(last) = last else {
         return same(&first, name).then(|| deleted(lost)).flatten();
@@ -85,4 +82,47 @@ pub(super) fn remove(
         format_prefix(sheet(new_high), Some(sheet(new_low)))
     };
     Some(format!("{prefix}{target}"))
+}
+
+/// The token after the sheet `name` moved to the 0-based position `to`
+/// (`order` is the tab order from before). A 3D span keeps its text, except
+/// when the moved sheet is one of its ends and crosses the other: Excel then
+/// replaces that end by its former neighbour inside the span, and a span
+/// whose ends meet is that sheet's own reference (oracle Q22).
+pub(super) fn move_sheet(source: &str, name: &str, to: usize, order: &Order<'_>) -> Option<String> {
+    let Some(Prefix::Sheets {
+        end,
+        first,
+        last: Some(last),
+    }) = parse_prefix(source)
+    else {
+        return None;
+    };
+    let (a, b, moved) = (
+        order.position(&first)?,
+        order.position(&last)?,
+        order.position(name)?,
+    );
+    let (low, high) = (a.min(b), a.max(b));
+    if low == high || (moved != low && moved != high) {
+        return None;
+    }
+    let mut after: Vec<&str> = order.0.to_vec();
+    let sheet = after.remove(moved);
+    after.insert(to.min(after.len()), sheet);
+    let at = |position: usize| after.iter().position(|name| *name == order.0[position]);
+    if at(low)? <= at(high)? {
+        return None;
+    }
+    let (new_low, new_high) = if moved == low {
+        (low + 1, high)
+    } else {
+        (low, high - 1)
+    };
+    let prefix = if new_low == new_high {
+        format_prefix(order.0[new_low], None)
+    } else {
+        format_prefix(order.0[new_low], Some(order.0[new_high]))
+    };
+    Some(format!("{prefix}{}", &source[end..]))
 }

@@ -120,7 +120,7 @@ class Workbook:
     def remove_sheet(self, name: str) -> None:
         """Removes a sheet with its part and the parts only it used (drawing, charts, pictures, notes, tables).
 
-        A reference to it becomes ``#REF!`` in front of its area, in formulas, names, conditional formats,
+        A reference to it becomes ``#REF!`` alone, as Excel writes it, in formulas, names, conditional formats,
         validations, table formulas and charts; a 3D reference loses the sheet; a name scoped to the sheet
         goes. The handle of the sheet raises ``XlsxError`` afterwards. Raises ``KeyError`` for a sheet that is
         not there and ``XlsxError`` for the last sheet, the last visible one, or a sheet that holds a slicer

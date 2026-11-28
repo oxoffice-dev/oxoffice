@@ -140,7 +140,9 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   part that holds a reference is found by the registry of holders
   (holders.toml: its element or attribute, what it holds, what a rename, a
   removal, a reorder, rows and columns do to it), read only when its bytes
-  mention the sheet, and rewritten by the reference-rewrite module of the
+  mention the sheet (every part when the name is outside ASCII or holds `'`,
+  `&`, `<`, `>` or `"`), a part of a kind the registry does not know that
+  seems to refer to it refusing the change, and rewritten by the reference-rewrite module of the
   formula crate; a sheet's staged edits are written first; the refusals come
   out of the plan, and only a plan that passed is written: the parts
   rewritten, the parts that go with a removed sheet (those only it and the

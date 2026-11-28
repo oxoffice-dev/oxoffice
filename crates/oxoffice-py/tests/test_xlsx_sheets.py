@@ -37,7 +37,7 @@ def test_a_sheet_is_added_renamed_moved_hidden_shown_and_removed_through_the_wor
     other.show()
     other.remove()
     assert [s.name for s in wb.sheets] == ["First", "Data"]
-    assert wb.sheet("Data").cell("A1").formula == "#REF!B2*2"
+    assert wb.sheet("Data").cell("A1").formula == "#REF!*2"
     # Once removed, the handle says so, whatever it is asked.
     for call in (lambda: other.name, lambda: other.rename("x"), lambda: other.remove(), lambda: other.set_value("A1", 1)):
         with pytest.raises(oxlsx.XlsxError, match="this sheet was removed"):

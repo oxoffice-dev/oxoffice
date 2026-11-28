@@ -590,6 +590,18 @@ fn sheets_tables_and_names_rewrite_the_references_that_follow_them() {
                 &Order(&order),
                 &Change::RemoveSheet { name: rest },
             ),
+            "move" => {
+                let (name, to) = rest.split_once('>').unwrap();
+                rewrite(
+                    formula,
+                    home,
+                    &Order(&order),
+                    &Change::MoveSheet {
+                        name,
+                        to: to.parse().unwrap(),
+                    },
+                )
+            }
             "rename_table" => {
                 let (from, to) = split(rest);
                 rewrite(

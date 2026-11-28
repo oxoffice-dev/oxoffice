@@ -91,8 +91,8 @@ pub(super) fn format_prefix(first: &str, last: Option<&str>) -> String {
     }
 }
 
-/// Whether a sheet name is written between quotes in a formula: proposed
-/// from what Excel does (oracle Q20 confirms): a name that does not start
+/// Whether a sheet name is written between quotes in a formula, as Excel
+/// writes it (oracle Q20, 39 names): a name that does not start
 /// with a letter or `_`, holds anything but letters, digits, `_` and `.`,
 /// reads as a cell (`A1`, `Q1`) or a row-column address (`R`, `C`, `R1C1`),
 /// or is `TRUE` or `FALSE`.
@@ -131,7 +131,8 @@ fn is_a1_cell(name: &str) -> bool {
     column <= MAX_COLUMNS && (1..=MAX_ROWS).contains(&row)
 }
 
-/// `R`, `C`, `RC`, `R1`, `C1`, `R1C1`, in any case.
+/// `R`, `C`, `RC`, `R1`, `C1`, `R1C1`, in any case: a row part and a column
+/// part, each a letter and digits, one at least.
 fn is_r1c1(name: &str) -> bool {
     let bytes = name.as_bytes();
     let mut at = 0;
@@ -144,11 +145,9 @@ fn is_r1c1(name: &str) -> bool {
             while bytes.get(at).is_some_and(u8::is_ascii_digit) {
                 at += 1;
             }
-        } else if letter == b'r' {
-            return false;
         }
     }
-    at == bytes.len() && at > 0
+    at > 0 && at == bytes.len()
 }
 
 /// `name` as it is written before the `!`: between quotes (a quote doubled)

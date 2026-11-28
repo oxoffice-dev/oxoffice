@@ -128,6 +128,20 @@ fn sheets_are_added_renamed_moved_hidden_shown_and_removed_with_a_refusal_writin
     assert!(cells.status.success(), "{}", stderr(&cells));
     assert!(String::from_utf8_lossy(&cells.stdout).contains("'Q1 data'!B2*2"));
 
+    // A position past the end is told as the command line counts, from 1.
+    let past = run("7.xlsx", &["add", "X", "--at", "9"], "refused.xlsx");
+    assert!(
+        stderr(&past)
+            .contains("--at 9 is past the end: the workbook has 2 sheets, numbered from 1"),
+        "{}",
+        stderr(&past)
+    );
+    let past = run("7.xlsx", &["move", "Data", "--to", "3"], "refused.xlsx");
+    assert!(
+        stderr(&past).contains("--to 3 is past the end"),
+        "{}",
+        stderr(&past)
+    );
     // A refusal says why and writes nothing.
     let last = run("7.xlsx", &["remove", "Data"], "8.xlsx");
     assert!(last.status.success(), "{}", stderr(&last));
@@ -186,6 +200,14 @@ fn an_edit_map_names_sheets_to_rename_remove_move_hide_and_add_at_a_position() {
     assert!(!refused.status.success());
     assert!(
         stderr(&refused).contains("entry 0:"),
+        "{}",
+        stderr(&refused)
+    );
+    write(json!([{"add_sheet": "X", "at": 9}]));
+    let refused = edit("refused.xlsx");
+    assert!(
+        stderr(&refused)
+            .contains("at 9 is past the end: the workbook has 3 sheets, numbered from 1"),
         "{}",
         stderr(&refused)
     );

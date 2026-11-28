@@ -8,9 +8,12 @@
 //! nothing. What is rewritten, removed, kept or refused for each place a
 //! reference lives is the registry of holders (`holders.toml`); what a
 //! reference becomes is the reference-rewrite module of the formula crate.
-//! A part nobody changed stays bytes, a sheet whose bytes do not mention
-//! the sheet is never read, and a sheet with staged edits is written
-//! with them first.
+//! A part nobody changed stays bytes, a part whose bytes do not mention
+//! the sheet is never read (a name outside ASCII, or with a quote, an
+//! ampersand or an angle bracket, which XML writes in more than one way,
+//! makes every part be read), and a sheet with staged edits is written
+//! with them first. A part of a kind the registry does not know that seems
+//! to refer to the sheet refuses the change.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -33,18 +36,20 @@ use crate::sheet::{SheetEntry, SheetKind, SheetState, Worksheet};
 use crate::{Error, Result, Workbook, WorksheetMut};
 
 /// What kind of change a plan rewrites for: which column of the registry
-/// applies (reordering and inserting rewrite no text: their holders are
-/// indexes, written by the plan itself).
+/// applies. Inserting rewrites no text; the indexes a change moves
+/// (`localSheetId`, the tabs) are written by the plan itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
     Rename,
     Remove,
+    Move,
 }
 
 fn action(holder: &Holder, class: Class) -> Action {
     match class {
         Class::Rename => holder.rename,
         Class::Remove => holder.remove,
+        Class::Move => holder.moves,
     }
 }
 
@@ -84,6 +89,8 @@ struct Context<'a> {
     /// Its new name, for a rename.
     to: Option<&'a str>,
     sheet_id: Option<u32>,
+    /// The ids of the tables that go with a removed sheet.
+    table_ids: Vec<u32>,
     /// Texts that must appear in a part for it to be read.
     needles: Vec<String>,
 }
@@ -101,6 +108,35 @@ fn bytes_mention(hay: &[u8], needle: &str) -> bool {
     let needle = needle.as_bytes();
     hay.windows(needle.len())
         .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// Whether the bytes of a part of an unknown kind seem to refer to a sheet or
+/// a table of `ctx`: its name followed by what follows a name in a
+/// reference (`!`, `'!`, `:` or `[`), written as XML writes it or not.
+fn unknown_part_refers(bytes: &[u8], ctx: &Context<'_>) -> bool {
+    let contains = |needle: &str, ascii_case: bool| {
+        let needle = needle.as_bytes();
+        bytes.windows(needle.len()).any(|window| {
+            if ascii_case {
+                window.eq_ignore_ascii_case(needle)
+            } else {
+                window == needle
+            }
+        })
+    };
+    ctx.needles.iter().any(|name| {
+        let escaped = name
+            .replace('&', "&amp;")
+            .replace('\'', "&apos;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;");
+        [name.as_str(), escaped.as_str()].iter().any(|name| {
+            ["!", "'!", "&apos;!", ":", "["]
+                .iter()
+                .any(|after| contains(&format!("{name}{after}"), name.is_ascii()))
+        })
+    })
 }
 
 fn text_mentions(text: &str, needles: &[String]) -> bool {
@@ -173,6 +209,23 @@ impl Context<'_> {
             }),
             (Holds::SheetName, Action::Refuses) => {
                 if same(value, self.sheet) {
+                    return Err(self.refusal(part, holder, value));
+                }
+                Ok(Edit::Keep)
+            }
+            (Holds::PivotSource, Action::Rewritten) => {
+                // `[Book.xlsx]Sheet1!PivotTable1`: the book is this one.
+                let (book, rest) = value.split_at(value.find(']').map_or(0, |at| at + 1));
+                Ok(self
+                    .rewrite_text(home, rest)?
+                    .map_or(Edit::Keep, |new| Edit::Set(format!("{book}{new}"))))
+            }
+            (Holds::TableId, Action::Refuses) => {
+                if value
+                    .trim()
+                    .parse::<u32>()
+                    .is_ok_and(|id| self.table_ids.contains(&id))
+                {
                     return Err(self.refusal(part, holder, value));
                 }
                 Ok(Edit::Keep)
@@ -269,11 +322,24 @@ impl Workbook {
             let Some(content_type) = self.package.content_types.content_type_for(part) else {
                 continue;
             };
-            let Some(kind) = registry
-                .kind_of(content_type)
-                .filter(|kind| *kind != "none")
-            else {
-                continue;
+            let kind = match registry.kind_of(content_type) {
+                Some("none") => continue,
+                Some(kind) => kind,
+                // A part of a kind the registry does not know may hold a
+                // reference nobody decided about: refused, not left stale.
+                None => {
+                    let xml = content_type.ends_with("+xml") || content_type.ends_with("/xml");
+                    if xml
+                        && let Some(bytes) = self.package.get_part(part)
+                        && unknown_part_refers(bytes, ctx)
+                    {
+                        return Err(Error::Refused(format!(
+                            "cannot {} sheet {:?}: {part} ({content_type}) is a kind of part this library does not know, and it seems to refer to the sheet",
+                            ctx.verb, ctx.sheet
+                        )));
+                    }
+                    continue;
+                }
             };
             let is_workbook = part.eq_ignore_ascii_case(&self.workbook_part);
             // The workbook part is a model, written by the plan; here it is
@@ -286,7 +352,12 @@ impl Workbook {
                         (action, holder.holds),
                         (
                             Action::Rewritten | Action::Refuses,
-                            Holds::Formula | Holds::Location | Holds::SheetName | Holds::SheetId
+                            Holds::Formula
+                                | Holds::Location
+                                | Holds::SheetName
+                                | Holds::SheetId
+                                | Holds::PivotSource
+                                | Holds::TableId
                         )
                     ) && (!is_workbook || action == Action::Refuses)
                 })
@@ -300,7 +371,9 @@ impl Workbook {
                 .find(|sheet| sheet.part.eq_ignore_ascii_case(part))
                 .map_or("", |sheet| sheet.name.as_str());
             let bytes = self.current_bytes(plan, part)?;
-            let by_id = holders.iter().any(|holder| holder.holds == Holds::SheetId);
+            let by_id = holders
+                .iter()
+                .any(|holder| matches!(holder.holds, Holds::SheetId | Holds::TableId));
             if !by_id
                 && !ctx
                     .needles
@@ -559,6 +632,7 @@ impl Workbook {
             sheet: &current,
             to: Some(to),
             sheet_id: None,
+            table_ids: Vec::new(),
             needles: vec![current.clone()],
         };
         let mut plan = Plan::default();
@@ -578,12 +652,14 @@ impl Workbook {
 
     /// Removes a sheet with its part, its relationships and the parts only it
     /// used (drawing, charts, pictures, notes, threaded comments, tables).
-    /// A reference to it becomes `#REF!` in front of its area
-    /// (`Sheet2!A1:B2` is `#REF!A1:B2`) in formulas, names, conditional
+    /// A reference to it becomes `#REF!` alone, as Excel writes it
+    /// (`Sheet2!A1:B2` is `#REF!`), in formulas, names, conditional
     /// formats, validations, table formulas and charts; a 3D reference
     /// (`Jan:Dec!B2`) loses the sheet when it is inside the span, ends one
     /// sheet earlier when it is an end, and a span of one sheet is that
-    /// sheet's reference; a name scoped to the sheet goes, and the names of
+    /// sheet's reference; a name scoped to the sheet goes (Excel kept one that
+    /// a formula used, as a workbook name `#REF!`, once: the formula reads
+    /// `#REF!` here whatever the name), and the names of
     /// later sheets keep theirs; a table of the sheet goes, and structured
     /// references to it become `#REF!`. Pivot caches stay. The tab the
     /// workbook opens on moves to the next visible sheet to the right of
@@ -610,6 +686,10 @@ impl Workbook {
                 "cannot remove the last visible sheet".to_owned(),
             ));
         }
+        // Whether the workbook holds a formula is read before the sheet goes:
+        // afterwards the scan may find none, and a calculation chain that
+        // names the removed sheet would stay.
+        self.holds_formula();
         let entry = &self.sheets[position];
         let sheet_name = entry.name.clone();
         if let Some(relationships) = self.package.get_part_rels(&entry.part)
@@ -633,6 +713,7 @@ impl Workbook {
         // The tables of the sheet go with it: their references are lost too.
         let registry = holders::registry();
         let mut tables: Vec<String> = Vec::new();
+        let mut table_ids: Vec<u32> = Vec::new();
         for part in &going {
             let table_part = self
                 .package
@@ -643,6 +724,7 @@ impl Workbook {
                 && let Some(bytes) = self.package.get_part_shared(part)
                 && let Ok(table) = Table::parse(bytes.clone())
             {
+                table_ids.extend(table.id());
                 for name in [table.name(), table.display_name()] {
                     if !name.is_empty() && !tables.contains(&name) {
                         tables.push(name);
@@ -664,6 +746,7 @@ impl Workbook {
             sheet: &sheet_name,
             to: None,
             sheet_id,
+            table_ids,
             needles,
         };
         let mut plan = Plan::default();
@@ -788,8 +871,11 @@ impl Workbook {
 
     /// Moves a sheet to the 0-based tab position `to` (its position once
     /// moved). A name scoped to a sheet keeps its sheet, the tab the
-    /// workbook opens on stays on its sheet, and a 3D reference keeps its
-    /// text and spans the sheets between its ends in the new order.
+    /// workbook opens on stays on its sheet (Excel opens its own moves on the
+    /// moved sheet; a library does not move the view), and a 3D reference
+    /// keeps its text and spans the sheets between its ends in the new
+    /// order, unless the moved sheet is an end that crosses the other: that
+    /// end becomes its former neighbour inside the span, as Excel does.
     ///
     /// Refused: a position past the last tab, and a chartsheet or dialog
     /// sheet that a 3D reference would span in its new place.
@@ -815,9 +901,30 @@ impl Workbook {
         if self.sheets[from].kind != SheetKind::Worksheet {
             self.refuse_spanning(from, to)?;
         }
+        // A 3D span whose end crosses the other when it moves changes its
+        // text (oracle Q22).
+        let names = self.sheet_names();
+        let order: Vec<&str> = names.iter().map(String::as_str).collect();
+        let sheet_name = names[from].clone();
+        let ctx = Context {
+            class: Class::Move,
+            verb: "move",
+            changes: vec![Change::MoveSheet {
+                name: &sheet_name,
+                to,
+            }],
+            order: Order(&order),
+            sheet: &sheet_name,
+            to: None,
+            sheet_id: None,
+            table_ids: Vec::new(),
+            needles: vec![sheet_name.clone()],
+        };
         let mut plan = Plan::default();
+        self.plan_parts(&mut plan, &ctx, &HashSet::new())?;
+        self.plan_link_targets(&mut plan, &ctx, &HashSet::new());
         let map = new_at.clone();
-        self.plan_names(&mut plan, None, &move |local| {
+        self.plan_names(&mut plan, Some(&ctx), &move |local| {
             Some(map.get(local as usize).map_or(local, |new| *new as u32))
         })?;
         let records = self.workbook.sheet_elements();
@@ -839,7 +946,8 @@ impl Workbook {
             attribute: None,
         });
         let registry = holders::registry();
-        for (part, bytes) in &self.package.parts {
+        let none = Plan::default();
+        for part in self.package.parts.keys() {
             let kind = self
                 .package
                 .content_types
@@ -848,7 +956,8 @@ impl Workbook {
             if !matches!(kind, Some("worksheet" | "chart" | "table")) {
                 continue;
             }
-            let _ = rewrite_values::<OxmlError>(bytes, &targets, |_, value| {
+            let bytes = self.current_bytes(&none, part)?;
+            let _ = rewrite_values::<OxmlError>(&bytes, &targets, |_, value| {
                 if let Some(text) = value {
                     spans.extend(sheet_spans(text));
                 }
