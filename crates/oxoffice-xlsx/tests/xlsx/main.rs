@@ -1,6 +1,7 @@
 //! Behaviour of the xlsx facade, one module per area, in one test binary:
 //! `cargo test -p oxoffice-xlsx --test xlsx`.
 
+mod autofit;
 mod cells;
 mod comments;
 mod comments_write;

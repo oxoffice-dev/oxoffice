@@ -1,0 +1,66 @@
+# The height of a row whose tallest text is in the Normal font's own family, by Normal font (kit k11, Excel for Mac 16.115, PDF export of probes/<name>.xlsx sheet `rows`:
+# A1:A21 hold "Ag" at 8..28 pt, no ht; the height is the distance between the 1-pt rules, rules included). A text of another family than the Normal font uses measured.tsv's text row.
+# normal family	normal size	text size	row	source
+Arial	10	8	13	k11 arial10
+Arial	10	9	13	k11 arial10
+Arial	10	10	13	k11 arial10
+Arial	10	11	14	k11 arial10
+Arial	10	12	16	k11 arial10
+Arial	10	13	17	k11 arial10
+Arial	10	14	18	k11 arial10
+Arial	10	15	19	k11 arial10
+Arial	10	16	20	k11 arial10
+Arial	10	17	22	k11 arial10
+Arial	10	18	23	k11 arial10
+Arial	10	19	24	k11 arial10
+Arial	10	20	25	k11 arial10
+Arial	10	21	26	k11 arial10
+Arial	10	22	28	k11 arial10
+Arial	10	23	29	k11 arial10
+Arial	10	24	30	k11 arial10
+Arial	10	25	31	k11 arial10
+Arial	10	26	33	k11 arial10
+Arial	10	27	34	k11 arial10
+Arial	10	28	35	k11 arial10
+Aptos Narrow	11	8	14	k11 aptosnarrow11
+Aptos Narrow	11	9	14	k11 aptosnarrow11
+Aptos Narrow	11	10	14	k11 aptosnarrow11
+Aptos Narrow	11	11	14	k11 aptosnarrow11
+Aptos Narrow	11	12	15	k11 aptosnarrow11
+Aptos Narrow	11	13	16	k11 aptosnarrow11
+Aptos Narrow	11	14	17	k11 aptosnarrow11
+Aptos Narrow	11	15	18	k11 aptosnarrow11
+Aptos Narrow	11	16	20	k11 aptosnarrow11
+Aptos Narrow	11	17	21	k11 aptosnarrow11
+Aptos Narrow	11	18	22	k11 aptosnarrow11
+Aptos Narrow	11	19	23	k11 aptosnarrow11
+Aptos Narrow	11	20	25	k11 aptosnarrow11
+Aptos Narrow	11	21	26	k11 aptosnarrow11
+Aptos Narrow	11	22	27	k11 aptosnarrow11
+Aptos Narrow	11	23	28	k11 aptosnarrow11
+Aptos Narrow	11	24	29	k11 aptosnarrow11
+Aptos Narrow	11	25	30	k11 aptosnarrow11
+Aptos Narrow	11	26	31	k11 aptosnarrow11
+Aptos Narrow	11	27	33	k11 aptosnarrow11
+Aptos Narrow	11	28	34	k11 aptosnarrow11
+Calibri	11	8	14	k11 calibri11
+Calibri	11	9	14	k11 calibri11
+Calibri	11	10	14	k11 calibri11
+Calibri	11	11	14	k11 calibri11
+Calibri	11	12	15	k11 calibri11
+Calibri	11	13	15	k11 calibri11
+Calibri	11	14	17	k11 calibri11
+Calibri	11	15	18	k11 calibri11
+Calibri	11	16	19	k11 calibri11
+Calibri	11	17	21	k11 calibri11
+Calibri	11	18	22	k11 calibri11
+Calibri	11	19	23	k11 calibri11
+Calibri	11	20	24	k11 calibri11
+Calibri	11	21	26	k11 calibri11
+Calibri	11	22	27	k11 calibri11
+Calibri	11	23	28	k11 calibri11
+Calibri	11	24	29	k11 calibri11
+Calibri	11	25	30	k11 calibri11
+Calibri	11	26	31	k11 calibri11
+Calibri	11	27	32	k11 calibri11
+Calibri	11	28	34	k11 calibri11

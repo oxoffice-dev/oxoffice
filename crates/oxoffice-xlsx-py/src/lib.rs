@@ -1156,6 +1156,64 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.reset_column_width(columns))
     }
 
+    /// Sets each column to the width its cells need, in characters, and
+    /// returns `{column letter: width}` in characters of the Mac's 6-pixel
+    /// digit (`column_dimension` reads the 7-pixel one, so a larger number).
+    /// `min` and `max` clamp; `rows` such
+    /// as `"2:100"` limits the cells read. A font the metrics do not hold
+    /// gives a `UserWarning`: its widths are an estimate.
+    #[pyo3(signature = (columns, *, min = None, max = None, rows = None))]
+    fn autofit_columns<'py>(
+        &self,
+        py: Python<'py>,
+        columns: &str,
+        min: Option<f64>,
+        max: Option<f64>,
+        rows: Option<String>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let fit = self.edit(py, |sheet| {
+            sheet.autofit_columns(columns, oxoffice_xlsx::AutofitOptions { min, max, rows })
+        })?;
+        let widths = pyo3::types::PyDict::new(py);
+        for (column, width) in &fit.widths {
+            let letters = oxoffice_xlsx::CellRef::new(0, *column).to_string();
+            widths.set_item(
+                letters.trim_end_matches(|c: char| c.is_ascii_digit()),
+                width,
+            )?;
+        }
+        for font in &fit.substituted {
+            let message = std::ffi::CString::new(format!(
+                "{font} is not measured: its column widths are an estimate"
+            ))
+            .unwrap_or_default();
+            PyErr::warn(
+                py,
+                &py.get_type::<pyo3::exceptions::PyUserWarning>(),
+                &message,
+                1,
+            )?;
+        }
+        Ok(widths)
+    }
+
+    /// Fits rows (`"2:40"`) to their cells, as Excel's AutoFit does (wrapped
+    /// text, fonts, rotation; merges and hidden rows are left alone), and
+    /// returns `{row number: ht}` for the rows given a height. A row that
+    /// needs no more than the Normal font loses the height it had.
+    fn autofit_rows<'py>(
+        &self,
+        py: Python<'py>,
+        rows: &str,
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let fit = self.edit(py, |sheet| sheet.autofit_rows(rows))?;
+        let heights = pyo3::types::PyDict::new(py);
+        for (row, height) in &fit.heights {
+            heights.set_item(row + 1, height)?;
+        }
+        Ok(heights)
+    }
+
     /// Takes rows back to the height of their font: Excel measures them on open.
     fn reset_row_height(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.reset_row_height(rows))

@@ -365,7 +365,7 @@ issue = 725 # the baseline of text in a row taller or shorter than its font, and
 file = "authored/render-grid-arial.xlsx"
 check = "reference-words"
 pages = [7]
-finding = "21 words, Excel has 25; only ours []; only in Excel [\"409.5 85,457\", \"Tall 107,457\", \"height 53,457\", \"text 147,457\"]; 21 of 21 shared words off by over a point [\"11 195,121 Excel 195,547\", \"14 244,121 Excel 246,547\", \"20 291,121 Excel 292,547\", \"36 326,121 Excel 327,547\", \"8 150,121 Excel 151,547\", \"8 73,70 Excel 73,492\", \"a 147,121 Excel 141,547\", \"after 53,65 Excel 53,487\", \"font 89,121 Excel 87,547\", \"hidden 95,65 Excel 95,487\", \"ht 53,70 Excel 54,492\", \"in 136,121 Excel 131,547\"]"
+finding = "21 words, Excel has 25; only ours []; only in Excel [\"409.5 85,457\", \"Tall 107,457\", \"height 53,457\", \"text 147,457\"]; 21 of 21 shared words off by over a point [\"11 195,134 Excel 195,547\", \"14 244,134 Excel 246,547\", \"20 291,134 Excel 292,547\", \"36 326,134 Excel 327,547\", \"8 150,134 Excel 151,547\", \"8 73,83 Excel 73,492\", \"a 147,134 Excel 141,547\", \"after 53,78 Excel 53,487\", \"font 89,134 Excel 87,547\", \"hidden 95,78 Excel 95,487\", \"ht 53,83 Excel 54,492\", \"in 136,134 Excel 131,547\"]"
 issue = 725 # Excel's text rows in an Arial 10 workbook are 2 to 3 points taller than the Q3 table (measured in a Calibri 11 workbook): the 409.5 pt row lands on page 7 there and on page 6 here
 
 [[known]]
@@ -379,7 +379,7 @@ issue = 725 # text in Arial and Aptos Narrow is placed by the advances of its bu
 file = "authored/render-grid-arial.xlsx"
 check = "reference-words"
 pages = [6]
-finding = "36 words, Excel has 32; only ours [\"409.5 85,717\", \"Tall 106,77\", \"height 53,77\", \"text 151,77\"]; only in Excel []; 32 of 32 shared words off by over a point [\"12.75 85,93 Excel 85,97\", \"120 85,335 Excel 85,358\", \"15 85,121 Excel 85,128\", \"20 85,139 Excel 85,148\", \"30 85,167 Excel 85,178\", \"6 85,82 Excel 85,85\", \"60 85,223 Excel 85,238\", \"None 85,77 Excel 85,79\", \"Tall 106,121 Excel 107,97\", \"Tall 106,139 Excel 107,128\", \"Tall 106,167 Excel 107,148\", \"Tall 106,223 Excel 107,178\"]"
+finding = "36 words, Excel has 32; only ours [\"409.5 85,721\", \"Tall 106,79\", \"height 53,79\", \"text 151,79\"]; only in Excel []; 30 of 32 shared words off by over a point [\"12.75 85,95 Excel 85,97\", \"120 85,339 Excel 85,358\", \"15 85,125 Excel 85,128\", \"20 85,143 Excel 85,148\", \"30 85,171 Excel 85,178\", \"60 85,227 Excel 85,238\", \"Tall 106,125 Excel 107,97\", \"Tall 106,143 Excel 107,128\", \"Tall 106,171 Excel 107,148\", \"Tall 106,227 Excel 107,178\", \"Tall 106,339 Excel 107,238\", \"Tall 106,721 Excel 107,358\"]"
 issue = 725 # Excel's text rows in an Arial 10 workbook are 2 to 3 points taller than the Q3 table (measured in a Calibri 11 workbook): the 409.5 pt row lands on page 7 there and on page 6 here
 
 [[known]]
@@ -414,7 +414,7 @@ issue = 725 # the baseline of text in a row taller or shorter than its font, and
 file = "authored/render-headers.xlsx"
 check = "reference-words"
 pages = [11]
-finding = "104 words, Excel has 104; only ours []; only in Excel []; 4 of 104 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+finding = "104 words, Excel has 104; only ours []; only in Excel []; 3 of 104 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Red 289,32 Excel 283,31\"]"
 issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
 
 [[known]]
@@ -435,7 +435,7 @@ issue = 725 # header and footer words: Excel prints the export's date, time, fil
 file = "authored/render-headers.xlsx"
 check = "reference-words"
 pages = [10]
-finding = "140 words, Excel has 140; only ours []; only in Excel []; 4 of 140 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+finding = "140 words, Excel has 140; only ours []; only in Excel []; 3 of 140 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Red 289,32 Excel 283,31\"]"
 issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
 
 [[known]]
@@ -484,7 +484,7 @@ issue = 725 # header and footer words: Excel prints the export's date, time, fil
 file = "authored/render-headers.xlsx"
 check = "reference-words"
 pages = [9]
-finding = "298 words, Excel has 298; only ours []; only in Excel []; 4 of 298 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+finding = "298 words, Excel has 298; only ours []; only in Excel []; 3 of 298 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Red 289,32 Excel 283,31\"]"
 issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
 
 [[known]]
@@ -519,7 +519,7 @@ issue = 725 # header and footer words: Excel prints the export's date, time, fil
 file = "authored/render-headers.xlsx"
 check = "reference-words"
 pages = [12]
-finding = "52 words, Excel has 52; only ours []; only in Excel []; 4 of 52 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+finding = "52 words, Excel has 52; only ours []; only in Excel []; 3 of 52 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Red 289,32 Excel 283,31\"]"
 issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
 
 [[known]]

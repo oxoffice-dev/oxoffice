@@ -6,12 +6,14 @@
 //! serves both axes; `ops` reads a sheet into lines, runs a rule and writes
 //! back only the lines that changed.
 
+mod fit;
 mod merge;
 mod ops;
 mod panes;
 
 use std::collections::BTreeMap;
 
+pub use fit::{Autofit, AutofitOptions, AutofitRows};
 pub use merge::Merged;
 pub(crate) use ops::Axis;
 pub use panes::Panes;

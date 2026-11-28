@@ -3,8 +3,9 @@
 //!
 //! One entry does one thing, told by its key: `value`, `formula` (with
 //! `stored` and `spill`) or `date` of a `cell`; `style`, `number_format` or
-//! `clear` of a `range`; `add_sheet`, `columns` (with `width`), `rows` (with
-//! `height`) or `freeze`; and the sheets themselves: `add_sheet` (at a
+//! `clear` of a `range`; `add_sheet`, `columns` (with `width`, or `autofit` with `min`, `max` and
+//! `autofit_rows`), `rows` (with
+//! `height`, or `autofit`) or `freeze`; and the sheets themselves: `add_sheet` (at a
 //! position with `at`), `rename_sheet`, `remove_sheet`, `move_sheet` (to a
 //! position with `to`) and `sheet_state`; and the grid of a sheet:
 //! `insert_rows`, `delete_rows`, `insert_columns` and `delete_columns` (`"5:6"`,
@@ -14,7 +15,8 @@
 //! names the entry, counted from 0.
 
 use oxoffice_xlsx::{
-    CellInput, CellRange, Clear, DateValue, FormulaOptions, SheetState, Spill, StylePatch, Workbook,
+    AutofitOptions, CellInput, CellRange, Clear, DateValue, FormulaOptions, SheetState, Spill,
+    StylePatch, Workbook,
 };
 use serde_json::{Map, Value};
 
@@ -53,6 +55,13 @@ enum Operation {
     ColumnWidth {
         columns: String,
         width: f64,
+    },
+    /// The rows fitted to their cells.
+    AutofitRows(String),
+    /// The columns fitted to their cells.
+    Autofit {
+        columns: String,
+        options: AutofitOptions,
     },
     RowHeight {
         rows: String,
@@ -270,12 +279,46 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
                 },
                 &["sheet_state", "state"],
             ),
+            "columns" if entry.contains_key("autofit") => {
+                if flag(entry, "autofit")? != Some(true) {
+                    return Err("autofit is true".to_owned());
+                }
+                let optional = |key: &str| -> std::result::Result<Option<f64>, String> {
+                    entry
+                        .contains_key(key)
+                        .then(|| number(entry, key))
+                        .transpose()
+                };
+                (
+                    Operation::Autofit {
+                        columns: text(entry, "columns")?,
+                        options: AutofitOptions {
+                            min: optional("min")?,
+                            max: optional("max")?,
+                            rows: entry
+                                .contains_key("autofit_rows")
+                                .then(|| text(entry, "autofit_rows"))
+                                .transpose()?,
+                        },
+                    },
+                    &["sheet", "columns", "autofit", "min", "max", "autofit_rows"],
+                )
+            }
             "columns" if has_layout_key(entry) => (
                 lines(entry, "columns", "width", false)?,
                 &[
                     "sheet", "columns", "width", "hidden", "group", "collapse", "level", "reset",
                 ],
             ),
+            "rows" if entry.contains_key("autofit") => {
+                if flag(entry, "autofit")? != Some(true) {
+                    return Err("autofit is true".to_owned());
+                }
+                (
+                    Operation::AutofitRows(text(entry, "rows")?),
+                    &["sheet", "rows", "autofit"],
+                )
+            }
             "rows" if has_layout_key(entry) => (
                 lines(entry, "rows", "height", true)?,
                 &[
@@ -766,6 +809,9 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                 match operation {
                     Operation::ColumnWidth { columns, width } => {
                         sheet.set_column_width(columns, *width)
+                    }
+                    Operation::Autofit { columns, options } => {
+                        sheet.autofit_columns(columns, options.clone()).map(|_| ())
                     }
                     Operation::RowHeight { rows, height } => sheet.set_row_height(rows, *height),
                     Operation::Freeze(cell) => sheet.freeze_panes(cell.as_deref()),

@@ -1,6 +1,6 @@
 {
   "file": "authored/render-grid-arial.xlsx",
-  "reason": "text, conditional formats and table styles after the rebase on the pages and drawings pieces",
+  "reason": "k11 rows of the Normal font (Arial 10, Aptos Narrow 11, Calibri 11)",
   "resources": "3d9c2e808bff597679d7a8c455b5282d4de8f5e49fb566afb57a548f1772b037",
   "outline_and_tags": "edfab41241ce4768124cd79beb6c91ffb0c31e2c4f290fa1c95d34f7c50ffda6",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
@@ -10,7 +10,7 @@
     {"page": 3, "pixels": "e40c5631f10bccd9cc788a9058c413458e61bc85a5cc9c912f801af42f0672c4", "content": "696225b457a8f5475dcdde4c2f0dab3a562dce268b7281cb0c8c945fa24c79fd", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 4, "pixels": "3766ab09ff381ce9ec9d78d4a8165c8ee7b43f62d30472758dec1e345df286ea", "content": "40daf0b1f317720e152afc0ff8470d37ad42c7a51aae9f1aa79280cf0729b13b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 5, "pixels": "8ee3cd274db32b657972b5f36acb904bb383127c27439f16395149882436d418", "content": "ac7a3c27aa31ff7f916e3b4eb229c4cb011488476f47382d538058b426fa1a1a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 6, "pixels": "ce914663543c9327035bfe61ce7be7429a5cb8cd6e334a56267e4c89f4d4ea16", "content": "9177dceca57b561cae0493d8b3d29a893fa16ce46ed226daa33d40df311b4e2d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 7, "pixels": "aefd18c3ed459ebd30c09116e8ca72a796e71c428d843396a7d4ab62afcb5fa2", "content": "17e637c64964201c59fe3ae99255923a174c73da72288ee749b86824be1a3b7e", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+    {"page": 6, "pixels": "fbc22bb1131520b79388139682793a14a09f9a8f5f737068b01b0d83d353a2fe", "content": "ba5699db9ab392481da109b34f675c04138d201d6ea1723a761a6aae78c31a90", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 7, "pixels": "d7901fdaa1c13b1ce47250192bcadbec1885c93f58cbd15165b0170f0c07bb4e", "content": "6afce9ad0df02782f356f91b1823a140a15e9dfa5ba99fd2f1e7a0a52b8ca57e", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
   ]
 }
