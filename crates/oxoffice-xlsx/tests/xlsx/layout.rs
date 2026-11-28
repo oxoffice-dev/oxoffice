@@ -8,6 +8,8 @@
 
 use oxoffice_xlsx::{Panes, Workbook};
 
+use oxoffice_xlsx_oxml::namespaces::rel_types;
+
 use crate::support::{corpus_workbooks, package_parts, part_text, workbook_with_sheet};
 
 const MAIN: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
@@ -434,5 +436,151 @@ fn hiding_then_showing_a_far_row_and_column_changes_no_byte_of_any_corpus_workbo
             .map(|(part, _)| part.clone())
             .collect();
         assert!(changed.is_empty(), "{}: {changed:?}", file.path);
+    }
+}
+
+/// The first sheet of a workbook that also has one related part.
+fn with_related(xml: &str, rel_type: &str, target: &str, part: &str, bytes: &str) -> Workbook {
+    let saved = workbook_with_sheet(xml).to_bytes().unwrap();
+    let mut package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(saved)).unwrap();
+    package.set_part(part, bytes.as_bytes().to_vec());
+    package
+        .get_or_create_part_rels("/xl/worksheets/sheet1.xml")
+        .add(rel_type, target);
+    let mut out = std::io::Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    Workbook::from_bytes(out.get_ref()).unwrap()
+}
+
+#[test]
+fn a_merge_that_would_break_what_the_sheet_keeps_elsewhere_is_refused() {
+    let cells =
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData>"#;
+    let table = r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="T" displayName="T" ref="A1:B3"/>"#;
+    let pivot = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="P"><location ref="A1:B3"/></pivotTableDefinition>"#;
+    let notes = r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>a</author></authors><commentList><comment ref="B1" authorId="0"><text><r><t>n</t></r></text></comment></commentList></comments>"#;
+    let cases = [
+        (
+            "a table (L4)",
+            with_related(
+                &doc(cells),
+                rel_types::TABLE,
+                "../tables/table1.xml",
+                "/xl/tables/table1.xml",
+                table,
+            ),
+            "meets table T (A1:B3)",
+        ),
+        (
+            "a pivot table",
+            with_related(
+                &doc(cells),
+                rel_types::PIVOT_TABLE,
+                "../pivotTables/pivotTable1.xml",
+                "/xl/pivotTables/pivotTable1.xml",
+                pivot,
+            ),
+            "meets pivot table P (A1:B3)",
+        ),
+        (
+            "a note in a cell that loses its content (L5)",
+            with_related(
+                &doc(cells),
+                rel_types::COMMENTS,
+                "../comments1.xml",
+                "/xl/comments1.xml",
+                notes,
+            ),
+            "B1 holds a note",
+        ),
+        (
+            "custom views",
+            workbook_with_sheet(&doc(&format!(
+                r#"{cells}<customSheetViews><customSheetView guid="{{00000000-0000-0000-0000-000000000000}}"/></customSheetViews>"#
+            ))),
+            "has custom views",
+        ),
+    ];
+    for (case, mut workbook, message) in cases {
+        let before = workbook.to_bytes().unwrap();
+        let error = workbook
+            .sheet_at_mut(0)
+            .unwrap()
+            .merge_cells("A1:B1", false)
+            .unwrap_err();
+        assert!(error.to_string().contains(message), "{case}: {error}");
+        assert_eq!(
+            workbook.to_bytes().unwrap(),
+            before,
+            "{case}: nothing changed"
+        );
+    }
+}
+
+#[test]
+fn a_merge_clears_every_row_below_the_top_one() {
+    let base = doc(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row><row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>4</v></c></row><row r="3"><c r="A3"><v>5</v></c><c r="B3"><v>6</v></c></row></sheetData>"#,
+    );
+    let mut workbook = open(&base);
+    let merged = workbook
+        .sheet_at_mut(0)
+        .unwrap()
+        .merge_cells("A1:B3", false)
+        .unwrap();
+    assert_eq!(merged.cleared.len(), 5);
+    let sheet = workbook.sheet_at(0).unwrap();
+    for (cell, kept) in [
+        ("A1", true),
+        ("B1", false),
+        ("A2", false),
+        ("B2", false),
+        ("A3", false),
+        ("B3", false),
+    ] {
+        assert_eq!(
+            !matches!(sheet.cell(cell).unwrap().value, oxoffice_xlsx::Value::Empty),
+            kept,
+            "{cell}"
+        );
+    }
+}
+
+#[test]
+fn subtotal_follows_the_rows_that_are_hidden_grouped_and_shown() {
+    let base = doc(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>SUBTOTAL(109,A1:A3)</f><v>6</v></c><c r="C1"><f>SUBTOTAL(9,A1:A3)</f><v>6</v></c></row><row r="2"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>"#,
+    );
+    // (script, SUBTOTAL(109) over the rows, SUBTOTAL(9))
+    for (script, hidden_ignored, hidden_counted) in [
+        ("hide_rows 2", 4.0, 6.0),
+        ("hide_rows 2\nshow_rows 2", 6.0, 6.0),
+        ("group_rows 2\ncollapse_rows 2", 4.0, 6.0),
+        ("group_rows 2\ncollapse_rows 2\nexpand_rows 2", 6.0, 6.0),
+    ] {
+        let mut workbook = open(&base);
+        {
+            let mut sheet = workbook.sheet_at_mut(0).unwrap();
+            for line in script.lines() {
+                let (verb, span) = line.split_once(' ').unwrap();
+                match verb {
+                    "hide_rows" => sheet.hide_rows(span).unwrap(),
+                    "show_rows" => sheet.show_rows(span).unwrap(),
+                    "group_rows" => sheet.group_rows(span).unwrap(),
+                    "collapse_rows" => sheet.collapse_rows(span).unwrap(),
+                    _ => sheet.expand_rows(span).unwrap(),
+                }
+            }
+        }
+        let sheet = workbook.sheet_at(0).unwrap();
+        let number = |cell: &str| match sheet.cell(cell).unwrap().value {
+            oxoffice_xlsx::Value::Number(number) => number,
+            other => panic!("{cell}: {other:?}"),
+        };
+        assert_eq!(
+            (number("B1"), number("C1")),
+            (hidden_ignored, hidden_counted),
+            "{script}"
+        );
     }
 }

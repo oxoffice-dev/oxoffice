@@ -989,13 +989,13 @@ filters are not compared (not planned).
 
 ### Piece 9 as built
 
-Built as written, with these exceptions (the first two wait for the pieces that own them): `Source::row_hidden` and the
-`SUBTOTAL` golden rows are not added, because the evaluator has no `SUBTOTAL` yet (the call marks the workbook edited, which
-asks Excel to calculate a workbook that holds a formula); `expand` leaves a filter-hidden row to 10a, which has no filter
-model yet; `split_panes(x, y)` writes `topLeftCell` from the sheet's stored widths (7 pixels a digit) and heights, the view
-not scrolled (L11); a run of `col` that hiding wrote (default width, `customWidth`) is taken out again by `show`, so hide
-then show gives back the bytes (L6); the merge refusal for slicers is not written (no producer of a slicer relationship is
-modelled). The proposed rules are marked with their `L` number in `crates/oxoffice-xlsx/tests/xlsx/layout.rs`; the oracle
+Built as written, with these exceptions: `expand` leaves a filter-hidden row to 10a, which has no filter model yet;
+`split_panes(x, y)` writes `topLeftCell` from the sheet's stored widths (7 pixels a digit) and heights, the view not
+scrolled (L11); a run of `col` that hiding wrote (default width, `customWidth`) is taken out again by `show`, so hide then
+show gives back the bytes (L6); showing a row of a collapsed group takes `collapsed` off its summary row (L8); a call that
+changes a row's visibility dirties the cells stored in that row, so `SUBTOTAL` and `AGGREGATE` over it recalculate
+(`Source::row_hidden` is #743's, the golden rows are `subtotal_follows_the_rows...`); the merge refusal for slicers is not
+written (no slicer relationship is modelled). The proposed rules are marked with their `L` number in `crates/oxoffice-xlsx/tests/xlsx/layout.rs`; the oracle
 kit is `handoff/xlsx2/kits/k9/`.
 
 ## Links

@@ -417,12 +417,25 @@ fn lines(
     size: &str,
     rows: bool,
 ) -> std::result::Result<Operation, String> {
+    // The size is checked here, so that the entry's two writes cannot fail
+    // halfway: what is left to refuse is the hiding, which goes first.
     let mut steps = Vec::new();
-    if entry.contains_key(size) {
-        steps.push(Step::Size(number(entry, size)?));
-    }
     if let Some(hidden) = flag(entry, "hidden")? {
         steps.push(Step::Hidden(hidden));
+    }
+    if entry.contains_key(size) {
+        let (unit, most) = if rows {
+            ("points", 409.5)
+        } else {
+            ("characters", 255.0)
+        };
+        let value = number(entry, size)?;
+        if !value.is_finite() || value <= 0.0 || value > most {
+            return Err(format!(
+                "{size} is a number of {unit} above 0 and at most {most}"
+            ));
+        }
+        steps.push(Step::Size(value));
     }
     let alone = ["group", "collapse", "level", "reset"];
     let named: Vec<&str> = alone
@@ -837,7 +850,7 @@ mod tests {
             Operation::Lines {
                 rows: true,
                 span: "3:5".to_owned(),
-                steps: vec![Step::Size(30.0), Step::Hidden(true)]
+                steps: vec![Step::Hidden(true), Step::Size(30.0)]
             }
         );
         assert_eq!(layout[7].operation, Operation::Panes(Some((120.0, 40.0))));
@@ -848,6 +861,11 @@ mod tests {
                 "a group with a hidden",
                 r#"[{"rows": "3", "group": true, "hidden": true}]"#,
                 "entry 0: hidden does not go with group",
+            ),
+            (
+                "a size that would fail after the hiding",
+                r#"[{"rows": "3", "hidden": true, "height": 500}]"#,
+                "entry 0: height is a number of points above 0 and at most 409.5",
             ),
             (
                 "a level out of range",

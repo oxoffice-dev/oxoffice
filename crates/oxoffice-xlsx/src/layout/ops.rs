@@ -307,6 +307,11 @@ impl WorksheetMut<'_> {
             }
         }
         self.store(axis, &before, &after)?;
+        let changed = before.changed(&after);
+        if axis == Axis::Rows && !changed.is_empty() {
+            // What `SUBTOTAL` and `AGGREGATE` leave out follows the rows.
+            self.workbook.rows_hidden_changed(self.position, &changed)?;
+        }
         if outline && after.deepest() != before.deepest() {
             self.stage_depth(axis, after.deepest())?;
         }

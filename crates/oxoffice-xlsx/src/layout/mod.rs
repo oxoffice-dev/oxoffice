@@ -109,6 +109,7 @@ impl Lines {
         for index in first..=last {
             self.update(index, |line| line.hidden = false);
         }
+        self.drop_shown_flags();
     }
 
     /// Level +1 on every line of the span.
@@ -141,14 +142,14 @@ impl Lines {
                 }
             });
         }
-        self.drop_stale_flags();
+        self.drop_stale_flags(first, last);
     }
 
     pub(crate) fn set_level(&mut self, first: u32, last: u32, level: u8) {
         for index in first..=last {
             self.update(index, |line| line.level = level);
         }
-        self.drop_stale_flags();
+        self.drop_stale_flags(first, last);
     }
 
     /// The summary line of a run of lines `first..=last`, none at the edge.
@@ -240,8 +241,39 @@ impl Lines {
         true
     }
 
-    /// Removes the `collapsed` flag of a line with no group beside it.
-    fn drop_stale_flags(&mut self) {
+    /// The group a `collapsed` line summarizes: the run of deeper lines
+    /// beside it, none when there is no such line.
+    fn group_of(&self, index: u32) -> Option<(u32, u32)> {
+        let level = self.get(index).level;
+        let neighbour = if self.summary_after {
+            index.checked_sub(1)
+        } else {
+            (index + 1 < self.limit).then_some(index + 1)
+        }?;
+        (self.get(neighbour).level > level).then(|| self.run(neighbour, level + 1))
+    }
+
+    /// Removes the `collapsed` flag of a line in `first-1..=last+1` (the
+    /// summary lines of the groups a call changed) that has no group beside
+    /// it any more. The flags elsewhere are the file's.
+    fn drop_stale_flags(&mut self, first: u32, last: u32) {
+        let from = first.saturating_sub(1);
+        let flagged: Vec<u32> = self
+            .map
+            .range(from..=last.saturating_add(1))
+            .filter(|(_, line)| line.collapsed)
+            .map(|(&index, _)| index)
+            .collect();
+        for index in flagged {
+            if self.group_of(index).is_none() {
+                self.update(index, |line| line.collapsed = false);
+            }
+        }
+    }
+
+    /// Removes the `collapsed` flag of a group that is no longer hidden
+    /// whole: some of its lines show.
+    fn drop_shown_flags(&mut self) {
         let flagged: Vec<u32> = self
             .map
             .iter()
@@ -249,13 +281,9 @@ impl Lines {
             .map(|(&index, _)| index)
             .collect();
         for index in flagged {
-            let level = self.get(index).level;
-            let neighbour = if self.summary_after {
-                index.checked_sub(1)
-            } else {
-                (index + 1 < self.limit).then_some(index + 1)
-            };
-            if !neighbour.is_some_and(|neighbour| self.get(neighbour).level > level) {
+            if let Some((from, to)) = self.group_of(index)
+                && (from..=to).any(|line| !self.get(line).hidden)
+            {
                 self.update(index, |line| line.collapsed = false);
             }
         }
@@ -363,6 +391,24 @@ mod tests {
                 "",
             ),
             (
+                "showing a row of a collapsed group drops the flag",
+                true,
+                "3:1h 4:1h 5:1h 6:0c",
+                "show",
+                4,
+                4,
+                "3:1h 4:1 5:1h",
+            ),
+            (
+                "a flag the call does not touch is the file's, stale or not",
+                true,
+                "3:1 4:1 20:0c",
+                "ungroup",
+                3,
+                4,
+                "20:0c",
+            ),
+            (
                 "ungroup one line leaves a hole, the flag stays",
                 true,
                 "3:1h 4:1h 5:1h 6:0c",
@@ -377,6 +423,7 @@ mod tests {
             let (first, last) = (first - 1, last - 1);
             match operation {
                 "group" => state.group(first, last).unwrap(),
+                "show" => state.show(first, last),
                 "ungroup" => state.ungroup(first, last),
                 "collapse" => assert!(state.collapse(first, last), "{case}"),
                 "expand" => assert!(state.expand(first, last), "{case}"),
