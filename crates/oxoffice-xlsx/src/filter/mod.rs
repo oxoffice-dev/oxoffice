@@ -96,12 +96,15 @@ pub struct ColumnFilter {
     pub criterion: Criterion,
 }
 
-/// An autofilter: the range (the first row is the header) and the criteria
-/// of its columns, in column order.
+/// An autofilter: the range (the first row is the header), the criteria
+/// of its columns in column order, and its sort.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutoFilter {
     pub range: CellRange,
     pub columns: Vec<ColumnFilter>,
+    /// The last sort of its rows (`sortState`), when the filter remembers
+    /// one: see [`crate::WorksheetMut::sort`].
+    pub sort: Option<crate::SortState>,
 }
 
 /// The body rows after a filter call, shown and hidden (for any reason).

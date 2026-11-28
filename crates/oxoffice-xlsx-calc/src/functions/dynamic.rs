@@ -10,7 +10,7 @@ use super::logic::truthy;
 use super::{error_of, shaped, value_of, zero_empty};
 use crate::eval::{Eval, Operand, Res, number_of_at};
 use crate::registry::{Arg, ArgKind, Body, Eager, Env, FunctionDef, Lazy, Registry};
-use crate::value::{ArrayValue, Value, compare, fifteen_digits};
+use crate::value::{ArrayValue, Value, fifteen_digits};
 
 pub(super) fn register(registry: &mut Registry) {
     use ArgKind::{Any, Array};
@@ -82,31 +82,10 @@ fn flag(arg: Option<&Arg>, env: &Env) -> Result<bool, ErrorValue> {
     }
 }
 
-fn order_rank(value: &Value) -> u8 {
-    match value {
-        Value::Number(_) => 0,
-        Value::Text(_) => 1,
-        Value::Bool(_) => 2,
-        Value::Error(_) => 3,
-        _ => 4,
-    }
-}
-
 /// Sort order: numbers, text, booleans, errors; empty cells last whichever
-/// the direction.
+/// the direction. See [`crate::value::sort_order`].
 fn sort_order(a: &Value, b: &Value, descending: bool) -> Ordering {
-    let (x, y) = (order_rank(a), order_rank(b));
-    if x == 4 || y == 4 {
-        return x.cmp(&y);
-    }
-    let order = if x != y {
-        x.cmp(&y)
-    } else if x == 3 {
-        Ordering::Equal
-    } else {
-        compare(a, b)
-    };
-    if descending { order.reverse() } else { order }
+    crate::value::sort_order(a, b, descending, false)
 }
 
 /// The order of `count` lines by keys, each a value per line and a

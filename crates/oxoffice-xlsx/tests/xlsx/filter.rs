@@ -539,7 +539,7 @@ fn what_cannot_be_filtered_is_refused_with_nothing_changed() {
         (
             "a column outside the range",
             "autofilter A1:A7\nset B gt 1",
-            "column B is outside the filter's range A1:A7",
+            "column B is outside A1:A7",
         ),
         (
             "a header that is not there",

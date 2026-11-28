@@ -141,7 +141,11 @@ impl Worksheet<'_> {
                 criterion,
             });
         }
-        Ok(Some(AutoFilter { range, columns }))
+        Ok(Some(AutoFilter {
+            range,
+            columns,
+            sort: crate::sort::read_sort_state(filter),
+        }))
     }
 }
 
@@ -207,7 +211,7 @@ impl WorksheetMut<'_> {
     }
 
     /// The 0-based column `column` names in `range`.
-    fn column_of(&self, range: CellRange, column: Col<'_>) -> Result<u32> {
+    pub(crate) fn column_of(&self, range: CellRange, column: Col<'_>) -> Result<u32> {
         let (first, last) = (range.first.column, range.last.column);
         match column {
             Col::Letter(letter) => {
@@ -219,7 +223,7 @@ impl WorksheetMut<'_> {
                     })?;
                 if !(first..=last).contains(&found) {
                     return refused(format!(
-                        "column {} is outside the filter's range {range}",
+                        "column {} is outside {range}",
                         column_letters(found)
                     ));
                 }

@@ -603,6 +603,32 @@ impl<'a> SheetReader<'a> {
         Ok(reference.clipped(used))
     }
 
+    /// The values of the cells of `columns` in the rows `first..=last`, one
+    /// list of values per column, and the cells of them that hold a formula.
+    /// One pass over the rows, no cell is resolved further than its value.
+    pub(crate) fn key_values(
+        &self,
+        first: u32,
+        last: u32,
+        wanted: &[u32],
+    ) -> Result<(Vec<Vec<Value>>, Vec<CellRef>)> {
+        let mut values = vec![vec![Value::Empty; (last - first + 1) as usize]; wanted.len()];
+        let mut formulas = Vec::new();
+        for (number, row) in self.rows(first, last)? {
+            for (column, cell) in columns(&row) {
+                let Some(slot) = wanted.iter().position(|one| *one == column) else {
+                    continue;
+                };
+                let address = CellRef::new(number, column);
+                if cell.formula().is_some() {
+                    formulas.push(address);
+                }
+                values[slot][(number - first) as usize] = self.value(cell, address)?;
+            }
+        }
+        Ok((values, formulas))
+    }
+
     /// The cells of `range` with a value or a formula, row by row.
     fn cells(&self, range: CellRange) -> Result<Vec<Cell>> {
         let mut cells = Vec::new();
@@ -774,6 +800,17 @@ impl<'a> Worksheet<'a> {
     /// The cells of `range` that hold a value or a formula, row by row.
     pub(crate) fn cells_in(&self, range: CellRange) -> Result<Vec<Cell>> {
         self.reader()?.cells(range)
+    }
+
+    /// The values of the cells of `columns` in the rows `first..=last`
+    /// (a list per column), and where a formula is.
+    pub(crate) fn key_values(
+        &self,
+        first: u32,
+        last: u32,
+        wanted: &[u32],
+    ) -> Result<(Vec<Vec<Value>>, Vec<CellRef>)> {
+        self.reader()?.key_values(first, last, wanted)
     }
 
     /// The smallest range holding every cell with a value or a formula,

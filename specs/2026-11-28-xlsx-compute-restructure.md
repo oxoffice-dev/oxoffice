@@ -1051,3 +1051,22 @@ shows, and is written as the text the first such cell shows (L12); `Target::Rang
 now re-hides the rows a filter of the sheet hides (L8), and leaves them as the expand made them when the filter cannot be evaluated.
 `filterMode` is on the sheet's `sheetPr` while the sheet's filter or a table's holds a criterion. The proposed rules are marked with their
 `L` number in `crates/oxoffice-xlsx/tests/xlsx/filter.rs`: L8, L12, L13, L16, L17, L18, L19 (L14 and L15 stay in the kit for the later criteria).
+
+### Piece 10b as built
+
+Built as written, with these exceptions: a key is `SortKey { column: ColumnKey, descending }` with `ColumnKey::{Letter, Header}` (owned
+text); the CLI is `sort FILE [RANGE] --by COLUMN[:desc] ... [--header] [--case-sensitive] [--table NAME | --filter]`, a header key
+spelled `name=TEXT`; the edit map's keys are `{"column": "C"}` or `{"header": "Amount"}` with `"descending"`, and its `sort` is the range, or
+`true` with `"table"` or `"filter": true`; Python's `by` is one key or a list of `"C"`, `("C", "desc")`, `("header", "Amount")`,
+`("header", "Amount", "desc")`. The order is `sort_order` of `oxoffice-xlsx-calc`, the comparer `SORT` and `SORTBY` use, with the case flag
+(`compare` of two numbers now skips the 15-digit rounding when they differ by more than 1e-13 of their size: it formatted the number on every
+comparison). A range equal to the body of the sheet's filter or of a table is that filter's or table's block (the `sortState` goes there); a
+range that meets a table or a pivot table in any other way is refused. A table with no filter buttons keeps its `sortState` as a child of the
+table part. M10 is `SheetEdits::permute_rows` in `oxoffice-xlsx-oxml::worksheet`: the rows are read, their cells inside the block's columns handed
+from row to row, the rest of the row kept, `spans` dropped when a cell now lies outside them. Every shared formula group with a cell in the block
+is written cell by cell, members outside the block included. A hyperlink that spans several rows of the block, or crosses its columns, is
+refused; a note and a thread follow their cell (the notes are written in Excel's order, row then column) and so does the shape of a note.
+After the sort the workbook is calculated whole, as after piece 5 (no narrower dirty set yet): a 100,000-row block with a formula on each row
+sorts in about 8 s on the `scaling` profile, 3.5 s of it the sort. Not built: the sort of columns (`columnSort`), custom lists, sort by colour
+or icon. The proposed rules are marked with their `L` number in `crates/oxoffice-xlsx/tests/xlsx/sort.rs`: L20 to L27 (L26's merge case
+is the refusal).

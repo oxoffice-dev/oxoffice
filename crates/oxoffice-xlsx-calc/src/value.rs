@@ -414,12 +414,70 @@ pub(crate) fn compare(a: &Value, b: &Value) -> Ordering {
     };
     match (&a, &b) {
         (Value::Number(x), Value::Number(y)) => {
-            (fifteen_digits(*x) + 0.0).total_cmp(&(fifteen_digits(*y) + 0.0))
+            // Numbers that differ by more than the 15th digit order as they
+            // are: only the close ones are rounded (it formats the number).
+            if x == y {
+                Ordering::Equal
+            } else if (x - y).abs() > 1e-13 * x.abs().max(y.abs()) {
+                x.total_cmp(y)
+            } else {
+                (fifteen_digits(*x) + 0.0).total_cmp(&(fifteen_digits(*y) + 0.0))
+            }
         }
         (Value::Text(x), Value::Text(y)) => compare_text(x, y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         _ => rank(&a).cmp(&rank(&b)),
     }
+}
+
+fn sort_rank(value: &Value) -> u8 {
+    match value {
+        Value::Number(_) => 0,
+        Value::Text(_) => 1,
+        Value::Bool(_) => 2,
+        Value::Error(_) => 3,
+        _ => 4,
+    }
+}
+
+/// How `SORT`, `SORTBY` and the sort of a sheet order two values: numbers,
+/// then text, then booleans, then errors (all equal to each other), empty
+/// cells last whichever the direction; `descending` reverses all but the
+/// empty cells. Texts compare as `compare` does; with `case_sensitive`, texts
+/// that differ only by case put the lower case first.
+pub fn sort_order(a: &Value, b: &Value, descending: bool, case_sensitive: bool) -> Ordering {
+    let (x, y) = (sort_rank(a), sort_rank(b));
+    if x == 4 || y == 4 {
+        return x.cmp(&y);
+    }
+    let order = if x != y {
+        x.cmp(&y)
+    } else if x == 3 {
+        Ordering::Equal
+    } else {
+        let order = compare(a, b);
+        match (a, b) {
+            (Value::Text(p), Value::Text(q)) if case_sensitive && order.is_eq() => {
+                // Equal letters: at the first character that differs, the lower
+                // case comes first when only the case differs; any other
+                // difference (`ß` against `ss`) is by code, so the order is total.
+                p.chars().zip(q.chars()).find(|(c, d)| c != d).map_or_else(
+                    || p.cmp(q),
+                    |(c, d)| {
+                        if !c.to_lowercase().eq(d.to_lowercase()) {
+                            p.cmp(q)
+                        } else if c.is_lowercase() {
+                            Ordering::Less
+                        } else {
+                            Ordering::Greater
+                        }
+                    },
+                )
+            }
+            _ => order,
+        }
+    };
+    if descending { order.reverse() } else { order }
 }
 
 fn empty_like(other: &Value) -> Value {

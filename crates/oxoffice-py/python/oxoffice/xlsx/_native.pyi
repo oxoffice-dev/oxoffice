@@ -2,7 +2,7 @@
 
 import datetime
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Literal, overload
 
 from . import CellError
@@ -340,6 +340,26 @@ class Worksheet:
 
     def remove_autofilter(self, table: str | None = None) -> FilterOutcome:
         """Removes the filter and shows its rows (a collapsed group stays collapsed)."""
+
+    def sort(
+        self,
+        range: str | None = None,
+        *,
+        by: str | tuple[str, ...] | Iterable[str | tuple[str, ...]],
+        header: bool = False,
+        case_sensitive: bool = False,
+        table: str | None = None,
+        filter: bool = False,
+    ) -> SortOutcome:
+        """Sorts the rows of ``range`` (exactly that range, never widened), of the sheet's filter (``filter=True``) or
+        of the table ``table``, by the keys ``by`` (the main one first): ``"C"``, ``("C", "desc")``,
+        ``("header", "Amount")`` or ``("header", "Amount", "desc")`` (one key, or a list of them). ``header`` says that the first row of a range is
+        a header; a filter and a table always have one. Numbers come first, then text, then booleans, then errors,
+        blanks last (the reverse but the blanks when descending); equal rows keep their order, and ``case_sensitive``
+        puts lower case first at equal letters. The cells of a row move with their formulas written as if copied,
+        their styles, notes and links; a row keeps its height and visibility; rows a filter hides do not move. A key
+        outside the block or twice, a merge, an array formula or a pivot table in the block, a range that cuts a table
+        and a key formula whose value is not current raise ``XlsxError``, and nothing changes."""
 
     def merge(self, range: str, *, across: bool = False) -> list[str]:
         """Merges the cells of ``range``: the top-left cell keeps its content, the others lose theirs and keep their
@@ -1286,12 +1306,52 @@ class ColumnFilter:
     def criterion(self) -> Criterion: ...
 
 class AutoFilter:
-    """An autofilter: the range (its first row is the header) and the criteria of its columns."""
+    """An autofilter: the range (its first row is the header), the criteria of its columns and its last sort."""
 
     @property
     def range(self) -> str: ...
     @property
     def columns(self) -> list[ColumnFilter]: ...
+    @property
+    def sort(self) -> SortState | None:
+        """The last sort of its rows (``sortState``), when the filter remembers one."""
+
+class SortOutcome:
+    """What a sort did."""
+
+    @property
+    def moved(self) -> int:
+        """The rows that changed place."""
+
+    @property
+    def rows(self) -> int:
+        """The rows sorted (the body of the block)."""
+
+class SortCondition:
+    """A key of a sort a filter remembers."""
+
+    @property
+    def column(self) -> int:
+        """From 0, in the sheet."""
+
+    @property
+    def letter(self) -> str: ...
+    @property
+    def descending(self) -> bool: ...
+
+class SortState:
+    """The last sort of a filter or a table."""
+
+    @property
+    def range(self) -> str:
+        """The rows sorted, header excluded."""
+
+    @property
+    def conditions(self) -> list[SortCondition]:
+        """The keys, the main one first."""
+
+    @property
+    def case_sensitive(self) -> bool: ...
 
 class Table:
     """A table: a range whose first row names its columns."""

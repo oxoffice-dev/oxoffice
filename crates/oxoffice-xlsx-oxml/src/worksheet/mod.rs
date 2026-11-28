@@ -15,6 +15,7 @@ mod children;
 mod cols;
 mod lines;
 mod page_setup;
+mod permute;
 mod row;
 mod views;
 
@@ -32,6 +33,7 @@ pub use cols::{
 };
 pub use lines::{filter_mode, outline_summary, patch_columns, patch_sheet_format};
 pub use page_setup::{PAGE_SETUP_CHILDREN, PageSetupElements};
+pub use permute::PermuteError;
 pub use row::{
     CELL_ATTRIBUTES, CT_Cell, CT_CellFormula, CT_Row, CellChild, FORMULA_ATTRIBUTES,
     ROW_ATTRIBUTES, RowChild, TextElement, fixed_attributes,

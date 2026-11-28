@@ -8,6 +8,7 @@ mod layout;
 mod objects;
 mod page_setup;
 mod render;
+mod sort;
 mod style;
 mod write;
 
@@ -1648,6 +1649,56 @@ impl PyWorksheet {
             .map(Into::into)
     }
 
+    /// Sorts the rows of `range` (exactly that range, never widened), of the
+    /// sheet's filter (`filter=True`) or of the table `table`, by the keys
+    /// `by`, the main one first: `"C"`, `("C", "desc")`, `("header",
+    /// "Amount")` or `("header", "Amount", "desc")`, one key or a list of them. `header` says the first
+    /// row of a range is a header (a filter and a table always have one).
+    /// Numbers come first, then text, then booleans, then errors, blanks
+    /// last; equal rows keep their order. The cells of a row move with their
+    /// formulas written as if copied, notes and links; a row keeps its height
+    /// and visibility; rows a filter hides do not move.
+    #[pyo3(signature = (range = None, *, by, header = false, case_sensitive = false, table = None, filter = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn sort(
+        &self,
+        py: Python<'_>,
+        range: Option<String>,
+        by: &Bound<'_, PyAny>,
+        header: bool,
+        case_sensitive: bool,
+        table: Option<String>,
+        filter: bool,
+    ) -> PyResult<sort::PySortOutcome> {
+        // A str or a tuple is one key, any other iterable (a list) holds several.
+        let keys = if by.is_instance_of::<pyo3::types::PyString>()
+            || by.is_instance_of::<pyo3::types::PyTuple>()
+        {
+            vec![sort::key_of(by)?]
+        } else {
+            by.try_iter()?
+                .map(|key| sort::key_of(&key?))
+                .collect::<PyResult<Vec<_>>>()?
+        };
+        let spec = oxoffice_xlsx::SortSpec {
+            keys,
+            header,
+            case_sensitive,
+        };
+        let target = match (&range, &table, filter) {
+            (Some(range), None, false) => Target::Range(range),
+            (None, Some(table), false) => Target::Table(table),
+            (None, None, true) => Target::Sheet,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "sort a range, a table (table=...) or the sheet's filter (filter=True): one of them",
+                ));
+            }
+        };
+        self.edit(py, |sheet| sheet.sort(target, &spec))
+            .map(Into::into)
+    }
+
     /// The tables of the sheet.
     #[getter]
     fn tables(&self, py: Python<'_>) -> PyResult<Vec<objects::PyTable>> {
@@ -2034,6 +2085,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     dimensions::register(module)?;
     layout::register(module)?;
     filter::register(module)?;
+    sort::register(module)?;
     objects::register(module)?;
     Ok(())
 }

@@ -10,6 +10,7 @@ mod filter;
 mod layout;
 mod objects;
 mod render;
+mod sort;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -448,6 +449,10 @@ enum Command {
     /// {"reply": "B2", "text": "...", "author": "Bob"}, {"edit_comment": "B2",
     /// "text": "..."}, {"resolve": "B2", "resolved": false}, {"remove_comment":
     /// "B2"} and {"remove_reply": "B2", "index": 0}.
+    /// Sort: {"sort": "A1:F20", "by": [{"column": "C", "descending": true},
+    /// {"header": "Name"}], "header": true, "case_sensitive": false}, or
+    /// {"sort": true, "table": "Expenses", ...} and {"sort": true, "filter":
+    /// true, ...} in place of the range.
     /// An entry names its sheet with "sheet" (a name, or a number
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
@@ -483,6 +488,16 @@ enum Command {
         #[command(subcommand)]
         command: Box<filter::FilterCommand>,
     },
+    /// Sort the rows of a range, a table or the sheet's filter by one or more columns
+    ///
+    /// Numbers, then text, then FALSE and TRUE, then errors, blanks last
+    /// (the reverse but the blanks when descending); equal rows keep their
+    /// order. The cells of each row move with their formulas written as if
+    /// copied, notes and links; a row keeps its height and visibility. A
+    /// range is sorted exactly as given, never widened. Rows a filter hides
+    /// do not move. A sort that cannot be made whole (a merge, an array
+    /// formula, a range that cuts a table) is refused and writes nothing.
+    Sort(sort::SortArgs),
     /// Add, rename, remove, move, hide or show a sheet
     ///
     /// Everything that follows a sheet follows it: the formulas, names,
@@ -809,6 +824,7 @@ pub fn run(cli: Cli) {
             at.as_deref(),
             output,
         ),
+        Command::Sort(args) => sort::run(args),
         Command::InsertRows {
             file,
             rows,
