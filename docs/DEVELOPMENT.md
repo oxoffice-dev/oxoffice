@@ -400,7 +400,7 @@ merge variant).
 - **The full sets run on demand** (`full-checks.yml`, "Full checks", about
   an hour, no schedule): on Linux, the Rust tests (four shards side by
   side; the writings walk without debug assertions) and the Python tests
-  under debug assertions with the whole render corpus and every producer's
+  on a wheel without debug assertions, with the whole render corpus and every producer's
   copy in the workflow walks, and the stack of a release-profile wheel; every scaling call on Linux and Windows. The render
   is the same bytes on every platform and the walks are platform-free, so
   macOS and Windows run the tests in the CI (the smoke on a pull request,
