@@ -32,6 +32,12 @@
 //! ([`Recalculation::skipped`]), and an edited workbook that holds a formula
 //! still asks Excel to calculate it on open.
 //!
+//! Defined names ([`Workbook::names`], [`Workbook::define_name`]), tables
+//! ([`Table`]: made, resized, renamed with their columns, given a totals row,
+//! removed), data validations ([`Validation`]) and conditional formats
+//! ([`ConditionalFormat`]) read and write; a rename follows into every
+//! formula that uses the name, the table or the column.
+//!
 //! ```no_run
 //! use oxoffice_xlsx::Workbook;
 //!
@@ -55,8 +61,10 @@
 //! references are the spreadsheet's own, from 1, and the command line counts
 //! from 1.
 
+mod areas;
 mod cell;
 mod comments;
+mod cond_format;
 mod csv_import;
 mod diff;
 mod dimensions;
@@ -65,6 +73,7 @@ mod format;
 mod grid;
 pub mod holders;
 mod layout;
+mod names;
 mod new_workbook;
 mod open;
 mod page_setup;
@@ -76,7 +85,9 @@ mod sheet;
 mod sheet_ops;
 mod signature;
 mod style;
+mod tables;
 mod text;
+mod validation;
 mod write;
 
 use std::path::PathBuf;
@@ -88,6 +99,7 @@ use thiserror::Error;
 
 pub use cell::{Cell, CellError, FormulaKind, Value};
 pub use comments::{Comment, CommentKind, Reply};
+pub use cond_format::{ConditionalFormat, Rule, TextMatch};
 pub use csv_import::CsvImport;
 pub use diff::{
     CellChange, CellChangeKind, CommentChange, CommentChangeKind, Diff, DiffOptions, MergeChange,
@@ -97,6 +109,7 @@ pub use dimensions::{ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFo
 pub use edit::WorksheetMut;
 pub use format::StylePatch;
 pub use layout::{Merged, Panes};
+pub use names::{DefinedName, NameOptions, NameScope};
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_calc::CalcOptions;
 pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
@@ -112,7 +125,9 @@ pub use style::{
     Alignment, Border, BorderSide, Color, ColorSource, Fill, Font, GradientStop, Protection,
     ResolvedStyle,
 };
+pub use tables::{Table, TableColumn, TableOptions};
 pub use text::CsvOptions;
+pub use validation::{ErrorStyle, Operator, Validation, ValidationKind};
 pub use write::{CellInput, Clear, DateValue, FormulaOptions, Spill};
 
 /// A result of the `oxoffice-xlsx` facade.

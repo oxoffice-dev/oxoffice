@@ -35,6 +35,9 @@ use crate::open::is_external;
 use crate::sheet::{SheetEntry, SheetKind, SheetState, Worksheet};
 use crate::{Error, Result, Workbook, WorksheetMut};
 
+mod objects;
+pub(crate) use objects::TableChange;
+
 /// What kind of change a plan rewrites for: which column of the registry
 /// applies. Inserting rewrites no text; the indexes a change moves
 /// (`localSheetId`, the tabs) are written by the plan itself.
@@ -81,7 +84,7 @@ impl Stop {
 /// tab order as they were, the sheet they are about.
 struct Context<'a> {
     class: Class,
-    verb: &'static str,
+    verb: &'a str,
     changes: Vec<Change<'a>>,
     order: Order<'a>,
     /// The sheet renamed, removed or hidden.
@@ -147,6 +150,16 @@ fn text_mentions(text: &str, needles: &[String]) -> bool {
 }
 
 impl Context<'_> {
+    /// What the change is about, for a message: `rename sheet "Data"`, or
+    /// the whole `verb` when no sheet is named (a table or a name).
+    fn subject(&self) -> String {
+        if self.sheet.is_empty() {
+            self.verb.to_owned()
+        } else {
+            format!("{} sheet {:?}", self.verb, self.sheet)
+        }
+    }
+
     /// `text` after every change, `None` when it is as it was.
     fn rewrite_text(&self, home: &str, text: &str) -> std::result::Result<Option<String>, Stop> {
         let mut current: Cow<'_, str> = Cow::Borrowed(text);
@@ -162,8 +175,8 @@ impl Context<'_> {
                 Err(error) => {
                     return if text_mentions(text, &self.needles) {
                         Err(Stop::Refused(format!(
-                            "cannot {} sheet {:?}: `{text}` cannot be read ({error})",
-                            self.verb, self.sheet
+                            "cannot {}: `{text}` cannot be read ({error})",
+                            self.subject()
                         )))
                     } else {
                         Ok(None)
@@ -176,8 +189,9 @@ impl Context<'_> {
 
     fn refusal(&self, part: &str, holder: &Holder, value: &str) -> Stop {
         Stop::Refused(format!(
-            "cannot {} sheet {:?}: {part} holds `{value}` in {}, a reference this library does not rewrite",
-            self.verb, self.sheet, holder.element
+            "cannot {}: {part} holds `{value}` in {}, a reference this library does not rewrite",
+            self.subject(),
+            holder.element
         ))
     }
 
@@ -334,8 +348,8 @@ impl Workbook {
                         && unknown_part_refers(bytes, ctx)
                     {
                         return Err(Error::Refused(format!(
-                            "cannot {} sheet {:?}: {part} ({content_type}) is a kind of part this library does not know, and it seems to refer to the sheet",
-                            ctx.verb, ctx.sheet
+                            "cannot {}: {part} ({content_type}) is a kind of part this library does not know, and it seems to refer to it",
+                            ctx.subject()
                         )));
                     }
                     continue;

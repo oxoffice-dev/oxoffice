@@ -95,7 +95,7 @@ const BORDER_STYLES: [&str; 14] = [
 ];
 
 /// The children of a font, in the order Excel writes them.
-const FONT_ORDER: [&str; 15] = [
+pub(crate) const FONT_ORDER: [&str; 15] = [
     "b",
     "i",
     "strike",
@@ -113,7 +113,7 @@ const FONT_ORDER: [&str; 15] = [
     "scheme",
 ];
 /// The sides of a border, in schema order, each writing beside its twin.
-const BORDER_ORDER: [&str; 9] = [
+pub(crate) const BORDER_ORDER: [&str; 9] = [
     "left",
     "start",
     "right",
@@ -128,7 +128,7 @@ const BORDER_ORDER: [&str; 9] = [
 const XF_ORDER: [&str; 3] = ["alignment", "protection", "extLst"];
 
 /// `RRGGBB` or `#RRGGBB`, as `FFRRGGBB`.
-fn argb(color: &str, what: &str) -> Result<String> {
+pub(crate) fn argb(color: &str, what: &str) -> Result<String> {
     let hex = color.strip_prefix('#').unwrap_or(color);
     if hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(format!("FF{}", hex.to_ascii_uppercase()))
@@ -228,7 +228,7 @@ fn check_number_format(code: &str) -> Result<()> {
 /// What a record says, as a key: its local names, its attributes sorted with
 /// `true` and `1.0` written `1` and `1`, its children in order; or its bytes
 /// when it holds what the model does not know.
-fn key(record: &Element) -> String {
+pub(crate) fn key(record: &Element) -> String {
     fn unmodelled(element: &Element) -> bool {
         element.children.iter().any(|child| match child {
             Node::Element(child) => child.tag.is("extLst") || unmodelled(child),
@@ -614,7 +614,7 @@ impl StyleEditor<'_> {
 
 /// Puts `child` in `parent`: in place of the first child of its name, else
 /// before the first child `order` puts after it, else at the end.
-fn place_child(parent: &mut Element, child: Element, order: &[&str]) {
+pub(crate) fn place_child(parent: &mut Element, child: Element, order: &[&str]) {
     let local = child.tag.local_name();
     if let Some(existing) = parent.children.iter_mut().find_map(|node| match node {
         Node::Element(element) if element.tag.is(&local) => Some(element),

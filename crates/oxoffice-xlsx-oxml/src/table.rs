@@ -12,6 +12,9 @@ use oxoffice_core::OxmlError;
 use crate::reference::{CellRange, CellRef};
 use crate::xml::{Element, Node, Result, XmlSource, qualified};
 
+mod objects;
+pub use objects::{NewTable, Total};
+
 /// A column of a table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableColumn {

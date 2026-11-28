@@ -135,6 +135,29 @@ class Workbook:
         that is not there and ``ValueError`` for a position past the last tab.
         """
 
+    @property
+    def names(self) -> list[DefinedName]:
+        """The defined names, the built-in ones (``_xlnm.Print_Area``) included."""
+
+    def define_name(
+        self, name: str, refers_to: str, *, scope: str | None = None, hidden: bool = False, comment: str | None = None
+    ) -> None:
+        """Creates the defined name ``name``, or changes the one of that name in that scope.
+
+        ``refers_to`` is a formula as Excel displays it (``"Budget!$B$15"``, ``"0.2"``, ``"SUM(Data!A:A)"``);
+        ``scope`` is the name of the sheet the name belongs to, none for the workbook. Raises ``ValueError``
+        for a name Excel refuses (empty, over 255 characters, shaped like a cell such as ``A1`` or ``R1C1``, a
+        character other than letters, digits, ``_``, ``.`` and ``\\``) or a formula it would not read, and
+        ``XlsxError`` for a built-in ``_xlnm.`` name or a table's name. A formula that used the name before it
+        existed shows ``#NAME?`` until Excel calculates the workbook, which the save asks for.
+        """
+
+    def remove_name(self, name: str, *, scope: str | None = None) -> None:
+        """Removes a defined name; the formulas that used it show ``#NAME?``."""
+
+    def rename_name(self, old: str, new: str, *, scope: str | None = None) -> None:
+        """Renames a defined name; every formula that uses it follows."""
+
     def set_sheet_state(self, name: str, state: Literal["visible", "hidden", "veryHidden"]) -> None:
         """Hides or shows a sheet. Hiding the sheet the workbook opens on moves the tab to the next visible
         sheet to its right, else to its left. Raises ``XlsxError`` for the last visible sheet."""
@@ -433,6 +456,148 @@ class Worksheet:
 
     def cells(self, range: str) -> list[Cell]:
         """The cells of ``range`` that hold a value or a formula, row by row."""
+
+    @property
+    def tables(self) -> list[Table]:
+        """The tables of the sheet."""
+
+    def add_table(
+        self,
+        name: str,
+        range: str,
+        *,
+        style: str | None = None,
+        totals_row: bool = False,
+        first_column: bool = False,
+        last_column: bool = False,
+        row_stripes: bool = True,
+        column_stripes: bool = False,
+    ) -> None:
+        """Makes a table of ``range``: its first row holds the name of each column, with the filter buttons.
+
+        Each header cell is a plain text, not empty, unique in any case; the cells are not changed. ``style`` is
+        a table style (``TableStyleMedium2`` by default, ``TableStyleLight1`` to 21, ``Medium1`` to 28,
+        ``Dark1`` to 11, or one the workbook defines). ``totals_row`` adds the totals row under the range.
+        Raises ``XlsxError`` for a header that is empty, not text or repeated, a name a table or a defined name
+        has, and a range that meets another table, a merged range, an array formula or the sheet's own filter.
+        """
+
+    def resize_table(self, name: str, range: str) -> None:
+        """Gives the table the cells of ``range``, which starts where the table does.
+
+        A column added takes the text of its header cell, or ``Column1``...; a row added takes the formula of each
+        calculated column; a column taken off drops its column, and the formulas that named it read ``#REF!``;
+        cells that leave the table keep their content. A table with a totals row is refused.
+        """
+
+    def rename_table(self, old: str, new: str) -> None:
+        """Renames the table; every formula that names it follows."""
+
+    def rename_table_column(self, table: str, old: str, new: str) -> None:
+        """Renames a column: its header cell, the column and every structured reference to it (cells, calculated
+        columns, names, conditional formats, validations, charts)."""
+
+    def set_table_style(self, name: str, style: str | None) -> None:
+        """Gives the table a style, or none with ``None``."""
+
+    def set_totals_row(self, name: str, on: bool = True) -> None:
+        """Turns the totals row on (written under the table: ``Total`` in the first column, a ``SUBTOTAL`` in the
+        last, a sum of numbers or else a count) or off (the row is cleared). The row under the table must be free."""
+
+    def remove_table(self, name: str) -> None:
+        """Removes the table: its cells stay, and the formulas that named it read the cells (``Sales[Qty]`` is
+        ``$B$2:$B$4``), as Convert to Range does, but the table's banding and header look is not baked into the cells."""
+
+    @property
+    def validations(self) -> list[Validation]:
+        """The data validation rules of the sheet."""
+
+    def set_validation(
+        self,
+        range: str,
+        type: Literal["any", "whole", "decimal", "list", "date", "time", "textLength", "custom"],
+        *,
+        operator: str | None = None,
+        value: int | float | str | datetime.date | datetime.time | None = None,
+        value2: int | float | str | datetime.date | datetime.time | None = None,
+        between: tuple[int | float | str, int | float | str] | None = None,
+        allow_blank: bool = True,
+        dropdown: bool = True,
+        show_input: bool = True,
+        show_error: bool = True,
+        error_style: Literal["stop", "warning", "information"] = "stop",
+        input_title: str | None = None,
+        input_message: str | None = None,
+        error_title: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Makes a validation rule over the cells of ``range`` (``"B2:B10"``, ``"B2:B4 B8:B10"``).
+
+        ``between`` gives the two bounds of ``between``; else ``operator`` (``between``, ``notBetween``, ``equal``,
+        ``notEqual``, ``lessThan``, ``lessThanOrEqual``, ``greaterThan``, ``greaterThanOrEqual``) and ``value``
+        (``value2``). A value is a number, a date (``"2026-01-01"``), a time, or a formula after ``=``
+        (``"=TODAY()"``); a list is ``"a,b,c"`` (at most 255 characters) or ``"=$D$1:$D$5"``; a custom rule is a
+        formula. A rule over exactly the cells of an existing one replaces it; one that only shares some of them
+        raises ``XlsxError`` (remove the old one first). Titles are at most 32 characters, messages 255.
+        """
+
+    def remove_validation(self, range: str) -> None:
+        """Removes the validation of exactly the cells of ``range``."""
+
+    @property
+    def conditional_formats(self) -> list[ConditionalFormat]:
+        """The conditional formats of the sheet, one per rule; a kind this library does not write reads as
+        ``other:<type>``."""
+
+    def add_conditional_format(
+        self,
+        range: str,
+        rule: Literal[
+            "cellIs",
+            "expression",
+            "containsText",
+            "notContainsText",
+            "beginsWith",
+            "endsWith",
+            "duplicateValues",
+            "uniqueValues",
+            "top10",
+            "aboveAverage",
+            "colorScale",
+            "dataBar",
+        ],
+        *,
+        operator: str | None = None,
+        value: int | float | str | None = None,
+        value2: int | float | str | None = None,
+        formula: str | None = None,
+        text: str | None = None,
+        rank: int = 10,
+        percent: bool = False,
+        bottom: bool = False,
+        below: bool = False,
+        equal: bool = False,
+        colors: list[str] | None = None,
+        color: str | None = None,
+        bold: bool | None = None,
+        italic: bool | None = None,
+        underline: bool | None = None,
+        strike: bool | None = None,
+        font_color: str | None = None,
+        fill: str | None = None,
+        border: str | None = None,
+        border_color: str | None = None,
+        number_format: str | None = None,
+    ) -> None:
+        """Adds a conditional format over ``range``: the rule and what it changes (the style parts).
+
+        Its priority is the largest of the sheet plus one. ``expression`` is a formula relative to the top-left
+        cell of the range; a colour scale takes two or three colours (``RRGGBB``, lowest first) and a data bar a
+        colour, neither a style. Raises ``XlsxError`` for a style with a font name, size or alignment.
+        """
+
+    def remove_conditional_format(self, range: str, priority: int | None = None) -> None:
+        """Removes the conditional formats of exactly the cells of ``range``, or the one of ``priority``."""
 
     @property
     def merged_ranges(self) -> list[str]:
@@ -967,3 +1132,128 @@ class Panes:
     def x(self) -> float | None: ...
     @property
     def y(self) -> float | None: ...
+
+
+class DefinedName:
+    """A defined name."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def scope(self) -> str | None:
+        """The sheet the name belongs to, ``None`` for a workbook name."""
+
+    @property
+    def refers_to(self) -> str:
+        """What it refers to, as Excel displays it."""
+
+    @property
+    def hidden(self) -> bool: ...
+    @property
+    def comment(self) -> str | None: ...
+
+class TableColumn:
+    """A column of a table."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def formula(self) -> str | None:
+        """The formula every cell of the column holds (a calculated column), as stored."""
+
+    @property
+    def total(self) -> str | None:
+        """What the totals row shows: ``sum``, ``average``, ``count``..."""
+
+class Table:
+    """A table: a range whose first row names its columns."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def sheet(self) -> str: ...
+    @property
+    def range(self) -> str:
+        """The cells, header and totals row included: ``"A4:F17"``."""
+
+    @property
+    def header_row(self) -> bool: ...
+    @property
+    def totals_row(self) -> bool: ...
+    @property
+    def style(self) -> str | None: ...
+    @property
+    def columns(self) -> list[TableColumn]: ...
+
+class Validation:
+    """A data validation rule."""
+
+    @property
+    def range(self) -> str: ...
+    @property
+    def type(self) -> str: ...
+    @property
+    def operator(self) -> str: ...
+    @property
+    def value(self) -> str:
+        """The first bound, the list (``"a,b,c"``) or a formula after ``=``."""
+
+    @property
+    def value2(self) -> str | None: ...
+    @property
+    def allow_blank(self) -> bool: ...
+    @property
+    def dropdown(self) -> bool: ...
+    @property
+    def show_input(self) -> bool: ...
+    @property
+    def show_error(self) -> bool: ...
+    @property
+    def error_style(self) -> str: ...
+    @property
+    def input_title(self) -> str | None: ...
+    @property
+    def input_message(self) -> str | None: ...
+    @property
+    def error_title(self) -> str | None: ...
+    @property
+    def error_message(self) -> str | None: ...
+
+class ConditionalFormat:
+    """One rule of a conditional format and what it changes."""
+
+    @property
+    def range(self) -> str: ...
+    @property
+    def priority(self) -> int: ...
+    @property
+    def stop_if_true(self) -> bool: ...
+    @property
+    def rule(self) -> str: ...
+    @property
+    def operator(self) -> str | None: ...
+    @property
+    def value(self) -> str | None: ...
+    @property
+    def value2(self) -> str | None: ...
+    @property
+    def formula(self) -> str | None: ...
+    @property
+    def text(self) -> str | None: ...
+    @property
+    def rank(self) -> int | None: ...
+    @property
+    def percent(self) -> bool | None: ...
+    @property
+    def bottom(self) -> bool | None: ...
+    @property
+    def below(self) -> bool | None: ...
+    @property
+    def equal(self) -> bool | None: ...
+    @property
+    def colors(self) -> list[str] | None: ...
+    @property
+    def color(self) -> str | None: ...
+    @property
+    def style(self) -> dict[str, bool | str]:
+        """What the rule changes: only the parts it sets."""

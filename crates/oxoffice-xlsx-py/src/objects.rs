@@ -1,0 +1,552 @@
+//! Names, tables, validations and conditional formats for Python (piece 7
+//! of #724): snapshots read by call, and the arguments of the writes.
+
+use oxoffice_xlsx::{
+    ConditionalFormat, DefinedName, ErrorStyle, NameOptions, Operator, Rule, StylePatch, Table,
+    TableOptions, TextMatch, Validation, ValidationKind,
+};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+/// A defined name.
+#[pyclass(
+    name = "DefinedName",
+    module = "oxoffice.xlsx",
+    frozen,
+    get_all,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyDefinedName {
+    name: String,
+    scope: Option<String>,
+    refers_to: String,
+    hidden: bool,
+    comment: Option<String>,
+}
+
+#[pymethods]
+impl PyDefinedName {
+    fn __repr__(&self) -> String {
+        format!("<DefinedName {} = {}>", self.name, self.refers_to)
+    }
+}
+
+impl From<&DefinedName> for PyDefinedName {
+    fn from(name: &DefinedName) -> Self {
+        PyDefinedName {
+            name: name.name.clone(),
+            scope: name.scope.clone(),
+            refers_to: name.refers_to.clone(),
+            hidden: name.hidden,
+            comment: name.comment.clone(),
+        }
+    }
+}
+
+/// A column of a table.
+#[pyclass(
+    name = "TableColumn",
+    module = "oxoffice.xlsx",
+    frozen,
+    get_all,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyTableColumn {
+    name: String,
+    formula: Option<String>,
+    total: Option<String>,
+}
+
+#[pymethods]
+impl PyTableColumn {
+    fn __repr__(&self) -> String {
+        format!("<TableColumn {:?}>", self.name)
+    }
+}
+
+/// A table.
+#[pyclass(
+    name = "Table",
+    module = "oxoffice.xlsx",
+    frozen,
+    get_all,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyTable {
+    name: String,
+    sheet: String,
+    range: String,
+    header_row: bool,
+    totals_row: bool,
+    style: Option<String>,
+    columns: Vec<PyTableColumn>,
+}
+
+#[pymethods]
+impl PyTable {
+    fn __repr__(&self) -> String {
+        format!("<Table {} {}!{}>", self.name, self.sheet, self.range)
+    }
+}
+
+impl From<&Table> for PyTable {
+    fn from(table: &Table) -> Self {
+        PyTable {
+            name: table.name.clone(),
+            sheet: table.sheet.clone(),
+            range: table.range.clone(),
+            header_row: table.header_row,
+            totals_row: table.totals_row,
+            style: table.style.clone(),
+            columns: table
+                .columns
+                .iter()
+                .map(|column| PyTableColumn {
+                    name: column.name.clone(),
+                    formula: column.formula.clone(),
+                    total: column.total.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A data validation rule.
+#[pyclass(
+    name = "Validation",
+    module = "oxoffice.xlsx",
+    frozen,
+    get_all,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyValidation {
+    range: String,
+    #[pyo3(name = "type")]
+    kind: &'static str,
+    operator: &'static str,
+    value: String,
+    value2: Option<String>,
+    allow_blank: bool,
+    dropdown: bool,
+    show_input: bool,
+    show_error: bool,
+    error_style: &'static str,
+    input_title: Option<String>,
+    input_message: Option<String>,
+    error_title: Option<String>,
+    error_message: Option<String>,
+}
+
+#[pymethods]
+impl PyValidation {
+    fn __repr__(&self) -> String {
+        format!("<Validation {} {}>", self.range, self.kind)
+    }
+}
+
+impl From<&Validation> for PyValidation {
+    fn from(rule: &Validation) -> Self {
+        PyValidation {
+            range: rule.range.clone(),
+            kind: rule.kind.as_str(),
+            operator: rule.operator.as_str(),
+            value: rule.value1.clone(),
+            value2: rule.value2.clone(),
+            allow_blank: rule.allow_blank,
+            dropdown: rule.show_dropdown,
+            show_input: rule.show_input_message,
+            show_error: rule.show_error_message,
+            error_style: rule.error_style.as_str(),
+            input_title: rule.input_title.clone(),
+            input_message: rule.input_message.clone(),
+            error_title: rule.error_title.clone(),
+            error_message: rule.error_message.clone(),
+        }
+    }
+}
+
+/// A conditional format: one rule over a range.
+#[pyclass(
+    name = "ConditionalFormat",
+    module = "oxoffice.xlsx",
+    frozen,
+    get_all,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyConditionalFormat {
+    range: String,
+    priority: u32,
+    stop_if_true: bool,
+    rule: String,
+    operator: Option<&'static str>,
+    value: Option<String>,
+    value2: Option<String>,
+    formula: Option<String>,
+    text: Option<String>,
+    rank: Option<u32>,
+    percent: Option<bool>,
+    bottom: Option<bool>,
+    below: Option<bool>,
+    equal: Option<bool>,
+    colors: Option<Vec<String>>,
+    color: Option<String>,
+    style: Vec<(String, StyleValue)>,
+}
+
+#[derive(Clone, PartialEq)]
+enum StyleValue {
+    Flag(bool),
+    Text(String),
+}
+
+impl<'py> IntoPyObject<'py> for StyleValue {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = std::convert::Infallible;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        Ok(match self {
+            StyleValue::Flag(flag) => flag.into_pyobject(py).unwrap().to_owned().into_any(),
+            StyleValue::Text(text) => text.into_pyobject(py)?.into_any(),
+        })
+    }
+}
+
+#[pymethods]
+impl PyConditionalFormat {
+    /// What the rule changes, `{"bold": True, "fill": "FFC7CE"}`: only the
+    /// parts it sets.
+    #[getter]
+    fn style<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
+        for (key, value) in &self.style {
+            dict.set_item(key, value.clone())?;
+        }
+        Ok(dict)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<ConditionalFormat {} {}>", self.range, self.rule)
+    }
+}
+
+impl From<&ConditionalFormat> for PyConditionalFormat {
+    fn from(format: &ConditionalFormat) -> Self {
+        let mut out = PyConditionalFormat {
+            range: format.range.clone(),
+            priority: format.priority,
+            stop_if_true: format.stop_if_true,
+            rule: String::new(),
+            operator: None,
+            value: None,
+            value2: None,
+            formula: None,
+            text: None,
+            rank: None,
+            percent: None,
+            bottom: None,
+            below: None,
+            equal: None,
+            colors: None,
+            color: None,
+            style: Vec::new(),
+        };
+        match &format.rule {
+            Rule::CellIs {
+                operator,
+                value1,
+                value2,
+            } => {
+                out.rule = "cellIs".to_owned();
+                out.operator = Some(operator.as_str());
+                out.value = Some(value1.clone());
+                out.value2 = value2.clone();
+            }
+            Rule::Expression { formula } => {
+                out.rule = "expression".to_owned();
+                out.formula = Some(formula.clone());
+            }
+            Rule::Text { matching, text } => {
+                out.rule = matching.as_str().to_owned();
+                out.text = Some(text.clone());
+            }
+            Rule::Duplicates => out.rule = "duplicateValues".to_owned(),
+            Rule::Unique => out.rule = "uniqueValues".to_owned(),
+            Rule::Top {
+                rank,
+                percent,
+                bottom,
+            } => {
+                out.rule = "top10".to_owned();
+                out.rank = Some(*rank);
+                out.percent = Some(*percent);
+                out.bottom = Some(*bottom);
+            }
+            Rule::Average { below, equal } => {
+                out.rule = "aboveAverage".to_owned();
+                out.below = Some(*below);
+                out.equal = Some(*equal);
+            }
+            Rule::ColorScale { colors } => {
+                out.rule = "colorScale".to_owned();
+                out.colors = Some(colors.clone());
+            }
+            Rule::DataBar { color } => {
+                out.rule = "dataBar".to_owned();
+                out.color = Some(color.clone());
+            }
+            Rule::Other { kind } => out.rule = format!("other:{kind}"),
+        }
+        let style = &format.style;
+        for (key, flag) in [
+            ("bold", style.bold),
+            ("italic", style.italic),
+            ("underline", style.underline),
+            ("strike", style.strike),
+        ] {
+            if let Some(flag) = flag {
+                out.style.push((key.to_owned(), StyleValue::Flag(flag)));
+            }
+        }
+        for (key, text) in [
+            ("font_color", &style.font_color),
+            ("fill", &style.fill),
+            ("number_format", &style.number_format),
+        ] {
+            if let Some(text) = text {
+                out.style
+                    .push((key.to_owned(), StyleValue::Text(text.clone())));
+            }
+        }
+        out
+    }
+}
+
+fn operator(name: &str) -> PyResult<Operator> {
+    Operator::parse(name).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "operator is between, notBetween, equal, notEqual, lessThan, lessThanOrEqual, greaterThan or greaterThanOrEqual, not {name:?}"
+        ))
+    })
+}
+
+/// A value given as a number or a string, as text.
+pub fn value_text(value: &Bound<'_, PyAny>, name: &str) -> PyResult<String> {
+    if value.is_instance_of::<pyo3::types::PyBool>() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "{name} is a number or a string"
+        )));
+    }
+    if let Ok(text) = value.extract::<String>() {
+        return Ok(text);
+    }
+    if let Ok(number) = value.extract::<i64>() {
+        return Ok(number.to_string());
+    }
+    if let Ok(number) = value.extract::<f64>() {
+        return Ok(number.to_string());
+    }
+    if let Ok(text) = value.str().and_then(|text| text.extract::<String>())
+        && value.hasattr("isoformat")?
+    {
+        return Ok(value
+            .call_method0("isoformat")?
+            .extract::<String>()
+            .unwrap_or(text));
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(format!(
+        "{name} is a number, a string, a date or a time"
+    )))
+}
+
+/// The arguments of `set_validation`.
+pub struct ValidationArgs {
+    pub kind: String,
+    pub operator: Option<String>,
+    pub value: Option<String>,
+    pub value2: Option<String>,
+    pub between: Option<(String, String)>,
+    pub allow_blank: bool,
+    pub dropdown: bool,
+    pub show_input: bool,
+    pub show_error: bool,
+    pub error_style: String,
+    pub input_title: Option<String>,
+    pub input_message: Option<String>,
+    pub error_title: Option<String>,
+    pub error_message: Option<String>,
+}
+
+impl ValidationArgs {
+    pub fn build(self) -> PyResult<Validation> {
+        let kind = ValidationKind::parse(&self.kind).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "type is any, whole, decimal, list, date, time, textLength or custom, not {:?}",
+                self.kind
+            ))
+        })?;
+        let mut rule = Validation {
+            kind,
+            allow_blank: self.allow_blank,
+            show_dropdown: self.dropdown,
+            show_input_message: self.show_input,
+            show_error_message: self.show_error,
+            error_style: ErrorStyle::parse(&self.error_style).ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "error_style is stop, warning or information, not {:?}",
+                    self.error_style
+                ))
+            })?,
+            input_title: self.input_title,
+            input_message: self.input_message,
+            error_title: self.error_title,
+            error_message: self.error_message,
+            ..Validation::default()
+        };
+        if let Some((first, second)) = self.between {
+            rule.value1 = first;
+            rule.value2 = Some(second);
+        }
+        if let Some(name) = &self.operator {
+            rule.operator = operator(name)?;
+        }
+        if let Some(value) = self.value {
+            rule.value1 = value;
+        }
+        if let Some(value) = self.value2 {
+            rule.value2 = Some(value);
+        }
+        Ok(rule)
+    }
+}
+
+/// The arguments of `add_conditional_format`.
+pub struct RuleArgs {
+    pub rule: String,
+    pub operator: Option<String>,
+    pub value: Option<String>,
+    pub value2: Option<String>,
+    pub formula: Option<String>,
+    pub text: Option<String>,
+    pub rank: u32,
+    pub percent: bool,
+    pub bottom: bool,
+    pub below: bool,
+    pub equal: bool,
+    pub colors: Option<Vec<String>>,
+    pub color: Option<String>,
+}
+
+impl RuleArgs {
+    pub fn build(self) -> PyResult<Rule> {
+        let missing = |what: &str| PyValueError::new_err(format!("{} needs {what}", self.rule));
+        Ok(match self.rule.as_str() {
+            "cellIs" => Rule::CellIs {
+                operator: operator(
+                    self.operator
+                        .as_deref()
+                        .ok_or_else(|| missing("operator"))?,
+                )?,
+                value1: self.value.clone().ok_or_else(|| missing("value"))?,
+                value2: self.value2.clone(),
+            },
+            "expression" => Rule::Expression {
+                formula: self.formula.clone().ok_or_else(|| missing("formula"))?,
+            },
+            "containsText" | "notContainsText" | "beginsWith" | "endsWith" => Rule::Text {
+                matching: TextMatch::parse(&self.rule).expect("a text rule"),
+                text: self.text.clone().ok_or_else(|| missing("text"))?,
+            },
+            "duplicateValues" => Rule::Duplicates,
+            "uniqueValues" => Rule::Unique,
+            "top10" => Rule::Top {
+                rank: self.rank,
+                percent: self.percent,
+                bottom: self.bottom,
+            },
+            "aboveAverage" => Rule::Average {
+                below: self.below,
+                equal: self.equal,
+            },
+            "colorScale" => Rule::ColorScale {
+                colors: self.colors.clone().ok_or_else(|| missing("colors"))?,
+            },
+            "dataBar" => Rule::DataBar {
+                color: self.color.clone().ok_or_else(|| missing("color"))?,
+            },
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "rule is cellIs, expression, containsText, notContainsText, beginsWith, endsWith, duplicateValues, uniqueValues, top10, aboveAverage, colorScale or dataBar, not {other:?}"
+                )));
+            }
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn style_patch(
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<bool>,
+    strike: Option<bool>,
+    font_color: Option<String>,
+    fill: Option<String>,
+    border: Option<String>,
+    border_color: Option<String>,
+    number_format: Option<String>,
+) -> StylePatch {
+    StylePatch {
+        bold,
+        italic,
+        underline,
+        strike,
+        font_color,
+        fill,
+        border,
+        border_color,
+        number_format,
+        ..StylePatch::default()
+    }
+}
+
+pub fn table_options(
+    style: Option<String>,
+    totals_row: bool,
+    first_column: bool,
+    last_column: bool,
+    row_stripes: bool,
+    column_stripes: bool,
+) -> TableOptions {
+    TableOptions {
+        style,
+        totals_row,
+        show_first_column: first_column,
+        show_last_column: last_column,
+        show_row_stripes: row_stripes,
+        show_column_stripes: column_stripes,
+    }
+}
+
+pub fn name_options(hidden: bool, comment: Option<String>) -> NameOptions {
+    NameOptions { hidden, comment }
+}
+
+pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyDefinedName>()?;
+    module.add_class::<PyTableColumn>()?;
+    module.add_class::<PyTable>()?;
+    module.add_class::<PyValidation>()?;
+    module.add_class::<PyConditionalFormat>()?;
+    Ok(())
+}

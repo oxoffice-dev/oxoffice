@@ -142,6 +142,16 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   cached value too, for LibreOffice); a package signature the save no
   longer matches is marked invalidated, as docx and pptx do; a workbook
   nobody edited saves as it was read
+  names, tables, validations and conditional formats (names.rs, tables.rs,
+  validation.rs, cond_format.rs): read from the parts and written
+  as whole root children of the sheet (`replace_children`, one block for
+  `dataValidations` and `tableParts`, one per `conditionalFormatting`), a
+  table as a part of its own (`oxoffice_xlsx_oxml::table`); renaming a
+  name, a table or a column, dropping a column and turning a table into a
+  range are planned like a sheet change (sheet_ops/objects.rs) over the same
+  registry of holders, with the table and name rules of the rewrite module;
+  a conditional format's style is a `dxf` of the styles part, reused when
+  identical
   sheet changes (sheet_ops.rs): a change is planned before it is made: each
   part that holds a reference is found by the registry of holders
   (holders.toml: its element or attribute, what it holds, what a rename, a

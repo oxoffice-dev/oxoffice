@@ -106,7 +106,7 @@ impl DateValue {
     }
 
     /// The serial of the value in `system`.
-    fn serial(&self, system: DateSystem) -> Result<f64> {
+    pub(crate) fn serial(&self, system: DateSystem) -> Result<f64> {
         let system = match system {
             DateSystem::Date1900 => oxoffice_numfmt::DateSystem::Date1900,
             DateSystem::Date1904 => oxoffice_numfmt::DateSystem::Date1904,
@@ -1008,7 +1008,7 @@ fn dissolve(
 
 impl Workbook {
     /// The directory of the workbook part, `/xl`, where new parts go.
-    fn part_directory(&self) -> &str {
+    pub(crate) fn part_directory(&self) -> &str {
         self.workbook_part
             .rsplit_once('/')
             .map_or("", |(directory, _)| directory)
@@ -1048,7 +1048,7 @@ impl Workbook {
     }
 
     /// The main namespace the workbook's parts are in.
-    fn main_namespace(&self) -> &'static str {
+    pub(crate) fn main_namespace(&self) -> &'static str {
         if self.workbook.is_strict() {
             STRICT_MAIN
         } else {

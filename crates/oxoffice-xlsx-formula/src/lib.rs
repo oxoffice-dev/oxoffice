@@ -60,7 +60,8 @@ pub use lexer::{Token, TokenKind, tokenize};
 pub use mover::move_references;
 pub use reference::{MAX_COLUMNS, MAX_ROWS};
 pub use rewrite::{
-    Change, Order, Rewritten, needs_quotes, quote_sheet_name, rewrite, rewrite_area, sheet_spans,
+    Change, Order, Rewritten, TableShape, column_reference, needs_quotes, quote_sheet_name,
+    rewrite, rewrite_area, sheet_spans,
 };
 
 /// A formula that cannot be read, or that Excel would repair, with a plain

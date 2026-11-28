@@ -1,6 +1,6 @@
 //! The styles part (`CT_Stylesheet`): number formats, fonts, fills, borders,
 //! the cell style formats, the cell formats, the cell styles and the colour
-//! palette; `dxfs`, `tableStyles` and `extLst` kept as written. Records are
+//! palette and the differential formats; `tableStyles` and `extLst` kept as written. Records are
 //! appended at the end of their list, its `count` updated, and never removed
 //! or reordered: the `s` of every cell stays valid.
 
@@ -35,6 +35,7 @@ const SHAPE: Shape = Shape {
         ("cellStyleXfs", "xf", true),
         ("cellXfs", "xf", true),
         ("cellStyles", "cellStyle", true),
+        ("dxfs", "dxf", true),
     ],
     singles: &["colors"],
 };
@@ -49,6 +50,8 @@ pub enum StyleList {
     CellStyleXfs,
     CellXfs,
     CellStyles,
+    /// The differential formats of conditional formats and table styles.
+    Dxfs,
 }
 
 impl StyleList {
@@ -61,6 +64,7 @@ impl StyleList {
             StyleList::CellStyleXfs => "cellStyleXfs",
             StyleList::CellXfs => "cellXfs",
             StyleList::CellStyles => "cellStyles",
+            StyleList::Dxfs => "dxfs",
         }
     }
 }

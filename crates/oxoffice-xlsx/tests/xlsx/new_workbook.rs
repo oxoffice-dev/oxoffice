@@ -87,7 +87,8 @@ fn a_new_workbook_is_the_same_bytes_every_time_and_reads_back_as_it_was_made() {
             ("borders", 1),
             ("cellStyleXfs", 1),
             ("cellXfs", 1),
-            ("cellStyles", 1)
+            ("cellStyles", 1),
+            ("dxfs", 0)
         ]
     );
     let font = styles.part().lists()[1].get(0).unwrap();
