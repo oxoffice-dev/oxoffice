@@ -98,7 +98,7 @@ impl Stat {
 /// are its numbers (text, booleans and empty cells are left out), those
 /// written in the call are coerced (`"3"` and `TRUE` count, other text is
 /// `#VALUE!`), an error is the call's value as soon as it is met.
-fn numbers(env: &Env, args: &[Arg]) -> Result<Vec<f64>, ErrorValue> {
+fn numbers(env: &Env, args: &[Arg], skip_missing: bool) -> Result<Vec<f64>, ErrorValue> {
     let mut found = Vec::new();
     for arg in args {
         match arg {
@@ -116,7 +116,8 @@ fn numbers(env: &Env, args: &[Arg]) -> Result<Vec<f64>, ErrorValue> {
                 value => found.push(number_of(value, env.date_system)?),
             },
             Arg::Number(n) => found.push(*n),
-            Arg::Missing => found.push(0.0),
+            Arg::Missing if !skip_missing => found.push(0.0),
+            Arg::Missing => {}
             Arg::Array(_) => {}
         }
     }
@@ -128,7 +129,7 @@ pub(super) fn fold_product(env: &Env, args: &[Arg]) -> Value {
 }
 
 fn fold(env: &Env, args: &[Arg], stat: Stat) -> Value {
-    match numbers(env, args) {
+    match numbers(env, args, matches!(stat, Stat::Product)) {
         Ok(found) => stat.of(found),
         Err(error) => Value::Error(error),
     }
@@ -250,10 +251,16 @@ fn per_criterion(
             array
                 .data
                 .iter()
-                .map(|c| each(&Matcher::new(c, system)))
+                .map(|c| match Matcher::new(c, system) {
+                    Ok(matcher) => each(&matcher),
+                    Err(e) => Value::Error(e),
+                })
                 .collect(),
         ),
-        single => each(&Matcher::new(single, system)),
+        single => match Matcher::new(single, system) {
+            Ok(matcher) => each(&matcher),
+            Err(e) => Value::Error(e),
+        },
     })
 }
 
@@ -334,7 +341,10 @@ fn pairs(
                     "an array of criteria in a function with several ranges".to_owned(),
                 )));
             }
-            single => found.matchers.push(Matcher::new(&single, system)),
+            single => match Matcher::new(&single, system) {
+                Ok(matcher) => found.matchers.push(matcher),
+                Err(e) => return Ok(Err(e)),
+            },
         }
         found.grids.push(grid);
     }

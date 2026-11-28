@@ -6,12 +6,15 @@
 use oxoffice_xlsx_calc::memory::{Memory, at, show};
 use oxoffice_xlsx_calc::{Area, CellAddress, FormulaKind, Value};
 
-const TABLES: [&str; 5] = [
+const TABLES: [&str; 8] = [
     include_str!("semantics.tsv"),
     include_str!("functions_math.tsv"),
     include_str!("functions_aggregates.tsv"),
     include_str!("functions_logic.tsv"),
     include_str!("functions_text.tsv"),
+    include_str!("functions_excel_math_logic.tsv"),
+    include_str!("functions_excel_aggregates.tsv"),
+    include_str!("functions_excel_text.tsv"),
 ];
 
 #[test]
@@ -28,7 +31,15 @@ fn every_formula_of_the_table_gives_its_value() {
         };
         let mut memory = Memory::new(&["Sheet1", "Sheet2", "Sheet3"]);
         if *cells != "-" {
-            memory.set(cells);
+            let (hidden, cells): (Vec<&str>, Vec<&str>) = cells
+                .split(';')
+                .partition(|item| item.starts_with("hidden="));
+            for row in hidden {
+                memory
+                    .hidden_rows
+                    .push((0, row[7..].parse::<u32>().expect("a row") - 1));
+            }
+            memory.set(&cells.join(";"));
         }
         // An array formula covers the shape the expected value has.
         let (rows, columns) = shape(expected);

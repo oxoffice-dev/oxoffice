@@ -8,7 +8,7 @@ use oxoffice_numfmt::DateSystem;
 use oxoffice_xlsx_formula::{ErrorValue, Expr};
 
 use crate::eval::{Abort, Eval, Operand, Res};
-use crate::value::{Value, fifteen_digits, text_to_number};
+use crate::value::{Value, compare, fifteen_digits, text_to_number};
 use crate::{Area, SkipReason};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,8 @@ enum Target {
     NotBlank,
     /// `""`: an empty cell or an empty text.
     EmptyText,
+    /// `">"` and its kin with nothing to compare to.
+    Never,
 }
 
 pub(super) struct Matcher {
@@ -41,9 +43,12 @@ pub(super) struct Matcher {
 
 impl Matcher {
     /// The test a criterion value stands for.
-    pub(super) fn new(criterion: &Value, system: DateSystem) -> Matcher {
+    pub(super) fn new(criterion: &Value, system: DateSystem) -> Result<Matcher, ErrorValue> {
+        if matches!(criterion, Value::Text(text) if text.encode_utf16().count() > 255) {
+            return Err(ErrorValue::Value);
+        }
         let eq = |target| Matcher { op: Op::Eq, target };
-        match criterion {
+        Ok(match criterion {
             Value::Number(n) => eq(Target::Number(*n)),
             Value::Bool(b) => eq(Target::Bool(*b)),
             Value::Error(e) => eq(Target::Error(*e)),
@@ -55,7 +60,7 @@ impl Matcher {
                         None => Target::EmptyText,
                         Some(Op::Eq) => Target::Blank,
                         Some(Op::Ne) => Target::NotBlank,
-                        Some(_) => Target::Text(Pattern::literal(rest)),
+                        Some(_) => Target::Never,
                     }
                 } else if let Some(n) = text_to_number(rest, system) {
                     Target::Number(n)
@@ -75,12 +80,13 @@ impl Matcher {
                     target,
                 }
             }
-        }
+        })
     }
 
     pub(super) fn matches(&self, cell: &Value, system: DateSystem) -> bool {
         let negate = self.op == Op::Ne;
         match &self.target {
+            Target::Never => false,
             Target::Blank => matches!(cell, Value::Empty),
             Target::NotBlank => !matches!(cell, Value::Empty),
             Target::EmptyText => match cell {
@@ -91,9 +97,7 @@ impl Matcher {
             Target::Number(target) => {
                 let found = match cell {
                     Value::Number(x) => Some(*x),
-                    Value::Text(text) if matches!(self.op, Op::Eq | Op::Ne) => {
-                        text_to_number(text, system)
-                    }
+                    Value::Text(text) if self.op == Op::Eq => text_to_number(text, system),
                     _ => None,
                 };
                 match found {
@@ -106,11 +110,7 @@ impl Matcher {
                 }
             }
             Target::Bool(target) => match cell {
-                Value::Bool(b) => match self.op {
-                    Op::Eq => b == target,
-                    Op::Ne => b != target,
-                    _ => false,
-                },
+                Value::Bool(b) => self.op.holds(b.cmp(target)),
                 _ => negate,
             },
             Target::Error(target) => match cell {
@@ -121,7 +121,10 @@ impl Matcher {
                 Value::Text(text) => match self.op {
                     Op::Eq => pattern.full(text),
                     Op::Ne => !pattern.full(text),
-                    op => op.holds(text.to_lowercase().cmp(&pattern.text.to_lowercase())),
+                    op => op.holds(compare(
+                        &Value::Text(text.clone()),
+                        &Value::Text(pattern.text.clone()),
+                    )),
                 },
                 _ => negate,
             },
@@ -181,13 +184,27 @@ pub(super) struct Pattern {
 }
 
 impl Pattern {
+    /// A criterion's pattern: `~` escapes `?`, `*` and `~`.
     pub(super) fn new(text: &str) -> Pattern {
+        Pattern::build(text, false)
+    }
+
+    /// `SEARCH`'s pattern: `~` escapes any character and is dropped at the end.
+    pub(super) fn for_search(text: &str) -> Pattern {
+        Pattern::build(text, true)
+    }
+
+    fn build(text: &str, any_escape: bool) -> Pattern {
         let mut tokens = Vec::new();
         let mut chars = text.chars().peekable();
         while let Some(c) = chars.next() {
             tokens.push(match c {
                 '?' => Token::One,
                 '*' => Token::Many,
+                '~' if any_escape => match chars.next() {
+                    Some(next) => Token::Literal(next),
+                    None => break,
+                },
                 '~' if matches!(chars.peek(), Some('?' | '*' | '~')) => {
                     Token::Literal(chars.next().expect("a peeked character"))
                 }

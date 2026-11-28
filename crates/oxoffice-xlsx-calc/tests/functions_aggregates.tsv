@@ -54,7 +54,7 @@
 -	plain	E1="5";E2=5;E3=6	COUNTIF(E1:E3,5)	2
 -	plain	E1="5";E2=5;E3=6	COUNTIF(E1:E3,"5")	2
 -	plain	E1="5";E2=5;E3=6	COUNTIF(E1:E3,">5")	1
--	plain	E1="5";E2=5;E3=6	COUNTIF(E1:E3,"<>5")	1
+-	plain	E1="5";E2=5;E3=6	COUNTIF(E1:E3,"<>5")	2
 -	plain	F1=TRUE;F2=1;F3=FALSE	COUNTIF(F1:F3,TRUE)	1
 -	plain	F1=TRUE;F2=1;F3=FALSE	COUNTIF(F1:F3,1)	1
 -	plain	F1=TRUE;F2=1;F3=FALSE	COUNTIF(F1:F3,"FALSE")	1
@@ -107,11 +107,14 @@
 -	plain	K1=1;K2=2;K3=f:SUBTOTAL(9,K1:K2);K4=10	SUBTOTAL(7,K1:K2)	skipped
 -	plain	K1=1;K2=#N/A	SUBTOTAL(9,K1:K2)	#N/A
 # open: Excel's answer is not in the documentation
-open:Q13	plain	-	COUNTA(1,)	2
-open:Q13	plain	-	COUNT(1,)	2
 open:Q13	plain	-	SUM(0.1,0.2,-0.3)	5.55111512312578E-17
-open:Q13	plain	-	MAX(1,,-5)	1
-open:Q13	plain	A1="";A2=	COUNTIF(A1:A2,"<>")	1
-open:Q13	plain	A1="apple"	COUNTIF(A1,"a~b")	0
-open:Q13	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	COUNTIF(A1:A6,">")	4
-open:Q13	plain	A1="5"	COUNTIF(A1,"=5")	1
+Q13	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	COUNTIF(A1:A6,">")	0
+# rows that pin the criteria: a boolean, a text and an error against <>, a sum that is 0.3 only to 15 digits
+open:Q13	plain	A1=TRUE;A2=FALSE;A3=1;A4="x"	COUNTIF(A1:A4,"<>TRUE")	3
+open:Q13	plain	A1=5;A2="x";A3=#N/A;A4="5"	COUNTIF(A1:A4,"<>5")	3
+-	plain	A1=f:0.1+0.2	COUNTIF(A1,0.3)	1
+-	plain	A1=f:0.1+0.2	COUNTIF(A1,"=0.3")	1
+-	plain	A1="";A2=;A3=0	COUNTIF(A1:A3,"")	2
+-	plain	A1=;A2=0;A3="x"	COUNTIF(A1:A3,B1)	1
+open:Q13	plain	-	COUNTIF(A1:A2,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")	#VALUE!
+open:Q13	plain	-	COUNTIF(A1:A2,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")	0

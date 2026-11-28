@@ -28,7 +28,7 @@ pub(super) fn register(registry: &mut Registry) {
     });
     eager(registry, ("NOT", 1, 1), &[Scalar], |env, a| {
         match a.first() {
-            Some(Arg::Value(value)) => match truthy(value, env.date_system) {
+            Some(Arg::Value(value)) => match strict(value, env.date_system) {
                 Ok(b) => Value::Bool(!b),
                 Err(e) => Value::Error(e),
             },
@@ -50,6 +50,19 @@ pub(crate) fn truthy(value: &Value, system: DateSystem) -> Result<bool, ErrorVal
             .map(|number| number != 0.0)
             .ok_or(ErrorValue::Value),
         Value::Array(_) => Err(ErrorValue::Value),
+    }
+}
+
+/// What `IF`, `IFS` and `NOT` take as true: only `"TRUE"` and `"FALSE"` convert
+/// from text, numeric text is `#VALUE!`.
+fn strict(value: &Value, system: DateSystem) -> Result<bool, ErrorValue> {
+    match value {
+        Value::Text(text)
+            if !text.eq_ignore_ascii_case("TRUE") && !text.eq_ignore_ascii_case("FALSE") =>
+        {
+            Err(ErrorValue::Value)
+        }
+        value => truthy(value, system),
     }
 }
 
@@ -154,7 +167,7 @@ fn if_function(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
             let mut data = Vec::with_capacity(tests.data.len());
             for row in 0..tests.rows {
                 for column in 0..tests.columns {
-                    data.push(match truthy(tests.get(row, column), system) {
+                    data.push(match strict(tests.get(row, column), system) {
                         Ok(true) => then.broadcast(row, column),
                         Ok(false) => otherwise.broadcast(row, column),
                         Err(error) => Value::Error(error),
@@ -163,7 +176,7 @@ fn if_function(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
             }
             operand(Value::array(tests.rows, tests.columns, data))
         }
-        test => match truthy(&test, system) {
+        test => match strict(&test, system) {
             Ok(chosen) => branch(eval, chosen),
             Err(error) => operand(Value::Error(error)),
         },
@@ -184,7 +197,7 @@ fn ifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
                     "IFS with an array test".to_owned(),
                 )));
             }
-            test => match truthy(&test, system) {
+            test => match strict(&test, system) {
                 Ok(true) => return eval_or_zero(eval, pair[1].as_ref()),
                 Ok(false) => {}
                 Err(error) => return operand(Value::Error(error)),
@@ -218,7 +231,10 @@ fn replaced(
             {
                 return operand(Value::Array(array));
             }
-            let fallback = eval.scalar_expr(args[1].as_ref())?;
+            let fallback = match args[1].as_ref() {
+                Some(expr) => eval.scalar_expr(Some(expr))?,
+                None => Value::Number(0.0),
+            };
             let fallback = as_array(fallback);
             let mut data = Vec::with_capacity(array.data.len());
             for row in 0..array.rows {
@@ -231,7 +247,7 @@ fn replaced(
             }
             operand(Value::array(array.rows, array.columns, data))
         }
-        Value::Error(e) if caught(e) => Ok(Operand::Value(eval.scalar_expr(args[1].as_ref())?)),
+        Value::Error(e) if caught(e) => eval_or_zero(eval, args[1].as_ref()),
         other => operand(other),
     }
 }

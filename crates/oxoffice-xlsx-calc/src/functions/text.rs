@@ -19,7 +19,7 @@ pub(super) fn register(registry: &mut Registry) {
     eager(
         registry,
         ("TEXTJOIN", 3, 254),
-        &[Scalar, Scalar, Array],
+        &[Array, Scalar, Array],
         textjoin,
     );
     eager(registry, ("LEFT", 1, 2), &[Scalar, Number], |_, a| {
@@ -95,12 +95,10 @@ fn bounded(text: String) -> Value {
     }
 }
 
+/// The lower case of a character, its first character when it has several
+/// (`İ` gives `i`, as Excel).
 fn simple_lower(c: char) -> char {
-    let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(one), None) => one,
-        _ => c,
-    }
+    c.to_lowercase().next().unwrap_or(c)
 }
 
 fn simple_upper(c: char) -> char {
@@ -158,10 +156,18 @@ fn concatenate(_: &Env, args: &[Arg]) -> Value {
 /// `TEXTJOIN(delimiter, ignore_empty, text1, ...)` over the elements of the
 /// ranges and arrays, row by row.
 fn textjoin(env: &Env, args: &[Arg]) -> Value {
-    let delimiter = match text(args, 0) {
-        Ok(t) => t,
-        Err(e) => return Value::Error(e),
-    };
+    let mut delimiters = Vec::new();
+    match args.first() {
+        Some(Arg::Array(array)) => {
+            for value in &array.data {
+                match text_of(value) {
+                    Ok(t) => delimiters.push(t),
+                    Err(e) => return Value::Error(e),
+                }
+            }
+        }
+        _ => delimiters.push(String::new()),
+    }
     let ignore_empty = match args.get(1) {
         Some(Arg::Value(value)) => match super::logic::truthy(value, env.date_system) {
             Ok(b) => b,
@@ -186,13 +192,23 @@ fn textjoin(env: &Env, args: &[Arg]) -> Value {
     if ignore_empty {
         parts.retain(|part| !part.is_empty());
     }
-    bounded(parts.join(&delimiter))
+    // The delimiters repeat in turn between the parts.
+    let mut joined = String::new();
+    for (at, part) in parts.iter().enumerate() {
+        if at > 0 {
+            joined.push_str(&delimiters[(at - 1) % delimiters.len()]);
+        }
+        joined.push_str(part);
+    }
+    bounded(joined)
 }
 
-/// `LEFT` and `RIGHT`: `n` units (1 when not written) from one end.
+/// `LEFT` and `RIGHT`: `n` characters (1 when not written) from one end;
+/// Excel counts a pair of surrogates as one here and as two in `LEN` and
+/// `MID`.
 fn edge(args: &[Arg], left: bool) -> Value {
-    let t = match text(args, 0) {
-        Ok(t) => units(&t),
+    let t: Vec<char> = match text(args, 0) {
+        Ok(t) => t.chars().collect(),
         Err(e) => return Value::Error(e),
     };
     let n = number_or(args, 1, 1.0).trunc();
@@ -200,7 +216,11 @@ fn edge(args: &[Arg], left: bool) -> Value {
         return Value::Error(ErrorValue::Value);
     }
     let n = (n as usize).min(t.len());
-    Value::Text(from_units(if left { &t[..n] } else { &t[t.len() - n..] }))
+    Value::Text(
+        if left { &t[..n] } else { &t[t.len() - n..] }
+            .iter()
+            .collect(),
+    )
 }
 
 fn mid(_: &Env, args: &[Arg]) -> Value {
@@ -263,7 +283,7 @@ fn position(args: &[Arg], search: bool) -> Value {
     };
     let start = number_or(args, 2, 1.0).trunc();
     let length = haystack.encode_utf16().count();
-    if start < 1.0 || start > length.max(1) as f64 {
+    if start < 1.0 || start > (length + 1) as f64 || (search && length == 0) {
         return Value::Error(ErrorValue::Value);
     }
     let start = start as usize - 1;
@@ -281,7 +301,7 @@ fn position(args: &[Arg], search: bool) -> Value {
         .position(|o| *o >= start)
         .unwrap_or(chars.len());
     let found = if search {
-        Pattern::new(&needle).find(&chars, from)
+        Pattern::for_search(&needle).find(&chars, from)
     } else {
         let needle: Vec<char> = needle.chars().collect();
         (from..=chars.len()).find(|at| chars[*at..].starts_with(&needle))

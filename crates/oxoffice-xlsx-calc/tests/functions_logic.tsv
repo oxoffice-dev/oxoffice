@@ -4,7 +4,6 @@
 -	plain	-	IF(FALSE)	FALSE
 -	plain	-	IF(0,"a","b")	"b"
 -	plain	-	IF("TRUE",1,2)	1
--	plain	-	IF("x",1,2)	#VALUE!
 -	plain	-	IFS(FALSE,1,TRUE,2)	2
 -	plain	-	IFS(FALSE,1,FALSE,2)	#N/A
 -	plain	-	IFS(1/0,1,TRUE,2)	#DIV/0!
@@ -13,7 +12,6 @@
 -	array	A1=1;A2=2	IFS(A1:A2>1,1,TRUE,2)	skipped
 -	plain	-	IFERROR(1/0,"x")	"x"
 -	plain	-	IFERROR(5,"x")	5
--	plain	-	IFERROR(1,1/0)	1
 -	plain	-	IFERROR(1/0,1/0)	#DIV/0!
 -	plain	A1=#N/A	IFERROR(A1,"none")	"none"
 -	plain	A1=""	IFERROR(A1,1)	""
@@ -31,7 +29,6 @@
 -	plain	A1=TRUE;A2="x";A3=1	AND(A1:A3)	TRUE
 -	plain	A1=FALSE;A2="x";A3=0	OR(A1:A3)	FALSE
 -	plain	A1="x";A2=	AND(A1:A2)	#VALUE!
--	plain	-	AND("x")	#VALUE!
 -	plain	-	AND("TRUE",1)	TRUE
 -	plain	-	OR("FALSE")	FALSE
 -	plain	A1=#N/A	AND(FALSE,A1)	#N/A
@@ -42,9 +39,6 @@
 -	plain	-	FALSE()	FALSE
 -	plain	-	AND(TRUE(),FALSE())	FALSE
 -	plain	-	NOT(TRUE)	FALSE
--	plain	-	NOT(0)	TRUE
--	plain	-	NOT("x")	#VALUE!
--	plain	-	NOT("TRUE")	FALSE
 -	plain	A1=	NOT(A1)	TRUE
 -	array	A1=1;A2=0	NOT(A1:A2)	{FALSE;TRUE}
 # SWITCH
@@ -59,7 +53,3 @@
 -	array	A1=1;A2=2	SWITCH(A1:A2,1,1,2)	skipped
 # open: Excel's answer is not in the documentation
 open:Q12	plain	-	IFS(TRUE,1,2)	#N/A
-open:Q12	plain	-	AND(TRUE,)	FALSE
-open:Q12	plain	-	IF(TRUE,)	0
-open:Q12	plain	A1=	SWITCH(A1,0,"zero","other")	"zero"
-open:Q12	plain	A1=1;A2=#N/A	IFERROR(A1:A2,0)	1

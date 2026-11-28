@@ -23,6 +23,14 @@ pub(super) fn register(registry: &mut Registry) {
         }
     });
     eager(registry, ("POWER", 2, 2), &[Number, Number], |env, a| {
+        let (x, y) = (num(a, 0), num(a, 1));
+        // An odd root of a negative number: POWER(-8,1/3) is -2.
+        if x < 0.0 && y != 0.0 && y.fract() != 0.0 {
+            let n = (1.0 / y).round();
+            if n % 2.0 != 0.0 && ((1.0 / y) - n).abs() < 1e-9 {
+                return finite(-(-x).powf(y));
+            }
+        }
         apply(
             BinaryOp::Pow,
             &Value::Number(num(a, 0)),
@@ -34,6 +42,9 @@ pub(super) fn register(registry: &mut Registry) {
         let (n, d) = (num(a, 0), num(a, 1));
         if d == 0.0 {
             return Value::Error(ErrorValue::DivZero);
+        }
+        if (n / d).abs() >= 281_474_976_710_656.0 {
+            return Value::Error(ErrorValue::Num);
         }
         let mut r = n % d;
         if r != 0.0 && (r < 0.0) != (d < 0.0) {
