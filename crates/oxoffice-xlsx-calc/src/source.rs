@@ -83,6 +83,16 @@ pub struct TableInfo {
     pub columns: Vec<String>,
 }
 
+/// Whether a row shows, and if not what hides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hiding {
+    Shown,
+    /// Hidden by hand.
+    Manual,
+    /// Left out by an autofilter.
+    Filter,
+}
+
 /// The workbook an evaluator reads, never changed by a calculation: the
 /// results come back as an [`crate::Outcome`].
 pub trait Source {
@@ -98,7 +108,18 @@ pub trait Source {
     fn formula(&self, at: CellAddress) -> Option<FormulaSource>;
     fn name(&self, scope: NameScope<'_>, name: &str) -> Option<DefinedName>;
     fn table(&self, name: &str) -> Option<TableInfo>;
+    /// The table whose cells (header and totals rows included) hold this
+    /// cell: what a reference written without a table name (`[Qty]`) means.
+    fn table_at(&self, _sheet: usize, _row: u32, _column: u32) -> Option<TableInfo> {
+        None
+    }
     fn date_system(&self) -> DateSystem;
+    /// Whether the row is hidden and why, `None` when the source does not
+    /// know: `SUBTOTAL` leaves out the filtered rows, and from 101 on every
+    /// hidden row; it keeps its old value when it cannot tell.
+    fn row_hidden(&self, _sheet: usize, _row: u32) -> Option<Hiding> {
+        None
+    }
     /// Whether a merged range meets `area` (a spill cannot).
     fn merged(&self, _sheet: usize, _area: Area) -> bool {
         false

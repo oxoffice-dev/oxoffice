@@ -1,15 +1,29 @@
-//! One table of formulas and the value each gives (`semantics.tsv`), with
-//! the oracle question that pins each rule.
+//! The tables of formulas and the value each gives (`semantics.tsv`, and one
+//! per group of functions), with the oracle question that pins each rule:
+//! `Qn` is answered by Excel, `open:Qn` is the value proposed until it is,
+//! `-` is the code, ECMA-376 or Microsoft's documentation.
 
 use oxoffice_xlsx_calc::memory::{Memory, at, show};
 use oxoffice_xlsx_calc::{Area, CellAddress, FormulaKind, Value};
 
+const TABLES: [&str; 8] = [
+    include_str!("semantics.tsv"),
+    include_str!("functions_math.tsv"),
+    include_str!("functions_aggregates.tsv"),
+    include_str!("functions_logic.tsv"),
+    include_str!("functions_text.tsv"),
+    include_str!("functions_excel_math_logic.tsv"),
+    include_str!("functions_excel_aggregates.tsv"),
+    include_str!("functions_excel_text.tsv"),
+];
+
 #[test]
 fn every_formula_of_the_table_gives_its_value() {
     let mut failures = Vec::new();
-    for line in include_str!("semantics.tsv")
-        .lines()
-        .filter(|l| !l.starts_with('#'))
+    for line in TABLES
+        .iter()
+        .flat_map(|table| table.lines())
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let case: Vec<&str> = line.split('\t').collect();
         let [_question, mode, cells, formula, expected] = case.as_slice() else {
@@ -17,7 +31,15 @@ fn every_formula_of_the_table_gives_its_value() {
         };
         let mut memory = Memory::new(&["Sheet1", "Sheet2", "Sheet3"]);
         if *cells != "-" {
-            memory.set(cells);
+            let (hidden, cells): (Vec<&str>, Vec<&str>) = cells
+                .split(';')
+                .partition(|item| item.starts_with("hidden="));
+            for row in hidden {
+                memory
+                    .hidden_rows
+                    .push((0, row[7..].parse::<u32>().expect("a row") - 1));
+            }
+            memory.set(&cells.join(";"));
         }
         // An array formula covers the shape the expected value has.
         let (rows, columns) = shape(expected);

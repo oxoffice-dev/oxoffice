@@ -1,0 +1,74 @@
+# Oracle question, mode, cells, formula, value (fields as semantics.tsv). `-`: Microsoft's documentation or the code; `open:Qn`: proposed, Excel's answer is not asked yet.
+# CONCAT CONCATENATE TEXTJOIN
+-	plain	A1="x";A2=;A3=2	CONCAT(A1:A3)	"x2"
+-	plain	A1="a";B1="b";A2="c";B2="d"	CONCAT(A1:B2)	"abcd"
+-	plain	-	CONCAT(1.5,"x")	"1.5x"
+-	plain	A1=#N/A	CONCAT("a",A1)	#N/A
+-	plain	-	CONCATENATE("a","b",1)	"ab1"
+-	plain	-	CONCATENATE(1/0)	#DIV/0!
+-	plain	A1="x";A2="y"	CONCATENATE(A1,A2)	"xy"
+-	plain	A1="a";A2=;A3="c"	TEXTJOIN(",",TRUE,A1:A3)	"a,c"
+-	plain	A1="a";A2=;A3="c"	TEXTJOIN(",",FALSE,A1:A3)	"a,,c"
+-	plain	A1="a";A2=;A3="c"	TEXTJOIN("",TRUE,A1:A3)	"ac"
+-	plain	-	TEXTJOIN("-",TRUE,"x",1,TRUE)	"x-1-TRUE"
+-	plain	-	TEXTJOIN(",",FALSE,"","")	","
+-	plain	-	TEXTJOIN(",",TRUE,"")	""
+-	plain	A1=#N/A	TEXTJOIN(",",TRUE,A1:A2)	#N/A
+-	plain	-	TEXTJOIN(",","x","a")	#VALUE!
+# LEFT RIGHT MID LEN
+-	plain	-	LEFT("abcdef",2)	"ab"
+-	plain	-	RIGHT("abcdef",2)	"ef"
+-	plain	-	RIGHT("abc")	"c"
+-	plain	-	RIGHT("abc",10)	"abc"
+-	plain	-	MID("abcdef",2,3)	"bcd"
+-	plain	-	MID("abc",5,2)	""
+-	plain	-	MID("abc",1,-1)	#VALUE!
+-	plain	-	LEN("héllo")	5
+-	plain	-	LEN(12.50)	4
+-	plain	-	LEN("")	0
+-	plain	A1=	LEN(A1)	0
+-	plain	-	RIGHT("a😀",2)	"a😀"
+-	array	A1="ab";A2="cd"	LEFT(A1:A2,1)	{"a";"c"}
+# LOWER UPPER TRIM SUBSTITUTE
+-	plain	-	LOWER("ABC d")	"abc d"
+-	plain	-	UPPER("abc é")	"ABC É"
+-	plain	-	LOWER(123)	"123"
+-	plain	-	TRIM("  a   b  ")	"a b"
+-	plain	-	TRIM(1)	"1"
+-	plain	-	SUBSTITUTE("a-b-c","-","+")	"a+b+c"
+-	plain	-	SUBSTITUTE("a-b-c","-","+",2)	"a-b+c"
+-	plain	-	SUBSTITUTE("a-b-c","-","+",5)	"a-b-c"
+-	plain	-	SUBSTITUTE("abc","","x")	"abc"
+-	plain	-	SUBSTITUTE("ABC","b","x")	"ABC"
+-	plain	-	SUBSTITUTE("aaa","aa","b")	"ba"
+-	plain	-	SUBSTITUTE("a-b","-","+",0)	#VALUE!
+-	plain	-	SUBSTITUTE(1234,2,"x")	"1x34"
+# FIND SEARCH
+-	plain	-	FIND("b","abcb")	2
+-	plain	-	FIND("b","abcb",3)	4
+-	plain	-	FIND("B","abc")	#VALUE!
+-	plain	-	FIND("b","abc",0)	#VALUE!
+-	plain	-	FIND("a*","a*b")	1
+-	plain	-	FIND("x","😀x")	3
+-	plain	-	SEARCH("B","abc")	2
+-	plain	-	SEARCH("b?d","abcd")	2
+-	plain	-	SEARCH("*c","abc")	1
+-	plain	-	SEARCH("~?","a?b")	2
+-	plain	-	SEARCH("z","abc")	#VALUE!
+-	plain	-	SEARCH("b","abcb",3)	4
+-	plain	-	SEARCH("x","😀x")	3
+# TEXT VALUE
+-	plain	-	TEXT(12.3456,"0.00")	"12.35"
+-	plain	-	TEXT("12","0.0")	"12.0"
+-	plain	-	TEXT(5,"")	""
+-	plain	A1=	TEXT(A1,"0.0")	"0.0"
+-	plain	A1=#N/A	TEXT(A1,"0")	#N/A
+-	plain	-	VALUE("12.5")	12.5
+-	plain	-	VALUE("abc")	#VALUE!
+-	plain	-	VALUE(5)	5
+-	plain	-	VALUE("50%")	0.5
+-	plain	-	VALUE("$1,234.5")	1234.5
+-	plain	-	VALUE("2023-03-15")	45000
+-	plain	-	VALUE(" 7 ")	7
+# open: Excel's answer is not in the documentation
+open:Q15	plain	-	TRIM("a  b")	"a  b"
