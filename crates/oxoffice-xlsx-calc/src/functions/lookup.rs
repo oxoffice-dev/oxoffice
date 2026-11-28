@@ -320,12 +320,14 @@ fn table_lookup(eval: &mut Eval<'_, '_>, args: &[Option<Expr>], by_row: bool) ->
             exact_position(used, &key, &wanted, true, false)
         };
         match found {
-            Some(at) => (if by_row {
-                table.get(position, at)
-            } else {
-                table.get(at, position)
-            })
-            .clone(),
+            Some(at) => zero_empty(
+                (if by_row {
+                    table.get(position, at)
+                } else {
+                    table.get(at, position)
+                })
+                .clone(),
+            ),
             None => Value::Error(ErrorValue::Na),
         }
     });
@@ -477,6 +479,7 @@ fn xlookup(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     };
     let data = results
         .into_iter()
+        .map(|result| result.map(zero_empty))
         .enumerate()
         .map(|(n, result)| {
             match result.or_else(|| {
@@ -684,7 +687,11 @@ fn choose(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
             Err(error) => Value::Error(error),
         });
     }
-    value_of(Value::array(indexes.rows, indexes.columns, data))
+    value_of(zero_empty(Value::array(
+        indexes.rows,
+        indexes.columns,
+        data,
+    )))
 }
 
 // ROW and COLUMN --------------------------------------------------------------

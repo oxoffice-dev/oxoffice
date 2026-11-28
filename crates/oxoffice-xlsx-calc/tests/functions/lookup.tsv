@@ -13,7 +13,7 @@
 Q16	plain	E1=10;F1="a";E2=20;F2="b";E3=30;F3="c";E4=0;F4="z"	VLOOKUP(Y9,E1:F4,2,FALSE)	"z"
 Q16	plain	A1=#N/A;B1=5	VLOOKUP(#N/A,A1:B1,2,FALSE)	5
 -	plain	A1="k";B1=#DIV/0!	VLOOKUP("k",A1:B1,2,FALSE)	#DIV/0!
--	plain	A1="k"	VLOOKUP("k",A1:B1,2,FALSE)&"x"	"x"
+-	plain	A1="k"	VLOOKUP("k",A1:B1,2,FALSE)&"x"	"0x"
 -	plain	A1="apple";B1=10;C1=100;A2="banana";B2=20;C2=200;A3="cherry";B3=30;C3=300	VLOOKUP("cherry",A:B,2,FALSE)	30
 -	dynamic	A1="apple";B1=10;C1=100;A2="banana";B2=20;C2=200;A3="cherry";B3=30;C3=300	VLOOKUP({"apple";"cherry"},A1:C3,2,FALSE)	{10;30}
 # VLOOKUP arguments
@@ -215,3 +215,19 @@ Q16	plain	-	SUM(ROW(A1:A3))	1
 -	plain	A1="Nowhere";1!A2="North";1!B2=0.05	VLOOKUP(A1,Sheet2!$A$2:$B$5,2,FALSE)	#N/A
 -	plain	E2=1;E3=2;E4=3;E5=4;E6=5;E7=100	SUM(OFFSET(E2,0,0,5,1))	15
 -	plain	D1=1;D2=2;D3=3;E1=10;E2=20;E3=30	INDIRECT("E"&3)	30
+# review of the second half
+-	plain	A1="apple";B1=10;C1=100;A2="banana";B2=20;C2=200;A3="cherry";B3=30;C3=300	MATCH(10,B1:C3,0)	#N/A
+-	plain	A1="apple";B1=10;C1=100;A2="banana";B2=20;C2=200;A3="cherry";B3=30;C3=300	INDEX((A1:A2,B1:B2),1,1,0)	#REF!
+-	plain	D1=30;D2=20;D3=10;F1="a";F2="b";F3="c"	XLOOKUP(25,D1:D3,F1:F3,"none",-1,-2)	"b"
+-	plain	D1=30;D2=20;D3=10;F1="a";F2="b";F3="c"	XLOOKUP(5,D1:D3,F1:F3,"none",1,-2)	"c"
+-	plain	A1="apple";B1=10;A2="banana";B2=20;A3="cherry";B3=30	XLOOKUP("b*",A1:A3,B1:B3,"none",2,2)	20
+-	plain	A1=1	ISBLANK(VLOOKUP(1,A1:B1,2,FALSE))	FALSE
+-	plain	A1=1	VLOOKUP(1,A1:B1,2,FALSE)	0
+-	plain	A1=1	HLOOKUP(1,A1:B2,2,FALSE)	0
+-	plain	A1=1	CHOOSE(1,B1)&"x"	"x"
+-	dynamic	A1=1;A2=2;B1=5	VLOOKUP({1,2},A1:B2,2,FALSE)	{5,0}
+-	dynamic	A1=1;A2=2;B1=5	XLOOKUP({1,2},A1:A2,B1:B2)	{5,0}
+-	dynamic	B1=5	CHOOSE({1,2},B1,C2)	{5,0}
+-	plain	-	INDIRECT("A")	#REF!
+-	plain	B2=7	INDIRECT("Undefined")	#REF!
+open:Q16	plain	A1=1;A2=2;A3=3	SUM(OFFSET(A3,0,0,-2,1))	#REF!

@@ -211,7 +211,13 @@ impl<'r, 'a> Eval<'r, 'a> {
         let result = self.eval(&formula.root);
         self.offset = offset;
         self.locals = saved;
-        result
+        // A name stands for a reference or it is no text of one.
+        match (&formula.root, result) {
+            (Expr::Name(_), Ok(Operand::Value(_))) => {
+                Ok(Operand::Value(Value::Error(ErrorValue::Ref)))
+            }
+            (_, result) => result,
+        }
     }
 
     fn sheet_named(&self, name: &str) -> Option<usize> {

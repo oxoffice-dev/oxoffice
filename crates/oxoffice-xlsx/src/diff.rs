@@ -766,7 +766,8 @@ mod tests {
                 .set_value(cell, crate::CellInput::Value(Value::Number(1.0)))
                 .unwrap();
         }
-        for (cap, listed, truncated) in [(2, 2, true), (3, 3, false), (4, 3, false)] {
+        // The three edits and the three VLOOKUPs that read them.
+        for (cap, listed, truncated) in [(2, 2, true), (3, 3, true), (6, 6, false), (7, 6, false)] {
             let found = diff_capped(&old, &new, &DiffOptions::default(), cap).unwrap();
             assert_eq!(
                 (
@@ -774,7 +775,7 @@ mod tests {
                     found.summary.cells,
                     found.summary.truncated
                 ),
-                (listed, 3, truncated),
+                (listed, 6, truncated),
                 "cap {cap}"
             );
         }

@@ -135,3 +135,8 @@ Q19	dynamic	-	SEQUENCE(5000000)	#NUM!
 -	array	B2=120;B3=80;B4=640;B5=55;B6=18;B7=12	SORT(B2:B7,,-1)	{640;120;80;55;18;12}
 -	dynamic	B2=3;B3=1;B4=2	_xlws.SORT(B2:B4)	{1;2;3}
 -	dynamic	B2=3;B3=1;B4=2	_xlfn._xlws.SORT(B2:B4)	{1;2;3}
+# review of the second half
+-	dynamic	A1=2;B1="x";A2=1;B2="y";A3=2;B3="a"	SORT(A1:B3,{1,2},{1,-1,1})	#VALUE!
+-	dynamic	-	SEQUENCE(2,-1)	#VALUE!
+open:Q19	dynamic	A1=1;A2=2;A3=3;B1=1;B2=2;B3=3	FILTER(B1:B3,A1:A3=1,NA())	#N/A
+open:Q19	dynamic	A1="a";A2="b";B1=2;B2=1;C1=1;C2=1	SORTBY(A1:A2,B1:B2,,C1:C2)	#VALUE!
