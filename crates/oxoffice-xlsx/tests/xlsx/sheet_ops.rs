@@ -257,7 +257,7 @@ const SCENARIOS: &[Scenario] = &[
 
 #[test]
 fn every_holder_of_a_reference_follows_the_sheet_it_names() {
-    let table = include_str!("sheet-ops.tsv");
+    let table = include_str!("sheet-ops.tsv").replace("\r\n", "\n");
     let mut written = String::new();
     let start = holders(&budget());
     for (name, change) in SCENARIOS {
