@@ -171,7 +171,7 @@ file = "authored/render-pages.xlsx"
 check = "reference-grid"
 pages = [140]
 finding = "x 16/18 y 64/66 edges"
-issue = 725 # the headings of Excel are two page-sized images whose edges the grid reads (Q30)
+issue = 761 # the headings of Excel are two page-sized images whose edges the grid reads (Q30)
 
 
 # ---- Drawings (piece 5): charts, text boxes and the pages the formats take ----
@@ -197,7 +197,7 @@ file = "authored/budget.xlsx"
 check = "reference-grid"
 pages = [2]
 finding = "x 0/4 y 0/32 edges"
-issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
+issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
 
 [[known]]
 file = "authored/render-anchors.xlsx"
@@ -246,7 +246,7 @@ file = "excel/budget.xlsx"
 check = "reference-grid"
 pages = [2]
 finding = "x 0/4 y 0/32 edges"
-issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
+issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
 
 [[known]]
 file = "google/budget.xlsx"
@@ -260,7 +260,7 @@ file = "google/budget.xlsx"
 check = "reference-grid"
 pages = [2]
 finding = "x 0/14 y 0/30 edges"
-issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
+issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
 
 [[known]]
 file = "libreoffice/budget.xlsx"

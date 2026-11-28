@@ -19,7 +19,6 @@ use oxoffice_xlsx_oxml::{CellRange, CellRef};
 use crate::geometry::SheetGeometry;
 use crate::input::{DrawingContent, WorkbookInput};
 use crate::items::{ItemSource, Services, SheetItem};
-use crate::pages::print_titles;
 use crate::view::SheetView;
 
 fn points(emu: f64) -> f64 {
@@ -95,10 +94,11 @@ pub fn anchor_cells(g: &SheetGeometry, rect: Rect) -> CellRange {
 pub fn drawings_extent(sheet: &crate::input::SheetInput, g: &SheetGeometry) -> Option<CellRange> {
     let mut extent: Option<CellRange> = None;
     for drawing in &sheet.drawings {
-        if !drawing.anchor.prints {
+        if !printed(&drawing.anchor) {
             continue;
         }
-        let cells = anchor_cells(g, anchor_rect(g, &drawing.anchor));
+        let rect = anchor_rect(g, &drawing.anchor);
+        let cells = anchor_cells(g, rotated_bounds(rect, drawing.anchor.rotation));
         extent = Some(match extent {
             Some(so_far) => CellRange::new(
                 CellRef::new(0, 0),
@@ -111,6 +111,11 @@ pub fn drawings_extent(sheet: &crate::input::SheetInput, g: &SheetGeometry) -> O
         });
     }
     extent
+}
+
+/// Whether an object prints: not when its anchor says so, nor when it is hidden.
+fn printed(anchor: &Anchor) -> bool {
+    anchor.prints && !anchor.hidden
 }
 
 /// What an object that is not drawn is called in a diagnostic.
@@ -234,36 +239,13 @@ impl DrawingSource {
         }
         element
     }
-
-    /// Whether `cells` is a block of repeated print titles of a sheet that
-    /// goes on past them: objects are drawn where they lie, not repeated.
-    fn is_title_block(sheet: &SheetView<'_>, cells: &CellRange) -> bool {
-        let Some(text) = sheet.input.page_setup.print_titles.as_deref() else {
-            return false;
-        };
-        let titles = print_titles(text);
-        let past_rows = |last: u32| {
-            sheet.input.cells.last().is_some_and(|cell| cell.row > last)
-                || sheet.input.drawings.iter().any(|d| {
-                    anchor_cells(sheet.geometry, anchor_rect(sheet.geometry, &d.anchor))
-                        .last
-                        .row
-                        > last
-                })
-        };
-        let rows = titles
-            .rows
-            .is_some_and(|(a, b)| cells.first.row >= a && cells.last.row <= b && past_rows(b));
-        let columns = titles.columns.is_some_and(|(a, b)| {
-            cells.first.column >= a
-                && cells.last.column <= b
-                && sheet.input.cells.iter().any(|cell| cell.column > b)
-        });
-        rows || columns
-    }
 }
 
 impl ItemSource for DrawingSource {
+    fn draws_repeated_blocks(&self) -> bool {
+        false
+    }
+
     fn begin_workbook(&mut self, input: &WorkbookInput) {
         self.theme = input.theme.clone();
     }
@@ -272,7 +254,7 @@ impl ItemSource for DrawingSource {
         self.placed.clear();
         let name = &sheet.input.name;
         for (index, drawing) in sheet.input.drawings.iter().enumerate() {
-            if !drawing.anchor.prints {
+            if !printed(&drawing.anchor) {
                 continue;
             }
             match &drawing.content {
@@ -305,7 +287,10 @@ impl ItemSource for DrawingSource {
             if rect.width <= 0.0 || rect.height <= 0.0 {
                 continue;
             }
-            let cells = anchor_cells(sheet.geometry, rect);
+            let cells = anchor_cells(
+                sheet.geometry,
+                rotated_bounds(rect, drawing.anchor.rotation),
+            );
             self.placed.push(Placed { index, rect, cells });
         }
     }
@@ -317,7 +302,7 @@ impl ItemSource for DrawingSource {
         cells: &CellRange,
         out: &mut Vec<SheetItem>,
     ) {
-        if self.placed.is_empty() || Self::is_title_block(sheet, cells) {
+        if self.placed.is_empty() {
             return;
         }
         for placed in &self.placed {
@@ -497,6 +482,7 @@ mod tests {
             },
             name: "Picture 1".into(),
             prints: true,
+            hidden: false,
             crop: [0.0; 4],
             rotation: 0.0,
             flip_horizontal: false,
@@ -606,8 +592,11 @@ mod tests {
             .sum()
     }
 
-    /// A picture over rows 1 to 70 of a sheet that repeats rows 1 and 2.
-    fn picture_over_titles() -> oxoffice_layout::LayoutResult {
+    /// A 120-row sheet with `drawing` on it, its page setup changed by `edit`.
+    fn sheet_with(
+        drawing: Anchor,
+        edit: impl Fn(&mut oxoffice_xlsx_oxml::page_setup::PageSetup),
+    ) -> oxoffice_layout::LayoutResult {
         use crate::input::{CellInput, DrawingInput, SheetInput, ValueKind};
         use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
         let mut style = ResolvedStyle::default();
@@ -622,19 +611,14 @@ mod tests {
             style: Arc::clone(&style),
             stale: false,
         };
-        let setup = oxoffice_xlsx_oxml::page_setup::PageSetup {
-            print_titles: Some("S!$1:$2".into()),
-            ..Default::default()
-        };
+        let mut setup = oxoffice_xlsx_oxml::page_setup::PageSetup::default();
+        edit(&mut setup);
         let sheet = SheetInput {
             name: "S".into(),
             page_setup: setup,
             cells: (0..120).map(cell).collect(),
             drawings: vec![DrawingInput {
-                anchor: anchor(Placement::TwoCell {
-                    from: marker(1, 0.0, 0, 0.0),
-                    to: marker(3, 0.0, 69, 0.0),
-                }),
+                anchor: drawing,
                 content: DrawingContent::Picture {
                     data: Arc::new(vec![0x89, b'P', b'N', b'G']),
                     content_type: "image/png".into(),
@@ -649,6 +633,154 @@ mod tests {
         };
         let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
         crate::layout(&input, &mut fonts).unwrap()
+    }
+
+    /// A picture over rows 1 to 70 of a sheet that repeats rows 1 and 2.
+    fn picture_over_titles() -> oxoffice_layout::LayoutResult {
+        sheet_with(
+            anchor(Placement::TwoCell {
+                from: marker(1, 0.0, 0, 0.0),
+                to: marker(3, 0.0, 69, 0.0),
+            }),
+            |setup| setup.print_titles = Some("S!$1:$2".into()),
+        )
+    }
+
+    /// The first image of a page, with the groups round it: its rectangle and
+    /// the transforms and clips it sits under, outermost first.
+    fn first_image(
+        elements: &[PositionedElement],
+        path: &mut Vec<(Transform, Option<Rect>)>,
+    ) -> Option<Rect> {
+        for element in elements {
+            match element {
+                PositionedElement::Image { rect, .. } => return Some(*rect),
+                PositionedElement::Group(group) => {
+                    path.push((group.transform, group.clip.as_ref().and_then(Path::bounds)));
+                    if let Some(found) = first_image(&group.children, path) {
+                        return Some(found);
+                    }
+                    path.pop();
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_hidden_object_is_not_printed_nor_does_it_widen_the_used_range() {
+        let mut hidden = anchor(Placement::TwoCell {
+            from: marker(1, 0.0, 0, 0.0),
+            to: marker(3, 0.0, 5, 0.0),
+        });
+        let shown = sheet_with(hidden.clone(), |_| {});
+        assert_eq!(images(&shown.pages[0].elements), 1);
+        hidden.hidden = true;
+        let layout = sheet_with(hidden.clone(), |_| {});
+        assert_eq!(images(&layout.pages[0].elements), 0);
+        let sheet = crate::input::SheetInput {
+            drawings: vec![crate::input::DrawingInput {
+                anchor: hidden,
+                content: DrawingContent::Other("pic".into()),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(drawings_extent(&sheet, &geometry(&[])), None);
+        let mut unprinted = sheet.drawings[0].anchor.clone();
+        unprinted.hidden = false;
+        unprinted.prints = false;
+        let sheet = crate::input::SheetInput {
+            drawings: vec![crate::input::DrawingInput {
+                anchor: unprinted,
+                content: DrawingContent::Other("pic".into()),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(drawings_extent(&sheet, &geometry(&[])), None);
+    }
+
+    #[test]
+    fn a_picture_is_drawn_when_a_manual_break_leaves_the_first_page_inside_the_title_rows() {
+        // Titles are rows 1 to 8 and a break after row 8: page 1 is the titles
+        // themselves, and the picture over rows 2 to 7 is on it.
+        let layout = sheet_with(
+            anchor(Placement::TwoCell {
+                from: marker(1, 0.0, 1, 0.0),
+                to: marker(3, 0.0, 6, 0.0),
+            }),
+            |setup| {
+                setup.print_titles = Some("S!$1:$8".into());
+                setup.row_breaks = vec![oxoffice_xlsx_oxml::page_setup::PageBreak {
+                    id: 8,
+                    min: 0,
+                    max: 0,
+                    manual: true,
+                }];
+            },
+        );
+        assert_eq!(images(&layout.pages[0].elements), 1);
+    }
+
+    #[test]
+    fn crop_rotation_and_flips_place_the_image_in_its_anchor() {
+        let at = |edit: &dyn Fn(&mut Anchor)| {
+            let mut anchor = anchor(Placement::TwoCell {
+                from: marker(1, 0.0, 1, 0.0),
+                to: marker(3, 0.0, 6, 0.0),
+            });
+            edit(&mut anchor);
+            let layout = sheet_with(anchor, |_| {});
+            let mut path = Vec::new();
+            let image = first_image(&layout.pages[0].elements, &mut path).expect("an image");
+            (image, path)
+        };
+        // The anchor is x 53..159, y 14..84 on the sheet (columns of 53 points),
+        // at (50, 54) on the paper.
+        let (plain, path) = at(&|_| {});
+        assert_eq!(
+            (plain.x, plain.y, plain.width, plain.height),
+            (103.0, 68.0, 106.0, 70.0)
+        );
+        assert!(path.iter().all(|(t, _)| t.a == 1.0 && t.b == 0.0));
+        // A crop of 25 % left and 25 % right keeps the middle half: the image
+        // is twice as wide as the anchor and starts half an anchor before it.
+        let (cropped, path) = at(&|a| a.crop = [0.25, 0.0, 0.25, 0.1]);
+        assert_eq!((cropped.x, cropped.width), (53.0 - 106.0 / 2.0, 212.0));
+        assert!((cropped.height - 70.0 / 0.9).abs() < 1e-9);
+        let clip = path.iter().find_map(|(_, clip)| *clip).expect("a clip");
+        assert_eq!((clip.x, clip.width), (53.0, 106.0));
+        // A flip mirrors about the anchor's middle: x -> 53 + 159 - x.
+        let (_, path) = at(&|a| a.flip_horizontal = true);
+        let flip = path.iter().find(|(t, _)| t.a == -1.0).expect("a flip").0;
+        assert_eq!((flip.d, flip.e), (1.0, 212.0));
+        let (_, path) = at(&|a| a.flip_vertical = true);
+        let flip = path.iter().find(|(t, _)| t.d == -1.0).expect("a flip").0;
+        assert_eq!((flip.a, flip.f), (1.0, 98.0));
+        // A turn of 30 degrees is outside the flip.
+        let (_, path) = at(&|a| {
+            a.rotation = 30.0;
+            a.flip_horizontal = true;
+        });
+        let turn = path.iter().position(|(t, _)| (t.b - 0.5).abs() < 1e-9);
+        let flip = path.iter().position(|(t, _)| t.a == -1.0);
+        assert!(turn.unwrap() < flip.unwrap(), "{path:?}");
+    }
+
+    #[test]
+    fn a_turned_object_is_asked_for_by_the_blocks_its_turned_box_reaches() {
+        // A tall thin picture that a quarter turn makes wide: its turned box
+        // reaches the columns beside it.
+        let g = geometry(&[]);
+        let rect = Rect {
+            x: 76.0,
+            y: 0.0,
+            width: 20.0,
+            height: 300.0,
+        };
+        let straight = anchor_cells(&g, rect);
+        let turned = anchor_cells(&g, rotated_bounds(rect, 90.0));
+        assert!(turned.last.column > straight.last.column);
     }
 
     #[test]

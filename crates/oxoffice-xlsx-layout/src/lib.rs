@@ -615,6 +615,9 @@ pub fn layout_with(
                 .collect();
             for source in &mut sources {
                 for (part, block) in plan.parts.iter().zip(&block_regions) {
+                    if part.repeated && !source.draws_repeated_blocks() {
+                        continue;
+                    }
                     items.clear();
                     source.items(&view, &mut services, &part.cells, &mut items);
                     elements.extend(items.iter().flat_map(|item| clip_to_page(item, block)));
@@ -769,11 +772,13 @@ pub(crate) mod tests {
                             cells: at(0),
                             origin: (10.0, 10.0),
                             limit: None,
+                            repeated: false,
                         },
                         PlanPart {
                             cells: at(2),
                             origin: (10.0, 100.0),
                             limit: None,
+                            repeated: false,
                         },
                     ],
                     scale: 0.5,

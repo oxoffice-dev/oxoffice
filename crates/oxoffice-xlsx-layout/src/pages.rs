@@ -84,7 +84,23 @@ pub fn heading_size(setup: &PageSetup, last_row: u32, row_height: f64) -> (f64, 
 
 /// The headings of a sheet, from the rows it prints: the same on every page.
 pub(crate) fn headings_of(sheet: &SheetView<'_>, first_row: u32) -> (f64, f64) {
-    let last_row = sheet.input.cells.last().map_or(first_row, |cell| cell.row);
+    // The last row of the print area, or of the cells when it runs to the end
+    // of the sheet or there is none: a heading column is as wide as the digits
+    // of the last row printed, filled or not.
+    let cells_last = sheet.input.cells.last().map_or(first_row, |cell| cell.row);
+    let last_row = sheet
+        .input
+        .print_ranges
+        .iter()
+        .map(|range| {
+            if range.last.row >= MAX_ROWS - 1 {
+                cells_last
+            } else {
+                range.last.row
+            }
+        })
+        .max()
+        .unwrap_or(cells_last);
     let row = sheet.geometry.row_height(first_row).max(14.0);
     heading_size(&sheet.input.page_setup, last_row, row)
 }
@@ -180,27 +196,36 @@ fn pages_at(
         let scaled = Axis {
             room,
             scale: s,
-            titles: None,
             manual: Vec::new(),
             ..*axis
         };
         return scaled.bands(pages as usize + 1).len() <= pages as usize;
     }
-    // Columns: a unit costs its scaled width rounded up, plus one.
+    // Columns: a unit costs its scaled width rounded up, plus one. The title
+    // columns are printed again on every page that starts after them.
     let capacity = printable - heading * s;
-    let (mut pages_used, mut filled) = (1u32, 0.0);
-    for unit in axis.first..=axis.last {
+    let cost_of = |unit: u32| {
         let width = (axis.start)(unit + 1) - (axis.start)(unit);
         if width <= 0.0 {
+            0.0
+        } else {
+            (width * s).ceil() + 1.0
+        }
+    };
+    let title_cost: f64 = axis.titles.map_or(0.0, |(a, b)| (a..=b).map(cost_of).sum());
+    let (mut pages_used, mut filled) = (1u32, 0.0);
+    for unit in axis.first..=axis.last {
+        let cost = cost_of(unit);
+        if cost == 0.0 {
             continue;
         }
-        let cost = (width * s).ceil() + 1.0;
         if filled > 0.0 && filled + cost > capacity {
             pages_used += 1;
-            filled = 0.0;
             if pages_used > pages {
                 return false;
             }
+            let repeats = axis.titles.is_some_and(|(_, last)| unit > last);
+            filled = if repeats { title_cost } else { 0.0 };
         }
         filled += cost;
     }
@@ -295,8 +320,8 @@ impl BreakRule for PageBreaks {
         };
         let scale = if setup.fit_to_page {
             fit_scale(
-                &column_axis(0.0, 1.0, Vec::new(), None),
-                &row_axis(0.0, 1.0, Vec::new(), None),
+                &column_axis(0.0, 1.0, Vec::new(), titles.columns),
+                &row_axis(0.0, 1.0, Vec::new(), titles.rows),
                 page,
                 setup,
                 heading,
@@ -417,6 +442,7 @@ impl PageBreaks {
                     ),
                     origin: (left + heading.0 * scale, top + heading.1 * scale),
                     limit,
+                    repeated: true,
                 });
             }
             if let Some(rows) = title_rows {
@@ -424,6 +450,7 @@ impl PageBreaks {
                     cells: CellRange::new(CellRef::new(rows.0, c0), CellRef::new(rows.1, c1)),
                     origin: (body_x, top + heading.1 * scale),
                     limit,
+                    repeated: true,
                 });
             }
             if let Some(columns) = title_columns {
@@ -431,12 +458,14 @@ impl PageBreaks {
                     cells: CellRange::new(CellRef::new(r0, columns.0), CellRef::new(r1, columns.1)),
                     origin: (left + heading.0 * scale, body_y),
                     limit,
+                    repeated: true,
                 });
             }
             parts.push(PlanPart {
                 cells: body,
                 origin: (body_x, body_y),
                 limit,
+                repeated: false,
             });
             PagePlan { parts, scale }
         };
@@ -488,25 +517,27 @@ mod tests {
         }
     }
 
-    /// `columns` columns of 76 points and `rows` rows of 14: the cells of the
-    /// `render-pages` sheets, with `edit` changing the page setup.
-    fn cut(columns: u32, rows: u32, range: &str, edit: impl Fn(&mut PageSetup)) -> Vec<String> {
-        let mut setup = PageSetup::default();
-        edit(&mut setup);
-        let input = SheetInput {
+    /// The plans of `range` on a sheet of columns of 76 points and rows of 14,
+    /// with `edit` changing the sheet's input (its page setup, its cells).
+    fn plans(range: &str, edit: impl Fn(&mut SheetInput)) -> Vec<PagePlan> {
+        let mut input = SheetInput {
             name: "S".into(),
-            page_setup: setup,
             ..SheetInput::default()
         };
+        edit(&mut input);
         let geometry = SheetGeometry::new(
             Runs::new(MAX_COLUMNS, 76.0, &[]),
             Runs::new(MAX_ROWS, 14.0, &[]),
         );
         let normal = ResolvedStyle::default();
         let view = SheetView::new(&input, &geometry, &[], &normal, &[]);
+        PageBreaks.cut(&view, &CellRange::parse(range).unwrap(), &letter())
+    }
+
+    /// The pages of `range` as their cells, a page's repeated titles after `+`.
+    fn cut(columns: u32, rows: u32, range: &str, edit: impl Fn(&mut PageSetup)) -> Vec<String> {
         let _ = (columns, rows);
-        PageBreaks
-            .cut(&view, &CellRange::parse(range).unwrap(), &letter())
+        plans(range, |input| edit(&mut input.page_setup))
             .iter()
             .map(|plan| {
                 let body = plan.parts.last().unwrap().cells;
@@ -689,5 +720,130 @@ mod tests {
             }
         );
         assert_eq!(print_titles("Budget!$3:$3").rows, Some((2, 2)));
+    }
+
+    #[test]
+    fn a_fit_counts_the_room_the_print_titles_take() {
+        // 150 rows 3 pages tall with rows 1 and 2 repeated: the pages that
+        // follow the first hold two rows less, so the fit goes below the 97 %
+        // that holds 150 rows without them.
+        let fitted = |edit: fn(&mut PageSetup)| cut(6, 150, "A1:F150", edit);
+        let tall = fitted(|s| {
+            s.fit_to_page = true;
+            s.fit_to_width = 1;
+            s.fit_to_height = 3;
+            s.print_titles = Some("S!$1:$2".into());
+        });
+        assert_eq!(tall.len(), 3, "{tall:?}");
+        // Columns: 20 columns 2 pages wide with column A repeated.
+        let wide = cut(20, 1, "A1:T1", |s| {
+            s.fit_to_page = true;
+            s.fit_to_width = 2;
+            s.fit_to_height = 1;
+            s.print_titles = Some("S!$A:$A".into());
+        });
+        assert_eq!(wide.len(), 2, "{wide:?}");
+        // The same fit without titles is a larger scale.
+        let scale = |titles: bool| {
+            plans("A1:F150", |input| {
+                input.page_setup.fit_to_page = true;
+                input.page_setup.fit_to_width = 1;
+                input.page_setup.fit_to_height = 3;
+                if titles {
+                    input.page_setup.print_titles = Some("S!$1:$2".into());
+                }
+            })[0]
+                .scale
+        };
+        assert!(scale(true) < scale(false));
+    }
+
+    #[test]
+    fn a_sheet_that_fits_is_not_shrunk_and_a_fit_of_nothing_is_no_fit() {
+        let scale = |edit: fn(&mut PageSetup)| plans("A1:C3", |i| edit(&mut i.page_setup))[0].scale;
+        assert_eq!(
+            scale(|s| {
+                s.fit_to_page = true;
+            }),
+            1.0
+        );
+        assert_eq!(
+            scale(|s| {
+                s.fit_to_page = true;
+                s.fit_to_width = 0;
+                s.fit_to_height = 0;
+            }),
+            1.0
+        );
+        // Over a big sheet too: both automatic leaves the scale at 100 %.
+        let big = plans("A1:T150", |i| {
+            i.page_setup.fit_to_page = true;
+            i.page_setup.fit_to_width = 0;
+            i.page_setup.fit_to_height = 0;
+        });
+        assert_eq!(big[0].scale, 1.0);
+        assert_eq!(big.len(), 4 * 4);
+    }
+
+    #[test]
+    fn rows_that_round_to_the_room_fit_and_the_scale_is_kept_between_10_and_400() {
+        // 52 rows of 13.16 points are 684.3: they fit a 684-point page.
+        let pages = cut(6, 150, "A1:F150", |s| s.scale = 94);
+        assert_eq!(pages[0], "A1:F52");
+        assert_eq!(
+            scale_of(&PageSetup {
+                scale: 5,
+                ..PageSetup::default()
+            }),
+            0.1
+        );
+        assert_eq!(
+            scale_of(&PageSetup {
+                scale: 900,
+                ..PageSetup::default()
+            }),
+            4.0
+        );
+        assert_eq!(
+            scale_of(&PageSetup {
+                scale: 0,
+                ..PageSetup::default()
+            }),
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_centred_block_at_a_scale_starts_at_the_whole_unit_nearest_the_middle() {
+        // 20 rows at 50 %: 54 points are 108 units, the room is 1368 units,
+        // the block 280 and its two last points: 108 + 543 units, 325.5 points.
+        let plan = &plans("A1:D20", |i| {
+            i.page_setup.vertical_centered = true;
+            i.page_setup.scale = 50;
+        })[0];
+        assert_eq!(plan.parts[0].origin.1, 325.5);
+    }
+
+    #[test]
+    fn headings_and_titles_both_push_the_body_down_and_the_heading_follows_the_last_row_printed() {
+        let plans = plans("A1:C120", |i| {
+            i.page_setup.headings = true;
+            i.page_setup.print_titles = Some("S!$1:$2".into());
+        });
+        // The heading row (14) and the two title rows (28) sit over the body.
+        let second = plans[1].parts.last().unwrap();
+        assert_eq!(second.origin.1, 54.0 + 14.0 + 28.0);
+        // The heading column is as wide as the digits of the last row of the
+        // print area (3), though the cells end at row 3.
+        let area = super::tests::plans("A1:C120", |i| {
+            i.page_setup.headings = true;
+            i.print_ranges = vec![CellRange::parse("A1:C120").unwrap()];
+            i.cells = vec![crate::input::CellInput {
+                row: 2,
+                column: 0,
+                ..Default::default()
+            }];
+        });
+        assert_eq!(area[0].parts[0].origin.0, 50.0 + 29.0);
     }
 }

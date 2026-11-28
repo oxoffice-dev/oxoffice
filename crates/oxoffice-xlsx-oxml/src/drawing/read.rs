@@ -66,6 +66,8 @@ pub struct Anchor {
     pub name: String,
     /// `clientData fPrintsWithSheet`, true by default.
     pub prints: bool,
+    /// `cNvPr hidden`: a hidden object is not printed.
+    pub hidden: bool,
     /// The crop of a picture (`a:srcRect`), as fractions of the image, in
     /// the order left, top, right, bottom.
     pub crop: [f64; 4],
@@ -140,9 +142,13 @@ fn read_anchor(anchor: &Element) -> Option<Anchor> {
         return None;
     };
     let object = object_of(anchor)?;
-    let name = descendant(object, "cNvPr")
+    let properties = descendant(object, "cNvPr");
+    let name = properties
         .and_then(|properties| properties.tag.get("name"))
         .unwrap_or_default();
+    let hidden = properties
+        .and_then(|properties| properties.tag.bool("hidden"))
+        .unwrap_or(false);
     let kind = if object.tag.is("pic") {
         let embed = descendant(object, "blip")
             .and_then(|blip| blip.tag.get_prefixed("embed"))
@@ -173,6 +179,7 @@ fn read_anchor(anchor: &Element) -> Option<Anchor> {
         kind,
         name,
         prints,
+        hidden,
         crop,
         rotation: transform
             .and_then(|xfrm| xfrm.tag.f64("rot"))
@@ -207,7 +214,7 @@ mod tests {
 <xdr:wsDr xmlns:xdr="urn:xdr" xmlns:a="urn:a" xmlns:r="urn:r" xmlns:c="urn:c">
 <xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>1</xdr:col><xdr:colOff>12700</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
 <xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>25400</xdr:rowOff></xdr:to>
-<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Picture 1"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:srcRect l="10000" t="5000"/></xdr:blipFill>
+<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Picture 1" hidden="1"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:srcRect l="10000" t="5000"/></xdr:blipFill>
 <xdr:spPr><a:xfrm rot="1800000" flipH="1"><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm></xdr:spPr></xdr:pic><xdr:clientData fPrintsWithSheet="0"/></xdr:twoCellAnchor>
 <xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="254000" cy="127000"/>
 <xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="3" name="Chart 2"/></xdr:nvGraphicFramePr><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>
@@ -246,6 +253,7 @@ mod tests {
         assert_eq!(picture.crop, [0.1, 0.05, 0.0, 0.0]);
         assert_eq!(picture.rotation, 30.0);
         assert!(picture.flip_horizontal && !picture.flip_vertical && !picture.prints);
+        assert!(picture.hidden && !anchors[1].hidden);
         assert_eq!(
             anchors[1].kind,
             ObjectKind::Chart {

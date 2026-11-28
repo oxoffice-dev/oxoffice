@@ -43,6 +43,9 @@ pub struct PlanPart {
     /// the page shows: a column wider than the page, or a row taller than it,
     /// is cut there. `None` shows the cells whole.
     pub limit: Option<(f64, f64)>,
+    /// A block of print titles repeated on a page that starts after them: what
+    /// is drawn where it lies (pictures, charts) is not drawn in it again.
+    pub repeated: bool,
 }
 
 /// A page: the blocks it holds (the body, the print titles repeated before
@@ -160,6 +163,7 @@ impl BreakRule for SimpleBreaks {
                         cells: CellRange::new(CellRef::new(r0, c0), CellRef::new(r1, c1)),
                         origin: (page.left, page.top),
                         limit: None,
+                        repeated: false,
                     }],
                     scale: 1.0,
                 });

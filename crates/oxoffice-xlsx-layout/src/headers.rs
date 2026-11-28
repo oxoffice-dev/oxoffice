@@ -453,7 +453,7 @@ impl HeaderFooterDecorator {
             if header && count == 1.0 {
                 // A header taller than the margin sits on the body's top edge.
                 let bottom = edge + total;
-                if bottom > info.page.top {
+                if bottom >= info.page.top {
                     baselines[0] = info.page.top;
                 }
             }
@@ -675,5 +675,108 @@ mod tests {
         assert_eq!(parse_date("2026-11-28T09:05:00+01:00").unwrap().minute, 5);
         assert!(parse_date("28/11/2026").is_none());
         assert!(parse_date("2026-13-01").is_none());
+    }
+
+    use crate::input::{CellInput, SheetInput, ValueKind, WorkbookInput};
+    use oxoffice_layout::PositionedElement;
+    use oxoffice_xlsx_oxml::page_setup::{PageMargins, PageSetup};
+    use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
+    use std::sync::Arc;
+
+    /// A one-cell sheet with `header` for its odd header and `footer`.
+    fn laid(
+        header: &str,
+        footer: &str,
+        margins: Option<PageMargins>,
+        date: Option<&str>,
+    ) -> oxoffice_layout::LayoutResult {
+        let mut style = ResolvedStyle::default();
+        style.font.name = Some("Calibri".into());
+        style.font.size = Some(11.0);
+        let style = Arc::new(style);
+        let mut setup = PageSetup {
+            margins,
+            ..PageSetup::default()
+        };
+        setup.header_footer.odd_header = Some(header.to_owned());
+        setup.header_footer.odd_footer = Some(footer.to_owned());
+        let sheet = SheetInput {
+            name: "S".into(),
+            page_setup: setup,
+            cells: vec![CellInput {
+                row: 0,
+                column: 0,
+                text: "x".into(),
+                kind: ValueKind::Text,
+                style: Arc::clone(&style),
+                stale: false,
+            }],
+            ..SheetInput::default()
+        };
+        let input = WorkbookInput {
+            sheets: vec![sheet],
+            normal: style,
+            date: date.map(str::to_owned),
+            ..WorkbookInput::default()
+        };
+        let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
+        crate::layout(&input, &mut fonts).unwrap()
+    }
+
+    fn baselines(layout: &oxoffice_layout::LayoutResult, text: &str) -> Vec<f64> {
+        layout.pages[0]
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                PositionedElement::Text(run) if run.text == text => Some(run.origin.y),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_header_taller_than_its_margin_sits_on_the_top_edge_of_the_body() {
+        // A 24-point line from a header margin of 0.1 inch does not fit over a
+        // body that starts at 0.5 inch: its baseline is the body's top, 36.
+        let margins = |header: f64| {
+            Some(PageMargins {
+                left: 0.7,
+                right: 0.7,
+                top: 0.5,
+                bottom: 0.5,
+                header,
+                footer: 0.3,
+            })
+        };
+        let tall = laid("&24Big", "", margins(0.1), None);
+        assert_eq!(baselines(&tall, "Big"), [36.0]);
+        // A line that fits over the body is on its own baseline.
+        let small = laid("&11Small", "", margins(0.1), None);
+        let at = baselines(&small, "Small")[0];
+        assert!(at < 36.0, "{at}");
+    }
+
+    #[test]
+    fn a_date_code_with_no_date_prints_nothing_and_says_so() {
+        let messages = |layout: &oxoffice_layout::LayoutResult| -> Vec<String> {
+            layout
+                .diagnostics
+                .iter()
+                .map(|d| d.message.clone())
+                .collect()
+        };
+        for code in ["&D", "&T"] {
+            let layout = laid(&format!("&L{code}"), "", None, None);
+            assert!(
+                messages(&layout)
+                    .iter()
+                    .any(|m| m.contains("&D and &T print nothing")),
+                "{code}"
+            );
+            let dated = laid(&format!("&L{code}"), "", None, Some("2027-03-04T08:09"));
+            assert!(!messages(&dated).iter().any(|m| m.contains("print nothing")));
+        }
+        let dated = laid("&L&D &T", "", None, Some("2027-03-04T08:09"));
+        assert_eq!(baselines(&dated, "3/4/27 8:09").len(), 1);
     }
 }
