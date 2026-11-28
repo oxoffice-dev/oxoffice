@@ -118,6 +118,8 @@ pub(crate) struct Eval<'r, 'a> {
     /// Whether references and arrays are kept whole: an array or dynamic
     /// formula, or an argument that asks for an array.
     array_mode: bool,
+    /// A plain (non-array, non-dynamic) formula: legacy implicit intersection.
+    plain: bool,
     pub needs: Vec<CellAddress>,
     /// The names `LET` binds, innermost last.
     locals: Vec<(String, Operand)>,
@@ -138,6 +140,7 @@ impl<'r, 'a> Eval<'r, 'a> {
             home,
             offset: entry.offset,
             array_mode: !matches!(entry.kind, EntryKind::Plain),
+            plain: matches!(entry.kind, EntryKind::Plain),
             needs: Vec::new(),
             locals: Vec::new(),
             reads: tree.dynamic.then(Vec::new),
@@ -665,6 +668,18 @@ impl<'r, 'a> Eval<'r, 'a> {
                 ArgKind::Range => {
                     let operand = self.eval(expr)?;
                     Staged::Fixed(self.items_of(operand)?)
+                }
+                // A plain cell's TRANSPOSE reads its range through the
+                // implicit intersection, as Excel shows it (`@D1:D3`).
+                ArgKind::Array if self.plain && def.name == "TRANSPOSE" => {
+                    let saved = std::mem::replace(&mut self.array_mode, false);
+                    let value = self.eval(expr).and_then(|operand| self.scalar_of(operand));
+                    self.array_mode = saved;
+                    Staged::Fixed(Arg::Array(Arc::new(ArrayValue {
+                        rows: 1,
+                        columns: 1,
+                        data: vec![value?],
+                    })))
                 }
                 ArgKind::Array => {
                     let saved = std::mem::replace(&mut self.array_mode, true);
