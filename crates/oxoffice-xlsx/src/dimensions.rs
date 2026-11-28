@@ -182,24 +182,9 @@ pub struct HiddenRow {
 
 /// The tag of the row that opens `bytes`, without its cells.
 fn row_tag(bytes: &[u8]) -> Option<CT_Row> {
-    let mut quote = None;
-    let end = bytes.iter().position(|&byte| match (quote, byte) {
-        (None, b'"' | b'\'') => {
-            quote = Some(byte);
-            false
-        }
-        (Some(open), _) if open == byte => {
-            quote = None;
-            false
-        }
-        (None, b'>') => true,
-        _ => false,
-    })?;
-    let mut tag = bytes[..end].to_vec();
-    if tag.last() == Some(&b'/') {
-        tag.pop();
-    }
-    tag.extend_from_slice(b"/>");
+    let start = oxoffice_core::xml_element::start_tag(bytes).ok()?;
+    let mut tag = bytes[..start.attributes_end].to_vec();
+    tag.extend_from_slice(format!("></{}>", start.name).as_bytes());
     CT_Row::parse(&tag).ok()
 }
 
