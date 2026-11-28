@@ -10,6 +10,15 @@ pub fn paper_points(id: u32) -> Option<(f64, f64)> {
     let millimetres = |w: f64, h: f64| Some((w * MM, h * MM));
     match id {
         1 | 2 | 18 => inches(8.5, 11.0),
+        // The ISO envelopes and B sizes of the id table.
+        27 => millimetres(110.0, 220.0),
+        28 => millimetres(162.0, 229.0),
+        30 => millimetres(229.0, 324.0),
+        31 => millimetres(114.0, 162.0),
+        33 | 42 => millimetres(250.0, 353.0),
+        34 => millimetres(176.0, 250.0),
+        35 => millimetres(125.0, 176.0),
+        43 => millimetres(100.0, 148.0),
         3 => inches(11.0, 17.0),
         4 => inches(17.0, 11.0),
         5 => inches(8.5, 14.0),
@@ -29,6 +38,24 @@ pub fn paper_points(id: u32) -> Option<(f64, f64)> {
     }
 }
 
+/// A paper dimension written as `210mm`, `8.5in`, `21cm` or `600pt`, in points.
+pub fn dimension_points(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))?;
+    let (number, unit) = text.split_at(split);
+    let value: f64 = number.parse().ok()?;
+    let points = match unit.trim() {
+        "mm" => value * MM,
+        "cm" => value * MM * 10.0,
+        "in" => value * INCH,
+        "pt" => value,
+        "pc" => value * 12.0,
+        "pi" => value * 12.0,
+        _ => return None,
+    };
+    (points > 0.0).then_some(points)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,5 +67,8 @@ mod tests {
         assert!((width - 595.2756).abs() < 1e-3 && (height - 841.8898).abs() < 1e-3);
         assert_eq!(paper_points(8), Some((842.0, 1191.0)));
         assert_eq!(paper_points(0), None);
+        assert!((dimension_points("200mm").unwrap() - 566.929).abs() < 1e-3);
+        assert_eq!(dimension_points("8.5in"), Some(612.0));
+        assert_eq!(dimension_points("12"), None);
     }
 }

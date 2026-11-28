@@ -133,10 +133,22 @@ fn margins(setup: &PageSetup) -> (f64, f64, f64, f64) {
 
 /// The paper and printable area of a sheet's pages.
 pub fn page_box(setup: &PageSetup, sheet: &str, diagnostics: &mut Diagnostics) -> PageBox {
-    let (width, height) = paper_points(setup.paper_size).unwrap_or_else(|| {
-        paginate::unknown_paper(sheet, setup.paper_size, diagnostics);
-        (612.0, 792.0)
-    });
+    let custom = setup
+        .paper_width
+        .as_deref()
+        .and_then(paper::dimension_points)
+        .zip(
+            setup
+                .paper_height
+                .as_deref()
+                .and_then(paper::dimension_points),
+        );
+    let (width, height) = custom
+        .or_else(|| paper_points(setup.paper_size))
+        .unwrap_or_else(|| {
+            paginate::unknown_paper(sheet, setup.paper_size, diagnostics);
+            (612.0, 792.0)
+        });
     let (width, height) = if setup.orientation == Orientation::Landscape {
         (height, width)
     } else {
@@ -962,7 +974,14 @@ pub(crate) mod tests {
         assert!((a4.width - 841.8898).abs() < 1e-3);
         assert!((a4.top - 54.2756).abs() < 1e-3);
         setup.paper_size = 999;
-        assert_eq!(page_box(&setup, "S", &mut diagnostics).width, 792.0);
+        setup.orientation = Orientation::Portrait;
+        assert_eq!(page_box(&setup, "S", &mut diagnostics).width, 612.0);
+        assert_eq!(diagnostics.len(), 1);
+        // A custom paper (`paperWidth`, `paperHeight`) is read first.
+        setup.paper_width = Some("200mm".into());
+        setup.paper_height = Some("300mm".into());
+        let custom = page_box(&setup, "S", &mut diagnostics);
+        assert!((custom.width - 566.93).abs() < 0.01 && (custom.height - 850.39).abs() < 0.01);
         assert_eq!(diagnostics.len(), 1);
     }
 }
