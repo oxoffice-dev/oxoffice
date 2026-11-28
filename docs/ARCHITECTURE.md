@@ -77,8 +77,10 @@ crates/
   oxoffice-xlsx-layout   the render: a workbook's printed sheets as plain data
                          in, pages out: the geometry of the grid in points,
                          fills, borders and one line of text for each cell,
-                         the cut into pages (one pull request of the series
-                         of #725 adds a piece, each behind its own module)
+                         the cut into pages (scale, fit, breaks, titles),
+                         headers, footers, gridlines, headings, pictures and
+                         charts (a piece of the series of #725 for each, each
+                         behind its own module)
   oxoffice-xlsx          the facade: Workbook, Worksheet, WorksheetMut, Cell;
                          open and save without loss, refusals told by
                          content; cells read with their displayed text and
@@ -201,7 +203,8 @@ render:
   Word        facade ─→ docx-layout (flow, pagination) ─→ layout output
   PowerPoint  facade ─→ pptx-layout (inheritance) ─→ pptx-render ─→ layout output
   Excel       facade (feature `render`: a plain WorkbookInput of the printed
-              ranges) ─→ xlsx-layout (geometry, sheet layer, paginator) ─→ layout output
+              ranges, with its drawings) ─→ xlsx-layout (geometry, sheet layer,
+              paginator, page decorators; charts through oxoffice-chart) ─→ layout output
   layout output ─→ oxoffice-pdf ─→ PDF, or rasterised PNG
 ```
 

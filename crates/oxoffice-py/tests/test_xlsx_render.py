@@ -46,3 +46,34 @@ def test_the_images_are_drawn_from_the_fonts_the_caller_passed_like_the_pdf():
     assert wb.render_all_pages(36, fonts=mono)[0] == with_font
     assert wb.render_pages([0], 36, fonts=mono)[0] == with_font
     assert wb.to_pdf(fonts=mono) != wb.to_pdf()
+
+
+def _with_header(date_code="&amp;D &amp;T"):
+    """`review` with a header that prints the date, written into its first sheet."""
+    import io
+    import zipfile
+
+    source = zipfile.ZipFile(CORPUS / "excel" / "review.xlsx")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as package:
+        for name in source.namelist():
+            data = source.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                text = data.decode().replace(
+                    "<legacyDrawing", f"<headerFooter><oddHeader>&amp;R{date_code}</oddHeader></headerFooter><legacyDrawing"
+                )
+                data = text.encode()
+            package.writestr(name, data)
+    return oxlsx.Workbook.from_bytes(out.getvalue())
+
+
+def test_the_date_of_a_header_is_the_one_given_and_a_bad_date_raises():
+    wb = _with_header()
+    assert wb.to_pdf(date="2027-03-04T08:09", bundled_fonts_only=True) != wb.to_pdf(
+        date="2027-03-05T08:09", bundled_fonts_only=True
+    )
+    assert wb.to_pdf(date="2027-03-04", bundled_fonts_only=True) == wb.to_pdf(
+        date="2027-03-04", bundled_fonts_only=True
+    )
+    with pytest.raises(ValueError, match="is not ISO 8601"):
+        wb.to_pdf(date="4 March 2027")

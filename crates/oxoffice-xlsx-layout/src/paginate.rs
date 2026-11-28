@@ -11,6 +11,7 @@ use oxoffice_layout::PositionedElement;
 use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
+use crate::input::WorkbookInput;
 use crate::items::{Diagnostics, PageRegion, Services};
 use crate::view::SheetView;
 
@@ -38,6 +39,10 @@ pub struct PlanPart {
     /// The paper point, in points from the top-left of the page, where the top-left
     /// of the block's first cell goes.
     pub origin: (f64, f64),
+    /// The most of the block, in sheet points from its first cell's top-left,
+    /// the page shows: a column wider than the page, or a row taller than it,
+    /// is cut there. `None` shows the cells whole.
+    pub limit: Option<(f64, f64)>,
 }
 
 /// A page: the blocks it holds (the body, the print titles repeated before
@@ -68,6 +73,11 @@ pub struct PageInfo<'a> {
     /// Where each block of the page is and what moves it to the paper.
     pub region: &'a PageRegion,
     pub view: &'a SheetView<'a>,
+    /// The pages of the whole render: `&N` and the odd and even pages count
+    /// over the export, as Excel's export of a workbook does.
+    pub total_pages: usize,
+    /// The workbook: its modified date and file name.
+    pub workbook: &'a WorkbookInput,
 }
 
 /// Draws on a page what belongs to the page, not to a cell: header, footer,
@@ -149,6 +159,7 @@ impl BreakRule for SimpleBreaks {
                     parts: vec![PlanPart {
                         cells: CellRange::new(CellRef::new(r0, c0), CellRef::new(r1, c1)),
                         origin: (page.left, page.top),
+                        limit: None,
                     }],
                     scale: 1.0,
                 });
@@ -209,6 +220,7 @@ mod tests {
             cells: Vec::new(),
             merges: Vec::new(),
             print_ranges: Vec::new(),
+            ..SheetInput::default()
         };
         let geometry = SheetGeometry::new(
             Runs::new(MAX_COLUMNS, default_width, columns),

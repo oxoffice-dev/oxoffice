@@ -53,13 +53,16 @@ pub(crate) fn resolve(
             .and_then(|element| element.child(local))
             .map(|element| xstring::decode(&element.text()).into_owned())
     };
+    // A name written twice for one sheet (XlsxWriter does, when a print area is
+    // redefined): the last one is what Excel keeps.
     let print_name = |name: &str| {
         workbook
             .defined_names()
-            .find(|defined| {
+            .filter(|defined| {
                 defined.local_sheet_id() == u32::try_from(position).ok()
                     && defined.name().eq_ignore_ascii_case(name)
             })
+            .last()
             .map(|defined| defined.text())
     };
     let attribute = |name: &str| setup.and_then(|element| element.tag.get(name));

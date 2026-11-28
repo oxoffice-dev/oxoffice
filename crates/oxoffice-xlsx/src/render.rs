@@ -61,9 +61,36 @@ pub struct RenderOptions {
     /// render is the same on every machine, and characters they lack are
     /// drawn as empty boxes, which a diagnostic names.
     pub bundled_fonts_only: bool,
+    /// The date `&D` and `&T` print in a header or footer, ISO 8601 (`2026-11-28`
+    /// or `2026-11-28T15:27:00`). By default the workbook's last-modified date:
+    /// the render never reads the clock, so the same file gives the same PDF.
+    pub date: Option<String>,
+    /// The file name `&F` prints, and the folder `&Z` prints. By default those
+    /// of the path the workbook was opened from; nothing (and a diagnostic)
+    /// when it was opened from bytes.
+    pub file_name: Option<String>,
+    pub file_folder: Option<String>,
 }
 
 impl RenderOptions {
+    /// These options with `date` set.
+    pub fn with_date(mut self, date: impl Into<String>) -> Self {
+        self.date = Some(date.into());
+        self
+    }
+
+    /// These options with `file_name` set.
+    pub fn with_file_name(mut self, name: impl Into<String>) -> Self {
+        self.file_name = Some(name.into());
+        self
+    }
+
+    /// These options with `file_folder` set.
+    pub fn with_file_folder(mut self, folder: impl Into<String>) -> Self {
+        self.file_folder = Some(folder.into());
+        self
+    }
+
     /// These options with `sheets` set.
     pub fn with_sheets(mut self, sheets: Vec<SheetSelector>) -> Self {
         self.sheets = sheets;
@@ -201,17 +228,44 @@ impl Workbook {
         Ok((printed, diagnostics))
     }
 
-    fn core_title(&self) -> Option<String> {
+    fn core_properties(&self) -> Option<oxoffice_core::core_properties::CoreProperties> {
         let relationship = self
             .package
             .package_rels
             .get_by_type(oxoffice_opc::relationship::rel_types::CORE_PROPERTIES)?;
         let part = oxoffice_opc::OpcPackage::resolve_rel_target("/", &relationship.target);
         let xml = self.package.get_part(&part)?;
-        oxoffice_core::core_properties::CoreProperties::from_xml(xml)
-            .ok()?
-            .title
-            .filter(|title| !title.is_empty())
+        oxoffice_core::core_properties::CoreProperties::from_xml(xml).ok()
+    }
+
+    /// The workbook's theme, for its charts.
+    fn render_theme(&self) -> Option<Arc<oxoffice_drawing::theme::CT_OfficeStyleSheet>> {
+        let part = self.related_part(oxoffice_opc::relationship::rel_types::THEME)?;
+        let xml = self.package.get_part(&part)?;
+        oxoffice_drawing::theme::CT_OfficeStyleSheet::from_xml(xml)
+            .ok()
+            .map(Arc::new)
+    }
+
+    /// The file name and folder `&F` and `&Z` print: the options', else those
+    /// of the path the workbook was opened from.
+    fn file_identity(&self, options: &RenderOptions) -> (Option<String>, Option<String>) {
+        let from_path = self.source_path.as_deref();
+        let name = options.file_name.clone().or_else(|| {
+            from_path
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        let folder = options.file_folder.clone().or_else(|| {
+            from_path.and_then(|path| path.parent()).map(|folder| {
+                let mut text = folder.to_string_lossy().into_owned();
+                if !text.ends_with(std::path::MAIN_SEPARATOR) {
+                    text.push(std::path::MAIN_SEPARATOR);
+                }
+                text
+            })
+        });
+        (name, folder)
     }
 
     /// Lays the selected sheets out on pages, with caller fonts.
@@ -220,6 +274,13 @@ impl Workbook {
         fonts: &[(&str, &[u8])],
         options: &RenderOptions,
     ) -> Result<LayoutResult> {
+        if let Some(date) = &options.date
+            && oxoffice_xlsx_layout::parse_date(date).is_none()
+        {
+            return Err(Error::InvalidArgument(format!(
+                "the date {date:?} is not ISO 8601: write 2026-11-28 or 2026-11-28T15:27"
+            )));
+        }
         let (positions, mut told) = self.sheets_to_print(options)?;
         let mut manager = font_manager(&caller_font_files(fonts), options)?;
         let normal: Arc<ResolvedStyle> = Arc::clone(&self.style_table()?.get(0).style);
@@ -247,6 +308,8 @@ impl Workbook {
                     name: sheet.name().to_owned(),
                     kind: LayoutKind::Chartsheet,
                     page_setup: sheet.page_setup()?,
+                    drawings: sheet.render_drawings(true)?,
+                    chosen: !options.sheets.is_empty(),
                     ..SheetInput::default()
                 });
                 continue;
@@ -278,11 +341,23 @@ impl Workbook {
                 input.cells = sheet.render_cells(&input.print_ranges, &mut budget)?;
             }
         }
+        let core = self.core_properties();
+        let (file_name, file_folder) = self.file_identity(options);
         let input = WorkbookInput {
             sheets,
             normal,
-            title: self.core_title(),
+            title: core
+                .as_ref()
+                .and_then(|core| core.title.clone())
+                .filter(|title| !title.is_empty()),
             author: None,
+            date: options
+                .date
+                .clone()
+                .or_else(|| core.and_then(|core| core.modified)),
+            file_name,
+            file_folder,
+            theme: self.render_theme(),
         };
         let mut result = oxoffice_xlsx_layout::layout(&input, &mut manager)
             .map_err(|error| refused(error.message))?;

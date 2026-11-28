@@ -18,7 +18,9 @@ default = ["render", "system-fonts"]
 # Render a workbook to PDF and PNG; a build that must not carry the render
 # leaves it off, as oxoffice-pptx does.
 render = [
+    "dep:oxoffice-chart",
     "dep:oxoffice-layout",
+    "dep:oxoffice-media",
     "dep:oxoffice-pdf",
     "dep:oxoffice-xlsx-layout",
 ]
@@ -28,8 +30,10 @@ digital-signatures = ["oxoffice-opc/digital-signatures"]
 
 [dependencies]
 oxoffice-core.workspace = true
+oxoffice-chart = { workspace = true, optional = true }
 oxoffice-drawing.workspace = true
 oxoffice-layout = { workspace = true, default-features = false, optional = true }
+oxoffice-media = { workspace = true, optional = true }
 oxoffice-numfmt.workspace = true
 oxoffice-opc.workspace = true
 oxoffice-xlsx-calc.workspace = true

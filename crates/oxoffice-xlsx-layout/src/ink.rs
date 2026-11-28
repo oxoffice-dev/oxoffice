@@ -1060,6 +1060,7 @@ mod tests {
             cells,
             merges: Vec::new(),
             print_ranges: Vec::new(),
+            ..SheetInput::default()
         };
         let geometry = SheetGeometry::new(
             Runs::new(16_384, width, &[]),

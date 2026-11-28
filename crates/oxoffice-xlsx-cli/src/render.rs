@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use oxoffice_cli_support::{
-    StagedOutputSet, default_output_path, ensure_output_paths_allowed, parse_range,
+    StagedOutputSet, default_output_path, ensure_output_paths_allowed, json_envelope, parse_range,
 };
 use oxoffice_layout::FontFile;
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
@@ -18,6 +18,10 @@ pub struct Render<'a> {
     pub font_dir: Option<&'a Path>,
     pub bundled_fonts_only: bool,
     pub system_fonts: bool,
+    /// ISO 8601: what `&D` and `&T` print.
+    pub date: Option<&'a str>,
+    /// Write the files made as JSON instead of "Written to" lines.
+    pub json: bool,
 }
 
 /// What an image command asks for.
@@ -39,7 +43,7 @@ fn selector(workbook: &Workbook, spec: &str) -> SheetSelector {
 }
 
 fn options(workbook: &Workbook, render: &Render<'_>) -> RenderOptions {
-    RenderOptions::default()
+    let options = RenderOptions::default()
         .with_sheets(
             render
                 .sheets
@@ -48,7 +52,11 @@ fn options(workbook: &Workbook, render: &Render<'_>) -> RenderOptions {
                 .collect(),
         )
         .with_bundled_fonts_only(render.bundled_fonts_only)
-        .with_system_fonts(render.system_fonts)
+        .with_system_fonts(render.system_fonts);
+    match render.date {
+        Some(date) => options.with_date(date),
+        None => options,
+    }
 }
 
 fn write_diagnostics(diagnostics: &[oxoffice_layout::Diagnostic]) -> Result<()> {
@@ -155,6 +163,54 @@ fn images_of(
         .collect()
 }
 
+/// The `--json` record of `convert` and `render`, as docx and pptx write it:
+/// the input, the format, the resolution of an image output and the files
+/// made, each with its size and the one-based pages it holds.
+fn print_report(
+    file: &Path,
+    format: &str,
+    dpi: Option<f64>,
+    files: &[(PathBuf, Vec<u8>)],
+    pages: &[Vec<usize>],
+) -> Result<()> {
+    let outputs: Vec<serde_json::Value> = files
+        .iter()
+        .zip(pages)
+        .map(|((path, bytes), pages)| {
+            serde_json::json!({
+                "path": path.display().to_string(),
+                "bytes": bytes.len(),
+                "pages": pages,
+            })
+        })
+        .collect();
+    let mut record = serde_json::json!({
+        "file": file.display().to_string(),
+        "format": format,
+        "outputs": outputs,
+    });
+    if let Some(dpi) = dpi {
+        record["dpi"] = serde_json::json!(dpi);
+    }
+    let record = json_envelope(record)?;
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        serde_json::to_string_pretty(&record)?
+    )?;
+    Ok(())
+}
+
+/// The one-based pages each file of an image output holds.
+fn pages_of_files(pages: &[usize], files: usize, tiff: bool) -> Vec<Vec<usize>> {
+    let numbers: Vec<usize> = pages.iter().map(|page| page + 1).collect();
+    if tiff || files == 1 {
+        vec![numbers; files]
+    } else {
+        numbers.into_iter().map(|page| vec![page]).collect()
+    }
+}
+
 pub fn convert(
     file: &Path,
     to: &str,
@@ -172,8 +228,13 @@ pub fn convert(
         ensure_output_paths_allowed(std::slice::from_ref(&output), file, force)?;
         let (_, layout) = layout(file, render)?;
         let bytes = oxoffice_pdf::render_to_pdf_checked(&layout)?;
-        publish(&[(output.clone(), bytes)], file, force)?;
+        let made = vec![(output.clone(), bytes)];
+        publish(&made, file, force)?;
         write_diagnostics(&layout.diagnostics)?;
+        if render.json {
+            let pages: Vec<usize> = (1..=layout.pages.len()).collect();
+            return print_report(file, "pdf", None, &made, &[pages]);
+        }
         writeln!(stdout, "Written to {}", output.display())?;
         return Ok(());
     }
@@ -206,6 +267,16 @@ pub fn convert(
     )?;
     publish(&files, file, force)?;
     write_diagnostics(&layout.diagnostics)?;
+    if render.json {
+        let tiff = matches!(format, RasterFormat::Tiff);
+        let held = pages_of_files(&pages, files.len(), tiff);
+        let name = if extension == "jpg" {
+            "jpeg"
+        } else {
+            extension
+        };
+        return print_report(file, name, Some(images.dpi), &files, &held);
+    }
     for (path, _) in &files {
         writeln!(stdout, "Written to {}", path.display())?;
     }
@@ -240,6 +311,16 @@ pub fn render_pages(
     std::fs::create_dir_all(folder)?;
     publish(&files, file, force)?;
     write_diagnostics(&layout.diagnostics)?;
+    if render.json {
+        let tiff = matches!(format, RasterFormat::Tiff);
+        let held = pages_of_files(&pages, files.len(), tiff);
+        let name = if extension == "jpg" {
+            "jpeg"
+        } else {
+            extension
+        };
+        return print_report(file, name, Some(images.dpi), &files, &held);
+    }
     let mut stdout = io::stdout().lock();
     for (path, _) in &files {
         writeln!(stdout, "Written to {}", path.display())?;

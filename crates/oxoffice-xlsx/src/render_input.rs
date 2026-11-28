@@ -4,8 +4,10 @@
 use std::sync::Arc;
 
 use oxoffice_xlsx_layout::{
-    CellInput, ColumnRecord, RowRecord, SheetFormat, SheetInput, SheetKind, ValueKind,
+    CellInput, ColumnRecord, DrawingContent, DrawingInput, RowRecord, SheetFormat, SheetInput,
+    SheetKind, ValueKind,
 };
+use oxoffice_xlsx_oxml::drawing::{ObjectKind, parse_drawing};
 use oxoffice_xlsx_oxml::{CellRange, CellRef, Element};
 
 use crate::cell::Value;
@@ -32,6 +34,88 @@ impl Worksheet<'_> {
                 .map(|child| Element::parse(&xml[child.range.clone()]).map_err(malformed))
                 .transpose(),
         }
+    }
+
+    /// The pictures, charts and shapes the sheet's drawing anchors, with what
+    /// each names read from its parts. A drawing that does not read is left
+    /// out, with the reason in a diagnostic of the first object.
+    pub(crate) fn render_drawings(&self, chartsheet: bool) -> Result<Vec<DrawingInput>> {
+        let package = &self.workbook.package;
+        let part = &self.entry().part;
+        let drawing_rid = if chartsheet {
+            package
+                .get_part(part)
+                .and_then(|xml| Element::parse(xml).ok())
+                .and_then(|root| {
+                    root.child("drawing")
+                        .and_then(|drawing| drawing.tag.get_prefixed("id"))
+                })
+        } else {
+            self.render_child("drawing")?
+                .and_then(|drawing| drawing.tag.get_prefixed("id"))
+        };
+        let Some(drawing_rid) = drawing_rid else {
+            return Ok(Vec::new());
+        };
+        let Some(relationship) = package
+            .get_part_rels(part)
+            .and_then(|rels| rels.get_by_id(&drawing_rid))
+            .filter(|relationship| relationship.target_mode.as_deref() != Some("External"))
+        else {
+            return Ok(Vec::new());
+        };
+        let drawing_part = oxoffice_opc::OpcPackage::resolve_rel_target(part, &relationship.target);
+        let Some(xml) = package.get_part(&drawing_part) else {
+            return Ok(Vec::new());
+        };
+        let anchors = parse_drawing(xml).map_err(|error| Error::MalformedPart {
+            part: drawing_part.clone(),
+            message: error.to_string(),
+        })?;
+        let rels = package.get_part_rels(&drawing_part);
+        let target_of = |id: &str| -> std::result::Result<String, String> {
+            let relationship = rels
+                .and_then(|rels| rels.get_by_id(id))
+                .ok_or_else(|| format!("relationship {id} is not in the drawing"))?;
+            if relationship.target_mode.as_deref() == Some("External") {
+                return Err("it is linked, not embedded".to_owned());
+            }
+            Ok(oxoffice_opc::OpcPackage::resolve_rel_target(
+                &drawing_part,
+                &relationship.target,
+            ))
+        };
+        Ok(anchors
+            .into_iter()
+            .map(|anchor| {
+                let content = match &anchor.kind {
+                    ObjectKind::Picture { embed } => target_of(embed)
+                        .and_then(|target| {
+                            let data = package
+                                .get_part_shared(&target)
+                                .ok_or_else(|| format!("{target} is not in the package"))?;
+                            let format = oxoffice_media::resolve(data, &target);
+                            Ok(DrawingContent::Picture {
+                                data: Arc::clone(data),
+                                content_type: format.content_type().to_owned(),
+                            })
+                        })
+                        .unwrap_or_else(DrawingContent::Unavailable),
+                    ObjectKind::Chart { relationship } => target_of(relationship)
+                        .and_then(|target| {
+                            let xml = package
+                                .get_part(&target)
+                                .ok_or_else(|| format!("{target} is not in the package"))?;
+                            oxoffice_chart::CT_ChartSpace::from_xml(xml)
+                                .map(|chart| DrawingContent::Chart(Arc::new(chart)))
+                                .map_err(|error| error.to_string())
+                        })
+                        .unwrap_or_else(DrawingContent::Unavailable),
+                    ObjectKind::Other(kind) => DrawingContent::Other(kind.clone()),
+                };
+                DrawingInput { anchor, content }
+            })
+            .collect())
     }
 
     /// The numbers of the rows the sheet holds, ascending.
@@ -112,6 +196,7 @@ impl Worksheet<'_> {
             rows,
             merges: self.merged_ranges()?,
             print_ranges,
+            drawings: self.render_drawings(false)?,
             ..SheetInput::default()
         })
     }

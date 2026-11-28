@@ -10,13 +10,17 @@
 //! and the digit of Calibri 11 is 6 of them.
 
 // The modules of the layout, one block for each piece that adds some.
+mod drawings;
 mod geometry;
+mod headers;
 mod ink;
 mod input;
 mod items;
 mod metrics;
+mod pages;
 mod paginate;
 mod paper;
+mod printgrid;
 mod registry;
 mod text;
 mod view;
@@ -26,27 +30,31 @@ use std::sync::Arc;
 use oxoffice_layout::{
     DocumentMetadata, FontManager, LayoutResult, OutlineEntry, PageFrame, PositionedElement,
 };
-use oxoffice_xlsx_oxml::page_setup::{Orientation, PageOrder, PageSetup};
+use oxoffice_xlsx_oxml::page_setup::{Orientation, PageSetup};
 use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS, parse_column_span, parse_row_span};
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
+pub use drawings::{DrawingSource, anchor_cells, anchor_rect, drawings_extent};
 pub use geometry::{MAX_ROW_HEIGHT, Runs, SheetGeometry, column_pixels, mac_row_height};
+pub use headers::{HeaderFooterDecorator, PrintDate, parse_date};
 pub use ink::{BorderSource, FillSource};
 pub use input::{
-    CellInput, ColumnRecord, RowRecord, SheetFormat, SheetInput, SheetKind, ValueKind,
-    WorkbookInput,
+    CellInput, ColumnRecord, DrawingContent, DrawingInput, RowRecord, SheetFormat, SheetInput,
+    SheetKind, ValueKind, WorkbookInput,
 };
 pub use items::{
     Diagnostics, ItemSource, PagePart, PageRegion, RowFitter, Services, SheetItem, StyleOverlay,
     clip_to_page,
 };
 pub use metrics::{Measured, Metrics, measured};
+pub use pages::{PageBreaks, Titles, heading_size, print_titles, scale_of};
 pub use paginate::{
     BreakRule, MAX_PAGES, PageBox, PageDecorator, PageInfo, PagePlan, PlanPart, SimpleBreaks,
     page_count_bound,
 };
 pub use paper::paper_points;
+pub use printgrid::{GridlineSource, HeadingsDecorator};
 pub use registry::Pipeline;
 pub use text::TextSource;
 pub use view::{SheetView, kept_merges};
@@ -241,12 +249,28 @@ pub fn page_estimate(
         },
         &explicit,
     );
+    // A fitted sheet prints in the pages it asks for; one of automatic height or
+    // width at no less than 10 %.
+    let setup = &sheet.page_setup;
+    let scale = if setup.fit_to_page {
+        if setup.fit_to_width > 0 && setup.fit_to_height > 0 {
+            0.0
+        } else {
+            0.1
+        }
+    } else {
+        pages::scale_of(setup)
+    };
     ranges
         .iter()
         .map(|range| {
             let width = columns.start(range.last.column + 1) - columns.start(range.first.column);
             let height = rows.start(range.last.row + 1) - rows.start(range.first.row);
-            page_count_bound(width, height, page)
+            if scale == 0.0 {
+                1
+            } else {
+                pages::pages_bound(width, height, page, scale)
+            }
         })
         .sum()
 }
@@ -257,54 +281,109 @@ fn error(message: impl Into<String>) -> LayoutError {
     }
 }
 
-/// The page settings of a sheet that this render does not apply yet (the
-/// pages piece does): a diagnostic names them.
-fn unapplied_settings(setup: &PageSetup) -> Vec<&'static str> {
-    let flags = [
-        (
-            setup.scale != 100 || setup.fit_to_page,
-            "its scale and fit to pages",
-        ),
-        (
-            setup.page_order == PageOrder::OverThenDown,
-            "the page order",
-        ),
-        (
-            !setup.row_breaks.is_empty() || !setup.column_breaks.is_empty(),
-            "its manual page breaks",
-        ),
-        (setup.print_titles.is_some(), "its print titles"),
-        (
-            setup.horizontal_centered || setup.vertical_centered,
-            "its centring",
-        ),
-        (
-            setup.grid_lines || setup.headings,
-            "its gridlines and headings",
-        ),
-        (
-            [
-                &setup.header_footer.odd_header,
-                &setup.header_footer.odd_footer,
-                &setup.header_footer.even_header,
-                &setup.header_footer.even_footer,
-                &setup.header_footer.first_header,
-                &setup.header_footer.first_footer,
-            ]
-            .iter()
-            .any(|text| text.as_deref().is_some_and(|text| !text.is_empty())),
-            "its header and footer",
-        ),
-    ];
-    flags
-        .into_iter()
-        .filter_map(|(set, name)| set.then_some(name))
-        .collect()
-}
-
 /// Lays the workbook out on pages, as the registry says.
 pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutResult, LayoutError> {
     layout_with(input, fonts, Pipeline::standard())
+}
+
+/// The box of an element where it is easy to tell (rectangles, text, lines,
+/// images, and groups of those at a scale and offset), `None` otherwise.
+fn element_box(element: &PositionedElement) -> Option<oxoffice_layout::Rect> {
+    use oxoffice_layout::Rect;
+    match element {
+        PositionedElement::FilledRect { rect, .. } | PositionedElement::Image { rect, .. } => {
+            Some(*rect)
+        }
+        PositionedElement::Text(run) => {
+            let width: f64 = run.advances.iter().sum();
+            Some(Rect {
+                x: run.origin.x,
+                y: run.origin.y - run.font_size,
+                width,
+                height: run.font_size * 1.3,
+            })
+        }
+        PositionedElement::Line { start, end, .. } => Some(Rect {
+            x: start.x.min(end.x),
+            y: start.y.min(end.y),
+            width: (start.x - end.x).abs(),
+            height: (start.y - end.y).abs(),
+        }),
+        PositionedElement::Group(group) => {
+            let t = group.transform;
+            if t.b != 0.0 || t.c != 0.0 {
+                return None;
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            );
+            for child in &group.children {
+                let r = element_box(child)?;
+                x0 = x0.min(r.x);
+                y0 = y0.min(r.y);
+                x1 = x1.max(r.x + r.width);
+                y1 = y1.max(r.y + r.height);
+            }
+            (x0 <= x1).then_some(Rect {
+                x: t.a * x0 + t.e,
+                y: t.d * y0 + t.f,
+                width: t.a * (x1 - x0),
+                height: t.d * (y1 - y0),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether an element holds text.
+fn has_text(element: &PositionedElement) -> bool {
+    match element {
+        PositionedElement::Text(_) => true,
+        PositionedElement::Group(group) => group.children.iter().any(has_text),
+        _ => false,
+    }
+}
+
+/// Whether the page leaves an element out: Excel draws a rule or a fill that
+/// reaches onto the page cut at its edge, and a text only when the whole
+/// line lies on it (`render-pages`, the papers larger than the first sheet's).
+fn cut_off(element: &PositionedElement, window: oxoffice_layout::Rect) -> bool {
+    let Some(r) = element_box(element) else {
+        return false;
+    };
+    let wholly_out = r.x > window.x + window.width
+        || r.x + r.width < window.x
+        || r.y > window.y + window.height
+        || r.y + r.height < window.y;
+    if has_text(element) {
+        let slack = 0.3 * r.height;
+        wholly_out
+            || r.x < window.x
+            || r.x + r.width > window.x + window.width
+            || r.y + slack < window.y
+            || r.y + r.height - slack > window.y + window.height
+    } else {
+        wholly_out
+    }
+}
+
+/// A sheet whose pages are cut, before any of them is drawn: the decorators
+/// of every page need the number of pages of the whole render.
+struct Prepared<'a> {
+    position: usize,
+    sheet: &'a SheetInput,
+    geometry: SheetGeometry,
+    merges: Vec<CellRange>,
+    plans: Vec<PagePlan>,
+    /// The sheet's own paper: what its pages are laid out on.
+    page: PageBox,
+    /// The size of its PDF pages: Excel's export gives every page the paper
+    /// of the first sheet printed, turned as the sheet itself is, and lays the
+    /// sheet's own paper on it from the bottom-left corner.
+    frame: (f64, f64),
 }
 
 /// Lays the workbook out on pages with the parts of `pipeline`.
@@ -328,35 +407,26 @@ pub fn layout_with(
     let normal_name = normal.font.name.as_deref().unwrap_or("Calibri").to_owned();
     let normal_size = normal.font.size.unwrap_or(11.0);
     let digit = metrics.digit_width(&normal_name, normal_size);
+    // The paper of the first sheet, upright: the export's PDF pages.
+    let mut export_paper: Option<(f64, f64)> = None;
     let mut first_page_box: Option<PageBox> = None;
     let mut stale = 0;
     for source in &mut sources {
         source.begin_workbook(input);
     }
+    let mut prepared: Vec<Prepared<'_>> = Vec::new();
+    let mut total_pages = 0usize;
     for (position, sheet) in input.sheets.iter().enumerate() {
-        if sheet.kind == SheetKind::Chartsheet {
+        let chartsheet = sheet.kind == SheetKind::Chartsheet;
+        if chartsheet && !sheet.chosen {
             diagnostics.push(format!(
-                "sheet {}: a chartsheet is not drawn yet",
+                "sheet {}: a chartsheet is not printed, as Excel's export of a workbook leaves it out (name it, CLI --sheet, to print it)",
                 sheet.name
             ));
             continue;
         }
         let page = page_box(&sheet.page_setup, &sheet.name, &mut diagnostics);
         first_page_box.get_or_insert(page);
-        let ranges = printed_ranges(sheet);
-        if ranges.is_empty() {
-            diagnostics.push(format!("sheet {} has nothing to print", sheet.name));
-            continue;
-        }
-        let unapplied = unapplied_settings(&sheet.page_setup);
-        if !unapplied.is_empty() {
-            diagnostics.push(format!(
-                "sheet {}: {} are not applied yet",
-                sheet.name,
-                unapplied.join(", ")
-            ));
-        }
-        stale += sheet.cells.iter().filter(|cell| cell.stale).count();
         let (merges, dropped) = kept_merges(&sheet.merges);
         if dropped > 0 {
             diagnostics.push(format!(
@@ -368,10 +438,103 @@ pub fn layout_with(
             SheetGeometry::columns(sheet, digit),
             SheetGeometry::rows(sheet, &mut metrics, normal, &merges, &mut fitters),
         );
-        for overlay in &mut overlays {
-            overlay.begin_sheet(sheet, &geometry);
+        let mut ranges = printed_ranges(sheet);
+        // Without a print area the used range takes in the drawings too.
+        if sheet.print_ranges.is_empty()
+            && let Some(extent) = drawings::drawings_extent(sheet, &geometry)
+        {
+            let joined = match ranges.pop() {
+                Some(used) => CellRange::new(
+                    used.first,
+                    CellRef::new(
+                        used.last.row.max(extent.last.row),
+                        used.last.column.max(extent.last.column),
+                    ),
+                ),
+                None => extent,
+            };
+            ranges.push(joined);
         }
-        let view = SheetView::new(sheet, &geometry, &merges, normal, &overlays);
+        if chartsheet {
+            ranges = vec![CellRange::new(CellRef::new(0, 0), CellRef::new(0, 0))];
+        }
+        if ranges.is_empty() {
+            diagnostics.push(format!("sheet {} has nothing to print", sheet.name));
+            continue;
+        }
+        let landscape = sheet.page_setup.orientation == Orientation::Landscape;
+        let upright = if landscape {
+            (page.height, page.width)
+        } else {
+            (page.width, page.height)
+        };
+        let paper = *export_paper.get_or_insert(upright);
+        let frame = if landscape { (paper.1, paper.0) } else { paper };
+        stale += sheet.cells.iter().filter(|cell| cell.stale).count();
+        let sheet_pages: Vec<PagePlan> = if chartsheet {
+            vec![PagePlan {
+                parts: Vec::new(),
+                scale: 1.0,
+            }]
+        } else {
+            let view = SheetView::new(sheet, &geometry, &merges, normal, &[]);
+            ranges
+                .iter()
+                .flat_map(|range| rule.cut(&view, range, &page))
+                .collect()
+        };
+        total_pages += sheet_pages.len();
+        if total_pages > MAX_PAGES {
+            return Err(error(format!(
+                "more than {MAX_PAGES} pages to print: render fewer sheets (CLI --sheet) or set a print area"
+            )));
+        }
+        prepared.push(Prepared {
+            position,
+            sheet,
+            geometry,
+            merges,
+            plans: sheet_pages,
+            page,
+            frame,
+        });
+    }
+    for Prepared {
+        position,
+        sheet,
+        geometry,
+        merges,
+        plans: sheet_pages,
+        page,
+        frame,
+    } in &prepared
+    {
+        let (position, page, frame) = (*position, *page, *frame);
+        if sheet.kind == SheetKind::Chartsheet {
+            // A chartsheet is its chart over the printable page.
+            outlines.push(OutlineEntry {
+                title: sheet.name.clone(),
+                level: 1,
+                page_index: pages.len(),
+                y_position: 0.0,
+            });
+            let mut services = Services {
+                metrics: &mut metrics,
+                diagnostics: &mut diagnostics,
+            };
+            let elements = drawings::chartsheet_elements(sheet, &page, input, &mut services);
+            pages.push(Arc::new(PageFrame::new(
+                pages.len() + 1,
+                frame.0,
+                frame.1,
+                elements,
+            )));
+            continue;
+        }
+        for overlay in &mut overlays {
+            overlay.begin_sheet(sheet, geometry);
+        }
+        let view = SheetView::new(sheet, geometry, merges, normal, &overlays);
         {
             let mut services = Services {
                 metrics: &mut metrics,
@@ -380,15 +543,6 @@ pub fn layout_with(
             for source in &mut sources {
                 source.begin_sheet(&view, &mut services);
             }
-        }
-        let sheet_pages: Vec<PagePlan> = ranges
-            .iter()
-            .flat_map(|range| rule.cut(&view, range, &page))
-            .collect();
-        if pages.len() + sheet_pages.len() > MAX_PAGES {
-            return Err(error(format!(
-                "more than {MAX_PAGES} pages to print: render fewer sheets (CLI --sheet) or set a print area"
-            )));
         }
         outlines.push(OutlineEntry {
             title: sheet.name.clone(),
@@ -405,13 +559,21 @@ pub fn layout_with(
                     .map(|part| {
                         let cells = part.cells;
                         let (x, y) = (geometry.x(cells.first.column), geometry.y(cells.first.row));
+                        let (width, height) = (
+                            geometry.x(cells.last.column + 1) - x,
+                            geometry.y(cells.last.row + 1) - y,
+                        );
+                        let (width, height) = match part.limit {
+                            Some((w, h)) => (width.min(w), height.min(h)),
+                            None => (width, height),
+                        };
                         PagePart {
                             cells,
                             clip: oxoffice_layout::Rect {
                                 x: x - 2.0,
                                 y: y - 2.0,
-                                width: geometry.x(cells.last.column + 1) - x + 5.0,
-                                height: geometry.y(cells.last.row + 1) - y + 5.0,
+                                width: width + 5.0,
+                                height: height + 5.0,
                             },
                             offset: (
                                 part.origin.0 - plan.scale * x,
@@ -428,11 +590,22 @@ pub fn layout_with(
             };
             let mut elements: Vec<PositionedElement> = Vec::new();
             let mut items = Vec::new();
+            // What a source gives for a block is placed in that block only: an
+            // item that spans two blocks (a picture over the print titles and
+            // the rows after them) is asked for by each and is not drawn twice.
+            let block_regions: Vec<PageRegion> = region
+                .parts
+                .iter()
+                .map(|part| PageRegion {
+                    parts: vec![part.clone()],
+                    scale: region.scale,
+                })
+                .collect();
             for source in &mut sources {
-                for part in &plan.parts {
+                for (part, block) in plan.parts.iter().zip(&block_regions) {
                     items.clear();
                     source.items(&view, &mut services, &part.cells, &mut items);
-                    elements.extend(items.iter().flat_map(|item| clip_to_page(item, &region)));
+                    elements.extend(items.iter().flat_map(|item| clip_to_page(item, block)));
                 }
             }
             let info = PageInfo {
@@ -445,14 +618,56 @@ pub fn layout_with(
                 plan,
                 region: &region,
                 view: &view,
+                total_pages,
+                workbook: input,
             };
             for decorator in &mut decorators {
                 decorator.decorate(&info, &mut services, &mut elements);
             }
+            // The sheet's paper on the export's page: from the bottom-left
+            // corner. Excel's page holds only what lies on it: a rule or a fill
+            // reaching past the edge is cut there, a text only whole.
+            let dy = frame.1 - page.height;
+            let window = oxoffice_layout::Rect {
+                x: 0.0,
+                y: -dy,
+                width: frame.0,
+                height: frame.1,
+            };
+            let cropped = frame != (page.width, page.height)
+                || plan.parts.iter().any(|part| {
+                    part.limit.is_some_and(|(w, h)| {
+                        let c = part.cells;
+                        geometry.x(c.last.column + 1) - geometry.x(c.first.column) > w
+                            || geometry.y(c.last.row + 1) - geometry.y(c.first.row) > h
+                    })
+                });
+            let elements: Vec<PositionedElement> = if cropped {
+                elements
+                    .into_iter()
+                    .filter(|element| !cut_off(element, window))
+                    .collect()
+            } else {
+                elements
+            };
+            let elements = if frame == (page.width, page.height) {
+                elements
+            } else {
+                vec![PositionedElement::Group(oxoffice_layout::GroupElement {
+                    transform: oxoffice_layout::Transform {
+                        f: dy,
+                        ..oxoffice_layout::Transform::IDENTITY
+                    },
+                    clip: Some(oxoffice_layout::Path::rect(window)),
+                    opacity: 1.0,
+                    effects: Vec::new(),
+                    children: elements,
+                })]
+            };
             pages.push(Arc::new(PageFrame::new(
                 pages.len() + 1,
-                page.width,
-                page.height,
+                frame.0,
+                frame.1,
                 elements,
             )));
         }
@@ -541,10 +756,12 @@ pub(crate) mod tests {
                         PlanPart {
                             cells: at(0),
                             origin: (10.0, 10.0),
+                            limit: None,
                         },
                         PlanPart {
                             cells: at(2),
                             origin: (10.0, 100.0),
+                            limit: None,
                         },
                     ],
                     scale: 0.5,
@@ -709,25 +926,6 @@ pub(crate) mod tests {
             element,
             PositionedElement::FilledRect { rect, color } if *color == Color::WHITE && rect.width == 2.0 && rect.height == 53.0
         )));
-    }
-
-    #[test]
-    fn the_page_settings_the_render_does_not_apply_yet_are_named() {
-        let mut setup = PageSetup::default();
-        assert!(unapplied_settings(&setup).is_empty());
-        setup.fit_to_page = true;
-        setup.print_titles = Some("Budget!$3:$3".to_owned());
-        setup.header_footer.odd_footer = Some("&P".to_owned());
-        setup.grid_lines = true;
-        assert_eq!(
-            unapplied_settings(&setup),
-            [
-                "its scale and fit to pages",
-                "its print titles",
-                "its gridlines and headings",
-                "its header and footer"
-            ]
-        );
     }
 
     #[test]

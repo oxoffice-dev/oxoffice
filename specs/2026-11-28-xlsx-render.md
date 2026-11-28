@@ -442,6 +442,53 @@ read by a script, no one reads a dialog.
 | D7 | Deferred, one follow-up issue each when its piece lands: shapes and text boxes (piece 5), `errors`/`blackAndWhite`/`draft`/`showZeros` (3), header pictures `&G` (4); no corpus file shows them | Built in the pieces |
 | D8 | Rich text and hyperlinks are in (the corpus has both: `multi`, `stream`, `review`); no public `Cell::runs()` | A public read API in Rust, CLI and Python |
 
+## Learnings
+
+**Pieces 4 and 5 (pages, headers and footers, pictures and charts), read from the Excel PDFs of `render-pages`,
+`render-headers`, `render-anchors` and `budget`.** *Proposed* marks a rule the PDFs do not settle: it is implemented as
+written and waits for the answer of the question named.
+
+- **One paper for the whole export (Q27).** Every page of an export has the paper of the first sheet printed, turned as
+  its own sheet is; a sheet is laid out on its own paper and that paper is laid on the page from the bottom-left
+  corner, what falls outside is cut (`render-pages`: A4, Legal, A3 and Tabloid sheets on Letter pages start at row 12,
+  25 and 28; `budget`: Letter sheets on A4 pages). A text cut by the edge is not drawn at all, a rule is cut.
+- **Page numbers (Q27).** `&P` is the page of the export and `&N` the pages of the export; `firstPageNumber` does not
+  move them. "Different first page" is the first page of the export, odd and even follow the page number of the export.
+  `&P+1` and `&P-1` are arithmetic.
+- **Scale (Q22).** Every size scales and breaks fall by the scaled sizes (a whole column or row that fits); the extent
+  is rounded to whole points before it is compared with the room (52 rows of 13.16 points fit 684). A column wider
+  than the page, or a row taller, is one page that shows its first page-width (the text beyond is not drawn).
+- **Fit (Q23).** The largest whole percent, 100 at most. One page wide or tall is the plain ratio (`budget`: 886 points
+  in 769.89 is 86 %); several pages are counted with each column rounded up to a whole point and one more for its
+  gridline (*proposed*: it gives the 65 % of 2 wide and the 94 % of 3 wide that the export has, not the 67 % and 96 % of an
+  exact count). Manual row breaks hold when the fitted height is automatic (`fitToHeight="0"`), column breaks when the
+  width is.
+- **Manual breaks (Q24).** `brk@id` starts the next page at that zero-based row or column; breaks that Excel made
+  (`man="0"`) are ignored. `min` and `max` are not read (*proposed*).
+- **Print titles (Q25).** They repeat on every page that starts after them and take their room: rows 1:2 on a 120-row
+  sheet give 48, 46 and 26 rows below the titles; titles in the middle (61:62) appear only on the pages after them.
+- **Areas (Q26).** Several areas each start a page; a name written twice for one sheet keeps its last. A sheet without a
+  print area prints the used range joined to the extent of its drawings.
+- **Centring and margins (Q28).** A shrunk page starts at a whole unit of the sheet (62 units of 0.86 at 54 points), a
+  centred block at the whole unit nearest the middle of the room less its last gridline and one more point
+  (*proposed*: `Centred` starts at (153, 255) on Letter, `budget` at 45 units).
+- **Gridlines and headings (Q30).** Gridlines are black rectangles one point thick at every boundary, drawn under the
+  cells; headings are a column of `6 d + 11` points (`d` the digits of the last row, *proposed*) and a row of a row's
+  height, with the letters and numbers centred and a one-point frame round headings and cells. They take room.
+- **Header and footer (Q29).** Left, centre and right at the margins (centre rounded, right ending one point before the
+  margin); the header's first baseline is 10 points under its margin for Calibri 11, a footer's last 4 above its
+  margin, lines 14 points apart; with scale-with-document the sizes scale and the positions do not; a header taller
+  than the margin sits on the body's top edge (*proposed*). `&D` is `M/D/YY` and `&T` `H:MM` of the modified date. What
+  stays open: the underline of a run after a space and the struck run sit differently in Excel (known entries), `&G`
+  is not drawn (a diagnostic).
+- **Anchors (Q33).** An object is placed by the cells of its anchor, whatever its kind (`editAs` is an editing hint):
+  a hidden row under a two-cell object shortens it; the bottom edge is about one point higher in Excel when the end
+  offset is over 7 points (not modelled, within the 1 point of the check). An object that a break cuts is drawn on every
+  page it reaches, cut at the page's cells; it is not repeated in print titles.
+- **Chartsheets (Q34).** Excel's export of a whole workbook leaves a chartsheet out (`render-anchors` has 11 pages and no
+  chart page): so does the render, with a diagnostic; a chartsheet named with `--sheet` is printed as its chart over the
+  printable page.
+
 ## Not in this series
 
 Sparklines, form controls, printing comments (`cellComments`), pivot table styles, the SVG, HTML and PDF/A routes, Excel for Windows geometry (D1), the system-fonts-first

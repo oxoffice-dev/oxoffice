@@ -1488,9 +1488,11 @@ name = "oxoffice-xlsx"
 version = "0.9.0"
 dependencies = [
  "cfb",
+ "oxoffice-chart",
  "oxoffice-core",
  "oxoffice-drawing",
  "oxoffice-layout",
+ "oxoffice-media",
  "oxoffice-numfmt",
  "oxoffice-opc",
  "oxoffice-pdf",
@@ -1541,6 +1543,8 @@ dependencies = [
 name = "oxoffice-xlsx-layout"
 version = "0.9.0"
 dependencies = [
+ "oxoffice-chart",
+ "oxoffice-drawing",
  "oxoffice-layout",
  "oxoffice-xlsx-oxml",
 ]

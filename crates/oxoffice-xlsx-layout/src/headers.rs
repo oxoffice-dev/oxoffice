@@ -1,0 +1,679 @@
+//! Headers and footers: the `&` codes of `oddHeader` and its five kin,
+//! parsed into three sections of lines of styled runs and drawn on every
+//! page, over everything (a [`PageDecorator`]).
+//!
+//! What the export shows (`render-headers`): `&P` and `&N` count the pages of
+//! the whole export, not of the sheet, and `firstPageNumber` does not move
+//! them; the odd and even header follow that number, and the "first page" is
+//! the export's first; the date is `M/D/YY` and the time `H:MM`; the text is
+//! 14 points of line for Calibri 11 with its first baseline 10 below the
+//! header margin, a footer's last baseline 4 above its margin. A header
+//! taller than the margin sits on the body's top edge. What the PDFs leave
+//! open is proposed, with its question (Q29).
+
+use oxoffice_layout::{GlyphRun, Point, PositionedElement, Rect};
+use oxoffice_xlsx_oxml::page_setup::HeaderFooter;
+
+use crate::items::Services;
+use crate::paginate::{PageDecorator, PageInfo};
+
+/// A date and time, as the header prints them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrintDate {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+}
+
+/// Reads `2026-11-28`, `2026-11-28T15:27` or `2026-11-28T15:27:03Z`; a zone is
+/// ignored (the date the file says).
+pub fn parse_date(text: &str) -> Option<PrintDate> {
+    let text = text.trim();
+    let (date, time) = match text.split_once(['T', ' ']) {
+        Some((date, time)) => (date, Some(time)),
+        None => (text, None),
+    };
+    let mut parts = date.split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (hour, minute) = match time {
+        None => (0, 0),
+        Some(time) => {
+            let mut parts = time
+                .trim_end_matches('Z')
+                .split(['+', '-'])
+                .next()?
+                .split(':');
+            let hour: u32 = parts.next()?.parse().ok()?;
+            let minute: u32 = parts.next().unwrap_or("0").parse().ok()?;
+            if hour > 23 || minute > 59 {
+                return None;
+            }
+            (hour, minute)
+        }
+    };
+    Some(PrintDate {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+    })
+}
+
+/// The style of a run of a header.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunStyle {
+    pub font: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: u8,
+    pub strike: bool,
+    pub superscript: bool,
+    pub subscript: bool,
+    pub size: Option<f64>,
+    pub color: Option<String>,
+}
+
+/// A run of text of one style.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub text: String,
+    pub style: RunStyle,
+}
+
+/// What a header or footer holds: left, centre and right, each a list of
+/// lines of runs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sections {
+    pub left: Vec<Vec<Run>>,
+    pub center: Vec<Vec<Run>>,
+    pub right: Vec<Vec<Run>>,
+}
+
+/// What the codes of a page read.
+pub struct PageFacts<'a> {
+    pub page: usize,
+    pub pages: usize,
+    pub sheet: &'a str,
+    pub date: Option<PrintDate>,
+    pub file: Option<&'a str>,
+    pub folder: Option<&'a str>,
+}
+
+/// What parsing found that cannot be drawn.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Unsupported {
+    /// A style code (bold, a size, a colour...) is in the string: the export
+    /// puts the baseline of such a header one point higher.
+    pub styled: bool,
+    pub picture: bool,
+    pub date: bool,
+    pub file: bool,
+    pub folder: bool,
+}
+
+fn two(number: u32) -> String {
+    format!("{number:02}")
+}
+
+/// Parses a header or footer string for one page.
+pub fn parse(text: &str, facts: &PageFacts<'_>, unsupported: &mut Unsupported) -> Sections {
+    let chars: Vec<char> = text.chars().collect();
+    let mut sections = Sections::default();
+    let mut current = 'C';
+    let mut style = RunStyle::default();
+    let mut buffer = String::new();
+    let mut lines: [Vec<Vec<Run>>; 3] = [vec![vec![]], vec![vec![]], vec![vec![]]];
+    let index = |section: char| match section {
+        'L' => 0,
+        'R' => 2,
+        _ => 1,
+    };
+    let flush =
+        |buffer: &mut String, style: &RunStyle, lines: &mut [Vec<Vec<Run>>; 3], section: char| {
+            if buffer.is_empty() {
+                return;
+            }
+            let line = lines[index(section)]
+                .last_mut()
+                .expect("a section has a line");
+            line.push(Run {
+                text: std::mem::take(buffer),
+                style: style.clone(),
+            });
+        };
+    let mut at = 0;
+    while at < chars.len() {
+        let character = chars[at];
+        at += 1;
+        if character == '\n' || character == '\r' {
+            if character == '\n' {
+                flush(&mut buffer, &style, &mut lines, current);
+                lines[index(current)].push(vec![]);
+            }
+            continue;
+        }
+        if character != '&' {
+            buffer.push(character);
+            continue;
+        }
+        let Some(&code) = chars.get(at) else {
+            break;
+        };
+        at += 1;
+        match code {
+            '&' => buffer.push('&'),
+            'L' | 'C' | 'R' => {
+                flush(&mut buffer, &style, &mut lines, current);
+                current = code;
+            }
+            'P' | 'N' => {
+                let base = if code == 'P' { facts.page } else { facts.pages } as i64;
+                let mut value = base;
+                if code == 'P'
+                    && let Some(&sign @ ('+' | '-')) = chars.get(at)
+                {
+                    let digits: String = chars[at + 1..]
+                        .iter()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
+                    if let Ok(delta) = digits.parse::<i64>() {
+                        value += if sign == '+' { delta } else { -delta };
+                        at += 1 + digits.len();
+                    }
+                }
+                buffer.push_str(&value.to_string());
+            }
+            'D' => match facts.date {
+                Some(date) => buffer.push_str(&format!(
+                    "{}/{}/{}",
+                    date.month,
+                    date.day,
+                    two((date.year.rem_euclid(100)) as u32)
+                )),
+                None => unsupported.date = true,
+            },
+            'T' => match facts.date {
+                Some(date) => buffer.push_str(&format!("{}:{}", date.hour, two(date.minute))),
+                None => unsupported.date = true,
+            },
+            'F' => match facts.file {
+                Some(file) => buffer.push_str(file),
+                None => unsupported.file = true,
+            },
+            'Z' => match facts.folder {
+                Some(folder) => buffer.push_str(folder),
+                None => unsupported.folder = true,
+            },
+            'A' => buffer.push_str(facts.sheet),
+            'G' => unsupported.picture = true,
+            'B' | 'I' | 'U' | 'E' | 'S' | 'X' | 'Y' => {
+                unsupported.styled = true;
+                flush(&mut buffer, &style, &mut lines, current);
+                match code {
+                    'B' => style.bold = !style.bold,
+                    'I' => style.italic = !style.italic,
+                    'U' => style.underline = if style.underline == 1 { 0 } else { 1 },
+                    'E' => style.underline = if style.underline == 2 { 0 } else { 2 },
+                    'S' => style.strike = !style.strike,
+                    'X' => {
+                        style.superscript = !style.superscript;
+                        style.subscript = false;
+                    }
+                    _ => {
+                        style.subscript = !style.subscript;
+                        style.superscript = false;
+                    }
+                }
+            }
+            '"' => {
+                flush(&mut buffer, &style, &mut lines, current);
+                let mut spec = String::new();
+                while at < chars.len() && chars[at] != '"' {
+                    spec.push(chars[at]);
+                    at += 1;
+                }
+                at += 1;
+                let (family, face) = spec.split_once(',').unwrap_or((&spec, ""));
+                if !family.is_empty() && family != "-" {
+                    style.font = Some(family.trim().to_owned());
+                }
+                let face = face.to_ascii_lowercase();
+                style.bold = face.contains("bold");
+                style.italic = face.contains("italic");
+            }
+            'K' => {
+                unsupported.styled = true;
+                flush(&mut buffer, &style, &mut lines, current);
+                let hex: String = chars[at..].iter().take(6).collect();
+                if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                    style.color = Some(hex.to_ascii_uppercase());
+                    at += 6;
+                }
+            }
+            digit if digit.is_ascii_digit() => {
+                unsupported.styled = true;
+                flush(&mut buffer, &style, &mut lines, current);
+                let mut size = String::from(digit);
+                if let Some(next) = chars.get(at).filter(|c| c.is_ascii_digit()) {
+                    size.push(*next);
+                    at += 1;
+                }
+                style.size = size.parse().ok().filter(|size| *size > 0.0);
+            }
+            _ => {}
+        }
+    }
+    flush(&mut buffer, &style, &mut lines, current);
+    let [left, center, right] = lines;
+    sections.left = left;
+    sections.center = center;
+    sections.right = right;
+    sections
+}
+
+/// The string a page prints for its header or footer, by the settings of the
+/// sheet and the page's number in the export.
+fn pick(setup: &HeaderFooter, number: usize, header: bool) -> Option<&str> {
+    let (odd, even, first) = if header {
+        (&setup.odd_header, &setup.even_header, &setup.first_header)
+    } else {
+        (&setup.odd_footer, &setup.even_footer, &setup.first_footer)
+    };
+    let chosen = if setup.different_first && number == 1 {
+        first
+    } else if setup.different_odd_even && number.is_multiple_of(2) {
+        even
+    } else {
+        odd
+    };
+    chosen.as_deref().filter(|text| !text.is_empty())
+}
+
+struct Laid {
+    run: Run,
+    family: String,
+    size: f64,
+    width: f64,
+    font_id: oxoffice_layout::FontId,
+    shaped: oxoffice_layout::ShapedText,
+}
+
+/// The header and footer of every page.
+pub struct HeaderFooterDecorator;
+
+impl HeaderFooterDecorator {
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        info: &PageInfo<'_>,
+        services: &mut Services<'_, '_>,
+        sections: &Sections,
+        header: bool,
+        styled: bool,
+        out: &mut Vec<PositionedElement>,
+    ) {
+        let setup = &info.view.input.page_setup;
+        let scale = if setup.header_footer.scale_with_doc {
+            info.plan.scale
+        } else {
+            1.0
+        };
+        let (left_edge, right_edge) = if setup.header_footer.align_with_margins {
+            (info.page.left, info.page.left + info.page.printable_width)
+        } else {
+            (50.0, info.page.width - 50.0)
+        };
+        let margins = setup.margins;
+        let margin = if header {
+            margins.map_or(0.3, |m| m.header)
+        } else {
+            margins.map_or(0.3, |m| m.footer)
+        };
+        let edge = (margin * 72.0).round();
+        let normal = &info.view.normal.font;
+        let default_family = normal.name.clone().unwrap_or_else(|| "Calibri".into());
+        let default_size = normal.size.unwrap_or(11.0);
+        let placed = [
+            (&sections.left, 'L'),
+            (&sections.center, 'C'),
+            (&sections.right, 'R'),
+        ];
+        for (lines, side) in placed {
+            let multi = lines.len() > 1;
+            // Shape every run of every line.
+            let mut laid_lines: Vec<(Vec<Laid>, f64, f64, f64)> = Vec::new();
+            for line in lines {
+                let mut laid: Vec<Laid> = Vec::new();
+                for run in line {
+                    let family = run
+                        .style
+                        .font
+                        .clone()
+                        .unwrap_or_else(|| default_family.clone());
+                    let mut size = run.style.size.unwrap_or(default_size);
+                    if run.style.superscript || run.style.subscript {
+                        size = (size * 0.64).round();
+                    }
+                    let size = (size * scale * 100.0).round() / 100.0;
+                    let fonts = services.metrics.fonts();
+                    let Ok(font_id) = fonts.resolve_font_for_text(
+                        Some(&family),
+                        run.style.bold,
+                        run.style.italic,
+                        &run.text,
+                    ) else {
+                        services
+                            .diagnostics
+                            .push(format!("no font could be found for {family}"));
+                        continue;
+                    };
+                    let Ok(mut shaped) =
+                        fonts.shape_text_with_kerning(font_id, &run.text, size, false)
+                    else {
+                        continue;
+                    };
+                    for advance in &mut shaped.advances {
+                        *advance = advance.round();
+                    }
+                    shaped.width = shaped.advances.iter().sum();
+                    laid.push(Laid {
+                        run: run.clone(),
+                        family,
+                        size,
+                        width: shaped.width,
+                        font_id,
+                        shaped,
+                    });
+                }
+                let width: f64 = laid.iter().map(|l| l.width).sum();
+                let tallest = laid
+                    .iter()
+                    .max_by(|a, b| a.size.total_cmp(&b.size))
+                    .map(|l| {
+                        (
+                            l.family.clone(),
+                            l.size,
+                            l.run.style.bold,
+                            l.run.style.italic,
+                        )
+                    });
+                let (pitch, rise) = match tallest {
+                    Some((family, size, bold, italic)) => (
+                        services.metrics.line_height(&family, size, bold, italic),
+                        services.metrics.baseline_rise(&family, size, bold, italic) + 1.0,
+                    ),
+                    None => (
+                        services.metrics.line_height(
+                            &default_family,
+                            default_size * scale,
+                            false,
+                            false,
+                        ),
+                        services.metrics.baseline_rise(
+                            &default_family,
+                            default_size * scale,
+                            false,
+                            false,
+                        ) + 1.0,
+                    ),
+                };
+                laid_lines.push((laid, width, pitch, rise));
+            }
+            if laid_lines.iter().all(|(laid, ..)| laid.is_empty()) {
+                continue;
+            }
+            let count = laid_lines.len() as f64;
+            let total: f64 = laid_lines.iter().map(|(_, _, pitch, _)| pitch).sum();
+            let mut top = if header {
+                edge
+            } else {
+                info.page.height - edge - total
+            };
+            let mut baselines = Vec::new();
+            for (_, _, pitch, rise) in &laid_lines {
+                // A line's baseline sits `rise` above its bottom; the export
+                // draws the lines of a section one point off a single line's.
+                let nudge = if multi {
+                    if header { -1.0 } else { 1.0 }
+                } else if header && styled {
+                    -1.0
+                } else {
+                    0.0
+                };
+                baselines.push(top + pitch - rise + nudge);
+                top += pitch;
+            }
+            if header && count == 1.0 {
+                // A header taller than the margin sits on the body's top edge.
+                let bottom = edge + total;
+                if bottom > info.page.top {
+                    baselines[0] = info.page.top;
+                }
+            }
+            for ((laid, width, _, _), baseline) in laid_lines.into_iter().zip(baselines) {
+                let start = match side {
+                    'L' => left_edge,
+                    'R' => (right_edge - 1.0 - width).floor(),
+                    _ => ((left_edge + right_edge) / 2.0 - width / 2.0).round(),
+                };
+                let mut x = start;
+                for part in laid {
+                    let size = part.size;
+                    let color = part.run.style.color.as_deref().map_or(
+                        oxoffice_layout::Color::BLACK,
+                        oxoffice_layout::Color::from_hex,
+                    );
+                    let rise = if part.run.style.superscript {
+                        -(size * 0.43).round()
+                    } else if part.run.style.subscript {
+                        (size * 0.57).round()
+                    } else {
+                        0.0
+                    };
+                    let y = baseline + rise;
+                    out.push(PositionedElement::Text(GlyphRun {
+                        origin: Point { x, y },
+                        font_id: part.font_id,
+                        font_size: size,
+                        glyph_ids: part.shaped.glyph_ids.clone(),
+                        advances: part.shaped.advances.clone(),
+                        text: part.run.text.clone(),
+                        source: None,
+                        color,
+                        bold: part.run.style.bold,
+                        italic: part.run.style.italic,
+                        field_kind: None,
+                        field_source: None,
+                        note: None,
+                        note_reference_source: None,
+                        tab_aligned: None,
+                    }));
+                    // A line runs under the text without its spaces at the ends.
+                    let text = &part.run.text;
+                    let lead = text.len() - text.trim_start().len();
+                    let trail = text.len() - text.trim_end().len();
+                    let advance = |range: std::ops::Range<usize>| -> f64 {
+                        part.shaped
+                            .advances
+                            .get(range)
+                            .map_or(0.0, |a| a.iter().sum())
+                    };
+                    let count = part.shaped.advances.len();
+                    let from = advance(0..lead.min(count));
+                    let upto = part.width - advance(count.saturating_sub(trail)..count);
+                    let mut line = |dy: f64| {
+                        out.push(PositionedElement::FilledRect {
+                            rect: Rect {
+                                x: x + from,
+                                y: y + dy,
+                                width: (upto - from).max(0.0) + 1.0,
+                                height: 1.0,
+                            },
+                            color,
+                        });
+                    };
+                    match part.run.style.underline {
+                        1 => line(1.0),
+                        2 => {
+                            line(0.0);
+                            line(2.0);
+                        }
+                        _ => {}
+                    }
+                    if part.run.style.strike {
+                        line(-(size * 0.3).round());
+                    }
+                    x += part.width;
+                }
+            }
+        }
+    }
+}
+
+impl PageDecorator for HeaderFooterDecorator {
+    fn decorate(
+        &mut self,
+        info: &PageInfo<'_>,
+        services: &mut Services<'_, '_>,
+        out: &mut Vec<PositionedElement>,
+    ) {
+        let setup = &info.view.input.page_setup.header_footer;
+        let date = info.workbook.date.as_deref().and_then(parse_date);
+        let facts = PageFacts {
+            page: info.number,
+            pages: info.total_pages,
+            sheet: info.sheet_name,
+            date,
+            file: info.workbook.file_name.as_deref(),
+            folder: info.workbook.file_folder.as_deref(),
+        };
+        let mut unsupported = Unsupported::default();
+        for header in [true, false] {
+            let Some(text) = pick(setup, info.number, header) else {
+                continue;
+            };
+            let mut found = Unsupported::default();
+            let sections = parse(text, &facts, &mut found);
+            Self::draw(info, services, &sections, header, found.styled, out);
+            unsupported.picture |= found.picture;
+            unsupported.date |= found.date;
+            unsupported.file |= found.file;
+            unsupported.folder |= found.folder;
+        }
+        let sheet = info.sheet_name;
+        if unsupported.picture {
+            services.diagnostics.push(format!(
+                "sheet {sheet}: a picture in a header or footer (&G) is not drawn"
+            ));
+        }
+        if unsupported.date {
+            services.diagnostics.push(
+                "header and footer: &D and &T print nothing, the workbook has no modified date and no date was given (CLI --date, Python date=)",
+            );
+        }
+        if unsupported.file {
+            services.diagnostics.push(
+                "header and footer: &F prints nothing, the workbook was not opened from a path",
+            );
+        }
+        if unsupported.folder {
+            services.diagnostics.push(
+                "header and footer: &Z prints nothing, the workbook was not opened from a path",
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(date: Option<PrintDate>) -> PageFacts<'static> {
+        PageFacts {
+            page: 3,
+            pages: 33,
+            sheet: "Codes",
+            date,
+            file: Some("book.xlsx"),
+            folder: Some("/data/"),
+        }
+    }
+
+    fn text(lines: &[Vec<Run>]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| line.iter().map(|run| run.text.as_str()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_codes_become_text_in_their_sections() {
+        let date = parse_date("2026-11-28T15:27:03Z");
+        let mut unsupported = Unsupported::default();
+        let sections = parse("&L&F &Z&C&A&R&D &T", &facts(date), &mut unsupported);
+        assert_eq!(text(&sections.left), ["book.xlsx /data/"]);
+        assert_eq!(text(&sections.center), ["Codes"]);
+        assert_eq!(text(&sections.right), ["11/28/26 15:27"]);
+        let sections = parse(
+            "&LPage &P of &N&C&P+1 &P-1&R&&literal",
+            &facts(None),
+            &mut unsupported,
+        );
+        assert_eq!(text(&sections.left), ["Page 3 of 33"]);
+        assert_eq!(text(&sections.center), ["4 2"]);
+        assert_eq!(text(&sections.right), ["&literal"]);
+        assert!(!unsupported.date);
+    }
+
+    #[test]
+    fn toggles_fonts_sizes_colours_and_line_feeds_split_runs() {
+        let mut unsupported = Unsupported::default();
+        let sections = parse(
+            "&L&BBold&B &IItalic&C&\"Arial,Bold Italic\"&14&KFF0000Big\nnext&R&G&XUp",
+            &facts(None),
+            &mut unsupported,
+        );
+        let left = &sections.left[0];
+        assert!(left[0].style.bold && !left[1].style.bold && left[2].style.italic);
+        let center = &sections.center;
+        assert_eq!(text(center), ["Big", "next"]);
+        let big = &center[0][0].style;
+        assert_eq!(big.font.as_deref(), Some("Arial"));
+        assert!(big.bold && big.italic);
+        assert_eq!(big.size, Some(14.0));
+        assert_eq!(big.color.as_deref(), Some("FF0000"));
+        assert!(sections.right[0][0].style.superscript);
+        assert!(unsupported.picture);
+    }
+
+    #[test]
+    fn the_first_page_odd_and_even_follow_the_number_in_the_export() {
+        let setup = HeaderFooter {
+            odd_header: Some("odd".into()),
+            even_header: Some("even".into()),
+            first_header: Some("first".into()),
+            different_odd_even: true,
+            different_first: true,
+            ..HeaderFooter::default()
+        };
+        assert_eq!(pick(&setup, 1, true), Some("first"));
+        assert_eq!(pick(&setup, 2, true), Some("even"));
+        assert_eq!(pick(&setup, 25, true), Some("odd"));
+        assert_eq!(pick(&setup, 2, false), None);
+    }
+
+    #[test]
+    fn a_date_reads_iso_forms_and_refuses_others() {
+        assert_eq!(parse_date("2026-11-28").unwrap().day, 28);
+        assert_eq!(parse_date("2026-11-28T09:05:00+01:00").unwrap().minute, 5);
+        assert!(parse_date("28/11/2026").is_none());
+        assert!(parse_date("2026-13-01").is_none());
+    }
+}

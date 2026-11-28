@@ -373,6 +373,7 @@ mod tests {
             cells: Vec::new(),
             merges: Vec::new(),
             print_ranges: Vec::new(),
+            ..SheetInput::default()
         }
     }
 

@@ -13,9 +13,13 @@
 //! The order of `sources` is the order of ink: gridlines, fills, conditional
 //! fills, borders, text, drawings.
 
+use crate::drawings::DrawingSource;
+use crate::headers::HeaderFooterDecorator;
 use crate::ink::{BorderSource, FillSource};
 use crate::items::{ItemSource, RowFitter, StyleOverlay};
-use crate::paginate::{BreakRule, PageDecorator, SimpleBreaks};
+use crate::pages::PageBreaks;
+use crate::paginate::{BreakRule, PageDecorator};
+use crate::printgrid::{GridlineSource, HeadingsDecorator};
 use crate::text::TextSource;
 
 /// The parts of a render, as a layout is asked to use them.
@@ -31,15 +35,23 @@ impl Pipeline {
     /// What a render of the workbook is made of today.
     pub fn standard() -> Self {
         Pipeline {
-            rule: Box::new(SimpleBreaks),
+            rule: Box::new(PageBreaks),
             overlays: vec![],
             fitters: vec![],
             sources: vec![
+                // Piece 4: the gridlines go under everything.
+                Box::new(GridlineSource),
                 Box::new(FillSource),
                 Box::new(BorderSource),
                 Box::new(TextSource),
+                // Piece 5: pictures and charts go over the text.
+                Box::new(DrawingSource::default()),
             ],
-            decorators: vec![],
+            decorators: vec![
+                // Piece 4: headings, then the header and footer over them.
+                Box::new(HeadingsDecorator),
+                Box::new(HeaderFooterDecorator),
+            ],
         }
     }
 }

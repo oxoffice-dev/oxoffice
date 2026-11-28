@@ -14,5 +14,7 @@ categories = ["parser-implementations", "text-processing"]
 publish = true
 
 [dependencies]
+oxoffice-chart.workspace = true
+oxoffice-drawing.workspace = true
 oxoffice-layout = { workspace = true, default-features = false }
 oxoffice-xlsx-oxml.workspace = true
