@@ -142,7 +142,6 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   cached value too, for LibreOffice); a package signature the save no
   longer matches is marked invalidated, as docx and pptx do; a workbook
   nobody edited saves as it was read
-<<<<<<< HEAD
   sheet changes (sheet_ops.rs): a change is planned before it is made: each
   part that holds a reference is found by the registry of holders
   (holders.toml: its element or attribute, what it holds, what a rename, a
@@ -156,7 +155,6 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   parts that go relate to), the workbook part's sheet and name records
   (`localSheetId`, the tab the workbook opens on). A holder nobody decided
   about fails the corpus walk of the registry
-=======
   calculation: the first edit of a workbook that holds formulas (or an explicit
   recalculate) reads every cell once into a store and builds the graph of
   oxoffice-xlsx-calc over it, a shared formula group parsed once; an edit
@@ -167,7 +165,6 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   array's range as its `ref` and the cells it fills as plain values; a formula
   the evaluator lacks keeps its old value, as does every formula that reads
   it, and the save asks Excel to calculate the workbook on open
->>>>>>> 3bf14136 (feat(xlsx): formula evaluator core)
   new workbook: Workbook::new assembles a package from text files and the
   package writer's sorted entries and fixed ZIP date give the same bytes
   every time
