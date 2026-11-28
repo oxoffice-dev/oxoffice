@@ -101,7 +101,7 @@ pub(crate) enum LayoutCommand {
 }
 
 /// Opens `file`, makes the change on the sheet `spec` names, writes the result.
-fn edit_sheet(
+pub(crate) fn edit_sheet(
     file: &Path,
     spec: Option<&str>,
     output: OutputArgs,

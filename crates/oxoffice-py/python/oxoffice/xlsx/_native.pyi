@@ -572,6 +572,34 @@ class Worksheet:
         """Turns the totals row on (written under the table: ``Total`` in the first column, a ``SUBTOTAL`` in the
         last, a sum of numbers or else a count) or off (the row is cleared). The row under the table must be free."""
 
+    def add_note(self, cell: str | tuple[int, int], author: str, text: str) -> None:
+        """Puts a note on ``cell`` (text only, in the font Excel gives notes, hidden until hovered). A cell that holds
+        a note has its text replaced; one that holds a thread is refused. An empty text, one over 32,767 characters
+        and a thread on the cell raise ``XlsxError``."""
+
+    def add_thread(
+        self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | None = None
+    ) -> None:
+        """Starts a comment thread (with the note copy older Excel reads, and a person for ``author``). ``at`` dates
+        it; without it the clock is read, so only a call that passes ``at`` writes the same bytes twice."""
+
+    def reply(
+        self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | None = None
+    ) -> None:
+        """Adds a reply to the thread on ``cell``; ``at`` as in ``add_thread``."""
+
+    def edit_comment(self, cell: str | tuple[int, int], text: str) -> None:
+        """Changes the text of the note on ``cell``, or of the first comment of its thread (the replies stay)."""
+
+    def resolve(self, cell: str | tuple[int, int], resolved: bool = True) -> None:
+        """Resolves the thread on ``cell``, or reopens it."""
+
+    def remove_comment(self, cell: str | tuple[int, int]) -> None:
+        """Removes the note on ``cell``, or the thread with its replies, its note copy and its shape."""
+
+    def remove_reply(self, cell: str | tuple[int, int], index: int) -> None:
+        """Removes reply ``index`` (from 0, by date) of the thread on ``cell``."""
+
     def remove_table(self, name: str) -> None:
         """Removes the table: its cells stay, and the formulas that named it read the cells (``Sales[Qty]`` is
         ``$B$2:$B$4``), as Convert to Range does, but the table's banding and header look is not baked into the cells."""

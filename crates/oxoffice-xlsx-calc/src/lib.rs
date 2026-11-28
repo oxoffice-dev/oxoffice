@@ -22,7 +22,7 @@ mod source;
 mod tests;
 mod value;
 
-pub use calc::{Calc, CalcOptions, Outcome, SkipReason, Skipped, SpillResult};
+pub use calc::{Calc, CalcOptions, Outcome, SkipReason, Skipped, SpillResult, system_time};
 pub use criterion::Criterion;
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_formula::ErrorValue;

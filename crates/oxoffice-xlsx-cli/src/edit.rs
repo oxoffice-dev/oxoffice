@@ -92,6 +92,11 @@ enum Operation {
         range: String,
         what: Clear,
     },
+    /// A note or a comment thread written, changed or removed.
+    Comment {
+        cell: String,
+        operation: crate::comment::CommentOp,
+    },
     /// A name, a table, a validation or a conditional format.
     Object(crate::objects::ObjectOp),
     /// An autofilter, or the criterion of one of its columns.
@@ -171,6 +176,12 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
         },
         Some(_) => Err("sheet is a name, or a number from 1".to_owned()),
     };
+    if let Some((cell, operation)) = crate::comment::parse(entry)? {
+        return Ok(Edit {
+            sheet: entry_sheet()?,
+            operation: Operation::Comment { cell, operation },
+        });
+    }
     if let Some((operation, _)) = crate::objects::parse(entry)? {
         return Ok(Edit {
             sheet: entry_sheet()?,
@@ -793,6 +804,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Write { cell, input } => sheet.set_value(cell, input.clone()),
                     Operation::Style { range, patch } => sheet.set_style(range, patch),
                     Operation::Clear { range, what } => sheet.clear(range, *what),
+                    Operation::Comment { cell, operation } => operation.apply(cell, &mut sheet),
                     Operation::Object(object) => object.apply_to_sheet(&mut sheet),
                     Operation::Filter(filter) => filter.apply(&mut sheet),
                     _ => unreachable!("a sheet's own operations are made above"),

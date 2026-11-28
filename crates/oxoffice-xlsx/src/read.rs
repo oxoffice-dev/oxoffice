@@ -161,6 +161,11 @@ impl Workbook {
         .map(Arc::as_ref)
     }
 
+    /// The people are read again from their part.
+    pub(crate) fn forget_persons(&mut self) {
+        self.read.persons = Default::default();
+    }
+
     /// The people of threaded comments.
     fn persons(&self) -> Result<&[Person]> {
         let part = self.related_part(rel_types::PERSON);

@@ -2,6 +2,7 @@
 //! `oxoffice-xlsx` facade. Sheets, rows and columns are numbered from 1,
 //! like every number of the command line; cells are A1 references.
 
+mod comment;
 mod json;
 
 mod edit;
@@ -203,6 +204,31 @@ enum Command {
         /// Output schema-1 JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Write a note or a comment thread, or change one
+    ///
+    /// ACTION is add (a note), thread, reply, edit (a note's text, or a
+    /// thread's first comment), resolve, reopen or remove (a note, or the
+    /// whole thread). A thread or a reply is dated with --at, else by the
+    /// clock: only a call that gives --at writes the same bytes twice.
+    Comment {
+        file: PathBuf,
+        action: String,
+        /// The cell, such as B2
+        cell: String,
+        /// The text of add, thread, reply and edit
+        text: Option<String>,
+        /// Who writes it
+        #[arg(long, default_value = comment::DEFAULT_AUTHOR)]
+        author: String,
+        /// The sheet, by name or number from 1 (the first visible worksheet by default)
+        #[arg(long)]
+        sheet: Option<String>,
+        /// When a thread or reply was written: YYYY-MM-DD HH:MM[:SS]
+        #[arg(long)]
+        at: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
     },
     /// Print the column widths and row heights of each sheet as the file stores them
     ///
@@ -417,6 +443,11 @@ enum Command {
     /// "not_contains", the second with "and_" or "or_"), {"filter": "C",
     /// "blanks_only": true} or "non_blanks"; {"filter": "C", "clear": true};
     /// {"filter": null} removes the filter; each with "table" for a table's.
+    /// Comments: {"comment": "B2", "text": "Check", "author": "Ann"} writes a
+    /// note, with "thread": true (and "at": "2026-11-23 09:10") a thread;
+    /// {"reply": "B2", "text": "...", "author": "Bob"}, {"edit_comment": "B2",
+    /// "text": "..."}, {"resolve": "B2", "resolved": false}, {"remove_comment":
+    /// "B2"} and {"remove_reply": "B2", "index": 0}.
     /// An entry names its sheet with "sheet" (a name, or a number
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
@@ -759,6 +790,25 @@ pub fn run(cli: Cli) {
         Command::Sheet { file, command } => sheet_command(&file, command),
         Command::Layout(command) => layout::run(command),
         Command::Filter { file, command } => filter::run(file, *command),
+        Command::Comment {
+            file,
+            action,
+            cell,
+            text,
+            author,
+            sheet,
+            at,
+            output,
+        } => comment::run(
+            file,
+            &action,
+            &cell,
+            text,
+            &author,
+            sheet.as_deref(),
+            at.as_deref(),
+            output,
+        ),
         Command::InsertRows {
             file,
             rows,
