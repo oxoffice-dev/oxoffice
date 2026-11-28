@@ -1008,3 +1008,16 @@ kit is `handoff/xlsx2/kits/k9/`.
   [A slimmer test suite](2026-11-28-a-slimmer-test-suite.md).
 - Oracle questions: `handoff/xlsx2/oracle-724.md` (Q1 to Q43, C1 to C4); the layout, filter and sort addition:
   `handoff/xlsx2/kits/layout-questions.md` (L1 to L29, C5 to C7).
+
+### Piece 10a as built
+
+Built as written, with these exceptions: the facade's `Operator` is the validation's, so a comparison's is `FilterOperator`;
+`AutoFilter` has no `sort` yet (10b adds `SortState` with the sort); the CLI is `filter FILE set|show|remove|where|clear|reapply`
+(two comparisons take `--and` or `--or`, read in the order of the flags `--equals`, `--not-equals`, `--gt`, `--ge`, `--lt`, `--le`,
+`--begins`, `--ends`, `--contains`, `--not-contains`); the edit map names a column by its letter only; Python criteria are the plain
+classes `Values`, `Compare` (with `and_` / `or_`), `Blanks`, `NonBlanks` and `Other`, dates are given as serial numbers. A values
+item that is a number matches a numeric cell of that value (a date column by its day, written as a `dateGroupItem`) or the text the cell
+shows, and is written as the text the first such cell shows (L12); `Target::Range` is refused (sort only, piece 10b). Piece 9's `expand_rows`
+now re-hides the rows a filter of the sheet hides (L8), and leaves them as the expand made them when the filter cannot be evaluated.
+`filterMode` is on the sheet's `sheetPr` while the sheet's filter or a table's holds a criterion. The proposed rules are marked with their
+`L` number in `crates/oxoffice-xlsx/tests/xlsx/filter.rs`: L8, L12, L13, L16, L17, L18, L19 (L14 and L15 stay in the kit for the later criteria).

@@ -118,6 +118,20 @@ pub fn outline_summary(
     (!empty).then_some(pr)
 }
 
+/// `sheetPr` with `filterMode` (a filter is applied) on or off. `None` is a
+/// sheet with no `sheetPr`; the result is `None` when nothing is left to
+/// write.
+pub fn filter_mode(sheet_pr: Option<Element>, prefix: &str, on: bool) -> Option<Element> {
+    let mut pr = match sheet_pr {
+        Some(pr) => pr,
+        None if !on => return None,
+        None => Element::new(&qualified(prefix, "sheetPr")),
+    };
+    pr.tag.set_bool("filterMode", on.then_some(true));
+    let empty = pr.children.is_empty() && pr.tag.attributes_except(&[]).is_empty();
+    (!empty).then_some(pr)
+}
+
 /// `sheetFormatPr` patched by `edit`; a sheet that has none gets one with
 /// the `defaultRowHeight` the schema requires, and none when the edit
 /// leaves it saying nothing more.
@@ -270,6 +284,47 @@ mod tests {
             assert_eq!(
                 written(outline_summary(parse(before), "", below, right)),
                 expected,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_mode_is_written_only_while_a_filter_is_applied() {
+        let pr = |xml: &str| Element::parse(xml.as_bytes()).unwrap();
+        // (case, before, on, after)
+        let cases = [
+            ("no sheetPr, off", None, false, None),
+            (
+                "no sheetPr, on",
+                None,
+                true,
+                Some(r#"<sheetPr filterMode="1"/>"#),
+            ),
+            (
+                "other attributes stay",
+                Some(r#"<sheetPr codeName="S"/>"#),
+                true,
+                Some(r#"<sheetPr codeName="S" filterMode="1"/>"#),
+            ),
+            (
+                "an empty sheetPr goes",
+                Some(r#"<sheetPr filterMode="1"/>"#),
+                false,
+                None,
+            ),
+            (
+                "children stay",
+                Some(r#"<sheetPr filterMode="1"><tabColor rgb="FF0000FF"/></sheetPr>"#),
+                false,
+                Some(r#"<sheetPr><tabColor rgb="FF0000FF"/></sheetPr>"#),
+            ),
+        ];
+        for (case, before, on, after) in cases {
+            let written = filter_mode(before.map(pr), "", on).map(|element| element.to_xml());
+            assert_eq!(
+                written.map(|bytes| String::from_utf8(bytes).unwrap()),
+                after.map(str::to_owned),
                 "{case}"
             );
         }

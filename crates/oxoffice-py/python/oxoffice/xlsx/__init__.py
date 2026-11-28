@@ -87,15 +87,18 @@ from typing import Any as _Any  # noqa: E402
 
 from ._native import (  # noqa: E402
     Alignment,
+    AutoFilter,
     Border,
     BorderSide,
     Cell,
     Color,
     ColumnDimension,
+    ColumnFilter,
     Comment,
     ConditionalFormat,
     DefinedName,
     Fill,
+    FilterOutcome,
     Font,
     Formula,
     GradientStop,
@@ -121,6 +124,8 @@ from ._native import diff_json as _diff_json  # noqa: E402
 
 __all__ = [
     "Alignment",
+    "AutoFilter",
+    "Blanks",
     "Border",
     "BorderSide",
     "Cell",
@@ -128,6 +133,8 @@ __all__ = [
     "CellError",
     "Color",
     "ColumnDimension",
+    "ColumnFilter",
+    "Compare",
     "Comment",
     "CommentChange",
     "ConditionalFormat",
@@ -135,12 +142,15 @@ __all__ = [
     "Diff",
     "DiffSummary",
     "Fill",
+    "FilterOutcome",
     "Font",
     "Formula",
     "GradientStop",
     "HeaderFooter",
     "HiddenRow",
     "MergeChange",
+    "NonBlanks",
+    "Other",
     "PackageError",
     "PageBreak",
     "PageMargins",
@@ -156,12 +166,76 @@ __all__ = [
     "Table",
     "TableColumn",
     "Validation",
+    "Values",
     "Workbook",
     "Worksheet",
     "XlsxError",
     "XmlError",
     "diff",
 ]
+
+
+Criterion = "Values | Compare | Blanks | NonBlanks | Other"
+
+
+@_dataclasses.dataclass(frozen=True, init=False)
+class Values:
+    """A filter that keeps the cells whose displayed text (ignoring case) is one of ``values``.
+
+    A number matches a numeric cell of that value (a date column by its day), ``blanks`` keeps the empty cells too.
+    """
+
+    values: tuple[_Any, ...]
+    blanks: bool
+
+    def __init__(self, values: "_Any", blanks: bool = False) -> None:
+        object.__setattr__(self, "values", tuple(values))
+        object.__setattr__(self, "blanks", blanks)
+
+
+@_dataclasses.dataclass(frozen=True)
+class Compare:
+    """A filter of one or two comparisons: ``Compare(">", 100)``, joined with ``.and_("<", 500)`` or ``.or_(...)``.
+
+    Operators: ``=``, ``!=``, ``<``, ``<=``, ``>``, ``>=``, ``begins``, ``ends``, ``contains``, ``not contains``.
+    """
+
+    operator: str
+    operand: _Any
+    join: str | None = None
+    second_operator: str | None = None
+    second_operand: _Any = None
+
+    def _joined(self, join: str, operator: str, operand: _Any) -> "Compare":
+        if self.join is not None:
+            raise ValueError("a custom filter has at most two comparisons")
+        return Compare(self.operator, self.operand, join, operator, operand)
+
+    def and_(self, operator: str, operand: _Any) -> "Compare":
+        """A second comparison that must pass too."""
+        return self._joined("and", operator, operand)
+
+    def or_(self, operator: str, operand: _Any) -> "Compare":
+        """A second comparison that may pass instead."""
+        return self._joined("or", operator, operand)
+
+
+@_dataclasses.dataclass(frozen=True)
+class Blanks:
+    """A filter that keeps the empty cells only."""
+
+
+@_dataclasses.dataclass(frozen=True)
+class NonBlanks:
+    """A filter that keeps every cell but the empty ones."""
+
+
+@_dataclasses.dataclass(frozen=True)
+class Other:
+    """A filter of another kind (``top10``, ``dynamicFilter``, ``colorFilter``, ``iconFilter``, ``dateGroupItem``):
+    read and kept, never written or applied."""
+
+    kind: str
 
 
 def _value(value: _Any) -> _Any:

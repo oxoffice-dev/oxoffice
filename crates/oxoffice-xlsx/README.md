@@ -60,7 +60,9 @@ Transitional or Strict Open XML.
   `set_row_height` and `freeze_panes` set the grid of a sheet; `merge_cells`,
   `hide_rows`, `group_rows`, `collapse_rows`, `reset_row_height`,
   `set_default_column_width`, `split_panes` and their column and undoing
-  twins lay it out. Edits are
+  twins lay it out; `set_autofilter` and `set_filter` filter a sheet or a
+  table by values, comparisons or blanks and hide the rows that do not pass.
+  Edits are
   staged and a save writes only the parts they changed, the rest as it was
   read; an edited workbook that holds a formula asks Excel to calculate it on
   open, and a signed one has its package signature marked invalidated.

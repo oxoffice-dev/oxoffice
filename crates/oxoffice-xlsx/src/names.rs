@@ -4,9 +4,10 @@
 //! (see `sheet_ops`, which owns what a change of a name or a sheet
 //! rewrites).
 
-use oxoffice_xlsx_formula::to_stored;
+use oxoffice_xlsx_formula::{quote_sheet_name, to_stored};
+use oxoffice_xlsx_oxml::reference::column_letters;
 use oxoffice_xlsx_oxml::workbook::DefinedName as DefinedNameRecord;
-use oxoffice_xlsx_oxml::{CellRef, Element, Node, qualified, xstring};
+use oxoffice_xlsx_oxml::{CellRange, CellRef, Element, Node, qualified, xstring};
 
 use crate::{Error, Result, Workbook};
 
@@ -329,6 +330,52 @@ impl Workbook {
             NameScope::Sheet(sheet) => self.sheet(sheet).map(|sheet| sheet.name().to_owned()),
         };
         self.rename_name_everywhere(from, to, sheet.as_deref(), local)
+    }
+
+    /// Writes (`Some`) or removes (`None`) the hidden name
+    /// `_xlnm._FilterDatabase` of the sheet at `position`, as Excel keeps it
+    /// for the sheet's autofilter: the absolute range of the filter.
+    pub(crate) fn set_filter_database(&mut self, position: usize, range: Option<CellRange>) {
+        const NAME: &str = "_xlnm._FilterDatabase";
+        let local = Some(position as u32);
+        let mut records = self.workbook.defined_name_elements();
+        let before = records.clone();
+        records.retain(|record| {
+            !(same(
+                &xstring::decode(&record.tag.get("name").unwrap_or_default()),
+                NAME,
+            ) && record.tag.u32("localSheetId") == local)
+        });
+        if let Some(range) = range {
+            let absolute =
+                |cell: CellRef| format!("${}${}", column_letters(cell.column), cell.row + 1);
+            let prefix = self.workbook.prefix().to_owned();
+            let mut record = Element::new(&qualified(&prefix, "definedName"));
+            record.tag.set("name", Some(NAME));
+            record.tag.set("localSheetId", Some(&position.to_string()));
+            record.tag.set("hidden", Some("1"));
+            record.children = vec![Node::Text(format!(
+                "{}!{}:{}",
+                quote_sheet_name(&self.sheets[position].name),
+                absolute(range.first),
+                absolute(range.last)
+            ))];
+            let key = sort_key(NAME, local);
+            let at = records
+                .iter()
+                .position(|other| {
+                    sort_key(
+                        &xstring::decode(&other.tag.get("name").unwrap_or_default()),
+                        other.tag.u32("localSheetId"),
+                    ) > key
+                })
+                .unwrap_or(records.len());
+            records.insert(at, record);
+        }
+        if records != before {
+            self.workbook.replace_defined_names(records);
+            self.mark_edited();
+        }
     }
 
     /// Asks for a calculation on open when the workbook holds a formula.

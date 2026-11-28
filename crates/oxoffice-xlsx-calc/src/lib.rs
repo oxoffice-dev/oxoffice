@@ -10,6 +10,7 @@
 
 mod calc;
 mod cellset;
+mod criterion;
 mod eval;
 mod functions;
 #[cfg(feature = "testing")]
@@ -22,6 +23,7 @@ mod tests;
 mod value;
 
 pub use calc::{Calc, CalcOptions, Outcome, SkipReason, Skipped, SpillResult};
+pub use criterion::Criterion;
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_formula::ErrorValue;
 pub use registry::Registry;

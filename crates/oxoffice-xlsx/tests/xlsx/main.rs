@@ -8,6 +8,7 @@ mod diff;
 mod dimensions;
 mod edit_cells;
 mod equivalent_writings;
+mod filter;
 mod grid;
 mod holders;
 mod layout;

@@ -35,14 +35,14 @@ enum Target {
     Never,
 }
 
-pub(super) struct Matcher {
+pub(crate) struct Matcher {
     op: Op,
     target: Target,
 }
 
 impl Matcher {
     /// The test a criterion value stands for.
-    pub(super) fn new(criterion: &Value, system: Conv) -> Result<Matcher, ErrorValue> {
+    pub(crate) fn new(criterion: &Value, system: Conv) -> Result<Matcher, ErrorValue> {
         if matches!(criterion, Value::Text(text) if text.encode_utf16().count() > 255) {
             return Err(ErrorValue::Value);
         }
@@ -82,7 +82,7 @@ impl Matcher {
         })
     }
 
-    pub(super) fn matches(&self, cell: &Value, system: Conv) -> bool {
+    pub(crate) fn matches(&self, cell: &Value, system: Conv) -> bool {
         let negate = self.op == Op::Ne;
         match &self.target {
             Target::Never => false,

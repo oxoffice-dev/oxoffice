@@ -3,7 +3,8 @@
 //! argument table of `oxoffice-xlsx-formula` with the same arity.
 
 mod aggregate;
-mod criteria;
+pub(crate) mod criteria;
+
 mod dates;
 #[cfg(test)]
 mod declared;
