@@ -1,0 +1,25 @@
+# Text keeps LF on every checkout: tests compare data files (TSV tables,
+# snapshots, expected texts, baselines) as whole strings, and a Windows
+# checkout with CRLF would fail them. Git detects binary files by content;
+# the formats below are named so that nothing guesses.
+* text=auto eol=lf
+
+*.tsv text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+crates/oxoffice-cli/tests/snapshots/** text eol=lf
+crates/oxoffice-pptx/tests/snapshots/** text eol=lf
+
+*.xlsx binary
+*.docx binary
+*.pptx binary
+*.dotx binary
+*.potx binary
+*.pdf binary
+*.png binary
+*.icc binary
+*.ttf binary
+*.otf binary
+
+# Kept as it was committed (CRLF), a generator input.
+tools/gen-presets/presetShapeDefinitions.xml -text

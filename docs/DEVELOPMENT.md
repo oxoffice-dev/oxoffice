@@ -188,6 +188,25 @@ maturin develop -m crates/oxoffice-py/Cargo.toml   # the Python package, in a ve
   on any machine, and the system-font fallback is tested with fixed fonts
   (`crates/oxoffice-layout/tests/system_fallback.rs`).
 
+## Test switches
+
+Environment variables the tests read. CI: `PR` is a pull request, `main` a
+push to main or a dispatch (both run the same jobs), `full` the full checks
+(`full-checks.yml`); `-` is never set in CI.
+
+| Variable | What it does | Values | CI |
+|---|---|---|---|
+| `OXOFFICE_RENDER` | Which corpus files the render tests check against the baselines | `off`, `subset` (no `long-*` files), `full`; unset skips locally and fails under CI | PR, main: `subset` on Linux, `off` elsewhere; full: `full` |
+| `OXOFFICE_RENDER_UPDATE` | Rewrites the render baselines that moved, over the whole corpus | the reason of the update (required) | - |
+| `OXOFFICE_WORKFLOWS` | Workflow, writings and snapshot tests read every producer's copy, not one each | `full` | full only (PR and main run the sample) |
+| `OXOFFICE_SCALING` | Which timed calls the scaling tests run (needs a wheel without debug assertions) | `quick` (one set per area), `full` (every call); unset checks only that every call is timed | PR, main: `quick`; full: `full` |
+| `OXOFFICE_SHARD` | Runs one shard of the Python tests (`conftest.py`) | `I/N` | PR, main: `N/4` per shard job |
+| `OXOFFICE_SNAPSHOTS_UPDATE` | Rewrites the CLI and deck snapshots a run reads; refused under CI; add `OXOFFICE_WORKFLOWS=full` to read them all | `1` | - |
+| `OXOFFICE_EXCEL_ANSWERS` | xlsx `rows_columns` test: reads the folder of Excel's answers | a folder | - |
+| `OXOFFICE_WRITE_TABLE` | xlsx `rows_columns` and `sheet_ops` tests: rewrite their table (with the answers) | any value | - |
+| `OXOFFICE_SHOW_TABLE` | xlsx `autofit` test: prints what each case gives | any value | - |
+| `OXOFFICE_GRID_CELL` | docx `block_locations` grid: lists the cells or runs one (`scripts/test_cover/`) | `list`, a cell index | - |
+
 ## Scaling tests
 
 `crates/oxoffice-py/tests/test_{docx,pptx}_scaling.py` time every public
@@ -255,9 +274,9 @@ OXOFFICE_RENDER_UPDATE="<reason>" cargo test --profile ci -p oxoffice-docx --tes
 # the same with -p oxoffice-pptx --test pptx for the decks
 ```
 
-`OXOFFICE_RENDER` is `subset` (the corpus without its `long-*` files),
-`full` or `off`. Unset, the tests over the corpus skip, except under CI,
-where they fail: CI says which set it runs. The tests of the checks
+`OXOFFICE_RENDER` (values in [Test switches](#test-switches)): unset, the
+tests over the corpus skip, except under CI, where they fail: CI says which
+set it runs. The tests of the checks
 themselves, on a few built documents and corpus files, always run. The
 update always renders the whole corpus and only rewrites the files that
 moved.
@@ -381,7 +400,7 @@ merge variant).
 - **The full sets run on demand** (`full-checks.yml`, "Full checks", about
   an hour, no schedule): on Linux, the Rust tests (four shards side by
   side; the writings walk without debug assertions) and the Python tests
-  under debug assertions with the whole render corpus and every producer's
+  on a wheel without debug assertions, with the whole render corpus and every producer's
   copy in the workflow walks, and the stack of a release-profile wheel; every scaling call on Linux and Windows. The render
   is the same bytes on every platform and the walks are platform-free, so
   macOS and Windows run the tests in the CI (the smoke on a pull request,

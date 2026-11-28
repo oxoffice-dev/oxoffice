@@ -12,8 +12,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-/// Whether the workflow tests read every producer's copy (`main` and the
-/// full checks) or one file each (pull requests). Read at run time, so that
+/// Whether the workflow tests read every producer's copy (the full checks,
+/// `OXOFFICE_WORKFLOWS=full`) or one file each (pull requests and main). Read at run time, so that
 /// a build without the variable still compiles every test target.
 #[allow(dead_code)]
 pub fn every_copy() -> bool {
