@@ -136,10 +136,7 @@ pub fn text_to_number_at(text: &str, system: DateSystem, year: i32) -> Option<f6
 }
 
 pub(crate) fn current_year() -> i32 {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    1970 + (seconds as f64 / 31_556_952.0) as i32
+    crate::calc::system_time(0).year
 }
 
 fn plain_number(text: &str) -> Option<f64> {
@@ -320,11 +317,13 @@ fn primary(c: char) -> (u8, u32) {
 
 /// How Excel orders two texts, as far as measured (oracle Q3: `"a"<"B"`,
 /// `"10"<"9"`); the rest is a documented rule: case does not count, accented
-/// letters order with their base letter (`é` before `f`), symbols come before
+/// letters order with their base letter (`é` before `f`), `ß` is `ss` (oracle
+/// Q3: `"ß"="SS"`), symbols come before
 /// digits and digits before letters; texts equal in that order are ordered by
 /// their lower-case characters. Equality is exact, apart from case.
 fn compare_text(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    let fold = |text: &str| text.to_lowercase().replace('ß', "ss");
+    let (a, b) = (fold(a), fold(b));
     a.chars()
         .map(primary)
         .cmp(b.chars().map(primary))
@@ -364,5 +363,38 @@ fn empty_like(other: &Value) -> Value {
         Value::Text(_) => Value::Text(String::new()),
         Value::Bool(_) => Value::Bool(false),
         _ => Value::Number(0.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_are_ordered_without_case_and_with_accents_beside_their_letter() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        for (a, b, expected) in [
+            ("a", "B", Less),
+            ("B", "a", Greater),
+            ("A", "a", Equal),
+            ("é", "f", Less),
+            ("f", "é", Greater),
+            ("e", "é", Less),
+            ("é", "E", Greater),
+            ("a", "é", Less),
+            ("ß", "SS", Equal),
+            ("{", "a", Less),
+            ("a", "{", Greater),
+            ("1", "a", Less),
+            ("10", "9", Less),
+            ("abc", "ab", Greater),
+        ] {
+            assert_eq!(compare_text(a, b), expected, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn the_year_of_the_clock_is_the_calendar_year() {
+        assert!(current_year() >= 2026);
     }
 }

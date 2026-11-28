@@ -364,6 +364,9 @@ impl<'r, 'a> Eval<'r, 'a> {
             Expr::Binary { .. } => self.binary(expr),
             Expr::RangeOp(a, b) => {
                 let (a, b) = (self.eval(a)?, self.eval(b)?);
+                if let Some(error) = operand_error(&a, &b) {
+                    return Ok(error);
+                }
                 Ok(match (&a, &b) {
                     (Operand::Ref(x), Operand::Ref(y))
                         if x.len() == 1 && y.len() == 1 && x[0].0 == y[0].0 =>

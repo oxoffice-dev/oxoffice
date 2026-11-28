@@ -721,7 +721,7 @@ fn environment(source: &dyn Source, options: &CalcOptions) -> Env {
     Env::new(source.date_system(), now, seed)
 }
 
-fn system_time(offset_minutes: i32) -> DateTime {
+pub(crate) fn system_time(offset_minutes: i32) -> DateTime {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
