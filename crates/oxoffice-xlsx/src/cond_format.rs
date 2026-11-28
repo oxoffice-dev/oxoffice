@@ -91,7 +91,21 @@ pub enum Rule {
     DataBar {
         color: String,
     },
-    /// A rule of a kind this library does not write (icon sets, dates
+    /// An icon in the cell by value: `icons` is one of the sets of
+    /// ECMA-376 (`3Arrows`, `3TrafficLights1`, `4Rating`, `5Quarters`...),
+    /// `thresholds` the values from which the second icon, the third...
+    /// show (one fewer than the icons; empty for the even percents Excel
+    /// starts with), all of the kind `threshold_type` (`percent`, `num`,
+    /// `percentile` or `formula`). `reverse` swaps the order of the icons;
+    /// `show_value` false shows the icon alone.
+    IconSet {
+        icons: String,
+        threshold_type: String,
+        thresholds: Vec<String>,
+        reverse: bool,
+        show_value: bool,
+    },
+    /// A rule of a kind this library does not write (dates dates
     /// occurring, errors, blanks...): read, and kept by every edit.
     Other {
         kind: String,
@@ -124,6 +138,29 @@ fn stored(formula: &str) -> Result<String> {
 fn quote(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
+
+/// The icon sets ECMA-376 names in `ST_IconSetType` and the number of icons
+/// of each. The sets only Excel 2010 knows (`3Stars`, `3Triangles`,
+/// `5Boxes`, `NoIcons`) are not here: they live in the extension list.
+const ICON_SETS: [(&str, usize); 17] = [
+    ("3Arrows", 3),
+    ("3ArrowsGray", 3),
+    ("3Flags", 3),
+    ("3TrafficLights1", 3),
+    ("3TrafficLights2", 3),
+    ("3Signs", 3),
+    ("3Symbols", 3),
+    ("3Symbols2", 3),
+    ("4Arrows", 4),
+    ("4ArrowsGray", 4),
+    ("4RedToBlack", 4),
+    ("4Rating", 4),
+    ("4TrafficLights", 4),
+    ("5Arrows", 5),
+    ("5ArrowsGray", 5),
+    ("5Rating", 5),
+    ("5Quarters", 5),
+];
 
 /// The `cfRule` of `rule` over `areas`, with its `dxfId`, `priority`.
 fn rule_element(
@@ -276,6 +313,80 @@ fn rule_element(
             element.children.push(Node::Element(bar));
             ("dataBar", Vec::new())
         }
+        Rule::IconSet {
+            icons,
+            threshold_type,
+            thresholds,
+            reverse,
+            show_value,
+        } => {
+            let Some((name, count)) = ICON_SETS
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(icons))
+            else {
+                return Err(Error::InvalidArgument(format!(
+                    "{icons:?} is not an icon set: {}",
+                    ICON_SETS.map(|(name, _)| name).join(", ")
+                )));
+            };
+            if !["percent", "num", "percentile", "formula"].contains(&threshold_type.as_str()) {
+                return Err(Error::InvalidArgument(format!(
+                    "a threshold is percent, num, percentile or formula, not {threshold_type:?}"
+                )));
+            }
+            let defaults: Vec<String>;
+            let thresholds = if thresholds.is_empty() {
+                if threshold_type != "percent" {
+                    return Err(Error::InvalidArgument(format!(
+                        "the {count} icons of {name} need {} thresholds of type {threshold_type}",
+                        count - 1
+                    )));
+                }
+                defaults = (1..*count)
+                    .map(|i| ((i * 100 + count / 2) / count).to_string())
+                    .collect();
+                &defaults
+            } else {
+                thresholds
+            };
+            if thresholds.len() != count - 1 {
+                return Err(Error::InvalidArgument(format!(
+                    "{name} has {count} icons: give {} thresholds, not {}",
+                    count - 1,
+                    thresholds.len()
+                )));
+            }
+            if threshold_type != "formula" {
+                for value in thresholds {
+                    if value.trim().parse::<f64>().is_err() {
+                        return Err(Error::InvalidArgument(format!(
+                            "a {threshold_type} threshold is a number, not {value:?}"
+                        )));
+                    }
+                }
+            }
+            let mut set = Element::new(&qualified(prefix, "iconSet"));
+            set.tag.set("iconSet", Some(name));
+            set.tag.set("showValue", (!show_value).then_some("0"));
+            set.tag.set("reverse", reverse.then_some("1"));
+            let first = Some(("percent", "0".to_owned()));
+            let others = thresholds.iter().map(|value| {
+                let value = if threshold_type == "formula" {
+                    value.strip_prefix('=').unwrap_or(value).to_owned()
+                } else {
+                    value.clone()
+                };
+                (threshold_type.as_str(), value)
+            });
+            for (kind, value) in first.into_iter().chain(others) {
+                let mut cfvo = Element::new(&qualified(prefix, "cfvo"));
+                cfvo.tag.set("type", Some(kind));
+                cfvo.tag.set("val", Some(&value));
+                set.children.push(Node::Element(cfvo));
+            }
+            element.children.push(Node::Element(set));
+            ("iconSet", Vec::new())
+        }
         Rule::Other { kind } => {
             return Err(Error::Refused(format!(
                 "a rule of kind {kind:?} is read, not written"
@@ -370,6 +481,57 @@ fn read_rule(rule: &Element) -> Rule {
             .map_or_else(other, |rgb| Rule::DataBar {
                 color: rgb.get(2..).unwrap_or(&rgb).to_owned(),
             }),
+        "iconSet" => {
+            let Some(set) = rule.child("iconSet") else {
+                return other();
+            };
+            let icons = set
+                .tag
+                .get("iconSet")
+                .unwrap_or_else(|| "3TrafficLights1".to_owned());
+            let cfvos: Vec<(String, String)> = set
+                .elements_named("cfvo")
+                .map(|cfvo| {
+                    (
+                        cfvo.tag.get("type").unwrap_or_default(),
+                        cfvo.tag.get("val").unwrap_or_default(),
+                    )
+                })
+                .collect();
+            // What the library writes: the first threshold is 0 percent and every
+            // one counts "greater or equal"; anything else stays as it is.
+            let plain = cfvos
+                .first()
+                .is_some_and(|(kind, value)| kind == "percent" && value == "0")
+                && set
+                    .elements_named("cfvo")
+                    .all(|cfvo| cfvo.tag.get("gte").is_none());
+            let known = plain
+                && ICON_SETS
+                    .iter()
+                    .any(|(name, count)| *name == icons && *count == cfvos.len());
+            let kind = cfvos
+                .get(1)
+                .map(|(kind, _)| kind.clone())
+                .unwrap_or_default();
+            let uniform = cfvos[1.min(cfvos.len())..]
+                .iter()
+                .all(|(other, _)| *other == kind);
+            if known
+                && uniform
+                && ["percent", "num", "percentile", "formula"].contains(&kind.as_str())
+            {
+                Rule::IconSet {
+                    icons,
+                    threshold_type: kind,
+                    thresholds: cfvos[1..].iter().map(|(_, value)| value.clone()).collect(),
+                    reverse: set.tag.bool("reverse").unwrap_or(false),
+                    show_value: set.tag.bool("showValue").unwrap_or(true),
+                }
+            } else {
+                other()
+            }
+        }
         _ => other(),
     }
 }
@@ -673,7 +835,10 @@ impl WorksheetMut<'_> {
         let bytes = self.workbook.sheet_bytes(self.position)?;
         let index = SheetIndex::build(&bytes).map_err(|error| self.malformed_cf(error))?;
         let prefix = index.prefix.clone().unwrap_or_default();
-        let colours = matches!(rule, Rule::ColorScale { .. } | Rule::DataBar { .. });
+        let colours = matches!(
+            rule,
+            Rule::ColorScale { .. } | Rule::DataBar { .. } | Rule::IconSet { .. }
+        );
         if colours && style != StylePatch::default() {
             return Err(Error::Refused(
                 "a colour scale and a data bar take no style: they colour the cells by value"

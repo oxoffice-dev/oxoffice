@@ -474,18 +474,18 @@ impl WorksheetMut<'_> {
                         .children
                         .iter()
                         .any(|node| matches!(node, Node::Element(child) if child.tag.is("autoFilter")));
-                    if filtered {
-                        // One sort is remembered: not also a stale one beside the filter.
-                        root.children.retain(|node| {
-                            !matches!(node, Node::Element(child) if child.tag.is("sortState"))
-                        });
-                        if let Some(Node::Element(filter)) = root.children.iter_mut().find(
+                    // Excel keeps a table's sort inside its autoFilter and drops a
+                    // `sortState` written straight in the table (oracle k12): a table
+                    // without a filter keeps no sort, and no stale one.
+                    root.children.retain(|node| {
+                        !matches!(node, Node::Element(child) if child.tag.is("sortState"))
+                    });
+                    if filtered
+                        && let Some(Node::Element(filter)) = root.children.iter_mut().find(
                             |node| matches!(node, Node::Element(child) if child.tag.is("autoFilter")),
-                        ) {
-                            put_sort_state(filter, written);
-                        }
-                    } else {
-                        put_sort_state(root, written);
+                        )
+                    {
+                        put_sort_state(filter, written);
                     }
                 });
                 plan.parts.insert(found.part.clone(), table.to_xml());

@@ -41,6 +41,8 @@ pub(super) fn register(registry: &mut Registry) {
     row(registry, ("COUNTIFS", 2, 254), &[Any], Body::Lazy(countifs));
     row(registry, ("SUMIF", 2, 3), &[Any], Body::Lazy(sumif));
     row(registry, ("SUMIFS", 3, 255), &[Any], Body::Lazy(sumifs));
+    row(registry, ("MAXIFS", 3, 253), &[Any], Body::Lazy(maxifs));
+    row(registry, ("MINIFS", 3, 253), &[Any], Body::Lazy(minifs));
     row(registry, ("AVERAGEIF", 2, 3), &[Any], Body::Lazy(averageif));
     row(registry, ("SUBTOTAL", 2, 255), &[Any], Body::Lazy(subtotal));
 }
@@ -55,6 +57,10 @@ enum Stat {
     Min,
     Median,
     Product,
+    /// The sample (`true`) or population variance.
+    Variance(bool),
+    /// The sample (`true`) or population standard deviation.
+    Deviation(bool),
 }
 
 impl Stat {
@@ -77,6 +83,20 @@ impl Stat {
             }
             Stat::Max => Value::Number(numbers.into_iter().reduce(f64::max).unwrap_or(0.0)),
             Stat::Min => Value::Number(numbers.into_iter().reduce(f64::min).unwrap_or(0.0)),
+            Stat::Variance(sample) | Stat::Deviation(sample) => {
+                let n = numbers.len() as f64;
+                if numbers.len() < if sample { 2 } else { 1 } {
+                    return Value::Error(ErrorValue::DivZero);
+                }
+                let mean = numbers.iter().sum::<f64>() / n;
+                let squares: f64 = numbers.iter().map(|x| (x - mean) * (x - mean)).sum();
+                let variance = squares / if sample { n - 1.0 } else { n };
+                finite(if matches!(self, Stat::Deviation(_)) {
+                    variance.sqrt()
+                } else {
+                    variance
+                })
+            }
             Stat::Median => {
                 if numbers.is_empty() {
                     return Value::Error(ErrorValue::Num);
@@ -468,6 +488,21 @@ fn averageif(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
 }
 
 fn sumifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
+    ifs(eval, args, Stat::Sum)
+}
+
+/// `MAXIFS`: the largest of the cells that pass every test, 0 for none.
+fn maxifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
+    ifs(eval, args, Stat::Max)
+}
+
+fn minifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
+    ifs(eval, args, Stat::Min)
+}
+
+/// `SUMIFS` and its kin: `stat` of the target cells whose paired ranges
+/// meet their criteria.
+fn ifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>], stat: Stat) -> Res<Operand> {
     let system = eval.conv();
     if args.len().is_multiple_of(2) {
         return error(ErrorValue::Value);
@@ -483,7 +518,7 @@ fn sumifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     };
     let tests: Vec<_> = found.grids.iter().zip(&found.matchers).collect();
     match matched_numbers(&tests, &target, shape, system)? {
-        Ok(numbers) => value(Stat::Sum.of(numbers)),
+        Ok(numbers) => value(stat.of(numbers)),
         Err(e) => error(e),
     }
 }
@@ -493,8 +528,8 @@ fn sumifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
 /// `SUBTOTAL(number, ref1, ...)`: the function of the number over the
 /// references, leaving out the cells that hold a `SUBTOTAL`, the rows a
 /// filter hides and, from 101 on, the rows hidden by hand (a source that does
-/// not know them keeps the old value). The statistical numbers (7, 8, 10, 11) are not
-/// computed yet.
+/// not know them keeps the old value). The statistical numbers (7, 8, 10, 11) are the
+/// deviations and variances.
 fn subtotal(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     let system = eval.conv();
     let chosen = eval.scalar_expr(args[0].as_ref())?;
@@ -506,11 +541,6 @@ fn subtotal(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     let base = if hidden { number - 100 } else { number };
     if !(1..=11).contains(&base) {
         return error(ErrorValue::Value);
-    }
-    if matches!(base, 7 | 8 | 10 | 11) {
-        return Err(Abort(SkipReason::Unsupported(format!(
-            "SUBTOTAL({number})"
-        ))));
     }
     let mut cells = Vec::new();
     for expr in &args[1..] {
@@ -553,6 +583,10 @@ fn subtotal(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
         4 => fold(env, &items, Stat::Max),
         5 => fold(env, &items, Stat::Min),
         6 => fold(env, &items, Stat::Product),
+        7 => fold(env, &items, Stat::Deviation(true)),
+        8 => fold(env, &items, Stat::Deviation(false)),
+        10 => fold(env, &items, Stat::Variance(true)),
+        11 => fold(env, &items, Stat::Variance(false)),
         _ => fold(env, &items, Stat::Sum),
     })
 }

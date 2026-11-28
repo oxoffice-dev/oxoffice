@@ -201,6 +201,11 @@ pub struct PyConditionalFormat {
     equal: Option<bool>,
     colors: Option<Vec<String>>,
     color: Option<String>,
+    icons: Option<String>,
+    thresholds: Option<Vec<String>>,
+    threshold_type: Option<String>,
+    reverse: Option<bool>,
+    show_value: Option<bool>,
     style: Vec<(String, StyleValue)>,
 }
 
@@ -260,6 +265,11 @@ impl From<&ConditionalFormat> for PyConditionalFormat {
             equal: None,
             colors: None,
             color: None,
+            icons: None,
+            thresholds: None,
+            threshold_type: None,
+            reverse: None,
+            show_value: None,
             style: Vec::new(),
         };
         match &format.rule {
@@ -305,6 +315,20 @@ impl From<&ConditionalFormat> for PyConditionalFormat {
             Rule::DataBar { color } => {
                 out.rule = "dataBar".to_owned();
                 out.color = Some(color.clone());
+            }
+            Rule::IconSet {
+                icons,
+                threshold_type,
+                thresholds,
+                reverse,
+                show_value,
+            } => {
+                out.rule = "iconSet".to_owned();
+                out.icons = Some(icons.clone());
+                out.threshold_type = Some(threshold_type.clone());
+                out.thresholds = Some(thresholds.clone());
+                out.reverse = Some(*reverse);
+                out.show_value = Some(*show_value);
             }
             Rule::Other { kind } => out.rule = format!("other:{kind}"),
         }
@@ -446,6 +470,11 @@ pub struct RuleArgs {
     pub equal: bool,
     pub colors: Option<Vec<String>>,
     pub color: Option<String>,
+    pub icons: Option<String>,
+    pub thresholds: Vec<String>,
+    pub threshold_type: String,
+    pub reverse: bool,
+    pub show_value: bool,
 }
 
 impl RuleArgs {
@@ -485,9 +514,16 @@ impl RuleArgs {
             "dataBar" => Rule::DataBar {
                 color: self.color.clone().ok_or_else(|| missing("color"))?,
             },
+            "iconSet" => Rule::IconSet {
+                icons: self.icons.clone().ok_or_else(|| missing("icons"))?,
+                threshold_type: self.threshold_type.clone(),
+                thresholds: self.thresholds.clone(),
+                reverse: self.reverse,
+                show_value: self.show_value,
+            },
             other => {
                 return Err(PyValueError::new_err(format!(
-                    "rule is cellIs, expression, containsText, notContainsText, beginsWith, endsWith, duplicateValues, uniqueValues, top10, aboveAverage, colorScale or dataBar, not {other:?}"
+                    "rule is cellIs, expression, containsText, notContainsText, beginsWith, endsWith, duplicateValues, uniqueValues, top10, aboveAverage, colorScale, dataBar or iconSet, not {other:?}"
                 )));
             }
         })

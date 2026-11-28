@@ -1827,6 +1827,22 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_totals_row(name, on))
     }
 
+    /// Chooses what the totals row of `table` shows under `column`: `none`,
+    /// `sum`, `average`, `count`, `countNums`, `max`, `min`, `stdDev`, `var`,
+    /// or a formula that starts with `=`.
+    fn set_table_total(
+        &self,
+        py: Python<'_>,
+        table: &str,
+        column: &str,
+        function: &str,
+    ) -> PyResult<()> {
+        self.edit(py, |sheet| {
+            let total = oxoffice_xlsx::TableTotal::parse(function)?;
+            sheet.set_table_total(table, column, &total)
+        })
+    }
+
     /// Puts a note on `cell`, written by `author`; a cell that holds a note has its text
     /// replaced, one that holds a thread is refused.
     fn add_note(
@@ -1984,11 +2000,13 @@ impl PyWorksheet {
     /// `containsText`, `notContainsText`, `beginsWith`, `endsWith` (`text`),
     /// `duplicateValues`, `uniqueValues`, `top10` (`rank`, `percent`,
     /// `bottom`), `aboveAverage` (`below`, `equal`), `colorScale` (`colors`)
-    /// or `dataBar` (`color`); the style parts say what it changes.
+    /// `dataBar` (`color`) or `iconSet` (`icons`, `thresholds`,
+    /// `threshold_type`, `reverse`, `show_value`); the style parts say what it changes.
     #[pyo3(signature = (
         range, rule, *, operator = None, value = None, value2 = None, formula = None,
         text = None, rank = 10, percent = false, bottom = false, below = false,
-        equal = false, colors = None, color = None, bold = None, italic = None,
+        equal = false, colors = None, color = None, icons = None, thresholds = None,
+        threshold_type = "percent".to_owned(), reverse = false, show_value = true, bold = None, italic = None,
         underline = None, strike = None, font_color = None, fill = None,
         border = None, border_color = None, number_format = None
     ))]
@@ -2010,6 +2028,11 @@ impl PyWorksheet {
         equal: bool,
         colors: Option<Vec<String>>,
         color: Option<String>,
+        icons: Option<String>,
+        thresholds: Option<Vec<Bound<'_, PyAny>>>,
+        threshold_type: String,
+        reverse: bool,
+        show_value: bool,
         bold: Option<bool>,
         italic: Option<bool>,
         underline: Option<bool>,
@@ -2036,6 +2059,15 @@ impl PyWorksheet {
             equal,
             colors,
             color,
+            icons,
+            thresholds: thresholds
+                .unwrap_or_default()
+                .iter()
+                .map(|v| objects::value_text(v, "thresholds"))
+                .collect::<PyResult<_>>()?,
+            threshold_type,
+            reverse,
+            show_value,
         }
         .build()?;
         let style = objects::style_patch(

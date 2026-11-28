@@ -114,7 +114,7 @@ def test_a_refused_edit_raises_xlsx_error_and_drop_cached_values_reaches_every_s
     ledger = wb.sheet("Ledger")
     before = wb.to_bytes()
     with pytest.raises(oxlsx.XlsxError, match="header of column"):
-        ledger.set_value("F4", "Total")
+        ledger.set_value("F4", 1)
     with pytest.raises(oxlsx.XlsxError, match="merged range"):
         wb.sheet("Budget").set_value("B1", 1)
     assert wb.to_bytes() == before

@@ -11,8 +11,8 @@ use crate::value::Value;
 type Row = (&'static str, usize, usize, &'static [ArgKind], bool, Eager);
 
 pub(super) fn register(registry: &mut Registry) {
-    use ArgKind::{Any, Number};
-    let rows: [Row; 9] = [
+    use ArgKind::{Any, Number, Range};
+    let rows: [Row; 13] = [
         ("DATE", 3, 3, &[Number], false, date),
         ("DAY", 1, 1, &[Number], false, |e, a| part(e, a, Part::Day)),
         ("MONTH", 1, 1, &[Number], false, |e, a| {
@@ -26,6 +26,33 @@ pub(super) fn register(registry: &mut Registry) {
         ("EDATE", 2, 2, &[Number], false, |e, a| shift(e, a, false)),
         ("EOMONTH", 2, 2, &[Number], false, |e, a| shift(e, a, true)),
         ("WEEKDAY", 1, 2, &[Number], false, weekday),
+        (
+            "NETWORKDAYS",
+            2,
+            3,
+            &[Number, Number, Range],
+            false,
+            |e, a| networkdays(e, a, false),
+        ),
+        (
+            "NETWORKDAYS.INTL",
+            2,
+            4,
+            &[Number, Number, Any, Range],
+            false,
+            |e, a| networkdays(e, a, true),
+        ),
+        ("WORKDAY", 2, 3, &[Number, Number, Range], false, |e, a| {
+            workday(e, a, false)
+        }),
+        (
+            "WORKDAY.INTL",
+            2,
+            4,
+            &[Number, Number, Any, Range],
+            false,
+            |e, a| workday(e, a, true),
+        ),
     ];
     for (name, min, max, args, volatile, body) in rows {
         registry.add(FunctionDef {
@@ -284,6 +311,162 @@ fn weekday(env: &Env, args: &[Arg]) -> Value {
         _ => return error(ErrorValue::Num),
     };
     Value::Number(((day - first).rem_euclid(7) + base) as f64)
+}
+
+// Working days -------------------------------------------------------------
+
+/// The days that are not worked, by weekday (0 is Sunday).
+type Weekend = [bool; 7];
+
+/// The weekend `NETWORKDAYS.INTL` and `WORKDAY.INTL` name: a number (1 to 7
+/// two days from Saturday-Sunday, 11 to 17 one day from Sunday) or a text of
+/// seven `0` and `1`, Monday first, a `1` for a day off.
+fn weekend_of(arg: Option<&Arg>) -> Result<Weekend, ErrorValue> {
+    let mut days = [false; 7];
+    let value = match arg {
+        None | Some(Arg::Missing) => {
+            days[0] = true;
+            days[6] = true;
+            return Ok(days);
+        }
+        Some(Arg::Value(value) | Arg::Direct(value)) => value.clone(),
+        Some(Arg::Number(number)) => Value::Number(*number),
+        Some(_) => return Err(ErrorValue::Value),
+    };
+    match value {
+        Value::Error(error) => Err(error),
+        Value::Text(text) if text.len() == 7 && text.bytes().all(|b| b == b'0' || b == b'1') => {
+            for (at, byte) in text.bytes().enumerate() {
+                days[(at + 1) % 7] = byte == b'1';
+            }
+            if days.iter().all(|off| *off) {
+                return Err(ErrorValue::Value);
+            }
+            Ok(days)
+        }
+        Value::Text(text) => match text.trim().parse::<f64>() {
+            Ok(number) => weekend_number(number),
+            Err(_) => Err(ErrorValue::Value),
+        },
+        Value::Number(number) => weekend_number(number),
+        Value::Bool(_) | Value::Empty | Value::Array(_) => Err(ErrorValue::Value),
+    }
+}
+
+fn weekend_number(number: f64) -> Result<Weekend, ErrorValue> {
+    let mut days = [false; 7];
+    match number.trunc() as i64 {
+        kind @ 1..=7 => {
+            // 1 is Saturday-Sunday, 2 Sunday-Monday... 7 Friday-Saturday.
+            days[(kind - 2).rem_euclid(7) as usize] = true;
+            days[((kind - 1) % 7) as usize] = true;
+        }
+        kind @ 11..=17 => days[(kind - 11) as usize] = true,
+        _ => return Err(ErrorValue::Num),
+    }
+    Ok(days)
+}
+
+/// The days off of the holidays argument: whole serials, an error or a
+/// text that is no number refuses the call.
+fn holidays_of(arg: Option<&Arg>) -> Result<Vec<i64>, ErrorValue> {
+    let values: Vec<&Value> = match arg {
+        None | Some(Arg::Missing) => return Ok(Vec::new()),
+        Some(Arg::Cells(values)) => values.iter().collect(),
+        Some(Arg::Direct(value) | Arg::Value(value)) => vec![value],
+        Some(Arg::Number(number)) => return Ok(vec![number.floor() as i64]),
+        Some(Arg::Array(_)) => return Err(ErrorValue::Value),
+    };
+    let mut days = Vec::new();
+    for value in values {
+        match value {
+            Value::Number(number) => days.push(number.floor() as i64),
+            Value::Error(error) => return Err(*error),
+            Value::Empty => {}
+            _ => return Err(ErrorValue::Value),
+        }
+    }
+    days.sort_unstable();
+    days.dedup();
+    Ok(days)
+}
+
+fn weekday_index(calendar: Calendar, serial: i64) -> Option<usize> {
+    calendar.split(serial).map(|(_, _, _, day)| day as usize)
+}
+
+/// Whether a day is worked: not in the weekend, not a holiday.
+fn worked(calendar: Calendar, weekend: &Weekend, holidays: &[i64], serial: i64) -> bool {
+    weekday_index(calendar, serial).is_some_and(|day| !weekend[day])
+        && holidays.binary_search(&serial).is_err()
+}
+
+/// `NETWORKDAYS` and its `.INTL` form: the worked days from the start to the
+/// end, both counted; negative when the end is before the start.
+fn networkdays(env: &Env, args: &[Arg], intl: bool) -> Value {
+    let calendar = Calendar(env.date_system);
+    let weekend = if intl {
+        weekend_of(args.get(2))
+    } else {
+        weekend_of(None)
+    };
+    let holidays = holidays_of(args.get(if intl { 3 } else { 2 }));
+    let (weekend, holidays) = match (weekend, holidays) {
+        (Ok(weekend), Ok(holidays)) => (weekend, holidays),
+        (Err(error), _) | (_, Err(error)) => return Value::Error(error),
+    };
+    let (start, end) = (number(&args[0]).floor(), number(&args[1]).floor());
+    if start < 0.0 || end < 0.0 || start.max(end) > calendar.last() as f64 {
+        return error(ErrorValue::Num);
+    }
+    let (first, last) = ((start.min(end)) as i64, (start.max(end)) as i64);
+    let per_week = weekend.iter().filter(|off| !**off).count() as i64;
+    // Whole weeks count the same wherever they start; the rest is walked.
+    let weeks = (last - first + 1) / 7;
+    let mut count = weeks * per_week;
+    for serial in first + weeks * 7..=last {
+        if weekday_index(calendar, serial).is_some_and(|day| !weekend[day]) {
+            count += 1;
+        }
+    }
+    count -= holidays
+        .iter()
+        .filter(|day| (first..=last).contains(day) && worked(calendar, &weekend, &[], **day))
+        .count() as i64;
+    Value::Number(if start <= end { count } else { -count } as f64)
+}
+
+/// `WORKDAY` and its `.INTL` form: the date `days` worked days from the
+/// start (the start itself for 0).
+fn workday(env: &Env, args: &[Arg], intl: bool) -> Value {
+    let calendar = Calendar(env.date_system);
+    let weekend = if intl {
+        weekend_of(args.get(2))
+    } else {
+        weekend_of(None)
+    };
+    let holidays = holidays_of(args.get(if intl { 3 } else { 2 }));
+    let (weekend, holidays) = match (weekend, holidays) {
+        (Ok(weekend), Ok(holidays)) => (weekend, holidays),
+        (Err(error), _) | (_, Err(error)) => return Value::Error(error),
+    };
+    let (start, days) = (number(&args[0]).floor(), number(&args[1]).trunc());
+    if start < 0.0 || start > calendar.last() as f64 || days.abs() > 3_000_000.0 {
+        return error(ErrorValue::Num);
+    }
+    let step = if days < 0.0 { -1 } else { 1 };
+    let mut serial = start as i64;
+    let mut left = days.abs() as i64;
+    while left > 0 {
+        serial += step;
+        if !(0..=calendar.last()).contains(&serial) {
+            return error(ErrorValue::Num);
+        }
+        if worked(calendar, &weekend, &holidays, serial) {
+            left -= 1;
+        }
+    }
+    Value::Number(serial as f64)
 }
 
 #[cfg(test)]

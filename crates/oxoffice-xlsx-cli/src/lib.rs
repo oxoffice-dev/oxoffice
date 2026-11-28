@@ -425,7 +425,9 @@ enum Command {
     /// "range": "A4:F20"}, {"rename_table": "Expenses", "to": "Costs"},
     /// {"rename_table_column": "Expenses", "from": "Qty", "to": "Quantity"},
     /// {"table_style": "Expenses", "style": null}, {"set_totals_row": "Expenses",
-    /// "on": false}, {"remove_table": "Expenses"} (the cells stay).
+    /// "on": false}, {"table_total": "Expenses", "column": "Qty",
+    /// "function": "average"} (none, sum, average, count, countNums, max,
+    /// min, stdDev, var, or a formula that starts with "="), {"remove_table": "Expenses"} (the cells stay).
     /// Validation: {"validation": "I4:I11", "type": "whole", "between": [0,
     /// 500]}; "type" is whole, decimal, list ("value": "a,b,c" or
     /// "=$D$1:$D$5"), date, time, textLength or custom, with "operator",
@@ -436,8 +438,9 @@ enum Command {
     /// {"bold": true, "fill": "FFC7CE"}}; "rule" is cellIs, expression
     /// ("formula"), containsText, notContainsText, beginsWith, endsWith
     /// ("text"), duplicateValues, uniqueValues, top10 ("rank", "percent",
-    /// "bottom"), aboveAverage ("below"), colorScale ("colors") or dataBar
-    /// ("color"); {"remove_conditional_format": "F4:F11", "priority": 2}.
+    /// "bottom"), aboveAverage ("below"), colorScale ("colors"), dataBar
+    /// ("color") or iconSet ("icons": "3Arrows", "thresholds": [33, 67],
+    /// "threshold_type": "percent", "reverse", "show_value"); {"remove_conditional_format": "F4:F11", "priority": 2}.
     /// Filters: {"autofilter": "A1:F20"}; {"filter": "C", "values": ["a",
     /// "b"], "blanks": false}, {"filter": "C", "gt": 100, "and_lt": 500}
     /// ("eq", "ne", "gt", "ge", "lt", "le", "begins", "ends", "contains",

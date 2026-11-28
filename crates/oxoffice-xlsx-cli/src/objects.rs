@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::Result;
 
 /// The keys of the edit map that start an entry of this module.
-pub(crate) const KEYS: [&str; 14] = [
+pub(crate) const KEYS: [&str; 15] = [
     "define_name",
     "remove_name",
     "rename_name",
@@ -25,6 +25,7 @@ pub(crate) const KEYS: [&str; 14] = [
     "rename_table_column",
     "table_style",
     "set_totals_row",
+    "table_total",
     "remove_table",
     "validation",
     "remove_validation",
@@ -71,6 +72,11 @@ pub(crate) enum ObjectOp {
     TableStyle {
         name: String,
         style: Option<String>,
+    },
+    TableTotal {
+        table: String,
+        column: String,
+        total: oxoffice_xlsx::TableTotal,
     },
     TotalsRow {
         name: String,
@@ -265,9 +271,24 @@ fn conditional_rule(entry: &Entry) -> std::result::Result<Rule, String> {
         "dataBar" => Rule::DataBar {
             color: text(entry, "color")?,
         },
+        "iconSet" => Rule::IconSet {
+            icons: text(entry, "icons")?,
+            threshold_type: optional_text(entry, "threshold_type")?
+                .unwrap_or_else(|| "percent".to_owned()),
+            thresholds: match entry.get("thresholds") {
+                None => Vec::new(),
+                Some(Value::Array(values)) => values
+                    .iter()
+                    .map(|value| value_text(value, "thresholds"))
+                    .collect::<std::result::Result<_, _>>()?,
+                Some(_) => return Err("thresholds is a list: [33, 67]".to_owned()),
+            },
+            reverse: flag(entry, "reverse", false)?,
+            show_value: flag(entry, "show_value", true)?,
+        },
         other => {
             return Err(format!(
-                "rule is cellIs, expression, containsText, notContainsText, beginsWith, endsWith, duplicateValues, uniqueValues, top10, aboveAverage, colorScale or dataBar, not {other:?}"
+                "rule is cellIs, expression, containsText, notContainsText, beginsWith, endsWith, duplicateValues, uniqueValues, top10, aboveAverage, colorScale, dataBar or iconSet, not {other:?}"
             ));
         }
     })
@@ -294,6 +315,7 @@ fn allowed(operation: &str, rule: Option<&str>) -> Vec<&'static str> {
         "rename_table_column" => keys.extend(["from", "to"]),
         "table_style" => keys.push("style"),
         "set_totals_row" => keys.push("on"),
+        "table_total" => keys.extend(["column", "function"]),
         "validation" => keys.extend([
             "type",
             "operator",
@@ -323,6 +345,13 @@ fn allowed(operation: &str, rule: Option<&str>) -> Vec<&'static str> {
                 Some("aboveAverage") => &["below", "equal"][..],
                 Some("colorScale") => &["colors"][..],
                 Some("dataBar") => &["color"][..],
+                Some("iconSet") => &[
+                    "icons",
+                    "thresholds",
+                    "threshold_type",
+                    "reverse",
+                    "show_value",
+                ][..],
                 _ => &[][..],
             });
         }
@@ -406,6 +435,12 @@ pub(crate) fn parse(
             name: text(entry, "table_style")?,
             style: optional_text(entry, "style")?,
         },
+        "table_total" => ObjectOp::TableTotal {
+            table: text(entry, "table_total")?,
+            column: text(entry, "column")?,
+            total: oxoffice_xlsx::TableTotal::parse(&text(entry, "function")?)
+                .map_err(|error| error.to_string())?,
+        },
         "set_totals_row" => ObjectOp::TotalsRow {
             name: text(entry, "set_totals_row")?,
             on: flag(entry, "on", true)?,
@@ -487,6 +522,11 @@ impl ObjectOp {
                 sheet.rename_table_column(table, from, to)
             }
             ObjectOp::TableStyle { name, style } => sheet.set_table_style(name, style.as_deref()),
+            ObjectOp::TableTotal {
+                table,
+                column,
+                total,
+            } => sheet.set_table_total(table, column, total),
             ObjectOp::TotalsRow { name, on } => sheet.set_totals_row(name, *on),
             ObjectOp::RemoveTable(name) => sheet.remove_table(name),
             ObjectOp::SetValidation { range, rule } => sheet.set_validation(range, rule.clone()),
@@ -570,6 +610,16 @@ fn rule_record(rule: &Rule) -> Value {
         }
         Rule::ColorScale { colors } => json!({"rule": "colorScale", "colors": colors}),
         Rule::DataBar { color } => json!({"rule": "dataBar", "color": color}),
+        Rule::IconSet {
+            icons,
+            threshold_type,
+            thresholds,
+            reverse,
+            show_value,
+        } => json!({
+            "rule": "iconSet", "icons": icons, "threshold_type": threshold_type,
+            "thresholds": thresholds, "reverse": reverse, "show_value": show_value
+        }),
         Rule::Other { kind } => json!({"rule": "other", "kind": kind}),
     }
 }

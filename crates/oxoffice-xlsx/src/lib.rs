@@ -146,7 +146,7 @@ pub use render::{RenderOptions, SheetSelector, check_raster, layout_pages_to_png
 pub use save::{SaveOptions, WorkbookClass};
 pub use sheet::{SheetKind, SheetState, Worksheet};
 pub use sort::{ColumnKey, SortCondition, SortKey, SortOutcome, SortSpec, SortState};
-pub use tables::{Table, TableColumn, TableOptions};
+pub use tables::{Table, TableColumn, TableOptions, TableTotal};
 pub use text::CsvOptions;
 pub use validation::{ErrorStyle, Operator, Validation, ValidationKind};
 pub use write::{CellInput, Clear, DateValue, FormulaOptions, Spill};

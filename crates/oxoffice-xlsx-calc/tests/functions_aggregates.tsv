@@ -104,7 +104,7 @@
 -	plain	K1=1;K2=2;K3=f:SUBTOTAL(9,K1:K2);K4=10	SUBTOTAL(9,K1:K2,K4)	13
 -	plain	K1=1;K2=2;K3=f:SUBTOTAL(9,K1:K2);K4=10	SUBTOTAL(12,K1:K2)	#VALUE!
 -	plain	K1=1;K2=2;K3=f:SUBTOTAL(9,K1:K2);K4=10	SUBTOTAL(0,K1:K2)	#VALUE!
--	plain	K1=1;K2=2;K3=f:SUBTOTAL(9,K1:K2);K4=10	SUBTOTAL(7,K1:K2)	skipped
+-	plain	K1=1;K2=2;K3=f:SUBTOTAL(9,K1:K2);K4=10	SUBTOTAL(7,K1:K2)	0.707106781186548
 -	plain	K1=1;K2=#N/A	SUBTOTAL(9,K1:K2)	#N/A
 # open: Excel's answer is not in the documentation
 open:Q13	plain	-	SUM(0.1,0.2,-0.3)	0
@@ -118,3 +118,34 @@ open:Q13	plain	A1=5;A2="x";A3=#N/A;A4="5"	COUNTIF(A1:A4,"<>5")	3
 -	plain	A1=;A2=0;A3="x"	COUNTIF(A1:A3,B1)	1
 open:Q13	plain	-	COUNTIF(A1:A2,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")	#VALUE!
 open:Q13	plain	-	COUNTIF(A1:A2,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")	0
+# MAXIFS MINIFS SUBTOTAL deviations
+-	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	MAXIFS(B1:B6,A1:A6,"apple*")	30
+-	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	MAXIFS(B1:B6,A1:A6,"apple*",B1:B6,"<30")	10
+-	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	MINIFS(B1:B6,A1:A6,"apple*",B1:B6,">10")	30
+-	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	MAXIFS(B1:B6,A1:A6,"nothing")	0
+-	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	MINIFS(B1:B6,A1:A5,"apple")	#VALUE!
+-	plain	A1=2;A2=4;A3=4;A4=4;A5=5;A6=5;A7=7;A8=9	SUBTOTAL(107,A1:A8)	2.1380899352994
+-	plain	A1=2;A2=4;A3=4;A4=4;A5=5;A6=5;A7=7;A8=9	SUBTOTAL(8,A1:A8)	2
+-	plain	A1=2;A2=4;A3=4;A4=4;A5=5;A6=5;A7=7;A8=9	SUBTOTAL(110,A1:A8)	4.57142857142857
+-	plain	A1=2;A2=4;A3=4;A4=4;A5=5;A6=5;A7=7;A8=9	SUBTOTAL(11,A1:A8)	4
+-	plain	A1=2	SUBTOTAL(7,A1:A1)	#DIV/0!
+# NETWORKDAYS WORKDAY and their INTL forms (45000 is Wednesday 2023-03-15)
+-	plain	-	NETWORKDAYS(45000,45006)	5
+-	plain	-	NETWORKDAYS(45006,45000)	-5
+-	plain	-	NETWORKDAYS(45000,45000)	1
+-	plain	-	NETWORKDAYS(45003,45004)	0
+-	plain	A1=45001;A2=45002	NETWORKDAYS(45000,45006,A1:A2)	3
+-	plain	A1=45003	NETWORKDAYS(45000,45006,A1)	5
+-	plain	-	NETWORKDAYS.INTL(45000,45006,11)	6
+-	plain	-	NETWORKDAYS.INTL(45000,45006,"0000011")	5
+-	plain	-	NETWORKDAYS.INTL(45000,45006,"1111111")	#VALUE!
+-	plain	-	NETWORKDAYS.INTL(45000,45006,18)	#NUM!
+-	plain	A1=45001	NETWORKDAYS.INTL(45000,45006,2,A1)	4
+-	plain	-	WORKDAY(45000,3)	45005
+-	plain	-	WORKDAY(45000,0)	45000
+-	plain	-	WORKDAY(45000,-3)	44995
+-	plain	A1=45001	WORKDAY(45000,3,A1)	45006
+-	plain	-	WORKDAY(45003,1)	45005
+-	plain	-	WORKDAY.INTL(45000,3,11)	45003
+-	plain	-	WORKDAY.INTL(45000,1,"1111111")	#VALUE!
+-	plain	-	WORKDAY(-1,1)	#NUM!

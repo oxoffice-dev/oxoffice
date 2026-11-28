@@ -609,6 +609,11 @@ class Worksheet:
         """Turns the totals row on (written under the table: ``Total`` in the first column, a ``SUBTOTAL`` in the
         last, a sum of numbers or else a count) or off (the row is cleared). The row under the table must be free."""
 
+    def set_table_total(self, table: str, column: str, function: str) -> None:
+        """Chooses what the totals row of ``table`` shows under ``column``: ``"none"``, ``"sum"``, ``"average"``,
+        ``"count"``, ``"countNums"``, ``"max"``, ``"min"``, ``"stdDev"``, ``"var"`` (the ``SUBTOTAL`` Excel writes),
+        or a formula that starts with ``=``. The table needs its totals row; the column's label is replaced."""
+
     def add_note(self, cell: str | tuple[int, int], author: str, text: str) -> None:
         """Puts a note on ``cell`` (text only, in the font Excel gives notes, hidden until hovered). A cell that holds
         a note has its text replaced; one that holds a thread is refused. An empty text, one over 32,767 characters
@@ -698,6 +703,7 @@ class Worksheet:
             "aboveAverage",
             "colorScale",
             "dataBar",
+            "iconSet",
         ],
         *,
         operator: str | None = None,
@@ -712,6 +718,11 @@ class Worksheet:
         equal: bool = False,
         colors: list[str] | None = None,
         color: str | None = None,
+        icons: str | None = None,
+        thresholds: list[int | float | str] | None = None,
+        threshold_type: Literal["percent", "num", "percentile", "formula"] = "percent",
+        reverse: bool = False,
+        show_value: bool = True,
         bold: bool | None = None,
         italic: bool | None = None,
         underline: bool | None = None,
@@ -726,7 +737,9 @@ class Worksheet:
 
         Its priority is the largest of the sheet plus one. ``expression`` is a formula relative to the top-left
         cell of the range; a colour scale takes two or three colours (``RRGGBB``, lowest first) and a data bar a
-        colour, neither a style. Raises ``XlsxError`` for a style with a font name, size or alignment.
+        colour, neither a style. An icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...
+        the 17 sets of ECMA-376) takes one threshold fewer than its icons (``thresholds``, of ``threshold_type``;
+        even percents when left out), ``reverse`` and ``show_value``, no style. Raises ``XlsxError`` for a style with a font name, size or alignment.
         """
 
     def remove_conditional_format(self, range: str, priority: int | None = None) -> None:
@@ -1459,6 +1472,16 @@ class ConditionalFormat:
     def colors(self) -> list[str] | None: ...
     @property
     def color(self) -> str | None: ...
+    @property
+    def icons(self) -> str | None: ...
+    @property
+    def thresholds(self) -> list[str] | None: ...
+    @property
+    def threshold_type(self) -> str | None: ...
+    @property
+    def reverse(self) -> bool | None: ...
+    @property
+    def show_value(self) -> bool | None: ...
     @property
     def style(self) -> dict[str, bool | str]:
         """What the rule changes: only the parts it sets."""
