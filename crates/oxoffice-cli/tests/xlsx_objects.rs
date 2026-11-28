@@ -52,9 +52,11 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
           {"define_name": "Rate", "refers_to": "Data!$B$2"},
           {"add_table": "Sales", "range": "A1:B3", "totals_row": true},
           {"rename_table_column": "Sales", "from": "Qty", "to": "Quantity"},
+          {"table_total": "Sales", "column": "Quantity", "function": "average"},
           {"validation": "D2:D9", "type": "whole", "between": [0, 500], "error_title": "Range"},
           {"conditional_format": "B2:B3", "rule": "cellIs", "operator": "lessThan",
-           "value": "0", "style": {"bold": true, "fill": "FFC7CE"}}
+           "value": "0", "style": {"bold": true, "fill": "FFC7CE"}},
+          {"conditional_format": "B2:B3", "rule": "iconSet", "icons": "3Arrows", "thresholds": [40, 70]}
         ]"#,
     )
     .unwrap();
@@ -82,10 +84,13 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
         (Some("Sales"), Some("A1:B4"))
     );
     assert_eq!(table["columns"][1]["name"], "Quantity");
+    assert_eq!(table["columns"][1]["total"], "average");
     let inspect = json_of(&["inspect", "--json", edited.to_str().unwrap()]);
     let objects = &inspect["sheets"][0]["objects"];
     assert_eq!(objects["validations"][0]["range"], "D2:D9");
     assert_eq!(objects["conditional_formats"][0]["rule"], "cellIs");
+    assert_eq!(objects["conditional_formats"][1]["icons"], "3Arrows");
+    assert_eq!(objects["conditional_formats"][1]["thresholds"][1], "70");
     assert_eq!(objects["conditional_formats"][0]["style"]["fill"], "FFC7CE");
     let text = oxoffice(&["tables", edited.to_str().unwrap()]);
     assert!(String::from_utf8_lossy(&text.stdout).starts_with("Sales (Data!A1:B4, totals row)"));

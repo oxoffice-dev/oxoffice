@@ -57,3 +57,20 @@ def test_each_refusal_raises_its_error_class():
         ws.set_validation("D5", "whole", between=(0, 5))
     with pytest.raises(ValueError, match="rule is"):
         ws.add_conditional_format("B2:B3", "nothing")
+
+
+def test_a_totals_function_an_icon_set_and_a_header_rename_reach_python():
+    wb, ws = workbook()
+    ws.add_table("Sales", "A1:B3", totals_row=True)
+    ws.set_table_total("Sales", "Qty", "average")
+    ws.write("B1", [["Quantity"]])
+    ws.add_conditional_format("B2:B3", "iconSet", icons="3Arrows", thresholds=[40, 70], reverse=True)
+    wb.recalculate(everything=True)
+    assert ws.tables[0].columns[1].name == "Quantity"
+    assert ws.tables[0].columns[1].total == "average"
+    assert ws.cell("B4").formula == "SUBTOTAL(101,Sales[Quantity])"
+    assert ws.cell("B4").value == 1.0
+    icon = ws.conditional_formats[0]
+    assert (icon.rule, icon.icons, icon.thresholds, icon.reverse) == ("iconSet", "3Arrows", ["40", "70"], True)
+    with pytest.raises(ValueError):
+        ws.set_table_total("Sales", "Quantity", "median")

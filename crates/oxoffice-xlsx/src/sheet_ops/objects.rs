@@ -43,8 +43,11 @@ impl Workbook {
         self.commit(plan, None);
     }
 
-    /// The formulas of a sheet's tables read their columns' names again.
+    /// The formulas of a sheet's tables read their columns' names again, and
+    /// the graph reads the tables again (a table added, resized or given a
+    /// totals row is one the evaluator must see).
     pub(crate) fn forget_guards(&mut self) {
+        self.calc.invalidate();
         for sheet in &mut self.sheets {
             sheet.guards = Default::default();
         }

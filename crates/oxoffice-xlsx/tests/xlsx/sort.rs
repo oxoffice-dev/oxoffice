@@ -991,4 +991,20 @@ fn spans_that_a_moved_cell_leaves_are_dropped_and_a_stale_table_sort_is_replaced
     let part = part_text(&workbook.to_bytes().unwrap(), "xl/tables/table1.xml");
     assert_eq!(part.matches("<sortState").count(), 1, "{part}");
     assert!(part.contains(r#"<autoFilter ref="A1:B3"><sortState ref="A2:B3"><sortCondition ref="B2:B3" descending="1"/>"#), "{part}");
+    // A table without a filter keeps no sortState (Excel drops one written in the table).
+    let table = r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="T" displayName="T" ref="A1:B3"><sortState ref="A2:B3"><sortCondition ref="A2:A3"/></sortState><tableColumns count="2"><tableColumn id="1" name="k"/><tableColumn id="2" name="v"/></tableColumns></table>"#;
+    let mut workbook = with_related(
+        &rows_xml(&["tk tv", "n2 n5", "n1 n6"], ""),
+        rel_types::TABLE,
+        "../tables/table1.xml",
+        "/xl/tables/table1.xml",
+        table,
+    );
+    workbook
+        .sheet_at_mut(0)
+        .unwrap()
+        .sort(Target::Table("T"), &spec("B:desc", true, false))
+        .unwrap();
+    let part = part_text(&workbook.to_bytes().unwrap(), "xl/tables/table1.xml");
+    assert!(!part.contains("sortState"), "{part}");
 }

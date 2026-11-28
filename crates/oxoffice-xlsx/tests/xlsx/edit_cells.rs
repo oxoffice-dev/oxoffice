@@ -1092,17 +1092,13 @@ fn what_excel_would_repair_or_this_version_does_not_write_is_refused_and_changes
             Workbook::from_bytes(&corpus_bytes(&format!("{copy}/budget.xlsx"))).unwrap();
         let before = budget.to_bytes().unwrap();
         let mut ledger = budget.sheet_mut("Ledger").unwrap();
-        for (cell, input) in [
-            ("F4", text("Total")),
-            ("F4", number(1.0)),
-            ("B4", CellInput::Value(Value::Empty)),
-        ] {
+        for (cell, input) in [("F4", number(1.0)), ("B4", CellInput::Value(Value::Empty))] {
             let error = ledger.set_value(cell, input).unwrap_err();
             assert!(matches!(error, Error::Refused(_)), "{copy}");
             assert!(
                 error
                     .to_string()
-                    .contains("of table Expenses: a new header renames the column"),
+                    .contains("of table Expenses: a header is plain text"),
                 "{copy}: {error}"
             );
         }
@@ -1117,6 +1113,14 @@ fn what_excel_would_repair_or_this_version_does_not_write_is_refused_and_changes
             .unwrap()
             .set_value("F5", 1.0)
             .unwrap();
+        // A text over a header renames the column.
+        budget
+            .sheet_mut("Ledger")
+            .unwrap()
+            .set_value("F4", "Grand")
+            .unwrap();
+        let tables = budget.sheet("Ledger").unwrap().tables();
+        assert_eq!(tables[0].columns[5].name, "Grand", "{copy}");
     }
     let mut package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(
         workbook_with_sheet(&sheet("<sheetData/>"))

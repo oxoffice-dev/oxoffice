@@ -200,7 +200,7 @@ oxoffice xlsx filter book.xlsx where C --gt 100 --and --lt 500 -o f.xlsx  # hide
 oxoffice xlsx sort book.xlsx A1:F20 --header --by C:desc --by name=Region -o s.xlsx  # orders the rows, formulas moved as copies; or --table T, --filter, --case-sensitive
 oxoffice xlsx names book.xlsx           # and `tables`; both take --json
 oxoffice xlsx edit book.xlsx --map objects.json -o out.xlsx   # [{"define_name": "Rate", "refers_to": "Data!$B$2"}, {"add_table": "Sales", "range": "A1:C9"},
-#    {"rename_table_column": "Sales", "from": "Qty", "to": "Quantity"}, {"validation": "D2:D9", "type": "whole", "between": [0, 500]},
+#    {"rename_table_column": "Sales", "from": "Qty", "to": "Quantity"}, {"table_total": "Sales", "column": "Quantity", "function": "average"}, {"validation": "D2:D9", "type": "whole", "between": [0, 500]},
 #    {"conditional_format": "B2:B9", "rule": "cellIs", "operator": "lessThan", "value": "0", "style": {"fill": "FFC7CE"}}]
 ```
 

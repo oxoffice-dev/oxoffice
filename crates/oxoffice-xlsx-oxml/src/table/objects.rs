@@ -129,6 +129,48 @@ impl Table {
         self.changed = true;
     }
 
+    /// Sets what the totals row holds under the column `name`: a function
+    /// (`sum`, `average`, `count`, `countNums`, `max`, `min`, `stdDev`, `var`),
+    /// `custom` with its `formula` (stored without the `=`), or nothing. The
+    /// label the column held is dropped. Returns whether the column exists.
+    pub fn set_column_total(
+        &mut self,
+        name: &str,
+        function: Option<&str>,
+        formula: Option<&str>,
+    ) -> bool {
+        let lower = name.to_lowercase();
+        let prefix = crate::xml::prefix_of_name(&self.root.tag.name()).to_owned();
+        let Some(column) = self.column_mut(|column| {
+            column
+                .tag
+                .get("name")
+                .is_some_and(|n| n.to_lowercase() == lower)
+        }) else {
+            return false;
+        };
+        column.tag.set("totalsRowFunction", function);
+        column.tag.set("totalsRowLabel", None);
+        column.children.retain(
+            |child| !matches!(child, Node::Element(child) if child.tag.is("totalsRowFormula")),
+        );
+        if let Some(formula) = formula {
+            let mut element = Element::new(&qualified(&prefix, "totalsRowFormula"));
+            element.children.push(Node::Text(formula.to_owned()));
+            // After `calculatedColumnFormula`, before the rest.
+            let at = column
+                .children
+                .iter()
+                .position(|child| {
+                    !matches!(child, Node::Element(child) if child.tag.is("calculatedColumnFormula"))
+                })
+                .unwrap_or(column.children.len());
+            column.children.insert(at, Node::Element(element));
+        }
+        self.changed = true;
+        true
+    }
+
     /// Writes `formula` as the column's `calculatedColumnFormula`, or
     /// removes it.
     pub fn set_calculated_formula(&mut self, name: &str, formula: Option<&str>) {

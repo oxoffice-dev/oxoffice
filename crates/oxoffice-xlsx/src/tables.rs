@@ -48,6 +48,65 @@ impl Default for TableOptions {
     }
 }
 
+/// What a column of a table shows in its totals row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TableTotal {
+    /// The cell is empty.
+    None,
+    Sum,
+    Average,
+    Count,
+    CountNums,
+    Max,
+    Min,
+    StdDev,
+    Var,
+    /// A formula of the sheet's own (`SUM(Sales[Qty])*2`), with or without
+    /// the leading `=`.
+    Custom(String),
+}
+
+impl TableTotal {
+    /// Reads `none`, `sum`, `average`, `count`, `countNums`, `max`, `min`,
+    /// `stdDev`, `var` (whatever the case), or a formula that starts with `=`.
+    pub fn parse(text: &str) -> Result<Self> {
+        if text.starts_with('=') {
+            return Ok(TableTotal::Custom(text.to_owned()));
+        }
+        Ok(match text.to_lowercase().as_str() {
+            "none" => TableTotal::None,
+            "sum" => TableTotal::Sum,
+            "average" => TableTotal::Average,
+            "count" => TableTotal::Count,
+            "countnums" => TableTotal::CountNums,
+            "max" => TableTotal::Max,
+            "min" => TableTotal::Min,
+            "stddev" => TableTotal::StdDev,
+            "var" => TableTotal::Var,
+            _ => {
+                return Err(Error::InvalidArgument(format!(
+                    "{text:?} is not a totals function: none, sum, average, count, countNums, max, min, stdDev, var, or a formula that starts with ="
+                )));
+            }
+        })
+    }
+
+    fn function(&self) -> Option<&'static str> {
+        Some(match self {
+            TableTotal::None => return None,
+            TableTotal::Sum => "sum",
+            TableTotal::Average => "average",
+            TableTotal::Count => "count",
+            TableTotal::CountNums => "countNums",
+            TableTotal::Max => "max",
+            TableTotal::Min => "min",
+            TableTotal::StdDev => "stdDev",
+            TableTotal::Var => "var",
+            TableTotal::Custom(_) => "custom",
+        })
+    }
+}
+
 /// A column of a table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableColumn {
@@ -692,6 +751,80 @@ impl WorksheetMut<'_> {
         table.set_totals(Some(&totals_row));
         table.set_range(CellRange::new(range.first, totals.last));
         self.workbook.package.set_part(&found.part, table.to_xml());
+        self.workbook.forget_guards();
+        self.workbook.mark_edited();
+        Ok(())
+    }
+
+    /// Chooses what the totals row of `table` shows under `column`: a
+    /// function (the `SUBTOTAL` cell Excel writes, and the column's
+    /// `totalsRowFunction`), a formula of its own (`totalsRowFunction` set
+    /// to `custom` and its `totalsRowFormula`), or nothing. The column's
+    /// label goes. The table must have a totals row.
+    pub fn set_table_total(&mut self, table: &str, column: &str, total: &TableTotal) -> Result<()> {
+        let found = self.table_here(table)?;
+        let range = found.table.range().ok_or_else(|| Error::MalformedPart {
+            part: found.part.clone(),
+            message: "the table has no range".to_owned(),
+        })?;
+        if found.table.totals_row_count() == 0 {
+            return Err(Error::Refused(format!(
+                "table {table:?} has no totals row: turn it on first"
+            )));
+        }
+        let columns = found.table.columns();
+        let Some(index) = columns
+            .iter()
+            .position(|candidate| same(&xstring::decode(&candidate.name), column))
+        else {
+            return Err(Error::InvalidArgument(format!(
+                "table {table:?} has no column {column:?}"
+            )));
+        };
+        let name = xstring::decode(&columns[index].name).into_owned();
+        let display = xstring::decode(&found.table.display_name()).into_owned();
+        let at = CellRef::new(range.last.row, range.first.column + index as u32);
+        let formula = match total {
+            TableTotal::Custom(text) => {
+                let text = text.strip_prefix('=').unwrap_or(text).trim();
+                if text.is_empty() {
+                    return Err(Error::InvalidArgument(
+                        "a custom total is a formula, not an empty text".to_owned(),
+                    ));
+                }
+                Some(text.to_owned())
+            }
+            _ => None,
+        };
+        let write = match (total.function(), &formula) {
+            (_, Some(text)) => Some(text.clone()),
+            (Some(function), None) => Some(format!(
+                "SUBTOTAL({},{})",
+                subtotal_code(function).expect("a function of the totals row"),
+                column_reference(&display, &name)
+            )),
+            (None, None) => None,
+        };
+        match write {
+            Some(text) => self.write_inputs(vec![(
+                at,
+                CellInput::Formula(
+                    text,
+                    FormulaOptions {
+                        stored: true,
+                        ..Default::default()
+                    },
+                ),
+            )])?,
+            None => self.clear(&at.to_string(), Clear::Contents)?,
+        }
+        let mut part = found.table;
+        part.set_column_total(
+            &xstring::encode(&name),
+            total.function(),
+            formula.as_deref(),
+        );
+        self.workbook.package.set_part(&found.part, part.to_xml());
         self.workbook.forget_guards();
         self.workbook.mark_edited();
         Ok(())

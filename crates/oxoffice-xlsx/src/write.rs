@@ -1660,7 +1660,7 @@ impl WorksheetMut<'_> {
                 let name = &header.names[column];
                 if !matches!(content, Content::Text(text) if text == name) {
                     return Err(Error::Refused(format!(
-                        "{at} is the header of column {name:?} of table {}: a new header renames the column, which is not written yet; write {name:?} or leave the cell",
+                        "{at} is the header of column {name:?} of table {}: a header is plain text: write the new name as a text, or leave the cell",
                         header.table
                     )));
                 }
@@ -1767,6 +1767,38 @@ impl WorksheetMut<'_> {
         Ok(())
     }
 
+    /// A text written over the header cell of a table's column renames the
+    /// column, as typing in the header does in Excel: every formula that
+    /// names it follows, and the header cell then already holds the text.
+    fn rename_written_headers(&mut self, writes: &[CellWrite]) -> Result<()> {
+        let mut renames: Vec<(String, String, String)> = Vec::new();
+        {
+            let guards = self.guards()?;
+            for write in writes {
+                let Some(Content::Text(text)) = &write.content else {
+                    continue;
+                };
+                for header in &guards.headers {
+                    let column = write.at.column.wrapping_sub(header.first) as usize;
+                    if write.at.row == header.row
+                        && column < header.names.len()
+                        && header.names[column] != *text
+                    {
+                        renames.push((
+                            header.table.clone(),
+                            header.names[column].clone(),
+                            text.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        for (table, from, to) in renames {
+            self.rename_table_column(&table, &from, &to)?;
+        }
+        Ok(())
+    }
+
     /// Makes `writes`: the one path of every write of cells. See the
     /// [module](self).
     pub(crate) fn apply(
@@ -1776,6 +1808,7 @@ impl WorksheetMut<'_> {
         patch: Option<&StylePatch>,
     ) -> Result<()> {
         self.require_worksheet("cells")?;
+        self.rename_written_headers(&writes)?;
         // A write over a dynamic array's anchor replaces the spill it cached:
         // the cells it filled are cleared first, a later write of one wins.
         let mut earlier = self.own_spill_clears(&writes)?;

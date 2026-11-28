@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use oxoffice_xlsx::{
-    ErrorStyle, FormulaOptions, NameOptions, NameScope, Operator, Rule, StylePatch, TableOptions,
-    TextMatch, Validation, ValidationKind, Workbook,
+    CalcOptions, ErrorStyle, FormulaOptions, NameOptions, NameScope, Operator, Rule, StylePatch,
+    TableOptions, TableTotal, TextMatch, Validation, ValidationKind, Workbook,
 };
 
 use crate::support::{corpus_bytes, corpus_workbooks, package_parts, workbook_with_sheet};
@@ -1329,4 +1329,262 @@ fn defined_names_are_listed_in_the_order_excel_wrote_them() {
             "zeta"
         ]
     );
+}
+
+/// The value of a cell as a number, after the calculation of everything.
+fn number_at(workbook: &Workbook, sheet: &str, cell: &str) -> f64 {
+    match workbook.sheet(sheet).unwrap().cell(cell).unwrap().value {
+        oxoffice_xlsx::Value::Number(n) => n,
+        ref other => panic!("{sheet}!{cell} holds {other:?}"),
+    }
+}
+
+#[test]
+fn a_table_made_after_a_formula_is_read_by_the_formulas_that_name_it() {
+    let mut workbook = budget();
+    {
+        let mut data = workbook.sheet_mut("Data").unwrap();
+        for (cell, formula) in [
+            ("E1", "SUM(Sales[Qty])"),
+            ("E2", "SUBTOTAL(109,Sales[Price])"),
+        ] {
+            data.set_formula(cell, formula, FormulaOptions::default())
+                .unwrap();
+        }
+        data.add_table("Sales", "A1:C4", TableOptions::default())
+            .unwrap();
+        // A table that grows a totals row is read again too.
+        data.set_formula(
+            "E3",
+            "SUM(Sales[[#Totals],[Qty]])",
+            FormulaOptions::default(),
+        )
+        .unwrap();
+        data.set_totals_row("Sales", true).unwrap();
+    }
+    workbook
+        .recalculate_with(CalcOptions {
+            everything: true,
+            ..CalcOptions::default()
+        })
+        .unwrap();
+    // The rows of the table, then the sum its totals row wrote (13.5).
+    assert_eq!(number_at(&workbook, "Data", "E1"), 9.0);
+    assert_eq!(number_at(&workbook, "Data", "E2"), 13.5);
+    assert_eq!(number_at(&workbook, "Data", "E3"), 0.0);
+}
+
+#[test]
+fn the_totals_row_shows_the_function_each_column_chooses() {
+    // (column, what it chooses, the cell it writes, its value, the function of the part)
+    let cases = [
+        ("Qty", "sum", "SUBTOTAL(109,Sales[Qty])", 9.0, "sum"),
+        ("Qty", "average", "SUBTOTAL(101,Sales[Qty])", 3.0, "average"),
+        (
+            "Qty",
+            "countNums",
+            "SUBTOTAL(102,Sales[Qty])",
+            3.0,
+            "countNums",
+        ),
+        ("Qty", "count", "SUBTOTAL(103,Sales[Qty])", 3.0, "count"),
+        ("Qty", "max", "SUBTOTAL(104,Sales[Qty])", 5.0, "max"),
+        ("Qty", "min", "SUBTOTAL(105,Sales[Qty])", 1.0, "min"),
+        ("Qty", "stdDev", "SUBTOTAL(107,Sales[Qty])", 2.0, "stdDev"),
+        ("Qty", "var", "SUBTOTAL(110,Sales[Qty])", 4.0, "var"),
+        (
+            "Qty",
+            "=MAX(Sales[Qty])*2",
+            "MAX(Sales[Qty])*2",
+            10.0,
+            "custom",
+        ),
+    ];
+    for (column, chosen, formula, value, function) in cases {
+        let mut workbook = budget();
+        {
+            let mut data = workbook.sheet_mut("Data").unwrap();
+            data.add_table(
+                "Sales",
+                "A1:C4",
+                TableOptions {
+                    totals_row: true,
+                    ..TableOptions::default()
+                },
+            )
+            .unwrap();
+            data.set_table_total("Sales", column, &TableTotal::parse(chosen).unwrap())
+                .unwrap();
+        }
+        workbook
+            .recalculate_with(CalcOptions {
+                everything: true,
+                ..CalcOptions::default()
+            })
+            .unwrap();
+        let cell = workbook.sheet("Data").unwrap().cell("B5").unwrap();
+        assert_eq!(cell.formula.as_deref(), Some(formula), "{chosen}");
+        assert_eq!(number_at(&workbook, "Data", "B5"), value, "{chosen}");
+        let part = parts_of(&workbook)["xl/tables/table2.xml"].clone();
+        assert!(
+            part.contains(&format!(r#"name="Qty" totalsRowFunction="{function}""#)),
+            "{chosen}: {part}"
+        );
+        assert_eq!(
+            part.contains("<totalsRowFormula>MAX(Sales[Qty])*2</totalsRowFormula>"),
+            function == "custom",
+            "{chosen}: {part}"
+        );
+    }
+    // None empties the cell and drops the function; a table without a row refuses.
+    let mut workbook = budget();
+    let mut data = workbook.sheet_mut("Data").unwrap();
+    data.add_table("Sales", "A1:C4", TableOptions::default())
+        .unwrap();
+    assert!(
+        data.set_table_total("Sales", "Qty", &TableTotal::Sum)
+            .unwrap_err()
+            .to_string()
+            .contains("no totals row")
+    );
+    data.set_totals_row("Sales", true).unwrap();
+    assert!(
+        workbook
+            .sheet("Data")
+            .unwrap()
+            .cell("C5")
+            .unwrap()
+            .formula
+            .is_some()
+    );
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_table_total("Sales", "Price", &TableTotal::None)
+        .unwrap();
+    assert!(
+        workbook
+            .sheet("Data")
+            .unwrap()
+            .cell("C5")
+            .unwrap()
+            .formula
+            .is_none()
+    );
+}
+
+#[test]
+fn writing_a_header_of_a_table_renames_its_column_and_the_formulas_follow() {
+    let mut workbook = budget();
+    {
+        let mut data = workbook.sheet_mut("Data").unwrap();
+        data.add_table("Sales", "A1:C4", TableOptions::default())
+            .unwrap();
+        data.set_formula("E1", "SUM(Sales[Qty])", FormulaOptions::default())
+            .unwrap();
+        data.write("B1", vec![vec!["Quantity".into()]]).unwrap();
+        // A header is plain text: a number is still refused.
+        assert!(
+            data.write("C1", vec![vec![1.0.into()]])
+                .unwrap_err()
+                .to_string()
+                .contains("a header is plain text")
+        );
+    }
+    assert_eq!(
+        workbook
+            .sheet("Data")
+            .unwrap()
+            .cell("E1")
+            .unwrap()
+            .formula
+            .as_deref(),
+        Some("SUM(Sales[Quantity])")
+    );
+    let names: Vec<String> = workbook.sheet("Data").unwrap().tables()[0]
+        .columns
+        .iter()
+        .map(|column| column.name.clone())
+        .collect();
+    assert_eq!(names, ["Name", "Quantity", "Price"]);
+}
+
+#[test]
+fn an_icon_set_is_written_with_its_thresholds_and_read_back() {
+    // (the rule, the iconSet element the sheet holds)
+    let cases = [
+        (
+            Rule::IconSet {
+                icons: "3Arrows".into(),
+                threshold_type: "percent".into(),
+                thresholds: vec![],
+                reverse: false,
+                show_value: true,
+            },
+            r#"<iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></iconSet>"#,
+        ),
+        (
+            Rule::IconSet {
+                icons: "4Rating".into(),
+                threshold_type: "num".into(),
+                thresholds: vec!["10".into(), "20".into(), "30".into()],
+                reverse: true,
+                show_value: false,
+            },
+            r#"<iconSet iconSet="4Rating" showValue="0" reverse="1"><cfvo type="percent" val="0"/><cfvo type="num" val="10"/><cfvo type="num" val="20"/><cfvo type="num" val="30"/></iconSet>"#,
+        ),
+        (
+            Rule::IconSet {
+                icons: "5Quarters".into(),
+                threshold_type: "percent".into(),
+                thresholds: vec![],
+                reverse: false,
+                show_value: true,
+            },
+            r#"<iconSet iconSet="5Quarters"><cfvo type="percent" val="0"/><cfvo type="percent" val="20"/><cfvo type="percent" val="40"/><cfvo type="percent" val="60"/><cfvo type="percent" val="80"/></iconSet>"#,
+        ),
+    ];
+    for (rule, element) in cases {
+        let mut workbook = budget();
+        workbook
+            .sheet_mut("Data")
+            .unwrap()
+            .add_conditional_format("B2:B4", rule.clone(), StylePatch::default())
+            .unwrap();
+        assert!(sheet_part(&workbook, "Data").contains(element), "{element}");
+        let read = workbook.sheet("Data").unwrap().conditional_formats();
+        let expected = match rule {
+            Rule::IconSet {
+                thresholds,
+                threshold_type,
+                ..
+            } if thresholds.is_empty() => {
+                assert_eq!(threshold_type, "percent");
+                None
+            }
+            other => Some(other),
+        };
+        if let Some(expected) = expected {
+            assert_eq!(read[0].rule, expected);
+        }
+    }
+    // The refusals: an unknown set, a wrong count, a style.
+    let mut workbook = budget();
+    let mut data = workbook.sheet_mut("Data").unwrap();
+    for (icons, thresholds, message) in [
+        ("3Stars", vec![], "not an icon set"),
+        ("3Arrows", vec!["50".to_owned()], "give 2 thresholds"),
+    ] {
+        let rule = Rule::IconSet {
+            icons: icons.into(),
+            threshold_type: "percent".into(),
+            thresholds,
+            reverse: false,
+            show_value: true,
+        };
+        let error = data
+            .add_conditional_format("B2:B4", rule, StylePatch::default())
+            .unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
 }
