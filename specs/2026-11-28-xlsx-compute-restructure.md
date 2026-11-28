@@ -53,24 +53,26 @@ listed as a later tier.
 | # | What | Home | Built by | Used by |
 | --- | --- | --- | --- | --- |
 | M1 | **Public parse tree** `Expr`, lowered from the parser's `Node`, references resolved (sheet scope, area, `#REF!`) | `oxoffice-xlsx-formula::ast` | 2 | 2, 3 (7 for names) |
-| M2 | **One reference-rewrite module**: `rewrite(formula, home, order, change)` and `rewrite_area(sqref, home, change)`; token level, so a reference a change leaves alone keeps its spelling (as `move_references`, which becomes a thin case of it) | `oxoffice-xlsx-formula::rewrite` | 4 (sheet changes), 5 (rows, columns), 7 (tables) | 4, 5, 7, 8 |
-| M3 | **Holders**: the one registry of every place a reference or a sheet name lives (cell formulas, shared and array `ref`, names, cf / validation formulas and `sqref`, `mergeCell`, hyperlink `ref` and `location`, `autoFilter`, `sortState`, table parts, chart `c:f`, comments, VML, drawing anchors, panes and selections, breaks, pivot locations and sources, x14 `xm:f` / `xm:sqref`). Each holder is *rewritten*, *removed with its target*, or *refuses the change*; none is left silently stale | `oxoffice-xlsx::holders` | 4 (formula and name holders), 5 (areas, anchors), 7 (tables) | 4, 5, 7 |
+| M2 | **One reference-rewrite module**: `rewrite(formula, home, order, change)` and `rewrite_area(sqref, home, change)`; token level, so a reference a change leaves alone keeps its spelling (as `move_references`, which becomes a thin case of it) | `oxoffice-xlsx-formula::rewrite` | 4 (the module, every `Change` variant's skeleton, sheet changes and table changes), 5 (rows and columns), 7 (name renames) | 4, 5, 7, 8 (alignment, after 5) |
+| M3 | **Holders**: the one registry of every place a reference or a sheet name lives (cell formulas, shared and array `ref`, names, cf / validation formulas and `sqref`, `mergeCell`, hyperlink `ref` and `location`, `autoFilter`, `sortState`, table parts, chart `c:f`, comments, VML, drawing anchors, panes and selections, breaks, pivot locations and sources, x14 `xm:f` / `xm:sqref`). Each holder is *rewritten*, *removed with its target*, or *refuses the change*; none is left silently stale | `oxoffice-xlsx::holders` + `holders.toml` | 4 owns the shape of both (one entry per holder: part, element or attribute, action); 4 adds the formula, name and table holders, 5 the area and anchor holders, 7 only entries for what it writes | 4, 5, 7 |
 | M4 | **One dependency graph** and evaluator, no I/O: `Calc` over a `Source` trait the facade implements | new `oxoffice-xlsx-calc` (family crate, depends on `-formula` and `numfmt`) | 2 | 2, 3; 4, 5, 7 through the dirty hook |
 | M5 | **Staged row shift**: `SheetEdits::shift_rows(from, by)` renumbers `row@r`, `c@r` and `spans` of every row from `from` at the byte level, no row model built (an insertion costs the bytes below it, not a parse) | `oxoffice-xlsx-oxml::worksheet` | 5 | 5 |
 | M6 | **The dirty hook**: `Workbook::mark_edited` stays the one call every edit makes; piece 2 gives it the cells it dirtied (`mark_dirty(cells)`). Before piece 2 lands it is set 1's stale rule, so pieces 4, 5, 7 are never blocked by 2 | `oxoffice-xlsx` | 2 | 2, 4, 5, 7 |
-| M7 | **VML legacy drawing** read / shift (piece 5) and write (piece 6): shapes of `ObjectType="Note"` with their anchor, row and column. Whichever lands first creates the module, the other adds its functions | `oxoffice-xlsx-oxml::vml` | 5 / 6 | 5, 6 |
+| M7 | **VML legacy drawing**: read and shift (piece 5), write (piece 6). Piece 5 creates the module (shapes of `ObjectType="Note"` with their anchor, row and column; shapes of other kinds are kept as bytes and left where they are, and a shift of rows past them is refused when one would move), piece 6 adds writing and merges new note shapes into an existing `legacyDrawing` that holds other shapes | `oxoffice-xlsx-oxml::vml` | 5, then 6 | 5, 6 |
+| M8 | **Table part model**: `Table` read from `xl/tables/tableN.xml` (name, `ref`, `autoFilter`, `tableColumn`s with their formulas, totals row, style) and its structural edits (shift, grow or shrink rows, insert or drop a column, rename), spliced like the workbook part; the structured-reference rewrites of M2. Moved here from piece 7 so 5 and 7 stay parallel; 4 uses it to remove a sheet's tables and turn their references into `#REF!`, 5 for rows and columns through a table, 7 adds creation, resize and the API | `oxoffice-xlsx-oxml::table` | 4 | 4, 5, 7 |
+| M9 | **Byte-level `c:f` rewriter** for chart parts (the formula text of `c:numRef`, `c:strRef`, `c:multiLvlStrRef`, cached values untouched) through M2; `oxoffice-chart` keeps no xlsx edge | `oxoffice-xlsx-oxml::chart_refs` | 4 | 4, 5, 7 |
 
 The dependency rule is unchanged: `-xlsx-calc` joins the family, no shared crate depends on it. `-formula` gains no
 dependency.
 
 **Order.** Starting set, in parallel: **2**, **4**, **8**. After: **3** (needs 2's function registry), **5** and **7**
-(need 4's M2 and M3), **6** (needs M7; soft dependency on 5, see below).
+(need 4's M2, M3, M8 and M9; they do not depend on each other), **6** (needs M7 from 5).
 
 ```
 2 evaluator ---> 3 functions
-4 sheets   ---> 5 rows/columns ---> 6 comments (M7)
-           \--> 7 names, tables, validation, cf
-8 diff (independent; reads through the set 1 API)
+4 sheets (M2, M3, M8, M9) ---> 5 rows/columns ---> 6 comments (M7)
+                          \--> 7 names, tables, validation, cf
+8 diff (independent; alignment waits for 5)
 ```
 
 2 does not need 4 or 5 to be correct, 4 and 5 do not need 2 (M6). When both exist, a structural change ends with a
@@ -121,7 +123,11 @@ Evaluation is **demand-driven with a memo**: a cell needing a dirty precedent ev
 (a chain of 1,000,000 formulas must neither overflow the stack nor recurse; tested at the default thread stack); a
 precedent found in progress is a **cycle**. Volatile cells (`TODAY`, `NOW`, `RAND`, `RANDBETWEEN`, `OFFSET`, `INDIRECT`:
 Excel marks them `ca="1"`, which the corpus's `excel/stream.xlsx` shows for `TODAY()`, `RAND()` and `SUM(OFFSET(...))`) are
-seeds of every recalculation; `OFFSET` and `INDIRECT` find their precedents while evaluating (demand-driven).
+seeds of an **explicit** `recalculate()` only, never of the automatic one after an edit (an edit must not rewrite every
+`RAND` and `TODAY` cell: byte churn); `OFFSET` and `INDIRECT` are deterministic, so they are dirty only when a precedent
+they read (found while evaluating, demand-driven) is. `Calc::build` parses every formula once, at the first edit that
+needs the graph: its cost is the workbook's formulas (a shared group once), told in the CLI's progress and not paid by
+reads.
 
 **Values.** `Value`: `Empty`, `Number(f64)`, `Text`, `Bool`, `Error(code)`, `Array` (rows x columns, at most
 4,000,000 elements, beyond it the cell is *skipped*, `TooLarge`). Stored cells are read sparsely, so `SUM(A:A)` costs the
@@ -153,13 +159,17 @@ cells that exist; functions that need positions (`SUMPRODUCT`, lookups) material
    `s`, `cm`, `ca` and every other attribute; only rows whose value changed are staged. Spilled cells hold plain values
    and no `f`, as Excel writes them.
 3. **Skipped** cells (reason: unknown function, external reference, data table, cycle, too large, spill blocked by
-   something we cannot see) keep their old `<v>`, read `stale`, and the save sets `fullCalcOnLoad` (set 1). A workbook
-   with no skipped cell does **not** set it, whatever the edit; `Cell.stale` is `false` and `recalculation_needed()` is
-   `false` for it. Volatile values are written (Excel recalculates them on open anyway).
+   something we cannot see) keep their old `<v>` and read `stale`, **and so does every cell with a skipped precedent**,
+   transitively (`DependsOnSkipped`; listed in `Outcome::skipped`; a cell is never computed from a stale `<v>`). The
+   save then sets `fullCalcOnLoad` (set 1), so Excel recalculates all of them. `fullCalcOnLoad` is **also set** while
+   the workbook holds a computed formula whose function has no Excel answer in its golden table yet (a function of
+   a group whose Q12 to Q19 is open), or until Q10 says Excel opens a workbook without chain and flag silently and
+   keeps our values; once both hold, a workbook with no skipped cell does **not** set it and its `Cell.stale` and
+   `recalculation_needed()` are `false`. Volatile values are written (Excel recalculates them on open anyway).
 4. **`calcChain.xml`** is removed on the first edited save of a workbook that holds formulas, never rewritten: Excel
    rebuilds it, a wrong chain is a repair prompt (set 1). Whether Excel opens a workbook without a chain and without
    `fullCalcOnLoad` silently and shows our values: oracle Q10.
-5. **Cycles** are never given a value: the cells of a cycle and what depends on them are skipped (`Cycle`), listed in
+5. **Cycles** are never given a value: the cells of a cycle and what depends on them are skipped (`Cycle`, then `DependsOnSkipped`), listed in
    `Outcome::cycles`, and the CLI prints them. What Excel writes for a cycle: oracle Q8 (it may let us write it);
    `calcPr iterate` is read, iteration is not computed (skipped, `Iteration`).
 6. **Spill** (array and `cm` formulas): the extent is the evaluated array's, written as the anchor's `ref` (the stored
@@ -180,9 +190,11 @@ and CLI runs repeatable (`--now 2026-11-28T10:00:00`). `RAND` values differ from
 
 **Tests.** (a) `crates/oxoffice-xlsx-calc/tests/semantics.tsv`: formula, setup cells, Excel's value (Q1 to Q7 answers),
 one driver; (b) the main check: **every Excel-saved corpus workbook is recomputed and every formula the registry
-supports equals Excel's cached value** (to 15 digits; `ca` cells excluded), the other producers' copies the same up to
-their own rounding; (c) graph tables: edit -> dirty set, change pruning, dynamic precedents, a 1,000,000-formula chain,
-cycles, shared groups; (d) spill table; (e) an unedited save stays byte for byte; (f) CLI `calc` smoke, Python
+supports equals Excel's cached value** (relative difference at most 1e-15, text and errors exactly; `ca` cells excluded);
+the other producers' copies equal the Excel copy's values within 1e-12 (their own rounding). Piece 2's stub registry is
+`SUM`, `IF`, `ABS`, `ROUND` (so the gate bites at its merge: 77 of the corpus's 662 formulas are `SUM`) and recalculation
+on edit is tested on real workbooks, not only synthetic ones; (c) graph tables: edit -> dirty set, change pruning, dynamic precedents, a 1,000,000-formula chain,
+cycles, a skipped function -> its dependents skipped and left stale, shared groups, volatile cells untouched by an edit; (d) spill table; (e) an unedited save stays byte for byte; (f) CLI `calc` smoke, Python
 `recalculate` smoke.
 **Oracle.** Blocking: Q1 to Q7. Not blocking: Q8 to Q11.
 
@@ -245,9 +257,11 @@ impl Workbook {
 pub enum Change<'a> {
     RenameSheet { from: &'a str, to: &'a str },
     RemoveSheet { name: &'a str },
-    InsertRows { sheet: &'a str, at: u32, count: u32 },  DeleteRows { sheet: &'a str, at: u32, count: u32 },     // piece 5
-    InsertColumns { .. }, DeleteColumns { .. },                                                               // piece 5
-    RenameTable { from: &'a str, to: &'a str }, RenameTableColumn { table: &'a str, from: &'a str, to: &'a str }, // piece 7
+    InsertRows { sheet: &'a str, at: u32, count: u32 },  DeleteRows { sheet: &'a str, at: u32, count: u32 },     // variants declared in 4, rules in 5
+    InsertColumns { .. }, DeleteColumns { .. },                                                               // same
+    RenameTable { from: &'a str, to: &'a str }, RenameTableColumn { table: &'a str, from: &'a str, to: &'a str }, // skeleton in 4 (M8)
+    RemoveTable { name: &'a str }, DeleteTableColumn { table: &'a str, column: &'a str },                       // 4 and 5
+    RenameName { from: &'a str, to: &'a str, scope: Option<&'a str> },                                          // used by 7
 }
 pub struct Order<'a>(pub &'a [&'a str]);                       // sheet names in tab order, for 3D references
 pub fn rewrite(formula: &str, home: &str, order: &Order<'_>, change: &Change<'_>) -> Result<Rewritten, SyntaxError>;
@@ -267,6 +281,7 @@ pub struct Rewritten { pub text: String, pub changed: bool, pub lost: usize }   
 | Rename: links | a hyperlink's `location` follows the rename (deliberate: a link that goes nowhere after a rename is a defect; Excel's own behaviour is recorded in Q23) | decided, Q23 |
 | Remove | refused for the last sheet and the last visible one. The sheet's part and its relationships go; a related part goes when nothing else relates to it (drawing, chart, comments, VML, threaded comments, table); a name scoped to the sheet goes and `localSheetId` of later ones decrements; a table of the sheet goes with its name; pivot cache definitions stay. References to the sheet become `#REF!` in front of the area (`Sheet2!A1:B2` -> `#REF!A1:B2`, the form `forms.tsv` already holds), in formulas, names, cf and validation formulas, chart `c:f`; a 3D span loses the sheet when interior, its end moves inward when the sheet is an end of the span, a span of one sheet becomes that sheet's own reference | proposed (Q21); parts: Q25 |
 | Reorder / insert | `sheets` order, `localSheetId` of every name renumbered, `activeTab` and `firstSheet` follow the sheets, not the positions; 3D references keep their text and change their membership by tab order | proposed (Q22) |
+| Remove: other effects | structured references to a table of the removed sheet (`T1[c]`, `[@c]`) become `#REF!` (M8); after removing the active sheet `activeTab`, `firstSheet` and `tabSelected` go to the next visible sheet to the right, else to the left (as hiding); a `workbookProtection lockStructure` is **not** a refusal (the library does not enforce protection, here or in piece 5) | proposed (Q21, Q24) |
 | Hide / show | `state` of the record; hiding the active sheet moves `activeTab` and `tabSelected` to the next visible sheet to its right, else to its left; `veryHidden` accepted | proposed (Q24) |
 | Cached values | recalculated (M6) with piece 2 present; before it set 1's stale rule | M6 |
 | `app.xml` | `HeadingPairs` and `TitlesOfParts` dropped, as set 1's `add_sheet` | set 1 |
@@ -278,7 +293,8 @@ changed stay bytes.
 a sheet holding a slicer, a timeline or a pivot table the change would orphan (`move`/`hide` do not orphan, `remove` of a
 pivot's sheet is allowed, its cache stays), a chartsheet or dialogsheet moved into a 3D span.
 **Tests.** `rewrite` table (`tests/sheets.tsv`: formula, change, result) with one driver; a holders table over
-`corpus/excel/budget.xlsx` (names, `_FilterDatabase`, print titles, chart, validation) for rename and remove; the M3
+`corpus/excel/budget.xlsx` (names, `_FilterDatabase`, print titles, chart, validation) for rename and remove, and a table
+table (`Expenses`: structured references after a rename of the table or a removal of its sheet); the M3
 completeness walk: every attribute or element of every corpus part that is, or may be, a reference is in
 `holders.toml` as *rewritten*, *removed*, *refuses* or *not a reference*, else the test fails (the walk of
 `FORMULA_ELEMENTS` of `formulas.rs`, widened); remove / reorder keep the package valid (reopen, every relationship
@@ -344,8 +360,9 @@ uniform, straddling, partly deleted, and references into the inserted rows.
 | `mergeCell` | `E`, with insertion inside it growing it, and a merge reduced to one cell removed; a merge cut by a deletion shrinks | proposed (Q28) |
 | Array formula and data table `ref` | insertion at or above the first row moves it, strictly inside is **refused**; a deletion covering it removes it, partly covering is **refused**; the cells' values move | proposed (Q29) |
 | Spill ranges (`cm`) | the anchor moves; the extent is recomputed (piece 2); inserting through the spill is allowed | proposed (Q29) |
-| Tables | rows inserted inside the body grow `ref` and `autoFilter@ref` and the new cells take `calculatedColumnFormula`; at or above the header row, or below the totals row, the table moves; columns inserted inside add `tableColumn`s named `Column1`...; a change that deletes the header row, cuts it, or deletes the totals row alone is **refused** | proposed (Q30) |
-| `conditionalFormatting@sqref`, `dataValidation@sqref`, x14 `xm:sqref` / `xm:f` | `E` per range; a rule with no range left is removed; formulas are rewritten as if they sat in the first cell of the `sqref` (they are stored relative to it) | proposed (Q31) |
+| Tables | rows inserted inside the body grow `ref` and `autoFilter@ref` and the new cells take `calculatedColumnFormula`; at or above the header row, or below the totals row, the table moves; columns inserted inside add `tableColumn`s named `Column1`...; columns deleted inside drop their `tableColumn`s, and structured references to them become `#REF!` (`Change::DeleteTableColumn`, M8); every column deleted removes the table (its cells stay as values); a change that deletes the header row, cuts it, or deletes the totals row alone is **refused** | proposed (Q30) |
+| `conditionalFormatting@sqref`, `dataValidation@sqref`, x14 `xm:sqref` / `xm:f` | `E` per range; a rule with no range left is removed. A rule's formulas are stored **relative to the first cell of its `sqref`** (its top-left cell of the first range). Rule: (1) rewrite each formula as if it sat in the old first cell; (2) compute the new first cell (the first surviving range's top-left, after the change; a first range that is deleted or shrunk at its start hands the base to the next range or the new start); (3) if it differs from the old one, shift every relative reference of the formula by the difference, so each cell of the rule still reads the same cells. A rule whose base is deleted and has no range left is removed. A formula whose references cannot be re-based without leaving the grid becomes `#REF!` in that reference | proposed (Q31) |
+| Names with a relative reference | a name's relative references are stored relative to cell A1 (Q11 confirms): rewritten by `E` as if the formula sat in A1, then, when the change deletes row 1 or column A (the only way A1's meaning moves), re-based by the difference as a cf formula is | proposed (Q11, Q31) |
 | `autoFilter`, `sortState`, `filterColumn@colId`, `_xlnm._FilterDatabase`, `Print_Area`, `Print_Titles`, names | `E`; `colId` is an index inside the filter (a deletion of columns inside it drops its `filterColumn`); `_FilterDatabase` follows the filter | proposed (Q32) |
 | Hyperlinks | `ref` by `E`, a deleted cell's link removed; `location` rewritten as a formula (deliberate, Q32) | Q32 |
 | Panes and views | `xSplit`/`ySplit`, `topLeftCell`, `selection@activeCell`/`sqref` | proposed (Q33) |
@@ -355,17 +372,21 @@ uniform, straddling, partly deleted, and references into the inserted rows.
 | Pivot table `location`, cache `worksheetSource@ref` | moved or rewritten when the change leaves the pivot whole; **refused** when it cuts a pivot's location | Q36 |
 | `customSheetViews`, slicers, timelines, `controls`, `oleObjects` | any change that would move something they hold is **refused**, named | decided |
 
-**Cached values.** Recalculated as piece 2 does (M6); an insertion never changes a value by itself, so the invariant
-below is the test.
+**Cached values.** Recalculated as piece 2 does (M6). A value can legitimately change with a move when its formula reads
+its own position or builds a reference from text: `ROW`, `COLUMN`, `ROWS`, `COLUMNS`, `OFFSET`, `INDIRECT`, `CELL`,
+`INFO`, `ADDRESS`, `SHEET` and `SUBTOTAL`/`AGGREGATE` over rows hidden by a filter: the **position-dependent** set.
 **Refused**, each with a plain message that names the way out: `rows 5:6 cut the array formula in D4:D8: clear it first`;
 `the last 2 rows hold content (B1048575): Excel does not push content off the sheet`; the table, pivot and holder cases
 above (`the table Expenses has its header in row 4: delete its rows from the table instead`); a chartsheet (`it holds no
 rows`).
-**Tests.** `rewrite` table `rows.tsv` (formula, change, result) with one driver; one scenario table over
+**Tests.** `rewrite` table `rows.tsv` (formula, change, result) with one driver, including cf / validation rows with a
+multi-range `sqref` whose first range moves, shrinks at its start or is deleted (relative formula re-based), and a
+relative name when row 1 is deleted; one scenario table over
 `corpus/excel/budget.xlsx`, each row a change and the holder values expected from Q26 to Q35 (the Excel-saved result is
 the golden file); `shared.tsv`; **two invariants over every corpus workbook**: (1) insert rows or columns of empty cells
 at several positions, recalculate with piece 2: every cell's value is unchanged where it moved (blank rows add
-nothing); (2) insert then delete the same rows: every formula, `ref` and `sqref` reads as it did; M3 completeness;
+nothing), for every cell that does not hold a position-dependent function (the set above, a list in the test); the
+corpus cells that do (`SUM(OFFSET(E2,0,0,5,1))` of `stream.xlsx`) are asserted to their expected new value instead; (2) insert then delete the same rows: every formula, `ref` and `sqref` reads as it did; M3 completeness;
 reopen / LibreOffice open; one CLI and one Python smoke.
 **Oracle.** Blocking: Q26 to Q35. Not blocking: Q36.
 
@@ -407,8 +428,8 @@ CLI `comment FILE add|thread|reply|edit|resolve|remove CELL [TEXT] [--author A] 
   `comment` with `xr:uid` = the root id and the text Excel writes (`[Threaded comment]`, the notice, `Comment:` and
   `Reply:` blocks; the corpus's French copy shows it is localized by the saving Excel, so the English text is
   oracle Q38) and a VML shape. Ids are GUIDs derived by hashing (author, cell, time, text) with a fixed namespace
-  (UUID v5), never random: the same call writes the same bytes. `dT` defaults to the clock of `CalcOptions` when
-  none is given.
+  (UUID v5), never random. `dT` is an argument (`at`); without it the clock is read once per call, so only a call that
+  passes `at` writes the same bytes twice (the determinism test passes it); the CLI and Python document that.
 - `edit_comment` of a thread rewrites its first comment and the note copy; `resolve` sets `done` on the root;
   `remove_comment` of a thread removes its entries, its copy and its VML shape, and drops the `persons` entry nobody
   uses only when Excel does (Q38); the `comments` part and `legacyDrawing` go when empty (Q38).
@@ -462,7 +483,7 @@ CLI: `names FILE [--json]`, `tables FILE [--json]`, the rest through the edit ma
   sheet's position (piece 4 renumbers it); `refers_to` passes the syntax check; the `definedNames` list is kept sorted as
   Excel writes it; `_xlnm.*` names are read only. A new name dirties the cells whose formulas used it before it
   existed (`#NAME?` becomes a value). Q39.
-- **Tables**: the range's first row is the header: every header cell holds unique non-empty text (else refused naming the
+- **Tables** (the part model and structural edits are M8, built in piece 4; this piece adds creation, resize and the API): the range's first row is the header: every header cell holds unique non-empty text (else refused naming the
   cell: Excel would repair); no overlap with another table, a merge, an array or spill range; a table part
   `xl/tables/tableN.xml` (first free `N`), its relationship, content type, the sheet's `tableParts` (count updated),
   `id` unique in the workbook, `name = displayName`, unique among tables and names, `autoFilter ref` over header and
@@ -494,8 +515,8 @@ Python smoke. **Oracle.** Q39 to Q43 not blocking other pieces; C4 after the bui
 
 **Scope.** What changed between two versions of a workbook, for a review: sheets, cells (values and formulas),
 comments, merged ranges, optionally resolved styles. No oracle (nothing here is Excel's behaviour); it reads through
-the set 1 API and so depends on nothing else. It uses piece 2's `Cell` (no recomputation) and, when piece 4's M2 has
-landed, M2 for the alignment below; before it, alignment is off.
+the set 1 API and so depends on nothing else. It uses set 1's `Cell` (no recomputation) and, once piece 5's `InsertRows` / `DeleteRows` rules of M2 have
+landed, M2 for the alignment below; before that, alignment is off (`--align auto` then behaves as `none`).
 
 ```rust
 pub fn diff(old: &Workbook, new: &Workbook, options: &DiffOptions) -> Result<Diff>;
@@ -512,7 +533,8 @@ pub struct Diff { pub sheets: Vec<SheetChange>, pub cells: Vec<CellChange>, pub 
   equal and the cached value differs the change is `value` with `recalculated: true` (different producer, stale cache);
   `--ignore-recalculated` hides them. A shared-formula member compares by its own moved text.
 - **Alignment** (`--align auto`, default when M2 exists): when row (or column) counts differ, rows are aligned by
-  longest common subsequence over row content hashes; unmatched rows are `rows_inserted` / `rows_removed`, and the old
+  longest common subsequence over row hashes of the **cached values and the R1C1-normalized formulas** (a formula
+  hashed by its text would differ in every row below an inserted one); unmatched rows are `rows_inserted` / `rows_removed`, and the old
   formulas are rewritten with those changes (`InsertRows` / `DeleteRows` of M2) before comparing, so
   `SUM(A1:A10)` against `SUM(A1:A11)` over an inserted row is no change. `--align none` compares addresses.
 - **Comments** by cell: `added`, `removed`, `text` (note text or thread root), `reply_added`, `reply_removed`,
@@ -528,7 +550,8 @@ pub struct Diff { pub sheets: Vec<SheetChange>, pub cells: Vec<CellChange>, pub 
 - Refused: a chartsheet's cells are not compared (listed as sheet only).
 **Tests.** Pairs built in the test from the corpus (edit one cell, a formula, a comment, insert rows with piece 5 or by
 hand in the sheet bytes, rename and move a sheet): expected change tables with one driver; two producers' copies of
-`review` give no `value` change except the named producer differences; one CLI and one Python smoke.
+`review` give exactly the listed differences (a table in the test: the cells where the producers' cached values or text
+spelling differ, empty for the Excel copy against itself); one CLI and one Python smoke.
 
 ### Not in this set
 
@@ -545,10 +568,10 @@ resolved style.
 | 1 | `docs(spec)` | this spec, `oracle-724.md` | | review |
 | 2 | `feat(xlsx): evaluate formulas` | M1, M4, M6, `oxoffice-xlsx-calc` (core, no functions beyond a test stub), recalculation, `calc`, spill mechanism | blocking Q1 to Q7 | section 2 tests; corpus recompute against Excel's values |
 | 3 | `feat(xlsx): tier-1 functions` | the 84 functions, golden tables | 2; Q12 to Q19 | group tables, arity and corpus gates |
-| 4 | `feat(xlsx): rename, remove, move and hide sheets` | M2 (sheet changes), M3 (formula and name holders), the workbook part's list edits | blocking Q20 to Q22, Q25 | rewrite table, holders walk, reopen |
-| 5 | `feat(xlsx): insert and delete rows and columns` | M2 (grid changes), M3 (areas, anchors), M5, M7 read | 4; blocking Q26 to Q35 | scenario table on `budget.xlsx`, two invariants |
+| 4 | `feat(xlsx): rename, remove, move and hide sheets` | M2 (module and skeleton), M3 (shape of `holders.toml`; formula, name and table holders), M8 (table model), M9, the workbook part's list edits | blocking Q20 to Q22, Q25 | rewrite table, holders walk, reopen |
+| 5 | `feat(xlsx): insert and delete rows and columns` | M2 (grid rules), M3 (areas, anchors), M5, M7 read and shift | 4; blocking Q26 to Q35 | scenario table on `budget.xlsx`, two invariants |
 | 6 | `feat(xlsx): write notes and threaded comments` | M7 write, parts | 5 (M7) | golden XML from Q37, Q38 |
-| 7 | `feat(xlsx): write names, tables, validation and conditional formats` | read and write APIs, M2 (tables) | 4; Q39 to Q43 | per-object tables, rename-table-column table |
+| 7 | `feat(xlsx): write names, tables, validation and conditional formats` | read and write APIs; table creation and resize on M8; `RenameName` | 4 (M2, M3, M8); Q39 to Q43 | per-object tables, rename-table-column table |
 | 8 | `feat(xlsx): diff` | `diff`, CLI, Python | none (M2 for alignment) | pairs table |
 
 Docs, each piece: the README read / edit examples for its surface and `docs/ARCHITECTURE.md` for `oxoffice-xlsx-calc`
@@ -574,6 +597,11 @@ expected values.
 7. **A shared formula stays shared only when a change is uniform over it**, else it dissolves (set 1's mechanism).
 8. **`rename_sheet`, `remove_sheet` and the other sheet calls keep a Python `Worksheet`'s relationship id**; a removed
    sheet's handle raises.
+9. **Beyond the issue's wording, proposed here and kept unless the review of this spec cuts them**: the `calc` checking
+   command, `set_table_style` and `set_totals_row`, writing `dataBar` and `colorScale` rules, `LET` and `TRANSPOSE` in
+   tier 1, the diff's alignment, `--styles`, merges and `--ignore-recalculated`.
+10. **Table part model in piece 4 (M8)**, so pieces 5 and 7 are parallel; piece 4 grows by one typed part and its
+    splice writer, not by an API.
 
 ## Links
 
