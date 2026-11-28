@@ -115,7 +115,7 @@ fn refused(message: impl Into<String>) -> Error {
     Error::Refused(message.into())
 }
 
-fn font_manager(files: &[FontFile], options: &RenderOptions) -> Result<FontManager> {
+pub(crate) fn font_manager(files: &[FontFile], options: &RenderOptions) -> Result<FontManager> {
     if options.use_system_fonts && options.bundled_fonts_only {
         return Err(Error::InvalidArgument(
             "system fonts first and bundled fonts only exclude each other".to_owned(),
@@ -139,7 +139,7 @@ fn font_manager(files: &[FontFile], options: &RenderOptions) -> Result<FontManag
     Ok(fonts)
 }
 
-fn caller_font_files(fonts: &[(&str, &[u8])]) -> Vec<FontFile> {
+pub(crate) fn caller_font_files(fonts: &[(&str, &[u8])]) -> Vec<FontFile> {
     fonts
         .iter()
         .map(|(family, data)| FontFile {

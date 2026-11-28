@@ -10,6 +10,7 @@
 //! and the digit of Calibri 11 is 6 of them.
 
 // The modules of the layout, one block for each piece that adds some.
+mod autofit;
 mod cell_text;
 mod cond;
 mod drawings;
@@ -40,6 +41,7 @@ use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS, parse_column_span, pa
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
+pub use autofit::{ColumnFit, FitRequest, fit_columns};
 pub use cond::{CondFormats, CondSource, conditional_formats};
 pub use drawings::{DrawingSource, anchor_cells, anchor_rect, drawings_extent};
 pub use fit::TextFitter;

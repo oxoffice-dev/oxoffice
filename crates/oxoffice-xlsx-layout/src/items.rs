@@ -107,7 +107,8 @@ pub trait ItemSource {
     /// The cells the source draws beyond what the sheet's cells say: the
     /// columns a text spills into. A sheet without a print area prints from
     /// A1 to the last cell it draws on, so the printed range grows to this.
-    /// Called after [`ItemSource::begin_sheet`], only for such a sheet.
+    /// Called before [`ItemSource::begin_sheet`] (the extent decides which cells
+    /// the pages hold), only for such a sheet.
     fn extent(
         &mut self,
         _sheet: &SheetView<'_>,

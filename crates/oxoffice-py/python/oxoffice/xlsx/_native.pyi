@@ -401,6 +401,19 @@ class Worksheet:
     def reset_column_width(self, columns: str) -> None:
         """Takes columns back to the sheet's default width."""
 
+    def autofit_columns(
+        self,
+        columns: str,
+        *,
+        min: float | None = None,
+        max: float | None = None,
+        rows: str | None = None,
+    ) -> dict[str, float]:
+        """Sets columns to the width their cells need, in characters; returns {letter: width}.
+
+        `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
+        not measured gives a UserWarning: its widths are an estimate."""
+
     def reset_row_height(self, rows: str) -> None:
         """Takes rows back to the height of their font; Excel measures them on open."""
 

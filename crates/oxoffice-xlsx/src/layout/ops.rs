@@ -205,7 +205,7 @@ impl WorksheetMut<'_> {
     }
 
     /// The `sheetFormatPr` as it stands.
-    fn format_element(&self) -> Result<Option<oxoffice_xlsx_oxml::Element>> {
+    pub(super) fn format_element(&self) -> Result<Option<oxoffice_xlsx_oxml::Element>> {
         self.child("sheetFormatPr")
     }
 

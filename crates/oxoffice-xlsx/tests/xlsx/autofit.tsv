@@ -1,0 +1,28 @@
+# case	cells	calls	widths	cols
+zeros	A1=00000000000000000000	autofit A	A=20	<col min="1" max="1" width="20.83203125" customWidth="1" bestFit="1"/>
+narrow letters i	A1=iiiiiiiiiiiiiiiiiiii	autofit A	A=10	<col min="1" max="1" width="10.83203125" customWidth="1" bestFit="1"/>
+wide letters W	A1=WWWWWWWWWWWWWWWWWWWW	autofit A	A=33.33	<col min="1" max="1" width="34.1640625" customWidth="1" bestFit="1"/>
+bold is wider	A1=Quarterly revenue report|bold	autofit A	A=19.67	<col min="1" max="1" width="20.5" customWidth="1" bestFit="1"/>
+plain text for comparison	A1=Quarterly revenue report	autofit A	A=18.67	<col min="1" max="1" width="19.5" customWidth="1" bestFit="1"/>
+14 pt text	A1=Quarterly revenue report|size:14	autofit A	A=23.67	<col min="1" max="1" width="24.5" customWidth="1" bestFit="1"/>
+the widest cell of the column wins	A1=short&&A2=a much longer text than the others&&A3=mid	autofit A	A=25.83	<col min="1" max="1" width="26.6640625" customWidth="1" bestFit="1"/>
+General number shows 11 characters at most	A1=#123456789012	autofit A	A=10.17	<col min="1" max="1" width="11" customWidth="1" bestFit="1"/>
+General fraction	A1=#0.1234567890123	autofit A	A=10.5	<col min="1" max="1" width="11.33203125" customWidth="1" bestFit="1"/>
+two decimals	A1=#3.14159|fmt:0.00	autofit A	A=3.5	<col min="1" max="1" width="4.33203125" customWidth="1" bestFit="1"/>
+currency	A1=#-1234.5|fmt:$#,##0.00	autofit A	A=8.5	<col min="1" max="1" width="9.33203125" customWidth="1" bestFit="1"/>
+negative in parentheses	A1=#-1234.5|fmt:#,##0.00_);(#,##0.00)	autofit A	A=8	<col min="1" max="1" width="8.83203125" customWidth="1" bestFit="1"/>
+long date	A1=#46000|fmt:dddd, mmmm d, yyyy	autofit A	A=20.67	<col min="1" max="1" width="21.5" customWidth="1" bestFit="1"/>
+iso date	A1=#46000|fmt:yyyy-mm-dd	autofit A	A=9	<col min="1" max="1" width="9.83203125" customWidth="1" bestFit="1"/>
+percent	A1=#0.256|fmt:0.0%	autofit A	A=4.83	<col min="1" max="1" width="5.6640625" customWidth="1" bestFit="1"/>
+wrapped text counts at its longest line	A1=first line\nsecond longer line|wrap	autofit A	A=13.67	<col min="1" max="1" width="14.5" customWidth="1" bestFit="1"/>
+merged cell over two columns is not counted	A1=a very long merged title over two columns&&B1=x	merge A1:B1&&autofit A:B		
+a cell of a hidden row is not counted	A1=ab&&A2=a very long hidden text	hide_rows 2&&autofit A	A=1.83	<col min="1" max="1" width="2.6640625" customWidth="1" bestFit="1"/>
+rows option reads only those rows	A1=ab&&A2=a long text on row two&&A3=abc	autofit A rows=1:1	A=1.83	<col min="1" max="1" width="2.6640625" customWidth="1" bestFit="1"/>
+min and max clamp	A1=ab&&B1=a text that is quite long indeed	autofit A:B min=10 max=15	A=10 B=15	<col min="1" max="1" width="10.83203125" customWidth="1" bestFit="1"/><col min="2" max="2" width="15.83203125" customWidth="1" bestFit="1"/>
+an empty column is not written	A1=ab	autofit A:C	A=1.83	<col min="1" max="1" width="2.6640625" customWidth="1" bestFit="1"/>
+a hidden column is left alone	A1=a long text in a hidden column	hide_columns A&&autofit A		<col min="1" max="1" width="9.140625" hidden="1" customWidth="1"/>
+a header with a filter button gets its room	A1=Name&&A2=x&&B1=Amount&&B2=y	filter A1:A2&&autofit A:B	A=7 B=6.17	<col min="1" max="1" width="7.83203125" customWidth="1" bestFit="1"/><col min="2" max="2" width="7" customWidth="1" bestFit="1"/>
+a width set by hand is replaced and bestFit comes back	A1=hello	set_width A 30&&autofit A	A=3.83	<col min="1" max="1" width="4.6640625" customWidth="1" bestFit="1"/>
+a text past 255 characters stops at 255	A1=x*400	autofit A	A=255	<col min="1" max="1" width="255.83203125" customWidth="1" bestFit="1"/>
+min above max is refused	A1=ab	autofit A min=20 max=10	refused: min 20 is above max 10	
+not a column is refused	A1=ab	autofit 1:2	refused: "1:2" is not a column or columns such as B or A:D	

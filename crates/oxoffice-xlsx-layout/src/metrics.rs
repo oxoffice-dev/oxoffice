@@ -78,6 +78,13 @@ impl<'a> Metrics<'a> {
         })
     }
 
+    /// Whether the table holds any size of the family.
+    pub(crate) fn knows_family(&self, family: &str) -> bool {
+        self.table
+            .iter()
+            .any(|pair| pair.family.eq_ignore_ascii_case(family))
+    }
+
     fn measured_digit(&self, family: &str, size: f64) -> Option<f64> {
         self.lookup(family, size)?.digit_width
     }

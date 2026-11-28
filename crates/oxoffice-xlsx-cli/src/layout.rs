@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use oxoffice_cli_support::ensure_output_paths_allowed;
-use oxoffice_xlsx::{Workbook, WorksheetMut};
+use oxoffice_xlsx::{AutofitOptions, CellRef, Workbook, WorksheetMut};
 use serde_json::json;
 
 use crate::{Output, OutputArgs, Result, sheet_or_first};
@@ -60,7 +60,8 @@ pub(crate) enum LayoutCommand {
     /// Hide, show, group, collapse or size columns
     ///
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
-    /// width back to the default), `level N` (0 to 7) or `width W` (characters).
+    /// width back to the default), `level N` (0 to 7), `width W` (characters)
+    /// or autofit (the width the cells need: `--min`, `--max`, `--rows`).
     Columns {
         file: PathBuf,
         /// The columns, such as B or B:D
@@ -68,6 +69,15 @@ pub(crate) enum LayoutCommand {
         action: String,
         #[arg(allow_negative_numbers = true)]
         value: Option<f64>,
+        /// autofit: the narrowest width, in characters
+        #[arg(long)]
+        min: Option<f64>,
+        /// autofit: the widest width, in characters (255 at most)
+        #[arg(long)]
+        max: Option<f64>,
+        /// autofit: the rows to read, such as 2:100 (all by default)
+        #[arg(long)]
+        rows: Option<String>,
         #[arg(long)]
         sheet: Option<String>,
         #[command(flatten)]
@@ -121,6 +131,14 @@ pub(crate) fn edit_sheet(
     let mut detail = edit(&mut sheet, format.summary_below, format.summary_right)?;
     detail["sheet"] = json!(position + 1);
     output.save(&workbook, "layout", detail)
+}
+
+/// The letters of a 0-based column.
+fn column_letters(column: u32) -> String {
+    CellRef::new(0, column)
+        .to_string()
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .to_owned()
 }
 
 fn number(value: Option<f64>, action: &str) -> Result<f64> {
@@ -201,10 +219,33 @@ pub(crate) fn run(command: LayoutCommand) -> Result<()> {
             columns,
             action,
             value,
+            min,
+            max,
+            rows,
             sheet,
             output,
         } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
+            let mut detail = json!({"action": action, "columns": columns});
             match action.as_str() {
+                "autofit" => {
+                    let fit = sheet.autofit_columns(&columns, AutofitOptions { min, max, rows })?;
+                    let widths: Vec<String> = fit
+                        .widths
+                        .iter()
+                        .map(|(column, width)| format!("{} {width}", column_letters(*column)))
+                        .collect();
+                    eprintln!("{}", widths.join(" "));
+                    for font in &fit.substituted {
+                        eprintln!("{font} is not measured: its widths are an estimate");
+                    }
+                    detail["widths"] = fit
+                        .widths
+                        .iter()
+                        .map(|(column, width)| (column_letters(*column), json!(width)))
+                        .collect::<serde_json::Map<_, _>>()
+                        .into();
+                    detail["substituted"] = json!(fit.substituted);
+                }
                 "hide" => sheet.hide_columns(&columns)?,
                 "show" => sheet.show_columns(&columns)?,
                 "group" => sheet.group_columns(&columns)?,
@@ -222,12 +263,12 @@ pub(crate) fn run(command: LayoutCommand) -> Result<()> {
                 "width" => sheet.set_column_width(&columns, number(value, "width")?)?,
                 other => {
                     return Err(format!(
-                        "{other:?} is not an action of columns: hide, show, group, ungroup, collapse, expand, reset, level N or width W"
+                        "{other:?} is not an action of columns: hide, show, group, ungroup, collapse, expand, reset, level N, width W or autofit"
                     )
                     .into());
                 }
             }
-            Ok(json!({"action": action, "columns": columns}))
+            Ok(detail)
         }),
         LayoutCommand::Outline {
             file,

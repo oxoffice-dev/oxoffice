@@ -64,3 +64,8 @@ The text rules (alignment offsets, the whole-point advances, the rows wrapped
 text makes) and the conditional format rules come from Excel's own export of
 `render-text.xlsx` and `render-formats.xlsx`; `tests/render/known-xlsx.toml`
 lists what still differs.
+
+`fit_columns(workbook, sheet, request, fonts)` (`autofit.rs`) measures the width each column needs: the displayed
+text of its cells in their own font, the padding, the indent and the room of a filter button. The facade's
+`autofit_columns` writes the result as the form Excel for Mac stores. Proposed until L28 is answered (kit k11 holds the
+Normal-font measures); not counted: empty cells, hidden rows, merges that span columns.
