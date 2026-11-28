@@ -323,6 +323,7 @@ impl ItemSource for FillSource {
         };
         let mut open: Vec<Open> = Vec::new();
         let mut previous_row: Option<u32> = None;
+        let mut previous_signature: Option<Vec<(u32, u32, Color)>> = None;
         for row in sheet.visible_rows(cells) {
             // The runs of this row, in order.
             let mut runs: Vec<(u32, u32, Color)> = Vec::new();
@@ -358,27 +359,23 @@ impl ItemSource for FillSource {
                 }
                 previous_column = Some(column);
             }
-            // The runs that go on, and those that end.
-            let mut still: Vec<Open> = Vec::new();
-            for run in open.drain(..) {
-                let continues = runs
-                    .iter()
-                    .position(|(first, last, color)| {
-                        (*first, *last, *color) == (run.first, run.last, run.color)
-                    })
-                    .is_some()
-                    && Some(run.to) == previous_row;
-                if continues {
-                    still.push(Open { to: row, ..run });
-                } else {
+            // A row that repeats the runs of the row before goes on with them,
+            // else they all end (Excel merges rows whose whole fill pattern is
+            // the same).
+            let signature = runs.clone();
+            let repeats = Some(signature.clone()) == previous_signature
+                && open.iter().all(|run| Some(run.to) == previous_row)
+                && !open.is_empty();
+            if repeats {
+                for run in &mut open {
+                    run.to = row;
+                }
+            } else {
+                for run in open.drain(..) {
                     emit_open(run, out);
                 }
-            }
-            for (first, last, color) in runs {
-                if !still.iter().any(|open| {
-                    (open.first, open.last, open.color, open.to) == (first, last, color, row)
-                }) {
-                    still.push(Open {
+                for (first, last, color) in runs {
+                    open.push(Open {
                         first,
                         last,
                         color,
@@ -387,7 +384,7 @@ impl ItemSource for FillSource {
                     });
                 }
             }
-            open = still;
+            previous_signature = Some(signature);
             previous_row = Some(row);
         }
         for run in open {
@@ -1020,6 +1017,7 @@ mod tests {
             kind: ValueKind::Empty,
             style,
             stale: false,
+            ..CellInput::default()
         }
     }
 

@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use oxoffice_xlsx_layout::{
-    CellInput, ColumnRecord, DrawingContent, DrawingInput, RowRecord, SheetFormat, SheetInput,
-    SheetKind, ValueKind,
+    CellInput, ColumnRecord, DrawingContent, DrawingInput, HyperlinkInput, LinkTarget, RowRecord,
+    SheetFormat, SheetInput, SheetKind, TextRun, ValueKind,
 };
 use oxoffice_xlsx_oxml::drawing::{ObjectKind, parse_drawing};
+use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use oxoffice_xlsx_oxml::{CellRange, CellRef, Element};
 
 use crate::cell::Value;
@@ -20,7 +21,7 @@ const CHUNK: u32 = 10_000;
 impl Worksheet<'_> {
     /// A child of the sheet's root as it now stands (an edit's, else the
     /// file's).
-    fn render_child(&self, name: &str) -> Result<Option<Element>> {
+    pub(super) fn render_child(&self, name: &str) -> Result<Option<Element>> {
         let (xml, index) = self.index()?;
         let malformed = |error: oxoffice_xlsx_oxml::OxmlError| Error::MalformedPart {
             part: self.entry().part.clone(),
@@ -161,6 +162,7 @@ impl Worksheet<'_> {
                     default_column_width: format.tag.f64("defaultColWidth"),
                     base_column_width: format.tag.u32("baseColWidth"),
                     default_row_height: format.tag.f64("defaultRowHeight"),
+                    custom_height: format.tag.bool("customHeight").unwrap_or(false),
                     zero_height: format.tag.bool("zeroHeight").unwrap_or(false),
                 });
         let mut rows = Vec::new();
@@ -197,8 +199,81 @@ impl Worksheet<'_> {
             merges: self.merged_ranges()?,
             print_ranges,
             drawings: self.render_drawings(false)?,
+            hyperlinks: self.render_hyperlinks()?,
+            conditional_formats: self.render_conditional_formats()?,
+            tables: self.render_tables()?,
             ..SheetInput::default()
         })
+    }
+
+    /// The sheet's hyperlinks: an address through the relationship that holds
+    /// it, or a location of the workbook.
+    fn render_hyperlinks(&self) -> Result<Vec<HyperlinkInput>> {
+        let Some(links) = self.render_child("hyperlinks")? else {
+            return Ok(Vec::new());
+        };
+        let relationships = self.workbook.package.get_part_rels(&self.entry().part);
+        Ok(links
+            .elements_named("hyperlink")
+            .filter_map(|link| {
+                let range = CellRange::parse(&link.tag.get("ref")?)?;
+                let target = match link.tag.get_prefixed("id") {
+                    Some(id) => {
+                        let relationship = relationships
+                            .as_ref()?
+                            .items
+                            .iter()
+                            .find(|relationship| relationship.id == id)?;
+                        LinkTarget::External(relationship.target.clone())
+                    }
+                    None => LinkTarget::Location(link.tag.get("location")?),
+                };
+                Some(HyperlinkInput { range, target })
+            })
+            .collect())
+    }
+
+    /// The runs of a rich text cell: a shared string item or an inline string
+    /// with runs, each with the font it is drawn in.
+    fn render_runs(
+        &self,
+        cell: &oxoffice_xlsx_oxml::worksheet::CT_Cell,
+        base: &ResolvedStyle,
+    ) -> Result<Vec<TextRun>> {
+        let item = if cell.t() == "inlineStr" {
+            cell.inline_string().cloned()
+        } else if cell.t() == "s" {
+            let index = cell
+                .value()
+                .and_then(|stored| stored.trim().parse::<usize>().ok());
+            match (self.workbook.shared_strings()?, index) {
+                (Some(strings), Some(index)) => {
+                    strings.item(index).and_then(std::result::Result::ok)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(item) = item.filter(|item| item.is_rich()) else {
+            return Ok(Vec::new());
+        };
+        let table = self.workbook.style_table()?;
+        Ok(item
+            .0
+            .elements_named("r")
+            .map(|run| {
+                let text: String = run.elements_named("t").map(Element::text).collect();
+                let font = match run.child("rPr") {
+                    Some(properties) => table.run_font(properties, &base.font),
+                    None => base.font.clone(),
+                };
+                TextRun {
+                    text: oxoffice_xlsx_oxml::xstring::decode(&text).into_owned(),
+                    font,
+                }
+            })
+            .collect())
     }
 
     /// A lower bound of what a sheet without a print area prints, read before
@@ -260,9 +335,15 @@ impl Worksheet<'_> {
                             self.name()
                         ))
                     })?;
+                    let runs = self.render_runs(cell, &read.style)?;
                     cells.push(CellInput {
                         row: number,
                         column,
+                        number: match read.value {
+                            Value::Number(number) => Some(number),
+                            _ => None,
+                        },
+                        runs,
                         kind: match read.value {
                             Value::Empty => ValueKind::Empty,
                             Value::Number(_) => ValueKind::Number,
@@ -281,6 +362,57 @@ impl Worksheet<'_> {
     }
 }
 
+#[cfg(test)]
+mod corpus_tests {
+    use crate::Workbook;
+
+    fn corpus(path: &str) -> Workbook {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus/files/");
+        Workbook::from_bytes(&std::fs::read(format!("{root}{path}")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn rich_text_runs_numbers_and_hyperlinks_reach_the_layout_input() {
+        let stream = corpus("authored/stream.xlsx");
+        let sheet = stream
+            .sheet("Log")
+            .or_else(|| stream.sheets().next())
+            .unwrap();
+        let mut budget = 1_000;
+        let cells = sheet.render_cells(&[], &mut budget).unwrap();
+        // D2 is "Started ", a bold "the nightly import", then plain runs.
+        let rich = cells
+            .iter()
+            .find(|cell| cell.row == 1 && cell.column == 3)
+            .unwrap();
+        assert!(rich.runs.len() >= 3);
+        assert!(!rich.runs[0].font.bold && rich.runs[1].font.bold);
+        assert_eq!(
+            rich.runs
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>(),
+            rich.text
+        );
+        // A number cell keeps its value for the layout to format.
+        assert!(cells.iter().any(|cell| cell.number.is_some()));
+        // An internal link of multi, an external one of review (through its relationship).
+        let links = |path: &str| -> Vec<oxoffice_xlsx_layout::HyperlinkInput> {
+            corpus(path)
+                .sheets()
+                .flat_map(|sheet| sheet.render_records().unwrap().hyperlinks)
+                .collect()
+        };
+        assert!(matches!(
+            links("authored/multi.xlsx")[0].target,
+            oxoffice_xlsx_layout::LinkTarget::Location(_)
+        ));
+        assert!(matches!(
+            &links("authored/review.xlsx")[0].target,
+            oxoffice_xlsx_layout::LinkTarget::External(url) if url.starts_with("http")
+        ));
+    }
+}
 #[cfg(test)]
 mod tests {
     use crate::{Error, Workbook};

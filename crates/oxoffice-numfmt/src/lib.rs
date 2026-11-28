@@ -31,6 +31,7 @@ mod builtin;
 mod date;
 mod decimal;
 mod era;
+mod fitting;
 pub mod names;
 mod number;
 mod parse;
@@ -357,6 +358,34 @@ impl NumberFormat {
             return Formatted::overflow(section.color);
         }
         formatted
+    }
+
+    /// A number as Excel displays it in a cell of limited width: `fits` says
+    /// whether a shown value does. General gives up decimals, then goes scientific; any
+    /// other code that does not fit shows as `#` (`overflow`), which the
+    /// caller fills to the cell's width.
+    pub fn format_number_fitting(
+        &self,
+        value: f64,
+        options: &FormatOptions,
+        mut fits: impl FnMut(&Formatted) -> bool,
+    ) -> Formatted {
+        let shown = self.format_number(value, options);
+        if shown.overflow || fits(&shown) {
+            return shown;
+        }
+        if self.code.trim().eq_ignore_ascii_case("general") {
+            for text in fitting::general_candidates(value) {
+                let candidate = Formatted {
+                    text,
+                    ..shown.clone()
+                };
+                if fits(&candidate) {
+                    return candidate;
+                }
+            }
+        }
+        Formatted::overflow(shown.color)
     }
 
     /// A text value: through the text section, as it is without one.

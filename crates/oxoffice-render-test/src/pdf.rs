@@ -24,12 +24,19 @@ pub struct Drawn {
     pub mcid: Option<i64>,
     /// How many of its glyphs are the font's .notdef glyph, an empty box.
     pub notdef: usize,
+    /// Where each glyph starts along the baseline, one for each character of
+    /// `glyphs` when the font maps one glyph to one character (empty for a
+    /// shaped run read through its ActualText).
+    pub glyph_x: Vec<f64>,
 }
 
 /// A font of a page: its map back to text and its glyph widths.
 pub struct PageFont<'a> {
     pub encoding: lopdf::Encoding<'a>,
     pub widths: HashMap<u16, f64>,
+    /// A simple font (one byte for a glyph, as Excel's TrueType fonts) and
+    /// not a composite one (two).
+    pub simple: bool,
 }
 
 /// A picture a page paints.
@@ -107,30 +114,56 @@ impl Pdf {
         fonts
             .into_iter()
             .map(|(name, font)| {
-                let descendants = font.get(b"DescendantFonts").expect("DescendantFonts");
-                let descendant =
-                    self.dict(&self.resolve(descendants).as_array().expect("array")[0]);
                 let mut widths = HashMap::new();
-                if let Ok(entries) = descendant.get(b"W") {
-                    let entries = self.resolve(entries).as_array().expect("W array");
-                    let mut index = 0;
-                    while index < entries.len() {
-                        let first = entries[index].as_i64().expect("W start") as u16;
-                        if let Object::Array(list) = self.resolve(&entries[index + 1]) {
-                            for (offset, width) in numbers(list).into_iter().enumerate() {
-                                widths.insert(first + offset as u16, width);
+                let simple = font.get(b"DescendantFonts").is_err();
+                if simple {
+                    let first = font
+                        .get(b"FirstChar")
+                        .ok()
+                        .and_then(|first| self.resolve(first).as_i64().ok())
+                        .unwrap_or(0) as u16;
+                    if let Ok(list) = font.get(b"Widths") {
+                        let list = self.resolve(list).as_array().expect("Widths array");
+                        let list: Vec<Object> = list
+                            .iter()
+                            .map(|width| self.resolve(width).clone())
+                            .collect();
+                        for (offset, width) in numbers(&list).into_iter().enumerate() {
+                            widths.insert(first + offset as u16, width);
+                        }
+                    }
+                } else {
+                    let descendants = font.get(b"DescendantFonts").expect("DescendantFonts");
+                    let descendant =
+                        self.dict(&self.resolve(descendants).as_array().expect("array")[0]);
+                    if let Ok(entries) = descendant.get(b"W") {
+                        let entries = self.resolve(entries).as_array().expect("W array");
+                        let mut index = 0;
+                        while index < entries.len() {
+                            let first = entries[index].as_i64().expect("W start") as u16;
+                            if let Object::Array(list) = self.resolve(&entries[index + 1]) {
+                                for (offset, width) in numbers(list).into_iter().enumerate() {
+                                    widths.insert(first + offset as u16, width);
+                                }
+                                index += 2;
+                            } else {
+                                let last = entries[index + 1].as_i64().expect("W end") as u16;
+                                let width = f64::from(entries[index + 2].as_float().expect("W"));
+                                widths.extend((first..=last).map(|glyph| (glyph, width)));
+                                index += 3;
                             }
-                            index += 2;
-                        } else {
-                            let last = entries[index + 1].as_i64().expect("W end") as u16;
-                            let width = f64::from(entries[index + 2].as_float().expect("W"));
-                            widths.extend((first..=last).map(|glyph| (glyph, width)));
-                            index += 3;
                         }
                     }
                 }
                 let encoding = font.get_font_encoding(&self.doc).expect("font encoding");
-                (name, PageFont { encoding, widths })
+                (
+                    name,
+                    PageFont {
+                        encoding,
+                        widths,
+                        simple,
+                    },
+                )
             })
             .collect()
     }
@@ -161,6 +194,7 @@ impl Pdf {
         // Along the baseline, in points from the current text matrix: the
         // start of the text line, the pen, and the furthest glyph edge.
         let (mut line_start, mut pen, mut reach) = (0.0, 0.0, f64::NEG_INFINITY);
+        let mut char_space = 0.0;
         let finish = |piece: Option<Drawn>, reach: f64, drawn: &mut Vec<Drawn>| {
             drawn.extend(piece.map(|mut piece| {
                 piece.end = piece.x + reach.max(0.0);
@@ -180,6 +214,7 @@ impl Pdf {
                 size: 0.0,
                 mcid,
                 notdef: 0,
+                glyph_x: Vec::new(),
             };
             // Text space to user space, along the baseline.
             let along = text_matrix[0] * ctm[0] + text_matrix[1] * ctm[2];
@@ -226,6 +261,7 @@ impl Pdf {
                     let size = f64::from(operands[1].as_float().expect("font size"));
                     font = Some((fonts.get(name).expect("a font of the page"), size));
                 }
+                "Tc" => char_space = f64::from(operands[0].as_float().expect("Tc")),
                 "Tm" => {
                     text_matrix = matrix(operands);
                     (line_start, pen) = (0.0, 0.0);
@@ -253,11 +289,20 @@ impl Pdf {
                             pen -= f64::from(item.as_float().expect("TJ number")) * scale;
                             continue;
                         };
-                        // Two-byte glyph identifiers (Identity-H); 0 is .notdef.
-                        for glyph in string.chunks(2) {
-                            let glyph = u16::from_be_bytes([glyph[0], glyph[1]]);
+                        // Two-byte glyph identifiers (Identity-H), or one byte for
+                        // a simple font; 0 is .notdef.
+                        for glyph in string.chunks(if font.simple { 1 } else { 2 }) {
+                            let glyph = if font.simple {
+                                u16::from(glyph[0])
+                            } else {
+                                u16::from_be_bytes([glyph[0], glyph[1]])
+                            };
+                            if !in_span {
+                                piece.glyph_x.push(piece.x + pen);
+                            }
                             piece.notdef += usize::from(glyph == 0);
-                            pen += font.widths.get(&glyph).copied().unwrap_or(0.0) * scale;
+                            pen += font.widths.get(&glyph).copied().unwrap_or(0.0) * scale
+                                + char_space * along;
                             reach = reach.max(pen);
                         }
                         let text = lopdf::Document::decode_text(&font.encoding, string)

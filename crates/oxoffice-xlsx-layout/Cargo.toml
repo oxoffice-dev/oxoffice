@@ -17,4 +17,6 @@ publish = true
 oxoffice-chart.workspace = true
 oxoffice-drawing.workspace = true
 oxoffice-layout = { workspace = true, default-features = false }
+oxoffice-numfmt.workspace = true
 oxoffice-xlsx-oxml.workspace = true
+unicode-linebreak.workspace = true

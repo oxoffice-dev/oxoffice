@@ -20,6 +20,7 @@ use oxoffice_drawing::color::{
 use oxoffice_drawing::theme::CT_OfficeStyleSheet;
 use oxoffice_numfmt::{DateKind, Locale, NumberFormat, builtin_code};
 use oxoffice_xlsx_oxml::Element;
+use oxoffice_xlsx_oxml::conditional::{Dxf, TableElement, TableStyleDef};
 use oxoffice_xlsx_oxml::resolved_style::{
     Alignment, Border, BorderSide, Color, ColorSource, Fill, Font, GradientStop, Protection,
     ResolvedStyle,
@@ -30,9 +31,14 @@ use oxoffice_xlsx_oxml::xstring;
 /// The cell formats of a workbook, each resolved once, and what resolves
 /// the ones an edit appends.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "render"), allow(dead_code))]
 pub(crate) struct StyleTable {
     formats: Vec<CellFormat>,
     palette: Option<Palette>,
+    /// The differential formats of the file, by index.
+    dxfs: Vec<Dxf>,
+    /// The table styles the file defines.
+    table_styles: Vec<TableStyleDef>,
 }
 
 /// A cell format: its style and its number format read.
@@ -51,6 +57,8 @@ impl StyleTable {
             return StyleTable {
                 formats: vec![CellFormat::new(default_style())],
                 palette: None,
+                dxfs: Vec::new(),
+                table_styles: Vec::new(),
             };
         };
         let palette = Palette::new(styles, theme);
@@ -62,15 +70,119 @@ impl StyleTable {
         if formats.is_empty() {
             formats.push(CellFormat::new(default_style()));
         }
+        let dxfs: Vec<Dxf> = styles.dxfs().map(|dxf| palette.dxf(dxf)).collect();
+        let table_styles = styles
+            .table_styles()
+            .map(|list| {
+                list.elements_named("tableStyle")
+                    .map(|style| TableStyleDef {
+                        name: style.tag.get("name").unwrap_or_default(),
+                        elements: style
+                            .elements_named("tableStyleElement")
+                            .filter_map(|element| {
+                                let kind = match element.tag.get("type")?.as_str() {
+                                    "wholeTable" => TableElement::WholeTable,
+                                    "headerRow" => TableElement::HeaderRow,
+                                    "totalRow" => TableElement::TotalRow,
+                                    "firstColumn" => TableElement::FirstColumn,
+                                    "lastColumn" => TableElement::LastColumn,
+                                    "firstRowStripe" => TableElement::FirstRowStripe,
+                                    "secondRowStripe" => TableElement::SecondRowStripe,
+                                    "firstColumnStripe" => TableElement::FirstColumnStripe,
+                                    "secondColumnStripe" => TableElement::SecondColumnStripe,
+                                    _ => return None,
+                                };
+                                let dxf = dxfs.get(element.tag.u32("dxfId")? as usize)?.clone();
+                                Some((kind, dxf))
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         StyleTable {
             formats,
             palette: Some(palette),
+            dxfs,
+            table_styles,
         }
+    }
+
+    /// A `CT_Color` element, resolved.
+    #[cfg_attr(not(feature = "render"), allow(dead_code))]
+    pub(crate) fn color(&self, element: Option<&Element>) -> Option<Color> {
+        self.palette.as_ref()?.color(element)
+    }
+
+    /// A theme colour of the workbook with a tint, as a style colour.
+    #[cfg_attr(not(feature = "render"), allow(dead_code))]
+    pub(crate) fn theme_color(&self, index: u32, tint: f64) -> Option<Color> {
+        let palette = self.palette.as_ref()?;
+        let base = palette.theme.get(index as usize).copied().flatten()?;
+        Some(Color {
+            rgb: Some(apply_hls_tint(base, tint).to_string()),
+            source: ColorSource::Theme(index),
+            tint,
+        })
+    }
+
+    /// The differential format `index`.
+    #[cfg_attr(not(feature = "render"), allow(dead_code))]
+    pub(crate) fn dxf(&self, index: u32) -> Option<&Dxf> {
+        self.dxfs.get(index as usize)
+    }
+
+    /// The table styles the file defines.
+    #[cfg_attr(not(feature = "render"), allow(dead_code))]
+    pub(crate) fn table_styles(&self) -> &[TableStyleDef] {
+        &self.table_styles
     }
 
     /// The cell format of record `s`: record 0 when out of range.
     pub(crate) fn get(&self, s: u32) -> &CellFormat {
         self.formats.get(s as usize).unwrap_or(&self.formats[0])
+    }
+
+    /// The font of a rich text run: the cell's `base` font, the properties
+    /// the run's `rPr` names over it. A run's `rPr` is a font of its own
+    /// (what it leaves out is not set), except its name, size and colour.
+    #[cfg_attr(not(feature = "render"), allow(dead_code))]
+    pub(crate) fn run_font(&self, properties: &Element, base: &Font) -> Font {
+        let flag = |name: &str| {
+            properties
+                .child(name)
+                .is_some_and(|element| element.tag.bool("val").unwrap_or(true))
+        };
+        let value = |name: &str| properties.child(name)?.tag.get("val");
+        Font {
+            name: value("rFont").or_else(|| base.name.clone()),
+            size: value("sz")
+                .as_deref()
+                .and_then(oxoffice_xlsx_oxml::parse_f64)
+                .or(base.size),
+            bold: flag("b"),
+            italic: flag("i"),
+            underline: properties
+                .child("u")
+                .map(|u| u.tag.get("val").unwrap_or_else(|| "single".to_owned()))
+                .filter(|underline| underline != "none"),
+            strike: flag("strike"),
+            vertical_align: value("vertAlign").filter(|align| align != "baseline"),
+            color: properties
+                .child("color")
+                .and_then(|color| self.palette.as_ref()?.color(Some(color)))
+                .or_else(|| base.color.clone()),
+        }
+    }
+
+    /// The workbook's indexed colours as `RRGGBB`, the file's own or the
+    /// default ones.
+    #[cfg_attr(not(feature = "render"), allow(dead_code))]
+    pub(crate) fn indexed_colors(&self) -> Vec<String> {
+        match &self.palette {
+            Some(palette) => palette.indexed.iter().map(ToString::to_string).collect(),
+            None => INDEXED_COLORS.iter().map(|hex| (*hex).to_owned()).collect(),
+        }
     }
 
     /// Reads the number format `id` an edit appended with `code`.
@@ -221,6 +333,108 @@ impl Palette {
     }
 }
 
+impl Palette {
+    /// A `dxf`: what it sets of the font, number format, fill and borders. A
+    /// solid pattern in a `dxf` is its `bgColor` (the quirk of Excel).
+    fn dxf(&self, element: &Element) -> Dxf {
+        let mut dxf = Dxf::default();
+        if let Some(font) = element.child("font") {
+            let flag = |name: &str| {
+                font.child(name)
+                    .map(|child| child.tag.bool("val").unwrap_or(true))
+            };
+            dxf.bold = flag("b");
+            dxf.italic = flag("i");
+            dxf.strike = flag("strike");
+            dxf.underline = font.child("u").map(|u| {
+                Some(u.tag.get("val").unwrap_or_else(|| "single".to_owned()))
+                    .filter(|value| value != "none")
+            });
+            dxf.font_color = self.color(font.child("color"));
+        }
+        if let Some(format) = element.child("numFmt") {
+            dxf.number_format = format
+                .tag
+                .get("formatCode")
+                .map(|code| xstring::decode(&code).into_owned())
+                .or_else(|| {
+                    builtin_code(format.tag.u32("numFmtId")?, Locale::EnUs).map(str::to_owned)
+                });
+        }
+        if let Some(pattern) = element
+            .child("fill")
+            .and_then(|fill| fill.child("patternFill"))
+        {
+            let kind = pattern
+                .tag
+                .get("patternType")
+                .unwrap_or_else(|| "solid".to_owned());
+            let foreground = self.color(pattern.child("fgColor"));
+            let background = self.color(pattern.child("bgColor"));
+            dxf.fill = Some(if kind == "solid" {
+                Fill::Pattern {
+                    pattern: kind,
+                    foreground: background.or(foreground),
+                    background: None,
+                }
+            } else {
+                Fill::Pattern {
+                    pattern: kind,
+                    foreground,
+                    background,
+                }
+            });
+        }
+        if let Some(border) = element.child("border") {
+            let side = |names: &[&str]| {
+                let element = names.iter().find_map(|name| border.child(name))?;
+                let style = element.tag.get("style")?;
+                Some(BorderSide {
+                    style,
+                    color: self.color(element.child("color")),
+                })
+            };
+            dxf.left = side(&["left", "start"]);
+            dxf.right = side(&["right", "end"]);
+            dxf.top = side(&["top"]);
+            dxf.bottom = side(&["bottom"]);
+            dxf.vertical = side(&["vertical"]);
+            dxf.horizontal = side(&["horizontal"]);
+        }
+        dxf
+    }
+
+    /// A `CT_Color` element.
+    fn color(&self, element: Option<&Element>) -> Option<Color> {
+        let tag = &element?.tag;
+        let tint = tag.f64("tint").unwrap_or(0.0);
+        let (source, base) = if let Some(rgb) = tag.get("rgb") {
+            (ColorSource::Rgb, parse_rgb(&rgb))
+        } else if let Some(index) = tag.u32("theme") {
+            (
+                ColorSource::Theme(index),
+                self.theme.get(index as usize).copied().flatten(),
+            )
+        } else if let Some(index) = tag.u32("indexed") {
+            let base = match index {
+                64 => Some(RgbColor::new(0, 0, 0)),
+                65 => Some(RgbColor::new(0xFF, 0xFF, 0xFF)),
+                _ => self.indexed.get(index as usize).copied(),
+            };
+            (ColorSource::Indexed(index), base)
+        } else if tag.bool("auto") == Some(true) {
+            (ColorSource::Auto, None)
+        } else {
+            return None;
+        };
+        Some(Color {
+            rgb: base.map(|base| apply_hls_tint(base, tint).to_string()),
+            source,
+            tint,
+        })
+    }
+}
+
 /// What resolves the records of one styles part.
 struct Resolver<'a> {
     styles: &'a StylesXml,
@@ -238,32 +452,7 @@ impl<'a> Resolver<'a> {
 
     /// A `CT_Color` element.
     fn color(&self, element: Option<&Element>) -> Option<Color> {
-        let tag = &element?.tag;
-        let tint = tag.f64("tint").unwrap_or(0.0);
-        let (source, base) = if let Some(rgb) = tag.get("rgb") {
-            (ColorSource::Rgb, parse_rgb(&rgb))
-        } else if let Some(index) = tag.u32("theme") {
-            (
-                ColorSource::Theme(index),
-                self.palette.theme.get(index as usize).copied().flatten(),
-            )
-        } else if let Some(index) = tag.u32("indexed") {
-            let base = match index {
-                64 => Some(RgbColor::new(0, 0, 0)),
-                65 => Some(RgbColor::new(0xFF, 0xFF, 0xFF)),
-                _ => self.palette.indexed.get(index as usize).copied(),
-            };
-            (ColorSource::Indexed(index), base)
-        } else if tag.bool("auto") == Some(true) {
-            (ColorSource::Auto, None)
-        } else {
-            return None;
-        };
-        Some(Color {
-            rgb: base.map(|base| apply_hls_tint(base, tint).to_string()),
-            source,
-            tint,
-        })
+        self.palette.color(element)
     }
 
     fn style(&self, xf: Xf<'_>) -> ResolvedStyle {

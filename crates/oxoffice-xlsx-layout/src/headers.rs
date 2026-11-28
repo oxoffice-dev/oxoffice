@@ -710,6 +710,7 @@ mod tests {
                 kind: ValueKind::Text,
                 style: Arc::clone(&style),
                 stale: false,
+                ..CellInput::default()
             }],
             ..SheetInput::default()
         };

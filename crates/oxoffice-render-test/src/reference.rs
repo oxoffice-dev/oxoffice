@@ -161,21 +161,142 @@ fn edges_only_in(a: &[f64], b: &[f64]) -> Vec<String> {
         .collect()
 }
 
+/// A word a page draws: its text and where its first glyph starts, in
+/// points from the bottom left corner (`x` is NaN for a shaped run, whose
+/// glyphs the PDF does not map one to one).
+#[derive(Clone, Debug)]
+pub struct Word {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// The words a page draws, with where each starts, sorted by text then
+/// position.
+pub fn positioned_words(pdf: &Pdf, page: usize) -> Vec<Word> {
+    let mut words = Vec::new();
+    for piece in pdf.drawn(page) {
+        let characters: Vec<char> = piece.text.chars().collect();
+        let mapped = piece.glyph_x.len() == characters.len();
+        let mut start = None;
+        for (at, character) in characters
+            .iter()
+            .copied()
+            .chain(std::iter::once(' '))
+            .enumerate()
+        {
+            match (character.is_whitespace(), start) {
+                (false, None) => start = Some(at),
+                (true, Some(first)) => {
+                    words.push(Word {
+                        text: characters[first..at].iter().collect(),
+                        x: if mapped {
+                            piece.glyph_x[first]
+                        } else {
+                            f64::NAN
+                        },
+                        y: piece.y,
+                    });
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    words.sort_by(|a, b| {
+        a.text
+            .cmp(&b.text)
+            .then(a.y.total_cmp(&b.y))
+            .then(a.x.total_cmp(&b.x))
+    });
+    words
+}
+
 /// The words a page draws, sorted.
 pub fn words(pdf: &Pdf, page: usize) -> Vec<String> {
-    let mut words: Vec<String> = pdf
-        .drawn(page)
-        .iter()
-        .flat_map(|piece| {
-            piece
-                .text
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    words.sort();
-    words
+    positioned_words(pdf, page)
+        .into_iter()
+        .map(|word| word.text)
+        .collect()
+}
+
+/// How far a word may start from Excel's, in points.
+pub const WORD_TOLERANCE: f64 = 1.0;
+
+/// What the words of a page differ in: the words only one side has, and,
+/// for the words both have (each paired with the nearest of its text), those
+/// that start over a point from Excel's in x or y. Every difference is listed
+/// (a page that differs in many is reported by its first twelve of each kind,
+/// sorted), so a known entry pins exactly what differs.
+fn word_findings(ours: &Pdf, reference: &Pdf, page: usize) -> Option<String> {
+    let (a, b) = (
+        positioned_words(ours, page),
+        positioned_words(reference, page),
+    );
+    let height = (ours.page_size(page).1, reference.page_size(page).1);
+    let top = |word: &Word, height: f64| (height - word.y, word.x);
+    let mut unmatched_ours: Vec<&Word> = Vec::new();
+    let mut unmatched_theirs: Vec<&Word> = Vec::new();
+    let mut moved: Vec<String> = Vec::new();
+    let mut shared = 0;
+    let mut texts: Vec<&str> = a.iter().chain(&b).map(|word| word.text.as_str()).collect();
+    texts.sort_unstable();
+    texts.dedup();
+    for text in texts {
+        let ours_of: Vec<&Word> = a.iter().filter(|word| word.text == text).collect();
+        let mut theirs: Vec<&Word> = b.iter().filter(|word| word.text == text).collect();
+        for word in ours_of {
+            let (y, x) = top(word, height.0);
+            let nearest = theirs
+                .iter()
+                .enumerate()
+                .map(|(at, other)| {
+                    let (oy, ox) = top(other, height.1);
+                    let dx = if x.is_nan() || ox.is_nan() {
+                        0.0
+                    } else {
+                        x - ox
+                    };
+                    (at, dx.abs() + (y - oy).abs())
+                })
+                .min_by(|p, q| p.1.total_cmp(&q.1));
+            match nearest {
+                Some((at, _)) => {
+                    let other = theirs.remove(at);
+                    shared += 1;
+                    let (oy, ox) = top(other, height.1);
+                    let off_x = !x.is_nan() && !ox.is_nan() && (x - ox).abs() > WORD_TOLERANCE;
+                    if off_x || (y - oy).abs() > WORD_TOLERANCE {
+                        moved.push(format!("{text} {x:.0},{y:.0} Excel {ox:.0},{oy:.0}"));
+                    }
+                }
+                None => unmatched_ours.push(word),
+            }
+        }
+        unmatched_theirs.extend(theirs);
+    }
+    if unmatched_ours.is_empty() && unmatched_theirs.is_empty() && moved.is_empty() {
+        return None;
+    }
+    let list = |words: &[&Word], height: f64| {
+        let mut out: Vec<String> = words
+            .iter()
+            .map(|word| format!("{} {:.0},{:.0}", word.text, word.x, height - word.y))
+            .collect();
+        out.sort();
+        out.truncate(12);
+        out
+    };
+    moved.sort();
+    let count = moved.len();
+    moved.truncate(12);
+    Some(format!(
+        "{} words, Excel has {}; only ours {:?}; only in Excel {:?}; {count} of {shared} shared words off by over a point {moved:?}",
+        a.len(),
+        b.len(),
+        list(&unmatched_ours, height.0),
+        list(&unmatched_theirs, height.1),
+    ))
 }
 
 /// What `ours` differs in from Excel's `reference`: the page count (when it
@@ -239,21 +360,8 @@ pub fn compare(
                 ),
             ));
         }
-        if compare_words {
-            let (ours_words, reference_words) = (words(ours, page), words(reference, page));
-            if ours_words != reference_words {
-                findings.push((
-                    Check::ReferenceWords,
-                    (
-                        page + 1,
-                        format!(
-                            "{} words, Excel has {}",
-                            ours_words.len(),
-                            reference_words.len()
-                        ),
-                    ),
-                ));
-            }
+        if compare_words && let Some(why) = word_findings(ours, reference, page) {
+            findings.push((Check::ReferenceWords, (page + 1, why)));
         }
     }
     findings

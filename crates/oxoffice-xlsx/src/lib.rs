@@ -86,12 +86,16 @@ mod recalc;
 #[cfg(feature = "render")]
 mod render;
 #[cfg(feature = "render")]
+mod render_formats;
+#[cfg(feature = "render")]
 mod render_input;
 mod save;
 mod sheet;
 mod sheet_ops;
 mod signature;
 mod style;
+#[cfg(feature = "render")]
+mod table_styles;
 mod tables;
 mod text;
 mod validation;

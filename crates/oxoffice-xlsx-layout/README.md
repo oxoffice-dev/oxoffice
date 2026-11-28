@@ -1,10 +1,11 @@
 # oxoffice-xlsx-layout
 
 `oxoffice-xlsx-layout` lays a workbook out on pages: the grid of columns and
-rows in points, the fills, borders and one line of text of every cell, the
-cut of each printed range into pages (scale and fit, manual breaks, print
-titles, order, centring), the gridlines, headings, headers and footers, and
-the pictures and charts the sheets anchor. Its output is the format-neutral
+rows in points, the fills, borders and text of every cell (alignment, wrap,
+spill, rotation, shrink, `#`, rich text, links), the conditional formats and
+table styles, the cut of each printed range into pages (scale and fit, manual
+breaks, print titles, order, centring), the gridlines, headings, headers and
+footers, and the pictures and charts the sheets anchor. Its output is the format-neutral
 `oxoffice-layout` result that `oxoffice-pdf` writes as PDF or PNG.
 
 ## Use it when
@@ -45,9 +46,9 @@ edits no other file of the layout. Its input fields go in `SheetInput` /
 | Extension point | Trait or type | For |
 | --- | --- | --- |
 | Break rule | `BreakRule::cut(view, range, page) -> Vec<PagePlan>`; a `PagePlan` is blocks (`PlanPart { cells, origin }`) and a `scale` | piece 4 (`pages.rs`): breaks, fit, scale, print titles (a page of up to four blocks), centring, headings room |
-| Source of items | `ItemSource` (`begin_workbook`, `begin_sheet`, `items(view, services, cells, out)`), an `&mut self` kept for the whole render | pieces 3, 5, 6: text, drawings (`drawings.rs`, piece 5), data bars and icon sets. Range-wide state (colour scale extremes, anchors) is computed in `begin_sheet`; `items` runs once for each block of each page |
-| Style overlay | `StyleOverlay::apply(row, column, base) -> Option<ResolvedStyle>`; every source reads styles through `SheetView::style_at` | piece 6: the `dxf` of a rule or a table style gives a cell a fill, border, font or number format |
-| Row fitter | `RowFitter::fit(sheet, metrics, cells) -> Option<f64>` | piece 3 (wrap, rotation, rich text), piece 6 (a `dxf` number format) |
+| Source of items | `ItemSource` (`begin_workbook`, `begin_sheet`, `extent`, `items(view, services, cells, out)`), an `&mut self` kept for the whole render | pieces 3, 5, 6: text, drawings, data bars and icon sets. Range-wide state (colour scale extremes, anchors) is computed in `begin_sheet`; `extent` says which cells beyond the sheet's own a source draws on (a text that spills right), which a sheet without a print area prints; `items` runs once for each block of each page |
+| Style overlay | `StyleOverlay` (`begin_workbook`, `begin_sheet`, `apply(row, column, base) -> Option<ResolvedStyle>`); every source reads styles through `SheetView::style_at` | piece 6: the `dxf` of a rule or a table style gives a cell a fill, border, font or number format (`TableStyles` then `CondFormats`); a value a bar or icon set hides gets the format `;;;` |
+| Row fitter | `RowFitter::fit(context, metrics, cells) -> Option<f64>`; the `FitContext` has the sheet, the columns, the merges, the Normal style and the digit width | piece 3: `TextFitter` (wrapped lines, rotation, rich runs) |
 | Page decorator | `PageDecorator::decorate(info, services, out)`; `PageInfo` has the page, plan, region and the view | piece 4: header and footer (`headers.rs`), headings (`printgrid.rs`), over everything. Gridlines go under the cells: a source registered first |
 | Item and placement | `SheetItem { bounds, cells, element }` in sheet points; `clip_to_page(item, region)` for each block of the page that holds the item's cells, at the page's scale | all |
 
@@ -58,3 +59,8 @@ others is registered between them.
 The metrics (`metrics/measured.tsv`) are the Mac's readings of its exports; the
 answers they come from (`answers-Q02.md`, `answers-Q03.md`) sit beside the table
 and a test holds one to the other.
+
+The text rules (alignment offsets, the whole-point advances, the rows wrapped
+text makes) and the conditional format rules come from Excel's own export of
+`render-text.xlsx` and `render-formats.xlsx`; `tests/render/known-xlsx.toml`
+lists what still differs.

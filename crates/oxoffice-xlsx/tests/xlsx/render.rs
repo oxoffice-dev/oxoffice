@@ -113,7 +113,7 @@ fn render(file: &CorpusFile) -> Result<Rendered, String> {
     // The comparison with Excel's own PDF of the same file.
     if let Ok(reference) = std::fs::read(reference_path(&file.path)) {
         let reference = Pdf::read(&reference);
-        for (check, (page, why)) in compare(&pdf, &reference, true, false) {
+        for (check, (page, why)) in compare(&pdf, &reference, true, true) {
             find(check, page, why);
         }
     }
@@ -164,6 +164,11 @@ fn a_render_has_the_pages_and_page_sizes_of_excels_export() {
 #[test]
 fn the_grid_of_a_render_is_the_grid_of_excels_export() {
     assert_check_in(KNOWN_XLSX, Check::ReferenceGrid, rendered(), &corpus());
+}
+
+#[test]
+fn the_words_of_a_render_are_the_words_of_excels_export_where_excel_draws_them() {
+    assert_check_in(KNOWN_XLSX, Check::ReferenceWords, rendered(), &corpus());
 }
 
 // ---- Behaviour of the render ----
@@ -406,7 +411,7 @@ fn a_sheet_that_hides_the_rows_it_does_not_list_prints_the_rows_it_lists() {
         )
     };
     let xml = format!(
-        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><sheetData>{}{}{}{}</sheetData></worksheet>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><sheetData>{}{}{}<row r="4"/>{}</sheetData></worksheet>"#,
         row(1),
         row(2),
         row(3),
@@ -426,7 +431,8 @@ fn a_sheet_that_hides_the_rows_it_does_not_list_prints_the_rows_it_lists() {
             ("row 1", 65.0),
             ("row 2", 79.0),
             ("row 3", 93.0),
-            ("row 11", 107.0)
+            // The empty row 4 is listed: it shows, as tall as the default.
+            ("row 11", 121.0)
         ]
         .map(|(text, y)| (text.to_owned(), y))
     );

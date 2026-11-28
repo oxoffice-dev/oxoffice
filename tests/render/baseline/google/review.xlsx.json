@@ -1,11 +1,11 @@
 {
   "file": "google/review.xlsx",
-  "reason": "xlsx render grid: corners, ties, rows",
-  "resources": "db25a4021f75fe729cc3a3d141d16da496c50d422339e4ae3ffafe24fc722177",
+  "reason": "text, conditional formats and table styles of the xlsx render",
+  "resources": "552418b599b86a1a1d6026c1d987dd5b743b9f48fce2bd493bdf3f45f9355d97",
   "outline_and_tags": "6e0dbc9970c02b42332fd36bf419ba810696de42cd3181ca454cefd2f7c57661",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "54195a0c920a558485fb99671e800ad98c8daaad2d3a8144beafcd426f70f340", "content": "8df579d69bcd5b043b9df6a5aa058904bfc47d272249b6f1f425d5e5b8097302", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
-    {"page": 2, "pixels": "87078c364b2b975c6c5438073620e31a51acc861e046b88e78b0bdf77b68c607", "content": "abc5602251a5774e23f8fec450e0963a562d598e556e2254496b383ebe764b6d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"}
+    {"page": 1, "pixels": "120a52d0155bae82a685f7d6ca2e04a8d972f8f945eb18536981f7172e15ffed", "content": "2df64ab86637c5e4409f5822cf2ac28570bfc829c0c8a4b452d0cd7a110308b6", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
+    {"page": 2, "pixels": "87078c364b2b975c6c5438073620e31a51acc861e046b88e78b0bdf77b68c607", "content": "563dd8fd8ec6caa46b8d1ee199581b78c8938847b760900b1ca55d81311ecb56", "annotations": "35561b1902149ea879912fcf24b6eeea767c06a27216b0747a067f6c5aafb55a", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"}
   ]
 }

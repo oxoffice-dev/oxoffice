@@ -29,6 +29,16 @@ pub struct TableColumn {
     pub totals_row_label: Option<String>,
 }
 
+/// The `tableStyleInfo` of a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableStyleInfo {
+    pub name: String,
+    pub first_column: bool,
+    pub last_column: bool,
+    pub row_stripes: bool,
+    pub column_stripes: bool,
+}
+
 /// A table part. See the [module](self).
 #[derive(Clone, Debug)]
 pub struct Table {
@@ -129,6 +139,19 @@ impl Table {
     /// The name of the table style, when it has one.
     pub fn style_name(&self) -> Option<String> {
         self.root.child("tableStyleInfo")?.tag.get("name")
+    }
+
+    /// `tableStyleInfo`: the style and which of its parts the table shows.
+    pub fn style_info(&self) -> Option<TableStyleInfo> {
+        let info = self.root.child("tableStyleInfo")?;
+        let flag = |name: &str| info.tag.bool(name).unwrap_or(false);
+        Some(TableStyleInfo {
+            name: info.tag.get("name")?,
+            first_column: flag("showFirstColumn"),
+            last_column: flag("showLastColumn"),
+            row_stripes: flag("showRowStripes"),
+            column_stripes: flag("showColumnStripes"),
+        })
     }
 
     pub fn columns(&self) -> Vec<TableColumn> {

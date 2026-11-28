@@ -610,6 +610,7 @@ mod tests {
             kind: ValueKind::Text,
             style: Arc::clone(&style),
             stale: false,
+            ..CellInput::default()
         };
         let mut setup = oxoffice_xlsx_oxml::page_setup::PageSetup::default();
         edit(&mut setup);
