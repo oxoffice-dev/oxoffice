@@ -44,6 +44,7 @@ use crate::SyntaxError;
 use crate::lexer::{TokenKind, tokenize};
 
 pub use prefix::{needs_quotes, quote_sheet_name, sheet_spans};
+pub use tables::{TableShape, column_reference};
 
 /// What changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +101,9 @@ pub enum Change<'a> {
         table: &'a str,
         column: &'a str,
     },
+    /// The table is converted to a range (Convert to Range): its structured
+    /// references read the cells they named.
+    TableToRange(&'a TableShape<'a>),
     /// A defined name is renamed; `scope` is the sheet it belongs to, `None`
     /// for a workbook name.
     RenameName {
@@ -172,6 +176,10 @@ pub fn rewrite(
     Ok(result)
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
 fn rewrite_token(
     source: &str,
     kind: TokenKind,
@@ -186,12 +194,24 @@ fn rewrite_token(
         Change::MoveSheet { name, to } => {
             (kind == TokenKind::Reference).then(|| sheets::move_sheet(source, name, to, order))?
         }
-        Change::RenameTable { from, to } => {
-            (kind == TokenKind::StructuredReference).then(|| tables::rename(source, from, to))?
-        }
-        Change::RemoveTable { name } => {
-            (kind == TokenKind::StructuredReference).then(|| tables::remove(source, name, lost))?
-        }
+        Change::RenameTable { from, to } => match kind {
+            TokenKind::StructuredReference => tables::rename(source, from, to),
+            TokenKind::Name => same_name(source, from).then(|| to.to_owned()),
+            _ => None,
+        },
+        Change::RemoveTable { name } => match kind {
+            TokenKind::StructuredReference => tables::remove(source, name, lost),
+            TokenKind::Name if same_name(source, name) => {
+                *lost += 1;
+                Some("#REF!".to_owned())
+            }
+            _ => None,
+        },
+        Change::TableToRange(shape) => match kind {
+            TokenKind::StructuredReference => tables::to_range(source, false, home, shape, lost),
+            TokenKind::Name => tables::to_range(source, true, home, shape, lost),
+            _ => None,
+        },
         Change::RenameTableColumn { table, from, to } => {
             (kind == TokenKind::StructuredReference)
                 .then(|| tables::rename_column(source, table, from, to))?

@@ -13,6 +13,7 @@ mod holders;
 mod layout;
 mod libreoffice;
 mod new_workbook;
+mod objects;
 mod page_setup;
 mod recalculation;
 mod refusals;

@@ -4,6 +4,7 @@
 mod cell;
 mod dimensions;
 mod layout;
+mod objects;
 mod page_setup;
 mod style;
 mod write;
@@ -148,6 +149,17 @@ pub struct PyWorkbook {
 }
 
 impl PyWorkbook {
+    /// The scope of a name: a sheet's name, or the workbook.
+    fn name_scope<'a>(&self, sheet: Option<&'a str>) -> PyResult<oxoffice_xlsx::NameScope<'a>> {
+        match sheet {
+            None => Ok(oxoffice_xlsx::NameScope::Workbook),
+            Some(name) => {
+                self.require_sheet(name)?;
+                Ok(oxoffice_xlsx::NameScope::Sheet(name))
+            }
+        }
+    }
+
     /// A sheet by name, or the `KeyError` of a sheet that is not there.
     fn require_sheet(&self, name: &str) -> PyResult<()> {
         self.inner
@@ -301,6 +313,61 @@ impl PyWorkbook {
         self.require_sheet(name)?;
         self.inner
             .move_sheet(name, to)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// The defined names, built-in ones (`_xlnm.Print_Area`) included.
+    #[getter]
+    fn names(&self) -> Vec<objects::PyDefinedName> {
+        self.inner.names().iter().map(Into::into).collect()
+    }
+
+    /// Creates the defined name `name`, or changes the one of that name in
+    /// that scope. `refers_to` is a formula as Excel displays it
+    /// (`"Budget!$B$15"`, `"0.2"`); `scope` is a sheet's name, none for the
+    /// workbook.
+    #[pyo3(signature = (name, refers_to, *, scope = None, hidden = false, comment = None))]
+    fn define_name(
+        &mut self,
+        py: Python<'_>,
+        name: &str,
+        refers_to: &str,
+        scope: Option<&str>,
+        hidden: bool,
+        comment: Option<String>,
+    ) -> PyResult<()> {
+        let scope = self.name_scope(scope)?;
+        self.inner
+            .define_name(
+                name,
+                refers_to,
+                scope,
+                objects::name_options(hidden, comment),
+            )
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Removes a defined name; formulas that use it show `#NAME?`.
+    #[pyo3(signature = (name, *, scope = None))]
+    fn remove_name(&mut self, py: Python<'_>, name: &str, scope: Option<&str>) -> PyResult<()> {
+        let scope = self.name_scope(scope)?;
+        self.inner
+            .remove_name(name, scope)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Renames a defined name; every formula that uses it follows.
+    #[pyo3(signature = (old, new, *, scope = None))]
+    fn rename_name(
+        &mut self,
+        py: Python<'_>,
+        old: &str,
+        new: &str,
+        scope: Option<&str>,
+    ) -> PyResult<()> {
+        let scope = self.name_scope(scope)?;
+        self.inner
+            .rename_name(old, new, scope)
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
@@ -1203,6 +1270,246 @@ impl PyWorksheet {
         self.read(py, |sheet| sheet.to_csv(&options))
     }
 
+    /// The tables of the sheet.
+    #[getter]
+    fn tables(&self, py: Python<'_>) -> PyResult<Vec<objects::PyTable>> {
+        self.with(py, |sheet| sheet.tables().iter().map(Into::into).collect())
+    }
+
+    /// Makes a table of `range`, whose first row holds the name of each
+    /// column (plain, unique, not empty text): the filter buttons on that
+    /// row. `style` is a table style, `TableStyleMedium2` by default.
+    #[pyo3(signature = (
+        name, range, *, style = None, totals_row = false, first_column = false,
+        last_column = false, row_stripes = true, column_stripes = false
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_table(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        range: &str,
+        style: Option<String>,
+        totals_row: bool,
+        first_column: bool,
+        last_column: bool,
+        row_stripes: bool,
+        column_stripes: bool,
+    ) -> PyResult<()> {
+        let options = objects::table_options(
+            style,
+            totals_row,
+            first_column,
+            last_column,
+            row_stripes,
+            column_stripes,
+        );
+        self.edit(py, |sheet| sheet.add_table(name, range, options))
+    }
+
+    /// Gives the table the cells of `range`, keeping its top-left cell.
+    fn resize_table(&self, py: Python<'_>, name: &str, range: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.resize_table(name, range))
+    }
+
+    /// Renames the table; formulas that name it follow.
+    fn rename_table(&self, py: Python<'_>, old: &str, new: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.rename_table(old, new))
+    }
+
+    /// Renames a column of a table: its header cell, the column and every
+    /// formula that names it.
+    fn rename_table_column(
+        &self,
+        py: Python<'_>,
+        table: &str,
+        old: &str,
+        new: &str,
+    ) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.rename_table_column(table, old, new))
+    }
+
+    /// Gives the table a style, or none with `None`.
+    fn set_table_style(&self, py: Python<'_>, name: &str, style: Option<&str>) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.set_table_style(name, style))
+    }
+
+    /// Turns the totals row of a table on or off.
+    #[pyo3(signature = (name, on = true))]
+    fn set_totals_row(&self, py: Python<'_>, name: &str, on: bool) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.set_totals_row(name, on))
+    }
+
+    /// Removes the table; its cells stay.
+    fn remove_table(&self, py: Python<'_>, name: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.remove_table(name))
+    }
+
+    /// The data validation rules of the sheet.
+    #[getter]
+    fn validations(&self, py: Python<'_>) -> PyResult<Vec<objects::PyValidation>> {
+        self.with(py, |sheet| {
+            sheet.validations().iter().map(Into::into).collect()
+        })
+    }
+
+    /// Makes a validation rule over `range`: `type` is `whole`, `decimal`,
+    /// `list`, `date`, `time`, `textLength` or `custom`; `between` gives the
+    /// two bounds, else `operator` and `value` (`value2`); a list is
+    /// `"a,b,c"` or `"=$D$1:$D$5"`.
+    #[pyo3(signature = (
+        range, r#type, *, operator = None, value = None, value2 = None, between = None,
+        allow_blank = true, dropdown = true, show_input = true, show_error = true,
+        error_style = "stop".to_owned(), input_title = None, input_message = None,
+        error_title = None, error_message = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_validation(
+        &self,
+        py: Python<'_>,
+        range: &str,
+        r#type: String,
+        operator: Option<String>,
+        value: Option<&Bound<'_, PyAny>>,
+        value2: Option<&Bound<'_, PyAny>>,
+        between: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+        allow_blank: bool,
+        dropdown: bool,
+        show_input: bool,
+        show_error: bool,
+        error_style: String,
+        input_title: Option<String>,
+        input_message: Option<String>,
+        error_title: Option<String>,
+        error_message: Option<String>,
+    ) -> PyResult<()> {
+        let rule = objects::ValidationArgs {
+            kind: r#type,
+            operator,
+            value: value.map(|v| objects::value_text(v, "value")).transpose()?,
+            value2: value2
+                .map(|v| objects::value_text(v, "value2"))
+                .transpose()?,
+            between: between
+                .map(|(a, b)| {
+                    Ok::<_, PyErr>((
+                        objects::value_text(&a, "between")?,
+                        objects::value_text(&b, "between")?,
+                    ))
+                })
+                .transpose()?,
+            allow_blank,
+            dropdown,
+            show_input,
+            show_error,
+            error_style,
+            input_title,
+            input_message,
+            error_title,
+            error_message,
+        }
+        .build()?;
+        self.edit(py, |sheet| sheet.set_validation(range, rule))
+    }
+
+    /// Removes the validation of exactly the cells of `range`.
+    fn remove_validation(&self, py: Python<'_>, range: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.remove_validation(range))
+    }
+
+    /// The conditional formats of the sheet, one per rule.
+    #[getter]
+    fn conditional_formats(&self, py: Python<'_>) -> PyResult<Vec<objects::PyConditionalFormat>> {
+        self.with(py, |sheet| {
+            sheet.conditional_formats().iter().map(Into::into).collect()
+        })
+    }
+
+    /// Adds a conditional format over `range`: `rule` is `cellIs`
+    /// (`operator`, `value`, `value2`), `expression` (`formula`),
+    /// `containsText`, `notContainsText`, `beginsWith`, `endsWith` (`text`),
+    /// `duplicateValues`, `uniqueValues`, `top10` (`rank`, `percent`,
+    /// `bottom`), `aboveAverage` (`below`, `equal`), `colorScale` (`colors`)
+    /// or `dataBar` (`color`); the style parts say what it changes.
+    #[pyo3(signature = (
+        range, rule, *, operator = None, value = None, value2 = None, formula = None,
+        text = None, rank = 10, percent = false, bottom = false, below = false,
+        equal = false, colors = None, color = None, bold = None, italic = None,
+        underline = None, strike = None, font_color = None, fill = None,
+        border = None, border_color = None, number_format = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_conditional_format(
+        &self,
+        py: Python<'_>,
+        range: &str,
+        rule: String,
+        operator: Option<String>,
+        value: Option<&Bound<'_, PyAny>>,
+        value2: Option<&Bound<'_, PyAny>>,
+        formula: Option<String>,
+        text: Option<String>,
+        rank: u32,
+        percent: bool,
+        bottom: bool,
+        below: bool,
+        equal: bool,
+        colors: Option<Vec<String>>,
+        color: Option<String>,
+        bold: Option<bool>,
+        italic: Option<bool>,
+        underline: Option<bool>,
+        strike: Option<bool>,
+        font_color: Option<String>,
+        fill: Option<String>,
+        border: Option<String>,
+        border_color: Option<String>,
+        number_format: Option<String>,
+    ) -> PyResult<()> {
+        let rule = objects::RuleArgs {
+            rule,
+            operator,
+            value: value.map(|v| objects::value_text(v, "value")).transpose()?,
+            value2: value2
+                .map(|v| objects::value_text(v, "value2"))
+                .transpose()?,
+            formula,
+            text,
+            rank,
+            percent,
+            bottom,
+            below,
+            equal,
+            colors,
+            color,
+        }
+        .build()?;
+        let style = objects::style_patch(
+            bold,
+            italic,
+            underline,
+            strike,
+            font_color,
+            fill,
+            border,
+            border_color,
+            number_format,
+        );
+        self.edit(py, |sheet| sheet.add_conditional_format(range, rule, style))
+    }
+
+    /// Removes the conditional formats of exactly the cells of `range`, or
+    /// the one of `priority`.
+    #[pyo3(signature = (range, priority = None))]
+    fn remove_conditional_format(
+        &self,
+        py: Python<'_>,
+        range: &str,
+        priority: Option<u32>,
+    ) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.remove_conditional_format(range, priority))
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         self.with(py, |sheet| format!("<Worksheet {:?}>", sheet.name()))
     }
@@ -1271,5 +1578,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     page_setup::register(module)?;
     dimensions::register(module)?;
     layout::register(module)?;
+    objects::register(module)?;
     Ok(())
 }

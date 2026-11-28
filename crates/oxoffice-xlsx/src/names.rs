@@ -1,0 +1,317 @@
+//! Defined names, read and written (piece 7 of #724): the names a workbook
+//! holds with the sheet each belongs to, and creating, changing, removing
+//! and renaming one. A rename rewrites every formula that uses the name
+//! (see `sheet_ops`, which owns what a change of a name or a sheet
+//! rewrites).
+
+use oxoffice_xlsx_formula::to_stored;
+use oxoffice_xlsx_oxml::workbook::DefinedName as DefinedNameRecord;
+use oxoffice_xlsx_oxml::{CellRef, Element, Node, qualified, xstring};
+
+use crate::{Error, Result, Workbook};
+
+/// The longest name Excel takes, in characters.
+const MAX_NAME: usize = 255;
+
+/// The longest comment a name takes, in characters.
+const MAX_COMMENT: usize = 255;
+
+/// Where a defined name is seen: from the whole workbook, or from one
+/// sheet, whose own name of that spelling wins there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NameScope<'a> {
+    Workbook,
+    Sheet(&'a str),
+}
+
+/// What a name carries besides what it refers to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameOptions {
+    /// Not listed by Excel's Name Manager.
+    pub hidden: bool,
+    pub comment: Option<String>,
+}
+
+/// A defined name, as the workbook holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinedName {
+    pub name: String,
+    /// The sheet the name belongs to, `None` for a workbook name.
+    pub scope: Option<String>,
+    /// What it refers to, as Excel displays it after its `=`.
+    pub refers_to: String,
+    pub hidden: bool,
+    pub comment: Option<String>,
+}
+
+/// Refuses a name Excel would not take, naming the rule.
+pub(crate) fn check_name(name: &str, what: &str) -> Result<()> {
+    let invalid = |why: &str| Err(Error::InvalidArgument(format!("{what} {name:?} {why}")));
+    if name.is_empty() {
+        return invalid("is empty");
+    }
+    if name.chars().count() > MAX_NAME {
+        return invalid(&format!("is longer than {MAX_NAME} characters"));
+    }
+    let mut chars = name.chars();
+    let first = chars.next().unwrap_or(' ');
+    if !(first.is_alphabetic() || first == '_' || first == '\\') {
+        return invalid("must start with a letter, `_` or `\\`");
+    }
+    if let Some(bad) = name
+        .chars()
+        .find(|c| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '\\')))
+    {
+        return invalid(&format!(
+            "holds {bad:?}: use letters, digits, `_`, `.` and `\\`"
+        ));
+    }
+    if CellRef::parse(name).is_some() || looks_like_r1c1(name) {
+        return invalid("reads as a cell reference: choose another name");
+    }
+    Ok(())
+}
+
+/// `R`, `C`, `R1`, `C12`, `RC`, `R1C1`, in any case: R1C1-style references.
+fn looks_like_r1c1(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let Some(rest) = lower.strip_prefix('r') else {
+        return lower.strip_prefix('c').is_some_and(digits);
+    };
+    match rest.split_once('c') {
+        Some((row, column)) => digits(row) && digits(column),
+        None => digits(rest),
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
+/// The order Excel writes `definedName` in: the name without regard to
+/// case, a workbook name before a sheet's.
+fn sort_key(name: &str, local: Option<u32>) -> (String, i64) {
+    (name.to_lowercase(), local.map_or(-1, i64::from))
+}
+
+impl Workbook {
+    /// The defined names of the workbook, in the order of the file: workbook
+    /// names and each sheet's own, the built-in ones (`_xlnm.Print_Area`)
+    /// included.
+    pub fn names(&self) -> Vec<DefinedName> {
+        self.workbook
+            .defined_names()
+            .filter_map(|record| {
+                let scope = match record.local_sheet_id() {
+                    None => None,
+                    Some(local) => Some(self.sheets.get(local as usize)?.name.clone()),
+                };
+                Some(DefinedName {
+                    name: xstring::decode(&record.name()).into_owned(),
+                    scope,
+                    refers_to: oxoffice_xlsx_formula::to_displayed(&record.text()),
+                    hidden: record.hidden(),
+                    comment: record.0.tag.get("comment"),
+                })
+            })
+            .collect()
+    }
+
+    /// The `localSheetId` a scope means.
+    fn scope_id(&self, scope: NameScope<'_>) -> Result<Option<u32>> {
+        match scope {
+            NameScope::Workbook => Ok(None),
+            NameScope::Sheet(sheet) => {
+                let sheet = self.sheet(sheet).ok_or_else(|| {
+                    Error::InvalidArgument(format!("no sheet is named {sheet:?}"))
+                })?;
+                Ok(Some(sheet.position() as u32))
+            }
+        }
+    }
+
+    fn name_record(&self, name: &str, local: Option<u32>) -> Option<DefinedNameRecord<'_>> {
+        self.workbook.defined_names().find(|record| {
+            same(&xstring::decode(&record.name()), name) && record.local_sheet_id() == local
+        })
+    }
+
+    /// Refuses a name that is reserved (`_xlnm.`) or taken by a table.
+    fn check_free_of_tables(&self, name: &str) -> Result<()> {
+        if self.table_named(name).is_some() {
+            return Err(Error::Refused(format!(
+                "{name:?} is the name of a table: names are unique among tables and defined names"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Creates the defined name `name` referring to `refers_to` (a formula
+    /// as Excel displays it: `Budget!$B$15`, `0.2`, `SUM(Data!A:A)`), or
+    /// changes the one of that name in that scope. The names stay in the
+    /// order Excel writes them. A cell whose formula used the name before it
+    /// existed shows `#NAME?` until Excel calculates the workbook, which the
+    /// save asks for.
+    ///
+    /// Refused, with nothing changed: a name Excel would not take (empty,
+    /// longer than 255 characters, not starting with a letter, `_` or `\`,
+    /// with a character other than letters, digits, `_`, `.` and `\`, or
+    /// shaped like a cell reference: `A1`, `R1C1`, `R`, `C`), a built-in
+    /// `_xlnm.` name, a name a table has, a formula Excel would not read,
+    /// an unknown sheet, a comment over 255 characters.
+    pub fn define_name(
+        &mut self,
+        name: &str,
+        refers_to: &str,
+        scope: NameScope<'_>,
+        options: NameOptions,
+    ) -> Result<()> {
+        if name.to_lowercase().starts_with("_xlnm.") {
+            return Err(Error::Refused(format!(
+                "{name:?} is a built-in name Excel manages itself (print area, titles, filter): it is read only"
+            )));
+        }
+        check_name(name, "the name")?;
+        self.check_free_of_tables(name)?;
+        let local = self.scope_id(scope)?;
+        let stored = to_stored(refers_to).map_err(|error| {
+            Error::InvalidArgument(format!(
+                "`{refers_to}` is not a formula Excel reads as written: {error}"
+            ))
+        })?;
+        if stored.is_empty() {
+            return Err(Error::InvalidArgument(
+                "a name must refer to something: a reference, a constant or a formula".to_owned(),
+            ));
+        }
+        if let Some(comment) = &options.comment
+            && comment.chars().count() > MAX_COMMENT
+        {
+            return Err(Error::InvalidArgument(format!(
+                "a comment of a name is at most {MAX_COMMENT} characters"
+            )));
+        }
+        let prefix = self.workbook.prefix().to_owned();
+        let mut record = Element::new(&qualified(&prefix, "definedName"));
+        record.tag.set("name", Some(&xstring::encode(name)));
+        record.tag.set("comment", options.comment.as_deref());
+        if let Some(local) = local {
+            record.tag.set("localSheetId", Some(&local.to_string()));
+        }
+        if options.hidden {
+            record.tag.set("hidden", Some("1"));
+        }
+        record.children = vec![Node::Text(stored)];
+        let mut records = self.workbook.defined_name_elements();
+        let existing = records.iter().position(|record| {
+            same(
+                &xstring::decode(&record.tag.get("name").unwrap_or_default()),
+                name,
+            ) && record.tag.u32("localSheetId") == local
+        });
+        match existing {
+            Some(at) => records[at] = record,
+            None => {
+                let key = sort_key(name, local);
+                let at = records
+                    .iter()
+                    .position(|other| {
+                        sort_key(
+                            &xstring::decode(&other.tag.get("name").unwrap_or_default()),
+                            other.tag.u32("localSheetId"),
+                        ) > key
+                    })
+                    .unwrap_or(records.len());
+                records.insert(at, record);
+            }
+        }
+        self.workbook.replace_defined_names(records);
+        // A formula that read the name before it existed shows `#NAME?`.
+        self.require_calculation_if_formulas();
+        self.mark_edited();
+        Ok(())
+    }
+
+    /// Removes the defined name `name` of `scope`. A formula that used it
+    /// keeps its text and shows `#NAME?`, as in Excel. A built-in `_xlnm.`
+    /// name is read only.
+    pub fn remove_name(&mut self, name: &str, scope: NameScope<'_>) -> Result<()> {
+        if name.to_lowercase().starts_with("_xlnm.") {
+            return Err(Error::Refused(format!(
+                "{name:?} is a built-in name Excel manages itself: it is read only"
+            )));
+        }
+        let local = self.scope_id(scope)?;
+        if self.name_record(name, local).is_none() {
+            return Err(Error::InvalidArgument(format!(
+                "no name {name:?} is defined {}",
+                scope_text(scope)
+            )));
+        }
+        let mut records = self.workbook.defined_name_elements();
+        records.retain(|record| {
+            !(same(
+                &xstring::decode(&record.tag.get("name").unwrap_or_default()),
+                name,
+            ) && record.tag.u32("localSheetId") == local)
+        });
+        self.workbook.replace_defined_names(records);
+        self.require_calculation_if_formulas();
+        self.mark_edited();
+        Ok(())
+    }
+
+    /// Renames the defined name `from` of `scope` to `to`; every formula
+    /// that uses it follows (cells, names, conditional formats,
+    /// validations, tables, charts, links). Refused when `to` is taken in
+    /// that scope or by a table, or is not a name Excel takes.
+    pub fn rename_name(&mut self, from: &str, to: &str, scope: NameScope<'_>) -> Result<()> {
+        for name in [from, to] {
+            if name.to_lowercase().starts_with("_xlnm.") {
+                return Err(Error::Refused(format!(
+                    "{name:?} is a built-in name Excel manages itself: it is read only"
+                )));
+            }
+        }
+        let local = self.scope_id(scope)?;
+        if self.name_record(from, local).is_none() {
+            return Err(Error::InvalidArgument(format!(
+                "no name {from:?} is defined {}",
+                scope_text(scope)
+            )));
+        }
+        check_name(to, "the new name")?;
+        if from == to {
+            return Ok(());
+        }
+        if !same(from, to) {
+            if self.name_record(to, local).is_some() {
+                return Err(Error::Refused(format!(
+                    "a name {to:?} is already defined {}",
+                    scope_text(scope)
+                )));
+            }
+            self.check_free_of_tables(to)?;
+        }
+        let sheet = match scope {
+            NameScope::Workbook => None,
+            NameScope::Sheet(sheet) => self.sheet(sheet).map(|sheet| sheet.name().to_owned()),
+        };
+        self.rename_name_everywhere(from, to, sheet.as_deref(), local)
+    }
+
+    /// Asks for a calculation on open when the workbook holds a formula.
+    fn require_calculation_if_formulas(&mut self) {
+        if self.holds_formula() {
+            self.require_calculation();
+        }
+    }
+}
+
+fn scope_text(scope: NameScope<'_>) -> String {
+    match scope {
+        NameScope::Workbook => "in the workbook".to_owned(),
+        NameScope::Sheet(sheet) => format!("on sheet {sheet:?}"),
+    }
+}

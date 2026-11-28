@@ -11,6 +11,7 @@
 //! every other child and every row not edited stay as they were. An edit
 //! costs its rows, not the sheet.
 
+mod children;
 mod cols;
 mod lines;
 mod page_setup;
@@ -24,6 +25,7 @@ use std::ops::Range;
 use oxoffice_core::OxmlError;
 use oxoffice_core::xml_element::ElementSpan;
 
+pub use children::{children_named, replace_children};
 pub use cols::{set_style as set_column_style, set_width as set_column_width};
 pub use lines::{outline_summary, patch_columns, patch_sheet_format};
 pub use page_setup::{PAGE_SETUP_CHILDREN, PageSetupElements};

@@ -43,7 +43,7 @@ rename_table:Expenses>Costs	Ledger	Ledger	SUBTOTAL(109,Expenses[Quantity])+expen
 rename_table:Expenses>Costs	Ledger	Ledger	Expenses2[a]+Ledger!Expenses[#Totals]+[Amount]	Expenses2[a]+Ledger!Costs[#Totals]+[Amount]	0
 remove_table:Tbl	Data	Data,Other	SUM(Tbl[c])+Tbl[[#This Row],[c]]+Tbl10[c]	SUM(#REF!)+#REF!+Tbl10[c]	2
 rename_column:Tbl:c>d	Data	Data	SUM(Tbl[c])+Tbl[[#This Row],[c]]+Tbl[[c]:[e]]+Tbl2[c]+Tbl[#Totals]	SUM(Tbl[d])+Tbl[[#This Row],[d]]+Tbl[[d]:[e]]+Tbl2[c]+Tbl[#Totals]	0
-rename_column:Tbl:Unit price>Price [eur]	Data	Data	Tbl[Unit price]	Tbl[Price '[eur']]	0
+rename_column:Tbl:Unit price>Price [eur]	Data	Data	Tbl[Unit price]	Tbl[[Price '[eur']]]	0
 delete_column:Tbl:c	Data	Data	SUM(Tbl[c])+Tbl[[#This Row],[c]]+Tbl[[a]:[c]]+Tbl[a]	SUM(#REF!)+#REF!+#REF!+Tbl[a]	3
 # Names: a workbook name, or a sheet's own name (by its prefix, or from its own sheet).
 rename_name:Rate>Tax	Data	Data,Other	Rate*Other!Rate+Data!Rate+RateX	Tax*Other!Rate+Data!Rate+RateX	0

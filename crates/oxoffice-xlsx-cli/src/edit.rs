@@ -83,6 +83,8 @@ enum Operation {
         range: String,
         what: Clear,
     },
+    /// A name, a table, a validation or a conditional format.
+    Object(crate::objects::ObjectOp),
 }
 
 /// What an entry does to the rows or columns it names.
@@ -145,6 +147,21 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
     let Value::Object(entry) = entry else {
         return Err("an entry is an object".to_owned());
     };
+    if let Some((operation, _)) = crate::objects::parse(entry)? {
+        let sheet = match entry.get("sheet") {
+            None => None,
+            Some(Value::String(name)) => Some(SheetRef::Name(name.clone())),
+            Some(Value::Number(number)) => match number.as_u64().filter(|number| *number >= 1) {
+                Some(number) => Some(SheetRef::Number(number as usize)),
+                None => return Err("sheet is a name, or a number from 1".to_owned()),
+            },
+            Some(_) => return Err("sheet is a name, or a number from 1".to_owned()),
+        };
+        return Ok(Edit {
+            sheet,
+            operation: Operation::Object(operation),
+        });
+    }
     let named: Vec<&str> = OPERATIONS
         .into_iter()
         .filter(|key| entry.contains_key(*key))
@@ -684,6 +701,11 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     .set_sheet_state(&name, *state)
                     .map_err(|e| refused(e.to_string()))?;
             }
+            Operation::Object(object) if !object.on_sheet() => {
+                object
+                    .apply_to_workbook(workbook)
+                    .map_err(|e| refused(e.to_string()))?;
+            }
             operation => {
                 let mut sheet = workbook
                     .sheet_at_mut(current)
@@ -727,6 +749,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Write { cell, input } => sheet.set_value(cell, input.clone()),
                     Operation::Style { range, patch } => sheet.set_style(range, patch),
                     Operation::Clear { range, what } => sheet.clear(range, *what),
+                    Operation::Object(object) => object.apply_to_sheet(&mut sheet),
                     _ => unreachable!("a sheet's own operations are made above"),
                 }
                 .map_err(|e| refused(e.to_string()))?;

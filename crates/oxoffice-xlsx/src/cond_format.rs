@@ -1,0 +1,756 @@
+//! Conditional formats, read and written (piece 7 of #724): rules that
+//! format the cells of a range when a test holds (a value compared, a
+//! formula, a text, duplicates, the top ten, an average) and rules that
+//! colour them by value (colour scales, data bars). The format of a rule is
+//! a `dxf` of the styles part, reused when an identical one exists.
+
+use oxoffice_numfmt::{Locale, builtin_code, is_locale_independent};
+use oxoffice_xlsx_formula::{to_displayed, to_stored};
+use oxoffice_xlsx_oxml::styles::StyleList;
+use oxoffice_xlsx_oxml::worksheet::{SheetIndex, children_named, replace_children};
+use oxoffice_xlsx_oxml::{Element, Node, qualified, xstring};
+
+use crate::areas::Areas;
+use crate::format::{BORDER_ORDER, FONT_ORDER, StylePatch, argb, key, place_child};
+use crate::validation::Operator;
+use crate::{Error, Result, Workbook, WorksheetMut};
+
+/// How a text rule matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextMatch {
+    Contains,
+    NotContains,
+    BeginsWith,
+    EndsWith,
+}
+
+impl TextMatch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TextMatch::Contains => "containsText",
+            TextMatch::NotContains => "notContainsText",
+            TextMatch::BeginsWith => "beginsWith",
+            TextMatch::EndsWith => "endsWith",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "containsText" | "contains" => TextMatch::Contains,
+            "notContainsText" | "notContains" => TextMatch::NotContains,
+            "beginsWith" => TextMatch::BeginsWith,
+            "endsWith" => TextMatch::EndsWith,
+            _ => return None,
+        })
+    }
+}
+
+/// The test of a conditional format.
+///
+/// Values and formulas are written as in a cell, with or without the `=`:
+/// `0`, `"abc"`, `$B$1`, `TODAY()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rule {
+    /// The cell's value against one or two values.
+    CellIs {
+        operator: Operator,
+        value1: String,
+        value2: Option<String>,
+    },
+    /// A formula, relative to the top-left cell of the range, that is true
+    /// where the format applies.
+    Expression {
+        formula: String,
+    },
+    /// The cell's text.
+    Text {
+        matching: TextMatch,
+        text: String,
+    },
+    Duplicates,
+    Unique,
+    /// The `rank` highest values (`percent`: the highest percent of them),
+    /// or the lowest with `bottom`.
+    Top {
+        rank: u32,
+        percent: bool,
+        bottom: bool,
+    },
+    /// Above the average, or below with `below`; `equal` takes the average
+    /// in.
+    Average {
+        below: bool,
+        equal: bool,
+    },
+    /// A gradient of two or three colours (`RRGGBB`), lowest value first.
+    ColorScale {
+        colors: Vec<String>,
+    },
+    /// A bar of this colour (`RRGGBB`) in the cell.
+    DataBar {
+        color: String,
+    },
+    /// A rule of a kind this library does not write (icon sets, dates
+    /// occurring, errors, blanks...): read, and kept by every edit.
+    Other {
+        kind: String,
+    },
+}
+
+/// A conditional format: the cells it covers, its rule and its format.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConditionalFormat {
+    /// The cells, as the file writes them (`B2:B10`, `B2:B4 B8:B10`).
+    pub range: String,
+    /// The order rules apply in: lower first, unique in the sheet.
+    pub priority: u32,
+    pub stop_if_true: bool,
+    pub rule: Rule,
+    /// What the rule changes: font effects and colour, fill, border, number
+    /// format; empty for a colour scale or a data bar.
+    pub style: StylePatch,
+}
+
+fn stored(formula: &str) -> Result<String> {
+    let text = formula.strip_prefix('=').unwrap_or(formula);
+    to_stored(text).map_err(|error| {
+        Error::InvalidArgument(format!(
+            "`{formula}` is not a formula Excel reads as written: {error}"
+        ))
+    })
+}
+
+fn quote(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// The `cfRule` of `rule` over `areas`, with its `dxfId`, `priority`.
+fn rule_element(
+    prefix: &str,
+    rule: &Rule,
+    anchor: &str,
+    dxf: Option<u32>,
+    priority: u32,
+) -> Result<Element> {
+    let mut element = Element::new(&qualified(prefix, "cfRule"));
+    let formulas = |formulas: Vec<String>| {
+        formulas
+            .into_iter()
+            .map(|text| {
+                let mut formula = Element::new(&qualified(prefix, "formula"));
+                formula.children.push(Node::Text(text));
+                Node::Element(formula)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (kind, extra): (&str, Vec<(&str, String)>) = match rule {
+        Rule::CellIs {
+            operator,
+            value1,
+            value2,
+        } => {
+            let mut values = vec![stored(value1)?];
+            match (operator, value2) {
+                (Operator::Between | Operator::NotBetween, Some(second)) => {
+                    values.push(stored(second)?);
+                }
+                (Operator::Between | Operator::NotBetween, None) => {
+                    return Err(Error::InvalidArgument(format!(
+                        "{} needs two values",
+                        operator.as_str()
+                    )));
+                }
+                (_, Some(_)) => {
+                    return Err(Error::InvalidArgument(format!(
+                        "{} takes one value, not two",
+                        operator.as_str()
+                    )));
+                }
+                _ => {}
+            }
+            element.children = formulas(values);
+            ("cellIs", vec![("operator", operator.as_str().to_owned())])
+        }
+        Rule::Expression { formula } => {
+            element.children = formulas(vec![stored(formula)?]);
+            ("expression", Vec::new())
+        }
+        Rule::Text { matching, text } => {
+            if text.is_empty() {
+                return Err(Error::InvalidArgument(
+                    "a text rule needs a text".to_owned(),
+                ));
+            }
+            let quoted = quote(text);
+            let test = match matching {
+                TextMatch::Contains => format!("NOT(ISERROR(SEARCH({quoted},{anchor})))"),
+                TextMatch::NotContains => format!("ISERROR(SEARCH({quoted},{anchor}))"),
+                TextMatch::BeginsWith => format!("LEFT({anchor},LEN({quoted}))={quoted}"),
+                TextMatch::EndsWith => format!("RIGHT({anchor},LEN({quoted}))={quoted}"),
+            };
+            element.children = formulas(vec![test]);
+            let operator = match matching {
+                TextMatch::Contains => "containsText",
+                TextMatch::NotContains => "notContains",
+                TextMatch::BeginsWith => "beginsWith",
+                TextMatch::EndsWith => "endsWith",
+            };
+            (
+                matching.as_str(),
+                vec![("operator", operator.to_owned()), ("text", text.clone())],
+            )
+        }
+        Rule::Duplicates => ("duplicateValues", Vec::new()),
+        Rule::Unique => ("uniqueValues", Vec::new()),
+        Rule::Top {
+            rank,
+            percent,
+            bottom,
+        } => {
+            let most = if *percent { 100 } else { 1000 };
+            if !(1..=most).contains(rank) {
+                return Err(Error::InvalidArgument(format!(
+                    "a rank is from 1 to {most}, not {rank}"
+                )));
+            }
+            let mut extra = Vec::new();
+            if *percent {
+                extra.push(("percent", "1".to_owned()));
+            }
+            if *bottom {
+                extra.push(("bottom", "1".to_owned()));
+            }
+            extra.push(("rank", rank.to_string()));
+            ("top10", extra)
+        }
+        Rule::Average { below, equal } => {
+            let mut extra = Vec::new();
+            if *below {
+                extra.push(("aboveAverage", "0".to_owned()));
+            }
+            if *equal {
+                extra.push(("equalAverage", "1".to_owned()));
+            }
+            ("aboveAverage", extra)
+        }
+        Rule::ColorScale { colors } => {
+            if !(2..=3).contains(&colors.len()) {
+                return Err(Error::InvalidArgument(format!(
+                    "a colour scale has two or three colours, not {}",
+                    colors.len()
+                )));
+            }
+            let mut scale = Element::new(&qualified(prefix, "colorScale"));
+            let kinds: &[(&str, Option<&str>)] = if colors.len() == 2 {
+                &[("min", None), ("max", None)]
+            } else {
+                &[("min", None), ("percentile", Some("50")), ("max", None)]
+            };
+            for (kind, value) in kinds {
+                let mut cfvo = Element::new(&qualified(prefix, "cfvo"));
+                cfvo.tag.set("type", Some(kind));
+                cfvo.tag.set("val", *value);
+                scale.children.push(Node::Element(cfvo));
+            }
+            for color in colors {
+                let mut element = Element::new(&qualified(prefix, "color"));
+                element.tag.set("rgb", Some(&argb(color, "a colour")?));
+                scale.children.push(Node::Element(element));
+            }
+            element.children.push(Node::Element(scale));
+            ("colorScale", Vec::new())
+        }
+        Rule::DataBar { color } => {
+            let mut bar = Element::new(&qualified(prefix, "dataBar"));
+            for kind in ["min", "max"] {
+                let mut cfvo = Element::new(&qualified(prefix, "cfvo"));
+                cfvo.tag.set("type", Some(kind));
+                bar.children.push(Node::Element(cfvo));
+            }
+            let mut element_color = Element::new(&qualified(prefix, "color"));
+            element_color
+                .tag
+                .set("rgb", Some(&argb(color, "a colour")?));
+            bar.children.push(Node::Element(element_color));
+            element.children.push(Node::Element(bar));
+            ("dataBar", Vec::new())
+        }
+        Rule::Other { kind } => {
+            return Err(Error::Refused(format!(
+                "a rule of kind {kind:?} is read, not written"
+            )));
+        }
+    };
+    let tag = &mut element.tag;
+    tag.set("type", Some(kind));
+    tag.set("dxfId", dxf.map(|id| id.to_string()).as_deref());
+    tag.set("priority", Some(&priority.to_string()));
+    for name in [
+        "aboveAverage",
+        "percent",
+        "bottom",
+        "operator",
+        "text",
+        "rank",
+        "equalAverage",
+    ] {
+        if let Some((_, value)) = extra.iter().find(|(key, _)| *key == name) {
+            tag.set(name, Some(value));
+        }
+    }
+    Ok(element)
+}
+
+/// The kind of a `cfRule` and its parts, as a [`Rule`].
+fn read_rule(rule: &Element) -> Rule {
+    let tag = &rule.tag;
+    let kind = tag.get("type").unwrap_or_default();
+    let formula = |at: usize| {
+        rule.elements_named("formula")
+            .nth(at)
+            .map(|formula| to_displayed(&formula.text()))
+    };
+    let other = || Rule::Other { kind: kind.clone() };
+    match kind.as_str() {
+        "cellIs" => match (
+            tag.get("operator")
+                .and_then(|operator| Operator::parse(&operator)),
+            formula(0),
+        ) {
+            (Some(operator), Some(value1)) => Rule::CellIs {
+                operator,
+                value1,
+                value2: formula(1),
+            },
+            _ => other(),
+        },
+        "expression" => formula(0).map_or_else(other, |formula| Rule::Expression { formula }),
+        "containsText" | "notContainsText" | "beginsWith" | "endsWith" => {
+            match (TextMatch::parse(&kind), tag.get("text")) {
+                (Some(matching), Some(text)) => Rule::Text { matching, text },
+                _ => other(),
+            }
+        }
+        "duplicateValues" => Rule::Duplicates,
+        "uniqueValues" => Rule::Unique,
+        "top10" => Rule::Top {
+            rank: tag.u32("rank").unwrap_or(10),
+            percent: tag.bool("percent").unwrap_or(false),
+            bottom: tag.bool("bottom").unwrap_or(false),
+        },
+        "aboveAverage" if tag.get("stdDev").is_none() => Rule::Average {
+            below: tag
+                .get("aboveAverage")
+                .as_deref()
+                .is_some_and(|v| matches!(v, "0" | "false")),
+            equal: tag.bool("equalAverage").unwrap_or(false),
+        },
+        "colorScale" => {
+            let colors: Vec<String> = rule
+                .child("colorScale")
+                .into_iter()
+                .flat_map(|scale| scale.elements_named("color"))
+                .filter_map(|color| color.tag.get("rgb"))
+                .map(|rgb| rgb.get(2..).unwrap_or(&rgb).to_owned())
+                .collect();
+            let wanted = rule
+                .child("colorScale")
+                .map_or(0, |scale| scale.elements_named("color").count());
+            if (2..=3).contains(&colors.len()) && colors.len() == wanted {
+                Rule::ColorScale { colors }
+            } else {
+                other()
+            }
+        }
+        "dataBar" => rule
+            .child("dataBar")
+            .and_then(|bar| bar.child("color"))
+            .and_then(|color| color.tag.get("rgb"))
+            .map_or_else(other, |rgb| Rule::DataBar {
+                color: rgb.get(2..).unwrap_or(&rgb).to_owned(),
+            }),
+        _ => other(),
+    }
+}
+
+/// The colour a `dxf` colour element names, `RRGGBB`.
+fn rgb_of(color: &Element) -> Option<String> {
+    let rgb = color.tag.get("rgb")?;
+    Some(rgb.get(2..).unwrap_or(&rgb).to_owned())
+}
+
+/// A `dxf` as a patch: the effects, colour, fill and number format it holds.
+fn read_dxf(dxf: &Element) -> StylePatch {
+    let mut patch = StylePatch::default();
+    if let Some(font) = dxf.child("font") {
+        let flag = |name: &str| {
+            font.child(name)
+                .map(|e| !matches!(e.tag.get("val").as_deref(), Some("0" | "false")))
+        };
+        patch.bold = flag("b");
+        patch.italic = flag("i");
+        patch.strike = flag("strike");
+        patch.underline = font
+            .child("u")
+            .map(|u| u.tag.get("val").as_deref() != Some("none"));
+        patch.font_color = font.child("color").and_then(rgb_of);
+    }
+    if let Some(pattern) = dxf.child("fill").and_then(|fill| fill.child("patternFill")) {
+        patch.fill = pattern
+            .child("bgColor")
+            .or_else(|| pattern.child("fgColor"))
+            .and_then(rgb_of);
+    }
+    patch.number_format = dxf
+        .child("numFmt")
+        .and_then(|format| format.tag.get("formatCode"))
+        .map(|code| xstring::decode(&code).into_owned());
+    patch
+}
+
+impl Workbook {
+    /// The id of a `dxf` that says what `patch` says: an identical one the
+    /// styles part has, else one appended.
+    fn dxf_for(&mut self, patch: &StylePatch) -> Result<u32> {
+        patch.check()?;
+        if patch.font_name.is_some()
+            || patch.font_size.is_some()
+            || patch.horizontal.is_some()
+            || patch.vertical.is_some()
+            || patch.wrap_text.is_some()
+        {
+            return Err(Error::Refused(
+                "a conditional format changes font effects and colour, fill, border and number format: not the font, its size or the alignment".to_owned(),
+            ));
+        }
+        self.styles_xml()?.ok_or_else(|| {
+            Error::Refused("the workbook has no styles part, where a format is written".to_owned())
+        })?;
+        let Some(Ok(Some(styles))) = self.read.styles_xml.get_mut() else {
+            unreachable!("the styles were just read");
+        };
+        let prefix = styles.prefix().to_owned();
+        let element = |local: &str| Element::new(&qualified(&prefix, local));
+        let mut dxf = element("dxf");
+        if patch.bold.is_some()
+            || patch.italic.is_some()
+            || patch.strike.is_some()
+            || patch.underline.is_some()
+            || patch.font_color.is_some()
+        {
+            let mut font = element("font");
+            for (local, set) in [
+                ("b", patch.bold),
+                ("i", patch.italic),
+                ("strike", patch.strike),
+            ] {
+                if let Some(on) = set {
+                    let mut flag = element(local);
+                    flag.tag.set("val", (!on).then_some("0"));
+                    place_child(&mut font, flag, &FONT_ORDER);
+                }
+            }
+            if let Some(on) = patch.underline {
+                let mut underline = element("u");
+                underline.tag.set("val", (!on).then_some("none"));
+                place_child(&mut font, underline, &FONT_ORDER);
+            }
+            if let Some(color) = &patch.font_color {
+                let mut element = element("color");
+                element.tag.set("rgb", Some(&argb(color, "font_color")?));
+                place_child(&mut font, element, &FONT_ORDER);
+            }
+            dxf.children.push(Node::Element(font));
+        }
+        if let Some(code) = &patch.number_format {
+            let mut format = element("numFmt");
+            let id = {
+                let mut highest = 163;
+                let mut found = None;
+                for custom in styles.num_fmts() {
+                    if let Some(id) = custom.id() {
+                        highest = highest.max(id);
+                        if xstring::decode(&custom.code()) == code.as_str() && found.is_none() {
+                            found = Some(id);
+                        }
+                    }
+                }
+                found
+                    .or_else(|| {
+                        (0..50).find(|&id| {
+                            is_locale_independent(id)
+                                && builtin_code(id, Locale::EnUs) == Some(code.as_str())
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        let id = highest + 1;
+                        let mut record = element("numFmt");
+                        record.tag.set("numFmtId", Some(&id.to_string()));
+                        record.tag.set("formatCode", Some(&xstring::encode(code)));
+                        styles.push(StyleList::NumFmts, record);
+                        id
+                    })
+            };
+            format.tag.set("numFmtId", Some(&id.to_string()));
+            format.tag.set("formatCode", Some(&xstring::encode(code)));
+            dxf.children.push(Node::Element(format));
+        }
+        if let Some(color) = &patch.fill {
+            let mut background = element("bgColor");
+            background.tag.set("rgb", Some(&argb(color, "fill")?));
+            let mut pattern = element("patternFill");
+            pattern.children.push(Node::Element(background));
+            let mut fill = element("fill");
+            fill.children.push(Node::Element(pattern));
+            dxf.children.push(Node::Element(fill));
+        }
+        if let Some(style) = &patch.border {
+            let mut border = element("border");
+            for local in ["left", "right", "top", "bottom"] {
+                let mut side = element(local);
+                if style != "none" {
+                    side.tag.set("style", Some(style));
+                    let mut color = element("color");
+                    match &patch.border_color {
+                        Some(rgb) => color.tag.set("rgb", Some(&argb(rgb, "border_color")?)),
+                        None => color.tag.set("auto", Some("1")),
+                    }
+                    side.children.push(Node::Element(color));
+                }
+                place_child(&mut border, side, &BORDER_ORDER);
+            }
+            dxf.children.push(Node::Element(border));
+        }
+        let wanted = key(&dxf);
+        if let Some(found) = styles
+            .list(StyleList::Dxfs)
+            .iter()
+            .position(|existing| key(existing) == wanted)
+        {
+            return Ok(found as u32);
+        }
+        Ok(styles.push(StyleList::Dxfs, dxf) as u32)
+    }
+}
+
+/// One `conditionalFormatting` element of the sheet, with the bytes it was
+/// read from while no edit changed it.
+struct Group {
+    element: Element,
+    original: Vec<u8>,
+    changed: bool,
+}
+
+impl Group {
+    fn areas(&self) -> Option<Areas> {
+        self.element
+            .tag
+            .get("sqref")
+            .and_then(|sqref| Areas::parse(&sqref).ok())
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        if self.changed {
+            self.element.to_xml()
+        } else {
+            self.original.clone()
+        }
+    }
+}
+
+impl crate::Worksheet<'_> {
+    /// The conditional formats of the sheet, one per rule, in the order of
+    /// the file.
+    pub fn conditional_formats(&self) -> Vec<ConditionalFormat> {
+        let Ok(bytes) = self.workbook.sheet_bytes(self.position) else {
+            return Vec::new();
+        };
+        let Ok(index) = SheetIndex::build(&bytes) else {
+            return Vec::new();
+        };
+        let dxfs = self.workbook.styles_xml().ok().flatten();
+        let mut found = Vec::new();
+        for block in children_named(&bytes, &index, "conditionalFormatting") {
+            let Ok(group) = Element::parse(block) else {
+                continue;
+            };
+            let range = group.tag.get("sqref").unwrap_or_default();
+            for rule in group.elements_named("cfRule") {
+                let style = rule
+                    .tag
+                    .u32("dxfId")
+                    .and_then(|id| dxfs?.list(StyleList::Dxfs).get(id as usize))
+                    .map(read_dxf)
+                    .unwrap_or_default();
+                found.push(ConditionalFormat {
+                    range: range.clone(),
+                    priority: rule.tag.u32("priority").unwrap_or(0),
+                    stop_if_true: rule.tag.bool("stopIfTrue").unwrap_or(false),
+                    rule: read_rule(rule),
+                    style,
+                });
+            }
+        }
+        found
+    }
+}
+
+impl WorksheetMut<'_> {
+    /// The conditional formats of the sheet, one per rule, in the order of
+    /// the file.
+    pub fn conditional_formats(&self) -> Vec<ConditionalFormat> {
+        self.read().conditional_formats()
+    }
+
+    fn malformed_cf(&self, error: oxoffice_xlsx_oxml::OxmlError) -> Error {
+        Error::MalformedPart {
+            part: self.read().entry().part.clone(),
+            message: error.to_string(),
+        }
+    }
+
+    fn groups(&self, bytes: &[u8], index: &SheetIndex) -> Result<Vec<Group>> {
+        children_named(bytes, index, "conditionalFormatting")
+            .into_iter()
+            .map(|block| {
+                Ok(Group {
+                    element: Element::parse(block).map_err(|error| self.malformed_cf(error))?,
+                    original: block.to_vec(),
+                    changed: false,
+                })
+            })
+            .collect()
+    }
+
+    fn write_groups(&mut self, bytes: &[u8], index: &SheetIndex, groups: Vec<Group>) -> Result<()> {
+        let blocks: Vec<Vec<u8>> = groups
+            .into_iter()
+            .filter(|group| group.element.elements().next().is_some())
+            .map(|group| group.bytes())
+            .collect();
+        let updated = replace_children(bytes, index, "conditionalFormatting", &blocks)
+            .map_err(|error| self.malformed_cf(error))?;
+        self.workbook.put_sheet_bytes(self.position, updated);
+        Ok(())
+    }
+
+    /// Adds a conditional format: `rule` over the cells of `range`, showing
+    /// `style` where it holds. Its priority is the largest of the sheet plus
+    /// one, so it applies after the others; the format is a `dxf` of the
+    /// styles part, reused when an identical one exists. A colour scale and a
+    /// data bar take no style.
+    ///
+    /// Refused, with nothing changed: a formula Excel would not read, a
+    /// style with a font name, size or alignment, a style for a colour
+    /// scale or a data bar, a rule of kind `Other`.
+    pub fn add_conditional_format(
+        &mut self,
+        range: &str,
+        rule: Rule,
+        style: StylePatch,
+    ) -> Result<()> {
+        self.require_worksheet("conditional formats")?;
+        let areas = Areas::parse(range)?;
+        let bytes = self.workbook.sheet_bytes(self.position)?;
+        let index = SheetIndex::build(&bytes).map_err(|error| self.malformed_cf(error))?;
+        let prefix = index.prefix.clone().unwrap_or_default();
+        let colours = matches!(rule, Rule::ColorScale { .. } | Rule::DataBar { .. });
+        if colours && style != StylePatch::default() {
+            return Err(Error::Refused(
+                "a colour scale and a data bar take no style: they colour the cells by value"
+                    .to_owned(),
+            ));
+        }
+        let mut groups = self.groups(&bytes, &index)?;
+        let priority = groups
+            .iter()
+            .flat_map(|group| group.element.elements_named("cfRule"))
+            .filter_map(|rule| rule.tag.u32("priority"))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        // Everything that can refuse is built before the styles part changes.
+        let anchor = areas.anchor().to_string();
+        rule_element(&prefix, &rule, &anchor, None, priority)?;
+        let dxf = if colours || style == StylePatch::default() {
+            None
+        } else {
+            Some(self.workbook.dxf_for(&style)?)
+        };
+        let element = rule_element(&prefix, &rule, &anchor, dxf, priority)?;
+        match groups.iter_mut().find(|group| {
+            group
+                .areas()
+                .is_some_and(|existing| existing.same_set(&areas))
+        }) {
+            Some(group) => {
+                group.element.children.push(Node::Element(element));
+                group.changed = true;
+            }
+            None => {
+                let mut group = Element::new(&qualified(&prefix, "conditionalFormatting"));
+                group.tag.set("sqref", Some(&areas.text()));
+                group.children.push(Node::Element(element));
+                groups.push(Group {
+                    element: group,
+                    original: Vec::new(),
+                    changed: true,
+                });
+            }
+        }
+        self.write_groups(&bytes, &index, groups)
+    }
+
+    /// Removes the conditional formats of exactly the cells of `range`: all
+    /// of them, or the one of `priority`.
+    pub fn remove_conditional_format(&mut self, range: &str, priority: Option<u32>) -> Result<()> {
+        self.require_worksheet("conditional formats")?;
+        let areas = Areas::parse(range)?;
+        let bytes = self.workbook.sheet_bytes(self.position)?;
+        let index = SheetIndex::build(&bytes).map_err(|error| self.malformed_cf(error))?;
+        let mut groups = self.groups(&bytes, &index)?;
+        let mut removed = 0;
+        let mut overlapping = None;
+        for group in &mut groups {
+            let Some(existing) = group.areas() else {
+                continue;
+            };
+            if !existing.same_set(&areas) {
+                if existing.overlaps(&areas) {
+                    overlapping = Some(existing.text());
+                }
+                continue;
+            }
+            if let Some(rule) = group.element.elements_named("cfRule").find(|rule| {
+                rule.child("extLst").is_some()
+                    && priority.is_none_or(|wanted| rule.tag.u32("priority") == Some(wanted))
+            }) {
+                return Err(Error::Refused(format!(
+                    "the rule of priority {} on {range} has a part in the sheet's extension list (a data bar with its own options, an icon set): Excel would repair the sheet if only one half went",
+                    rule.tag.u32("priority").unwrap_or(0)
+                )));
+            }
+            let before = group.element.children.len();
+            group.element.children.retain(|node| {
+                !matches!(node, Node::Element(rule) if rule.tag.is("cfRule")
+                    && priority.is_none_or(|wanted| rule.tag.u32("priority") == Some(wanted)))
+            });
+            if group.element.children.len() != before {
+                removed += before - group.element.children.len();
+                group.changed = true;
+            }
+        }
+        if removed == 0 {
+            return Err(match overlapping {
+                Some(other) => Error::Refused(format!(
+                    "{range} is part of the conditional format of {other}: remove the rules of exactly that range"
+                )),
+                None => Error::InvalidArgument(format!(
+                    "no conditional format{} is set on {range}",
+                    priority.map_or(String::new(), |p| format!(" of priority {p}"))
+                )),
+            });
+        }
+        self.write_groups(&bytes, &index, groups)
+    }
+}

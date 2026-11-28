@@ -1,0 +1,111 @@
+//! `oxoffice xlsx names` and `tables`, and the edit map that writes names,
+//! tables, validations and conditional formats; a refusal writes nothing.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "oxoffice-cli-xlsx-objects-{}-{name}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("scratch folder");
+    dir
+}
+
+fn oxoffice(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .arg("xlsx")
+        .args(args)
+        .output()
+        .expect("oxoffice runs")
+}
+
+fn json_of(args: &[&str]) -> Value {
+    let output = oxoffice(args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed() {
+    let dir = scratch("map");
+    let book = dir.join("book.xlsx");
+    let edited = dir.join("edited.xlsx");
+    let new = oxoffice(&["new", "--sheet", "Data", "-o", book.to_str().unwrap()]);
+    assert!(new.status.success());
+    let map = dir.join("edits.json");
+    fs::write(
+        &map,
+        r#"[
+          {"cell": "A1", "value": "Name"}, {"cell": "B1", "value": "Qty"},
+          {"cell": "A2", "value": "a"}, {"cell": "B2", "value": 3},
+          {"cell": "A3", "value": "b"}, {"cell": "B3", "value": -1},
+          {"define_name": "Rate", "refers_to": "Data!$B$2"},
+          {"add_table": "Sales", "range": "A1:B3", "totals_row": true},
+          {"rename_table_column": "Sales", "from": "Qty", "to": "Quantity"},
+          {"validation": "D2:D9", "type": "whole", "between": [0, 500], "error_title": "Range"},
+          {"conditional_format": "B2:B3", "rule": "cellIs", "operator": "lessThan",
+           "value": "0", "style": {"bold": true, "fill": "FFC7CE"}}
+        ]"#,
+    )
+    .unwrap();
+    let run = oxoffice(&[
+        "edit",
+        book.to_str().unwrap(),
+        "--map",
+        map.to_str().unwrap(),
+        "-o",
+        edited.to_str().unwrap(),
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let names = json_of(&["names", "--json", edited.to_str().unwrap()]);
+    assert_eq!(names["names"][0]["name"], "Rate");
+    assert_eq!(names["names"][0]["refers_to"], "Data!$B$2");
+    let tables = json_of(&["tables", "--json", edited.to_str().unwrap()]);
+    let table = &tables["tables"][0];
+    assert_eq!(
+        (table["name"].as_str(), table["range"].as_str()),
+        (Some("Sales"), Some("A1:B4"))
+    );
+    assert_eq!(table["columns"][1]["name"], "Quantity");
+    let inspect = json_of(&["inspect", "--json", edited.to_str().unwrap()]);
+    let objects = &inspect["sheets"][0]["objects"];
+    assert_eq!(objects["validations"][0]["range"], "D2:D9");
+    assert_eq!(objects["conditional_formats"][0]["rule"], "cellIs");
+    assert_eq!(objects["conditional_formats"][0]["style"]["fill"], "FFC7CE");
+    let text = oxoffice(&["tables", edited.to_str().unwrap()]);
+    assert!(String::from_utf8_lossy(&text.stdout).starts_with("Sales (Data!A1:B4, totals row)"));
+
+    // A refused entry is named, and nothing is written.
+    let refused = dir.join("refused.xlsx");
+    fs::write(&map, r#"[{"define_name": "A1", "refers_to": "Data!$B$2"}]"#).unwrap();
+    let run = oxoffice(&[
+        "edit",
+        book.to_str().unwrap(),
+        "--map",
+        map.to_str().unwrap(),
+        "-o",
+        refused.to_str().unwrap(),
+    ]);
+    assert!(!run.status.success());
+    let message = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        message.contains("entry 0") && message.contains("cell reference"),
+        "{message}"
+    );
+    assert!(!refused.exists());
+}

@@ -6,6 +6,7 @@ mod json;
 
 mod edit;
 mod layout;
+mod objects;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -119,6 +120,20 @@ enum Command {
     Inspect {
         file: PathBuf,
         /// Output the workbook as schema-1 JSON, each sheet's page setup included
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the defined names of a workbook, with the sheet each belongs to
+    Names {
+        file: PathBuf,
+        /// Output schema-1 JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the tables of a workbook: name, range and columns
+    Tables {
+        file: PathBuf,
+        /// Output schema-1 JSON
         #[arg(long)]
         json: bool,
     },
@@ -268,7 +283,29 @@ enum Command {
     /// "level" and "reset" group, collapse, set the outline level of, or
     /// reset the size of rows or columns; {"merge": "A1:C2"} (with "across")
     /// and {"unmerge": "A1:C2"}; {"panes": "split", "x": 120, "y": 40} and
-    /// {"panes": null}. An entry names its sheet with "sheet" (a name, or a number
+    /// {"panes": null}. Names: {"define_name": "Rate", "refers_to": "Budget!$B$15",
+    /// "scope": "Budget", "hidden": false, "comment": "..."} (a workbook name
+    /// without "scope"), {"remove_name": "Rate"}, {"rename_name": "Rate",
+    /// "to": "Tax"} (formulas follow). Tables: {"add_table": "Expenses",
+    /// "range": "A4:F16", "style": "TableStyleMedium2", "totals_row": true}
+    /// (the first row holds the column names), {"resize_table": "Expenses",
+    /// "range": "A4:F20"}, {"rename_table": "Expenses", "to": "Costs"},
+    /// {"rename_table_column": "Expenses", "from": "Qty", "to": "Quantity"},
+    /// {"table_style": "Expenses", "style": null}, {"set_totals_row": "Expenses",
+    /// "on": false}, {"remove_table": "Expenses"} (the cells stay).
+    /// Validation: {"validation": "I4:I11", "type": "whole", "between": [0,
+    /// 500]}; "type" is whole, decimal, list ("value": "a,b,c" or
+    /// "=$D$1:$D$5"), date, time, textLength or custom, with "operator",
+    /// "value", "value2", "allow_blank", "dropdown", "error_style", "input_title",
+    /// "input_message", "error_title" and "error_message"; {"remove_validation":
+    /// "I4:I11"}. Conditional formats: {"conditional_format": "F4:F11",
+    /// "rule": "cellIs", "operator": "lessThan", "value": "0", "style":
+    /// {"bold": true, "fill": "FFC7CE"}}; "rule" is cellIs, expression
+    /// ("formula"), containsText, notContainsText, beginsWith, endsWith
+    /// ("text"), duplicateValues, uniqueValues, top10 ("rank", "percent",
+    /// "bottom"), aboveAverage ("below"), colorScale ("colors") or dataBar
+    /// ("color"); {"remove_conditional_format": "F4:F11", "priority": 2}.
+    /// An entry names its sheet with "sheet" (a name, or a number
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
     Edit {
@@ -597,6 +634,8 @@ pub fn run(cli: Cli) {
         } => cells(&file, &range, sheet.as_deref(), json),
         Command::Comments { file, sheet, json } => comments(&file, &sheet, json),
         Command::Grid { file, sheet, json } => grid(&file, &sheet, json),
+        Command::Names { file, json } => objects::names_command(&file, json),
+        Command::Tables { file, json } => objects::tables_command(&file, json),
     };
     let flushed = io::stdout().flush();
     if let Err(error) = result.and(flushed.map_err(Into::into)) {
@@ -673,6 +712,7 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
                 "kind": sheet.kind().as_str(),
                 "used_range": used_range.map(|range| range.to_string()),
                 "page_setup": page_setup,
+                "objects": if worksheet { objects::sheet_objects(&sheet) } else { serde_json::Value::Null },
             }));
         }
         let record = json_envelope(json!({
@@ -680,6 +720,7 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
             "class": class_name(workbook.class()),
             "date1904": date1904,
             "recalculation_needed": workbook.recalculation_needed(),
+            "names": workbook.names().iter().map(objects::name).collect::<Vec<_>>(),
             "sheets": sheets,
         }))?;
         writeln!(out, "{}", serde_json::to_string_pretty(&record)?)?;
