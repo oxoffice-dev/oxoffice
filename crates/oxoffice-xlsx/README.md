@@ -34,6 +34,15 @@ Transitional or Strict Open XML.
   was opened from unless asked; the extension selects the workbook, template
   or macro-enabled class, and one that names another format (`.xls`, `.csv`,
   `.ods`, `.docx`, `.pdf`...) is refused.
+- Sheets renamed, removed, moved, inserted at a position, hidden and shown
+  (`rename_sheet`, `remove_sheet`, `move_sheet`, `insert_sheet`,
+  `set_sheet_state`): every holder of a reference follows the sheet, as
+  `holders.toml` lists them (cell, name, conditional format, validation,
+  table and chart formulas, hyperlinks, shapes' links, pivot cache
+  sources); a removed sheet's references become `#REF!` (3D spans lose the
+  sheet), its parts and tables go with it, the names scoped to the sheets
+  after it and the tab the workbook opens on follow the sheets; a change
+  that cannot be made whole is refused and changes nothing.
 - A new workbook, `Workbook::new()`: one empty sheet, Calibri 11 under the
   Office 2013-2022 theme, the same bytes every time. `add_sheet` adds a
   sheet after the others under Excel's naming rules, `set_column_width`,

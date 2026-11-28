@@ -1,0 +1,53 @@
+rename Budget to Q1 budget	sheets	Q1 budget, Ledger, Formats, Summary
+rename Budget to Q1 budget	name _xlnm._FilterDatabase	@0 'Q1 budget'!$A$3:$J$11
+rename Budget to Q1 budget	name _xlnm.Print_Titles	@0 'Q1 budget'!$3:$3
+rename Budget to Q1 budget	name TaxRate	@- 'Q1 budget'!$B$15
+rename Budget to Q1 budget	name Totals	@0 'Q1 budget'!$F$4:$F$11
+rename Budget to Q1 budget	name _xlnm.Print_Area	@0 'Q1 budget'!$A$1:$J$36
+rename Budget to Q1 budget	xl/charts/chart1.xml	Ledger!$B$3:$E$3 ; 'Q1 budget'!$B$12:$E$12
+rename Budget to Q1 budget	xl/worksheets/sheet4.xml f	'Q1 budget'!B15*TaxRate ; SUM('Q1 budget'!$B$4:$E$4)+Ledger!A1 ; INDEX('Q1 budget'!A:A,1)
+rename Ledger to Costs	sheets	Budget, Costs, Formats, Summary
+rename Ledger to Costs	xl/charts/chart1.xml	Costs!$B$3:$E$3 ; Budget!$B$12:$E$12
+rename Ledger to Costs	xl/worksheets/sheet4.xml f	Budget!B15*TaxRate ; SUM(Budget!$B$4:$E$4)+Costs!A1 ; INDEX(Budget!A:A,1)
+remove Budget	sheets	Ledger, Formats, Summary
+remove Budget	name TaxRate	@- #REF!$B$15
+remove Budget	xl/worksheets/sheet4.xml f	#REF!B15*TaxRate ; SUM(#REF!$B$4:$E$4)+Ledger!A1 ; INDEX(#REF!A:A,1)
+remove Budget	tabSelected	xl/worksheets/sheet2.xml
+remove Budget	name _xlnm._FilterDatabase	(gone)
+remove Budget	name _xlnm.Print_Titles	(gone)
+remove Budget	name Totals	(gone)
+remove Budget	name _xlnm.Print_Area	(gone)
+remove Budget	xl/charts/chart1.xml	(gone)
+remove Budget	xl/worksheets/sheet1.xml formula1	(gone)
+remove Budget	part xl/charts/chart1.xml	(gone)
+remove Budget	part xl/drawings/drawing1.xml	(gone)
+remove Budget	part xl/worksheets/sheet1.xml	(gone)
+remove Ledger	sheets	Budget, Formats, Summary
+remove Ledger	xl/charts/chart1.xml	#REF!$B$3:$E$3 ; Budget!$B$12:$E$12
+remove Ledger	xl/worksheets/sheet4.xml f	Budget!B15*TaxRate ; SUM(Budget!$B$4:$E$4)+#REF!A1 ; INDEX(Budget!A:A,1) ; SUM(#REF!)
+remove Ledger	part xl/tables/table1.xml	(gone)
+remove Ledger	part xl/worksheets/sheet2.xml	(gone)
+move Formats to 0	sheets	Formats, Budget, Ledger, Summary
+move Formats to 0	tabs	active 1, first 1
+move Formats to 0	name _xlnm._FilterDatabase	@1 Budget!$A$3:$J$11
+move Formats to 0	name _xlnm.Print_Titles	@1 Budget!$3:$3
+move Formats to 0	name Totals	@1 Budget!$F$4:$F$11
+move Formats to 0	name _xlnm.Print_Area	@1 Budget!$A$1:$J$36
+move Budget to 2	sheets	Ledger, Formats, Budget, Summary
+move Budget to 2	tabs	active 2, first 2
+move Budget to 2	name _xlnm._FilterDatabase	@2 Budget!$A$3:$J$11
+move Budget to 2	name _xlnm.Print_Titles	@2 Budget!$3:$3
+move Budget to 2	name Totals	@2 Budget!$F$4:$F$11
+move Budget to 2	name _xlnm.Print_Area	@2 Budget!$A$1:$J$36
+insert New at 0	sheets	New, Budget, Ledger, Formats, Summary
+insert New at 0	tabs	active 1, first 1
+insert New at 0	name _xlnm._FilterDatabase	@1 Budget!$A$3:$J$11
+insert New at 0	name _xlnm.Print_Titles	@1 Budget!$3:$3
+insert New at 0	name Totals	@1 Budget!$F$4:$F$11
+insert New at 0	name _xlnm.Print_Area	@1 Budget!$A$1:$J$36
+insert New at 0	part xl/worksheets/sheet5.xml	present
+insert New at 2	sheets	Budget, Ledger, New, Formats, Summary
+insert New at 2	part xl/worksheets/sheet5.xml	present
+hide Budget	sheets	Budget (hidden), Ledger, Formats, Summary
+hide Budget	tabs	active 1, first -
+hide Budget	tabSelected	xl/worksheets/sheet2.xml

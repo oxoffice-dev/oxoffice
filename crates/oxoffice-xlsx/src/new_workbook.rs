@@ -21,7 +21,6 @@ use oxoffice_xlsx_oxml::namespaces::{
 };
 use oxoffice_xlsx_oxml::xstring;
 
-use crate::sheet::SheetEntry;
 use crate::{Error, Result, Workbook, WorksheetMut};
 
 const WORKBOOK: &str = include_str!("../assets/default/workbook.xml");
@@ -30,7 +29,7 @@ const THEME: &str = include_str!("../assets/default/theme1.xml");
 /// The first sheet of a new workbook, the one in view.
 const FIRST_SHEET: &str = include_str!("../assets/default/sheet1.xml");
 /// A sheet added to a workbook.
-const SHEET: &str = include_str!("../assets/default/sheet.xml");
+pub(crate) const SHEET: &str = include_str!("../assets/default/sheet.xml");
 
 /// The `sheets` element of the workbook asset, which a new workbook with
 /// other sheets replaces.
@@ -77,63 +76,16 @@ impl Workbook {
     /// the name of another sheet in any case. The sheet is a new part with
     /// its relationship, content type and `sheet` record, the next
     /// `sheetId`; the workbook's `docProps/app.xml` loses the lists of
-    /// sheet names that Excel writes again at its next save.
+    /// sheet names that Excel writes again at its next save. It is
+    /// [`Workbook::insert_sheet`] at the end.
     pub fn add_sheet(&mut self, name: &str) -> Result<WorksheetMut<'_>> {
-        check_sheet_name(name, self.sheets.iter().map(|sheet| sheet.name.as_str()))?;
-        let is_strict = self.workbook.is_strict();
-        let (directory, _) = self
-            .workbook_part
-            .rsplit_once('/')
-            .unwrap_or(("", &self.workbook_part));
-        let number = (1..)
-            .find(|number| {
-                !self
-                    .package
-                    .contains_part(&format!("{directory}/worksheets/sheet{number}.xml"))
-            })
-            .expect("a free sheet number");
-        let part = format!("{directory}/worksheets/sheet{number}.xml");
-        let target = format!("worksheets/sheet{number}.xml");
-
-        // What can fail goes first: nothing changes until it has passed.
-        let app = self.app_without_sheet_names();
-
-        let rel_type = if is_strict {
-            strict(rel_types::WORKSHEET)
-        } else {
-            rel_types::WORKSHEET
-        };
-        let relationship_id = self
-            .package
-            .get_or_create_part_rels(&self.workbook_part)
-            .add(rel_type, &target);
-        self.package
-            .set_part(&part, sheet_template(SHEET, is_strict).into_bytes());
-        self.package
-            .content_types
-            .add_override(&part, content_types::WORKSHEET);
-        if let Some((app_part, bytes)) = app {
-            self.package.set_part(&app_part, bytes);
-        }
-        let record = self.workbook.sheet_record(
-            &xstring::encode(name),
-            self.workbook.next_sheet_id(),
-            &relationship_id,
-        );
-        self.workbook.push_sheet(record);
-        self.sheets
-            .push(SheetEntry::added(name, relationship_id, part));
-        self.mark_edited();
-        let position = self.sheets.len() - 1;
-        Ok(WorksheetMut {
-            workbook: self,
-            position,
-        })
+        let at = self.sheets.len();
+        self.insert_sheet(name, at)
     }
 
     /// The extended properties part and its bytes without the lists of
     /// sheet names, when the workbook has such a part that reads.
-    fn app_without_sheet_names(&self) -> Option<(String, Vec<u8>)> {
+    pub(crate) fn app_without_sheet_names(&self) -> Option<(String, Vec<u8>)> {
         let relationship = self
             .package
             .package_rels
@@ -158,7 +110,7 @@ impl Default for Workbook {
 
 /// The text of a worksheet part for a package whose main namespace is
 /// Transitional, or Strict.
-fn sheet_template(template: &str, is_strict: bool) -> String {
+pub(crate) fn sheet_template(template: &str, is_strict: bool) -> String {
     let template = template.trim_end();
     if is_strict {
         template
@@ -258,7 +210,10 @@ fn application_properties() -> AppProperties {
 }
 
 /// Refuses a sheet name Excel would not accept next to the sheets `others`.
-fn check_sheet_name<'a>(name: &str, others: impl IntoIterator<Item = &'a str>) -> Result<()> {
+pub(crate) fn check_sheet_name<'a>(
+    name: &str,
+    others: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
     let refuse = |reason: &str| {
         Err(Error::InvalidArgument(format!(
             "{name:?} is not a sheet name: {reason}"

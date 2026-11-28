@@ -34,6 +34,7 @@ cfb.workspace = true
 # The encrypted round trip runs in every test build, CI's included.
 oxoffice-xlsx = { workspace = true, features = ["agile-encryption", "digital-signatures"] }
 oxoffice-xml-test.workspace = true
+quick-xml.workspace = true
 
 [[test]]
 name = "xlsx"
