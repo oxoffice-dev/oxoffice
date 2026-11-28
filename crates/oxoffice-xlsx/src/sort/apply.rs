@@ -108,8 +108,10 @@ impl WorksheetMut<'_> {
             self.permute(&block, &sheet_part, sheet_bytes, index, &moves)?
         };
         let destination: HashMap<u32, u32> = moves.iter().copied().collect();
+        // Checked whether or not a row moves, so that a call does not succeed
+        // on sorted data and refuse on the next.
+        self.plan_hyperlinks(&block, index, sheet_bytes, &destination, &mut edits)?;
         if !moves.is_empty() {
-            self.plan_hyperlinks(&block, index, sheet_bytes, &destination, &mut edits)?;
             self.plan_notes_of_sort(&mut plan, &block, &sheet_part, &destination)?;
         }
 
@@ -468,12 +470,22 @@ impl WorksheetMut<'_> {
                 let mut table = found.table.clone();
                 table.edit(|root| {
                     let written = write_sort_state(state, root);
-                    match root.children.iter_mut().find_map(|node| match node {
-                        Node::Element(child) if child.tag.is("autoFilter") => Some(child),
-                        _ => None,
-                    }) {
-                        Some(filter) => put_sort_state(filter, written),
-                        None => put_sort_state(root, written),
+                    let filtered = root
+                        .children
+                        .iter()
+                        .any(|node| matches!(node, Node::Element(child) if child.tag.is("autoFilter")));
+                    if filtered {
+                        // One sort is remembered: not also a stale one beside the filter.
+                        root.children.retain(|node| {
+                            !matches!(node, Node::Element(child) if child.tag.is("sortState"))
+                        });
+                        if let Some(Node::Element(filter)) = root.children.iter_mut().find(
+                            |node| matches!(node, Node::Element(child) if child.tag.is("autoFilter")),
+                        ) {
+                            put_sort_state(filter, written);
+                        }
+                    } else {
+                        put_sort_state(root, written);
                     }
                 });
                 plan.parts.insert(found.part.clone(), table.to_xml());

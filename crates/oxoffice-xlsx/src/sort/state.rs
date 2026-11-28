@@ -69,3 +69,33 @@ pub(super) fn put_sort_state(holder: &mut Element, state: Element) {
         .unwrap_or(holder.children.len());
     holder.children.insert(at, Node::Element(state));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sort_state_goes_after_the_columns_and_before_the_extension_list() {
+        let mut holder = Element::parse(
+            br#"<autoFilter ref="A1:B3"><filterColumn colId="0"/><sortState ref="A2:B3"/><extLst/></autoFilter>"#,
+        )
+        .unwrap();
+        let new = write_sort_state(
+            &SortState {
+                range: CellRange::parse("A2:B3").unwrap(),
+                conditions: vec![SortCondition {
+                    column: 1,
+                    descending: true,
+                }],
+                case_sensitive: false,
+            },
+            &holder,
+        );
+        put_sort_state(&mut holder, new);
+        let names: Vec<String> = holder.elements().map(|child| child.tag.name()).collect();
+        assert_eq!(names, ["filterColumn", "sortState", "extLst"]);
+        let read = read_sort_state(&holder).unwrap();
+        assert_eq!(read.conditions.len(), 1);
+        assert!(read.conditions[0].descending);
+    }
+}

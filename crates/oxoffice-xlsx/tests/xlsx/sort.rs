@@ -153,6 +153,13 @@ fn values_come_in_excels_order_of_types_and_text_keeps_ties_stable() {
             vec![3, 1, 2],
         ),
         (
+            "case sensitive is a total order even for a letter that folds to two (L21)",
+            vec!["t\u{df}", "tss", "tSS"],
+            "A",
+            true,
+            vec![2, 3, 1],
+        ),
+        (
             "descending keeps ties in their original order too (L21)",
             vec!["n1", "n2", "n1"],
             "A:desc",
@@ -609,6 +616,22 @@ fn what_a_sort_cannot_do_is_refused_with_nothing_changed() {
     );
     let pivot = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="P"><location ref="B2:C3"/></pivotTableDefinition>"#;
     let table = r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="T" displayName="T" ref="A1:B4"><tableColumns count="2"><tableColumn id="1" name="k"/><tableColumn id="2" name="v"/></tableColumns></table>"#;
+    let linked = |reference: &str| {
+        rows_xml(
+            &["tk tv", "n2 n5", "n1 n6", "n3 n7"],
+            &format!(
+                r#"<hyperlinks><hyperlink ref="{reference}" location="Sheet1!A1"/></hyperlinks>"#
+            ),
+        )
+    };
+    let linked_sorted = |reference: &str| {
+        rows_xml(
+            &["tk tv", "n1 n5", "n2 n6"],
+            &format!(
+                r#"<hyperlinks><hyperlink ref="{reference}" location="Sheet1!A1"/></hyperlinks>"#
+            ),
+        )
+    };
     let many: String = (0..65)
         .map(oxoffice_xlsx_oxml::reference::column_letters)
         .collect::<Vec<_>>()
@@ -717,6 +740,52 @@ fn what_a_sort_cannot_do_is_refused_with_nothing_changed() {
             "has no filter",
         ),
         (
+            "a link over several rows of the block",
+            workbook_with_sheet(&linked("B2:B3")),
+            Target::Range("A1:B4"),
+            "A".to_owned(),
+            true,
+            "the link B2:B3 does not lie in one row",
+        ),
+        (
+            "a link that crosses the last column of the block",
+            workbook_with_sheet(&linked("B2:C2")),
+            Target::Range("A1:B4"),
+            "A".to_owned(),
+            true,
+            "the link B2:C2 does not lie in one row",
+        ),
+        (
+            "a link that starts in the header",
+            workbook_with_sheet(&linked("A1:A2")),
+            Target::Range("A1:B4"),
+            "A".to_owned(),
+            true,
+            "the link A1:A2 does not lie in one row",
+        ),
+        (
+            "a link over several rows when the rows are already in order",
+            workbook_with_sheet(&linked_sorted("A2:A3")),
+            Target::Range("A1:B3"),
+            "A".to_owned(),
+            true,
+            "the link A2:A3 does not lie in one row",
+        ),
+        (
+            "a table whose header is said not to be",
+            with_related(
+                &plain,
+                rel_types::TABLE,
+                "../tables/table1.xml",
+                "/xl/tables/table1.xml",
+                table,
+            ),
+            Target::Table("T"),
+            "A".to_owned(),
+            false,
+            "is its header: set header to true",
+        ),
+        (
             "no such table",
             workbook_with_sheet(&plain),
             Target::Table("Nope"),
@@ -803,4 +872,123 @@ fn a_key_whose_value_is_not_current_is_refused_naming_the_cell() {
         .sort(Target::Range("A1:C3"), &spec("A", true, false))
         .unwrap();
     assert_eq!(formula_of(&workbook, "Sheet1", "C3"), "A3*2");
+}
+
+#[test]
+fn what_lies_outside_the_columns_of_the_block_stays_and_a_note_box_keeps_its_size() {
+    // threads.xlsx: notes on C3, B6 and A14 are in the columns A:C, those on E5, G9
+    // and F10 are not; the thread is on C3.
+    let mut workbook = Workbook::from_bytes(&corpus_bytes("excel/threads.xlsx")).unwrap();
+    let before = package_parts(&workbook.to_bytes().unwrap());
+    let shapes_of = |parts: &std::collections::BTreeMap<String, Vec<u8>>| {
+        let text = String::from_utf8_lossy(&parts["xl/drawings/vmlDrawing1.vml"]).into_owned();
+        oxoffice_xlsx_oxml::vml::shapes(text.as_bytes())
+            .into_iter()
+            .filter(|shape| shape.is_note())
+            .map(|shape| {
+                (
+                    (shape.row.unwrap().1, shape.column.unwrap().1),
+                    shape.anchor.unwrap().1,
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let old = shapes_of(&before);
+    workbook
+        .sheet_at_mut(0)
+        .unwrap()
+        .sort(Target::Range("A1:C37"), &spec("A", true, false))
+        .unwrap();
+    let after = package_parts(&workbook.to_bytes().unwrap());
+    let new = shapes_of(&after);
+    // The three notes outside the columns are where they were, box and all.
+    for outside in [(4, 4), (8, 6), (9, 5)] {
+        assert_eq!(new[&outside], old[&outside], "{outside:?}");
+    }
+    // Those inside went with their rows (the old row 3 is row 19...), the box with them.
+    for (from, to) in [(2u32, 18u32), (5, 30), (13, 24)] {
+        let column = if from == 2 {
+            2
+        } else if from == 5 {
+            1
+        } else {
+            0
+        };
+        let mut expected = old[&(from, column)];
+        for slot in [2, 6] {
+            expected[slot] += i64::from(to) - i64::from(from);
+        }
+        assert_eq!(new[&(to, column)], expected, "row {from} to {to}");
+    }
+    let comments = String::from_utf8_lossy(&after["xl/comments1.xml"]).into_owned();
+    for stays in ["E5", "G9", "F10"] {
+        assert!(
+            comments.contains(&format!(r#"<comment ref="{stays}""#)),
+            "{stays}"
+        );
+    }
+    for gone in ["C3", "B6", "A14"] {
+        assert!(
+            !comments.contains(&format!(r#"<comment ref="{gone}""#)),
+            "{gone}"
+        );
+    }
+    // A thread outside the columns stays: sorting A:B leaves the thread on C3.
+    let mut workbook = Workbook::from_bytes(&corpus_bytes("excel/threads.xlsx")).unwrap();
+    workbook
+        .sheet_at_mut(0)
+        .unwrap()
+        .sort(Target::Range("A1:B37"), &spec("A", true, false))
+        .unwrap();
+    let parts = package_parts(&workbook.to_bytes().unwrap());
+    let threads =
+        String::from_utf8_lossy(&parts["xl/threadedComments/threadedComment1.xml"]).into_owned();
+    assert!(
+        threads.contains(r#"ref="C3""#) && !threads.contains(r#"ref="C19""#),
+        "{threads}"
+    );
+    let comments = String::from_utf8_lossy(&parts["xl/comments1.xml"]).into_owned();
+    assert!(
+        comments.contains(r#"<comment ref="C3""#) && comments.contains(r#"<comment ref="A25""#)
+    );
+}
+
+#[test]
+fn spans_that_a_moved_cell_leaves_are_dropped_and_a_stale_table_sort_is_replaced() {
+    let xml = format!(
+        r#"<worksheet {MAIN}><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>k</t></is></c></row>
+<row r="2" spans="1:1"><c r="A2"><v>3</v></c></row>
+<row r="3" spans="1:2"><c r="A3"><v>1</v></c><c r="B3"><v>9</v></c></row>
+</sheetData></worksheet>"#
+    );
+    let mut workbook = workbook_with_sheet(&xml);
+    workbook
+        .sheet_at_mut(0)
+        .unwrap()
+        .sort(Target::Range("A1:B3"), &spec("A", true, false))
+        .unwrap();
+    let sheet = part_text(&workbook.to_bytes().unwrap(), "xl/worksheets/sheet1.xml");
+    assert!(
+        sheet.contains(r#"<row r="2">"#) && sheet.contains(r#"<c r="B2">"#),
+        "{sheet}"
+    );
+    assert!(sheet.contains(r#"<row r="3" spans="1:2">"#), "{sheet}");
+    // A table that holds a sort next to its filter keeps only the new one, in the filter.
+    let table = r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="T" displayName="T" ref="A1:B3"><autoFilter ref="A1:B3"/><sortState ref="A2:B3"><sortCondition ref="A2:A3"/></sortState><tableColumns count="2"><tableColumn id="1" name="k"/><tableColumn id="2" name="v"/></tableColumns></table>"#;
+    let mut workbook = with_related(
+        &rows_xml(&["tk tv", "n2 n5", "n1 n6"], ""),
+        rel_types::TABLE,
+        "../tables/table1.xml",
+        "/xl/tables/table1.xml",
+        table,
+    );
+    workbook
+        .sheet_at_mut(0)
+        .unwrap()
+        .sort(Target::Table("T"), &spec("B:desc", true, false))
+        .unwrap();
+    let part = part_text(&workbook.to_bytes().unwrap(), "xl/tables/table1.xml");
+    assert_eq!(part.matches("<sortState").count(), 1, "{part}");
+    assert!(part.contains(r#"<autoFilter ref="A1:B3"><sortState ref="A2:B3"><sortCondition ref="B2:B3" descending="1"/>"#), "{part}");
 }

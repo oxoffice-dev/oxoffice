@@ -458,18 +458,21 @@ pub fn sort_order(a: &Value, b: &Value, descending: bool, case_sensitive: bool) 
         let order = compare(a, b);
         match (a, b) {
             (Value::Text(p), Value::Text(q)) if case_sensitive && order.is_eq() => {
-                // Equal letters: at the first character that differs by case
-                // the lower case comes first.
-                p.chars()
-                    .zip(q.chars())
-                    .find(|(c, d)| c != d)
-                    .map_or(Ordering::Equal, |(c, _)| {
-                        if c.is_lowercase() {
+                // Equal letters: at the first character that differs, the lower
+                // case comes first when only the case differs; any other
+                // difference (`ß` against `ss`) is by code, so the order is total.
+                p.chars().zip(q.chars()).find(|(c, d)| c != d).map_or_else(
+                    || p.cmp(q),
+                    |(c, d)| {
+                        if !c.to_lowercase().eq(d.to_lowercase()) {
+                            p.cmp(q)
+                        } else if c.is_lowercase() {
                             Ordering::Less
                         } else {
                             Ordering::Greater
                         }
-                    })
+                    },
+                )
             }
             _ => order,
         }
