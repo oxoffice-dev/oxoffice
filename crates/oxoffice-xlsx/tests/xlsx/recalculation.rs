@@ -177,7 +177,8 @@ fn an_edit_calculates_what_reads_the_cell_and_the_file_reopens_with_it() {
         .cell(&total.address.to_string())
         .unwrap();
     assert_eq!(again.value, now.value);
-    assert!(reread.recalculation_needed());
+    assert!(!reread.recalculation_needed(), "marked fresh");
+    assert!(crate::support::part_text(&saved, "xl/workbook.xml").contains("fullCalcOnLoad"));
 }
 
 #[test]
@@ -523,5 +524,85 @@ fn a_subtotal_over_filtered_rows_adds_the_rows_that_show() {
                 file.path
             );
         }
+    }
+}
+
+/// What a reopened file says about its formulas: the values the evaluator
+/// computed and saved are fresh although the file asks Excel to calculate on
+/// open; a skipped formula, a manual workbook not calculated and a file
+/// another producer asked to calculate stay stale.
+#[test]
+fn values_computed_before_a_save_are_fresh_after_reopening() {
+    use oxoffice_xlsx::{ColumnKey, SortKey, SortSpec, Target};
+    let rows = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>3</v></c></row><row r="3"><c r="A3"><v>2</v></c></row></sheetData>"#;
+    let write = |formula: &str, manual: bool| {
+        let mut workbook = workbook_with_sheet(rows);
+        if manual {
+            workbook.set_calculation(Calculation::Manual).unwrap();
+        }
+        let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+        for row in 1..=3 {
+            let text = formula.replace('#', &row.to_string());
+            sheet
+                .set_formula(&format!("B{row}"), &text, FormulaOptions::default())
+                .unwrap();
+        }
+        workbook.to_bytes().unwrap()
+    };
+    let sorted_by_formula = |bytes: &[u8]| {
+        let mut workbook = Workbook::from_bytes(bytes).unwrap();
+        let spec = SortSpec {
+            keys: vec![SortKey {
+                column: ColumnKey::Letter("B".to_owned()),
+                descending: true,
+            }],
+            header: false,
+            case_sensitive: false,
+        };
+        let result = workbook
+            .sheet_mut("Sheet1")
+            .unwrap()
+            .sort(Target::Range("A1:B3"), &spec);
+        (workbook.recalculation_needed(), result.is_ok())
+    };
+    for (case, saved, needed, sorts) in [
+        ("computed and saved", write("A#*2", false), false, true),
+        (
+            "a skipped formula",
+            write("MYFUNCTION(A#)", false),
+            true,
+            false,
+        ),
+        ("manual, not calculated", write("A#*2", true), true, false),
+    ] {
+        assert_eq!(sorted_by_formula(&saved).1, sorts, "{case}");
+        let reread = Workbook::from_bytes(&saved).unwrap();
+        assert_eq!(reread.recalculation_needed(), needed, "{case}");
+        assert!(
+            crate::support::part_text(&saved, "xl/workbook.xml").contains("fullCalcOnLoad"),
+            "{case}: Excel is still asked to calculate"
+        );
+    }
+}
+
+/// A sheet removed leaves its readers calculated: `#REF!` as their value,
+/// not the old one until the next calculation.
+#[test]
+fn a_formula_reading_a_removed_sheet_shows_ref_at_once() {
+    for (mode, calculated) in [(Calculation::Automatic, true), (Calculation::Manual, false)] {
+        let mut workbook = workbook_with_sheet(
+            r#"<sheetData><row r="1"><c r="A1"><f>Sheet2!A1+1</f><v>5</v></c></row></sheetData>"#,
+        );
+        workbook.add_sheet("Sheet2").unwrap();
+        workbook
+            .sheet_mut("Sheet2")
+            .unwrap()
+            .set_value("A1", 4.0)
+            .unwrap();
+        workbook.set_calculation(mode).unwrap();
+        workbook.remove_sheet("Sheet2").unwrap();
+        let cell = workbook.sheet("Sheet1").unwrap().cell("A1").unwrap();
+        let shown = if calculated { "#REF!" } else { "5" };
+        assert_eq!(cell.text, shown, "{mode:?}");
     }
 }

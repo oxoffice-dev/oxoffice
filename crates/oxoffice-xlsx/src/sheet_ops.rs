@@ -634,8 +634,6 @@ impl Workbook {
         if current == to {
             return Ok(());
         }
-        // The names every formula and the graph read change.
-        self.calc.invalidate();
         check_sheet_name(
             to,
             self.sheets
@@ -669,6 +667,9 @@ impl Workbook {
         let app = self.app_without_sheet_names();
         self.commit(plan, app);
         self.sheets[position].name = to.to_owned();
+        // The graph knows the sheets by name: forgotten, read again at the
+        // next calculation. No value changes by a rename.
+        self.calc.invalidate();
         Ok(())
     }
 
@@ -696,7 +697,6 @@ impl Workbook {
         if count == 1 {
             return Err(Error::Refused("cannot remove the last sheet".to_owned()));
         }
-        self.calc.invalidate();
         let states: Vec<SheetState> = self.sheets.iter().map(|sheet| sheet.state).collect();
         if states[position] == SheetState::Visible
             && states
@@ -817,7 +817,29 @@ impl Workbook {
             });
         self.commit(plan, app);
         self.sheets.remove(position);
+        self.recalculate_after_remove();
         Ok(())
+    }
+
+    /// After a sheet is removed, the graph is forgotten (it knows the sheets
+    /// by position and name) and the formulas that read it, now `#REF!`, are
+    /// calculated again: the whole workbook in automatic mode, pending in
+    /// manual mode. (A rename, a move and an insertion change no value but
+    /// `SHEET()` and 3D spans, and only forget the graph.)
+    /// A calculation that cannot be made leaves the save to ask Excel.
+    fn recalculate_after_remove(&mut self) {
+        self.calc.invalidate();
+        self.calc.first_complete = true;
+        if self.calc.mode == crate::Calculation::Automatic {
+            if self
+                .calculate(false, crate::CalcOptions::default())
+                .is_err()
+            {
+                self.require_calculation();
+            }
+        } else {
+            self.calc.pending = true;
+        }
     }
 
     /// The parts that go with a sheet's part: those only it, or only parts
@@ -904,7 +926,6 @@ impl Workbook {
     /// sheet that a 3D reference would span in its new place.
     pub fn move_sheet(&mut self, name: &str, to: usize) -> Result<()> {
         let from = self.require_sheet(name)?;
-        self.calc.invalidate();
         let count = self.sheets.len();
         if to >= count {
             return Err(Error::InvalidArgument(format!(
@@ -959,6 +980,7 @@ impl Workbook {
         self.commit(plan, app);
         let entry = self.sheets.remove(from);
         self.sheets.insert(to, entry);
+        self.calc.invalidate();
         Ok(())
     }
 
@@ -1026,7 +1048,6 @@ impl Workbook {
     /// on its sheet, and a 3D reference spans the new sheet when it is
     /// between its ends.
     pub fn insert_sheet(&mut self, name: &str, at: usize) -> Result<WorksheetMut<'_>> {
-        self.calc.invalidate();
         let count = self.sheets.len();
         if at > count {
             return Err(Error::InvalidArgument(format!(
@@ -1094,6 +1115,7 @@ impl Workbook {
         self.commit(plan, app);
         self.sheets
             .insert(at, SheetEntry::added(name, relationship_id, part));
+        self.calc.invalidate();
         Ok(WorksheetMut {
             workbook: self,
             position: at,

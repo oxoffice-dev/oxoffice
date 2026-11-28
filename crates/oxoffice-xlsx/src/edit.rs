@@ -151,15 +151,20 @@ impl Workbook {
             })?;
             package.set_part(&entry.part, spliced);
         }
+        let mut workbook = self.workbook.clone();
         if (drop_cached_values || self.calc.pending) && !self.calculates {
-            let mut workbook = self.workbook.clone();
             workbook.set_full_calc_on_load();
             remove_calculation_chain(package, &self.workbook_part);
-            if workbook.part().is_changed() {
-                package.set_part(&self.workbook_part, workbook.to_xml());
-            }
-        } else if self.workbook.part().is_changed() {
-            package.set_part(&self.workbook_part, self.workbook.to_xml());
+        }
+        // The file asks Excel to calculate on open; when oxoffice calculated
+        // every formula, it says so, and reopened values read as fresh.
+        let asks = workbook
+            .calc_pr()
+            .is_some_and(|calc| calc.full_calc_on_load());
+        workbook
+            .mark_values_current(asks && !drop_cached_values && self.every_formula_calculated());
+        if workbook.part().is_changed() {
+            package.set_part(&self.workbook_part, workbook.to_xml());
         }
         let mut write = |rel_type: &str, bytes: Vec<u8>| {
             if let Some(part) = self.related_part(rel_type) {
