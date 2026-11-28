@@ -10,6 +10,7 @@
 #![allow(non_camel_case_types)]
 
 pub mod app_properties;
+pub mod chart_refs;
 pub mod comments;
 pub mod metadata;
 pub mod namespaces;
@@ -17,6 +18,8 @@ mod part;
 pub mod reference;
 pub mod shared_strings;
 pub mod styles;
+pub mod table;
+pub mod texts;
 pub mod workbook;
 pub mod worksheet;
 mod xml;

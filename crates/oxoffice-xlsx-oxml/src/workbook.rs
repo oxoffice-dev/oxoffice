@@ -40,7 +40,7 @@ const SHAPE: Shape = Shape {
         ("sheets", "sheet", false),
         ("definedNames", "definedName", false),
     ],
-    singles: &["workbookPr", "calcPr"],
+    singles: &["workbookPr", "calcPr", "bookViews"],
 };
 
 /// The workbook part. See the [module](self).
@@ -180,6 +180,39 @@ impl WorkbookXml {
         self.part.list_mut("sheets").push(sheet)
     }
 
+    /// The `sheet` records, as they are now.
+    pub fn sheet_elements(&self) -> Vec<Element> {
+        self.part.list("sheets").iter().cloned().collect()
+    }
+
+    /// Gives `sheets` these records, in this order: a sheet that goes, one
+    /// that changes place, one whose record changed. The rest of the part
+    /// stays as read.
+    pub fn replace_sheets(&mut self, records: Vec<Element>) {
+        self.part.list_mut("sheets").replace_all(records);
+    }
+
+    /// The `definedName` records, as they are now.
+    pub fn defined_name_elements(&self) -> Vec<Element> {
+        self.part.list("definedNames").iter().cloned().collect()
+    }
+
+    /// Gives `definedNames` these records, in this order; with none, the
+    /// element goes (the schema wants at least one).
+    pub fn replace_defined_names(&mut self, records: Vec<Element>) {
+        self.part.list_mut("definedNames").replace_all(records);
+    }
+
+    /// `bookViews`, as it stands.
+    pub fn book_views(&self) -> Option<&Element> {
+        self.part.single("bookViews")
+    }
+
+    /// Replaces `bookViews`.
+    pub fn set_book_views(&mut self, views: Element) {
+        self.part.set_single("bookViews", views);
+    }
+
     /// The `sheetId` a new sheet takes: one more than the largest there is.
     pub fn next_sheet_id(&self) -> u32 {
         self.sheets()
@@ -284,6 +317,34 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn sheets_and_names_are_replaced_where_the_first_record_was() {
+        let xml = concat!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="urn:r">"#,
+            r#"<bookViews><workbookView activeTab="1"/></bookViews>"#,
+            r#"<sheets><sheet name="A" sheetId="1" r:id="rId1"/> <sheet name="B" sheetId="2" r:id="rId2"/><sheet name="C" sheetId="3" r:id="rId3"/></sheets>"#,
+            r#"<definedNames><definedName name="N" localSheetId="1">B!A1</definedName></definedNames><calcPr/></workbook>"#
+        );
+        let mut workbook = WorkbookXml::parse(Arc::new(xml.as_bytes().to_vec())).unwrap();
+        let mut sheets = workbook.sheet_elements();
+        sheets.swap(0, 2);
+        sheets.pop();
+        workbook.replace_sheets(sheets);
+        let mut views = workbook.book_views().unwrap().clone();
+        views.children = vec![];
+        workbook.set_book_views(views);
+        workbook.replace_defined_names(Vec::new());
+        assert_eq!(
+            String::from_utf8(workbook.to_xml()).unwrap(),
+            concat!(
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="urn:r">"#,
+                r#"<bookViews/>"#,
+                r#"<sheets><sheet name="C" sheetId="3" r:id="rId3"/><sheet name="B" sheetId="2" r:id="rId2"/> </sheets>"#,
+                r#"<calcPr/></workbook>"#
+            )
+        );
     }
 
     #[test]
