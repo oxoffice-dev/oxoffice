@@ -28,6 +28,15 @@ Transitional or Strict Open XML.
   formulas; what Excel would repair is refused with nothing changed. Reads
   see the edits. `SaveOptions::drop_cached_values` leaves every formula to
   an application that does not calculate on open, as LibreOffice.
+- Calculation: an edit calculates the formulas it changes and the formulas
+  that read the cells it wrote (automatic, as Excel; `set_calculation` to
+  `Calculation::Manual` keeps them for `recalculate`), operators, references
+  across sheets, 3D, whole columns, names and table references, arrays and
+  dynamic array spills, errors and cycles; the values are written as the
+  formulas' cached values. A formula whose function the evaluator lacks, an
+  external reference or a cycle keeps its old value, as does every formula
+  that reads it (`Recalculation::skipped`), and the save asks Excel to
+  calculate the workbook on open.
 - Saving without an edit writes every part back byte for byte, except that
   a package signature that already fails verification gets its mark, as in
   docx and pptx. A save is atomic and never replaces the file the workbook

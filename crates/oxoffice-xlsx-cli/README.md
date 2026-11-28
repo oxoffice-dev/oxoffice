@@ -36,7 +36,15 @@ built by the `oxoffice-cli` crate.
   a UTF-8 CSV written from a cell, fields typed strictly or kept as text.
   An output extension that names another format (`.xls`, `.csv`, `.ods`...) is
   refused. `--force` goes with every command that writes, `--drop-cached-values` with
-  `edit`, `set` and `import-csv` (`new` writes no formula).
+  `edit`, `set` and `import-csv` (`new` writes no formula). These three calculate
+  the formulas they change and the formulas that read them (an edit map once, at
+  its end); `--no-calc` keeps the old cached values. A formula the evaluator
+  does not compute yet keeps its value and is told on stderr.
+- `oxoffice xlsx calc FILE [--all] [--now T] [--exit-code] [--json] [-o OUT]`:
+  recalculates every formula and lists those whose cached value differs
+  (volatile ones with `--all`), the formulas skipped and the circular
+  references; `--exit-code` ends with status 1 when a value differs; with `-o`
+  the workbook is written with the computed values.
 - `oxoffice xlsx text FILE [--json | --markdown] [--sheet S]...`: the cells of
   each worksheet as Excel displays them, as tab-separated rows, one Markdown
   table per sheet headed by the column letters, or a schema-1 record with

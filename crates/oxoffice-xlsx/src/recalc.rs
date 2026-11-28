@@ -1,0 +1,834 @@
+//! Calculation: the workbook's formulas evaluated by `oxoffice-xlsx-calc`
+//! over the staged sheets, and the values written back as cached values.
+//!
+//! The first edit of a workbook that holds formulas (or the first explicit
+//! calculation) reads every cell once into a store and builds the graph; an
+//! edit then patches the rows it wrote and hands the cells it changed to the
+//! graph, and the call ends with the calculation of what they dirtied. A
+//! workbook the file asked Excel to calculate on open (`fullCalcOnLoad`) is
+//! calculated whole the first time.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use oxoffice_xlsx_calc as calc;
+use oxoffice_xlsx_calc::{Calc, CalcOptions, CellAddress, FormulaKind, FormulaSource};
+use oxoffice_xlsx_formula::{ErrorValue, MAX_COLUMNS};
+use oxoffice_xlsx_oxml::namespaces::rel_types;
+use oxoffice_xlsx_oxml::worksheet::{
+    CT_Cell, CT_Row, CellChild, RangeFormula, RangeFormulaKind, RowChild, TextElement,
+};
+use oxoffice_xlsx_oxml::{CellRange, CellRef, Element, Tag, format_f64, qualified, xstring};
+
+pub use calc::SkipReason;
+
+use crate::cell::Value;
+use crate::read::related_parts;
+use crate::sheet::SheetKind;
+use crate::write::{RowIndex, is_bare, rebuild_row, widen_spans};
+use crate::{DateSystem, Error, Result, Workbook, Worksheet, WorksheetMut};
+
+/// Whether Excel opens a workbook that has no calculation chain and no
+/// `fullCalcOnLoad` without a word and shows the values we wrote (oracle
+/// Q10, open). Until it says so, a save of a calculated workbook still asks
+/// Excel to calculate it on open, as an edit always did.
+pub(crate) const EXCEL_KEEPS_COMPUTED_VALUES: bool = false;
+
+/// When the formulas of a workbook are calculated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Calculation {
+    /// Every edit call ends with the calculation of what it dirtied.
+    #[default]
+    Automatic,
+    /// Edits only note what they dirtied, until [`Workbook::recalculate`]:
+    /// the cached values read as stale.
+    Manual,
+}
+
+/// A formula that keeps its old value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    pub sheet: String,
+    pub cell: CellRef,
+    pub reason: SkipReason,
+}
+
+/// A cell and its sheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellLocation {
+    pub sheet: String,
+    pub cell: CellRef,
+}
+
+/// What a calculation did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recalculation {
+    /// The formulas calculated.
+    pub computed: usize,
+    /// The cells whose cached value changed (spilled cells included).
+    pub changed: usize,
+    /// The formulas that keep their old value, with the reason.
+    pub skipped: Vec<Skipped>,
+    /// The circular references found.
+    pub cycles: Vec<Vec<CellLocation>>,
+}
+
+/// A cell as the evaluator reads it.
+#[derive(Clone, Debug)]
+pub(crate) struct Stored {
+    pub value: calc::Value,
+    pub formula: Option<FormulaSource>,
+}
+
+/// The cells of one sheet that hold something, by row then column.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SheetCells {
+    rows: BTreeMap<u32, Vec<(u32, Stored)>>,
+}
+
+/// What the evaluator reads, besides the workbook's names and date system.
+#[derive(Clone, Debug, Default)]
+struct Data {
+    sheets: Vec<SheetCells>,
+    names: Vec<String>,
+    tables: Vec<(String, calc::TableInfo)>,
+    merges: Vec<Vec<calc::Area>>,
+}
+
+#[derive(Clone, Debug)]
+struct Store {
+    calc: Calc,
+    data: Data,
+}
+
+/// The calculation state of a workbook.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CalcState {
+    pub mode: Calculation,
+    store: Option<Store>,
+    formulas_written: bool,
+    /// The file asked for a calculation on open: the first one is complete.
+    pub first_complete: bool,
+    /// Edits noted in manual mode and not calculated.
+    pub pending: bool,
+    /// Why the cells could not be read for a calculation.
+    broken: Option<String>,
+}
+
+fn from_cell(value: &Value) -> calc::Value {
+    match value {
+        Value::Empty => calc::Value::Empty,
+        Value::Number(number) => calc::Value::Number(*number),
+        Value::Text(text) => calc::Value::Text(text.clone()),
+        Value::Boolean(boolean) => calc::Value::Bool(*boolean),
+        Value::Error(error) => {
+            calc::Value::Error(ErrorValue::from_code(error.code()).unwrap_or(ErrorValue::Value))
+        }
+    }
+}
+
+fn area_of(range: CellRange) -> calc::Area {
+    calc::Area {
+        first_row: range.first.row,
+        first_column: range.first.column,
+        last_row: range.last.row,
+        last_column: range.last.column,
+    }
+}
+
+fn address(sheet: usize, cell: CellRef) -> CellAddress {
+    CellAddress::new(sheet, cell.row, cell.column)
+}
+
+fn cell_ref(at: CellAddress) -> CellRef {
+    CellRef::new(at.row, at.column)
+}
+
+impl Stored {
+    /// The cell as the sheet part holds it: its value and its formula.
+    pub(crate) fn of(
+        cell: &CT_Cell,
+        at: CellAddress,
+        value: &Value,
+        shared: Option<(CellAddress, Arc<str>)>,
+    ) -> Stored {
+        let formula = cell.formula().and_then(|formula| {
+            let text: Arc<str> = formula.text.as_str().into();
+            match formula.t().as_str() {
+                "shared" => shared.map(|(master, text)| FormulaSource {
+                    text,
+                    kind: FormulaKind::Shared { master },
+                }),
+                "array" => {
+                    let range = formula
+                        .reference()
+                        .map_or(calc::Area::cell(at.row, at.column), area_of);
+                    Some(FormulaSource {
+                        text,
+                        kind: if cell.tag.get("cm").is_some() {
+                            FormulaKind::Dynamic { range: Some(range) }
+                        } else {
+                            FormulaKind::Array { range }
+                        },
+                    })
+                }
+                "dataTable" => Some(FormulaSource {
+                    text,
+                    kind: FormulaKind::DataTable,
+                }),
+                _ => (!formula.text.is_empty()).then_some(FormulaSource {
+                    text,
+                    kind: FormulaKind::Plain,
+                }),
+            }
+        });
+        Stored {
+            value: from_cell(value),
+            formula,
+        }
+    }
+}
+
+impl CalcState {
+    /// Forgets the graph, after a change it does not follow (a sheet added):
+    /// the next calculation reads the workbook again and calculates it whole.
+    pub(crate) fn invalidate(&mut self) {
+        if self.store.take().is_some() {
+            self.first_complete = true;
+        }
+    }
+
+    /// The state of a workbook as it opens: calculated whole at its first
+    /// calculation when the file asks Excel to calculate it on open.
+    pub(crate) fn opened(asks_to_calculate: bool) -> CalcState {
+        CalcState {
+            first_complete: asks_to_calculate,
+            ..CalcState::default()
+        }
+    }
+}
+
+impl Data {
+    fn set(&mut self, sheet: usize, row: u32, column: u32, stored: Option<Stored>) {
+        let rows = &mut self.sheets[sheet].rows;
+        let cells = rows.entry(row).or_default();
+        match (cells.binary_search_by_key(&column, |c| c.0), stored) {
+            (Ok(at), Some(stored)) => cells[at].1 = stored,
+            (Ok(at), None) => {
+                cells.remove(at);
+            }
+            (Err(at), Some(stored)) => cells.insert(at, (column, stored)),
+            (Err(_), None) => {}
+        }
+        if cells.is_empty() {
+            rows.remove(&row);
+        }
+    }
+}
+
+/// The workbook as the evaluator sees it.
+struct View<'a> {
+    workbook: &'a Workbook,
+    data: &'a Data,
+}
+
+impl calc::Source for View<'_> {
+    fn sheet_names(&self) -> &[String] {
+        &self.data.names
+    }
+
+    fn cells(&self, sheet: usize, area: calc::Area, f: &mut dyn FnMut(CellAddress, &calc::Value)) {
+        let Some(cells) = self.data.sheets.get(sheet) else {
+            return;
+        };
+        for (&row, cells) in cells.rows.range(area.first_row..=area.last_row) {
+            let start = cells.partition_point(|(column, _)| *column < area.first_column);
+            for (column, stored) in &cells[start..] {
+                if *column > area.last_column {
+                    break;
+                }
+                f(CellAddress::new(sheet, row, *column), &stored.value);
+            }
+        }
+    }
+
+    fn formulas(&self, f: &mut dyn FnMut(CellAddress, FormulaSource)) {
+        for (sheet, cells) in self.data.sheets.iter().enumerate() {
+            for (&row, cells) in &cells.rows {
+                for (column, stored) in cells {
+                    if let Some(formula) = &stored.formula {
+                        f(CellAddress::new(sheet, row, *column), formula.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn formula(&self, at: CellAddress) -> Option<FormulaSource> {
+        let cells = self.data.sheets.get(at.sheet as usize)?.rows.get(&at.row)?;
+        let found = cells.binary_search_by_key(&at.column, |c| c.0).ok()?;
+        cells[found].1.formula.clone()
+    }
+
+    fn name(&self, scope: calc::NameScope<'_>, name: &str) -> Option<calc::DefinedName> {
+        let (sheet, workbook) = match scope {
+            calc::NameScope::Cell(sheet) => (Some(sheet), true),
+            calc::NameScope::Sheet(sheet) => (Some(self.workbook.sheet(sheet)?.position()), false),
+            calc::NameScope::Workbook => (None, true),
+        };
+        let lower = name.to_lowercase();
+        let named = || {
+            self.workbook
+                .workbook
+                .defined_names()
+                .filter(|defined| defined.name().to_lowercase() == lower)
+        };
+        let found = sheet
+            .and_then(|sheet| named().find(|d| d.local_sheet_id() == u32::try_from(sheet).ok()))
+            .or_else(|| {
+                workbook
+                    .then(|| named().find(|d| d.local_sheet_id().is_none()))
+                    .flatten()
+            })?;
+        Some(calc::DefinedName {
+            formula: found.text(),
+        })
+    }
+
+    fn table(&self, name: &str) -> Option<calc::TableInfo> {
+        self.data
+            .tables
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(name))
+            .map(|(_, info)| info.clone())
+    }
+
+    fn date_system(&self) -> calc::DateSystem {
+        match self.workbook.date_system() {
+            DateSystem::Date1900 => calc::DateSystem::Date1900,
+            DateSystem::Date1904 => calc::DateSystem::Date1904,
+        }
+    }
+
+    fn merged(&self, sheet: usize, area: calc::Area) -> bool {
+        self.data
+            .merges
+            .get(sheet)
+            .is_some_and(|merges| merges.iter().any(|merge| merge.intersects(&area)))
+    }
+}
+
+impl Workbook {
+    /// How the formulas are calculated: after each edit, or when asked.
+    pub fn calculation(&self) -> Calculation {
+        self.calc.mode
+    }
+
+    /// Sets when the formulas are calculated. Going back to
+    /// [`Calculation::Automatic`] calculates what manual edits dirtied.
+    pub fn set_calculation(&mut self, mode: Calculation) -> Result<()> {
+        self.calc.mode = mode;
+        if mode == Calculation::Automatic && self.calc.pending {
+            self.calculate(false, CalcOptions::default())?;
+        }
+        Ok(())
+    }
+
+    /// Calculates what edits dirtied and the volatile formulas, writes the
+    /// values as the formulas' cached values and gives what was done.
+    pub fn recalculate(&mut self) -> Result<Recalculation> {
+        self.recalculate_with(CalcOptions::default())
+    }
+
+    /// As [`Workbook::recalculate`], with a fixed clock or seed, or every
+    /// formula calculated ([`CalcOptions::everything`]).
+    pub fn recalculate_with(&mut self, options: CalcOptions) -> Result<Recalculation> {
+        self.calculate(true, options)
+    }
+
+    /// The formulas that keep an old value the last calculation could not
+    /// replace.
+    pub fn skipped_formulas(&self) -> Vec<Skipped> {
+        let Some(store) = &self.calc.store else {
+            return Vec::new();
+        };
+        store
+            .calc
+            .skipped()
+            .into_iter()
+            .map(|skipped| Skipped {
+                sheet: self.sheets[skipped.cell.sheet as usize].name.clone(),
+                cell: cell_ref(skipped.cell),
+                reason: skipped.reason,
+            })
+            .collect()
+    }
+
+    /// Whether a formula keeps an old value the last calculation could not
+    /// replace.
+    pub(crate) fn is_skipped(&self, sheet: usize, cell: CellRef) -> bool {
+        self.calc
+            .store
+            .as_ref()
+            .is_some_and(|store| store.calc.is_skipped(address(sheet, cell)))
+    }
+
+    fn build_store(&self) -> Result<Store> {
+        let mut data = Data::default();
+        for sheet in self.sheets() {
+            let worksheet = sheet.kind() == SheetKind::Worksheet;
+            data.names.push(sheet.name().to_owned());
+            data.sheets.push(SheetCells {
+                rows: if worksheet {
+                    sheet.calc_rows(0, u32::MAX)?
+                } else {
+                    BTreeMap::new()
+                },
+            });
+            data.merges
+                .push(sheet.merged_ranges()?.into_iter().map(area_of).collect());
+            if !worksheet {
+                continue;
+            }
+            for part in related_parts(&self.package, &sheet.entry().part, rel_types::TABLE) {
+                let bytes = self
+                    .package
+                    .get_part(&part)
+                    .ok_or_else(|| Error::MissingPart { part: part.clone() })?;
+                let table = Element::parse(bytes).map_err(|error| Error::MalformedPart {
+                    part: part.clone(),
+                    message: error.to_string(),
+                })?;
+                if let Some(info) = table_info(&table, sheet.position()) {
+                    data.tables.push(info);
+                }
+            }
+        }
+        let view = View {
+            workbook: self,
+            data: &data,
+        };
+        let calc = Calc::build(&view);
+        Ok(Store { calc, data })
+    }
+
+    /// Takes what an edit wrote into the graph: the rows are read again, and
+    /// the cells written are dirty (a formula the graph is given). The call
+    /// ends with the calculation of what they dirtied, in automatic mode.
+    pub(crate) fn cells_written(
+        &mut self,
+        position: usize,
+        cells: &[CellRef],
+        rows: &BTreeSet<u32>,
+        formula_written: bool,
+    ) -> Result<()> {
+        self.calc.formulas_written |= formula_written;
+        if self.calc.store.is_none() && !(self.calc.formulas_written || self.holds_formula()) {
+            return Ok(());
+        }
+        if self.calc.broken.is_some() {
+            return Ok(());
+        }
+        let fresh = self.calc.store.is_none();
+        if fresh {
+            match self.build_store() {
+                Ok(store) => self.calc.store = Some(store),
+                Err(error) => {
+                    self.calc.broken = Some(error.to_string());
+                    return Ok(());
+                }
+            }
+        } else {
+            let mut patched = BTreeMap::new();
+            for &row in rows {
+                let sheet = Worksheet {
+                    workbook: &*self,
+                    position,
+                };
+                patched.insert(row, sheet.calc_rows(row, row)?);
+            }
+            let store = self.calc.store.as_mut().expect("a store");
+            for (row, mut read) in patched {
+                match read.remove(&row) {
+                    Some(cells) => store.data.sheets[position].rows.insert(row, cells),
+                    None => store.data.sheets[position].rows.remove(&row),
+                };
+            }
+        }
+        let store = self.calc.store.as_mut().expect("a store");
+        for &cell in cells {
+            let at = address(position, cell);
+            let formula = {
+                let cells = store.data.sheets[position].rows.get(&cell.row);
+                cells
+                    .and_then(|cells| {
+                        cells
+                            .binary_search_by_key(&cell.column, |c| c.0)
+                            .ok()
+                            .map(|i| &cells[i].1)
+                    })
+                    .and_then(|stored| stored.formula.clone())
+            };
+            match formula {
+                Some(formula) if !fresh => store.calc.update_source(at, Some(formula)),
+                None if !fresh && store.calc.has_formula(at) => store.calc.update_source(at, None),
+                _ => store.calc.mark_dirty(&[at]),
+            }
+        }
+        if self.calc.mode == Calculation::Automatic {
+            self.calculate(false, CalcOptions::default())?;
+        } else {
+            self.calc.pending = true;
+        }
+        Ok(())
+    }
+
+    fn calculate(&mut self, volatile: bool, mut options: CalcOptions) -> Result<Recalculation> {
+        if let Some(message) = &self.calc.broken {
+            return Err(Error::Refused(format!(
+                "the cells cannot be read for a calculation: {message}"
+            )));
+        }
+        if self.calc.store.is_none() {
+            if !(self.holds_formula() || self.calc.formulas_written) {
+                return Ok(Recalculation::default());
+            }
+            self.calc.store = Some(self.build_store()?);
+        }
+        let mut store = self.calc.store.take().expect("a store");
+        options.everything |= std::mem::take(&mut self.calc.first_complete);
+        let outcome = {
+            let view = View {
+                workbook: &*self,
+                data: &store.data,
+            };
+            if volatile {
+                store.calc.recalculate(&view, &options)
+            } else {
+                store.calc.recalculate_dirty(&view, &options)
+            }
+        };
+        let applied = self.write_outcome(&mut store, &outcome);
+        self.calc.store = Some(store);
+        self.calc.pending = false;
+        applied?;
+        if !outcome.skipped.is_empty() || !EXCEL_KEEPS_COMPUTED_VALUES {
+            self.require_calculation();
+        }
+        let name = |cell: CellAddress| self.sheets[cell.sheet as usize].name.clone();
+        Ok(Recalculation {
+            computed: outcome.computed,
+            changed: outcome.values.len(),
+            skipped: outcome
+                .skipped
+                .iter()
+                .map(|skipped| Skipped {
+                    sheet: name(skipped.cell),
+                    cell: cell_ref(skipped.cell),
+                    reason: skipped.reason.clone(),
+                })
+                .collect(),
+            cycles: outcome
+                .cycles
+                .iter()
+                .map(|cycle| {
+                    cycle
+                        .iter()
+                        .map(|cell| CellLocation {
+                            sheet: name(*cell),
+                            cell: cell_ref(*cell),
+                        })
+                        .collect()
+                })
+                .collect(),
+        })
+    }
+
+    /// Stages the values of an outcome as the cached values of their cells,
+    /// and the new ranges of the dynamic arrays that spilled.
+    fn write_outcome(&mut self, store: &mut Store, outcome: &calc::Outcome) -> Result<()> {
+        let mut by_row: BTreeMap<(u32, u32), Vec<(u32, &calc::Value)>> = BTreeMap::new();
+        for (at, value) in &outcome.values {
+            by_row
+                .entry((at.sheet, at.row))
+                .or_default()
+                .push((at.column, value));
+        }
+        let mut touched: BTreeMap<u32, CellRange> = BTreeMap::new();
+        for ((sheet, number), items) in by_row {
+            let position = sheet as usize;
+            let mut sheet_mut = WorksheetMut {
+                workbook: self,
+                position,
+            };
+            let prefix = sheet_mut.prefix()?;
+            let mut rows = sheet_mut.rows_in(number, number)?;
+            let before = rows.get(&number).cloned();
+            let row = rows.remove(&number).unwrap_or_else(|| {
+                let mut tag = Tag::new(&qualified(&prefix, "row"));
+                tag.set("r", Some(&(number + 1).to_string()));
+                CT_Row {
+                    tag,
+                    children: Vec::new(),
+                }
+            });
+            let mut row = row;
+            let index = RowIndex::new(&row);
+            let (mut added, mut removed) = (Vec::new(), Vec::new());
+            for (column, value) in items {
+                match index.columns.get(&column) {
+                    Some(&child) => {
+                        let RowChild::Cell(cell) = &mut row.children[child] else {
+                            continue;
+                        };
+                        set_cached(cell, value, &prefix);
+                        if matches!(value, calc::Value::Empty) && is_bare(cell) {
+                            removed.push(child);
+                        }
+                    }
+                    None if !matches!(value, calc::Value::Empty) => {
+                        let at = CellRef::new(number, column);
+                        let mut tag = Tag::new(&qualified(&prefix, "c"));
+                        tag.set("r", Some(&at.to_string()));
+                        let style = sheet_mut.read().absent_style(Some(&row), column)?;
+                        if style != 0 {
+                            tag.set("s", Some(&style.to_string()));
+                        }
+                        let mut cell = CT_Cell {
+                            tag,
+                            children: Vec::new(),
+                        };
+                        set_cached(&mut cell, value, &prefix);
+                        added.push((column, cell));
+                        let range = CellRange::new(at, at);
+                        touched
+                            .entry(sheet)
+                            .and_modify(|t| *t = crate::write::union(*t, range))
+                            .or_insert(range);
+                    }
+                    None => {}
+                }
+                let stored = store.data.sheets[position]
+                    .rows
+                    .get(&number)
+                    .and_then(|cells| {
+                        cells
+                            .binary_search_by_key(&column, |c| c.0)
+                            .ok()
+                            .map(|i| cells[i].1.formula.clone())
+                    });
+                let formula = stored.flatten();
+                let value = value.clone();
+                let keep = formula.is_some() || !matches!(value, calc::Value::Empty);
+                store.data.set(
+                    position,
+                    number,
+                    column,
+                    keep.then_some(Stored { value, formula }),
+                );
+            }
+            if !added.is_empty() || !removed.is_empty() {
+                rebuild_row(&mut row, number, added, &removed, index.ascending);
+            }
+            widen_spans(&mut row);
+            sheet_mut.stage_rows(vec![(number, before, row)]);
+        }
+        for (sheet, range) in touched {
+            WorksheetMut {
+                workbook: self,
+                position: sheet as usize,
+            }
+            .widen_dimension(range)?;
+        }
+        for spill in &outcome.spills {
+            self.write_spill(store, spill)?;
+        }
+        Ok(())
+    }
+
+    /// The `ref` of a dynamic array formula, as its spill now is.
+    fn write_spill(&mut self, store: &mut Store, spill: &calc::SpillResult) -> Result<()> {
+        let anchor = spill.anchor;
+        let position = anchor.sheet as usize;
+        let at = cell_ref(anchor);
+        let range = match spill.new {
+            Some(new) => CellRange::new(
+                CellRef::new(new.first_row, new.first_column),
+                CellRef::new(new.last_row, new.last_column),
+            ),
+            None => CellRange::new(at, at),
+        };
+        let mut sheet_mut = WorksheetMut {
+            workbook: self,
+            position,
+        };
+        let mut rows = sheet_mut.rows_in(anchor.row, anchor.row)?;
+        let Some(row) = rows.get_mut(&anchor.row) else {
+            return Ok(());
+        };
+        let before = row.clone();
+        let reference = if range.first == range.last {
+            at.to_string()
+        } else {
+            range.to_string()
+        };
+        let mut changed = false;
+        for (column, cell) in crate::read::columns_mut(row) {
+            if column != anchor.column {
+                continue;
+            }
+            for child in &mut cell.children {
+                if let CellChild::Formula(formula) = child
+                    && formula.t() == "array"
+                    && formula.tag.get("ref").as_deref() != Some(reference.as_str())
+                {
+                    formula.tag.set("ref", Some(&reference));
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        let after = rows.remove(&anchor.row).expect("the row");
+        sheet_mut.stage_rows(vec![(anchor.row, Some(before), after)]);
+        let entry = &mut self.sheets[position];
+        let formula = RangeFormula {
+            cell: at,
+            range,
+            kind: RangeFormulaKind::Array,
+            volatile: false,
+        };
+        if let Some(lookup) = entry.ranges.get_mut() {
+            lookup.remove(at);
+            lookup.insert(&formula);
+        }
+        entry.array_edits.insert(at, Some(formula));
+        if let Some(cells) = store.data.sheets[position].rows.get_mut(&anchor.row)
+            && let Ok(found) = cells.binary_search_by_key(&anchor.column, |c| c.0)
+            && let Some(source) = &mut cells[found].1.formula
+        {
+            source.kind = FormulaKind::Dynamic {
+                range: Some(area_of(range)),
+            };
+        }
+        Ok(())
+    }
+}
+
+/// Replaces the cached value of a cell: `v` and `t`, nothing else.
+fn set_cached(cell: &mut CT_Cell, value: &calc::Value, prefix: &str) {
+    cell.children
+        .retain(|child| !matches!(child, CellChild::Value(_) | CellChild::InlineString(_)));
+    cell.tag.set("t", None);
+    let text = match value {
+        calc::Value::Empty => return,
+        calc::Value::Number(number) => format_f64(*number),
+        calc::Value::Text(text) => {
+            cell.tag.set("t", Some("str"));
+            text.clone()
+        }
+        calc::Value::Bool(boolean) => {
+            cell.tag.set("t", Some("b"));
+            if *boolean { "1" } else { "0" }.to_owned()
+        }
+        calc::Value::Error(error) => {
+            cell.tag.set("t", Some("e"));
+            error.code().to_owned()
+        }
+        calc::Value::Array(array) => return set_cached(cell, array.get(0, 0), prefix),
+    };
+    let element = CellChild::Value(TextElement {
+        tag: Tag::new(&qualified(prefix, "v")),
+        text,
+    });
+    // After the formula, before the rest.
+    let at = cell
+        .children
+        .iter()
+        .position(|child| matches!(child, CellChild::Formula(_)))
+        .map_or(0, |at| at + 1);
+    cell.children.insert(at, element);
+}
+
+fn table_info(table: &Element, sheet: usize) -> Option<(String, calc::TableInfo)> {
+    let range = CellRange::parse(&table.tag.get("ref")?)?;
+    let headers = table.tag.u32("headerRowCount").unwrap_or(1);
+    let totals = table.tag.u32("totalsRowCount").unwrap_or(0);
+    let columns: Vec<String> = table
+        .child("tableColumns")?
+        .elements_named("tableColumn")
+        .map(|column| xstring::decode(&column.tag.get("name").unwrap_or_default()).into_owned())
+        .collect();
+    let area = area_of(range);
+    let rows = |first: u32, last: u32| calc::Area {
+        first_row: first,
+        last_row: last,
+        ..area
+    };
+    let data_first = area.first_row + headers;
+    let data_last = area.last_row.checked_sub(totals)?;
+    if data_first > data_last || area.last_column >= MAX_COLUMNS {
+        return None;
+    }
+    Some((
+        table
+            .tag
+            .get("displayName")
+            .or_else(|| table.tag.get("name"))?,
+        calc::TableInfo {
+            sheet,
+            header: (headers > 0).then(|| rows(area.first_row, area.first_row + headers - 1)),
+            data: rows(data_first, data_last),
+            totals: (totals > 0).then(|| rows(data_last + 1, area.last_row)),
+            columns,
+        },
+    ))
+}
+
+impl<'a> Worksheet<'a> {
+    /// The cells of rows `first..=last` that hold something, as the
+    /// evaluator reads them.
+    pub(crate) fn calc_rows(
+        &self,
+        first: u32,
+        last: u32,
+    ) -> Result<BTreeMap<u32, Vec<(u32, Stored)>>> {
+        let mut found = BTreeMap::new();
+        let mut groups: std::collections::HashMap<u32, Arc<str>> = Default::default();
+        let (_, index) = self.index()?;
+        for (number, row) in self.rows_in(first, last)? {
+            let mut cells = Vec::new();
+            for (column, cell) in crate::read::columns(&row) {
+                if !crate::read::holds_content(cell) {
+                    continue;
+                }
+                let at = CellAddress::new(self.position, number, column);
+                let value = self.cached_value(cell, CellRef::new(number, column))?;
+                let shared = match cell.formula().filter(|formula| formula.t() == "shared") {
+                    Some(formula) => {
+                        let master = formula
+                            .si()
+                            .and_then(|si| index.shared_formulas.get(&si).map(|m| (si, m)))
+                            .ok_or_else(|| Error::MalformedPart {
+                                part: self.entry().part.clone(),
+                                message: format!("cell {} is a member of a shared formula the sheet does not hold", cell_ref(at)),
+                            })?;
+                        let text = groups
+                            .entry(master.0)
+                            .or_insert_with(|| master.1.text.as_str().into())
+                            .clone();
+                        Some((address(self.position, master.1.cell), text))
+                    }
+                    None => None,
+                };
+                cells.push((column, Stored::of(cell, at, &value, shared)));
+            }
+            cells.sort_by_key(|cell| cell.0);
+            if !cells.is_empty() {
+                found.insert(number, cells);
+            }
+        }
+        Ok(found)
+    }
+}

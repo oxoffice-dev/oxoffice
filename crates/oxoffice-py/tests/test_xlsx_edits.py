@@ -141,3 +141,22 @@ def test_a_refused_edit_raises_xlsx_error_and_drop_cached_values_reaches_every_s
         path.unlink()
     again = oxlsx.Workbook.from_encrypted_bytes(wb.to_encrypted_bytes("pw", drop_cached_values=True), "pw")
     assert again.sheet("Budget").cell("F4").value is None
+
+
+def test_an_edit_calculates_what_reads_it_and_recalculate_tells_what_it_could_not():
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    ws.write("A1", [[2, oxlsx.Formula("A1*3"), oxlsx.Formula("MYFUNCTION(A1)")]])
+    assert ws.cell("B1").value == 6.0
+    ws.set_value("A1", 5)
+    assert ws.cell("B1").value == 15.0
+    assert wb.calculation == "automatic"
+    wb.calculation = "manual"
+    ws.set_value("A1", 7)
+    assert ws.cell("B1").value == 15.0 and ws.cell("B1").stale
+    result = wb.recalculate()
+    assert (result.computed, result.changed) == (1, 1)
+    assert result.skipped == [("Sheet1!C1", "MYFUNCTION is not computed yet")]
+    assert ws.cell("B1").value == 21.0
+    with pytest.raises(ValueError, match="automatic"):
+        wb.calculation = "sometimes"

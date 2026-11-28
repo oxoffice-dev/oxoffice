@@ -58,10 +58,15 @@ crates/
   # SpreadsheetML
   oxoffice-xlsx-formula  formula tokens, stored and displayed forms, shared
                          formula members moved, the syntax check, the
-                         function table (prefixes, argument counts), how
-                         large a result is, read from its formula, and the
-                         reference-rewrite module (what a formula becomes
-                         when a sheet, a table or a name changes)
+                         function table (prefixes, argument counts), the public
+                         parse tree (`Formula::parse`), how large a result is,
+                         read from its formula, and the reference-rewrite
+                         module (what a formula becomes when a sheet, a table
+                         or a name changes)
+  oxoffice-xlsx-calc     the formula evaluator: the dependency graph over the
+                         parse tree of -formula, recalculation of what an edit
+                         dirtied, change pruning, cycles, array spills, the
+                         function registry; no I/O (the facade is its `Source`)
   oxoffice-xlsx-oxml     the parts of a workbook: workbook, shared strings,
                          styles, worksheets (the row index and the splice
                          writer, column widths, frozen panes), page setup,
@@ -136,6 +141,7 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   cached value too, for LibreOffice); a package signature the save no
   longer matches is marked invalidated, as docx and pptx do; a workbook
   nobody edited saves as it was read
+<<<<<<< HEAD
   sheet changes (sheet_ops.rs): a change is planned before it is made: each
   part that holds a reference is found by the registry of holders
   (holders.toml: its element or attribute, what it holds, what a rename, a
@@ -149,6 +155,18 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   parts that go relate to), the workbook part's sheet and name records
   (`localSheetId`, the tab the workbook opens on). A holder nobody decided
   about fails the corpus walk of the registry
+=======
+  calculation: the first edit of a workbook that holds formulas (or an explicit
+  recalculate) reads every cell once into a store and builds the graph of
+  oxoffice-xlsx-calc over it, a shared formula group parsed once; an edit
+  patches the rows it wrote, gives the graph the cells it changed and ends with
+  the calculation of what they dirtied (automatic, as Excel; `Manual` keeps
+  them for recalculate); the values come back as cached `v` and `t` of the
+  formulas' cells (only the rows whose value changed are staged), a dynamic
+  array's range as its `ref` and the cells it fills as plain values; a formula
+  the evaluator lacks keeps its old value, as does every formula that reads
+  it, and the save asks Excel to calculate the workbook on open
+>>>>>>> 3bf14136 (feat(xlsx): formula evaluator core)
   new workbook: Workbook::new assembles a package from text files and the
   package writer's sorted entries and fixed ZIP date give the same bytes
   every time

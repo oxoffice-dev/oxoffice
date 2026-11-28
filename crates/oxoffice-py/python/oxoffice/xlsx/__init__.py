@@ -28,6 +28,15 @@ Write values, dates and formulas, styles and number formats, a CSV::
     ws.import_csv("north,12\\nsouth,7\\n", at="A50")
     wb.save("edited.xlsx")
 
+An edit calculates the formulas it changes and the formulas that read them
+(`wb.calculation = "manual"` keeps them for `wb.recalculate()`); a formula the
+evaluator does not compute yet keeps its old value and Excel calculates it on
+open::
+
+    ws.set_value("B2", 4)                            # D2 now holds B2 * C2
+    result = wb.recalculate()                        # also the volatile formulas
+    print(result.computed, result.skipped)           # 1 [("Sheet1!G2", "INDIRECT is not computed yet")]
+
 Make a workbook, add a sheet, set the widths of columns, the heights of rows
 and the frozen panes::
 
@@ -92,6 +101,7 @@ from ._native import (  # noqa: E402
     PageMargins,
     PageSetup,
     Protection,
+    Recalculation,
     Reply,
     Style,
     Workbook,
@@ -122,6 +132,7 @@ __all__ = [
     "PageMargins",
     "PageSetup",
     "Protection",
+    "Recalculation",
     "Reply",
     "SheetChange",
     "Style",

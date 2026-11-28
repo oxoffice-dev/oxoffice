@@ -823,7 +823,7 @@ fn write_content(cell: &mut CT_Cell, at: CellRef, content: &Written<'_>, prefix:
 }
 
 /// Whether a cell says nothing but where it is: no style, no content.
-fn is_bare(cell: &CT_Cell) -> bool {
+pub(crate) fn is_bare(cell: &CT_Cell) -> bool {
     cell.children.is_empty() && cell.tag.attributes_except(&["r"]).is_empty()
 }
 
@@ -1964,6 +1964,17 @@ impl WorksheetMut<'_> {
         }
         if let Some(touched) = touched {
             self.widen_dimension(touched)?;
+        }
+        // The graph learns the cells whose content was written, and the
+        // calculation they dirtied follows.
+        let cells: Vec<CellRef> = writes
+            .iter()
+            .filter(|write| write.content.is_some())
+            .map(|write| write.at)
+            .collect();
+        if changed && !cells.is_empty() {
+            self.workbook
+                .cells_written(self.position, &cells, &written_rows, formula_written)?;
         }
         Ok(())
     }

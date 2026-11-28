@@ -460,7 +460,20 @@ fn a_formula_is_written_in_its_stored_form_once_checked() {
             .unwrap_or_else(|e| panic!("{input}: {e}"));
         let saved = workbook.to_bytes().unwrap();
         let (xml, _, _) = parts(&saved);
-        assert_eq!(formula_of(&xml, "A1"), expected, "{input}");
+        // The value the calculation caches is told by the calculation's tests.
+        let written = formula_of(&xml, "A1");
+        let written = match written.find("<v>") {
+            Some(at) => format!(
+                "{}{}",
+                &written[..at],
+                &written[written.find("</v>").unwrap() + 4..]
+            ),
+            None => written,
+        };
+        let written = [r#" t="e""#, r#" t="str""#, r#" t="b""#]
+            .iter()
+            .fold(written, |text, attribute| text.replacen(attribute, "", 1));
+        assert_eq!(written, expected, "{input}");
         // A workbook without a formula until now is calculated on open.
         assert!(
             part_text(&saved, "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#),
@@ -468,7 +481,8 @@ fn a_formula_is_written_in_its_stored_form_once_checked() {
         );
         let read = Workbook::from_bytes(&saved).unwrap();
         let cell = read.sheet_at(0).unwrap().cell("A1").unwrap();
-        assert!(cell.stale && cell.value == Value::Empty, "{input}");
+        // Excel is still asked to calculate it (oracle Q10 is open).
+        assert!(cell.stale, "{input}");
     }
     // What Excel would repair is refused with a plain message, and nothing
     // changes.
@@ -773,7 +787,7 @@ fn a_write_into_a_shared_formula_group_turns_its_other_cells_into_plain_formulas
             )),
             Op::Formula("B1", "1", PLAIN),
             sheet(concat!(
-                r#"<sheetData><row r="1"><c r="B1"><f>1</f></c><c r="C1"><f>$A1+B$1</f><v>1</v></c></row>"#,
+                r#"<sheetData><row r="1"><c r="B1"><f>1</f><v>1</v></c><c r="C1"><f>$A1+B$1</f><v>1</v></c></row>"#,
                 r#"<row r="2"><c r="B2"><f>$A2+A$1</f><v>1</v></c><c r="C2"><f>$A2+B$1</f><v>1</v></c></row></sheetData>"#
             )),
         ),
@@ -1496,6 +1510,11 @@ fn edited_cell(original: &[u8], path: &str) -> Result<(), String> {
         .unwrap()
         .relationship_id()
         .to_owned();
+    // Calculated on edit, the rows that read the cell change too: this
+    // checks what the edit itself costs.
+    workbook
+        .set_calculation(oxoffice_xlsx::Calculation::Manual)
+        .map_err(|e| e.to_string())?;
     workbook
         .sheet_at_mut(position)
         .unwrap()

@@ -148,6 +148,23 @@ class Workbook:
         """Whether the cached values of formulas may be out of date: the file asks for a recalculation on open,
         or an edit since the workbook was opened changed a workbook that holds a formula."""
 
+    @property
+    def calculation(self) -> Literal["automatic", "manual"]:
+        """When the formulas are calculated: after each edit call (``"automatic"``) or when ``recalculate()`` is called.
+
+        Setting ``"automatic"`` calculates what manual edits changed.
+        """
+
+    @calculation.setter
+    def calculation(self, mode: Literal["automatic", "manual"]) -> None: ...
+    def recalculate(self, *, everything: bool = False, now: datetime.datetime | None = None) -> Recalculation:
+        """Calculates what edits changed and the volatile formulas, and writes the values as cached values.
+
+        ``everything`` calculates every formula, ``now`` is the time ``TODAY`` and ``NOW`` read. A formula the
+        evaluator does not compute yet keeps its old value, as does every formula that reads it; the save asks
+        Excel to calculate them on open.
+        """
+
     def to_markdown(self) -> str:
         """The workbook as Markdown: ``## <name>`` and a table per sheet, hidden ones included.
 
@@ -436,6 +453,25 @@ class Cell:
     @property
     def duration(self) -> datetime.timedelta | None:
         """The number as a duration when its format shows one (``[h]:mm``, ``[mm]:ss``); ``None`` when negative."""
+
+class Recalculation:
+    """What a calculation did."""
+
+    @property
+    def computed(self) -> int:
+        """The formulas calculated."""
+
+    @property
+    def changed(self) -> int:
+        """The cells whose cached value changed, spilled cells included."""
+
+    @property
+    def skipped(self) -> list[tuple[str, str]]:
+        """The formulas that keep their old value: ``("Sheet1!B2", "INDIRECT is not computed yet")``."""
+
+    @property
+    def cycles(self) -> list[list[str]]:
+        """The circular references found, each a list of cells such as ``"Sheet1!A1"``."""
 
 class Comment:
     """A note or a comment thread on a cell."""

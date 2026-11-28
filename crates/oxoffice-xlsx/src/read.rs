@@ -77,9 +77,10 @@ impl Workbook {
     /// manual and was not run at the last save, or an edit changed a
     /// workbook that holds a formula (which then asks for the calculation).
     pub fn recalculation_needed(&self) -> bool {
-        self.workbook.calc_pr().is_some_and(|calc| {
-            calc.full_calc_on_load() || (calc.calc_mode() == "manual" && !calc.calc_on_save())
-        })
+        self.calc.pending
+            || self.workbook.calc_pr().is_some_and(|calc| {
+                calc.full_calc_on_load() || (calc.calc_mode() == "manual" && !calc.calc_on_save())
+            })
     }
 
     /// The part the first workbook relationship of `rel_type` names.
@@ -244,6 +245,20 @@ pub(crate) fn columns(row: &CT_Row) -> Vec<(u32, &CT_Cell)> {
         };
         if new {
             highest = Some(highest.map_or(column, |highest| highest.max(column)));
+            cells.push((column, cell));
+        }
+    }
+    cells
+}
+
+/// The cells of a row with their 0-based columns, to change.
+pub(crate) fn columns_mut(row: &mut CT_Row) -> Vec<(u32, &mut CT_Cell)> {
+    let mut next = 0;
+    let mut cells = Vec::new();
+    for child in &mut row.children {
+        if let oxoffice_xlsx_oxml::worksheet::RowChild::Cell(cell) = child {
+            let column = cell.r().map_or(next, |r| r.column);
+            next = column + 1;
             cells.push((column, cell));
         }
     }
@@ -504,7 +519,10 @@ impl<'a> SheetReader<'a> {
             stored_formula: stored,
             formula_kind: kind,
             array_range,
-            stale: computed && (self.recalculation || volatile),
+            stale: computed
+                && (self.recalculation
+                    || volatile
+                    || self.sheet.workbook.is_skipped(self.sheet.position, address)),
             number_format: format.style.number_format.clone(),
             style: Arc::clone(&format.style),
             value,
@@ -665,6 +683,11 @@ impl<'a> Worksheet<'a> {
             sheet: self.name().to_owned(),
             kind: self.kind(),
         })
+    }
+
+    /// The value a cell stores, as the calculation reads it.
+    pub(crate) fn cached_value(&self, cell: &CT_Cell, at: CellRef) -> Result<Value> {
+        self.reader()?.value(cell, at)
     }
 
     /// The cell at `reference` (`B3`, `$B$3`): its value, formula,

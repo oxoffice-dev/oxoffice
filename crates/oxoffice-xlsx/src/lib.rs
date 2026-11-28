@@ -26,8 +26,11 @@
 //! stored as Excel stores them), clears, bulk writes, CSV imports, styles and
 //! number formats; a write into a shared formula's range keeps the other
 //! cells' formulas, and what Excel would repair is refused with nothing
-//! changed. There is no evaluator: an edited workbook that holds a formula
-//! asks Excel to calculate it on open, and its cached values read as stale.
+//! changed. An edit calculates the formulas it changes and the ones that
+//! read the cells it wrote ([`Calculation`], [`Workbook::recalculate`]);
+//! a formula the evaluator cannot calculate keeps its old value
+//! ([`Recalculation::skipped`]), and an edited workbook that holds a formula
+//! still asks Excel to calculate it on open.
 //!
 //! ```no_run
 //! use oxoffice_xlsx::Workbook;
@@ -65,6 +68,7 @@ mod open;
 mod page_setup;
 mod ranges;
 mod read;
+mod recalc;
 mod save;
 mod sheet;
 mod sheet_ops;
@@ -90,12 +94,14 @@ pub use diff::{
 pub use edit::WorksheetMut;
 pub use format::StylePatch;
 pub use oxoffice_numfmt::DateTime;
+pub use oxoffice_xlsx_calc::CalcOptions;
 pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
 pub use page_setup::{
     CellComments, HeaderFooter, Orientation, PageBreak, PageMargins, PageOrder, PageSetup,
     PrintErrors,
 };
 pub use read::MAX_BULK_CELLS;
+pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
 pub use save::{SaveOptions, WorkbookClass};
 pub use sheet::{SheetKind, SheetState, Worksheet};
 pub use style::{
@@ -254,6 +260,8 @@ pub struct Workbook {
     /// The parts edits write that cells do not read, and the indexes that
     /// find what the parts hold.
     edit: write::EditParts,
+    /// What calculates the formulas.
+    calc: recalc::CalcState,
 }
 
 impl Workbook {

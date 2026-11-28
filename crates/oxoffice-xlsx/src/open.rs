@@ -92,6 +92,9 @@ impl Workbook {
                 message: error.to_string(),
             })?;
         let sheets = SheetEntry::resolve(&package, &workbook_part, &workbook)?;
+        let asks_to_calculate = workbook.calc_pr().is_some_and(|calc| {
+            calc.full_calc_on_load() || (calc.calc_mode() == "manual" && !calc.calc_on_save())
+        });
         let signature_invalid = signature::known_invalid_on_open(&package);
         let signature_baseline = signature::baseline(&package);
         Ok(Workbook {
@@ -108,6 +111,7 @@ impl Workbook {
             signature_baseline,
             read: Default::default(),
             edit: Default::default(),
+            calc: crate::recalc::CalcState::opened(asks_to_calculate),
         })
     }
 }

@@ -1493,6 +1493,7 @@ dependencies = [
  "oxoffice-numfmt",
  "oxoffice-opc",
  "oxoffice-xlsx",
+ "oxoffice-xlsx-calc",
  "oxoffice-xlsx-formula",
  "oxoffice-xlsx-oxml",
  "oxoffice-xml-test",
@@ -1500,6 +1501,15 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "oxoffice-xlsx-calc"
+version = "0.9.0"
+dependencies = [
+ "oxoffice-numfmt",
+ "oxoffice-xlsx-calc",
+ "oxoffice-xlsx-formula",
 ]
 
 [[package]]

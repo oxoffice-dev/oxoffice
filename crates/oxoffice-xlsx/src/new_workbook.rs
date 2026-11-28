@@ -79,6 +79,7 @@ impl Workbook {
     /// sheet names that Excel writes again at its next save. It is
     /// [`Workbook::insert_sheet`] at the end.
     pub fn add_sheet(&mut self, name: &str) -> Result<WorksheetMut<'_>> {
+        self.calc.invalidate();
         let at = self.sheets.len();
         self.insert_sheet(name, at)
     }
