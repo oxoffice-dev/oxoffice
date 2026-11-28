@@ -379,7 +379,9 @@ class Worksheet:
         """The rows the sheet writes with a height, a state, an outline level or a style of their own, by row."""
 
     def row_dimension(self, rows: str) -> RowDimension:
-        """The rows ``rows`` names (``"3"`` or ``"2:5"``), in points. Rows that do not read alike raise."""
+        """The rows ``rows`` names (``"3"`` or ``"2:5"``, 1-based labels), in points; ``.row`` and ``.last`` of the result
+        are 0-based. A row of a ``zero_height`` sheet that is not written reads hidden. Rows that do not read alike
+        raise."""
 
     @property
     def hidden_rows(self) -> list[HiddenRow]:
@@ -766,7 +768,7 @@ class SheetFormat:
 
     @property
     def default_column_width(self) -> float:
-        """In characters."""
+        """In characters, read as ``ColumnDimension.width`` is (a Mac default of 8.83203125 reads 8.14)."""
     @property
     def default_row_height(self) -> float:
         """In points."""
@@ -789,10 +791,12 @@ class ColumnDimension:
     def last(self) -> int: ...
     @property
     def width(self) -> float | None:
-        """In characters; ``None`` when the run writes none and the columns take the sheet's default."""
+        """In characters, under the rule of 5 pixels of padding on a 7-pixel digit (Calibri 11 / Arial 10, Windows):
+        exact for files written by ``set_column_width`` or by Windows Excel on those fonts, approximate (about
+        0.2) for another Normal font. ``None`` when the run writes none and the columns take the sheet's default."""
     @property
     def stored_width(self) -> float | None:
-        """The width as the file stores it, with the padding, in 256ths of a digit."""
+        """The file's own value, with the padding, in 256ths of a digit: exact."""
     @property
     def custom_width(self) -> bool: ...
     @property
@@ -811,7 +815,12 @@ class RowDimension:
     """A row, 0-based."""
 
     @property
-    def row(self) -> int: ...
+    def row(self) -> int:
+        """The first row, 0-based (the binding's convention: A1-style labels go in, 0-based indexes come out, so
+        ``row_dimension("3").row == 2``)."""
+    @property
+    def last(self) -> int:
+        """The last row asked for, 0-based; equal to ``row`` for a listed row."""
     @property
     def height(self) -> float | None:
         """In points; ``None`` when the row writes none and takes the sheet's default."""

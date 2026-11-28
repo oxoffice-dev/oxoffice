@@ -58,6 +58,7 @@ pub struct PyColumnDimension {
 #[derive(Clone, PartialEq)]
 pub struct PyRowDimension {
     row: u32,
+    last: u32,
     height: Option<f64>,
     custom_height: bool,
     hidden: bool,
@@ -140,6 +141,7 @@ impl From<&RowDimension> for PyRowDimension {
     fn from(row: &RowDimension) -> Self {
         PyRowDimension {
             row: row.row,
+            last: row.last,
             height: row.height,
             custom_height: row.custom_height,
             hidden: row.hidden,

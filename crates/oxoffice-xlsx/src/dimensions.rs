@@ -26,7 +26,9 @@ pub struct SheetFormat {
     /// The width of a column no `col` gives a width, in characters:
     /// `defaultColWidth` when the sheet writes it, else `baseColWidth` (8 by
     /// default) with the padding Excel adds, which is the 8.43 of a new
-    /// sheet.
+    /// sheet. Read as [`ColumnDimension::width`] is: approximate for a file
+    /// whose Normal font is not a 7-pixel digit (a Mac default of
+    /// `8.83203125` reads `8.14`).
     pub default_column_width: f64,
     /// The height of a row that writes no `ht`, in points
     /// (`defaultRowHeight`, 15 when absent).
@@ -49,14 +51,20 @@ pub struct ColumnDimension {
     pub first: u32,
     /// The last column of the run, 0-based.
     pub last: u32,
-    /// The width in characters (what `set_column_width` takes), `None` when
+    /// The width in characters (what `set_column_width` takes), under the
+    /// rule of five pixels of padding on a 7-pixel digit (Calibri 11 or
+    /// Arial 10 at 96 dpi): exact for a file written by `set_column_width`
+    /// or by Windows Excel on those fonts, approximate (about 0.2
+    /// character) for any other Normal font, and low by about 0.7 for a
+    /// producer that stores characters without the padding. Use
+    /// `stored_width` and the Normal font for anything exact. `None` when
     /// the `col` writes none and the columns take
     /// [`SheetFormat::default_column_width`]. A width written without
     /// `customWidth` (an automatic fit, a column Excel gave a style) is
     /// given, with `custom_width` false.
     pub width: Option<f64>,
-    /// The width as the file stores it, with the padding and in 256ths of a
-    /// digit, for what needs the exact value.
+    /// The file's own value, with the padding and in 256ths of a digit:
+    /// exact.
     pub stored_width: Option<f64>,
     /// `customWidth`: the width was set by hand.
     pub custom_width: bool,
@@ -92,7 +100,8 @@ impl ColumnDimension {
 /// Why a row is hidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HiddenBy {
-    /// Hidden by hand or by a collapsed group: `SUBTOTAL` 1 to 11 count it,
+    /// Hidden by hand or by a collapsed outline group (a hidden row with an
+    /// outline level is always this, even inside a filtered range): `SUBTOTAL` 1 to 11 count it,
     /// 101 to 111 do not.
     Manual,
     /// Hidden under a filter that has a criterion: no `SUBTOTAL` counts it.
@@ -112,8 +121,12 @@ impl HiddenBy {
 /// A row the sheet writes with something to say about its size or state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowDimension {
-    /// The row, 0-based.
+    /// The row, 0-based; the first of the rows a `row_dimension("2:5")`
+    /// call names.
     pub row: u32,
+    /// The last row of the run, `row` for a row listed by
+    /// [`Worksheet::row_dimensions`].
+    pub last: u32,
     /// The height in points (what `set_row_height` takes), `None` when the
     /// row writes none and takes [`SheetFormat::default_row_height`]. A
     /// height written without `customHeight` (the font made the row taller)
@@ -137,6 +150,7 @@ impl RowDimension {
     fn unwritten(row: u32) -> Self {
         RowDimension {
             row,
+            last: row,
             height: None,
             custom_height: false,
             hidden: false,
@@ -235,7 +249,9 @@ impl Worksheet<'_> {
     /// The `col` runs the sheet writes, in the order written: widths,
     /// hidden columns, outline levels and styles. A column no run names
     /// takes the sheet's defaults ([`Worksheet::sheet_format`]); none for a
-    /// sheet that holds no cells.
+    /// sheet that holds no cells. A `col` that names no column of the grid
+    /// (`min` above `max`, past column 16384) is left out, as the sheet
+    /// keeps it verbatim.
     pub fn column_dimensions(&self) -> Result<Vec<ColumnDimension>> {
         if self.require_cells().is_err() {
             return Ok(Vec::new());
@@ -315,14 +331,39 @@ impl Worksheet<'_> {
                 .elements_named("filterColumn")
                 .any(|column| column.elements().next().is_some())
         };
-        let data_rows = |filter: &Element| -> Option<(u32, u32)> {
+        // `filterMode` is the sheet's own "a filter is applied" flag: with
+        // it a filter without a criterion still counts (an advanced filter
+        // keeps its range in the `_FilterDatabase` name, with no
+        // `autoFilter`).
+        let applied = self
+            .root_child("sheetPr")?
+            .and_then(|pr| pr.tag.bool("filterMode"))
+            .unwrap_or(false);
+        let below_header = |range: CellRange| {
+            (range.last.row > range.first.row).then_some((range.first.row + 1, range.last.row))
+        };
+        let data_rows = |filter: &Element, applied: bool| -> Option<(u32, u32)> {
             let range = CellRange::parse(&filter.tag.get("ref")?)?;
-            (has_criterion(filter) && range.last.row > range.first.row)
-                .then_some((range.first.row + 1, range.last.row))
+            (applied || has_criterion(filter))
+                .then(|| below_header(range))
+                .flatten()
         };
         let mut ranges = Vec::new();
-        if let Some(filter) = self.root_child("autoFilter")? {
-            ranges.extend(data_rows(&filter));
+        match self.root_child("autoFilter")? {
+            Some(filter) => ranges.extend(data_rows(&filter, applied)),
+            None if applied => {
+                let position = u32::try_from(self.position()).ok();
+                let range = self.workbook.workbook.defined_names().find(|defined| {
+                    defined.local_sheet_id() == position
+                        && defined.name().eq_ignore_ascii_case("_xlnm._FilterDatabase")
+                });
+                let text = range.map(|defined| defined.text());
+                let parsed = text
+                    .as_deref()
+                    .and_then(|text| CellRange::parse(&text.rsplit('!').next()?.replace('$', "")));
+                ranges.extend(parsed.and_then(below_header));
+            }
+            None => {}
         }
         let workbook = self.workbook;
         for part in related_parts(&workbook.package, &self.entry().part, rel_types::TABLE) {
@@ -332,7 +373,7 @@ impl Worksheet<'_> {
                 message: error.to_string(),
             })?;
             if let Some(filter) = table.child("autoFilter") {
-                ranges.extend(data_rows(filter));
+                ranges.extend(data_rows(filter, false));
             }
         }
         Ok(ranges)
@@ -344,10 +385,12 @@ impl Worksheet<'_> {
     /// hidden nor grouped (unless [`SheetFormat::zero_height`] hides it).
     /// None for a sheet that holds no cells.
     pub fn row_dimensions(&self) -> Result<Vec<RowDimension>> {
-        self.row_dimensions_in(0, MAX_ROWS - 1)
+        self.row_dimensions_in(0, MAX_ROWS - 1, false)
     }
 
-    fn row_dimensions_in(&self, first: u32, last: u32) -> Result<Vec<RowDimension>> {
+    /// The rows written in `first..=last`; those that say nothing too when
+    /// `all`.
+    fn row_dimensions_in(&self, first: u32, last: u32, all: bool) -> Result<Vec<RowDimension>> {
         if self.require_cells().is_err() {
             return Ok(Vec::new());
         }
@@ -376,13 +419,17 @@ impl Worksheet<'_> {
                 let hidden = row.tag.bool("hidden").unwrap_or(false);
                 RowDimension {
                     row: number,
+                    last: number,
                     height: row.tag.f64("ht"),
                     custom_height: row.tag.bool("customHeight").unwrap_or(false),
                     hidden,
+                    // A row of an outline group is hidden by its group, not
+                    // by a filter: Excel does not outline filtered rows.
                     hidden_by: hidden.then(|| {
-                        if filtered
-                            .iter()
-                            .any(|&(first, last)| (first..=last).contains(&number))
+                        if row.outline_level() == 0
+                            && filtered
+                                .iter()
+                                .any(|&(first, last)| (first..=last).contains(&number))
                         {
                             HiddenBy::Filter
                         } else {
@@ -394,38 +441,52 @@ impl Worksheet<'_> {
                     style: row.custom_format().then(|| row.s()).flatten(),
                 }
             })
-            .filter(|row| !row.is_default())
+            .filter(|row| all || !row.is_default())
             .collect())
     }
 
     /// The rows `rows` names (`"3"`, or `"2:5"`): what the sheet writes of
     /// them; a row it does not write reads as unwritten (no height, not
-    /// hidden). Several rows that do not read alike are refused.
+    /// hidden, unless the sheet's `zeroHeight` hides unwritten rows).
+    /// `row` and `last` are the ends asked for. Several rows that do not read alike are refused.
     pub fn row_dimension(&self, rows: &str) -> Result<RowDimension> {
         let (first, last) = parse_row_span(rows).ok_or_else(|| {
             Error::InvalidArgument(format!("{rows:?} is not a row or rows such as 3 or 2:5"))
         })?;
         self.require_cells()?;
-        let written = self.row_dimensions_in(first, last)?;
-        let at = |row: u32| {
-            written
-                .iter()
-                .find(|written| written.row == row)
-                .cloned()
-                .unwrap_or_else(|| RowDimension::unwritten(row))
+        let written = self.row_dimensions_in(first, last, true)?;
+        let unwritten_count = u64::from(last - first + 1) - written.len() as u64;
+        let mut unwritten = RowDimension::unwritten(first);
+        if self.sheet_format()?.zero_height {
+            // The sheet hides the rows it does not write.
+            unwritten.hidden = true;
+            unwritten.hidden_by = Some(HiddenBy::Manual);
+        }
+        let found = match written.first() {
+            Some(row) if row.row == first => row.clone(),
+            _ => unwritten.clone(),
         };
-        let found = at(first);
-        if (first..=last).any(|row| {
-            at(row)
-                != RowDimension {
-                    row,
-                    ..found.clone()
-                }
-        }) {
+        let same = |row: &RowDimension| {
+            RowDimension {
+                row: first,
+                last: first,
+                ..row.clone()
+            } == RowDimension {
+                row: first,
+                last: first,
+                ..found.clone()
+            }
+        };
+        if !written.iter().all(same) || (unwritten_count > 0 && !same(&unwritten)) {
             return Err(Error::Refused(format!(
                 "the rows {rows:?} do not share their height and state: ask for one row at a time"
             )));
         }
+        let found = RowDimension {
+            row: first,
+            last,
+            ..found
+        };
         Ok(found)
     }
 
@@ -434,7 +495,9 @@ impl Worksheet<'_> {
     /// leave out the filtered rows, 101 to 111 leave out every hidden row.
     ///
     /// A row is filtered when it is a data row of an autofilter, the
-    /// sheet's or a table's, that has a criterion; a row hidden by hand
+    /// sheet's or a table's, that has a criterion, or of the filter range
+    /// of a sheet whose `filterMode` says a filter is applied (an advanced
+    /// filter keeps it in `_FilterDatabase`); a row hidden by hand
     /// inside such a range reads as filtered too, as the file does not tell
     /// them apart. Rows of a sheet whose `zeroHeight` hides every row it
     /// does not write are not listed ([`SheetFormat::zero_height`]).

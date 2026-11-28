@@ -568,14 +568,21 @@ the render model's, #725).
   7-pixel digit, to two decimals; `stored_width` gives the file's value. A width set by the setter reads back as set when
   it is a whole number of pixels (`20`, `8.43`); one between two pixels reads as the pixel Excel stored (`12.3` is
   `12.29`). A `col` that writes a width without `customWidth` (an automatic fit, a column given a style) still gives
-  it, with `custom_width` false; `None` means the file writes none and the default applies. Files from a producer whose
-  default font has another digit width read with the 7-pixel rule too.
+  it, with `custom_width` false; `None` means the file writes none and the default applies. `stored_width` is the file's
+  value and exact; `width` is exact only for files written by `set_column_width` or by Windows Excel on Calibri 11 /
+  Arial 10 (5 px padding on a 7 px digit), approximate (about 0.2 character) for another Normal font (a Mac column
+  stored `24.6640625` is 148 px of a 6 px digit, 23.83 digits, and reads `24.0`; the Mac default `8.83203125` reads
+  `8.14`) and low by about 0.7 for a producer that stores characters without padding.
 - **Height** is the stored `ht` in points, `None` when absent; `custom_height` is `customHeight`.
 - **Hidden by whom.** A hidden row is `Filter` when it is a data row (under the header row) of an autofilter that has a
-  criterion, the sheet's or a table's, else `Manual` (by hand or a collapsed group). The file does not record why a
+  criterion, the sheet's or a table's, or of the filter range of a sheet whose `sheetPr filterMode` says a filter is
+  applied (an advanced filter's `_FilterDatabase`), else `Manual` (by hand). A hidden row with an outline level is
+  `Manual` always: Excel does not outline filtered rows, and a collapsed group hides it. The file does not record why a
   row is hidden, so a row hidden by hand inside a filtered range reads as `Filter`; an autofilter with buttons and no
   criterion hides nothing by itself. `SUBTOTAL` 1 to 11 leave out `Filter` rows only, 101 to 111 every hidden row.
-  Rows a sheet with `zeroHeight` hides by not writing them are not listed (`SheetFormat::zero_height` says so).
+  Rows a sheet with `zeroHeight` hides by not writing them are not listed (`SheetFormat::zero_height` says so);
+  `row_dimension` reads such a row hidden, `Manual`. `RowDimension` has `row` and `last` as `ColumnDimension` has
+  `first` and `last`. Python takes A1-style labels and gives 0-based indexes, as `cell("F3").row` does.
 - **CLI** `oxoffice xlsx grid FILE [--sheet S]... [--json]`: per sheet the defaults, the column runs (letters) and the
   rows (from 1). **Python**: `Worksheet.sheet_format`, `column_dimensions`, `column_dimension(...)`, `row_dimensions`,
   `row_dimension(...)`, `hidden_rows`, 0-based as the rest of the binding.

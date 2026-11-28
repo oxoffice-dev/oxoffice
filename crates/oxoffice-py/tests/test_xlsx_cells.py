@@ -124,3 +124,4 @@ def test_column_widths_row_heights_and_hidden_rows_read_as_the_facade_reads_them
     sheet.set_row_height("2:3", 12.75)
     assert sheet.column_dimension("A").width == 20.0
     assert [(r.row, r.height) for r in sheet.row_dimensions] == [(1, 12.75), (2, 12.75)]
+    assert (sheet.row_dimension("2:3").row, sheet.row_dimension("2:3").last) == (1, 2)

@@ -273,6 +273,7 @@ pub fn column_dimension(column: &ColumnDimension) -> Json {
 pub fn row_dimension(row: &RowDimension) -> Json {
     json!({
         "row": row.row + 1,
+        "last": row.last + 1,
         "height": row.height,
         "custom_height": row.custom_height,
         "hidden": row.hidden,

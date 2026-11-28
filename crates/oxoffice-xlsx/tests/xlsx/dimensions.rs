@@ -131,6 +131,7 @@ fn what_a_sheet_writes_reads_as_the_producer_meant_it() {
     );
     let row = |row, height: Option<f64>, custom, hidden, outline, collapsed, style| RowDimension {
         row,
+        last: row,
         height,
         custom_height: custom,
         hidden,
@@ -164,24 +165,79 @@ fn what_a_sheet_writes_reads_as_the_producer_meant_it() {
 #[test]
 fn a_filter_with_a_criterion_hides_rows_that_hand_hidden_rows_are_told_from() {
     let rows = r#"<row r="1" hidden="1"/><row r="2" hidden="1"/><row r="3"/><row r="4" hidden="1"/><row r="5" hidden="1"/>"#;
+    let group = r#"<row r="1" hidden="1"/><row r="2" hidden="1" outlineLevel="1"/><row r="3" hidden="1" outlineLevel="1" collapsed="1"/><row r="4" hidden="1"/>"#;
+    let criterion = r#"<autoFilter ref="A1:C4"><filterColumn colId="0"><filters><filter val="x"/></filters></filterColumn></autoFilter>"#;
+    let buttons =
+        r#"<autoFilter ref="A1:C4"><filterColumn colId="0" hiddenButton="1"/></autoFilter>"#;
+    let applied = r#"<sheetPr filterMode="1"/>"#;
+    // (case, sheetPr, rows, autoFilter, defined name, manual rows, filtered rows)
     let cases = [
-        ("no filter", "", vec![0, 1, 3, 4], vec![]),
+        ("no filter", "", rows, "", false, vec![0, 1, 3, 4], vec![]),
         (
-            "a filter with a criterion: the header row stays manual, outside rows too",
-            r#"<autoFilter ref="A1:C4"><filterColumn colId="0"><filters><filter val="x"/></filters></filterColumn></autoFilter>"#,
+            "a criterion: the header row stays manual, outside rows too",
+            "",
+            rows,
+            criterion,
+            false,
             vec![0, 4],
             vec![1, 3],
         ),
         (
-            "an autofilter with only buttons hides nothing by itself",
-            r#"<autoFilter ref="A1:C4"><filterColumn colId="0" hiddenButton="1"/></autoFilter>"#,
+            "buttons only hide nothing by themselves",
+            "",
+            rows,
+            buttons,
+            false,
             vec![0, 1, 3, 4],
             vec![],
         ),
+        (
+            "a collapsed group inside a filtered range is the group's",
+            "",
+            group,
+            criterion,
+            false,
+            vec![0, 1, 2],
+            vec![3],
+        ),
+        (
+            "filterMode makes a filter without a criterion count",
+            applied,
+            rows,
+            buttons,
+            false,
+            vec![0, 4],
+            vec![1, 3],
+        ),
+        (
+            "an advanced filter keeps its range in _FilterDatabase",
+            applied,
+            rows,
+            "",
+            true,
+            vec![0, 4],
+            vec![1, 3],
+        ),
     ];
-    for (case, filter, manual, filtered) in cases {
-        let xml = format!(r#"<worksheet {MAIN}><sheetData>{rows}</sheetData>{filter}</worksheet>"#);
-        let workbook = workbook_with_sheet(&xml);
+    for (case, pr, rows, filter, name, manual, filtered) in cases {
+        let xml =
+            format!(r#"<worksheet {MAIN}>{pr}<sheetData>{rows}</sheetData>{filter}</worksheet>"#);
+        let mut workbook = workbook_with_sheet(&xml);
+        if name {
+            let mut parts = crate::support::package_parts(&workbook.to_bytes().unwrap());
+            let text = String::from_utf8(parts["xl/workbook.xml"].clone()).unwrap();
+            let names = r#"<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Sheet1!$A$1:$C$4</definedName></definedNames>"#;
+            let at = text
+                .find("<calcPr")
+                .unwrap_or_else(|| text.find("</workbook>").unwrap());
+            let text = format!("{}{names}{}", &text[..at], &text[at..]);
+            parts.insert("xl/workbook.xml".to_owned(), text.into_bytes());
+            let entries: Vec<(&str, &[u8])> = parts
+                .iter()
+                .map(|(name, data)| (name.as_str(), data.as_slice()))
+                .collect();
+            workbook = Workbook::from_bytes(&crate::support::zip_of(&entries)).unwrap();
+        }
         let hidden = workbook.sheet_at(0).unwrap().hidden_rows().unwrap();
         let expected: Vec<HiddenRow> = (0..5)
             .filter_map(|row| {
@@ -197,6 +253,46 @@ fn a_filter_with_a_criterion_hides_rows_that_hand_hidden_rows_are_told_from() {
             .collect();
         assert_eq!(hidden, expected, "{case}");
     }
+}
+
+#[test]
+fn a_sheet_that_hides_its_unwritten_rows_says_so_for_one_row_and_for_many() {
+    let xml = sheet_xml(
+        r#"<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/>"#,
+        r#"<row r="2" ht="20" customHeight="1"/><row r="3" ht="20" customHeight="1"/>"#,
+    );
+    let workbook = workbook_with_sheet(&xml);
+    let sheet = workbook.sheet_at(0).unwrap();
+    let far = sheet.row_dimension("30000").unwrap();
+    assert_eq!((far.hidden, far.hidden_by), (true, Some(HiddenBy::Manual)));
+    let both = sheet.row_dimension("2:3").unwrap();
+    assert_eq!((both.row, both.last, both.height), (1, 2, Some(20.0)));
+    assert!(sheet.row_dimension("1:2").is_err());
+    // The whole sheet in one call is answered from the written rows.
+    assert!(sheet.row_dimension("1:1048576").is_err());
+    let plain = workbook_with_sheet(&sheet_xml("", ""));
+    let all = plain
+        .sheet_at(0)
+        .unwrap()
+        .row_dimension("1:1048576")
+        .unwrap();
+    assert_eq!((all.row, all.last, all.hidden), (0, 1_048_575, false));
+}
+
+#[test]
+fn a_width_under_another_digit_width_reads_off_by_the_documented_amount() {
+    // Excel for Mac: 148 px of a 6 px digit is 23.83 digits; the 7 px rule
+    // reads the stored value as 24, and `stored_width` stays exact.
+    let xml = sheet_xml(
+        r#"<cols><col min="1" max="1" width="24.6640625" customWidth="1"/></cols>"#,
+        "",
+    );
+    let workbook = workbook_with_sheet(&xml);
+    let column = workbook.sheet_at(0).unwrap().column_dimension("A").unwrap();
+    assert_eq!(
+        (column.width, column.stored_width),
+        (Some(24.0), Some(24.6640625))
+    );
 }
 
 #[test]

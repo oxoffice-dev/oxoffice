@@ -181,7 +181,10 @@ enum Command {
     /// Widths in characters, heights in points; a column or row the file
     /// does not name has the sheet's default. A hidden row says whether a
     /// filter hid it (what SUBTOTAL 1 to 11 leave out) or the user did.
-    /// Nothing is measured: the rendered size is not computed.
+    /// A width in characters assumes 5 pixels of padding on a 7-pixel digit
+    /// (Calibri 11 or Arial 10 on Windows): exact for those, about 0.2
+    /// character off for another Normal font; stored_width is the file's
+    /// value. Nothing is measured: the rendered size is not computed.
     Grid {
         file: PathBuf,
         /// A sheet, by name or number from 1 (repeatable; every worksheet by default)
