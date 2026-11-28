@@ -14,5 +14,6 @@ homepage.workspace = true
 [dependencies]
 oxoffice-core = { workspace = true }
 oxoffice-py-support = { workspace = true }
-oxoffice-xlsx = { workspace = true, features = ["agile-encryption", "digital-signatures"] }
+oxoffice-layout = { workspace = true }
+oxoffice-xlsx = { workspace = true, features = ["agile-encryption", "digital-signatures", "render", "system-fonts"] }
 pyo3 = { workspace = true }

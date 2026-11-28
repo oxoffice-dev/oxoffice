@@ -1,0 +1,237 @@
+//! The digit width and the line height of a font, in points (a pixel is a
+//! point on the model of the spec: Excel for Mac, 72 dpi).
+//!
+//! The table holds the (font, size) pairs the corpus and the probes
+//! measured in Excel's own export (`metrics/measured.tsv`, one line each
+//! with the PDF it was read from). Any other pair takes what the bundled
+//! face gives at that size, rounded the way the measured pairs fit, and a
+//! diagnostic names the pair: a table, not a formula that pretends to be
+//! Excel's.
+
+use std::collections::{BTreeSet, HashMap};
+
+use oxoffice_layout::{FontId, FontManager};
+
+/// `family<TAB>size<TAB>digit width<TAB>default row<TAB>text row<TAB>source`.
+const MEASURED: &str = include_str!("../metrics/measured.tsv");
+
+/// One measured pair.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measured {
+    pub family: String,
+    pub size: f64,
+    /// The digit width when the font is the workbook's Normal font.
+    pub digit_width: Option<f64>,
+    /// The default row height when it is.
+    pub default_row: Option<f64>,
+    /// The height of a row whose tallest text is this font.
+    pub text_row: Option<f64>,
+}
+
+/// The measured pairs of `metrics/measured.tsv`.
+pub fn measured() -> Vec<Measured> {
+    MEASURED
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let mut next = || fields.next().expect("a field of measured.tsv");
+            Measured {
+                family: next().to_owned(),
+                size: next().parse().expect("a size"),
+                digit_width: next().parse().ok(),
+                default_row: next().parse().ok(),
+                text_row: next().parse().ok(),
+            }
+        })
+        .collect()
+}
+
+/// Measures fonts through the font manager and remembers each answer.
+pub struct Metrics<'a> {
+    pub(crate) fonts: &'a mut FontManager,
+    table: Vec<Measured>,
+    digits: HashMap<(String, u64), f64>,
+    lines: HashMap<(String, u64, bool, bool), f64>,
+    unmeasured: BTreeSet<String>,
+}
+
+impl<'a> Metrics<'a> {
+    pub fn new(fonts: &'a mut FontManager) -> Self {
+        Metrics {
+            fonts,
+            table: measured(),
+            digits: HashMap::new(),
+            lines: HashMap::new(),
+            unmeasured: BTreeSet::new(),
+        }
+    }
+
+    /// The font manager the measures are made with.
+    pub fn fonts(&mut self) -> &mut FontManager {
+        self.fonts
+    }
+
+    fn lookup(&self, family: &str, size: f64) -> Option<&Measured> {
+        self.table.iter().find(|pair| {
+            pair.family.eq_ignore_ascii_case(family) && (pair.size - size).abs() < 1e-6
+        })
+    }
+
+    fn measured_digit(&self, family: &str, size: f64) -> Option<f64> {
+        self.lookup(family, size)?.digit_width
+    }
+
+    fn measured_default_row(&self, family: &str, size: f64) -> Option<f64> {
+        self.lookup(family, size)?.default_row
+    }
+
+    /// The height of a row of text in this font, measured or between two
+    /// measured sizes of the family.
+    fn measured_text_row(&self, family: &str, size: f64) -> Option<f64> {
+        if let Some(height) = self.lookup(family, size).and_then(|pair| pair.text_row) {
+            return Some(height);
+        }
+        let mut sizes: Vec<(f64, f64)> = self
+            .table
+            .iter()
+            .filter(|pair| pair.family.eq_ignore_ascii_case(family))
+            .filter_map(|pair| Some((pair.size, pair.text_row?)))
+            .collect();
+        sizes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let above = sizes.iter().position(|(measured, _)| *measured >= size)?;
+        let below = above.checked_sub(1)?;
+        let ((s0, h0), (s1, h1)) = (sizes[below], sizes[above]);
+        Some((h0 + (h1 - h0) * (size - s0) / (s1 - s0)).round())
+    }
+
+    fn note(&mut self, what: &str, family: &str, size: f64) {
+        self.unmeasured.insert(format!(
+            "{what} of {family} {size} is not in the measured table: the width of the bundled face is used"
+        ));
+    }
+
+    fn font(&mut self, family: &str, bold: bool, italic: bool) -> Option<FontId> {
+        self.fonts
+            .resolve_font_for_metrics(Some(family), bold, italic)
+            .ok()
+    }
+
+    /// The width of a digit of the Normal font, in whole points.
+    pub fn digit_width(&mut self, family: &str, size: f64) -> f64 {
+        if let Some(width) = self.measured_digit(family, size) {
+            return width;
+        }
+        let key = (family.to_ascii_lowercase(), size.to_bits());
+        if let Some(width) = self.digits.get(&key) {
+            return *width;
+        }
+        let width = self
+            .font(family, false, false)
+            .map(|font| {
+                ('0'..='9')
+                    .filter_map(|digit| {
+                        self.fonts
+                            .shape_text(font, &digit.to_string(), size)
+                            .ok()
+                            .map(|shaped| shaped.width)
+                    })
+                    .fold(0.0, f64::max)
+            })
+            .unwrap_or(0.0)
+            .round()
+            .max(1.0);
+        self.digits.insert(key, width);
+        self.note("the digit width", family, size);
+        width
+    }
+
+    /// The default height of a row of a workbook whose Normal font is this
+    /// one, in points.
+    pub fn default_row(&mut self, family: &str, size: f64) -> f64 {
+        match self.measured_default_row(family, size) {
+            Some(height) => height,
+            None => self.line_height(family, size, false, false),
+        }
+    }
+
+    /// The height of a row whose tallest text is this font, in points.
+    pub fn line_height(&mut self, family: &str, size: f64, bold: bool, italic: bool) -> f64 {
+        if let Some(height) = self.measured_text_row(family, size) {
+            return height;
+        }
+        let key = (family.to_ascii_lowercase(), size.to_bits(), bold, italic);
+        if let Some(height) = self.lines.get(&key) {
+            return *height;
+        }
+        // Excel fits a row on a 96 dpi screen (the line, two pixels of
+        // padding) and the Mac draws 0.7 of that, whole: Calibri 11 is 18 + 2
+        // pixels and 14 points, Calibri 14 is 23 + 2 and 17.
+        let height = self
+            .font(family, bold, italic)
+            .and_then(|font| self.fonts.word_line_metrics(font, size).ok())
+            .map_or(size * 1.25, |metrics| {
+                metrics.ascent + metrics.descent + metrics.line_gap
+            });
+        let height = (((height * 4.0 / 3.0).round() + 2.0) * 0.7).floor();
+        self.lines.insert(key, height);
+        self.note("the line height", family, size);
+        height
+    }
+
+    /// What the baseline sits above the bottom of a row for a font: its
+    /// descent, rounded.
+    pub fn baseline_rise(&mut self, family: &str, size: f64, bold: bool, italic: bool) -> f64 {
+        self.font(family, bold, italic)
+            .and_then(|font| self.fonts.word_line_metrics(font, size).ok())
+            .map_or(size * 0.25, |metrics| metrics.descent)
+            .round()
+    }
+
+    /// The diagnostics about pairs missing from the table, once each.
+    pub fn diagnostics(&self) -> Vec<String> {
+        self.unmeasured.iter().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_holds_the_measured_pairs_with_their_source() {
+        let table = measured();
+        assert!(table.iter().any(|pair| pair.family == "Calibri"
+            && pair.size == 11.0
+            && pair.digit_width == Some(6.0)
+            && pair.default_row == Some(14.0)
+            && pair.text_row.is_none()));
+        assert!(table.iter().any(|pair| pair.family == "Calibri"
+            && pair.size == 72.0
+            && pair.text_row == Some(85.0)));
+        assert!(
+            MEASURED
+                .lines()
+                .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+                .all(|line| line.split('\t').count() == 6)
+        );
+    }
+
+    #[test]
+    fn an_unmeasured_pair_takes_the_bundled_face_and_says_so() {
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let mut metrics = Metrics::new(&mut fonts);
+        assert_eq!(metrics.digit_width("Calibri", 11.0), 6.0);
+        assert_eq!(metrics.default_row("Calibri", 11.0), 14.0);
+        // Measured, or between two measured sizes of the family.
+        assert_eq!(metrics.line_height("Calibri", 14.0, true, false), 17.0);
+        assert_eq!(metrics.line_height("Arial", 31.0, false, false), 35.0);
+        assert!(metrics.diagnostics().is_empty());
+        // Not measured: the bundled face, and a diagnostic.
+        assert_eq!(metrics.line_height("Arial", 10.0, false, false), 11.0);
+        assert_eq!(metrics.diagnostics().len(), 1);
+        assert_eq!(metrics.digit_width("Arial", 10.0), 6.0);
+        assert_eq!(metrics.digit_width("Segoe UI", 10.0), 5.0);
+        assert_eq!(metrics.diagnostics().len(), 2);
+    }
+}

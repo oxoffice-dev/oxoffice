@@ -80,10 +80,17 @@ pub enum Check {
     /// The renderer drew everything: it gives no diagnostic but the ones
     /// known to change nothing drawn.
     Dropped,
+    /// A workbook's PDF has the pages and page sizes of Excel's own export
+    /// (`reference.rs`).
+    ReferencePages,
+    /// The sorted distinct x and y of a page's rules and fills are Excel's.
+    ReferenceGrid,
+    /// The words of a page are the words of Excel's page.
+    ReferenceWords,
 }
 
 impl Check {
-    pub const ALL: [Check; 9] = [
+    pub const ALL: [Check; 12] = [
         Check::Pages,
         Check::EmptyPage,
         Check::Text,
@@ -93,6 +100,9 @@ impl Check {
         Check::Pictures,
         Check::Tables,
         Check::Dropped,
+        Check::ReferencePages,
+        Check::ReferenceGrid,
+        Check::ReferenceWords,
     ];
 
     pub fn name(self) -> &'static str {
@@ -106,6 +116,9 @@ impl Check {
             Check::Pictures => "pictures",
             Check::Tables => "tables",
             Check::Dropped => "dropped",
+            Check::ReferencePages => "reference-pages",
+            Check::ReferenceGrid => "reference-grid",
+            Check::ReferenceWords => "reference-words",
         }
     }
 }
@@ -573,11 +586,19 @@ pub fn parse_known(text: &str, corpus: &BTreeSet<String>) -> Result<Vec<Known>, 
     Ok(entries)
 }
 
+/// The file of `tests/render/` that lists what the xlsx render fails.
+pub const KNOWN_XLSX: &str = "known-xlsx.toml";
+
 /// The entries of `tests/render/known.toml`, checked against the paths of
 /// the corpus files.
 pub fn known(corpus: &BTreeSet<String>) -> Vec<Known> {
-    let text = fs::read_to_string(render_root().join("known.toml")).unwrap_or_default();
-    parse_known(&text, corpus).unwrap_or_else(|error| panic!("tests/render/known.toml: {error}"))
+    known_in("known.toml", corpus)
+}
+
+/// The entries of a known file of `tests/render/`.
+pub fn known_in(file: &str, corpus: &BTreeSet<String>) -> Vec<Known> {
+    let text = fs::read_to_string(render_root().join(file)).unwrap_or_default();
+    parse_known(&text, corpus).unwrap_or_else(|error| panic!("tests/render/{file}: {error}"))
 }
 
 /// Runs one check over the rendered files: every finding must be a known
@@ -588,10 +609,20 @@ pub fn assert_check(
     rendered: &[Result<Rendered, String>],
     corpus: &BTreeSet<String>,
 ) {
+    assert_check_in("known.toml", check, rendered, corpus);
+}
+
+/// [`assert_check`] against the entries of another known file.
+pub fn assert_check_in(
+    file: &str,
+    check: Check,
+    rendered: &[Result<Rendered, String>],
+    corpus: &BTreeSet<String>,
+) {
     if rendered.is_empty() {
         return;
     }
-    let known: Vec<Known> = known(corpus)
+    let known: Vec<Known> = known_in(file, corpus)
         .into_iter()
         .filter(|entry| entry.check == check.name())
         .collect();
@@ -623,14 +654,14 @@ pub fn assert_check(
                 && !why.starts_with(expected)
             {
                 problems.push(format!(
-                    "{} page {page}: {why}; tests/render/known.toml expects {expected:?}",
+                    "{} page {page}: {why}; tests/render/{file} expects {expected:?}",
                     render.path
                 ));
             }
         }
         for page in listed.difference(&found) {
             problems.push(format!(
-                "{} page {page}: passes now, remove it from tests/render/known.toml",
+                "{} page {page}: passes now, remove it from tests/render/{file}",
                 render.path
             ));
         }

@@ -1,0 +1,11 @@
+{
+  "file": "authored/stream.xlsx",
+  "reason": "xlsx render grid, first baselines",
+  "resources": "f36b218bf730f1b612a2c841fb776eb8738304a4aae6123cde3d7333f6e60374",
+  "outline_and_tags": "6fea94257a87293085e2c27bc4ec93f7d51b8140fc5c485b55e34c8ec130aff5",
+  "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
+  "pages": [
+    {"page": 1, "pixels": "fbac4c6771498917b7eb9c86b38a65a93603ecadd85d4924ac4be72b2592658e", "content": "45f686d5f180a57680047a2ff1ca6bcd8e225fe4bad61989e2d4cc725a8de355", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 2, "pixels": "09abc51eeae361fcaddf9fd60c5b86a1e4a2da8b0b414e7a09b6b9bab3d4b8e6", "content": "524ebba82d6ab7508d0c93d68237cdd3baf1c47a97736b9daa65f0b0cad1a5f0", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+  ]
+}

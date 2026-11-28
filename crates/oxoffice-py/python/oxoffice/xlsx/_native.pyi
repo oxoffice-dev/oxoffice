@@ -187,6 +187,29 @@ class Workbook:
         evaluator does not compute yet keeps its old value, as does every formula that reads it; the save asks
         Excel to calculate them on open.
         """
+    def to_pdf(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False) -> bytes:
+        """The workbook as PDF: every visible sheet, or the ``sheets`` named (by name or number from 1), on
+        its own paper, one after the other, as Excel's own export. Fonts are the caller's over the bundled
+        ones; a system font draws only what they lack unless ``bundled_fonts_only`` (never one) or
+        ``system_fonts`` (system fonts first). A refusal (no sheet to print, an unknown sheet, too much to
+        print) raises ``XlsxError`` or ``ValueError``."""
+
+    def to_pdf_with_diagnostics(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False) -> tuple[bytes, tuple[str, ...]]:
+        """``to_pdf`` and the messages about what the render approximated or left out."""
+
+    def page_count(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False) -> int:
+        """How many pages the render has."""
+
+    def render_page_to_png(self, page: int, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False) -> bytes | None:
+        """The 0-based ``page`` as a PNG image, ``None`` past the last page."""
+
+    def render_pages(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False) -> list[bytes]:
+        """The 0-based ``pages`` as PNG images; a page past the last raises ``ValueError``."""
+
+    def render_pages_with_diagnostics(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False) -> tuple[list[bytes], tuple[str, ...]]: ...
+
+    def render_all_pages(self, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False) -> list[bytes]:
+        """Every page as a PNG image."""
 
     def to_markdown(self) -> str:
         """The workbook as Markdown: ``## <name>`` and a table per sheet, hidden ones included.

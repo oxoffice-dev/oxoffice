@@ -80,6 +80,10 @@ mod page_setup;
 mod ranges;
 mod read;
 mod recalc;
+#[cfg(feature = "render")]
+mod render;
+#[cfg(feature = "render")]
+mod render_input;
 mod save;
 mod sheet;
 mod sheet_ops;
@@ -123,6 +127,8 @@ pub use oxoffice_xlsx_oxml::resolved_style::{
 pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
 pub use read::MAX_BULK_CELLS;
 pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
+#[cfg(feature = "render")]
+pub use render::{RenderOptions, SheetSelector, check_raster};
 pub use save::{SaveOptions, WorkbookClass};
 pub use sheet::{SheetKind, SheetState, Worksheet};
 pub use tables::{Table, TableColumn, TableOptions};

@@ -13,8 +13,14 @@ keywords = ["xlsx", "excel", "ooxml", "spreadsheet", "cli"]
 categories = ["command-line-utilities", "parser-implementations"]
 publish = true
 
+[features]
+default = ["system-fonts"]
+system-fonts = ["oxoffice-xlsx/system-fonts"]
+
 [dependencies]
 clap.workspace = true
 oxoffice-cli-support.workspace = true
-oxoffice-xlsx = { workspace = true, features = ["digital-signatures"] }
+oxoffice-layout = { workspace = true, default-features = false }
+oxoffice-pdf.workspace = true
+oxoffice-xlsx = { workspace = true, features = ["digital-signatures", "render"] }
 serde_json.workspace = true

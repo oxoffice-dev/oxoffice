@@ -1,0 +1,11 @@
+{
+  "file": "excel/stream.xlsx",
+  "reason": "xlsx render grid, first baselines",
+  "resources": "763e4252efcb7bacf1111146cfaa3a9eb7b5a44da860459bbe3edeeda07ece26",
+  "outline_and_tags": "6fea94257a87293085e2c27bc4ec93f7d51b8140fc5c485b55e34c8ec130aff5",
+  "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
+  "pages": [
+    {"page": 1, "pixels": "a98bd9292642ad3af4908048151ebcb08f2c0f7828c0aae15f75c6b019271635", "content": "9462a701793e2130e91625154533bbd8914743f8aacd2154f34c4e8a1ab578b2", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 2, "pixels": "09abc51eeae361fcaddf9fd60c5b86a1e4a2da8b0b414e7a09b6b9bab3d4b8e6", "content": "e56018598590c74daa18a252639610214978ac4465e2065a007bc5b5292ddd50", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+  ]
+}

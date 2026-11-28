@@ -1,0 +1,228 @@
+# Render checks the xlsx render fails today, read by the render module of the
+# xlsx test binary (specs/2026-11-28-xlsx-render.md). Written by hand. Same
+# rules as known.toml, which stays docx's and pptx's. One block for each piece
+# of the series, so two pieces never edit the same lines; every entry is
+# strict: once a file passes the check on those pages, or its finding changes,
+# the test fails until the entry is updated or goes.
+#
+# issue = 725 is the series itself: the entry goes with the piece named in
+# the comment over its block.
+
+# ---- Grid (piece 2) ----
+#
+# The borders of render-grid: Excel draws a diagonal as a staircase of half-point polygons
+# and cuts its dashes its own way at the ends of a run; the print range of Styled
+# takes in the columns a text overflows into (the text piece).
+
+[[known]]
+file = "authored/render-grid.xlsx"
+check = "reference-grid"
+pages = [8, 10]
+issue = 725 # diagonals as polygons and the ends of dashed runs (borders of this piece)
+
+
+# ---- Text (piece 3): overflow, wrap with row autofit, shaping, underline widths, alignment ----
+
+[[known]]
+file = "authored/multi.xlsx"
+check = "reference-grid"
+pages = [1]
+issue = 725 # the underline of a hyperlink is one point shorter than ours in this copy of the same text (Q17)
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "reference-grid"
+pages = [5, 6]
+issue = 725 # alignment, indent, rotation and overflow of the text sheets (Q12, Q13, Q16)
+
+[[known]]
+file = "google/multi.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "4 pages"
+issue = 725 # the long wrapped cell of Values takes more room in Excel (row autofit of wrapped text, Q14)
+
+[[known]]
+file = "authored/multi.xlsx"
+check = "off-page"
+pages = [7]
+issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "off-page"
+pages = [1]
+issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "off-page"
+pages = [4]
+issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
+
+[[known]]
+file = "excel/multi.xlsx"
+check = "off-page"
+pages = [7]
+issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
+
+[[known]]
+file = "google/multi.xlsx"
+check = "off-page"
+pages = [4]
+issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
+
+[[known]]
+file = "libreoffice/multi.xlsx"
+check = "off-page"
+pages = [7]
+issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
+
+[[known]]
+file = "authored/budget.xlsx"
+check = "off-page"
+pages = [3]
+issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
+
+[[known]]
+file = "excel/budget.xlsx"
+check = "off-page"
+pages = [3]
+issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
+
+[[known]]
+file = "google/budget.xlsx"
+check = "off-page"
+pages = [2]
+issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
+
+[[known]]
+file = "libreoffice/budget.xlsx"
+check = "off-page"
+pages = [3]
+issue = 725 # a merged cell with wrapped or centred text wider than the cell (text piece), on the page the fit to one page wide will move
+
+[[known]]
+file = "authored/multi.xlsx"
+check = "missing-glyph"
+pages = [7]
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "missing-glyph"
+pages = [6, 7]
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+
+[[known]]
+file = "excel/multi.xlsx"
+check = "missing-glyph"
+pages = [7]
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+
+[[known]]
+file = "google/multi.xlsx"
+check = "missing-glyph"
+pages = [4]
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+
+[[known]]
+file = "libreoffice/multi.xlsx"
+check = "missing-glyph"
+pages = [7]
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+
+
+# ---- Pages (piece 4): fit to pages, scale, print titles, breaks, columns wider than a page, headers ----
+
+[[known]]
+file = "authored/budget.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "7 pages"
+issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
+
+[[known]]
+file = "excel/budget.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "7 pages"
+issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
+
+[[known]]
+file = "google/budget.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "4 pages"
+issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
+
+[[known]]
+file = "libreoffice/budget.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "7 pages"
+issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "39 pages"
+issue = 725 # breaks, titles, areas, fit shapes, scales and the first page number of this workbook (Q22 to Q27)
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "163 pages"
+issue = 725 # breaks, titles, areas, fit shapes, scales and the first page number of this workbook (Q22 to Q27)
+
+[[known]]
+file = "authored/render-grid-aptos.xlsx"
+check = "off-page"
+pages = [4, 5]
+issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
+
+[[known]]
+file = "authored/render-grid-arial.xlsx"
+check = "off-page"
+pages = [4, 5]
+issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
+
+[[known]]
+file = "authored/render-grid.xlsx"
+check = "off-page"
+pages = [4, 5]
+issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "off-page"
+pages = [162, 163]
+issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
+
+
+# ---- Drawings (piece 5) ----
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-pages"
+pages = [0]
+finding = "5 pages"
+issue = 725 # the pictures and charts take room Excel gives them (anchors, a chartsheet, splits across pages: Q33, Q34)
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "dropped"
+pages = [0]
+finding = "1 diagnostics say content was not drawn"
+issue = 725 # the chartsheet is drawn by the drawings piece
+
+
+# ---- Formats (piece 6): rules, data bars, icon sets, table styles ----
+
+[[known]]
+file = "authored/render-formats.xlsx"
+check = "reference-grid"
+pages = [1, 2, 3, 4]
+issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
