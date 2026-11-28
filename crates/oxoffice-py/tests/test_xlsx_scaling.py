@@ -100,6 +100,13 @@ class Book:
         self.used = self.ws.used_range
 
 
+def sort_the_other_way(book):
+    """Sorts the numbers of column A, the other way round each call: every row of the block moves."""
+    book.descending = not getattr(book, "descending", False)
+    last = book.used.split(":")[1].lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    return book.ws.sort(f"A1:A{last}", by=("A", "desc" if book.descending else "asc"))
+
+
 # Each read of a sized workbook, and whether its cells grow with it.
 TIMED = {
     "Worksheet.cells": (lambda book: book.ws.cells(book.used), True),
@@ -117,6 +124,8 @@ TIMED = {
         lambda book: [book.ws.set_formula((row, 5), "1", spill=True) for row in range(N)],
         False,
     ),
+    # The rows of a block are moved, each with a formula of its own that is calculated again.
+    "Worksheet.sort": (sort_the_other_way, True),
     "Worksheet.set_style x N": (
         lambda book: [book.ws.set_style(f"E{row + 1}", bold=row % 2 == 0) for row in range(N)],
         False,

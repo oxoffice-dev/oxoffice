@@ -85,7 +85,8 @@ Transitional or Strict Open XML.
   `hide_rows`, `group_rows`, `collapse_rows`, `reset_row_height`,
   `set_default_column_width`, `split_panes` and their column and undoing
   twins lay it out; `set_autofilter` and `set_filter` filter a sheet or a
-  table by values, comparisons or blanks and hide the rows that do not pass.
+  table by values, comparisons or blanks and hide the rows that do not pass,
+  and `sort` orders the rows of a range, a table or a filter by columns.
   Edits are
   staged and a save writes only the parts they changed, the rest as it was
   read; an edited workbook that holds a formula asks Excel to calculate it on

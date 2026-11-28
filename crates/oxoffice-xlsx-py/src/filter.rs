@@ -74,8 +74,8 @@ impl PyColumnFilter {
     }
 }
 
-/// An autofilter: its `range` (the first row is the header) and the
-/// criteria of its `columns`.
+/// An autofilter: its `range` (the first row is the header), the criteria
+/// of its `columns` and its last `sort`.
 #[pyclass(
     name = "AutoFilter",
     module = "oxoffice.xlsx",
@@ -86,6 +86,8 @@ pub struct PyAutoFilter {
     #[pyo3(get)]
     range: String,
     columns: Vec<Py<PyColumnFilter>>,
+    #[pyo3(get)]
+    sort: Option<crate::sort::PySortState>,
 }
 
 #[pymethods]
@@ -103,7 +105,7 @@ impl PyAutoFilter {
     }
 }
 
-fn letters(column: u32) -> String {
+pub fn letters(column: u32) -> String {
     oxoffice_xlsx::CellRef::new(0, column)
         .to_string()
         .trim_end_matches(|c: char| c.is_ascii_digit())
@@ -198,6 +200,7 @@ pub fn snapshot(py: Python<'_>, filter: &AutoFilter) -> PyResult<PyAutoFilter> {
     Ok(PyAutoFilter {
         range: filter.range.to_string(),
         columns,
+        sort: filter.sort.as_ref().map(Into::into),
     })
 }
 

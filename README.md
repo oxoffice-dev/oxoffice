@@ -197,6 +197,7 @@ oxoffice xlsx merge book.xlsx A1:D1 -o merged.xlsx                     # the cel
 oxoffice xlsx rows book.xlsx 3:8 group -o grouped.xlsx                  # also hide, show, collapse, expand, ungroup, level N, reset, height H; columns the same
 oxoffice xlsx panes book.xlsx split 120 40 -o split.xlsx                # also freeze B2, remove; outline --summary-below false
 oxoffice xlsx filter book.xlsx where C --gt 100 --and --lt 500 -o f.xlsx  # hides the rows that do not pass; also set A1:F20, --values a,b, --begins, --blanks-only, clear, reapply, remove, show, --table T
+oxoffice xlsx sort book.xlsx A1:F20 --header --by C:desc --by name=Region -o s.xlsx  # orders the rows, formulas moved as copies; or --table T, --filter, --case-sensitive
 oxoffice xlsx names book.xlsx           # and `tables`; both take --json
 oxoffice xlsx edit book.xlsx --map objects.json -o out.xlsx   # [{"define_name": "Rate", "refers_to": "Data!$B$2"}, {"add_table": "Sales", "range": "A1:C9"},
 #    {"rename_table_column": "Sales", "from": "Qty", "to": "Quantity"}, {"validation": "D2:D9", "type": "whole", "between": [0, 500]},

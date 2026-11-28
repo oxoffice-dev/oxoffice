@@ -327,7 +327,7 @@ impl Worksheet<'_> {
 
     /// The ranges a filter with a criterion hides rows in: the data rows of
     /// the sheet's autofilter and of each table's.
-    fn filtered_ranges(&self) -> Result<Vec<(u32, u32)>> {
+    pub(crate) fn filtered_ranges(&self) -> Result<Vec<(u32, u32)>> {
         let has_criterion = |filter: &Element| {
             filter
                 .elements_named("filterColumn")

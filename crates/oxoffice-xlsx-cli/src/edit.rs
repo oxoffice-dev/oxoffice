@@ -101,6 +101,8 @@ enum Operation {
     Object(crate::objects::ObjectOp),
     /// An autofilter, or the criterion of one of its columns.
     Filter(crate::filter::FilterOp),
+    /// The rows of a range, a table or the filter, sorted.
+    Sort(crate::sort::SortOp),
 }
 
 /// What an entry does to the rows or columns it names.
@@ -186,6 +188,12 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
         return Ok(Edit {
             sheet: entry_sheet()?,
             operation: Operation::Object(operation),
+        });
+    }
+    if let Some(operation) = crate::sort::parse(entry)? {
+        return Ok(Edit {
+            sheet: entry_sheet()?,
+            operation: Operation::Sort(operation),
         });
     }
     if let Some(operation) = crate::filter::parse(entry)? {
@@ -807,6 +815,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Comment { cell, operation } => operation.apply(cell, &mut sheet),
                     Operation::Object(object) => object.apply_to_sheet(&mut sheet),
                     Operation::Filter(filter) => filter.apply(&mut sheet),
+                    Operation::Sort(sort) => sort.apply(&mut sheet),
                     _ => unreachable!("a sheet's own operations are made above"),
                 }
                 .map_err(|e| refused(e.to_string()))?;

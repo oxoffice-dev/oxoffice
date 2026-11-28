@@ -24,5 +24,6 @@ mod rows_columns;
 mod saving;
 mod sheet_ops;
 mod signatures;
+mod sort;
 mod styles;
 mod support;
