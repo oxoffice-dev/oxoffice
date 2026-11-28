@@ -2,7 +2,7 @@
 """k12: write the open-check workbooks with oxoffice (the #724 features) into probes/ and checks.tsv.
 
 Run (from this folder):
-    OXOFFICE_CORPUS=/home/hadim/Code/oxoffice/wt-k12/tests/corpus/files/excel python make.py
+    python make.py [corpus-dir]   (default: tests/corpus/files/excel of this repo)
 with a venv that has the oxoffice wheel (maturin develop). Every file is reopened with oxoffice itself.
 
 checks.tsv: file <TAB> sheet <TAB> cell <TAB> expected. The expected value is either written by hand here (E = a
@@ -19,7 +19,7 @@ from oxoffice.xlsx import Blanks, Compare, Formula, NonBlanks, Values, Workbook
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "probes")
-CORPUS = os.environ.get("OXOFFICE_CORPUS", "/home/hadim/Code/oxoffice/wt-k12/tests/corpus/files/excel")
+CORPUS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "..", "tests", "corpus", "files", "excel")
 os.makedirs(OUT, exist_ok=True)
 
 CHECKS = []  # (file, sheet, cell, expected or None)

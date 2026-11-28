@@ -12,7 +12,7 @@ Kits that drive Excel for Mac with `osascript` to answer questions the Linux box
 
 1. Excel en-US, no workbook open. Copy the kit folder to your home folder (Excel is sandboxed).
 2. Generate probes where needed: `python3 make.py` (`export/metrics/make.py`, `functions/make.py`, `open-check/make.py`). Probes are generated, never committed.
-3. `./run.sh` in the kit (`export/` takes files or folders: `./run.sh metrics/probes`).
+3. `./run.sh` in the kit. Arguments: `export/` takes workbook files or folders (`./run.sh metrics/probes`); `functions/` takes probe names (none = all); `open-check/` takes file number prefixes (none = all).
 4. Push nothing. Copy `out/` back to the Linux box.
 
 ## Lesson
