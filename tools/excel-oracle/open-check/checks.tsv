@@ -1,0 +1,79 @@
+01-table	Sales	I1	12588.5
+01-table	Sales	I2	613
+01-table	Sales	D1	Qty
+01-table	Sales	F2	1140
+01-table	Sales	F10	12588.5
+02-condfmt	Scores	H1	75.125
+02-condfmt	Scores	B9	100
+03-validation	Orders	I1	81
+03-validation	Lists	A3	Shipped
+04-names	Calc	B3	1200
+04-names	Calc	B9	60
+04-names	Calc	B10	6.28318
+04-names	Calc	B11	1001
+04-names	Other	B9	18
+04-names	Other	B10	1
+05-merge	Report	F5	22
+05-merge	Report	F6	16
+05-merge	Report	A1	Quarterly report
+06-hidden-grouped	Plan	B14	90
+06-hidden-grouped	Plan	E14	540
+06-hidden-grouped	Grouped	C8	17
+07-panes	Frozen	F59	177
+07-panes	Split	D59	118
+07-panes	RowsOnly	B39	1521
+08-autofilter	Data	K1	4608.5
+08-autofilter	Data	F2	1140
+09-sorted	Range	B2	Gadget
+09-sorted	Range	F2	1668.5
+09-sorted	Table	I1	2750
+09-sorted	Table	I2	West
+09-sorted	Filtered	D2	200
+10-insert-delete	Ops	I1	10988.5
+10-insert-delete	Ops	I2	424.0
+10-insert-delete	Ops	I3	760.0
+10-insert-delete	Ops	I6	211.0
+10-insert-delete	Ops	I10	10988.5
+11-sheets	Gamma	A1	9
+11-sheets	Gamma	A2	32
+11-sheets	Gamma	B1	12
+11-sheets	Beta Sheet	A2	20
+11-sheets	Ref gone	A1	6
+12-comments	Review	F1	8
+12-comments	Review	A4	Task 3
+13-autofit	Fit	B8	23
+14-calc	Calc	F1	16500
+14-calc	Calc	F2	1
+14-calc	Calc	F3	6100
+14-calc	Calc	F4	4800
+14-calc	Calc	F5	1,234.50
+14-calc	Calc	F6	div
+14-calc	Calc	F7	2.68
+14-calc	Calc	F8	46447.0
+14-calc	Calc	F9	46446.0
+14-calc	Calc	F10	23
+14-calc	Calc	F11	16500
+14-calc	Calc	F12	5000
+14-calc	Calc	F13	Ana-R&D
+14-calc	Calc	F14	3900
+14-calc	Calc	F15	Ana, Ben, Cleo
+14-calc	Calc	F16	9300
+14-calc	Calc	F17	mid
+14-calc	Calc	F18	4100
+14-calc	Calc	I1	6100
+14-calc	Calc	I6	3900
+14-calc	Calc	K1	R&D
+14-calc	Calc	K3	Fin
+14-calc	Calc	M1	Ana
+14-calc	Calc	O3	5
+14-calc	Calc	B12	29300
+15-budget-edit	Budget	F8	10000
+15-budget-edit	Budget	F13	801276.11
+15-budget-edit	Budget	B14	
+15-budget-edit	Budget	I14	20000
+15-budget-edit	Budget	B22	10636.25
+15-budget-edit	Ledger Q4	F5	329.4
+16-review-notes	Orders	F3	30
+16-review-notes	Orders	F2	305.32
+17-threads-edit	Orders	F2	305.32
+17-threads-edit	Orders	B6	Northwind Office
