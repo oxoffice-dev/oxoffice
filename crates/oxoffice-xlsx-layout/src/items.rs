@@ -12,7 +12,7 @@ use oxoffice_layout::{GroupElement, Path, PositionedElement, Rect, Transform};
 use oxoffice_xlsx_oxml::CellRange;
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
-use crate::geometry::SheetGeometry;
+use crate::geometry::{Runs, SheetGeometry};
 use crate::input::{CellInput, SheetInput, WorkbookInput};
 use crate::metrics::Metrics;
 use crate::view::SheetView;
@@ -104,6 +104,18 @@ pub trait ItemSource {
         true
     }
 
+    /// The cells the source draws beyond what the sheet's cells say: the
+    /// columns a text spills into. A sheet without a print area prints from
+    /// A1 to the last cell it draws on, so the printed range grows to this.
+    /// Called after [`ItemSource::begin_sheet`], only for such a sheet.
+    fn extent(
+        &mut self,
+        _sheet: &SheetView<'_>,
+        _services: &mut Services<'_, '_>,
+    ) -> Option<CellRange> {
+        None
+    }
+
     /// The items of the `cells` of one page.
     fn items(
         &mut self,
@@ -119,6 +131,9 @@ pub trait ItemSource {
 /// number format. Every source reads styles through
 /// [`SheetView::style_at`], which applies the overlays in order.
 pub trait StyleOverlay {
+    /// A render starts: what an overlay reads of the workbook as a whole.
+    fn begin_workbook(&mut self, _input: &WorkbookInput) {}
+
     /// A sheet starts: the rules of the overlay are read for it.
     fn begin_sheet(&mut self, _input: &SheetInput, _geometry: &SheetGeometry) {}
 
@@ -127,15 +142,45 @@ pub trait StyleOverlay {
     fn apply(&self, row: u32, column: u32, base: Option<&ResolvedStyle>) -> Option<ResolvedStyle>;
 }
 
+/// What a [`RowFitter`] reads of the sheet besides the cells of the row: the
+/// columns (a wrapped text needs its cell's width), the merges, the Normal
+/// style and the digit width.
+pub struct FitContext<'a> {
+    pub sheet: &'a SheetInput,
+    /// The columns of the sheet in points, as the geometry will have them.
+    pub columns: &'a Runs,
+    /// The merged ranges that remain after overlapping ones are dropped.
+    pub merges: &'a [CellRange],
+    pub normal: &'a ResolvedStyle,
+    /// The width of a digit of the Normal font, in points.
+    pub digit_width: f64,
+}
+
+impl FitContext<'_> {
+    /// The width of a cell in points: its column, or its whole merged range.
+    pub fn cell_width(&self, row: u32, column: u32) -> f64 {
+        let (first, last) = SheetView::merge_of(self.merges, row, column)
+            .map_or((column, column), |merge| {
+                (merge.first.column, merge.last.column)
+            });
+        self.columns.start(last + 1) - self.columns.start(first)
+    }
+
+    /// Whether a cell is in a merged range (Excel does not fit those).
+    pub fn is_merged(&self, row: u32, column: u32) -> bool {
+        SheetView::merge_of(self.merges, row, column).is_some()
+    }
+}
+
 /// Fits a row to what its cells need beyond their font: wrapped lines,
-/// rotated text, rich runs, a conditional number format that changes the text.
+/// rotated text, rich runs.
 pub trait RowFitter {
     /// The height, in points, the cells of one row need, or `None` when the
     /// row is none of this fitter's. The row takes the tallest answer and the
     /// height of its fonts.
     fn fit(
         &mut self,
-        sheet: &SheetInput,
+        context: &FitContext<'_>,
         metrics: &mut Metrics<'_>,
         cells: &[&CellInput],
     ) -> Option<f64>;

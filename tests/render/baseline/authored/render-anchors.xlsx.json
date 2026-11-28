@@ -1,11 +1,11 @@
 {
   "file": "authored/render-anchors.xlsx",
-  "reason": "xlsx render: pages (scale, fit, breaks, titles, centring, headings), headers and footers, pictures and charts, one paper for the export",
+  "reason": "text, conditional formats and table styles after the rebase on the pages and drawings pieces",
   "resources": "e6f5d78b05f28c3d695a9db2f52b4b52f1ca2b1d26247b86032e18cb58adc98d",
   "outline_and_tags": "275520906e374ca68387c104caa319a34cc4c92e475dd7b48b72ad135d686a49",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "8a9c9b12f078a656890768ac2e94e526b2a00e6cc75f1fcab7543c3406e9ea7a", "content": "584897e5d067e65375a188831eb6797c46f646468ece149a8f349e2dfa49857e", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 1, "pixels": "72363518e60f8c56359cb4891ae1e1ae9347f4f21f5e8e076f25ffa057623d20", "content": "956efecf150eb6f361d492444ed974b63a2d36e42d44e81c7f996cd47c9952d2", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 2, "pixels": "97ef7c07171f56b135b2f4d93afe48314da102b7b958c02c9354882564912443", "content": "7f9bf325600b55bbf1d4bee73c8b6b9038f68ae59fac314af15298e46402eed8", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 3, "pixels": "fefeecdc4e236db32e0e5c598792e925a1f06a78eace7721831f97de8406b7a2", "content": "ecb01ae749c9799b0f7792aa0ea6f331fa0f93466782a9c5287e5d6b509b75fc", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 4, "pixels": "348de6a6bfb934bda113a8858d4037451e66b12bca64ee673edcda7f8555ae8e", "content": "d4e4dc3bcc4e9c31da3240fbd797e7dba44633a8b9dde7e45fc13e5a11286dfb", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},

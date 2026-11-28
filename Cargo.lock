@@ -1547,7 +1547,9 @@ dependencies = [
  "oxoffice-chart",
  "oxoffice-drawing",
  "oxoffice-layout",
+ "oxoffice-numfmt",
  "oxoffice-xlsx-oxml",
+ "unicode-linebreak",
 ]
 
 [[package]]

@@ -1,16 +1,16 @@
 {
   "file": "authored/render-grid-arial.xlsx",
-  "reason": "xlsx render: pages (scale, fit, breaks, titles, centring, headings), headers and footers, pictures and charts, one paper for the export",
+  "reason": "text, conditional formats and table styles after the rebase on the pages and drawings pieces",
   "resources": "3d9c2e808bff597679d7a8c455b5282d4de8f5e49fb566afb57a548f1772b037",
   "outline_and_tags": "edfab41241ce4768124cd79beb6c91ffb0c31e2c4f290fa1c95d34f7c50ffda6",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "447b691db4fec95eec01a0a8584a57d6353f74d0f3d4a9c2d6052d41043daba2", "content": "92fc5183b2dda7cc0386dd43fe9fe62e887482bad77cf5bcd2038cee98a76c02", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 1, "pixels": "e41d20cae49fdb49c1ad43edadc8a9a47e8225f51775e62415f73ec203e13300", "content": "8c2ca11e243852cda22bef4de3c9b98a01fd231cddfc2d905e08029ba70a5041", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 2, "pixels": "3f9fe2dd35b9d0f6b14221cd1f8f61516603f3cd40d8d501de5ece361ddcae7d", "content": "8f728825ab292b43fceae92711a432e906964e203cffa8a27d9d65800f0181d8", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 3, "pixels": "e40c5631f10bccd9cc788a9058c413458e61bc85a5cc9c912f801af42f0672c4", "content": "696225b457a8f5475dcdde4c2f0dab3a562dce268b7281cb0c8c945fa24c79fd", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 4, "pixels": "3766ab09ff381ce9ec9d78d4a8165c8ee7b43f62d30472758dec1e345df286ea", "content": "40daf0b1f317720e152afc0ff8470d37ad42c7a51aae9f1aa79280cf0729b13b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 5, "pixels": "8ee3cd274db32b657972b5f36acb904bb383127c27439f16395149882436d418", "content": "ac7a3c27aa31ff7f916e3b4eb229c4cb011488476f47382d538058b426fa1a1a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 6, "pixels": "7e7f0f30332f8dd757501362c2300aa5414b2bb77ed37844a463ce85276bb489", "content": "54be39842dbb4a2b11bc817e81fc3a9dbece77b212bb654c49378b6236a46ac3", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 7, "pixels": "0965a14a5c4e9e6f1084b13883e190350b89daa93399b5986cca4b63126ccb77", "content": "bc773663a85172e8ca06527d6e9f19578b8174e9d63eaa2f9373c04ec53dbbb4", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+    {"page": 6, "pixels": "ce914663543c9327035bfe61ce7be7429a5cb8cd6e334a56267e4c89f4d4ea16", "content": "9177dceca57b561cae0493d8b3d29a893fa16ce46ed226daa33d40df311b4e2d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 7, "pixels": "aefd18c3ed459ebd30c09116e8ca72a796e71c428d843396a7d4ab62afcb5fa2", "content": "17e637c64964201c59fe3ae99255923a174c73da72288ee749b86824be1a3b7e", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
   ]
 }

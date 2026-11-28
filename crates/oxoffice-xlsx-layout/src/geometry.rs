@@ -17,7 +17,7 @@ use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use crate::input::SheetInput;
 #[cfg(test)]
 use crate::input::{ColumnRecord, RowRecord, SheetFormat};
-use crate::items::RowFitter;
+use crate::items::{FitContext, RowFitter};
 use crate::metrics::Metrics;
 
 /// The tallest a row is, in points.
@@ -198,6 +198,8 @@ impl SheetGeometry {
         metrics: &mut Metrics<'_>,
         normal: &ResolvedStyle,
         merges: &[CellRange],
+        columns: &Runs,
+        digit_width: f64,
         fitters: &mut [Box<dyn RowFitter>],
     ) -> Runs {
         let normal_name = normal.font.name.as_deref().unwrap_or("Calibri");
@@ -213,7 +215,12 @@ impl SheetGeometry {
         };
         // A row the sheet lists is as tall as the default; one it does not
         // list is too, unless `zeroHeight` hides the rows the file leaves out.
-        let listed = metrics.default_row(normal_name, normal_size);
+        let stated = sheet
+            .format
+            .default_row_height
+            .filter(|_| sheet.format.custom_height)
+            .map(|height| mac_row_height(height.clamp(0.0, MAX_ROW_HEIGHT)));
+        let listed = stated.unwrap_or_else(|| metrics.default_row(normal_name, normal_size));
         let default = if sheet.format.zero_height {
             0.0
         } else {
@@ -238,33 +245,41 @@ impl SheetGeometry {
             let slot = tallest.entry(cell.row).or_insert(0.0);
             *slot = slot.max(height);
         }
-        // What the fitters of the later pieces need (wrapped lines, rotated
-        // text...) joins the height of the fonts.
+        // What the fitters need (wrapped lines, rotated text, rich runs)
+        // joins the height of the fonts.
         if !fitters.is_empty() {
+            let context = FitContext {
+                sheet,
+                columns,
+                merges,
+                normal,
+                digit_width,
+            };
             for row_cells in sheet.cells.chunk_by(|a, b| a.row == b.row) {
                 let cells: Vec<&crate::input::CellInput> = row_cells
                     .iter()
                     .filter(|cell| !tall_merges.contains(&(cell.row, cell.column)))
                     .collect();
                 for fitter in fitters.iter_mut() {
-                    if let Some(height) = fitter.fit(sheet, metrics, &cells) {
+                    if let Some(height) = fitter.fit(&context, metrics, &cells) {
                         let slot = tallest.entry(row_cells[0].row).or_insert(0.0);
                         *slot = slot.max(height);
                     }
                 }
             }
         }
-        // Rows whose text wraps or turns keep the height they store until
-        // the text piece fits them.
-        let fitted_by_text: HashSet<u32> = sheet
-            .cells
-            .iter()
-            .filter(|cell| {
-                cell.style.alignment.wrap_text || cell.style.alignment.text_rotation != 0
-            })
-            .map(|cell| cell.row)
-            .collect();
-        let mut heights: BTreeMap<u32, f64> = tallest;
+        // A sheet whose default row height is its own (`customHeight`) does
+        // not fit its rows to their text.
+        let mut heights: BTreeMap<u32, f64> = if stated.is_some() {
+            BTreeMap::new()
+        } else {
+            // Excel stops fitting a row at 409.5 points.
+            let cap = mac_row_height(MAX_ROW_HEIGHT);
+            tallest
+                .into_iter()
+                .map(|(row, height)| (row, height.min(cap)))
+                .collect()
+        };
         for record in &sheet.rows {
             // Excel keeps the height of a row it was told (`customHeight`)
             // and fits the others to their text, whatever `ht` says
@@ -272,9 +287,7 @@ impl SheetGeometry {
             // stored height is in the points Excel writes for Windows: the
             // Mac draws 0.7 of its 96 dpi pixels (`google/review` stores
             // 15.75 for rows drawn 14).
-            let stored = record
-                .height
-                .filter(|_| record.custom_height || fitted_by_text.contains(&record.row));
+            let stored = record.height.filter(|_| record.custom_height);
             let height = match stored {
                 _ if record.hidden => 0.0,
                 Some(height) => mac_row_height(height.clamp(0.0, MAX_ROW_HEIGHT)),
@@ -432,6 +445,8 @@ mod tests {
                 &mut metrics,
                 &normal,
                 &[],
+                &Runs::new(MAX_COLUMNS, 64.0, &[]),
+                6.0,
                 &mut [],
             );
             (0..5).map(|index| runs.size(index)).collect::<Vec<_>>()
@@ -486,11 +501,19 @@ mod tests {
                 text: "text".to_owned(),
                 kind: crate::input::ValueKind::Text,
                 style: style.clone(),
-                stale: false,
+                ..Default::default()
             });
             let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
             let mut metrics = Metrics::new(&mut fonts);
-            let runs = SheetGeometry::rows(&input, &mut metrics, &style, &[], &mut []);
+            let runs = SheetGeometry::rows(
+                &input,
+                &mut metrics,
+                &style,
+                &[],
+                &Runs::new(MAX_COLUMNS, 64.0, &[]),
+                6.0,
+                &mut [],
+            );
             assert_eq!(
                 (runs.size(0), runs.size(1)),
                 (height, height),

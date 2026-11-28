@@ -1,10 +1,10 @@
 {
   "file": "google/dates1904.xlsx",
-  "reason": "xlsx render grid: corners, ties, rows",
-  "resources": "2c228b1cafe11eb60d6fe7e9455eeb9d648d47afc67f8634b5bcdae629655217",
+  "reason": "text, conditional formats and table styles of the xlsx render",
+  "resources": "1183a23cba136a2575e37a58801b2da940d376a8e8b9b358c71ee4e770d9246d",
   "outline_and_tags": "359674f327c8fe6ac02c7364dfc06d866f18337da51ff7ac885b7dd424d732a6",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "0008d66e4bac0bde6646063493f6b4fbc3d4bdcdb4e6be1e93829c08045ba8ba", "content": "b613c080c1a6aa17f544b38aa81a896a8ed519e46f6b1386628ff30f5a826fb9", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"}
+    {"page": 1, "pixels": "622568f95c387f6fd3d81c9f826ffcbd2b1a2ead833fd6ca2bc2f39b42f998ae", "content": "5ddc701db114dd345f5c092012d5e7165dd010c1aef162eb15b5d40942a83efd", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"}
   ]
 }

@@ -987,6 +987,7 @@ fn piece(text: &str, x: f64, y: f64, end: f64) -> Drawn {
         size: 11.0,
         mcid: None,
         notdef: 0,
+        glyph_x: Vec::new(),
     }
 }
 

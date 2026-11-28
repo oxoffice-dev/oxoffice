@@ -12,6 +12,7 @@
 pub mod app_properties;
 pub mod chart_refs;
 pub mod comments;
+pub mod conditional;
 pub mod drawing;
 pub mod metadata;
 pub mod namespaces;

@@ -5,15 +5,16 @@
 //!
 //! | piece | registers |
 //! | --- | --- |
-//! | 3 text | a row fitter (wrap, rotation, rich text) and the text source in place of `TextSource` |
+//! | 3 text | `TextFitter` (wrap, rotation, rich text) and `TextSource` |
 //! | 4 pages | its break rule in place of `SimpleBreaks`, a gridlines source first, decorators for the header, footer and headings |
 //! | 5 drawings | a source after the text |
-//! | 6 formats | style overlays (rules, table styles), a source for data bars and icon sets after the fills |
+//! | 6 formats | the overlays `TableStyles` and `CondFormats`, `CondSource` (data bars, icon sets) after the fills |
 //!
 //! The order of `sources` is the order of ink: gridlines, fills, conditional
 //! fills, borders, text, drawings.
 
 use crate::drawings::DrawingSource;
+use crate::fit::TextFitter;
 use crate::headers::HeaderFooterDecorator;
 use crate::ink::{BorderSource, FillSource};
 use crate::items::{ItemSource, RowFitter, StyleOverlay};
@@ -34,16 +35,18 @@ pub struct Pipeline {
 impl Pipeline {
     /// What a render of the workbook is made of today.
     pub fn standard() -> Self {
+        let (tables, formats, marks) = crate::cond::conditional_formats();
         Pipeline {
             rule: Box::new(PageBreaks),
-            overlays: vec![],
-            fitters: vec![],
+            overlays: vec![Box::new(tables), Box::new(formats)],
+            fitters: vec![Box::new(TextFitter)],
             sources: vec![
                 // Piece 4: the gridlines go under everything.
                 Box::new(GridlineSource),
                 Box::new(FillSource),
+                Box::new(marks),
                 Box::new(BorderSource),
-                Box::new(TextSource),
+                Box::new(TextSource::new()),
                 // Piece 5: pictures and charts go over the text.
                 Box::new(DrawingSource::default()),
             ],

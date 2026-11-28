@@ -17,6 +17,7 @@ use oxoffice_xlsx_layout::{
 };
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
+use crate::DateSystem;
 use crate::sheet::{SheetKind, SheetState};
 use crate::{Error, Result, Workbook};
 
@@ -343,6 +344,19 @@ impl Workbook {
         }
         let core = self.core_properties();
         let (file_name, file_folder) = self.file_identity(options);
+        // The styles the file defines, and the built-in ones its tables use.
+        let styles = self.style_table()?;
+        let mut table_styles = styles.table_styles().to_vec();
+        for input in &sheets {
+            for table in &input.tables {
+                let name = &table.style.name;
+                if !table_styles.iter().any(|style| style.name == *name)
+                    && let Some(style) = crate::table_styles::builtin(name, styles)
+                {
+                    table_styles.push(style);
+                }
+            }
+        }
         let input = WorkbookInput {
             sheets,
             normal,
@@ -358,6 +372,9 @@ impl Workbook {
             file_name,
             file_folder,
             theme: self.render_theme(),
+            date_1904: self.date_system() == DateSystem::Date1904,
+            indexed_colors: self.style_table()?.indexed_colors(),
+            table_styles,
         };
         let mut result = oxoffice_xlsx_layout::layout(&input, &mut manager)
             .map_err(|error| refused(error.message))?;

@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use oxoffice_xlsx_oxml::CellRange;
+use oxoffice_xlsx_oxml::conditional::{ConditionalFormat, TableInput, TableStyleDef};
 use oxoffice_xlsx_oxml::drawing::Anchor;
 use oxoffice_xlsx_oxml::page_setup::PageSetup;
-use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
+use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
 
 /// What kind of sheet is printed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,6 +28,14 @@ pub enum ValueKind {
     Error,
 }
 
+/// A run of a rich text: its text and the whole font it is drawn in (what the
+/// run leaves out comes from the cell's font, resolved by the facade).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextRun {
+    pub text: String,
+    pub font: Font,
+}
+
 /// A cell the sheet writes: its displayed text and its resolved style.
 #[derive(Clone, Debug, Default)]
 pub struct CellInput {
@@ -39,6 +48,27 @@ pub struct CellInput {
     pub style: Arc<ResolvedStyle>,
     /// The cached value of a formula that may be out of date.
     pub stale: bool,
+    /// The value of a number cell: the layout formats it for the width of its
+    /// column, as Excel does, with the number format its style says.
+    pub number: Option<f64>,
+    /// The runs of a rich text, none for a plain one.
+    pub runs: Vec<TextRun>,
+}
+
+/// What a hyperlink points to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// An address outside the workbook (a URL, `mailto:`, a file).
+    External(String),
+    /// A place of the workbook, as `Sheet1!A1`.
+    Location(String),
+}
+
+/// A `hyperlink` of a sheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HyperlinkInput {
+    pub range: CellRange,
+    pub target: LinkTarget,
 }
 
 /// A `col` record: a span of columns (0-based, both ends included).
@@ -70,6 +100,9 @@ pub struct SheetFormat {
     pub default_column_width: Option<f64>,
     pub base_column_width: Option<u32>,
     pub default_row_height: Option<f64>,
+    /// `customHeight`: the default row height is the one the sheet states,
+    /// not what the text of a row needs.
+    pub custom_height: bool,
     /// Rows the sheet does not list are hidden.
     pub zero_height: bool,
 }
@@ -120,6 +153,11 @@ pub struct SheetInput {
     /// Whether the sheet was named by the caller (`--sheet`): Excel's export of
     /// a whole workbook leaves a chartsheet out, a named one is printed.
     pub chosen: bool,
+    pub hyperlinks: Vec<HyperlinkInput>,
+    /// The conditional formats, the rules that need no formula read.
+    pub conditional_formats: Vec<ConditionalFormat>,
+    /// The tables with a style.
+    pub tables: Vec<TableInput>,
 }
 
 /// The workbook, as far as the layout reads it.
@@ -141,4 +179,10 @@ pub struct WorkbookInput {
     pub file_folder: Option<String>,
     /// The theme of the workbook, for its charts; Office's when absent.
     pub theme: Option<Arc<oxoffice_drawing::theme::CT_OfficeStyleSheet>>,
+    /// `workbookPr date1904`.
+    pub date_1904: bool,
+    /// The 64 indexed colours as `RRGGBB` (a number format's `[Red]` is one).
+    pub indexed_colors: Vec<String>,
+    /// The table styles the workbook defines.
+    pub table_styles: Vec<TableStyleDef>,
 }

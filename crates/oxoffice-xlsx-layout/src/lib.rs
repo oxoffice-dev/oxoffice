@@ -10,9 +10,13 @@
 //! and the digit of Calibri 11 is 6 of them.
 
 // The modules of the layout, one block for each piece that adds some.
+mod cell_text;
+mod cond;
 mod drawings;
+mod fit;
 mod geometry;
 mod headers;
+mod icons;
 mod ink;
 mod input;
 mod items;
@@ -22,6 +26,7 @@ mod paginate;
 mod paper;
 mod printgrid;
 mod registry;
+mod table_style;
 mod text;
 mod view;
 
@@ -35,17 +40,19 @@ use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS, parse_column_span, pa
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
+pub use cond::{CondFormats, CondSource, conditional_formats};
 pub use drawings::{DrawingSource, anchor_cells, anchor_rect, drawings_extent};
+pub use fit::TextFitter;
 pub use geometry::{MAX_ROW_HEIGHT, Runs, SheetGeometry, column_pixels, mac_row_height};
 pub use headers::{HeaderFooterDecorator, PrintDate, parse_date};
 pub use ink::{BorderSource, FillSource};
 pub use input::{
-    CellInput, ColumnRecord, DrawingContent, DrawingInput, RowRecord, SheetFormat, SheetInput,
-    SheetKind, ValueKind, WorkbookInput,
+    CellInput, ColumnRecord, DrawingContent, DrawingInput, HyperlinkInput, LinkTarget, RowRecord,
+    SheetFormat, SheetInput, SheetKind, TextRun, ValueKind, WorkbookInput,
 };
 pub use items::{
-    Diagnostics, ItemSource, PagePart, PageRegion, RowFitter, Services, SheetItem, StyleOverlay,
-    clip_to_page,
+    Diagnostics, FitContext, ItemSource, PagePart, PageRegion, RowFitter, Services, SheetItem,
+    StyleOverlay, clip_to_page,
 };
 pub use metrics::{Measured, Metrics, measured};
 pub use pages::{PageBreaks, Titles, heading_size, print_titles, scale_of};
@@ -56,6 +63,7 @@ pub use paginate::{
 pub use paper::paper_points;
 pub use printgrid::{GridlineSource, HeadingsDecorator};
 pub use registry::Pipeline;
+pub use table_style::TableStyles;
 pub use text::TextSource;
 pub use view::{SheetView, kept_merges};
 
@@ -423,6 +431,9 @@ pub fn layout_with(
     let mut export_paper: Option<(f64, f64)> = None;
     let mut first_page_box: Option<PageBox> = None;
     let mut stale = 0;
+    for overlay in &mut overlays {
+        overlay.begin_workbook(input);
+    }
     for source in &mut sources {
         source.begin_workbook(input);
     }
@@ -446,10 +457,17 @@ pub fn layout_with(
                 sheet.name
             ));
         }
-        let geometry = SheetGeometry::new(
-            SheetGeometry::columns(sheet, digit),
-            SheetGeometry::rows(sheet, &mut metrics, normal, &merges, &mut fitters),
+        let columns = SheetGeometry::columns(sheet, digit);
+        let rows = SheetGeometry::rows(
+            sheet,
+            &mut metrics,
+            normal,
+            &merges,
+            &columns,
+            digit,
+            &mut fitters,
         );
+        let geometry = SheetGeometry::new(columns, rows);
         let mut ranges = printed_ranges(sheet);
         // Without a print area the used range takes in the drawings too.
         if sheet.print_ranges.is_empty()
@@ -466,6 +484,26 @@ pub fn layout_with(
                 None => extent,
             };
             ranges.push(joined);
+        }
+        // ... and the columns a text spills into: the sources that draw beyond
+        // the cells say so once they know the sheet.
+        if sheet.print_ranges.is_empty() && !chartsheet && !ranges.is_empty() {
+            for overlay in &mut overlays {
+                overlay.begin_sheet(sheet, &geometry);
+            }
+            let view = SheetView::new(sheet, &geometry, &merges, normal, &overlays);
+            let mut services = Services {
+                metrics: &mut metrics,
+                diagnostics: &mut diagnostics,
+            };
+            for source in &mut sources {
+                if let Some(extent) = source.extent(&view, &mut services) {
+                    for range in &mut ranges {
+                        range.last.row = range.last.row.max(extent.last.row);
+                        range.last.column = range.last.column.max(extent.last.column);
+                    }
+                }
+            }
         }
         if chartsheet {
             ranges = vec![CellRange::new(CellRef::new(0, 0), CellRef::new(0, 0))];
@@ -812,7 +850,7 @@ pub(crate) mod tests {
         impl RowFitter for Tall {
             fn fit(
                 &mut self,
-                _: &SheetInput,
+                _: &FitContext<'_>,
                 _: &mut Metrics<'_>,
                 cells: &[&CellInput],
             ) -> Option<f64> {
@@ -878,6 +916,7 @@ pub(crate) mod tests {
             kind: ValueKind::Text,
             style: Arc::new(blank_style()),
             stale: false,
+            ..CellInput::default()
         };
         let input = WorkbookInput {
             sheets: vec![SheetInput {
@@ -943,6 +982,84 @@ pub(crate) mod tests {
             element,
             PositionedElement::FilledRect { rect, color } if *color == Color::WHITE && rect.width == 2.0 && rect.height == 53.0
         )));
+    }
+
+    /// A fitter reads the width of its cell's columns (the whole merged range
+    /// for a merge) and the merges, and a row that stores a height without
+    /// `customHeight` takes the fitter's answer over the stored one, wrapped
+    /// text or not.
+    #[test]
+    fn a_row_fitter_reads_the_columns_and_overrides_a_stored_height_that_is_not_custom() {
+        struct Width;
+        impl RowFitter for Width {
+            fn fit(
+                &mut self,
+                context: &FitContext<'_>,
+                _: &mut Metrics<'_>,
+                cells: &[&CellInput],
+            ) -> Option<f64> {
+                let cell = cells.first()?;
+                assert_eq!(context.digit_width, 6.0);
+                Some(if context.is_merged(cell.row, cell.column) {
+                    context.cell_width(cell.row, cell.column)
+                } else {
+                    context.cell_width(cell.row, cell.column) / 2.0
+                })
+            }
+        }
+        let cell = |row: u32| {
+            let mut style = blank_style();
+            style.alignment.wrap_text = true;
+            CellInput {
+                row,
+                column: 0,
+                text: "x".to_owned(),
+                kind: ValueKind::Text,
+                style: Arc::new(style),
+                ..CellInput::default()
+            }
+        };
+        let row = |row: u32, custom_height: bool| crate::input::RowRecord {
+            row,
+            height: Some(30.0),
+            custom_height,
+            ..Default::default()
+        };
+        let sheet = SheetInput {
+            name: "S".to_owned(),
+            cells: vec![cell(0), cell(1), cell(2)],
+            rows: vec![row(0, false), row(1, true), row(2, false)],
+            columns: vec![crate::input::ColumnRecord {
+                first: 0,
+                last: 1,
+                width: Some(10.0),
+                ..Default::default()
+            }],
+            merges: vec![CellRange::parse("A3:B3").unwrap()],
+            ..SheetInput::default()
+        };
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let mut metrics = Metrics::new(&mut fonts);
+        let columns = SheetGeometry::columns(&sheet, 6.0);
+        let (merges, _) = kept_merges(&sheet.merges);
+        let mut fitters: Vec<Box<dyn RowFitter>> = vec![Box::new(Width)];
+        let rows = SheetGeometry::rows(
+            &sheet,
+            &mut metrics,
+            &blank_style(),
+            &merges,
+            &columns,
+            6.0,
+            &mut fitters,
+        );
+        let width = columns.size(0);
+        // Row 1: not custom, takes the fitter's half width over the stored 30.
+        // Row 2: custom, keeps what it stores (30 -> 28 on the Mac).
+        // Row 3: a merge across two columns is as wide as both.
+        assert_eq!(
+            (rows.size(0), rows.size(1), rows.size(2)),
+            (width / 2.0, 28.0, 2.0 * width)
+        );
     }
 
     #[test]

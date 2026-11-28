@@ -49,7 +49,7 @@ issue = 725 # alignment, indent, rotation and overflow of the text sheets (Q12, 
 file = "authored/render-text.xlsx"
 check = "reference-grid"
 pages = [6]
-finding = "x 8/11 y 16/22 edges"
+finding = "x 11/11 y 22/22 edges"
 issue = 725 # alignment, indent, rotation and overflow of the text sheets (Q12, Q13, Q16)
 
 
@@ -61,39 +61,9 @@ finding = "4 pages"
 issue = 725 # the long wrapped cell of Values takes more room in Excel (row autofit of wrapped text, Q14)
 
 [[known]]
-file = "authored/multi.xlsx"
-check = "off-page"
-pages = [7]
-issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
-
-[[known]]
 file = "authored/render-anchors.xlsx"
 check = "off-page"
 pages = [1]
-issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
-
-[[known]]
-file = "authored/render-text.xlsx"
-check = "off-page"
-pages = [4]
-issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
-
-[[known]]
-file = "excel/multi.xlsx"
-check = "off-page"
-pages = [7]
-issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
-
-[[known]]
-file = "google/multi.xlsx"
-check = "off-page"
-pages = [4]
-issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
-
-[[known]]
-file = "libreoffice/multi.xlsx"
-check = "off-page"
-pages = [7]
 issue = 725 # text wider than its cell is placed by its alignment and clipped, not spilled over empty neighbours or wrapped
 
 [[known]]
@@ -105,7 +75,7 @@ issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the r
 [[known]]
 file = "authored/render-text.xlsx"
 check = "missing-glyph"
-pages = [6, 7]
+pages = [6]
 issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
 
 [[known]]
@@ -189,15 +159,8 @@ issue = 755 # shapes and text boxes are drawn later; a diagnostic names each
 file = "authored/budget.xlsx"
 check = "reference-grid"
 pages = [1]
-finding = "x 36/58 y 47/74 edges"
+finding = "x 46/58 y 63/74 edges"
 issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
-
-[[known]]
-file = "authored/budget.xlsx"
-check = "reference-grid"
-pages = [2]
-finding = "x 0/4 y 0/32 edges"
-issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
 
 [[known]]
 file = "authored/render-anchors.xlsx"
@@ -238,15 +201,8 @@ issue = 757 # the charts of this workbook draw other rules than Excel (its chart
 file = "excel/budget.xlsx"
 check = "reference-grid"
 pages = [1]
-finding = "x 45/58 y 49/74 edges"
+finding = "x 55/58 y 65/74 edges"
 issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
-
-[[known]]
-file = "excel/budget.xlsx"
-check = "reference-grid"
-pages = [2]
-finding = "x 0/4 y 0/32 edges"
-issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
 
 [[known]]
 file = "google/budget.xlsx"
@@ -259,14 +215,14 @@ issue = 757 # the chart of the first page draws other rules than Excel (#757); i
 file = "google/budget.xlsx"
 check = "reference-grid"
 pages = [2]
-finding = "x 0/14 y 0/30 edges"
+finding = "x 14/14 y 30/30 edges"
 issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
 
 [[known]]
 file = "libreoffice/budget.xlsx"
 check = "reference-grid"
 pages = [1]
-finding = "x 45/53 y 49/66 edges"
+finding = "x 50/53 y 57/66 edges"
 issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
 
 
@@ -276,27 +232,503 @@ issue = 757 # the chart of the first page draws other rules than Excel (#757); i
 file = "authored/render-formats.xlsx"
 check = "reference-grid"
 pages = [1]
-finding = "x 0/14 y 0/61 edges"
-issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
-
-[[known]]
-file = "authored/render-formats.xlsx"
-check = "reference-grid"
-pages = [2]
-finding = "x 0/2 y 0/10 edges"
+finding = "x 14/14 y 61/61 edges"
 issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
 
 [[known]]
 file = "authored/render-formats.xlsx"
 check = "reference-grid"
 pages = [3]
-finding = "x 0/45 y 0/120 edges"
+finding = "x 47/45 y 120/120 edges"
 issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
 
 [[known]]
 file = "authored/render-formats.xlsx"
 check = "reference-grid"
 pages = [4]
-finding = "x 0/24 y 0/44 edges"
+finding = "x 24/24 y 44/44 edges"
 issue = 725 # the conditional formats and table styles of this workbook draw fills and rules (Q36 to Q41)
+
+[[known]]
+file = "authored/render-formats.xlsx"
+check = "reference-grid"
+pages = [5]
+finding = "x 64/0 y 52/0 edges"
+issue = 725 # conditional format details: bar lengths and underline widths of Excel (Q36, Q38, Q39)
+
+[[known]]
+file = "authored/budget.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "132 words, Excel has 136; only ours [\"0 718,137\", \"100000 44,383\", \"150000 44,353\", \"200000 44,324\", \"250000 44,295\", \"50000 44,412\"]; only in Excel [\"$180,000.00 44,446\", \"$185,000.00 44,426\", \"$190,000.00 44,405\", \"$195,000.00 44,385\", \"$200,000.00 44,365\", \"$205,000.00 44,344\", \"$210,000.00 44,323\", \"Spending 163,306\", \"by 226,306\", \"quarter 245,306\"]; 12 of 126 shared words off by over a point [\"0 44,441 Excel 658,137\", \"0 658,137 Excel 718,137\", \"2027 NaN,29 Excel 107,30\", \"Change 612,100 Excel 611,100\", \"Confidential NaN,29 Excel 758,30\", \"Operating NaN,29 Excel 36,30\", \"Q1 108,449 Excel 130,458\", \"Q2 193,449 Excel 208,458\", \"Q3 277,449 Excel 286,458\", \"Q4 362,449 Excel 364,458\", \"budget NaN,29 Excel 77,30\", \"on 643,100 Excel 642,100\"]"
+issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
+
+[[known]]
+file = "authored/budget.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "35 words, Excel has 35; only ours []; only in Excel []; 1 of 35 shared words off by over a point [\"$ 56,269 Excel 57,269\"]"
+issue = 725 # a $ of a currency format starts a point from Excel's (its advance)
+
+[[known]]
+file = "authored/multi.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "388 words, Excel has 389; only ours [\"بالعالم، 392,674\", \"ذص 445,674\", \"عربي 462,674\", \"مرحبا 370,674\", \"هذا 432,674\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 423,674\", \"اﺬﻫ 408,674\", \"✅ 126,688\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 452,674\", \"ﺺﻧ 391,674\", \"���ﺮﻋ 376,674\"]; 6 of 380 shared words off by over a point [\", 147,221 Excel 149,221\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,688\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\"]"
+issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "0 words, Excel has 6; only ours []; only in Excel [\"Centred 149,422\", \"Filled 322,264\", \"Rotated 110,264\", \"box 148,264\", \"box 349,264\", \"text 199,422\"]; 0 of 0 shared words off by over a point []"
+issue = 725 # the charts: Excel's chart text (Series1), axis and legend placement, and the pages the anchors fall on (piece 5)
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-words"
+pages = [11]
+finding = "0 words, Excel has 8; only ours []; only in Excel [\"A 57,82\", \"Another 216,82\", \"Three 57,198\", \"box 86,82\", \"lines 95,198\", \"of 57,216\", \"text 57,234\", \"text 66,82\"]; 0 of 0 shared words off by over a point []"
+issue = 725 # the charts: Excel's chart text (Series1), axis and legend placement, and the pages the anchors fall on (piece 5)
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-words"
+pages = [5]
+finding = "108 words, Excel has 107; only ours [\"1 73,65\", \"Series 416,525\"]; only in Excel [\"Series1 415,526\"]; 9 of 106 shared words off by over a point [\"0 208,561 Excel 214,564\", \"1 440,525 Excel 73,65\", \"10 208,518 Excel 208,519\", \"5 208,540 Excel 214,542\", \"c0 250,570 Excel 240,577\", \"c1 281,570 Excel 272,577\", \"c2 312,570 Excel 305,577\", \"c3 343,570 Excel 338,577\", \"c4 374,570 Excel 370,577\"]"
+issue = 725 # the charts: Excel's chart text (Series1), axis and legend placement, and the pages the anchors fall on (piece 5)
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-words"
+pages = [2]
+finding = "24 words, Excel has 33; only ours [\"1 364,273\", \"1 364,553\", \"Series 340,273\", \"Series 340,553\"]; only in Excel [\"Series1 339,274\", \"Series1 339,554\", \"anchor 66,65\", \"and 126,65\", \"does 185,65\", \"four -23,65\", \"kinds 100,65\", \"not 208,65\", \"one 145,65\", \"pictures: -2,65\", \"print 226,65\", \"that 164,65\"]; 16 of 20 shared words off by over a point [\"0 132,309 Excel 138,312\", \"0 132,589 Excel 138,592\", \"10 132,266 Excel 132,267\", \"10 132,546 Excel 132,547\", \"5 132,288 Excel 138,290\", \"5 132,568 Excel 138,570\", \"c0 174,318 Excel 164,325\", \"c0 174,598 Excel 164,605\", \"c1 205,318 Excel 196,325\", \"c1 205,598 Excel 196,605\", \"c2 236,318 Excel 229,325\", \"c2 236,598 Excel 229,605\"]"
+issue = 725 # the charts: Excel's chart text (Series1), axis and legend placement, and the pages the anchors fall on (piece 5)
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-words"
+pages = [3]
+finding = "66 words, Excel has 65; only ours [\"1 73,65\", \"Series 488,147\"]; only in Excel [\"Series1 487,148\"]; 9 of 64 shared words off by over a point [\"0 284,183 Excel 290,186\", \"1 512,147 Excel 73,65\", \"10 284,140 Excel 284,141\", \"5 284,162 Excel 290,164\", \"c0 325,192 Excel 315,199\", \"c1 355,192 Excel 347,199\", \"c2 386,192 Excel 379,199\", \"c3 416,192 Excel 411,199\", \"c4 446,192 Excel 443,199\"]"
+issue = 725 # the charts: Excel's chart text (Series1), axis and legend placement, and the pages the anchors fall on (piece 5)
+
+[[known]]
+file = "authored/render-grid-aptos.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "1 words, Excel has 2; only ours []; only in Excel [\"150 934,79\"]; 0 of 1 shared words off by over a point []"
+issue = 725 # Aptos Narrow digits are narrower in Excel than the Carlito stand-in (numbers start 2 points apart) and its rows 1 point taller
+
+[[known]]
+file = "authored/render-grid-aptos.xlsx"
+check = "reference-words"
+pages = [5]
+finding = "1 words, Excel has 2; only ours []; only in Excel [\"255 1564,79\"]; 0 of 1 shared words off by over a point []"
+issue = 725 # Aptos Narrow digits are narrower in Excel than the Carlito stand-in (numbers start 2 points apart) and its rows 1 point taller
+
+[[known]]
+file = "authored/render-grid-aptos.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "21 words, Excel has 21; only ours []; only in Excel []; 7 of 21 shared words off by over a point [\"36 330,136 Excel 327,136\", \"a 140,136 Excel 139,136\", \"hidden 93,79 Excel 90,79\", \"row 127,79 Excel 123,79\", \"row 147,136 Excel 146,136\", \"sizes 107,136 Excel 106,136\", \"the 76,79 Excel 74,79\"]"
+issue = 725 # Aptos Narrow digits are narrower in Excel than the Carlito stand-in (numbers start 2 points apart) and its rows 1 point taller
+
+[[known]]
+file = "authored/render-grid-aptos.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "23 words, Excel has 23; only ours []; only in Excel []; 6 of 23 shared words off by over a point [\"and 116,107 Excel 112,107\", \"height, 135,107 Excel 131,107\", \"no 169,107 Excel 163,107\", \"set 212,107 Excel 203,107\", \"width 183,107 Excel 177,107\", \"width 87,107 Excel 86,107\"]"
+issue = 725 # text in Arial and Aptos Narrow is placed by the advances of its bundled stand-in, not Excel's
+
+[[known]]
+file = "authored/render-grid-aptos.xlsx"
+check = "reference-words"
+pages = [6]
+finding = "36 words, Excel has 36; only ours []; only in Excel []; 24 of 36 shared words off by over a point [\"12.75 84,93 Excel 82,94\", \"120 84,336 Excel 82,338\", \"15 84,122 Excel 82,123\", \"20 84,140 Excel 82,142\", \"30 84,168 Excel 82,170\", \"409.5 84,718 Excel 82,720\", \"6 84,82 Excel 82,82\", \"60 84,224 Excel 82,226\", \"None 84,77 Excel 82,77\", \"Tall 106,140 Excel 107,142\", \"Tall 106,168 Excel 107,170\", \"Tall 106,224 Excel 107,226\"]"
+issue = 725 # Aptos Narrow digits are narrower in Excel than the Carlito stand-in (numbers start 2 points apart) and its rows 1 point taller
+
+[[known]]
+file = "authored/render-grid-arial.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "1 words, Excel has 2; only ours []; only in Excel [\"150 934,78\"]; 0 of 1 shared words off by over a point []"
+issue = 725 # the baseline of text in a row taller or shorter than its font, and the advance of large digits (Q12)
+
+[[known]]
+file = "authored/render-grid-arial.xlsx"
+check = "reference-words"
+pages = [5]
+finding = "1 words, Excel has 2; only ours []; only in Excel [\"255 1564,78\"]; 0 of 1 shared words off by over a point []"
+issue = 725 # the baseline of text in a row taller or shorter than its font, and the advance of large digits (Q12)
+
+[[known]]
+file = "authored/render-grid-arial.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "21 words, Excel has 25; only ours []; only in Excel [\"409.5 85,457\", \"Tall 107,457\", \"height 53,457\", \"text 147,457\"]; 21 of 21 shared words off by over a point [\"11 195,121 Excel 195,547\", \"14 244,121 Excel 246,547\", \"20 291,121 Excel 292,547\", \"36 326,121 Excel 327,547\", \"8 150,121 Excel 151,547\", \"8 73,70 Excel 73,492\", \"a 147,121 Excel 141,547\", \"after 53,65 Excel 53,487\", \"font 89,121 Excel 87,547\", \"hidden 95,65 Excel 95,487\", \"ht 53,70 Excel 54,492\", \"in 136,121 Excel 131,547\"]"
+issue = 725 # Excel's text rows in an Arial 10 workbook are 2 to 3 points taller than the Q3 table (measured in a Calibri 11 workbook): the 409.5 pt row lands on page 7 there and on page 6 here
+
+[[known]]
+file = "authored/render-grid-arial.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "23 words, Excel has 23; only ours []; only in Excel []; 6 of 23 shared words off by over a point [\"and 115,104 Excel 121,104\", \"height, 136,104 Excel 144,104\", \"no 171,104 Excel 182,104\", \"set 213,104 Excel 228,104\", \"width 186,104 Excel 199,104\", \"width 88,104 Excel 92,104\"]"
+issue = 725 # text in Arial and Aptos Narrow is placed by the advances of its bundled stand-in, not Excel's
+
+[[known]]
+file = "authored/render-grid-arial.xlsx"
+check = "reference-words"
+pages = [6]
+finding = "36 words, Excel has 32; only ours [\"409.5 85,717\", \"Tall 106,77\", \"height 53,77\", \"text 151,77\"]; only in Excel []; 32 of 32 shared words off by over a point [\"12.75 85,93 Excel 85,97\", \"120 85,335 Excel 85,358\", \"15 85,121 Excel 85,128\", \"20 85,139 Excel 85,148\", \"30 85,167 Excel 85,178\", \"6 85,82 Excel 85,85\", \"60 85,223 Excel 85,238\", \"None 85,77 Excel 85,79\", \"Tall 106,121 Excel 107,97\", \"Tall 106,139 Excel 107,128\", \"Tall 106,167 Excel 107,148\", \"Tall 106,223 Excel 107,178\"]"
+issue = 725 # Excel's text rows in an Arial 10 workbook are 2 to 3 points taller than the Q3 table (measured in a Calibri 11 workbook): the 409.5 pt row lands on page 7 there and on page 6 here
+
+[[known]]
+file = "authored/render-grid.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "1 words, Excel has 2; only ours []; only in Excel [\"150 934,79\"]; 0 of 1 shared words off by over a point []"
+issue = 725 # the baseline of text in a row taller or shorter than its font, and the advance of large digits (Q12)
+
+[[known]]
+file = "authored/render-grid.xlsx"
+check = "reference-words"
+pages = [5]
+finding = "1 words, Excel has 2; only ours []; only in Excel [\"255 1564,79\"]; 0 of 1 shared words off by over a point []"
+issue = 725 # the baseline of text in a row taller or shorter than its font, and the advance of large digits (Q12)
+
+[[known]]
+file = "authored/render-grid.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "21 words, Excel has 21; only ours []; only in Excel []; 1 of 21 shared words off by over a point [\"36 330,136 Excel 327,136\"]"
+issue = 725 # the baseline of text in a row taller or shorter than its font, and the advance of large digits (Q12)
+
+[[known]]
+file = "authored/render-grid.xlsx"
+check = "reference-words"
+pages = [6]
+finding = "36 words, Excel has 36; only ours []; only in Excel []; 20 of 36 shared words off by over a point [\"120 84,336 Excel 84,338\", \"20 84,140 Excel 84,142\", \"30 84,168 Excel 84,170\", \"409.5 84,718 Excel 84,720\", \"60 84,224 Excel 84,226\", \"Tall 106,140 Excel 107,142\", \"Tall 106,168 Excel 107,170\", \"Tall 106,224 Excel 107,226\", \"Tall 106,336 Excel 107,338\", \"Tall 106,718 Excel 107,720\", \"height 53,140 Excel 53,142\", \"height 53,168 Excel 53,170\"]"
+issue = 725 # the baseline of text in a row taller or shorter than its font, and the advance of large digits (Q12)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [11]
+finding = "104 words, Excel has 104; only ours []; only in Excel []; 4 of 104 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [3]
+finding = "106 words, Excel has 108; only ours [\"11/21/26 494,32\", \"9:00 540,32\"]; only in Excel [\"/Users/user/corpus/ 141,32\", \"11/28/26 488,32\", \"15:27 534,32\", \"render-headers.xlsx 51,32\"]; 0 of 104 shared words off by over a point []"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "107 words, Excel has 107; only ours []; only in Excel []; 4 of 107 shared words off by over a point [\"Strike 280,31 Excel 280,33\", \"Under 99,31 Excel 101,31\", \"bold 280,767 Excel 279,768\", \"italic 336,767 Excel 335,768\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [10]
+finding = "140 words, Excel has 140; only ours []; only in Excel []; 4 of 140 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [2]
+finding = "142 words, Excel has 144; only ours [\"11/21/26 494,32\", \"9:00 540,32\"]; only in Excel [\"/Users/user/corpus/ 141,32\", \"11/28/26 488,32\", \"15:27 534,32\", \"render-headers.xlsx 51,32\"]; 0 of 140 shared words off by over a point []"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [6]
+finding = "143 words, Excel has 143; only ours []; only in Excel []; 4 of 143 shared words off by over a point [\"Strike 280,31 Excel 280,33\", \"Under 99,31 Excel 101,31\", \"bold 280,767 Excel 279,768\", \"italic 336,767 Excel 335,768\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [26]
+finding = "293 words, Excel has 293; only ours []; only in Excel []; 2 of 293 shared words off by over a point [\"26 327,766 Excel 326,766\", \"footer 297,766 Excel 296,766\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [27]
+finding = "293 words, Excel has 293; only ours []; only in Excel []; 2 of 293 shared words off by over a point [\"27 326,766 Excel 325,766\", \"footer 296,766 Excel 295,766\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [28]
+finding = "293 words, Excel has 293; only ours []; only in Excel []; 2 of 293 shared words off by over a point [\"28 327,766 Excel 326,766\", \"footer 297,766 Excel 296,766\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [25]
+finding = "295 words, Excel has 295; only ours []; only in Excel []; 2 of 295 shared words off by over a point [\"25 326,766 Excel 325,766\", \"footer 296,766 Excel 295,766\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [9]
+finding = "298 words, Excel has 298; only ours []; only in Excel []; 4 of 298 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "298 words, Excel has 300; only ours [\"11/21/26 494,32\", \"9:00 540,32\"]; only in Excel [\"/Users/user/corpus/ 141,32\", \"11/28/26 488,32\", \"15:27 534,32\", \"render-headers.xlsx 51,32\"]; 0 of 296 shared words off by over a point []"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [5]
+finding = "299 words, Excel has 299; only ours []; only in Excel []; 4 of 299 shared words off by over a point [\"Strike 280,31 Excel 280,33\", \"Under 99,31 Excel 101,31\", \"bold 280,767 Excel 279,768\", \"italic 336,767 Excel 335,768\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [33]
+finding = "428 words, Excel has 428; only ours []; only in Excel []; 1 of 428 shared words off by over a point [\"Right 482,767 Excel 481,767\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [32]
+finding = "428 words, Excel has 428; only ours []; only in Excel []; 2 of 428 shared words off by over a point [\"33 549,766 Excel 547,766\", \"Right 537,32 Excel 535,32\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [12]
+finding = "52 words, Excel has 52; only ours []; only in Excel []; 4 of 52 shared words off by over a point [\"12 547,765 Excel 549,766\", \"Blue 512,765 Excel 524,766\", \"Green 303,28 Excel 302,31\", \"Red 289,28 Excel 283,31\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [29]
+finding = "53 words, Excel has 53; only ours []; only in Excel []; 2 of 53 shared words off by over a point [\"29 326,766 Excel 325,766\", \"footer 296,766 Excel 295,766\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "54 words, Excel has 56; only ours [\"11/21/26 494,32\", \"9:00 540,32\"]; only in Excel [\"/Users/user/corpus/ 141,32\", \"11/28/26 488,32\", \"15:27 534,32\", \"render-headers.xlsx 51,32\"]; 0 of 52 shared words off by over a point []"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-words"
+pages = [8]
+finding = "55 words, Excel has 55; only ours []; only in Excel []; 4 of 55 shared words off by over a point [\"Strike 280,31 Excel 280,33\", \"Under 99,31 Excel 101,31\", \"bold 280,767 Excel 279,768\", \"italic 336,767 Excel 335,768\"]"
+issue = 725 # header and footer words: Excel prints the export's date, time, file name and folder (the spec excludes them, the check does not yet), and runs of another size or colour start 1 to 6 points apart (piece 4)
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [144]
+finding = "0 words, Excel has 5; only ours []; only in Excel [\"1 766,65\", \"101 754,79\", \"201 754,359\", \"301 754,373\", \"401 754,387\"]; 0 of 0 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [62]
+finding = "1400 words, Excel has 1420; only ours []; only in Excel [\"7900 72,59\", \"7901 107,59\", \"7902 141,59\", \"7903 175,59\", \"7904 209,59\", \"7905 243,59\", \"7906 278,59\", \"7907 312,59\", \"7908 346,59\", \"7909 380,59\", \"7910 414,59\", \"7911 449,59\"]; 1400 of 1400 shared words off by over a point [\"10000 70,185 Excel 70,191\", \"10001 104,185 Excel 104,191\", \"10002 138,185 Excel 138,191\", \"10003 172,185 Excel 172,191\", \"10004 207,185 Excel 207,191\", \"10005 241,185 Excel 241,191\", \"10006 275,185 Excel 275,191\", \"10007 309,185 Excel 309,191\", \"10008 343,185 Excel 343,191\", \"10009 378,185 Excel 378,191\", \"10010 412,185 Excel 412,191\", \"10011 446,185 Excel 446,191\"]"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [61]
+finding = "1602 words, Excel has 1582; only ours [\"7900 72,557\", \"7901 107,557\", \"7902 141,557\", \"7903 175,557\", \"7904 209,557\", \"7905 243,557\", \"7906 278,557\", \"7907 312,557\", \"7908 346,557\", \"7909 380,557\", \"7910 414,557\", \"7911 449,557\"]; only in Excel []; 0 of 1582 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [124]
+finding = "192 words, Excel has 240; only ours []; only in Excel [\"1006 100,-11\", \"1007 176,-11\", \"1008 252,-11\", \"1009 328,-11\", \"106 106,-137\", \"107 182,-137\", \"108 258,-137\", \"109 334,-137\", \"1106 100,3\", \"1107 176,3\", \"1108 252,3\", \"1109 328,3\"]; 0 of 192 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [143]
+finding = "2 words, Excel has 6; only ours []; only in Excel [\"100 754,79\", \"200 754,359\", \"300 754,373\", \"400 754,387\"]; 0 of 2 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [127]
+finding = "231 words, Excel has 541; only ours []; only in Excel [\"1 194,-367\", \"100 106,-353\", \"1000 100,-227\", \"1001 176,-227\", \"1002 252,-227\", \"1003 328,-227\", \"1004 404,-227\", \"1005 480,-227\", \"1006 556,-227\", \"1007 632,-227\", \"1008 708,-227\", \"101 182,-353\"]; 0 of 231 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [125]
+finding = "245 words, Excel has 541; only ours []; only in Excel [\"1 194,-334\", \"100 106,-320\", \"1000 100,-194\", \"1001 176,-194\", \"1002 252,-194\", \"1003 328,-194\", \"1004 404,-194\", \"1005 480,-194\", \"1006 556,-194\", \"1007 632,-194\", \"1008 708,-194\", \"101 182,-320\"]; 0 of 245 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [123]
+finding = "288 words, Excel has 361; only ours []; only in Excel [\"1 194,-151\", \"100 106,-137\", \"1000 100,-11\", \"1001 176,-11\", \"1002 252,-11\", \"1003 328,-11\", \"1004 404,-11\", \"1005 480,-11\", \"101 182,-137\", \"102 258,-137\", \"103 334,-137\", \"104 410,-137\"]; 0 of 288 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [128]
+finding = "33 words, Excel has 60; only ours []; only in Excel [\"1009 100,-227\", \"109 106,-353\", \"1109 100,-213\", \"1209 100,-199\", \"1309 100,-185\", \"1409 100,-171\", \"1509 100,-157\", \"1609 100,-143\", \"1709 100,-129\", \"1809 100,-115\", \"1909 100,-101\", \"2009 100,-87\"]; 0 of 33 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-pages.xlsx"
+check = "reference-words"
+pages = [126]
+finding = "35 words, Excel has 60; only ours []; only in Excel [\"1009 100,-194\", \"109 106,-320\", \"1109 100,-180\", \"1209 100,-166\", \"1309 100,-152\", \"1409 100,-138\", \"1509 100,-124\", \"1609 100,-110\", \"1709 100,-96\", \"1809 100,-82\", \"1909 100,-68\", \"2009 100,-54\"]; 0 of 35 shared words off by over a point []"
+issue = 725 # pagination of this workbook: Excel's pages hold words ours put on other pages (print titles, manual breaks, scale), piece 4
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "11 words, Excel has 11; only ours [\"بالعالم، 75,79\", \"ذص 128,79\", \"عربي 145,79\", \"مرحبا 53,79\", \"هذا 115,79\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 510,79\", \"اﺬﻫ 495,79\", \"ﺎﺒﺣﺮﻣ 539,79\", \"ﺺﻧ 478,79\", \"���ﺮﻋ 463,79\"]; 6 of 6 shared words off by over a point [\"1 130,93 Excel 553,93\", \"2 218,93 Excel 465,93\", \"3 306,93 Excel 377,93\", \"one 53,65 Excel 476,65\", \"three 229,65 Excel 300,65\", \"two 141,65 Excel 388,65\"]"
+issue = 725 # right-to-left text is not shaped (Q19)
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "reference-words"
+pages = [6]
+finding = "43 words, Excel has 44; only ours [\"שולם 328,285\", \"שלום 303,285\", \"بالعالم، 272,271\", \"بالعالم، 75,299\", \"ذص 128,299\", \"ذص 325,271\", \"عربي 145,299\", \"عربي 342,271\", \"مرحبا 250,271\", \"مرحبا 53,299\", \"هذا 115,299\", \"هذا 312,271\"]; only in Excel [\"םולש 330,289\", \"םלוע 308,289\", \"،ﻢﻟﺎﻌﻟﺎﺑ 303,275\", \"،ﻢﻟﺎﻌﻟﺎﺑ 303,303\", \"اﺬﻫ 288,275\", \"اﺬﻫ 288,303\", \"日本語のテキスト、中文文本、 53,261\", \"텍스트 242,261\", \"한국어 207,261\", \"ﺎﺒﺣﺮﻣ 332,275\", \"ﺎﺒﺣﺮﻣ 332,303\", \"ﺺﻧ 271,275\"]; 18 of 29 shared words off by over a point [\"A 53,229 Excel 53,233\", \"An 53,187 Excel 53,191\", \"An 53,201 Excel 53,205\", \"big 144,73 Excel 146,73\", \"double 122,103 Excel 122,105\", \"double 53,131 Excel 53,133\", \"external 67,187 Excel 67,191\", \"internal 67,201 Excel 67,205\", \"link 105,201 Excel 105,205\", \"link 106,187 Excel 106,191\", \"link 97,229 Excel 97,233\", \"merged 61,229 Excel 61,233\"]"
+issue = 725 # right-to-left text is not shaped (Q19)
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "reference-words"
+pages = [5]
+finding = "45 words, Excel has 46; only ours [\"together 129,73\", \"together 129,94\"]; only in Excel [\"Wrap 129,76\", \"Wrap 130,115\", \"and 163,76\"]; 26 of 43 shared words off by over a point [\"-30 337,151 Excel 332,188\", \"-90 376,139 Excel 379,174\", \"0 449,204 Excel 450,202\", \"2 449,176 Excel 450,174\", \"30 150,204 Excel 169,204\", \"45 238,205 Excel 245,204\", \"7 449,190 Excel 450,188\", \"90 284,207 Excel 314,205\", \"a 85,192 Excel 85,190\", \"c 85,206 Excel 85,204\", \"d 85,248 Excel 85,246\", \"e 85,234 Excel 85,232\"]"
+issue = 725 # shrink with wrap in a row shorter than its lines, and rotated text placement (Q15, Q16)
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "58 words, Excel has 58; only ours []; only in Excel []; 3 of 58 shared words off by over a point [\"## 229,205 Excel 231,205\", \"### 73,205 Excel 76,205\", \"######## 101,205 Excel 103,205\"]"
+issue = 725 # a number too wide in an accounting format: how many # Excel draws and where (Q11)
+
+[[known]]
+file = "authored/render-text.xlsx"
+check = "reference-words"
+pages = [2]
+finding = "63 words, Excel has 61; only ours [\"123 330,93\", \"123 396,93\"]; only in Excel []; 14 of 61 shared words off by over a point [\"123 108,177 Excel 108,191\", \"123 108,212 Excel 108,219\", \"123 330,128 Excel 330,93\", \"123 368,142 Excel 330,128\", \"123 396,163 Excel 396,93\", \"123 396,212 Excel 396,163\", \"Text 341,212 Excel 367,205\", \"Text 368,114 Excel 367,121\", \"Text 53,177 Excel 53,191\", \"Text 53,212 Excel 53,219\", \"sample 361,128 Excel 360,135\", \"sample 362,212 Excel 360,219\"]"
+issue = 725 # a center-across text that a neighbour clips: Excel draws only the glyphs inside the cell (Q13)
+
+[[known]]
+file = "authored/stream.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "115 words, Excel has 115; only ours [\"0.25 215,457\", \"2026-11-21 182,443\"]; only in Excel [\"0.72325309 179,457\", \"2026-11-28 182,443\"]; 0 of 113 shared words off by over a point []"
+issue = 725 # the TODAY() and RAND() cells of this workbook are recalculated by Excel at the export (volatile)
+
+[[known]]
+file = "excel/budget.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "138 words, Excel has 136; only ours [\"$ 44,441\", \"$100 44,383\", \"$150 44,353\", \"$200 44,324\", \"$250 44,295\", \"$50 44,412\", \"0.00 50,441\", \"000.00 57,412\", \"000.00 61,295\", \"000.00 61,324\", \"000.00 61,353\", \"000.00 61,383\"]; only in Excel [\"$180,000.00 44,446\", \"$185,000.00 44,426\", \"$190,000.00 44,405\", \"$195,000.00 44,385\", \"$200,000.00 44,365\", \"$205,000.00 44,344\", \"$210,000.00 44,323\", \"Spending 163,306\", \"by 226,306\", \"quarter 245,306\"]; 10 of 126 shared words off by over a point [\"2027 NaN,29 Excel 107,30\", \"Change 612,100 Excel 611,100\", \"Confidential NaN,29 Excel 758,30\", \"Operating NaN,29 Excel 36,30\", \"Q1 108,449 Excel 130,458\", \"Q2 193,449 Excel 208,458\", \"Q3 277,449 Excel 286,458\", \"Q4 362,449 Excel 364,458\", \"budget NaN,29 Excel 77,30\", \"on 643,100 Excel 642,100\"]"
+issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
+
+[[known]]
+file = "excel/multi.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "388 words, Excel has 389; only ours [\"بالعالم، 392,674\", \"ذص 445,674\", \"عربي 462,674\", \"مرحبا 370,674\", \"هذا 432,674\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 423,674\", \"اﺬﻫ 408,674\", \"✅ 126,688\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 452,674\", \"ﺺﻧ 391,674\", \"���ﺮﻋ 376,674\"]; 6 of 380 shared words off by over a point [\", 147,221 Excel 149,221\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,688\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\"]"
+issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
+
+[[known]]
+file = "excel/stream.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "115 words, Excel has 115; only ours [\"0.657908067 173,457\", \"2026-11-27 182,443\"]; only in Excel [\"0.505604252 173,457\", \"2026-11-28 182,443\"]; 0 of 113 shared words off by over a point []"
+issue = 725 # the TODAY() and RAND() cells of this workbook are recalculated by Excel at the export (volatile)
+
+[[known]]
+file = "google/budget.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "123 words, Excel has 135; only ours [\"Unsupported 42,384\", \"chart 85,384\"]; only in Excel [\"$180,000.00 63,451\", \"$185,000.00 63,428\", \"$190,000.00 63,406\", \"$195,000.00 63,383\", \"$200,000.00 63,360\", \"$205,000.00 63,338\", \"$210,000.00 63,315\", \"Q1 140,462\", \"Q2 203,462\", \"Q3 266,462\", \"Q4 328,462\", \"Spending 170,300\"]; 12 of 121 shared words off by over a point [\"1 423,591 Excel 423,579\", \"2027 NaN,7 Excel 106,22\", \"Change 612,100 Excel 611,100\", \"Confidential NaN,7 Excel 758,22\", \"Finance 85,591 Excel 84,579\", \"Operating NaN,7 Excel 36,22\", \"Page 402,591 Excel 403,579\", \"Prepared 36,591 Excel 36,579\", \"budget NaN,7 Excel 77,22\", \"by 74,591 Excel 73,579\", \"of 430,591 Excel 430,579\", \"on 643,100 Excel 642,100\"]"
+issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
+
+[[known]]
+file = "google/budget.xlsx"
+check = "reference-words"
+pages = [3]
+finding = "129 words, Excel has 129; only ours []; only in Excel []; 1 of 129 shared words off by over a point [\"$ 496,202 Excel 497,202\"]"
+issue = 725 # a $ of a currency format starts a point from Excel's (its advance)
+
+[[known]]
+file = "google/budget.xlsx"
+check = "reference-words"
+pages = [2]
+finding = "96 words, Excel has 96; only ours []; only in Excel []; 96 of 96 shared words off by over a point [\"$0.42 449,174 Excel 449,177\", \"$1,100.00 504,216 Excel 504,219\", \"$1,197.00 504,230 Excel 504,233\", \"$1,240.00 428,146 Excel 428,149\", \"$1,240.00 504,146 Excel 504,149\", \"$1,242.00 504,188 Excel 504,191\", \"$1,780.00 504,132 Excel 504,135\", \"$1,860.45 428,244 Excel 428,247\", \"$1,860.45 504,244 Excel 504,247\", \"$10,636.25 498,272 Excel 498,275\", \"$119.00 437,258 Excel 437,261\", \"$138.00 437,188 Excel 437,191\"]"
+issue = 725 # the baseline of large text in a row of custom height is 3 points lower in Excel (Q12)
+
+[[known]]
+file = "libreoffice/budget.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "128 words, Excel has 136; only ours [\"0 718,137\", \"100000 44,383\", \"150000 44,354\", \"250000 44,295\", \"50000 44,413\"]; only in Excel [\"180000 44,446\", \"185000 44,426\", \"190000 44,405\", \"195000 44,385\", \"205000 44,344\", \"210000 44,323\", \"Q1 115,458\", \"Q2 197,458\", \"Q3 279,458\", \"Q4 362,458\", \"Spending 163,306\", \"by 226,306\"]; 9 of 123 shared words off by over a point [\"0 44,442 Excel 658,137\", \"0 658,137 Excel 718,137\", \"200000 44,324 Excel 44,365\", \"2027 NaN,29 Excel 107,30\", \"Change 612,100 Excel 611,100\", \"Confidential NaN,29 Excel 758,30\", \"Operating NaN,29 Excel 36,30\", \"budget NaN,29 Excel 77,30\", \"on 643,100 Excel 642,100\"]"
+issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
+
+[[known]]
+file = "libreoffice/budget.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "35 words, Excel has 35; only ours []; only in Excel []; 1 of 35 shared words off by over a point [\"$ 56,269 Excel 57,269\"]"
+issue = 725 # a $ of a currency format starts a point from Excel's (its advance)
+
+[[known]]
+file = "libreoffice/multi.xlsx"
+check = "reference-words"
+pages = [6]
+finding = "31 words, Excel has 31; only ours []; only in Excel []; 2 of 31 shared words off by over a point [\"Arabic 53,673 Excel 53,675\", \"Emoji 53,688 Excel 53,690\"]"
+issue = 725 # rows of Arabic and emoji text are taller in Excel (its fallback fonts)
+
+[[known]]
+file = "libreoffice/multi.xlsx"
+check = "reference-words"
+pages = [7]
+finding = "388 words, Excel has 389; only ours [\"#NAME? 244,121\", \"#VALUE! 244,107\", \"بالعالم، 392,673\", \"ذص 445,673\", \"عربي 462,673\", \"مرحبا 370,673\", \"هذا 432,673\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"#NUM! 247,149\", \"#REF! 250,121\", \"،ﻢﻟﺎﻌﻟﺎﺑ 423,676\", \"اﺬھ 409,676\", \"✅ 126,690\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 451,676\", \"ﺺﻧ 391,676\", \"ﻲﺑﺮﻋ 368,676\"]; 9 of 378 shared words off by over a point [\"#VALUE! 244,149 Excel 244,107\", \", 147,221 Excel 149,221\", \"Launch 53,688 Excel 53,690\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,690\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\", \"🚀 88,688 Excel 88,690\"]"
+issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
+
+[[known]]
+file = "libreoffice/stream.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "115 words, Excel has 115; only ours [\"0.067460706 173,457\", \"2026/11/27 180,443\"]; only in Excel [\"0.220821861 173,457\", \"2026/11/28 180,443\"]; 0 of 113 shared words off by over a point []"
+issue = 725 # the TODAY() and RAND() cells of this workbook are recalculated by Excel at the export (volatile)
 

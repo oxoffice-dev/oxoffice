@@ -558,7 +558,8 @@ pub fn parse_known(text: &str, corpus: &BTreeSet<String>) -> Result<Vec<Known>, 
                 .map(|page| page.parse().map_err(|_| format!("pages {pages}")))
                 .collect::<Result<_, _>>()?;
         } else if let Some(finding) = value("finding") {
-            entry.finding = Some(finding);
+            // A basic string: `\"` and `\\` are escapes.
+            entry.finding = Some(finding.replace("\\\"", "\"").replace("\\\\", "\\"));
         } else if value("issue").is_some() || value("by_design").is_some() {
             entry.explained = true;
         }
@@ -650,8 +651,16 @@ pub fn assert_check_in(
                 .iter()
                 .filter(|entry| entry.file == render.path && entry.pages.contains(page))
                 .find_map(|entry| entry.finding.as_deref());
+            // The words of a page are pinned exactly, the others by their start.
+            let matches = |expected: &str| {
+                if check == Check::ReferenceWords {
+                    why == expected
+                } else {
+                    why.starts_with(expected)
+                }
+            };
             if let Some(expected) = expected
-                && !why.starts_with(expected)
+                && !matches(expected)
             {
                 problems.push(format!(
                     "{} page {page}: {why}; tests/render/{file} expects {expected:?}",

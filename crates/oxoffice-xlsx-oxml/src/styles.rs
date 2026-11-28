@@ -37,7 +37,7 @@ const SHAPE: Shape = Shape {
         ("cellStyles", "cellStyle", true),
         ("dxfs", "dxf", true),
     ],
-    singles: &["colors"],
+    singles: &["colors", "tableStyles"],
 };
 
 /// A list of the styles part.
@@ -188,6 +188,17 @@ impl StylesXml {
     /// `colors`: the file's own `indexedColors` and `mruColors`.
     pub fn colors(&self) -> Option<&Element> {
         self.part.single("colors")
+    }
+
+    /// `dxfs`: the differential formats conditional formats and table
+    /// styles point to.
+    pub fn dxfs(&self) -> impl Iterator<Item = &Element> {
+        self.list(StyleList::Dxfs).iter()
+    }
+
+    /// `tableStyles`: the table styles the file defines.
+    pub fn table_styles(&self) -> Option<&Element> {
+        self.part.single("tableStyles")
     }
 
     /// The part as it stands. See [`TypedPart::to_xml`].

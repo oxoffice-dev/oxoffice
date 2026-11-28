@@ -1,16 +1,16 @@
 {
   "file": "authored/render-grid-aptos.xlsx",
-  "reason": "xlsx render: pages (scale, fit, breaks, titles, centring, headings), headers and footers, pictures and charts, one paper for the export",
-  "resources": "85acd66b6a075aaef4a213eee0c090d4be6346772486b9c13149a0419f8081ba",
+  "reason": "text, conditional formats and table styles after the rebase on the pages and drawings pieces",
+  "resources": "44a31cf48a233f665e0a77b0a37de644115a0d8acec54fed813080d670374afd",
   "outline_and_tags": "edfab41241ce4768124cd79beb6c91ffb0c31e2c4f290fa1c95d34f7c50ffda6",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "55c4619a8fe68f983e80dbc8a96396c1aeb550f3b58d31384b8d4efbe75ad3f8", "content": "d4c0c62ed59eb454368c12d12fa964819d34c4828d5c520f198bbd2261850586", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 1, "pixels": "58e414ea24b200c07b448d4f486331d9855792fecbbbe0e907d7f2f77a0113a0", "content": "8741dc621b2e46712fd1f34e3f89dd90229c766d603b980212836ebd0a49577f", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 2, "pixels": "5073949f5fe412162050e19aead71a4789fc7f5e93c235afe2fbc129b19f49b8", "content": "bd842a3b16634a0c4bb7cfa69c15523e2d0cfa1b9717bf106bf5f78f7050ed30", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 3, "pixels": "411bf5e4af0dfb8d5f05295530a206f9fc554511a5b276deee2cf4dbea38d357", "content": "10ce8d01063c16ceaf8c47cb78728a65df0389b042504a8b2d2f6834025d3972", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 4, "pixels": "b5c413639bc1f8788b5c8a54cbfa013f0f0a2bd1055a00b611a187a377d5f4e5", "content": "b08965bdbf64393d89ef562addef6d5692071d2ffcfcaaa5051a95643f1c7e4c", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 5, "pixels": "bcab130c5bf47cfba395894b7e906b00ed3c63554fa128fe5a750569f13fef15", "content": "029b548196dc562dcb8d25b28fb07803adbbc9b8f50c830e578b9fcabc60d986", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 6, "pixels": "7fef8a57046c36202d3587516264df024c766957e2221e3edc1e8cd5f18de7ab", "content": "85f3053778fa65046686d16a900294329647ab42bb71902e2c773510b5e41fe5", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 7, "pixels": "551b11c6731cba99aae39336ec18c436e874d5942f9880bb90a5dc939aa700d0", "content": "2c110ac49e0b04134aba4661f03cde3b11fdee557de362e7a08f4703b20d0831", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+    {"page": 6, "pixels": "7784b6dc698e4fc916f140c325ce8e1977e9b0acf33846a901ff171363d316fe", "content": "642f9ff08cdb477809902b0a1dbaebc2285615d3bdc87d024b14f0bd4c037e5d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 7, "pixels": "9a71d318039f24481ca7dfdbbfab6aa304f6d23ee5d5861ce11fa204134f11a9", "content": "39924cdcf56eb0cc44dc028d68c3414be7af92d14d4339a0bf3bee8a614270ca", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
   ]
 }
