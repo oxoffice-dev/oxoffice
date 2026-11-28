@@ -51,58 +51,79 @@ use, and each piece checks it again against the PDF):
 | F4 | A row without `ht` is 14 pt tall for Calibri 11, though the sheet says `defaultRowHeight="15"` without `customHeight`: Excel measures the font, it does not read the default | `excel/review.pdf`: text tops 70.96, 84.96... |
 | F5 | A thin border is a filled rectangle 1 pt thick whose top (bottom border) or left (right border) edge is the row or column boundary: the pixel a column or row owns holds its gridline. The header's bottom border spans 501 pt over five 100-pt columns, 500 pt + 1 | `excel/review.pdf` |
 | F6 | The left margin of 0.7 inch starts at x = 50 (50.4 rounded to whole points); 0.75 inch is 54 | `excel/review.pdf` |
-| F7 | A whole export uses one paper size: the first sheet's, with each sheet's own orientation (`libreoffice/budget` declares Letter on two sheets and they came out A4). The Mac's note says "inferred, not tested": question Q27. A file without `paperSize` is Letter (612 x 792) | the README of the branch |
+| F7 | A file without `paperSize` is Letter (612 x 792). The export's PDF pages of a workbook with several paper sizes are all the first sheet's (`libreoffice/budget` declares Letter on two sheets and they came out A4): the Mac's own note calls it inferred and untested, so it is Q27, not a rule | the README of the branch |
 | F8 | A number too wide for its cell is `#` repeated to fill it (9 of them in 45.5 pt, `google/multi` Q1 Forecast) | `google/multi.pdf` |
 | F9 | Excel recalculates on open: `libreoffice/multi` Values!B5, B7 cache `#NAME?`, `#VALUE!` and print `#REF!`, `#NUM!`; `google/multi` Values!B8 caches `#ERROR!` and prints `#NULL!`, "Units, largest first" prints `#NAME?` (`_xlws.SORT` stored without `_xlfn.`); `stream` is volatile (`TODAY()`, `RAND()`). Our render draws cached values, so these cells are listed and left out of the comparison (see "References") | the README of the branch |
-| F10 | A row's height stops at 409 pt: the long text cell of `multi` prints up to paragraph 7 of 10 | the README of the branch |
+| F10 | A row's height stops at the maximum, 409.5 pt (ECMA; the Mac's note says about 409): the long text cell of `multi` prints up to paragraph 7 of 10 | the README of the branch |
 | F11 | Hidden sheets, hidden columns and filtered rows do not print | the README of the branch |
 
 ## Decision
 
 ### Shape
 
-**One new crate, `oxoffice-xlsx-layout`**, in the SpreadsheetML family:
+**One new crate, `oxoffice-xlsx-layout`**, in the SpreadsheetML family, built the way the other two families are:
 
 ```
-oxoffice-xlsx-layout   depends on oxoffice-xlsx (the read side: cells, resolved styles, displayed values, page setup,
-                       SheetGeometry), oxoffice-layout, oxoffice-pdf, oxoffice-numfmt, oxoffice-chart,
-                       oxoffice-drawing, oxoffice-media
-oxoffice-xlsx-cli, oxoffice-xlsx-py   gain a dependency on oxoffice-xlsx-layout
+oxoffice-xlsx-layout   depends on oxoffice-xlsx-oxml (the plain data types), oxoffice-layout, oxoffice-pdf,
+                       oxoffice-numfmt, oxoffice-chart, oxoffice-drawing, oxoffice-media
+oxoffice-xlsx          gains a `render` feature (on by default, off for a build that must not carry the render, as
+                       `oxoffice-pptx`) that depends on oxoffice-xlsx-layout
+oxoffice-xlsx-cli, oxoffice-xlsx-py   call the facade
 ```
 
-- **The dependency rule holds**: no shared crate depends on it, docx and pptx never see it, `oxoffice-xlsx` does not
-  depend on it. It differs from the pptx pattern (`pptx-layout` reads `pptx-oxml`, never the facade) on purpose:
-  everything a render of a cell needs (shared strings, the resolved style, the displayed value, the used range, the
-  stale-value rules) is the facade's read side, about 10,000 lines, and moving it down would be a refactor with no
-  user. The set-1 spec already said so (section 10: the digit width is "measured by the layout crate and passed
-  in, so the facade needs no layout dependency"). The price: the Rust entry points are
-  `oxoffice_xlsx_layout::to_pdf(&workbook, ...)`, not methods of `Workbook`; the facade cannot hold them without a
-  cycle. The README and the architecture page say so.
-- **`SheetGeometry` stays in `oxoffice-xlsx`** (defined by set 1, filled by piece 2): it is a read of the sheet and
-  the conditional format and row-insertion work of [#724](https://github.com/oxoffice-dev/oxoffice/issues/724) needs
-  it too. It is built in two phases because a row's height can depend on its text: the columns first (width in
-  points, x), then the rows once the layout crate has measured the wrapped and rotated cells (`Explicit(ht)` or
-  `Auto`), then y. Widths and heights are runs of equal size, so a sheet of a million rows costs its runs, not its
-  rows; `x(column)`, `y(row)`, `column_at(x)`, `row_at(y)` and `anchor_rect` are logarithmic.
-- **The typed reads the render adds go to `oxoffice-xlsx-oxml` and the facade**: the drawing part (piece 5), conditional
-  formats, `dxfs`, table styles and hyperlinks (pieces 3 and 6), rich text runs of a cell (piece 3,
-  `Cell::runs()`, Python `Cell.runs`, `cells --json` `runs`). Set 2's conditional format writer builds on the read
-  model of piece 6, and its row insertion on the anchors of piece 5; each side tells the other (the pull request
-  bodies link both issues).
+- **The facade holds the Rust surface, as `oxoffice-docx` and `oxoffice-pptx` do** (`Presentation::to_pdf_with_diagnostics`
+  and the rest; `Workbook::to_pdf`, `render_page_to_png`... here). They avoid the cycle by passing plain data down:
+  `oxoffice-pptx` builds a `RenderInput` and `oxoffice-pptx-render` reads only `oxoffice-pptx-oxml` and that input,
+  never the facade. xlsx does the same: **the facade builds a `SheetInput` for each sheet it prints** (the cells of
+  the printed ranges, row by row, with their value, number format code, resolved style and rich text runs; the `col`
+  and `row` records; merges; the page setup; hyperlinks; drawing and conditional format records; the print range
+  names) and `oxoffice-xlsx-layout` reads that and `oxoffice-xlsx-oxml`. Only the cells of the printed ranges are
+  copied (cap in Refusals), so a million-row workbook with a small print area costs the area. This is the plain-data
+  route the pptx facade uses, not a read trait: a trait would add a second way to read a sheet for no gain.
+- **What moves**: the data types the input carries, `ResolvedStyle` and its parts (`Color`, `Font`, `Fill`, `Border`,
+  `Alignment`...) and `PageSetup` and its parts, go from `oxoffice-xlsx` to `oxoffice-xlsx-oxml` (the structs, not
+  the code that fills them, which stays in the facade; the facade re-exports them at their old paths, so no public
+  path changes). A pure move, its own commit at the start of piece 2. It makes set 1's sentence (section 10: the
+  facade needs no layout dependency) false in the other direction: the facade gets a `render` feature, like pptx.
+- **`SheetGeometry` lives in `oxoffice-xlsx-layout`**, not in the facade (this revises set 1's section 10, which put
+  it in the facade because the layout crate was to read the facade): the facade passes records, the layout crate
+  measures the digit width and builds the geometry. Nothing in #724 needs it (its row insertion moves anchors by cell
+  index). It is built in two phases because a row's height can depend on its text: the columns first (width in
+  points, x), then the rows once the wrapped and rotated cells are measured (`Explicit(ht)` or `Auto`), then y. Widths
+  and heights are runs of equal size, so a million rows cost their runs; `x(column)`, `y(row)`, `column_at(x)`,
+  `row_at(y)` and `anchor_rect` are logarithmic.
+- **The typed reads the render adds go to `oxoffice-xlsx-oxml`**: the drawing part (piece 5), conditional formats and
+  `dxfs` and table styles (piece 6), hyperlinks (piece 3 only). Set 2's conditional format writer builds on piece 6's
+  read model and its row insertion on piece 5's anchors; each side tells the other (the pull request bodies link
+  both issues). Rich text runs reach the layout through the input; `Cell::runs()` is not a public API (a corpus file
+  shows rich text, none shows a user who needs the read).
 
-**Flow.** `Workbook` -> for each selected sheet: geometry (columns), cell text and row heights, geometry (rows) ->
+**Flow.** `Workbook` -> a `SheetInput` for each selected sheet -> geometry (columns), cell text and row heights, geometry (rows) ->
 a **sheet layer**: display items in sheet coordinates (points from the top-left of A1), each with its bounds and the
 cell range it belongs to: fills, rules, borders, text, conditional format marks, drawings -> the **paginator** cuts the
 print range into pages and places the items of each page (clipped to the page's region, a cell never split) ->
 `LayoutResult` (one `PageFrame` per page, fonts, one outline entry per printed sheet, the core title in the
-metadata, link annotations for hyperlinks, diagnostics) -> `oxoffice-pdf`. Pieces 3 to 6 add items; piece 4 owns
-the paginator. Nothing else is new: charts go through `oxoffice-chart`, fonts through `FontManager`.
+metadata, link annotations for hyperlinks, diagnostics) -> `oxoffice-pdf`. **Piece 2 owns the paginator, the geometry and the item type, and leaves the extension points the later pieces fill**: `SheetItem { bounds, cells, element }` and the one function `clip_to_page(item, region)` are pinned by a test in piece 2; the paginator takes a list of item sources (pieces 3, 5 and 6 each register theirs) and a list of page decorators (piece 4's header, footer, headings and gridlines), so a later piece adds a module and a registration line and does not edit another's code. Piece 4 replaces the simple break rule inside the paginator, behind the same interface. Nothing else is new: charts go through `oxoffice-chart`, fonts through `FontManager`.
 
 **What is drawn.** Worksheets and chartsheets that are visible (F11), in workbook order, as the export of the whole
-workbook does. A dialog sheet and a macro sheet are skipped with a diagnostic naming the kind. A render refuses, with
-a message naming `--sheet` and a print area, a selection of more than 10,000,000 cells or 10,000 pages. Values are
-the cached values the file holds; a cell that is stale (`Cell::stale`) is drawn as cached and a diagnostic counts
-them. No evaluator is needed. Formulas of conditional formats wait for #724 (piece 6, "Waits").
+workbook does. A dialog sheet and a macro sheet are skipped with a diagnostic naming the kind. Values are the cached
+values the file holds; a cell that is stale (`Cell::stale`) is drawn as cached and a diagnostic counts them. No
+evaluator is needed. Formulas of conditional formats wait for #724 (piece 6, "Waits").
+
+**Refusals** (a plain message with the way out and no limitation id; CLI exit code 1; Python `ValueError`, or the
+facade's own error type where it has one; one test row each in piece 2):
+
+| Case | Result |
+| --- | --- |
+| No printable sheet: every sheet hidden, only dialog or macro sheets, or `--sheet` names only hidden or skipped sheets | Error "no sheet to print: ..." naming each sheet and why; never a PDF with no page |
+| `--sheet` names a sheet that does not exist | Error naming the name and the sheets there are |
+| A sheet with nothing to print (empty, Q26) among printable ones | As Q26 says Excel does, or skipped with a diagnostic; the export as a whole always has a page |
+| Too much to print: more than 10,000,000 cells in the printed ranges, or more than 10,000 pages | Error naming `--sheet` and a print area. The page cap is checked **before layout**, from the printed range: its width and height in points from the `col` and `row` records (no cell read) over the printable page at the scale, a lower bound of the page count; the paginator also stops at the cap while it cuts. The cell cap is checked while the facade builds the input |
+| A formula cell with no cached value (openpyxl and other writers leave none) | Drawn empty and counted in the stale diagnostic. Excel recalculates such a file on open and prints the result, so this differs from Excel until the evaluator (#724); Q42 asks what Excel prints, and unless the answer says otherwise this stays |
+| `--pages` out of range, empty or malformed (`0`, `3-1`, a page past the last) | Error naming the page count, after layout and before any file is written |
+| An encrypted workbook | The existing open error, which names `open_encrypted` (Python and Rust) and the password option of the CLI's other commands |
+| A chart or picture that cannot be drawn | A placeholder or nothing, and a diagnostic naming it; the render goes on |
+| An output file that exists without `--force`, or is the input | The refusals of docx and pptx `convert` |
 
 **Determinism.** Fonts as docx: embedded, caller and bundled, never the system unless asked; Aptos (Excel 365's
 default) takes Carlito with the existing diagnostic, and its digit width comes from the measured table, not from the
@@ -119,22 +140,22 @@ rule and can be looked at (`oxoffice xlsx convert file.xlsx -t pdf`); the baseli
 path from the first pull request; and a surface added at the end would leave pieces 2 to 6 untestable by a user.
 To make that honest, piece 2 is not "boxes with no text": it also draws the simplest cell text (one line, the
 alignment general/left/centre/right, clipped to the cell, no overflow, no wrap) and the simplest paginator (the print
-area or used range, the paper, orientation and margins of the page setup, scale 100 %, automatic breaks only, down then
-over, no header, footer, titles or gridlines). Piece 3 replaces the text, piece 4 the paginator.
+area or used range, each sheet's own paper, orientation and margins, scale 100 %, automatic breaks only, down then
+over, no header, footer, titles or gridlines). Piece 3 replaces the text, piece 4 the break rule.
 
 The issue words piece 7 as `oxoffice xlsx render --pdf / --png`. The three families are equals, so xlsx takes the
 shape docx and pptx already have:
 
-| | Rust (`oxoffice-xlsx-layout`) | CLI | Python (`Workbook`) |
+| | Rust (`oxoffice-xlsx`, feature `render`) | CLI | Python (`Workbook`) |
 | --- | --- | --- | --- |
-| PDF | `to_pdf(&workbook, fonts, &options) -> (bytes, diagnostics)` | `oxoffice xlsx convert FILE -t pdf [-o OUT] [--force]` | `to_pdf(*, sheets, fonts, font_dir, font_dirs, bundled_fonts_only, system_fonts, date)`, `to_pdf_with_diagnostics` |
-| Images | `render_page_to_png`, `render_all_pages`, `render_pages` | `convert -t png\|jpeg\|tiff` (all pages, one file each) and `render FILE -o DIR [--pages 1,3-5] [--dpi 150] [--format png\|jpeg\|tiff]` | `render_page_to_png(page, dpi)`, `render_all_pages(dpi)`, `render_pages(pages, dpi)`, `*_with_diagnostics`, `page_count` |
+| PDF | `Workbook::to_pdf_with_diagnostics(fonts, &options) -> (bytes, diagnostics)`, `to_pdf` | `oxoffice xlsx convert FILE -t pdf [-o OUT] [--force]` | `to_pdf(*, sheets, fonts, font_dir, font_dirs, bundled_fonts_only, system_fonts, date)`, `to_pdf_with_diagnostics` |
+| Images | `Workbook::render_page_to_png`, `render_all_pages`, `render_pages` | `convert -t png\|jpeg\|tiff` (all pages, one file each) and `render FILE -o DIR [--pages 1,3-5] [--dpi 150] [--format png\|jpeg\|tiff]` | `render_page_to_png(page, dpi)`, `render_all_pages(dpi)`, `render_pages(pages, dpi)`, `*_with_diagnostics`, `page_count` |
 | Selection | `RenderOptions::sheets` (names or numbers) | `--sheet S` (repeatable, a name or a number from 1, as `text`) | `sheets=[...]` |
 | Fonts | `RenderOptions` as docx (`with_bundled_fonts_only`, `with_system_fonts`) | `--font-dir`, `--bundled-fonts-only`, `--system-fonts` | `fonts`, `font_dir`, `font_dirs`, `bundled_fonts_only`, `system_fonts` |
-| Clock and name | `RenderOptions::date`, `file_name` | `--date ISO` | `date=` |
-| Output | diagnostics as a list | `--json` writes the files written, schema 1, as docx | `*_with_diagnostics` |
+| Clock and name (piece 4) | `RenderOptions::date`, `file_name` | `--date ISO` (the file name is the input's) | `date=` |
+| Output (`--json`: piece 7) | diagnostics as a list | `--json` writes the files written, schema 1, as docx | `*_with_diagnostics` |
 
-Piece 7 is then what is left: `--pages` and `--json` where piece 2 did not need them, the docs, the README row, the
+Piece 2 ships everything in the table except the clock row (piece 4) and `--json` (piece 7). Piece 7 is what is left: `--json`, the docs, the README row, the
 scaling checks, the skill text, and the conditional formats that wait for the evaluator.
 
 ### References, baselines and the oracle checks
@@ -146,14 +167,13 @@ date, and the lists described below. Budget 3 MB for `references/` (1.6 MB today
 `oxoffice-render-test`, which already counts `tests/render/`. Excel Windows exports, if they come, take
 `references/excel-windows/`.
 
-**Baselines (layer A for xlsx).** The `render` module lives in `crates/oxoffice-xlsx-layout/tests/` (the facade
-cannot dev-depend on its own consumer), table-driven from `tests/corpus/manifest.toml`, run by the same
+**Baselines (layer A for xlsx).** The `render` module lives in `crates/oxoffice-xlsx/tests/xlsx/render.rs`, as docx's and pptx's do, table-driven from `tests/corpus/manifest.toml`, run by the same
 `cargo test --profile ci` step and shaped by the same `OXOFFICE_RENDER` and `OXOFFICE_RENDER_UPDATE` variables as docx
 and pptx. One baseline file per corpus workbook at `tests/render/baseline/<producer>/<name>.xlsx.json` (pages, pixel
 hash and PDF hashes per page), so two pull requests that change different files never touch the same file. Update:
-`OXOFFICE_RENDER_UPDATE="<reason>" cargo test --profile ci -p oxoffice-xlsx-layout --test xlsx_layout render`.
+`OXOFFICE_RENDER_UPDATE="<reason>" cargo test --profile ci -p oxoffice-xlsx --test xlsx render`.
 Because each piece changes how the same files render, **merges are serialised** and a pull request that follows
-another regenerates its baselines after rebasing (they are hashes: no text merge). The corpus is 22 files plus the 9
+another regenerates its baselines after rebasing (they are hashes: no text merge). The corpus is 22 files plus the 8
 workbooks below: about 4 s of layout for the subset, far under the 2-minute limit. The corpus has no `long-*` xlsx.
 
 **Invariants** (the docx and pptx ones that apply, read from the PDF and the pixels): the PDF opens and has as many
@@ -161,13 +181,14 @@ pages as images; page sizes are the paper of the sheet; every displayed text of 
 drawn on a page of its sheet (through the ToUnicode maps, `####` and clipped overflow excepted, listed); no glyph
 crosses the page edge; no empty-box glyph; every picture and chart anchored in the print range is drawn once;
 no diagnostic that says content was dropped. Not used: overlap (overflow text and rotated text legitimately
-overlap) and the table-rule check. `known.toml` is shared: an entry is strict, names a file with its extension, and
-each test binary reads the entries of its own files.
+overlap) and the table-rule check. The xlsx known entries live in `tests/render/known-xlsx.toml`, one commented block
+per piece (grid, text, pages, drawings, formats), so two pieces never edit the same lines; `known.toml` stays docx's and
+pptx's. An entry is strict and names a file with its extension.
 
 **Oracle checks (new, in the same tests, no nightly needed).** For each corpus workbook with a reference, the
 PDF of our render is compared with Excel's by `oxoffice-render-test` (`compare_to_reference`), page by page:
 
-1. the page count and every page size equal (Excel's);
+1. the page count equal and, for a workbook with one paper size, every page size (a workbook that declares several is compared on orientation only until Q27 says what Excel does: `libreoffice/budget`);
 2. the words of each page equal as a multiset (the text of a cell Excel prints differently is excluded, below);
 3. **the grid**: the sorted distinct x of the vertical rules and fills and y of the horizontal ones of a page match
    within 0.5 pt (a border is a filled rectangle in the reference, F5: the check reads fills and strokes, not
@@ -175,8 +196,12 @@ PDF of our render is compared with Excel's by `oxoffice-render-test` (`compare_t
 4. each matched word starts within 1 pt in x and 1 pt in y of Excel's (the median must be under 0.5 pt);
 5. the pictures and charts: bounding boxes within 1 pt.
 
-A file or page that fails a check today is a `known.toml` entry with its issue (strict, as for docx and pptx): a
-check that starts to pass fails the test until the entry goes. The thresholds are the starting values; the first
+A file or page that fails a check today is a known entry with its issue number (strict, as for docx and pptx): a
+check that starts to pass fails the test until the entry goes. **No check moves to the known list without an issue**,
+and each piece's body states the (file, page) set that must pass its checks, a floor the review reads: piece 2 must pass
+the page check (1) and the grid check (3) on `dates1904`, `review`, `stream`, `strict` and `threads` in every producer's
+copy (Calibri 11, 100 %, no fit; none of them used to build the metrics tables) and on the sheets of `budget` and
+`multi` it can, listing the others with issues; `render-grid*` are not counted in that floor. The thresholds are the starting values; the first
 piece that runs them (2) says in its body what the corpus measured, and they may move with the acceptance of that
 pull request. Glyph shapes are not compared (Calibri against Carlito, Cambria against Caladea are metric-compatible;
 Excel's fallbacks MS Gothic, MS Mincho and Malgun Gothic against Noto are not, so CJK words are compared by
@@ -203,11 +228,11 @@ others), added to `authored/` and the manifest, exported once by the Mac:
 | File | Piece | One sheet per rule |
 | --- | --- | --- |
 | `render-grid.xlsx` | 2 | widths from 0.7 to 255; heights (`ht`, `customHeight`, none, hidden, 409.5); the 13 border styles on 4 sides and diagonals; shared edges that disagree; merged cells with borders; solid, pattern and gradient fills; styled rows and columns; hidden rows and columns |
-| `render-grid-arial.xlsx`, `render-grid-aptos.xlsx` | 2 | the same default widths and heights with Arial 10 and Aptos Narrow 11 as the Normal font (it is global to a workbook); Times New Roman 12 if Q2 shows it differs |
-| `render-text.xlsx` | 3 | alignment x vertical x indent x wrap; overflow against each neighbour; numbers, dates, General in narrow columns and `####`; shrink; rotation; rich text; hyperlinks; RTL; error display |
+| `render-grid-arial.xlsx`, `render-grid-aptos.xlsx` | 2 | the same default widths and heights with Arial 10 and Aptos Narrow 11 as the Normal font (it is global to a workbook) |
+| `render-text.xlsx` | 3 | alignment x vertical x indent x wrap; overflow against each neighbour; numbers, dates, General in narrow columns and `####`; shrink; rotation; rich text; hyperlinks; RTL |
 | `render-pages.xlsx` | 4 | one sheet per rule: automatic breaks, row and column breaks, titles (rows, columns, both, in the middle), areas (one, several), fit shapes, scales, order, centring, paper sizes, first page number |
-| `render-headers.xlsx` | 4 | every `&` code, fonts, sizes and colours, odd/even and first page, `scaleWithDoc`, `alignWithMargins`, a picture |
-| `render-anchors.xlsx` | 5 | pictures and charts with two-cell, one-cell and absolute anchors, over hidden rows, cropped, rotated, split by a page; shapes; `fPrintsWithSheet="0"`; a chartsheet |
+| `render-headers.xlsx` | 4 | every `&` code, fonts, sizes and colours, odd/even and first page, `scaleWithDoc`, `alignWithMargins` |
+| `render-anchors.xlsx` | 5 | pictures and charts with two-cell, one-cell and absolute anchors, over hidden rows, cropped, rotated, split by a page; `fPrintsWithSheet="0"`; a chartsheet |
 | `render-formats.xlsx` | 6 | each rule type, each `dxf` part, priorities, colour scales, data bars, every icon set, and one table per built-in table style |
 
 These workbooks are written by `xlsx_render.py` before piece 2 starts so that the Mac exports them in one session
@@ -226,11 +251,11 @@ of F1.
 | Rule | Source |
 | --- | --- |
 | **The Normal font** is the font of the cell style `Normal` (`cellStyles` builtin id 0, its `xfId` record's font), else font 0; absent: Calibri 11 | ECMA 18.8.7, 18.8.8 |
-| **The digit width** `MDW` is a whole number of pixels: the table measured on the Mac for the fonts and sizes in use (Calibri 9-12 and 14, Arial 8-12, Cambria 11, Times New Roman 12, Courier New 10, Aptos Narrow 11, Aptos 11), else the advance of the widest digit of the bundled face at the size, rounded; Calibri 11 is 6 | F1, Q2 |
+| **The digit width** `MDW` is a whole number of pixels: the table holds only the (font, size) pairs a workbook of the corpus or a Q2 probe measured (Calibri 11, Arial 10, Aptos Narrow 11 and the Q2 probes), every other pair takes the advance of the widest digit of the bundled face at the size, rounded, with a diagnostic naming the font and size; Calibri 11 is 6 | F1, Q2 |
 | **A column's pixels** from its stored `width` w: `trunc(((256*w + trunc(128/MDW))/256)*MDW)`; points = pixels (F1) | ECMA 18.3.1.13, F1 |
 | **Which width**: the `col` span that holds the column, else `defaultColWidth`, else `baseColWidth` (8 when absent) characters with the padding; `grid.rs`'s `default_column_width` (which assumes 7) is replaced by the MDW rule; a width of 0 or `hidden="1"` is no column | ECMA 18.3.1.13, 18.3.1.81; Q1 for the unstated default |
-| **A row's height**: `ht` when the row has one; else the **measured line height of the largest font among its cells (and the row's own style)**, not `defaultRowHeight` (F4): table by font and size from the Mac for the fonts above, else the font's ascent + descent rounded as the table's fit says; `customHeight` only changes whether a later edit autofits. An `ht` smaller than the text is kept and the text clipped; 409.5 is the maximum (F10). `zeroHeight="1"` hides the rows the file does not list; `hidden="1"` is no row | F4, F10, ECMA 18.3.1.73, 18.3.1.81; Q3 (stored `ht` without `customHeight` that is smaller than needed; line height by font) |
-| **Merges**: the first cell's fill and borders paint the whole range; the other cells draw nothing; overlapping merges keep the first (Excel repairs the file) with a diagnostic | ECMA 18.3.1.55; Q6 for the borders |
+| **A row's height**: `ht` when the row has one; else the **measured line height of the largest font among its cells (and the row's own style)**, not `defaultRowHeight` (F4): table by font and size for the pairs measured (the same rule as the digit width), else the font's ascent + descent rounded as the measured pairs fit, with a diagnostic; `customHeight` only changes whether a later edit autofits. An `ht` smaller than the text is kept and the text clipped; 409.5 is the maximum (F10). `zeroHeight="1"` hides the rows the file does not list; `hidden="1"` is no row | F4, F10, ECMA 18.3.1.73, 18.3.1.81; Q3 (stored `ht` without `customHeight` that is smaller than needed; line height by font) |
+| **Merges**: the fill is the first cell's over the whole range; the other cells draw no content; borders: proposed, oracle Q6 (the edge cells' own borders per side, or the first cell's); overlapping merges keep the first (Excel repairs the file) with a diagnostic | ECMA 18.3.1.55; Q6 |
 | **Fills**: `solid` uses `fgColor`; `none` draws nothing; the 17 patterns and the two gradients (`linear` with degree, `path`) as the PDF of `render-grid` shows; the dxf quirk (a `solid` fill in a `dxf` uses `bgColor`) is piece 6's | ECMA 18.8.32 (patternFill), 18.8.24; Q8 |
 | **Borders**: left, right, top, bottom and the two diagonals, 13 styles with the width, dash pattern and double gap the PDF shows; a side is a rectangle owned by the cell whose boundary it is (F5: it lies in the pixel after the boundary, so a right border and the next column's left border are one pixel apart in the file's model); colour resolved, `auto` is black | F5, Q4 |
 | **A shared edge** that two cells style differently (A1's right and B1's left, A1's bottom and A2's top): the rule the Mac applies (heavier wins, then the right or lower cell, or by colour) | Q5 |
@@ -239,9 +264,10 @@ of F1.
 | **Order of ink**: fills, rules/borders, text, then pieces 5 and 6's items | Q4 for fill over border |
 
 Piece 2 also adds `SheetGeometry` and the digit-width and line-height tables (generated by a script from the exports
-of `render-grid*.xlsx`, committed with their source PDFs and the script; not a formula that pretends to be Excel's).
-The digit-width and line-height tables are one file, `crates/oxoffice-xlsx-layout/src/metrics.rs`, with a test that
-regenerates the table from the references and compares.
+of `render-grid*.xlsx` and the Q2 and Q3 probes, committed with their source PDFs and the script; a table, not a
+formula that pretends to be Excel's), one file, `crates/oxoffice-xlsx-layout/src/metrics.rs`. The test that
+regenerates the table from its PDFs only proves the script reproducible; **what proves the table is the oracle check
+on the 22 corpus files, none of which built it**.
 
 #### Piece 3: cell text
 
@@ -255,19 +281,19 @@ regenerates the table from the references and compares.
 | **Numbers**: the displayed text is formatted for the column's width: General is shortened to fit (fewer decimals, then scientific); any other format that does not fit is `#` repeated to fill the cell (F8); dates and times the same; text never; booleans and errors by Q11. This needs a width-aware entry in `oxoffice-numfmt` (`format_fitting(value, fits)` where `fits` is a closure the layout crate gives, so numfmt stays free of layout code; set 1 left "General narrower than 11 characters" for the render) | F8, Q10, Q11 |
 | **Shrink to fit**: the font size is reduced until the text fits the width, by the Mac's steps down to its minimum; ignored when wrap is on (to be confirmed) | Q15 |
 | **Rotation**: 1 to 90 degrees counter-clockwise, 91 to 180 clockwise (value minus 90), 255 vertical stacked; the placement by alignment; the row autofit | ECMA 18.8.1; Q16 |
-| **Rich text**: each run's font name, size, bold, italic, underline, strike, colour and vertical alignment (super and subscript size and rise); properties a run omits come from the cell's font; `Cell::runs()` | ECMA 18.4; Q17 |
+| **Rich text**: each run's font name, size, bold, italic, underline, strike, colour and vertical alignment (super and subscript size and rise); properties a run omits come from the cell's font; read through the input, no public `Cell::runs()` | ECMA 18.4; Q17 |
 | **Underline** `single`, `double`, `singleAccounting`, `doubleAccounting`; strike; their position and thickness | Q17 |
 | **Number format colour and hints**: `[Red]` and the like through the workbook's indexed palette; `_x` is a space as wide as `x`; `*x` repeats `x` to fill the free width | `oxoffice-numfmt` (`Formatted`); Q18 |
 | **Right to left**: a cell's `readingOrder` 2 and Arabic and Hebrew text shaped by `oxoffice-layout`; `general` alignment of RTL text; a sheet with `rightToLeft="1"` mirrors its columns | Q19 |
 | **Hyperlinks**: `hyperlinks/hyperlink` with a relationship target is a link annotation over the cell (the merged range for a merged cell); a `location` is an internal link to a destination on the page that holds the cell, or the sheet's first page | Q20 |
-| **Print settings that change text**: `errors` (`displayed`, `blank`, `dash`, `NA`), `blackAndWhite`, `draft`, `showZeros` of the view | ECMA 18.3.1.63 (`errors`); Q21 for the rest |
+| **Print settings that change text** (`errors`, `blackAndWhite`, `draft`, `showZeros`): deferred, no corpus file sets one; ignored with a diagnostic, one follow-up issue when piece 3 lands | Q21 |
 
 #### Piece 4: pages
 
 | Rule | Source |
 | --- | --- |
-| **Sheets** in workbook order; hidden sheets skipped (F11); an empty sheet prints nothing or one blank page as the export does | F11, Q26 |
-| **Paper**: the `paperSize` id table of ECMA-376 (118 sizes, as width and height in points; 1 Letter, 9 A4...), landscape swaps, `orientation="default"` is portrait; absent is Letter (F7); `paperWidth` and `paperHeight` with `paperSize` 0 or unknown; an id the table lacks is Letter with a diagnostic. **One size for the whole export** (the first printed sheet's, as the Mac does) or one per sheet | ECMA 18.3.1.63, F7, Q27 |
+| **Sheets** in workbook order; hidden sheets skipped (F11); an empty sheet as Q26 says | F11, Q26 |
+| **Paper**: the `paperSize` id table of ECMA-376 (118 sizes, as width and height in points; 1 Letter, 9 A4...), landscape swaps, `orientation="default"` is portrait; absent is Letter (F7); `paperWidth` and `paperHeight` with `paperSize` 0 or unknown; an id the table lacks is Letter with a diagnostic. **Each sheet has its own paper size, the one its file says**; what Excel's export does with several (F7) is Q27, and the oracle does not compare page sizes of such a workbook until it is answered | ECMA 18.3.1.63, F7, Q27 |
 | **Margins**: `pageMargins` in inches to points, whole points as F6 shows; absent: 0.7, 0.7, 0.75, 0.75, 0.3, 0.3 | F6, Q28 |
 | **The printed range**: `_xlnm.Print_Area` of the sheet (one range, or several separated by commas, each starting its own page), else the used range including cells styled with a fill or a border and the drawings' extent; whole-column and whole-row references; rows and columns hidden inside count 0 | ECMA 18.2.5 (definedName); Q26 |
 | **Scale**: `scale` 10 to 400 % scales every size (and so the break positions) | ECMA 18.3.1.63; Q22 (the break rule at a scale) |
@@ -278,7 +304,7 @@ regenerates the table from the references and compares.
 | **Print titles**: rows `$1:$2`, columns `$A:$B` or both (`Print_Titles`), repeated at the top and left of every page after the one where they naturally appear; they take page room; titles outside the print area | Q25 |
 | **Centring**: `horizontalCentered`, `verticalCentered` centre the printed block between the margins (titles and headings included or not) | ECMA 18.3.1.70; Q28 |
 | **Gridlines and headings**: `printOptions gridLines` draws the cell grid of the printed range; `headings` draws column letters and row numbers; their widths, colours and fonts | ECMA 18.3.1.70; Q30 |
-| **Header and footer**: the strings of `oddHeader`/`oddFooter`, `evenHeader`..., `firstHeader`... with `differentOddEven`, `differentFirst`, `scaleWithDoc`, `alignWithMargins`; `&L &C &R` sections, `&P` page, `&N` pages, `&D` date, `&T` time, `&F` file, `&Z` path, `&A` sheet name, `&G` picture, `&B &I &U &E &S &X &Y` toggles, `&"Font,Style"`, `&nn` size, `&K` colour, `&&`, line feeds; the distance from the page edge is `header` and `footer`; sections that collide; a header taller than the margin | ECMA 18.3.1.36 for the codes; positions and the rest: Q29 |
+| **Header and footer**: the strings of `oddHeader`/`oddFooter`, `evenHeader`..., `firstHeader`... with `differentOddEven`, `differentFirst`, `scaleWithDoc`, `alignWithMargins`; `&L &C &R` sections, `&P` page, `&N` pages, `&D` date, `&T` time, `&F` file, `&Z` path, `&A` sheet name, `&B &I &U &E &S &X &Y` toggles, `&"Font,Style"`, `&nn` size, `&K` colour, `&&`, line feeds; `&G` (a header picture) is deferred: no corpus file has one, a diagnostic and a follow-up issue; the distance from the page edge is `header` and `footer`; sections that collide; a header taller than the margin | ECMA 18.3.1.36 for the codes; positions and the rest: Q29 |
 | **Page numbers**: `firstPageNumber` with `useFirstPageNumber`; `&P` and `&N` over one sheet or the whole export; odd/even by page number; "first page" is the sheet's | Q27 |
 | **Right to left sheets**: page order and column placement | Q19 |
 
@@ -286,14 +312,14 @@ regenerates the table from the references and compares.
 
 | Rule | Source |
 | --- | --- |
-| **The drawing part** (`sheet/drawing r:id`): `wsDr` holds `twoCellAnchor` (from, to, `editAs`), `oneCellAnchor` (from, ext) and `absoluteAnchor` (pos, ext), each with `pic`, `graphicFrame`, `sp`, `grpSp`, `cxnSp` or `contentPart` and `clientData`; typed in `oxoffice-xlsx-oxml` with the unmodelled XML kept verbatim | ECMA 20.5.2 |
+| **The drawing part** (`sheet/drawing r:id`): `wsDr` holds `twoCellAnchor` (from, to, `editAs`), `oneCellAnchor` (from, ext) and `absoluteAnchor` (pos, ext), each with `pic`, `graphicFrame`, `sp`, `grpSp`, `cxnSp` or `contentPart` and `clientData` (the shapes are read and kept, drawn later: see below); typed in `oxoffice-xlsx-oxml` with the unmodelled XML kept verbatim | ECMA 20.5.2 |
 | **Position**: a cell plus EMU offsets through `SheetGeometry`; two-cell objects span `from` to `to`, so a hidden row or column under them shortens them; `editAs` is an editing hint; one-cell objects keep `ext`; absolute ones are measured from A1's top-left | ECMA 20.5.2; Q33 (hidden rows under each kind) |
 | **Not printed**: `clientData fPrintsWithSheet="0"`; an object outside the printed range; one partly inside is clipped to it | ECMA 20.5.2.3; Q33 |
 | **Pictures**: `a:blip`, `a:srcRect` crop, `a:xfrm` rotation and flips, through `oxoffice-media` and the PDF writer (JPEG, PNG, GIF, BMP, TIFF, EMF as docx; WMF dropped with a diagnostic, as today) | oxoffice-pdf; Q33 |
 | **Charts**: `graphicFrame` to its chart part, `render_chart` into the anchor's rectangle with the workbook theme, from the cached values; a chart with no cache is the placeholder and a diagnostic. A **chartsheet** prints its chart over the printable page (the chart sheet's page setup) | oxoffice-chart; Q34 |
-| **Shapes**: `sp`, `cxnSp`, `grpSp` with a preset geometry, fill, outline, rotation, flips and a plain text body (text boxes, arrows, rectangles, lines) through `oxoffice-drawing`; effects, 3D and WordArt are dropped with a diagnostic | oxoffice-drawing; Q33 |
+| **Shapes** (`sp`, `cxnSp`, `grpSp`: text boxes, arrows, rectangles): deferred. The issue lists pictures and charts for this piece and no corpus file has a shape; they are not drawn, with a diagnostic naming each, and one follow-up issue is filed when piece 5 lands (rule 10: one issue, the class) | issue #725 |
 | **Split by a page break**: an object that crosses a break is drawn clipped on each page | Q33 |
-| **Not drawn**: SmartArt, OLE objects, slicers, ink, 3D models, form controls: a diagnostic naming the object and one limitation file for the class (CLAUDE.md rule 8: it can happen in a real file and cannot be fixed now); sparklines and comments are not planned (the issue) | issue #725 |
+| **Not drawn**: shapes (above), SmartArt, OLE objects, slicers, ink, 3D models, form controls: a diagnostic naming the object and one limitation file for the class (CLAUDE.md rule 8: it can happen in a real file and cannot be fixed now); sparklines and comments are not planned (the issue) | issue #725 |
 | **Order**: above the cells, in the order of the part | ECMA 20.5.2 |
 
 #### Piece 6: formats that need no formula, and table styles
@@ -312,7 +338,7 @@ regenerates the table from the references and compares.
 
 #### Piece 7: the rest of the surface
 
-`--pages`, `--json`, `--date` where piece 2 did not need them; the Python parity test (one smoke each for the CLI and
+`--json`; the Python parity test (one smoke each for the CLI and
 Python, none that repeats a Rust table); README rows and a "render" section in the `oxoffice-xlsx` crate README;
 `docs/ARCHITECTURE.md` (the crate, the dependency edge, the render flow line) and the "Render tests" section of
 `docs/DEVELOPMENT.md`; a scaling check (`test_xlsx_scaling.py` times a render at N and 4N rows: linear in the
@@ -329,20 +355,24 @@ evaluator: the formula-based conditional formats.
 | --- | --- | --- |
 | 1a | `docs(spec): xlsx render to pdf and png (#725)` | review |
 | 1b | `test(corpus): xlsx render workbooks and Excel PDF references` | the corpus tests (size, manifest, features), the budget; the Mac exports the eight files |
-| 2 | `feat(xlsx): render workbooks to pdf and png, the grid` | tables per rule (width from MDW, default width, row height, merges, border precedence, fills, page cut), the baselines and the oracle checks for the 22 files and `render-grid*`, a CLI smoke (`convert -t pdf`, `render`) and a Python smoke; the metrics script and its test |
+| 2 | `feat(xlsx): render workbooks to pdf and png, the grid` | the pure move of the data types (own commit), tables per rule (width from MDW, default width, row height, merges, border precedence, fills, page cut), one row per refusal, the pinned item and clip interface, the baselines and the oracle checks for the 22 files and `render-grid*` with the floor above, a CLI smoke (`convert -t pdf`, `render`) and a Python smoke; the metrics script and its test |
 | 3 | `feat(xlsx): render cell text` | tables per rule (alignment offsets, overflow against each neighbour, wrap, `####` and General by width in `oxoffice-numfmt`, shrink, rotation, rich text), baselines, oracle checks over `render-text` and the 22 files |
 | 4 | `feat(xlsx): render pages` | tables (break positions, fit search, titles, areas, order, centring, header and footer parser), baselines, oracle checks over `render-pages`, `render-headers`, `budget` |
-| 5 | `feat(xlsx): render pictures, charts and shapes` | anchors table (three kinds, hidden rows, print-outside), baselines, oracle checks over `render-anchors` and `budget` |
+| 5 | `feat(xlsx): render pictures and charts` | anchors table (three kinds, hidden rows, print-outside), baselines, oracle checks over `render-anchors` and `budget` |
 | 6 | `feat(xlsx): render conditional formats and table styles` (6b icon sets if over about 1,500 lines of source) | rule tables, baselines, oracle checks over `render-formats` and `budget` |
 | 7 | `feat(xlsx): render options, docs and checks` | the CLI and Python smokes, scaling, docs |
 
-**Parallelism.** After piece 2, three and four are independent: text produces items for the sheet layer and the
-paginator consumes any item, so neither edits the other's modules (`text.rs`, `overflow.rs` and `numfmt` against
-`pages.rs`, `headers.rs`, `paper.rs`). Five depends on two's `SheetGeometry` and the paginator's clip, not on three or
-four; six depends on two's fills and on three's text (a `dxf` can change the displayed text), but its read model and
-data bars and colour scales can start beside three. Parallel development is cheap; **merging is not**: every piece
-rewrites the baselines of the same files, so they merge one at a time in the order 3, 4, 5, 6 and the next regenerates
-its baselines after the rebase. Two in flight at a time is the practical limit with the oracle waiting on the Mac.
+**Parallelism.** Piece 2 owns the paginator, the geometry and the item type, with explicit extension points (Shape), so
+three, four, five and six each add modules and a registration line: text (`text.rs`, `overflow.rs`, `numfmt`), pages
+(`pages.rs`, `headers.rs`, `paper.rs`), drawings (`drawings.rs`, the oxml read), formats (`cond.rs`, `icons.rs`,
+`table_style.rs`, the oxml read). Hyperlinks belong to three alone. Three and four are independent because the
+workbooks are built to make them so: `render-pages` and `render-headers` use explicit row heights and no wrapped text,
+so piece 4's break tests do not move when piece 3's autofit lands. Five needs only two's geometry and clip; six needs
+two's fills, and three's text for a `dxf` that changes the displayed text (its read model, colour scales and data bars
+can start beside three). Parallel development is cheap; **merging is not**: every piece rewrites baselines of the same
+files, so they merge one at a time in the order 3, 4, 5, 6 and the next regenerates its baselines after the rebase.
+Known entries and `references.toml` have a block per piece. Two in flight at a time is the practical limit with the
+oracle waiting on the Mac.
 
 **What blocks starting piece 2**: Q1 to Q6 (the default width, the digit-width table, the row-height table, the border
 widths and shared edge, merged borders); fill patterns (Q8) and hidden neighbours (Q7) are needed before piece 2 merges,
@@ -384,7 +414,7 @@ read by a script, no one reads a dialog.
 | Q24 | Manual breaks, `min`/`max`, non-manual breaks | 4 | no |
 | Q25 | Print titles | 4 | no |
 | Q26 | Print area, several areas, empty sheets, what the used range counts | 4 | no |
-| Q27 | Paper size across sheets, page numbers across sheets, odd/even and first page | 4 | no |
+| Q27 | Paper size of each sheet in a whole export (the Mac's PDFs have the first sheet's: is it so, and on Windows?), page numbers across sheets, odd/even and first page | 4 | no |
 | Q28 | Margins (absent element), centring | 4 | no |
 | Q29 | Header and footer: every code and position | 4 | no |
 | Q30 | Printed gridlines and headings | 4 | no |
@@ -397,23 +427,24 @@ read by a script, no one reads a dialog.
 | Q39 | Icon sets | 6 | no |
 | Q40 | Rule semantics: types of operands, ties, case | 6 | no |
 | Q41 | The 60 table styles | 6 | no |
+| Q42 | What Excel prints for a formula cell with no cached value, and for one whose cached value is empty | 2 | no |
 
 ## To confirm
 
 | | Decision here | Alternative |
 | --- | --- | --- |
-| D1 | **The geometry is the Mac's** (F1: 1 pixel = 1 point, the digit width of the Normal font at 72 dpi). It is the one model the oracle can check. A file paginates differently in Excel for Windows (7-pixel digit, 96 dpi, 0.75 pt a pixel): the same 22.66-wide column is 136 pt here and 122 pt there. No second model ships unverified (the rule is not to guess Excel) | A `PixelModel` option with a Windows value, unchecked; or Windows as the default and the Mac as the oracle's exception, which makes the oracle checks need a conversion |
+| D1 | **The geometry is the Mac's** (accepted) (F1: 1 pixel = 1 point, the digit width of the Normal font at 72 dpi). It is the one model the oracle can check. A file paginates differently in Excel for Windows (7-pixel digit, 96 dpi, 0.75 pt a pixel): the same 22.66-wide column is 136 pt here and 122 pt there. No second model ships unverified (the rule is not to guess Excel) | A `PixelModel` option with a Windows value, unchecked; or Windows as the default and the Mac as the oracle's exception, which makes the oracle checks need a conversion |
 | D2 | The surface lands with piece 2 (Surfaces) | At the end, as the issue says; pieces 2 to 6 then have no CLI or Python |
 | D3 | `convert -t` and `render` as docx and pptx, not `render --pdf` | The issue's words |
 | D4 | Table styles are in piece 6 | Out of the series, each table drawn as its cells with a diagnostic and a limitation (rule 8 argues against: `budget` has one) |
 | D5 | The render never reads the clock: `&D` and `&T` print the modified date | The current time (not reproducible), or a flag only |
-| D6 | The layout crate depends on the facade (Shape) | Move the read side down (a refactor) |
-| D7 | Shapes and text boxes are drawn in piece 5 | Left to a later piece with a limitation |
+| D6 | The facade builds a plain `SheetInput` and holds `to_pdf` behind a `render` feature, as pptx does; the data types move to `oxoffice-xlsx-oxml` (Shape) | The layout crate reads the facade, with free functions for the render (rejected: breaks rule 3 and the architecture's flow) |
+| D7 | Deferred, one follow-up issue each when its piece lands: shapes and text boxes (piece 5), `errors`/`blackAndWhite`/`draft`/`showZeros` (3), header pictures `&G` (4); no corpus file shows them | Built in the pieces |
+| D8 | Rich text and hyperlinks are in (the corpus has both: `multi`, `stream`, `review`); no public `Cell::runs()` | A public read API in Rust, CLI and Python |
 
 ## Not in this series
 
-Sparklines, form controls, printing comments (`cellComments`), pivot table styles, the SVG, HTML and PDF/A routes, a
-second PDF page size per sheet if Q27 says the export has one, Excel for Windows geometry (D1), the system-fonts-first
+Sparklines, form controls, printing comments (`cellComments`), pivot table styles, the SVG, HTML and PDF/A routes, Excel for Windows geometry (D1), the system-fonts-first
 mode beyond what docx gives, and a whole-sheet image with no page breaks.
 
 ## Links
