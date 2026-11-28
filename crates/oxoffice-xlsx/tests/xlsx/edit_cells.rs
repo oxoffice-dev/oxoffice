@@ -433,7 +433,8 @@ fn a_formula_is_written_in_its_stored_form_once_checked() {
         (
             "UNIQUE(B2:B7)",
             SPILL,
-            r#"<c r="A1" cm="1"><f t="array" ref="A1:A6">_xlfn.UNIQUE(B2:B7)</f></c>"#,
+            // Calculated: six empty cells hold one value.
+            r#"<c r="A1" cm="1"><f t="array" ref="A1">_xlfn.UNIQUE(B2:B7)</f></c>"#,
         ),
         (
             "SEQUENCE(B1)",
@@ -529,8 +530,9 @@ fn a_spilling_formula_finds_or_appends_its_metadata_and_makes_the_part_when_miss
         package_parts(&original)["xl/metadata.xml"]
     );
     assert!(
-        formula_of(&part_text(&saved, "xl/worksheets/sheet1.xml"), "J2")
-            .starts_with(r#"<c r="J2" cm="1"><f t="array" ref="J2:J5">_xlfn.UNIQUE(A4:A7)</f>"#)
+        formula_of(&part_text(&saved, "xl/worksheets/sheet1.xml"), "J2").starts_with(
+            r#"<c r="J2" cm="1" t="str"><f t="array" ref="J2:J5">_xlfn.UNIQUE(A4:A7)</f>"#
+        )
     );
     let read = Workbook::from_bytes(&saved).unwrap();
     let cell = read.sheet_at(0).unwrap().cell("J2").unwrap();
@@ -560,7 +562,7 @@ fn a_spilling_formula_finds_or_appends_its_metadata_and_makes_the_part_when_miss
     );
     assert!(
         formula_of(&part_text(&saved, "xl/worksheets/sheet1.xml"), "K2")
-            .starts_with(r#"<c r="K2" cm="1">"#)
+            .starts_with(r#"<c r="K2" cm="1""#)
     );
 
     // A range given: written as the ref, so that Google Sheets spills it too,
@@ -656,7 +658,7 @@ fn a_spilling_formula_without_its_range_spills_over_what_its_result_can_fill() {
             &part_text(&saved, "xl/worksheets/sheet1.xml"),
             "J2"
         )),
-        r#"<f t="array" ref="J2:J25">_xlfn.UNIQUE(Sales!A2:A25)"#
+        r#"<f t="array" ref="J2:J5">_xlfn.UNIQUE(Sales!A2:A25)"#
     );
 
     // Defined names as the budget's producers wrote them: Totals belongs to
@@ -741,11 +743,12 @@ fn a_spilling_formula_without_its_range_spills_over_what_its_result_can_fill() {
     let sheet = workbook.sheet_at(0).unwrap();
     for (cell, range) in [
         ("E1", "E1:E2"),
-        ("G2", "G2"),
-        ("O1", "O1"),
+        // Calculated: 0, the blank row and 1, once A1 holds its 0.
+        ("G2", "G2:G4"),
+        ("O1", "O1:O3"),
         ("P2", "P2:P4"),
         ("Q2", "Q2:Q4"),
-        ("H1048570", "H1048570:H1048576"),
+        ("H1048570", "H1048570:H1048572"),
         ("I2", "I2"),
         ("A1", "A1"),
         ("K1", "K1"),

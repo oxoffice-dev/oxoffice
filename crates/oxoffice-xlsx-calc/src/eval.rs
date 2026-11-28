@@ -119,6 +119,8 @@ pub(crate) struct Eval<'r, 'a> {
     /// formula, or an argument that asks for an array.
     array_mode: bool,
     pub needs: Vec<CellAddress>,
+    /// The names `LET` binds, innermost last.
+    locals: Vec<(String, Operand)>,
     /// The areas read, kept for a formula whose reads are dynamic.
     pub reads: Option<Vec<(usize, Area)>>,
     names_depth: usize,
@@ -137,6 +139,7 @@ impl<'r, 'a> Eval<'r, 'a> {
             offset: entry.offset,
             array_mode: !matches!(entry.kind, EntryKind::Plain),
             needs: Vec::new(),
+            locals: Vec::new(),
             reads: tree.dynamic.then(Vec::new),
             names_depth: 0,
             root: 0,
@@ -157,6 +160,66 @@ impl<'r, 'a> Eval<'r, 'a> {
         Conv {
             system: self.run.env.date_system,
             year: self.run.env.now.year,
+        }
+    }
+
+    /// Whether references and arrays are kept whole here (an array or
+    /// dynamic formula, or an argument that asks for an array).
+    pub(crate) fn array_mode(&self) -> bool {
+        self.array_mode
+    }
+
+    /// An expression evaluated as an array formula would, as a value.
+    pub(crate) fn array_expr(&mut self, expr: Option<&Expr>) -> Res<Value> {
+        let Some(expr) = expr else {
+            return Ok(Value::Empty);
+        };
+        let saved = std::mem::replace(&mut self.array_mode, true);
+        let operand = self.eval(expr);
+        let value = operand.and_then(|operand| self.array_value(operand));
+        self.array_mode = saved;
+        value
+    }
+
+    /// Binds a name for the rest of a `LET`; undone with [`Eval::unbind`].
+    pub(crate) fn bind(&mut self, name: &str, operand: Operand) {
+        self.locals.push((name.to_lowercase(), operand));
+    }
+
+    pub(crate) fn bound(&self) -> usize {
+        self.locals.len()
+    }
+
+    pub(crate) fn unbind(&mut self, keep: usize) {
+        self.locals.truncate(keep);
+    }
+
+    /// The reference or name a text stands for (`INDIRECT`), as written
+    /// with no cell to be relative to; anything else is `#REF!`.
+    pub(crate) fn text_reference(&mut self, text: &str) -> Res<Operand> {
+        if text != text.trim() {
+            return Ok(Operand::Value(Value::Error(ErrorValue::Ref)));
+        }
+        let Some(formula) = self.run.name_formula(text) else {
+            return Ok(Operand::Value(Value::Error(ErrorValue::Ref)));
+        };
+        if !matches!(
+            formula.root,
+            Expr::Ref(_) | Expr::Name(_) | Expr::TableRef(_)
+        ) {
+            return Ok(Operand::Value(Value::Error(ErrorValue::Ref)));
+        }
+        let offset = std::mem::take(&mut self.offset);
+        let saved = std::mem::take(&mut self.locals);
+        let result = self.eval(&formula.root);
+        self.offset = offset;
+        self.locals = saved;
+        // A name stands for a reference or it is no text of one.
+        match (&formula.root, result) {
+            (Expr::Name(_), Ok(Operand::Value(_))) => {
+                Ok(Operand::Value(Value::Error(ErrorValue::Ref)))
+            }
+            (_, result) => result,
         }
     }
 
@@ -448,6 +511,12 @@ impl<'r, 'a> Eval<'r, 'a> {
     }
 
     fn name(&mut self, name: &NameRef) -> Res<Operand> {
+        if matches!(name.scope, Scope::Home) && !self.locals.is_empty() {
+            let wanted = name.name.to_lowercase();
+            if let Some((_, operand)) = self.locals.iter().rev().find(|(n, _)| *n == wanted) {
+                return Ok(operand.clone());
+            }
+        }
         let scope = match &name.scope {
             Scope::Home => NameScope::Cell(self.home.sheet as usize),
             Scope::Sheet(sheet) => NameScope::Sheet(sheet),
@@ -683,6 +752,7 @@ impl<'r, 'a> Eval<'r, 'a> {
 fn coerce(kind: ArgKind, value: Value, system: Conv) -> Result<Arg, ErrorValue> {
     match kind {
         ArgKind::Number => number_of_at(&value, system).map(Arg::Number),
+        ArgKind::Lenient => Ok(Arg::Value(value)),
         _ => match value {
             Value::Error(error) => Err(error),
             value => Ok(Arg::Value(value)),

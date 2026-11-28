@@ -1,0 +1,52 @@
+# What a formula gives: oracle question (Q16 to Q19: waits for Excel's answer, `-`: ECMA-376, Microsoft's function documentation or the code), mode (plain, array, dynamic), cells, formula, value.
+# Cells as in semantics.tsv. The formula is in Z1 (array and dynamic: the spill is shown as an array).
+# ISBLANK
+-	plain	-	ISBLANK(A1)	TRUE
+-	plain	A1=""	ISBLANK(A1)	FALSE
+-	plain	A1=0	ISBLANK(A1)	FALSE
+-	plain	A1=#N/A	ISBLANK(A1)	FALSE
+-	plain	A1=f:"a"&"b"	ISBLANK(A1)	FALSE
+-	plain	-	ISBLANK("")	FALSE
+-	plain	-	ISBLANK(0)	FALSE
+-	plain	A2=5	ISBLANK(A1:A2)	TRUE
+-	dynamic	A2=5	ISBLANK(A1:A2)	{TRUE;FALSE}
+# ISERROR and ISNA
+-	plain	A1=#N/A	ISERROR(A1)	TRUE
+-	plain	-	ISERROR(1/0)	TRUE
+-	plain	-	ISERROR(#VALUE!)	TRUE
+-	plain	-	ISERROR(5)	FALSE
+-	plain	-	ISERROR("#N/A")	FALSE
+-	plain	-	ISERROR(A9)	FALSE
+-	plain	A1=#N/A	ISNA(A1)	TRUE
+-	plain	-	ISNA(#DIV/0!)	FALSE
+-	plain	-	ISNA(NA())	TRUE
+-	plain	-	ISNA(5)	FALSE
+-	plain	-	NA()	#N/A
+-	plain	-	NA()+1	#N/A
+-	dynamic	-	ISERROR({1,#N/A})	{FALSE,TRUE}
+-	dynamic	A1=#N/A;A2=#REF!;A3=1	ISNA(A1:A3)	{TRUE;FALSE;FALSE}
+# ISNUMBER, ISTEXT and ISLOGICAL
+-	plain	-	ISNUMBER(5)	TRUE
+-	plain	-	ISNUMBER("5")	FALSE
+-	plain	-	ISNUMBER(TRUE)	FALSE
+-	plain	-	ISNUMBER(A1)	FALSE
+-	plain	-	ISNUMBER(#N/A)	FALSE
+-	plain	-	ISNUMBER(DATE(2020,1,1))	TRUE
+-	plain	-	ISNUMBER("a"&1)	FALSE
+-	plain	-	ISTEXT("a")	TRUE
+-	plain	-	ISTEXT("")	TRUE
+-	plain	-	ISTEXT(A1)	FALSE
+-	plain	-	ISTEXT(1)	FALSE
+-	plain	-	ISTEXT(TRUE)	FALSE
+-	plain	-	ISTEXT(#N/A)	FALSE
+-	plain	A1=f:"a"&"b"	ISTEXT(A1)	TRUE
+-	plain	-	ISLOGICAL(TRUE)	TRUE
+-	plain	-	ISLOGICAL(1>2)	TRUE
+-	plain	-	ISLOGICAL(1)	FALSE
+-	plain	-	ISLOGICAL("TRUE")	FALSE
+-	plain	-	ISLOGICAL(A1)	FALSE
+-	dynamic	A1=1;A2="x"	ISNUMBER(A1:A3)	{TRUE;FALSE;FALSE}
+-	dynamic	A1=1;A2="x"	ISTEXT(A1:A3)	{FALSE;TRUE;FALSE}
+-	dynamic	A1=TRUE;A2=0	ISLOGICAL(A1:A2)	{TRUE;FALSE}
+# real formulas of the corpus
+-	plain	-	NA()	#N/A

@@ -28,6 +28,9 @@ pub(crate) enum ArgKind {
     Array,
     /// Anything, as it is.
     Any,
+    /// One value, an error included (it is not the call's result); an array
+    /// applies to each element: what the `IS` functions take.
+    Lenient,
 }
 
 /// An argument as a body receives it.
@@ -148,7 +151,10 @@ impl Registry {
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&FunctionDef> {
-        self.functions.get(name)
+        // A future function may keep the prefix it is stored with.
+        let bare = name.strip_prefix("_XLFN.").unwrap_or(name);
+        let bare = bare.strip_prefix("_XLWS.").unwrap_or(bare);
+        self.functions.get(bare)
     }
 
     /// The names registered, in capitals.
