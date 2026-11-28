@@ -4,7 +4,7 @@
 #   a reference whose source changed shows as stale.
 # recalculated: cells Excel prints from its own calculation (compared as present, not by text).
 # volatile: the file's TODAY() and RAND() cells are excluded the same way.
-# Header and footer text from &D and &T is excluded from every comparison (Excel prints the export time).
+# Header and footer text from &D, &T and &Z is excluded from every comparison (Excel prints the export time and the exporter's folder; `excluded_text` lists it per file).
 # See references/excel/README.md for the environment, the export route and what to read before comparing.
 
 ["authored/budget"]
@@ -144,3 +144,52 @@ route = "AppleScript save as PDF file format, whole workbook, each file's own pa
 date = "2026-11-28"
 volatile = true  # TODAY() and RAND() cells
 
+["authored/render-grid"]
+source_sha256 = "fddb892126208687e4e597b31a9bab30a0ed163039a63f858a9f6cb8f112a259"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
+
+["authored/render-grid-arial"]
+source_sha256 = "468f1010b9114f91b85488f12620db0dae1537469b7346df4aa749abf36df094"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
+
+["authored/render-grid-aptos"]
+source_sha256 = "b804799ea1057ea08b4b9b5226be586009f2988e8b4f3877c18cd014aa460256"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
+
+["authored/render-text"]
+source_sha256 = "a382652ddbeb0a26c8b7b169e5a777b18c6f7509ab5f99827c0a10ed664598c9"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
+
+["authored/render-pages"]
+source_sha256 = "7f551522e27c131553ebff806c06dc3fad75a3271a5178d1d2e790ffbdb44ba6"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
+
+["authored/render-headers"]
+source_sha256 = "36c0ae9852a9f126643466d57abddf5c66e0c0e8a252ce3ac6f4733b2c7da935"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
+# header and footer text printed from &D, &T and &Z (date, time, the exporter's folder path, e.g. /Users/user/corpus/) is not compared
+excluded_text = ["&D", "&T", "&Z", "/Users/user/corpus/"]
+
+["authored/render-anchors"]
+source_sha256 = "096a16ef1fb39e322b96314dcdefa8a1aabef9551bec47090a553baf4e52325a"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
+
+["authored/render-formats"]
+source_sha256 = "2bced792ab586bd6ed61b2b273a2b319823a95b75d66bfc355edef1ca2a5b7db"
+excel = "Microsoft Excel for Mac 16.115 (build 16.115.26110837), macOS 27.2.1"
+route = "AppleScript save as PDF file format, whole workbook, each file's own page setup"
+date = "2026-11-28"
