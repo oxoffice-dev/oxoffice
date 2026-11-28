@@ -857,3 +857,61 @@ fn a_formula_the_evaluator_skipped_refuses_the_filter_and_an_extlst_column_is_no
     let plain = run(&xml, "").unwrap();
     assert!(!plain.sheet.contains("filterMode"), "{}", plain.sheet);
 }
+
+/// A filter on a formula column of a file nothing flags stale reads the
+/// computed values, whatever the file cached: the workbook is calculated
+/// first (automatic mode); a skipped formula, and manual mode, refuse.
+#[test]
+fn a_filter_calculates_a_stale_formula_column_first() {
+    let sheet = |b2: &str, formula: &str| {
+        format!(
+            r#"<worksheet {MAIN}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Qty</t></is></c><c r="B1" t="inlineStr"><is><t>Dbl</t></is></c></row><row r="2"><c r="A2"><v>1</v></c><c r="B2"><f>{formula}</f>{b2}</c></row><row r="3"><c r="A3"><v>5</v></c><c r="B3"><f>A3*10</f><v>1</v></c></row><row r="4"><c r="A4"><v>9</v></c><c r="B4"><f>A4*10</f></c></row></sheetData><autoFilter ref="A1:B4"/></worksheet>"#
+        )
+    };
+    // (case, sheet, manual, expected shown/hidden or the refused cell)
+    let cases = [
+        ("no cached value", sheet("", "A2*10"), false, Ok((2, 1))),
+        (
+            "stale cached value",
+            sheet("<v>99</v>", "A2*10"),
+            false,
+            Ok((2, 1)),
+        ),
+        (
+            "skipped formula",
+            sheet("", "MYFUNCTION(A2)"),
+            false,
+            Err("Sheet1!B2"),
+        ),
+        (
+            "manual mode",
+            sheet("<v>99</v>", "A2*10"),
+            true,
+            Err("Sheet1!B2"),
+        ),
+    ];
+    for (case, xml, manual, expected) in cases {
+        let mut workbook = workbook_with_sheet(&xml);
+        assert!(!workbook.recalculation_needed(), "{case}: flagless");
+        if manual {
+            workbook.set_calculation(Calculation::Manual).unwrap();
+            workbook
+                .sheet_at_mut(0)
+                .unwrap()
+                .set_value("A2", 2.0)
+                .unwrap();
+        }
+        let result = workbook
+            .sheet_at_mut(0)
+            .unwrap()
+            .set_filter(Target::Sheet, Col::Letter("B"), criterion(&["gt", "20"]))
+            .map(|outcome| (outcome.shown, outcome.hidden));
+        match expected {
+            Ok(counts) => assert_eq!(result.unwrap(), counts, "{case}"),
+            Err(cell) => {
+                let error = result.expect_err(case).to_string();
+                assert!(error.starts_with(cell), "{case}: {error}");
+            }
+        }
+    }
+}

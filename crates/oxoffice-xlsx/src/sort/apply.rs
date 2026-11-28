@@ -49,7 +49,8 @@ impl WorksheetMut<'_> {
     /// Refused, with nothing changed: a key outside the block or twice, none
     /// or more than 64, a merge, an array formula, a data table, a spill
     /// range or a pivot table in the block, a range that cuts a table, a
-    /// formula key whose value is not current.
+    /// formula key that is skipped (or not current in manual mode: an
+    /// automatic workbook is calculated first).
     pub fn sort(&mut self, target: Target<'_>, spec: &SortSpec) -> Result<SortOutcome> {
         self.require_worksheet("sort")?;
         self.workbook.holds_formula();
@@ -59,6 +60,7 @@ impl WorksheetMut<'_> {
         self.sort_refusals(&block, &sheet_part)?;
 
         let rows = (block.last - block.first + 1) as usize;
+        self.workbook.calculate_for_values();
         let keys = self.sort_keys(&block, &key_columns, spec)?;
 
         // The rows a filter hides stay; the others are ordered among theirs.

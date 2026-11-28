@@ -211,3 +211,30 @@ fn a_saved_formula_column_sorts_and_filters_after_reopening() {
     let sorted = cells(&path("d.xlsx"));
     assert!(sorted.iter().any(|cell| cell == "A240.0"), "{sorted:?}");
 }
+
+/// A filter on a formula column works on a workbook straight from Excel or
+/// from `calc`, also after a save that changes no value: the workbook is
+/// calculated first.
+#[test]
+fn filter_where_on_a_formula_column_works_from_calc_and_from_excel() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-open-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let excel = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/corpus/files/excel/budget.xlsx"
+    );
+    run(&["calc", excel, "-o", &path("calculated.xlsx")]);
+    for (start, from) in [
+        ("calculated", path("calculated.xlsx")),
+        ("excel", excel.to_owned()),
+    ] {
+        let added = path(&format!("{start}-added.xlsx"));
+        run(&["sheet", &from, "add", "Notes", "-o", &added]);
+        for (name, file) in [("direct", &from), ("added", &added)] {
+            let out = path(&format!("{start}-{name}-where.xlsx"));
+            run(&["filter", file, "where", "F", "--gt", "50000", "-o", &out]);
+        }
+    }
+}

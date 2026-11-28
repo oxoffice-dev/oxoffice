@@ -573,7 +573,8 @@ fn values_computed_before_a_save_are_fresh_after_reopening() {
             true,
             false,
         ),
-        ("manual, not calculated", write("A#*2", true), true, false),
+        // Reopened it is automatic: the sort calculates first.
+        ("manual, not calculated", write("A#*2", true), true, true),
     ] {
         assert_eq!(sorted_by_formula(&saved).1, sorts, "{case}");
         let reread = Workbook::from_bytes(&saved).unwrap();
