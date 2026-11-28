@@ -5,6 +5,7 @@
 mod json;
 
 mod edit;
+mod layout;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -262,7 +263,12 @@ enum Command {
     /// sets column widths, in characters; {"rows": "2:5", "height": 30} sets
     /// row heights, in points; {"freeze": "B2"} freezes the rows above and
     /// the columns left of a cell, {"freeze": null} removes the frozen
-    /// panes. An entry names its sheet with "sheet" (a name, or a number
+    /// panes; {"rows": "3:5", "hidden": true} hides rows (with "height" in
+    /// one entry), and "group", "collapse" (false ungroups, expands),
+    /// "level" and "reset" group, collapse, set the outline level of, or
+    /// reset the size of rows or columns; {"merge": "A1:C2"} (with "across")
+    /// and {"unmerge": "A1:C2"}; {"panes": "split", "x": 120, "y": 40} and
+    /// {"panes": null}. An entry names its sheet with "sheet" (a name, or a number
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
     Edit {
@@ -286,6 +292,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    #[command(flatten)]
+    Layout(layout::LayoutCommand),
     /// Add, rename, remove, move, hide or show a sheet
     ///
     /// Everything that follows a sheet follows it: the formulas, names,
@@ -470,6 +478,7 @@ pub fn run(cli: Cli) {
             },
         ),
         Command::Sheet { file, command } => sheet_command(&file, command),
+        Command::Layout(command) => layout::run(command),
         Command::Set {
             file,
             cell,
@@ -1328,6 +1337,7 @@ fn grid(file: &Path, specs: &[String], as_json: bool) -> Result<()> {
                 "sheet": sheet.position() + 1,
                 "name": sheet.name(),
                 "format": json::sheet_format(&sheet.sheet_format()?),
+                "panes": json::panes(sheet.panes()?),
                 "columns": sheet.column_dimensions()?.iter().map(json::column_dimension).collect::<Vec<_>>(),
                 "rows": sheet.row_dimensions()?.iter().map(json::row_dimension).collect::<Vec<_>>(),
             }));

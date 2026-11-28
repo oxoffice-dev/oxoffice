@@ -57,7 +57,10 @@ Transitional or Strict Open XML.
 - A new workbook, `Workbook::new()`: one empty sheet, Calibri 11 under the
   Office 2013-2022 theme, the same bytes every time. `add_sheet` adds a
   sheet after the others under Excel's naming rules, `set_column_width`,
-  `set_row_height` and `freeze_panes` set the grid of a sheet. Edits are
+  `set_row_height` and `freeze_panes` set the grid of a sheet; `merge_cells`,
+  `hide_rows`, `group_rows`, `collapse_rows`, `reset_row_height`,
+  `set_default_column_width`, `split_panes` and their column and undoing
+  twins lay it out. Edits are
   staged and a save writes only the parts they changed, the rest as it was
   read; an edited workbook that holds a formula asks Excel to calculate it on
   open, and a signed one has its package signature marked invalidated.

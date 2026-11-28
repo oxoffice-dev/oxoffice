@@ -12,6 +12,7 @@
 //! costs its rows, not the sheet.
 
 mod cols;
+mod lines;
 mod page_setup;
 mod row;
 mod views;
@@ -24,12 +25,13 @@ use oxoffice_core::OxmlError;
 use oxoffice_core::xml_element::ElementSpan;
 
 pub use cols::{set_style as set_column_style, set_width as set_column_width};
+pub use lines::{outline_summary, patch_columns, patch_sheet_format};
 pub use page_setup::{PAGE_SETUP_CHILDREN, PageSetupElements};
 pub use row::{
     CELL_ATTRIBUTES, CT_Cell, CT_CellFormula, CT_Row, CellChild, FORMULA_ATTRIBUTES,
     ROW_ATTRIBUTES, RowChild, TextElement, fixed_attributes,
 };
-pub use views::set_frozen_panes;
+pub use views::{PaneRead, read_pane, remove_panes, set_frozen_panes, split_panes};
 
 use crate::namespaces::MAIN_NAMESPACES;
 use crate::reference::{CellRange, CellRef, MAX_COLUMNS, MAX_ROWS};

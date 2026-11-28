@@ -1,0 +1,275 @@
+//! `merge`, `unmerge`, `rows`, `columns`, `outline` and `panes`: the layout
+//! of a sheet, each writing a copy of the workbook.
+
+use std::path::{Path, PathBuf};
+
+use clap::Subcommand;
+use oxoffice_cli_support::ensure_output_paths_allowed;
+use oxoffice_xlsx::{Workbook, WorksheetMut};
+use serde_json::json;
+
+use crate::{Output, OutputArgs, Result, sheet_or_first};
+
+#[derive(Subcommand)]
+pub(crate) enum LayoutCommand {
+    /// Merge cells: the top-left cell keeps its content, the others lose theirs
+    ///
+    /// The cells that lost a value or a formula are listed on stderr. A merge
+    /// that cuts another, touches an array formula, a table, a pivot table or
+    /// more than one row of a filter, or would drop a note or a hyperlink with
+    /// a cell's content is refused.
+    Merge {
+        file: PathBuf,
+        /// The cells, such as A1:C2
+        range: String,
+        /// One merge for each row of the range
+        #[arg(long)]
+        across: bool,
+        /// The sheet, by name or number from 1 (the first visible worksheet by default)
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Remove every merge the range touches
+    Unmerge {
+        file: PathBuf,
+        range: String,
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Hide, show, group, collapse or size rows
+    ///
+    /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
+    /// height back to automatic), `level N` (0 to 7) or `height H` (points).
+    Rows {
+        file: PathBuf,
+        /// The rows, such as 3 or 3:5
+        rows: String,
+        action: String,
+        /// The number `level` and `height` take
+        #[arg(allow_negative_numbers = true)]
+        value: Option<f64>,
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Hide, show, group, collapse or size columns
+    ///
+    /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
+    /// width back to the default), `level N` (0 to 7) or `width W` (characters).
+    Columns {
+        file: PathBuf,
+        /// The columns, such as B or B:D
+        columns: String,
+        action: String,
+        #[arg(allow_negative_numbers = true)]
+        value: Option<f64>,
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Say which side of a group its summary row and column are on
+    Outline {
+        file: PathBuf,
+        /// The summary row is below its group (the default of a sheet)
+        #[arg(long, value_name = "true|false")]
+        summary_below: Option<bool>,
+        /// The summary column is right of its group (the default of a sheet)
+        #[arg(long, value_name = "true|false")]
+        summary_right: Option<bool>,
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Freeze or split the view, or remove its panes: `freeze B2`, `split X Y` (points), `remove`
+    Panes {
+        file: PathBuf,
+        action: String,
+        /// The cell of `freeze`, or the x and y of `split`
+        args: Vec<String>,
+        #[arg(long)]
+        sheet: Option<String>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+}
+
+/// Opens `file`, makes the change on the sheet `spec` names, writes the result.
+fn edit_sheet(
+    file: &Path,
+    spec: Option<&str>,
+    output: OutputArgs,
+    edit: impl FnOnce(&mut WorksheetMut<'_>, bool, bool) -> Result<serde_json::Value>,
+) -> Result<()> {
+    let output: Output = output.into();
+    ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
+    let mut workbook = Workbook::open(file)?;
+    let position = sheet_or_first(&workbook, spec)?.position();
+    let format = workbook
+        .sheet_at(position)
+        .expect("a position just found")
+        .sheet_format()?;
+    let mut sheet = workbook
+        .sheet_at_mut(position)
+        .expect("a position just found");
+    let mut detail = edit(&mut sheet, format.summary_below, format.summary_right)?;
+    detail["sheet"] = json!(position + 1);
+    output.save(&workbook, "layout", detail)
+}
+
+fn number(value: Option<f64>, action: &str) -> Result<f64> {
+    value.ok_or_else(|| format!("{action} takes a number: ... {action} N").into())
+}
+
+pub(crate) fn run(command: LayoutCommand) -> Result<()> {
+    match command {
+        LayoutCommand::Merge {
+            file,
+            range,
+            across,
+            sheet,
+            output,
+        } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
+            let merged = sheet.merge_cells(&range, across)?;
+            let cleared: Vec<String> = merged.cleared.iter().map(ToString::to_string).collect();
+            if !cleared.is_empty() {
+                eprintln!(
+                    "{} cells lost their values ({})",
+                    cleared.len(),
+                    cleared.join(", ")
+                );
+            }
+            Ok(json!({
+                "action": "merge",
+                "merges": merged.merges.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "cleared": cleared,
+            }))
+        }),
+        LayoutCommand::Unmerge {
+            file,
+            range,
+            sheet,
+            output,
+        } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
+            let removed = sheet.unmerge_cells(&range)?;
+            Ok(json!({
+                "action": "unmerge",
+                "unmerged": removed.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            }))
+        }),
+        LayoutCommand::Rows {
+            file,
+            rows,
+            action,
+            value,
+            sheet,
+            output,
+        } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
+            match action.as_str() {
+                "hide" => sheet.hide_rows(&rows)?,
+                "show" => sheet.show_rows(&rows)?,
+                "group" => sheet.group_rows(&rows)?,
+                "ungroup" => sheet.ungroup_rows(&rows)?,
+                "collapse" => sheet.collapse_rows(&rows)?,
+                "expand" => sheet.expand_rows(&rows)?,
+                "reset" => sheet.reset_row_height(&rows)?,
+                "level" => {
+                    let level = number(value, "level")?;
+                    if level.fract() != 0.0 || !(0.0..=255.0).contains(&level) {
+                        return Err("level is a whole number from 0 to 7".into());
+                    }
+                    sheet.set_row_outline_level(&rows, level as u8)?;
+                }
+                "height" => sheet.set_row_height(&rows, number(value, "height")?)?,
+                other => {
+                    return Err(format!(
+                        "{other:?} is not an action of rows: hide, show, group, ungroup, collapse, expand, reset, level N or height H"
+                    )
+                    .into());
+                }
+            }
+            Ok(json!({"action": action, "rows": rows}))
+        }),
+        LayoutCommand::Columns {
+            file,
+            columns,
+            action,
+            value,
+            sheet,
+            output,
+        } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
+            match action.as_str() {
+                "hide" => sheet.hide_columns(&columns)?,
+                "show" => sheet.show_columns(&columns)?,
+                "group" => sheet.group_columns(&columns)?,
+                "ungroup" => sheet.ungroup_columns(&columns)?,
+                "collapse" => sheet.collapse_columns(&columns)?,
+                "expand" => sheet.expand_columns(&columns)?,
+                "reset" => sheet.reset_column_width(&columns)?,
+                "level" => {
+                    let level = number(value, "level")?;
+                    if level.fract() != 0.0 || !(0.0..=255.0).contains(&level) {
+                        return Err("level is a whole number from 0 to 7".into());
+                    }
+                    sheet.set_column_outline_level(&columns, level as u8)?;
+                }
+                "width" => sheet.set_column_width(&columns, number(value, "width")?)?,
+                other => {
+                    return Err(format!(
+                        "{other:?} is not an action of columns: hide, show, group, ungroup, collapse, expand, reset, level N or width W"
+                    )
+                    .into());
+                }
+            }
+            Ok(json!({"action": action, "columns": columns}))
+        }),
+        LayoutCommand::Outline {
+            file,
+            summary_below,
+            summary_right,
+            sheet,
+            output,
+        } => {
+            if summary_below.is_none() && summary_right.is_none() {
+                return Err("outline takes --summary-below and/or --summary-right".into());
+            }
+            edit_sheet(&file, sheet.as_deref(), output, |sheet, below, right| {
+                let (below, right) = (
+                    summary_below.unwrap_or(below),
+                    summary_right.unwrap_or(right),
+                );
+                sheet.set_outline_summary(below, right)?;
+                Ok(json!({"action": "outline", "summary_below": below, "summary_right": right}))
+            })
+        }
+        LayoutCommand::Panes {
+            file,
+            action,
+            args,
+            sheet,
+            output,
+        } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
+            match (action.as_str(), args.as_slice()) {
+                ("freeze", [cell]) => sheet.freeze_panes(Some(cell))?,
+                ("split", [x, y]) => {
+                    let point = |text: &String| {
+                        text.parse::<f64>()
+                            .map_err(|_| format!("{text:?} is not a number of points"))
+                    };
+                    sheet.split_panes(point(x)?, point(y)?)?;
+                }
+                ("remove", []) => sheet.remove_panes()?,
+                _ => {
+                    return Err("panes takes freeze CELL, split X Y or remove".into());
+                }
+            }
+            Ok(json!({"action": action}))
+        }),
+    }
+}

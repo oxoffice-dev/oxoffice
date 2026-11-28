@@ -21,6 +21,8 @@ pub struct PySheetFormat {
     zero_height: bool,
     outline_level_column: u32,
     outline_level_row: u32,
+    summary_below: bool,
+    summary_right: bool,
 }
 
 /// A run of columns that share a `col`, 0-based, both ends included.
@@ -116,6 +118,8 @@ impl From<&SheetFormat> for PySheetFormat {
             zero_height: format.zero_height,
             outline_level_column: format.outline_level_column,
             outline_level_row: format.outline_level_row,
+            summary_below: format.summary_below,
+            summary_right: format.summary_right,
         }
     }
 }

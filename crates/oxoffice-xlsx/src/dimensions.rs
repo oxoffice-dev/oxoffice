@@ -42,6 +42,11 @@ pub struct SheetFormat {
     pub outline_level_column: u32,
     /// `outlineLevelRow`: the deepest outline level of the rows.
     pub outline_level_row: u32,
+    /// `sheetPr/outlinePr summaryBelow`: a row group's summary row is below
+    /// it (true when the sheet says nothing).
+    pub summary_below: bool,
+    /// `summaryRight`: a column group's summary column is right of it.
+    pub summary_right: bool,
 }
 
 /// A run of columns that share a `col`, as the sheet writes it.
@@ -190,7 +195,7 @@ fn row_tag(bytes: &[u8]) -> Option<CT_Row> {
 
 impl Worksheet<'_> {
     /// The child `name` of the sheet as edits staged it or as written.
-    fn root_child(&self, name: &str) -> Result<Option<Element>> {
+    pub(crate) fn root_child(&self, name: &str) -> Result<Option<Element>> {
         let (xml, index) = self.index()?;
         let malformed = |error: oxoffice_xlsx_oxml::OxmlError| Error::MalformedPart {
             part: self.entry().part.clone(),
@@ -217,6 +222,12 @@ impl Worksheet<'_> {
             None
         };
         let tag = format.as_ref().map(|format| &format.tag);
+        let outline = if self.require_cells().is_ok() {
+            self.root_child("sheetPr")?
+                .and_then(|pr| pr.child("outlinePr").map(|outline| outline.tag.clone()))
+        } else {
+            None
+        };
         Ok(SheetFormat {
             default_column_width: characters_of_stored_width(default_column_width(format.as_ref())),
             default_row_height: tag
@@ -228,6 +239,12 @@ impl Worksheet<'_> {
             zero_height: tag.and_then(|tag| tag.bool("zeroHeight")).unwrap_or(false),
             outline_level_column: tag.and_then(|tag| tag.u32("outlineLevelCol")).unwrap_or(0),
             outline_level_row: tag.and_then(|tag| tag.u32("outlineLevelRow")).unwrap_or(0),
+            summary_below: outline
+                .as_ref()
+                .is_none_or(|tag| tag.bool("summaryBelow").unwrap_or(true)),
+            summary_right: outline
+                .as_ref()
+                .is_none_or(|tag| tag.bool("summaryRight").unwrap_or(true)),
         })
     }
 
@@ -375,7 +392,12 @@ impl Worksheet<'_> {
 
     /// The rows written in `first..=last`; those that say nothing too when
     /// `all`.
-    fn row_dimensions_in(&self, first: u32, last: u32, all: bool) -> Result<Vec<RowDimension>> {
+    pub(crate) fn row_dimensions_in(
+        &self,
+        first: u32,
+        last: u32,
+        all: bool,
+    ) -> Result<Vec<RowDimension>> {
         if self.require_cells().is_err() {
             return Ok(Vec::new());
         }

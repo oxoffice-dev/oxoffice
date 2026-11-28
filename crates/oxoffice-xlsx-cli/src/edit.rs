@@ -57,6 +57,19 @@ enum Operation {
         height: f64,
     },
     Freeze(Option<String>),
+    /// Rows or columns hidden, grouped, collapsed, reset or sized, in order.
+    Lines {
+        rows: bool,
+        span: String,
+        steps: Vec<Step>,
+    },
+    Merge {
+        range: String,
+        across: bool,
+    },
+    Unmerge(String),
+    /// A split at `x`, `y` points, or no panes at all.
+    Panes(Option<(f64, f64)>),
     /// A value, a formula or a date written into a cell.
     Write {
         cell: String,
@@ -72,6 +85,19 @@ enum Operation {
     },
 }
 
+/// What an entry does to the rows or columns it names.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Size(f64),
+    Hidden(bool),
+    /// `true` groups, `false` ungroups.
+    Group(bool),
+    /// `true` collapses, `false` expands.
+    Collapse(bool),
+    Level(u8),
+    Reset,
+}
+
 /// One entry of the map.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Edit {
@@ -80,7 +106,7 @@ pub(crate) struct Edit {
 }
 
 /// The operations of an entry, by the key that names each.
-const OPERATIONS: [&str; 14] = [
+const OPERATIONS: [&str; 17] = [
     "add_sheet",
     "rename_sheet",
     "remove_sheet",
@@ -89,6 +115,9 @@ const OPERATIONS: [&str; 14] = [
     "columns",
     "rows",
     "freeze",
+    "merge",
+    "unmerge",
+    "panes",
     "value",
     "formula",
     "date",
@@ -184,6 +213,18 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
                 },
                 &["sheet_state", "state"],
             ),
+            "columns" if has_layout_key(entry) => (
+                lines(entry, "columns", "width", false)?,
+                &[
+                    "sheet", "columns", "width", "hidden", "group", "collapse", "level", "reset",
+                ],
+            ),
+            "rows" if has_layout_key(entry) => (
+                lines(entry, "rows", "height", true)?,
+                &[
+                    "sheet", "rows", "height", "hidden", "group", "collapse", "level", "reset",
+                ],
+            ),
             "columns" => (
                 Operation::ColumnWidth {
                     columns: text(entry, "columns")?,
@@ -197,6 +238,31 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
                     height: number(entry, "height")?,
                 },
                 &["sheet", "rows", "height"],
+            ),
+            "merge" => (
+                Operation::Merge {
+                    range: text(entry, "merge")?,
+                    across: flag(entry, "across")?.unwrap_or(false),
+                },
+                &["sheet", "merge", "across"],
+            ),
+            "unmerge" => (
+                Operation::Unmerge(text(entry, "unmerge")?),
+                &["sheet", "unmerge"],
+            ),
+            "panes" => (
+                Operation::Panes(match &entry["panes"] {
+                    Value::Null => None,
+                    Value::String(kind) if kind == "split" => {
+                        Some((number(entry, "x")?, number(entry, "y")?))
+                    }
+                    _ => {
+                        return Err(
+                            "panes is \"split\" (with x and y, in points), or null".to_owned()
+                        );
+                    }
+                }),
+                &["sheet", "panes", "x", "y"],
             ),
             "freeze" => (
                 Operation::Freeze(match &entry["freeze"] {
@@ -334,6 +400,80 @@ fn position_from_one(
             None => Err(format!("{key} is a position, a number from 1")),
         },
     }
+}
+
+/// Whether a `rows` or `columns` entry says more than a size.
+fn has_layout_key(entry: &Map<String, Value>) -> bool {
+    ["hidden", "group", "collapse", "level", "reset"]
+        .iter()
+        .any(|key| entry.contains_key(*key))
+}
+
+/// The steps of a `rows` or `columns` entry: a size and `hidden` together,
+/// or one of `group`, `collapse`, `level` and `reset`.
+fn lines(
+    entry: &Map<String, Value>,
+    key: &str,
+    size: &str,
+    rows: bool,
+) -> std::result::Result<Operation, String> {
+    let mut steps = Vec::new();
+    if entry.contains_key(size) {
+        steps.push(Step::Size(number(entry, size)?));
+    }
+    if let Some(hidden) = flag(entry, "hidden")? {
+        steps.push(Step::Hidden(hidden));
+    }
+    let alone = ["group", "collapse", "level", "reset"];
+    let named: Vec<&str> = alone
+        .into_iter()
+        .filter(|name| entry.contains_key(*name))
+        .collect();
+    if let [name, ..] = named.as_slice()
+        && (named.len() > 1 || !steps.is_empty())
+    {
+        let other = named
+            .get(1)
+            .copied()
+            .or_else(|| {
+                steps.first().map(|_| {
+                    if entry.contains_key(size) {
+                        size
+                    } else {
+                        "hidden"
+                    }
+                })
+            })
+            .unwrap_or(name);
+        return Err(format!("{other} does not go with {name}"));
+    }
+    match named.as_slice() {
+        ["group"] => steps.push(Step::Group(
+            flag(entry, "group")?.ok_or("group is true or false")?,
+        )),
+        ["collapse"] => steps.push(Step::Collapse(
+            flag(entry, "collapse")?.ok_or("collapse is true or false")?,
+        )),
+        ["level"] => {
+            let level = number(entry, "level")?;
+            if level.fract() != 0.0 || !(0.0..=7.0).contains(&level) {
+                return Err("level is a whole number from 0 to 7".to_owned());
+            }
+            steps.push(Step::Level(level as u8));
+        }
+        ["reset"] => {
+            if flag(entry, "reset")? != Some(true) {
+                return Err("reset is true".to_owned());
+            }
+            steps.push(Step::Reset);
+        }
+        _ => {}
+    }
+    Ok(Operation::Lines {
+        rows,
+        span: text(entry, key)?,
+        steps,
+    })
 }
 
 fn text(entry: &Map<String, Value>, key: &str) -> std::result::Result<String, String> {
@@ -541,6 +681,36 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     }
                     Operation::RowHeight { rows, height } => sheet.set_row_height(rows, *height),
                     Operation::Freeze(cell) => sheet.freeze_panes(cell.as_deref()),
+                    Operation::Lines { rows, span, steps } => {
+                        steps.iter().try_for_each(|step| match (rows, step) {
+                            (true, Step::Size(size)) => sheet.set_row_height(span, *size),
+                            (false, Step::Size(size)) => sheet.set_column_width(span, *size),
+                            (true, Step::Hidden(true)) => sheet.hide_rows(span),
+                            (true, Step::Hidden(false)) => sheet.show_rows(span),
+                            (false, Step::Hidden(true)) => sheet.hide_columns(span),
+                            (false, Step::Hidden(false)) => sheet.show_columns(span),
+                            (true, Step::Group(true)) => sheet.group_rows(span),
+                            (true, Step::Group(false)) => sheet.ungroup_rows(span),
+                            (false, Step::Group(true)) => sheet.group_columns(span),
+                            (false, Step::Group(false)) => sheet.ungroup_columns(span),
+                            (true, Step::Collapse(true)) => sheet.collapse_rows(span),
+                            (true, Step::Collapse(false)) => sheet.expand_rows(span),
+                            (false, Step::Collapse(true)) => sheet.collapse_columns(span),
+                            (false, Step::Collapse(false)) => sheet.expand_columns(span),
+                            (true, Step::Level(level)) => sheet.set_row_outline_level(span, *level),
+                            (false, Step::Level(level)) => {
+                                sheet.set_column_outline_level(span, *level)
+                            }
+                            (true, Step::Reset) => sheet.reset_row_height(span),
+                            (false, Step::Reset) => sheet.reset_column_width(span),
+                        })
+                    }
+                    Operation::Merge { range, across } => {
+                        sheet.merge_cells(range, *across).map(|_| ())
+                    }
+                    Operation::Unmerge(range) => sheet.unmerge_cells(range).map(|_| ()),
+                    Operation::Panes(Some((x, y))) => sheet.split_panes(*x, *y),
+                    Operation::Panes(None) => sheet.remove_panes(),
                     Operation::Write { cell, input } => sheet.set_value(cell, input.clone()),
                     Operation::Style { range, patch } => sheet.set_style(range, patch),
                     Operation::Clear { range, what } => sheet.clear(range, *what),
@@ -650,7 +820,45 @@ mod tests {
             }
         );
 
+        let layout = parse(
+            r#"[{"rows": "3:5", "hidden": true, "height": 30},
+                {"rows": "3:8", "group": false},
+                {"columns": "B:C", "collapse": true},
+                {"columns": "B", "level": 2},
+                {"rows": "3", "reset": true},
+                {"merge": "A1:C2", "across": true},
+                {"unmerge": "A1:C2"},
+                {"panes": "split", "x": 120, "y": 40},
+                {"panes": null}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            layout[0].operation,
+            Operation::Lines {
+                rows: true,
+                span: "3:5".to_owned(),
+                steps: vec![Step::Size(30.0), Step::Hidden(true)]
+            }
+        );
+        assert_eq!(layout[7].operation, Operation::Panes(Some((120.0, 40.0))));
+        assert_eq!(layout[8].operation, Operation::Panes(None));
+
         for (case, json, message) in [
+            (
+                "a group with a hidden",
+                r#"[{"rows": "3", "group": true, "hidden": true}]"#,
+                "entry 0: hidden does not go with group",
+            ),
+            (
+                "a level out of range",
+                r#"[{"columns": "B", "level": 9}]"#,
+                "entry 0: level is a whole number from 0 to 7",
+            ),
+            (
+                "a split without its y",
+                r#"[{"panes": "split", "x": 1}]"#,
+                "entry 0: y is a number",
+            ),
             ("not JSON", "[", "not JSON"),
             ("not an array", "{}", "an array of objects"),
             ("not an object", "[1]", "entry 0: an entry is an object"),

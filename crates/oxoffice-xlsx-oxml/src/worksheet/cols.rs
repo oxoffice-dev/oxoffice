@@ -126,7 +126,7 @@ pub fn set_style(
 /// and the columns of the range no span names given a span of their own when
 /// `gap` (given its tag with `min` and `max`) says so; neighbours that came
 /// to say the same merge.
-fn edit_spans(
+pub(super) fn edit_spans(
     cols: Option<Element>,
     prefix: &str,
     first: u32,

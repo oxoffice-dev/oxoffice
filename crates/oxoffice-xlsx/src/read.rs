@@ -348,7 +348,6 @@ fn duration(value: &Value, format: &CellFormat) -> Option<std::time::Duration> {
 /// What reads the cells of one worksheet.
 struct SheetReader<'a> {
     sheet: Worksheet<'a>,
-    xml: &'a [u8],
     index: &'a SheetIndex,
     ranges: &'a RangeLookup,
     options: FormatOptions,
@@ -662,10 +661,9 @@ impl<'a> Worksheet<'a> {
     /// refused.
     fn reader(&self) -> Result<SheetReader<'a>> {
         self.require_cells()?;
-        let (xml, index) = self.index()?;
+        let (_, index) = self.index()?;
         Ok(SheetReader {
             sheet: *self,
-            xml,
             index,
             ranges: self.range_lookup()?,
             options: self.workbook.format_options(),
@@ -790,18 +788,18 @@ impl<'a> Worksheet<'a> {
         if self.kind() != SheetKind::Worksheet {
             return Ok(Vec::new());
         }
-        let reader = self.reader()?;
-        let Some(merges) = reader.index.child("mergeCells") else {
+        // As edits staged it, else as written.
+        let Some(merges) = self.root_child("mergeCells")? else {
             return Ok(Vec::new());
         };
-        let merges = Element::parse(&reader.xml[merges.range.clone()])
-            .map_err(|error| reader.malformed(error.to_string()))?;
+        let part = self.entry().part.clone();
         merges
             .elements_named("mergeCell")
             .map(|merge| {
                 let reference = merge.tag.get("ref").unwrap_or_default();
-                CellRange::parse(&reference).ok_or_else(|| {
-                    reader.malformed(format!("a merged range is `{reference}`, not a range"))
+                CellRange::parse(&reference).ok_or_else(|| Error::MalformedPart {
+                    part: part.clone(),
+                    message: format!("a merged range is `{reference}`, not a range"),
                 })
             })
             .collect()

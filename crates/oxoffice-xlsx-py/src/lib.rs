@@ -3,6 +3,7 @@
 
 mod cell;
 mod dimensions;
+mod layout;
 mod page_setup;
 mod style;
 mod write;
@@ -17,6 +18,7 @@ use oxoffice_xlsx::{Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, SaveOpt
 
 use crate::cell::{PyCell, PyComment, Values};
 use crate::dimensions::{PyColumnDimension, PyHiddenRow, PyRowDimension, PySheetFormat};
+use crate::layout::PyPanes;
 use crate::page_setup::PyPageSetup;
 use crate::write::Inputs;
 
@@ -687,6 +689,172 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.freeze_panes(cell.as_deref()))
     }
 
+    /// Merges the cells of `range`: the top-left cell keeps its content, the
+    /// others lose theirs and keep their styles. Returns the cells that lost
+    /// a value or a formula (`"B1"`...). `across` makes one merge for each row.
+    #[pyo3(signature = (range, *, across = false))]
+    fn merge(&self, py: Python<'_>, range: &str, across: bool) -> PyResult<Vec<String>> {
+        self.edit(py, |sheet| {
+            sheet
+                .merge_cells(range, across)
+                .map(|merged| merged.cleared.iter().map(ToString::to_string).collect())
+        })
+    }
+
+    /// Removes every merge `range` touches; returns the merges removed.
+    fn unmerge(&self, py: Python<'_>, range: &str) -> PyResult<Vec<String>> {
+        self.edit(py, |sheet| {
+            sheet
+                .unmerge_cells(range)
+                .map(|removed| removed.iter().map(ToString::to_string).collect())
+        })
+    }
+
+    /// Hides rows (`"3:5"`), keeping their height.
+    fn hide_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.hide_rows(rows))
+    }
+
+    /// Shows rows; a row a filter hides is refused.
+    fn show_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.show_rows(rows))
+    }
+
+    /// Hides columns (`"B:D"`), keeping their width.
+    fn hide_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.hide_columns(columns))
+    }
+
+    fn show_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.show_columns(columns))
+    }
+
+    /// Outline level +1 on the rows (at most 7).
+    fn group_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.group_rows(rows))
+    }
+
+    fn ungroup_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.ungroup_rows(rows))
+    }
+
+    fn group_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.group_columns(columns))
+    }
+
+    fn ungroup_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.ungroup_columns(columns))
+    }
+
+    /// Hides the group the rows are in and flags its summary row.
+    fn collapse_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.collapse_rows(rows))
+    }
+
+    fn expand_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.expand_rows(rows))
+    }
+
+    fn collapse_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.collapse_columns(columns))
+    }
+
+    fn expand_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.expand_columns(columns))
+    }
+
+    /// Writes an outline level (0 to 7) on rows (`"3:5"`) or columns
+    /// (`"B:D"`), told by the spelling of the span.
+    fn set_outline_level(&self, py: Python<'_>, span: &str, level: u8) -> PyResult<()> {
+        let rows = span
+            .trim_start_matches('$')
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_digit());
+        self.edit(py, |sheet| {
+            if rows {
+                sheet.set_row_outline_level(span, level)
+            } else {
+                sheet.set_column_outline_level(span, level)
+            }
+        })
+    }
+
+    /// Which side of a group its summary line is on: below the rows, right
+    /// of the columns (both the default).
+    #[pyo3(signature = (below = true, right = true))]
+    fn set_outline_summary(&self, py: Python<'_>, below: bool, right: bool) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.set_outline_summary(below, right))
+    }
+
+    /// Takes columns back to the sheet's default width.
+    fn reset_column_width(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.reset_column_width(columns))
+    }
+
+    /// Takes rows back to the height of their font: Excel measures them on open.
+    fn reset_row_height(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.reset_row_height(rows))
+    }
+
+    /// The width of a column no `col` names, in characters.
+    #[getter]
+    fn default_column_width(&self, py: Python<'_>) -> PyResult<f64> {
+        self.read(py, |sheet| {
+            sheet
+                .sheet_format()
+                .map(|format| format.default_column_width)
+        })
+    }
+
+    #[setter]
+    fn set_default_column_width(&self, py: Python<'_>, width: &Bound<'_, PyAny>) -> PyResult<()> {
+        let width = number_argument(width, "width", "characters")?;
+        self.edit(py, |sheet| sheet.set_default_column_width(width))
+    }
+
+    /// The height of a row no `row` gives one, in points.
+    #[getter]
+    fn default_row_height(&self, py: Python<'_>) -> PyResult<f64> {
+        self.read(py, |sheet| {
+            sheet.sheet_format().map(|format| format.default_row_height)
+        })
+    }
+
+    #[setter]
+    fn set_default_row_height(&self, py: Python<'_>, height: &Bound<'_, PyAny>) -> PyResult<()> {
+        let height = number_argument(height, "height", "points")?;
+        self.edit(py, |sheet| sheet.set_default_row_height(height))
+    }
+
+    /// Splits the view in panes that scroll, `x` and `y` points from the
+    /// top-left of the window (0 for no split on that axis).
+    fn split_panes(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let (x, y) = (
+            number_argument(x, "x", "points")?,
+            number_argument(y, "y", "points")?,
+        );
+        self.edit(py, |sheet| sheet.split_panes(x, y))
+    }
+
+    /// Removes the panes, frozen or split.
+    fn remove_panes(&self, py: Python<'_>) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.remove_panes())
+    }
+
+    /// The panes of the first view, or `None`.
+    #[getter]
+    fn panes(&self, py: Python<'_>) -> PyResult<Option<PyPanes>> {
+        self.read(py, |sheet| {
+            sheet.panes().map(|panes| panes.map(PyPanes::from))
+        })
+    }
+
     /// Writes `value` into `cell`: a number, a str (never a formula), a bool,
     /// a `CellError`, `None` (the content cleared), a `datetime`, `date`,
     /// `time` or `timedelta`, or a `Formula`.
@@ -1102,5 +1270,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     write::register(module)?;
     page_setup::register(module)?;
     dimensions::register(module)?;
+    layout::register(module)?;
     Ok(())
 }
