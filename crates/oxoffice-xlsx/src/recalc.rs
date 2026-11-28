@@ -119,8 +119,7 @@ pub(crate) struct CalcState {
     /// workbook (oracle Q10).
     trusts: bool,
     chain_dropped: bool,
-    /// The file opened with current values (oxoffice's mark, or nothing marks
-    /// them stale) and no
+    /// The file opened with oxoffice's mark (its values are fresh) and no
     /// edit since could have changed a value: a save keeps the mark.
     opened_current: bool,
 }
@@ -224,10 +223,10 @@ impl CalcState {
 
     /// The state of a workbook as it opens: calculated whole at its first
     /// calculation when the file asks Excel to calculate it on open.
-    pub(crate) fn opened(asks_to_calculate: bool, current_at_open: bool) -> CalcState {
+    pub(crate) fn opened(asks_to_calculate: bool, marked_current: bool) -> CalcState {
         CalcState {
             first_complete: asks_to_calculate,
-            opened_current: current_at_open,
+            opened_current: marked_current,
             trusts: EXCEL_KEEPS_COMPUTED_VALUES,
             ..CalcState::default()
         }
@@ -446,6 +445,25 @@ impl Workbook {
                 && !self.calc.pending
                 && !self.calc.first_complete
                 && self.calc.store.is_none())
+    }
+
+    /// Calculates the workbook when a read of formula values (a filter, a
+    /// sort) cannot know they are current, in automatic mode only: manual
+    /// mode asked for no calculation. A calculation that cannot be made
+    /// leaves the caller to refuse, naming the cell.
+    pub(crate) fn calculate_for_values(&mut self) {
+        // A file nothing flags stale (XlsxWriter, openpyxl, Excel) may still
+        // hold no value or an old one: only oxoffice's mark, or a calculation
+        // of every formula, says the values are current.
+        let current = self.workbook.values_marked_current() || self.every_formula_calculated();
+        if current || self.calc.mode != Calculation::Automatic || !self.holds_formula() {
+            return;
+        }
+        let options = CalcOptions {
+            everything: true,
+            ..CalcOptions::default()
+        };
+        let _ = self.calculate(true, options);
     }
 
     /// Whether a formula keeps an old value the last calculation could not

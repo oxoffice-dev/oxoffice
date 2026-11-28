@@ -93,8 +93,7 @@ impl Workbook {
             })?;
         let sheets = SheetEntry::resolve(&package, &workbook_part, &workbook)?;
         let asks_to_calculate = crate::read::asks_to_calculate(&workbook);
-        // Current at open: marked by oxoffice, or not flagged stale at all.
-        let current_at_open = !asks_to_calculate;
+        let marked_current = workbook.values_marked_current();
         let signature_invalid = signature::known_invalid_on_open(&package);
         let signature_baseline = signature::baseline(&package);
         Ok(Workbook {
@@ -111,7 +110,7 @@ impl Workbook {
             signature_baseline,
             read: Default::default(),
             edit: Default::default(),
-            calc: crate::recalc::CalcState::opened(asks_to_calculate, current_at_open),
+            calc: crate::recalc::CalcState::opened(asks_to_calculate, marked_current),
         })
     }
 }

@@ -307,7 +307,8 @@ impl WorksheetMut<'_> {
 
     /// For each body row of `range`, whether `filter` hides it. A column
     /// that holds a criterion this version does not apply, or a formula
-    /// whose value is not current, refuses the call.
+    /// whose value is skipped (or not current in manual mode: an automatic
+    /// workbook is calculated first), refuses the call.
     fn failing_rows(&self, filter: &Element, range: CellRange) -> Result<Vec<bool>> {
         let system = super::system_of(self.workbook);
         let Some((first, last)) = body(range) else {
@@ -479,6 +480,7 @@ impl WorksheetMut<'_> {
         filter: Element,
         range: CellRange,
     ) -> Result<FilterOutcome> {
+        self.workbook.calculate_for_values();
         let fail = self.failing_rows(&filter, range)?;
         self.stage_filter(located.place, Some(filter))?;
         self.sync_filter_mode()?;

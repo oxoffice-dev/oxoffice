@@ -212,10 +212,11 @@ fn a_saved_formula_column_sorts_and_filters_after_reopening() {
     assert!(sorted.iter().any(|cell| cell == "A240.0"), "{sorted:?}");
 }
 
-/// A workbook whose values are current when opened (calculated by `calc`, or
-/// straight from Excel) stays current through a save that changes none.
+/// A filter on a formula column works on a workbook straight from Excel or
+/// from `calc`, also after a save that changes no value: the workbook is
+/// calculated first.
 #[test]
-fn values_current_at_open_stay_current_through_a_save_that_changes_none() {
+fn filter_where_on_a_formula_column_works_from_calc_and_from_excel() {
     let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-open-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -229,22 +230,11 @@ fn values_current_at_open_stay_current_through_a_save_that_changes_none() {
         ("calculated", path("calculated.xlsx")),
         ("excel", excel.to_owned()),
     ] {
-        let set = path(&format!("{start}-set.xlsx"));
-        run(&["sheet", &from, "add", "Notes", "-o", &set]);
-        let out = oxoffice(&[
-            "filter",
-            &set,
-            "where",
-            "F",
-            "--gt",
-            "50000",
-            "-o",
-            &path(&format!("{start}-where.xlsx")),
-        ]);
-        assert!(
-            out.status.success(),
-            "{start}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let added = path(&format!("{start}-added.xlsx"));
+        run(&["sheet", &from, "add", "Notes", "-o", &added]);
+        for (name, file) in [("direct", &from), ("added", &added)] {
+            let out = path(&format!("{start}-{name}-where.xlsx"));
+            run(&["filter", file, "where", "F", "--gt", "50000", "-o", &out]);
+        }
     }
 }

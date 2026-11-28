@@ -573,7 +573,8 @@ fn values_computed_before_a_save_are_fresh_after_reopening() {
             true,
             false,
         ),
-        ("manual, not calculated", write("A#*2", true), true, false),
+        // Reopened it is automatic: the sort calculates first.
+        ("manual, not calculated", write("A#*2", true), true, true),
     ] {
         assert_eq!(sorted_by_formula(&saved).1, sorts, "{case}");
         let reread = Workbook::from_bytes(&saved).unwrap();
@@ -624,26 +625,6 @@ fn a_save_that_changes_no_value_keeps_the_values_fresh() {
         .unwrap();
     let fresh = first.to_bytes().unwrap();
     assert!(!Workbook::from_bytes(&fresh).unwrap().recalculation_needed());
-    // An Excel file: no mark, no fullCalcOnLoad.
-    let excel = workbook_with_sheet(
-        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>A1*2</f><v>2</v></c></row></sheetData>"#,
-    )
-    .to_bytes()
-    .unwrap();
-    assert!(!Workbook::from_bytes(&excel).unwrap().recalculation_needed());
-    let mut workbook = Workbook::from_bytes(&excel).unwrap();
-    workbook.rename_sheet("Sheet1", "Data").unwrap();
-    workbook
-        .sheet_mut("Data")
-        .unwrap()
-        .hide_rows("1:1")
-        .unwrap();
-    let saved = workbook.to_bytes().unwrap();
-    assert!(
-        crate::support::part_text(&saved, "xl/workbook.xml").contains("fullCalcOnLoad"),
-        "the edit asks Excel to calculate"
-    );
-    assert!(!Workbook::from_bytes(&saved).unwrap().recalculation_needed());
 
     type Edit = fn(&mut Workbook);
     let cases: [(&str, Edit, bool, bool); 10] = [
