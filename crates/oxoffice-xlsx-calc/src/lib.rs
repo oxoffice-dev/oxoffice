@@ -11,6 +11,7 @@
 mod calc;
 mod cellset;
 mod eval;
+mod functions;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub mod memory;

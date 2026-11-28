@@ -98,7 +98,18 @@ pub trait Source {
     fn formula(&self, at: CellAddress) -> Option<FormulaSource>;
     fn name(&self, scope: NameScope<'_>, name: &str) -> Option<DefinedName>;
     fn table(&self, name: &str) -> Option<TableInfo>;
+    /// The table whose cells (header and totals rows included) hold this
+    /// cell: what a reference written without a table name (`[Qty]`) means.
+    fn table_at(&self, _sheet: usize, _row: u32, _column: u32) -> Option<TableInfo> {
+        None
+    }
     fn date_system(&self) -> DateSystem;
+    /// Whether the row is hidden (by hand or by a filter), `None` when the
+    /// source does not know: `SUBTOTAL` with a function number above 100 leaves
+    /// hidden rows out, and keeps its old value when it cannot tell.
+    fn row_hidden(&self, _sheet: usize, _row: u32) -> Option<bool> {
+        None
+    }
     /// Whether a merged range meets `area` (a spill cannot).
     fn merged(&self, _sheet: usize, _area: Area) -> bool {
         false

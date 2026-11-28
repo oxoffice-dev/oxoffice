@@ -317,6 +317,21 @@ impl calc::Source for View<'_> {
             .map(|(_, info)| info.clone())
     }
 
+    fn table_at(&self, sheet: usize, row: u32, column: u32) -> Option<calc::TableInfo> {
+        self.data
+            .tables
+            .iter()
+            .map(|(_, info)| info)
+            .find(|info| {
+                info.sheet == sheet
+                    && [Some(info.data), info.header, info.totals]
+                        .into_iter()
+                        .flatten()
+                        .any(|area| area.contains(row, column))
+            })
+            .cloned()
+    }
+
     fn date_system(&self) -> calc::DateSystem {
         match self.workbook.date_system() {
             DateSystem::Date1900 => calc::DateSystem::Date1900,

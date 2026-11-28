@@ -196,7 +196,7 @@ impl<'r, 'a> Eval<'r, 'a> {
 
     /// The stored cells of `area` with this run's values over them, empty
     /// ones left out, row-major.
-    fn read_cells(&mut self, sheet: usize, area: Area) -> Res<Vec<(u32, u32, Value)>> {
+    pub(crate) fn read_cells(&mut self, sheet: usize, area: Area) -> Res<Vec<(u32, u32, Value)>> {
         self.touch(sheet, area)?;
         if !self.needs.is_empty() {
             return Ok(Vec::new());
@@ -481,11 +481,16 @@ impl<'r, 'a> Eval<'r, 'a> {
     }
 
     fn table(&mut self, table: &TableRef) -> Res<Operand> {
-        let Some(info) = table
-            .table
-            .as_ref()
-            .and_then(|name| self.run.source.table(name))
-        else {
+        let found = match &table.table {
+            Some(name) => self.run.source.table(name),
+            None => {
+                let home = self.home;
+                self.run
+                    .source
+                    .table_at(home.sheet as usize, home.row, home.column)
+            }
+        };
+        let Some(info) = found else {
             return Ok(Operand::Value(Value::Error(ErrorValue::Ref)));
         };
         Ok(match table_area(&info, table, self.home) {
@@ -756,7 +761,7 @@ pub(crate) fn number_of_at(value: &Value, conv: Conv) -> Result<f64, ErrorValue>
     }
 }
 
-fn text_of(value: &Value) -> Result<String, ErrorValue> {
+pub(crate) fn text_of(value: &Value) -> Result<String, ErrorValue> {
     match value {
         Value::Text(text) => Ok(text.clone()),
         Value::Number(number) => Ok(number_to_text(*number)),

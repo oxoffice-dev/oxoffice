@@ -158,9 +158,9 @@ pub struct Calc {
 
 impl Calc {
     /// Parses every formula of `source` once (a shared group once) and
-    /// indexes what each reads. Uses the stub registry of piece 2.
+    /// indexes what each reads. Uses the tier-1 functions.
     pub fn build(source: &dyn Source) -> Calc {
-        Calc::build_with(source, Arc::new(Registry::stub()))
+        Calc::build_with(source, Arc::new(Registry::tier1()))
     }
 
     pub fn build_with(source: &dyn Source, registry: Arc<Registry>) -> Calc {

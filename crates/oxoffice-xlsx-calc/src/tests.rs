@@ -259,7 +259,7 @@ fn a_dynamic_array_spills_and_what_reads_the_spill_follows_it() {
 }
 
 fn test_registry() -> Arc<Registry> {
-    let mut registry = Registry::stub();
+    let mut registry = Registry::tier1();
     registry.add(FunctionDef {
         name: "RANDX",
         min: 0,

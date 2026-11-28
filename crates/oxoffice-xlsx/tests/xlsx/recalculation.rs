@@ -50,6 +50,13 @@ fn everything() -> CalcOptions {
 
 /// Recomputes `path` and compares every formula the evaluator calculated
 /// with `reference`: the cached values of Excel's copy, or of the file itself.
+/// `excel/multi.xlsx` was saved by a French Excel: its `TEXT(C4,"#,##0")`
+/// reads the format code with the comma as the decimal mark ("45796,150"),
+/// where the evaluator formats in en-US.
+fn french_text_format(path: &str, cell: &Cell) -> bool {
+    path.ends_with("multi.xlsx") && cell.formula.as_deref().is_some_and(|f| f.contains("TEXT("))
+}
+
 fn recompute(path: &str, reference: &BTreeMap<(String, String), Cell>, tolerance: f64) -> usize {
     let mut workbook = Workbook::from_bytes(&corpus_bytes(path)).unwrap();
     let before = formula_cells(&workbook);
@@ -71,6 +78,7 @@ fn recompute(path: &str, reference: &BTreeMap<(String, String), Cell>, tolerance
         if before[key].stale
             || old.stale
             || skipped.contains(key)
+            || french_text_format(path, &before[key])
             || !same(&before[key].value, &old.value, tolerance)
         {
             continue;

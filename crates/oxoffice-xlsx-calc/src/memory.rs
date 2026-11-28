@@ -16,6 +16,8 @@ pub struct Memory {
     pub names: Vec<(String, String)>,
     pub tables: Vec<(String, TableInfo)>,
     pub merges: Vec<(usize, Area)>,
+    /// The rows (sheet, 0-based row) the workbook hides.
+    pub hidden_rows: Vec<(usize, u32)>,
 }
 
 pub fn at(reference: &str) -> CellAddress {
@@ -192,6 +194,10 @@ impl Source for Memory {
 
     fn date_system(&self) -> DateSystem {
         DateSystem::Date1900
+    }
+
+    fn row_hidden(&self, sheet: usize, row: u32) -> Option<bool> {
+        Some(self.hidden_rows.contains(&(sheet, row)))
     }
 
     fn merged(&self, sheet: usize, area: Area) -> bool {
