@@ -5,6 +5,7 @@
 mod json;
 
 mod edit;
+mod filter;
 mod layout;
 mod objects;
 mod render;
@@ -378,6 +379,12 @@ enum Command {
     /// ("text"), duplicateValues, uniqueValues, top10 ("rank", "percent",
     /// "bottom"), aboveAverage ("below"), colorScale ("colors") or dataBar
     /// ("color"); {"remove_conditional_format": "F4:F11", "priority": 2}.
+    /// Filters: {"autofilter": "A1:F20"}; {"filter": "C", "values": ["a",
+    /// "b"], "blanks": false}, {"filter": "C", "gt": 100, "and_lt": 500}
+    /// ("eq", "ne", "gt", "ge", "lt", "le", "begins", "ends", "contains",
+    /// "not_contains", the second with "and_" or "or_"), {"filter": "C",
+    /// "blanks_only": true} or "non_blanks"; {"filter": "C", "clear": true};
+    /// {"filter": null} removes the filter; each with "table" for a table's.
     /// An entry names its sheet with "sheet" (a name, or a number
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
@@ -404,6 +411,15 @@ enum Command {
     },
     #[command(flatten)]
     Layout(layout::LayoutCommand),
+    /// The autofilter of a sheet or a table: put, list, filter a column, clear, reapply, remove
+    ///
+    /// A filter hides the rows that do not pass in the same call; editing a
+    /// cell does not change them until `filter reapply`.
+    Filter {
+        file: PathBuf,
+        #[command(subcommand)]
+        command: Box<filter::FilterCommand>,
+    },
     /// Add, rename, remove, move, hide or show a sheet
     ///
     /// Everything that follows a sheet follows it: the formulas, names,
@@ -651,6 +667,7 @@ pub fn run(cli: Cli) {
         ),
         Command::Sheet { file, command } => sheet_command(&file, command),
         Command::Layout(command) => layout::run(command),
+        Command::Filter { file, command } => filter::run(file, *command),
         Command::Set {
             file,
             cell,

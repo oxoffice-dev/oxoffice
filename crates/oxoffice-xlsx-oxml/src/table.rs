@@ -104,6 +104,28 @@ impl Table {
             .and_then(CellRange::parse)
     }
 
+    /// The table's `autoFilter` element, when it has one.
+    pub fn auto_filter(&self) -> Option<&Element> {
+        self.root.child("autoFilter")
+    }
+
+    /// Puts `filter` in place of the table's `autoFilter`, or takes the
+    /// element away (`None`). It comes first, as the schema has it.
+    pub fn set_auto_filter(&mut self, filter: Option<Element>) {
+        let at = self.root.children.iter().position(
+            |node| matches!(node, Node::Element(element) if element.tag.is("autoFilter")),
+        );
+        match (at, filter) {
+            (Some(at), Some(filter)) => self.root.children[at] = Node::Element(filter),
+            (Some(at), None) => {
+                self.root.children.remove(at);
+            }
+            (None, Some(filter)) => self.root.children.insert(0, Node::Element(filter)),
+            (None, None) => return,
+        }
+        self.changed = true;
+    }
+
     /// The name of the table style, when it has one.
     pub fn style_name(&self) -> Option<String> {
         self.root.child("tableStyleInfo")?.tag.get("name")
@@ -327,6 +349,15 @@ mod tests {
             ("Expenses".to_owned(), "A4:F17".to_owned(), 1)
         );
         assert_eq!(table.auto_filter_range().unwrap().to_string(), "A4:F16");
+        let mut filter = table.auto_filter().unwrap().clone();
+        filter.tag.set("ref", Some("A4:F20"));
+        table.set_auto_filter(Some(filter));
+        assert_eq!(table.auto_filter_range().unwrap().to_string(), "A4:F20");
+        table.set_auto_filter(None);
+        assert!(table.auto_filter().is_none());
+        table.set_auto_filter(Some(Element::new("autoFilter")));
+        assert!(matches!(&table.root.children[0], Node::Element(e) if e.tag.is("autoFilter")));
+        table = Table::parse(Arc::new(TABLE.as_bytes().to_vec())).unwrap();
         let columns = table.columns();
         assert_eq!(columns[0].totals_row_function.as_deref(), Some("sum"));
         assert_eq!(

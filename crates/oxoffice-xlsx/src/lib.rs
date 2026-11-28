@@ -69,6 +69,7 @@ mod csv_import;
 mod diff;
 mod dimensions;
 mod edit;
+mod filter;
 mod format;
 mod grid;
 pub mod holders;
@@ -111,6 +112,10 @@ pub use diff::{
 };
 pub use dimensions::{ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat};
 pub use edit::WorksheetMut;
+pub use filter::{
+    AutoFilter, Col, ColumnFilter, Comparison, Criterion, FilterOperator, FilterOutcome, Join,
+    Target,
+};
 pub use format::StylePatch;
 pub use layout::{Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};

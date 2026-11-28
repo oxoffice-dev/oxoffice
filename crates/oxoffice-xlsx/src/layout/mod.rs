@@ -13,6 +13,7 @@ mod panes;
 use std::collections::BTreeMap;
 
 pub use merge::Merged;
+pub(crate) use ops::Axis;
 pub use panes::Panes;
 
 /// The deepest outline level Excel writes (its 8 levels count the base).
@@ -97,6 +98,18 @@ impl Lines {
         let mut line = self.get(index);
         change(&mut line);
         self.put(index, line);
+    }
+
+    /// Sets `hidden` of one line, whatever else it says: the flags and
+    /// levels stay as they are.
+    pub(crate) fn set_hidden(&mut self, index: u32, hidden: bool) {
+        self.update(index, |line| line.hidden = hidden);
+    }
+
+    /// Whether a group that is collapsed keeps the line hidden (the line has
+    /// a level, and a group around it has its summary line flagged).
+    pub(crate) fn kept_by_collapse(&self, index: u32) -> bool {
+        self.get(index).level > 0 && self.inside_collapsed(index, 0)
     }
 
     pub(crate) fn hide(&mut self, first: u32, last: u32) {

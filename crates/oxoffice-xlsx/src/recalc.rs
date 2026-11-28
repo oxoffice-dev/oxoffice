@@ -121,7 +121,7 @@ pub(crate) struct CalcState {
     chain_dropped: bool,
 }
 
-fn from_cell(value: &Value) -> calc::Value {
+pub(crate) fn from_cell(value: &Value) -> calc::Value {
     match value {
         Value::Empty => calc::Value::Empty,
         Value::Number(number) => calc::Value::Number(*number),

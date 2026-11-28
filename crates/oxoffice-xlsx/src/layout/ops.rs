@@ -14,7 +14,7 @@ const MAX_ROW_HEIGHT: f64 = 409.5;
 const MAX_COLUMN_WIDTH: f64 = 255.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Axis {
+pub(crate) enum Axis {
     Rows,
     Columns,
 }
@@ -81,7 +81,7 @@ impl WorksheetMut<'_> {
 
     /// The lines of `axis` between `first` and `last`, as the sheet states
     /// them now.
-    fn lines(&self, axis: Axis, first: u32, last: u32) -> Result<Lines> {
+    pub(crate) fn lines(&self, axis: Axis, first: u32, last: u32) -> Result<Lines> {
         let sheet = self.read();
         let format = sheet.sheet_format()?;
         match axis {
@@ -119,7 +119,7 @@ impl WorksheetMut<'_> {
     }
 
     /// Writes the lines that differ between `before` and `after`.
-    fn store(&mut self, axis: Axis, before: &Lines, after: &Lines) -> Result<()> {
+    pub(crate) fn store(&mut self, axis: Axis, before: &Lines, after: &Lines) -> Result<()> {
         let changed = before.changed(after);
         let (Some(&first), Some(&last)) = (changed.first(), changed.last()) else {
             return Ok(());
@@ -303,6 +303,10 @@ impl WorksheetMut<'_> {
                         "{} {spec} hold no group: group them first",
                         axis.word()
                     )));
+                }
+                if axis == Axis::Rows && matches!(action, Action::Expand) {
+                    // What a filter of the sheet hides stays hidden (L8).
+                    self.rehide_filtered(&before, &mut after);
                 }
             }
         }

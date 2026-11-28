@@ -3,6 +3,7 @@
 
 mod cell;
 mod dimensions;
+mod filter;
 mod layout;
 mod objects;
 mod page_setup;
@@ -16,7 +17,9 @@ use pyo3::exceptions::{PyIndexError, PyKeyError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
-use oxoffice_xlsx::{Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, SaveOptions, StylePatch};
+use oxoffice_xlsx::{
+    Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, SaveOptions, StylePatch, Target,
+};
 
 use crate::cell::{PyCell, PyComment, Values};
 use crate::dimensions::{PyColumnDimension, PyHiddenRow, PyRowDimension, PySheetFormat};
@@ -1509,6 +1512,88 @@ impl PyWorksheet {
         self.read(py, |sheet| sheet.to_csv(&options))
     }
 
+    /// Puts an autofilter on `range` (`"A1:F20"`): its first row is the
+    /// header, no row is hidden.
+    fn set_autofilter(&self, py: Python<'_>, range: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.set_autofilter(range))
+    }
+
+    /// The autofilter of the sheet, or of the table `table`, with the
+    /// criteria of its columns; `None` when there is none.
+    #[pyo3(signature = (table = None))]
+    fn autofilter(
+        &self,
+        py: Python<'_>,
+        table: Option<String>,
+    ) -> PyResult<Option<filter::PyAutoFilter>> {
+        let found = self.read(py, |sheet| {
+            sheet.autofilter(table.as_deref().map_or(Target::Sheet, Target::Table))
+        })?;
+        found.map(|found| filter::snapshot(py, &found)).transpose()
+    }
+
+    /// Filters a column (`"C"`, or `("header", "Amount")`) by a criterion
+    /// (`Values`, `Compare`, `Blanks`, `NonBlanks`) and hides the rows that
+    /// do not pass.
+    #[pyo3(signature = (column, criterion, *, table = None))]
+    fn set_filter(
+        &self,
+        py: Python<'_>,
+        column: &Bound<'_, PyAny>,
+        criterion: &Bound<'_, PyAny>,
+        table: Option<String>,
+    ) -> PyResult<filter::PyFilterOutcome> {
+        let column = filter::Column::of(column)?;
+        let criterion = filter::criterion_of(criterion)?;
+        let target = table.as_deref().map_or(Target::Sheet, Target::Table);
+        self.edit(py, |sheet| {
+            sheet.set_filter(target, column.col(), criterion)
+        })
+        .map(Into::into)
+    }
+
+    /// Takes the criterion off a column, or off every column, and applies
+    /// what remains.
+    #[pyo3(signature = (column = None, *, table = None))]
+    fn clear_filter(
+        &self,
+        py: Python<'_>,
+        column: Option<&Bound<'_, PyAny>>,
+        table: Option<String>,
+    ) -> PyResult<filter::PyFilterOutcome> {
+        let column = column.map(filter::Column::of).transpose()?;
+        let target = table.as_deref().map_or(Target::Sheet, Target::Table);
+        self.edit(py, |sheet| {
+            sheet.clear_filter(target, column.as_ref().map(filter::Column::col))
+        })
+        .map(Into::into)
+    }
+
+    /// Applies the filter again: the rows that pass show, the others hide.
+    #[pyo3(signature = (table = None))]
+    fn reapply_filter(
+        &self,
+        py: Python<'_>,
+        table: Option<String>,
+    ) -> PyResult<filter::PyFilterOutcome> {
+        let target = table.as_deref().map_or(Target::Sheet, Target::Table);
+        self.edit(py, |sheet| sheet.reapply_filter(target))
+            .map(Into::into)
+    }
+
+    /// Removes the filter and shows its rows (a collapsed group stays
+    /// collapsed).
+    #[pyo3(signature = (table = None))]
+    fn remove_autofilter(
+        &self,
+        py: Python<'_>,
+        table: Option<String>,
+    ) -> PyResult<filter::PyFilterOutcome> {
+        let target = table.as_deref().map_or(Target::Sheet, Target::Table);
+        self.edit(py, |sheet| sheet.remove_autofilter(target))
+            .map(Into::into)
+    }
+
     /// The tables of the sheet.
     #[getter]
     fn tables(&self, py: Python<'_>) -> PyResult<Vec<objects::PyTable>> {
@@ -1817,6 +1902,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     page_setup::register(module)?;
     dimensions::register(module)?;
     layout::register(module)?;
+    filter::register(module)?;
     objects::register(module)?;
     Ok(())
 }

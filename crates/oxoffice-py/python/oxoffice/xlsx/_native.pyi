@@ -296,6 +296,30 @@ class Worksheet:
         ``set_column_width``.
         """
 
+    def set_autofilter(self, range: str) -> None:
+        """Puts an autofilter on ``range`` (``"A1:F20"``): its first row is the header, no row is hidden. A sheet that
+        has a filter, a range that meets a table or a merge over several rows of its body raises ``XlsxError``."""
+
+    def autofilter(self, table: str | None = None) -> AutoFilter | None:
+        """The autofilter of the sheet, or of the table ``table``, with the criteria of its columns; ``None`` when
+        there is none. A filter of another kind (top 10, average, colour, icon, date) reads as ``Other``."""
+
+    def set_filter(
+        self, column: str | tuple[str, str], criterion: Criterion, *, table: str | None = None
+    ) -> FilterOutcome:
+        """Filters ``column`` (``"C"``, or ``("header", "Amount")``) and hides the body rows that do not pass every
+        criterion; a row a collapsed group keeps hidden stays hidden. A formula in the column whose value is not
+        current, or a column that holds a filter of another kind, raises ``XlsxError``, naming it."""
+
+    def clear_filter(self, column: str | tuple[str, str] | None = None, *, table: str | None = None) -> FilterOutcome:
+        """Takes the criterion off a column, or off every column, and applies what remains."""
+
+    def reapply_filter(self, table: str | None = None) -> FilterOutcome:
+        """Applies the filter again: the rows that pass show, the others hide. Editing a cell does not."""
+
+    def remove_autofilter(self, table: str | None = None) -> FilterOutcome:
+        """Removes the filter and shows its rows (a collapsed group stays collapsed)."""
+
     def merge(self, range: str, *, across: bool = False) -> list[str]:
         """Merges the cells of ``range``: the top-left cell keeps its content, the others lose theirs and keep their
         styles. Returns the cells that lost a value or a formula. ``across`` makes one merge for each row. A merge
@@ -1187,6 +1211,38 @@ class TableColumn:
     @property
     def total(self) -> str | None:
         """What the totals row shows: ``sum``, ``average``, ``count``..."""
+
+class FilterOutcome:
+    """The body rows after a filter call."""
+
+    @property
+    def shown(self) -> int: ...
+    @property
+    def hidden(self) -> int: ...
+
+class ColumnFilter:
+    """A column that has a criterion."""
+
+    @property
+    def column(self) -> int:
+        """From 0, in the sheet."""
+
+    @property
+    def letter(self) -> str: ...
+    @property
+    def header(self) -> str | None:
+        """The displayed text of its header cell."""
+
+    @property
+    def criterion(self) -> Criterion: ...
+
+class AutoFilter:
+    """An autofilter: the range (its first row is the header) and the criteria of its columns."""
+
+    @property
+    def range(self) -> str: ...
+    @property
+    def columns(self) -> list[ColumnFilter]: ...
 
 class Table:
     """A table: a range whose first row names its columns."""
