@@ -680,3 +680,6 @@ class PageSetup:
 
     @property
     def print_titles(self) -> str | None: ...
+
+
+def diff_json(old: object, new: object, sheets: list[str] | None = None) -> str: ...

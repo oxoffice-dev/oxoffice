@@ -19,6 +19,9 @@
 //! resolved style. Sheets also give their used range, merges, comments and
 //! page setup, and the workbook its text as Markdown or a sheet as CSV.
 //!
+//! [`diff`] says what changed between two versions of a workbook: sheets,
+//! cells (values, formulas), comments and merged ranges.
+//!
 //! A sheet to edit ([`WorksheetMut`]) takes values, dates, formulas (checked,
 //! stored as Excel stores them), clears, bulk writes, CSV imports, styles and
 //! number formats; a write into a shared formula's range keeps the other
@@ -52,6 +55,7 @@
 mod cell;
 mod comments;
 mod csv_import;
+mod diff;
 mod edit;
 mod format;
 mod grid;
@@ -77,6 +81,10 @@ use thiserror::Error;
 pub use cell::{Cell, CellError, FormulaKind, Value};
 pub use comments::{Comment, CommentKind, Reply};
 pub use csv_import::CsvImport;
+pub use diff::{
+    CellChange, CellChangeKind, CommentChange, CommentChangeKind, Diff, DiffOptions, MergeChange,
+    MergeChangeKind, SheetChange, SheetChangeKind, Summary, diff,
+};
 pub use edit::WorksheetMut;
 pub use format::StylePatch;
 pub use oxoffice_numfmt::DateTime;

@@ -15,8 +15,9 @@ use oxoffice_cli_support::{
     StagedOutputSet, ensure_new_output_allowed, ensure_output_paths_allowed, json_envelope,
 };
 use oxoffice_xlsx::{
-    CellInput, CellRange, CsvImport, CsvOptions, DateSystem, FormulaOptions, SaveOptions,
-    SheetKind, SheetState, Spill, Value, Workbook, WorkbookClass, Worksheet,
+    CellChangeKind, CellInput, CellRange, CsvImport, CsvOptions, DateSystem, DiffOptions,
+    FormulaOptions, SaveOptions, SheetKind, SheetState, Spill, Value, Workbook, WorkbookClass,
+    Worksheet,
 };
 use serde_json::json;
 
@@ -95,6 +96,26 @@ enum Command {
         /// Output schema-1 JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Print what changed between two versions of a workbook: sheets, cells, formulas, comments and merged ranges
+    ///
+    /// Sheets match by name, then by sheet id (a rename); cells by address,
+    /// formulas by what they mean at that address, values as cached (numbers
+    /// to 15 significant digits). A value that differs under an equal formula
+    /// is marked recalculated: another producer cached it, or the cache is
+    /// stale. At most 100,000 changes are listed; the summary counts all.
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+        /// Compare only this sheet, by name or number from 1 in each workbook (repeatable; every sheet by default)
+        #[arg(long)]
+        sheet: Vec<String>,
+        /// Output schema-1 JSON
+        #[arg(long)]
+        json: bool,
+        /// Exit with status 1 when the workbooks differ (0 when equal, 2 on an error)
+        #[arg(long)]
+        exit_code: bool,
     },
     /// Make a workbook with one empty sheet, or one for each --sheet
     ///
@@ -253,7 +274,22 @@ enum Command {
 /// Runs a parsed `oxoffice xlsx` command. A failure prints its error and
 /// ends the process with status 1.
 pub fn run(cli: Cli) {
+    let mut differs = false;
+    let exit_code = matches!(
+        cli.command,
+        Command::Diff {
+            exit_code: true,
+            ..
+        }
+    );
     let result = match cli.command {
+        Command::Diff {
+            old,
+            new,
+            sheet,
+            json,
+            exit_code: _,
+        } => diff(&old, &new, &sheet, json).map(|found| differs = found),
         Command::Inspect { file, json } => inspect(&file, json),
         Command::New {
             sheets,
@@ -378,6 +414,9 @@ pub fn run(cli: Cli) {
     let flushed = io::stdout().flush();
     if let Err(error) = result.and(flushed.map_err(Into::into)) {
         eprintln!("Error: {error}");
+        process::exit(if exit_code { 2 } else { 1 });
+    }
+    if exit_code && differs {
         process::exit(1);
     }
 }
@@ -850,4 +889,156 @@ fn comments(file: &Path, specs: &[String], as_json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// How a value reads in a `diff` line.
+fn diff_value(value: &Option<Value>) -> String {
+    match value {
+        None | Some(Value::Empty) => "(empty)".to_owned(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(Value::Text(text)) => format!("{text:?}"),
+        Some(Value::Boolean(true)) => "TRUE".to_owned(),
+        Some(Value::Boolean(false)) => "FALSE".to_owned(),
+        Some(Value::Error(error)) => error.code().to_owned(),
+    }
+}
+
+/// The `diff` of two workbooks, printed; whether they differ.
+fn diff(old: &Path, new: &Path, specs: &[String], as_json: bool) -> Result<bool> {
+    let (before, after) = (Workbook::open(old)?, Workbook::open(new)?);
+    // A name, or a number from 1: each workbook names the sheet it has.
+    let mut names: Vec<String> = Vec::new();
+    for spec in specs {
+        let found: Vec<String> = [&before, &after]
+            .into_iter()
+            .filter_map(|workbook| sheet(workbook, spec).ok())
+            .map(|sheet| sheet.name().to_owned())
+            .collect();
+        if found.is_empty() {
+            return Err(format!("no sheet is named or numbered {spec} in either workbook").into());
+        }
+        for name in found {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    let options = DiffOptions {
+        sheets: (!names.is_empty()).then_some(names),
+    };
+    let changes = oxoffice_xlsx::diff(&before, &after, &options)?;
+    let mut out = io::stdout().lock();
+    if as_json {
+        writeln!(out, "{}", changes.to_json())?;
+        return Ok(!changes.is_empty());
+    }
+    let mut order: Vec<&str> = Vec::new();
+    let named = changes
+        .sheets
+        .iter()
+        .map(|change| &change.sheet)
+        .chain(changes.cells.iter().map(|change| &change.sheet))
+        .chain(changes.comments.iter().map(|change| &change.sheet))
+        .chain(changes.merges.iter().map(|change| &change.sheet));
+    for name in named {
+        if !order.contains(&name.as_str()) {
+            order.push(name);
+        }
+    }
+    for name in order {
+        writeln!(out, "## {name}")?;
+        for change in changes.sheets.iter().filter(|change| change.sheet == name) {
+            let detail = match (&change.old, &change.new) {
+                (Some(old), Some(new)) => format!("{old} -> {new}"),
+                _ => String::new(),
+            };
+            writeln!(out, "sheet  {}  {detail}", change.kind.as_str())?;
+        }
+        for change in changes.cells.iter().filter(|change| change.sheet == name) {
+            let formula =
+                |formula: &Option<String>| formula.clone().unwrap_or_else(|| "(none)".into());
+            let detail = match change.kind {
+                CellChangeKind::Formula => format!(
+                    "{} -> {}",
+                    formula(&change.old_formula),
+                    formula(&change.new_formula)
+                ),
+                kind => {
+                    let side =
+                        |value: &Option<Value>, formula: &Option<String>, present: bool| match (
+                            present, formula,
+                        ) {
+                            (false, _) => String::new(),
+                            (true, Some(formula)) => format!("{} (={formula})", diff_value(value)),
+                            (true, None) => diff_value(value),
+                        };
+                    let removed = side(&change.old, &change.old_formula, change.old.is_some());
+                    let added = side(&change.new, &change.new_formula, change.new.is_some());
+                    let mark = if change.recalculated {
+                        "  (recalculated)"
+                    } else {
+                        ""
+                    };
+                    match kind {
+                        CellChangeKind::Added => added,
+                        CellChangeKind::Removed => removed,
+                        _ => format!("{removed} -> {added}{mark}"),
+                    }
+                }
+            };
+            writeln!(
+                out,
+                "{}  {}  {detail}",
+                change.address,
+                change.kind.as_str()
+            )?;
+        }
+        for change in changes
+            .comments
+            .iter()
+            .filter(|change| change.sheet == name)
+        {
+            let text = |text: &Option<String>| text.clone().unwrap_or_default();
+            let who = change
+                .author
+                .as_deref()
+                .map(|a| format!(" [{a}]"))
+                .unwrap_or_default();
+            let detail = match (&change.old, &change.new) {
+                (Some(old), Some(new)) => format!("{old:?} -> {new:?}"),
+                (Some(_), None) => format!("{:?}", text(&change.old)),
+                (None, Some(_)) => format!("{:?}", text(&change.new)),
+                (None, None) => String::new(),
+            };
+            writeln!(
+                out,
+                "{}  comment {}{who}  {detail}",
+                change.address,
+                change.kind.as_str()
+            )?;
+        }
+        for change in changes.merges.iter().filter(|change| change.sheet == name) {
+            writeln!(out, "{}  merge {}", change.range, change.kind.as_str())?;
+        }
+    }
+    let summary = &changes.summary;
+    writeln!(
+        out,
+        "{} sheet, {} cell, {} comment and {} merge changes{}{}",
+        summary.sheets,
+        summary.cells,
+        summary.comments,
+        summary.merges,
+        if summary.recalculated > 0 {
+            format!(" ({} cells recalculated)", summary.recalculated)
+        } else {
+            String::new()
+        },
+        if summary.truncated {
+            ", the list is cut at 100,000"
+        } else {
+            ""
+        },
+    )?;
+    Ok(!changes.is_empty())
 }

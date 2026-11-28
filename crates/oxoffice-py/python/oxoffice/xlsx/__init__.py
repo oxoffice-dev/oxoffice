@@ -71,6 +71,11 @@ class CellError(str):
         return f"CellError({str.__repr__(self)})"
 
 
+import dataclasses as _dataclasses  # noqa: E402
+import json as _json  # noqa: E402
+import os as _os  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
 from ._native import (  # noqa: E402
     Alignment,
     Border,
@@ -92,29 +97,163 @@ from ._native import (  # noqa: E402
     Workbook,
     Worksheet,
 )
+from ._native import diff_json as _diff_json  # noqa: E402
 
 __all__ = [
     "Alignment",
     "Border",
     "BorderSide",
     "Cell",
+    "CellChange",
     "CellError",
     "Color",
     "Comment",
+    "CommentChange",
+    "Diff",
+    "DiffSummary",
     "Fill",
     "Font",
     "Formula",
     "GradientStop",
     "HeaderFooter",
+    "MergeChange",
     "PackageError",
     "PageBreak",
     "PageMargins",
     "PageSetup",
     "Protection",
     "Reply",
+    "SheetChange",
     "Style",
     "Workbook",
     "Worksheet",
     "XlsxError",
     "XmlError",
+    "diff",
 ]
+
+
+def _value(value: _Any) -> _Any:
+    return CellError(value["error"]) if isinstance(value, dict) else value
+
+
+@_dataclasses.dataclass(frozen=True)
+class SheetChange:
+    """A sheet added, removed, ``renamed``, ``moved`` (positions from 1) or whose ``state`` changed."""
+
+    sheet: str
+    kind: str
+    old: str | None
+    new: str | None
+
+
+@_dataclasses.dataclass(frozen=True)
+class CellChange:
+    """A cell ``added``, ``removed``, whose ``value`` or whose ``formula`` changed.
+
+    ``old`` and ``new`` are the cached values (the formulas for a ``formula`` change); ``recalculated`` marks a
+    value that differs under an equal formula. For an ``added`` or ``removed`` cell that holds a formula,
+    ``old_formula`` or ``new_formula`` is the formula.
+    """
+
+    sheet: str
+    ref: str
+    kind: str
+    old: _Any
+    new: _Any
+    recalculated: bool
+    old_formula: str | None = None
+    new_formula: str | None = None
+
+
+@_dataclasses.dataclass(frozen=True)
+class CommentChange:
+    """A note or thread ``added``, ``removed``, with its ``text`` changed, a ``reply_added``, ``reply_removed``,
+    ``resolved`` or ``reopened``."""
+
+    sheet: str
+    ref: str
+    kind: str
+    old: str | None
+    new: str | None
+    author: str | None
+    date: str | None
+
+
+@_dataclasses.dataclass(frozen=True)
+class MergeChange:
+    """A merged range ``added`` or ``removed``."""
+
+    sheet: str
+    range: str
+    kind: str
+
+
+@_dataclasses.dataclass(frozen=True)
+class DiffSummary:
+    """How many changes there are, those beyond the 100,000 listed included."""
+
+    sheets: int
+    cells: int
+    comments: int
+    merges: int
+    recalculated: int
+    truncated: bool
+
+
+@_dataclasses.dataclass(frozen=True)
+class Diff:
+    """What changed between two workbooks: see :func:`diff`."""
+
+    sheets: tuple[SheetChange, ...]
+    cells: tuple[CellChange, ...]
+    comments: tuple[CommentChange, ...]
+    merges: tuple[MergeChange, ...]
+    summary: DiffSummary
+    _json: str = _dataclasses.field(repr=False, compare=False)
+
+    def to_json(self) -> str:
+        """The diff as schema-1 JSON, as ``oxoffice xlsx diff --json`` prints it."""
+        return self._json
+
+    def __bool__(self) -> bool:
+        s = self.summary
+        return bool(s.sheets or s.cells or s.comments or s.merges)
+
+
+def diff(
+    old: "Workbook | str | _os.PathLike[str]",
+    new: "Workbook | str | _os.PathLike[str]",
+    *,
+    sheets: "list[str] | None" = None,
+) -> Diff:
+    """What changed between two versions of a workbook: sheets, cells, formulas, comments and merged ranges.
+
+    ``old`` and ``new`` are a ``Workbook`` or a path. Cells match by address, formulas by what they mean there, values
+    as cached; ``sheets`` limits the comparison to the sheets of these names (none or an empty list: every sheet).
+    """
+    text = _diff_json(old, new, sheets)
+    data = _json.loads(text)
+    return Diff(
+        sheets=tuple(SheetChange(c["sheet"], c["kind"], c["old"], c["new"]) for c in data["sheets"]),
+        cells=tuple(
+            CellChange(
+                c["sheet"],
+                c["ref"],
+                c["kind"],
+                _value(c["old"]),
+                _value(c["new"]),
+                c["recalculated"],
+                c.get("old_formula"),
+                c.get("new_formula"),
+            )
+            for c in data["cells"]
+        ),
+        comments=tuple(
+            CommentChange(c["sheet"], c["ref"], c["kind"], c["old"], c["new"], c["author"], c["date"])
+            for c in data["comments"]
+        ),
+        merges=tuple(MergeChange(c["sheet"], c["range"], c["kind"]) for c in data["merges"]),
+        summary=DiffSummary(**data["summary"]),
+        _json=text,
+    )
