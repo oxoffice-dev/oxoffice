@@ -111,6 +111,20 @@ impl Intervals {
         self.sorted = true;
     }
 
+    /// The intervals that meet the rows `first..=last`.
+    fn query_rows(&self, first: u32, last: u32, out: &mut Vec<Dep>) {
+        debug_assert!(self.sorted || self.items.is_empty(), "an unsettled index");
+        let end = self.items.partition_point(|item| item.0 <= last);
+        for at in (0..end).rev() {
+            if self.longest[at] < first {
+                break;
+            }
+            if self.items[at].1 >= first {
+                out.push(self.items[at].2);
+            }
+        }
+    }
+
     fn query(&self, row: u32, out: &mut Vec<Dep>) {
         debug_assert!(self.sorted || self.items.is_empty(), "an unsettled index");
         let end = self.items.partition_point(|item| item.0 <= row);
@@ -170,6 +184,67 @@ impl DepIndex {
     pub(crate) fn settle(&mut self) {
         for deps in self.sheets.values_mut() {
             deps.columns.values_mut().for_each(Intervals::settle);
+        }
+    }
+
+    /// The formulas that read any cell of `area` (some entries may be out of
+    /// date, and a formula may be given twice).
+    pub(crate) fn dependents_in(&self, sheet: u32, area: Area, out: &mut Vec<Dep>) {
+        let Some(deps) = self.sheets.get(&sheet) else {
+            return;
+        };
+        let cells = u64::from(area.rows()) * u64::from(area.columns());
+        if cells <= deps.points.len() as u64 {
+            for row in area.first_row..=area.last_row {
+                for column in area.first_column..=area.last_column {
+                    if let Some(points) = deps.points.get(&(row, column)) {
+                        out.extend_from_slice(points);
+                    }
+                }
+            }
+        } else {
+            for (&(row, column), points) in &deps.points {
+                if area.contains(row, column) {
+                    out.extend_from_slice(points);
+                }
+            }
+        }
+        for (column, intervals) in &deps.columns {
+            if (area.first_column..=area.last_column).contains(column) {
+                intervals.query_rows(area.first_row, area.last_row, out);
+            }
+        }
+        for (wide, dep) in &deps.wide {
+            if wide.intersects(&area) {
+                out.push(*dep);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.sheets
+            .values()
+            .map(|deps| {
+                deps.points.values().map(Vec::len).sum::<usize>()
+                    + deps.columns.values().map(|c| c.items.len()).sum::<usize>()
+                    + deps.wide.len()
+            })
+            .sum()
+    }
+
+    /// Keeps the edges `keep` says are still valid, and drops the rest.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&Dep) -> bool) {
+        for deps in self.sheets.values_mut() {
+            for points in deps.points.values_mut() {
+                points.retain(&keep);
+            }
+            deps.points.retain(|_, points| !points.is_empty());
+            for intervals in deps.columns.values_mut() {
+                intervals.items.retain(|item| keep(&item.2));
+                intervals.sorted = false;
+            }
+            deps.wide.retain(|(_, dep)| keep(dep));
         }
     }
 

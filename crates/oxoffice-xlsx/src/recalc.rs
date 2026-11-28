@@ -113,6 +113,10 @@ pub(crate) struct CalcState {
     pub pending: bool,
     /// Why the cells could not be read for a calculation.
     broken: Option<String>,
+    /// Whether Excel keeps the values a calculation wrote when it opens the
+    /// workbook (oracle Q10).
+    trusts: bool,
+    chain_dropped: bool,
 }
 
 fn from_cell(value: &Value) -> calc::Value {
@@ -190,6 +194,15 @@ impl Stored {
 }
 
 impl CalcState {
+    pub(crate) fn trusts_computed_values(&self) -> bool {
+        self.trusts
+    }
+
+    /// Whether the calculation chain was removed already; notes it removed.
+    pub(crate) fn chain_dropped(&mut self) -> bool {
+        std::mem::replace(&mut self.chain_dropped, true)
+    }
+
     /// Forgets the graph, after a change it does not follow (a sheet added):
     /// the next calculation reads the workbook again and calculates it whole.
     pub(crate) fn invalidate(&mut self) {
@@ -203,6 +216,7 @@ impl CalcState {
     pub(crate) fn opened(asks_to_calculate: bool) -> CalcState {
         CalcState {
             first_complete: asks_to_calculate,
+            trusts: EXCEL_KEEPS_COMPUTED_VALUES,
             ..CalcState::default()
         }
     }
@@ -319,6 +333,14 @@ impl calc::Source for View<'_> {
 }
 
 impl Workbook {
+    /// Whether a save leaves Excel to open the workbook without calculating
+    /// it when every formula was calculated (Excel keeps the values: oracle
+    /// Q10). Off until that answer is in; for the tests of what follows.
+    #[doc(hidden)]
+    pub fn trust_computed_values(&mut self, trust: bool) {
+        self.calc.trusts = trust;
+    }
+
     /// How the formulas are calculated: after each edit, or when asked.
     pub fn calculation(&self) -> Calculation {
         self.calc.mode
@@ -427,6 +449,7 @@ impl Workbook {
             return Ok(());
         }
         if self.calc.broken.is_some() {
+            self.require_calculation();
             return Ok(());
         }
         let fresh = self.calc.store.is_none();
@@ -435,6 +458,7 @@ impl Workbook {
                 Ok(store) => self.calc.store = Some(store),
                 Err(error) => {
                     self.calc.broken = Some(error.to_string());
+                    self.require_calculation();
                     return Ok(());
                 }
             }
@@ -478,6 +502,7 @@ impl Workbook {
         if self.calc.mode == Calculation::Automatic {
             self.calculate(false, CalcOptions::default())?;
         } else {
+            // The save asks Excel to calculate what is not calculated.
             self.calc.pending = true;
         }
         Ok(())
@@ -512,7 +537,7 @@ impl Workbook {
         self.calc.store = Some(store);
         self.calc.pending = false;
         applied?;
-        if !outcome.skipped.is_empty() || !EXCEL_KEEPS_COMPUTED_VALUES {
+        if !outcome.skipped.is_empty() || !self.calc.trusts {
             self.require_calculation();
         }
         let name = |cell: CellAddress| self.sheets[cell.sheet as usize].name.clone();

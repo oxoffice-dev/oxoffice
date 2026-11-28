@@ -278,3 +278,99 @@ fn a_dynamic_array_writes_its_spill_and_follows_the_data() {
     assert_eq!(column(&workbook, "C2"), Value::Number(50.0));
     assert_eq!(column(&workbook, "E1"), Value::Number(90.0));
 }
+
+/// What a spill's calculation cached is its own: the anchor rewritten,
+/// replaced by a value or cleared takes its cells with it, and the cells
+/// are no obstacle to the spill that replaces it.
+#[test]
+fn a_dynamic_array_rewritten_replaces_the_spill_it_cached() {
+    let spill = |range: &str| FormulaOptions {
+        stored: false,
+        spill: Some(Spill::Range(
+            oxoffice_xlsx::CellRange::parse(range).unwrap(),
+        )),
+    };
+    let column = |workbook: &Workbook| -> Vec<Value> {
+        ["C1", "C2", "C3", "C4"]
+            .iter()
+            .map(|c| workbook.sheet("Sheet1").unwrap().cell(c).unwrap().value)
+            .collect()
+    };
+    let mut workbook = workbook_with_sheet(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>"#,
+    );
+    let numbers = |values: &[f64]| -> Vec<Value> {
+        (0..4)
+            .map(|i| values.get(i).map_or(Value::Empty, |n| Value::Number(*n)))
+            .collect()
+    };
+    let formula = |workbook: &mut Workbook, text: &str, options: FormulaOptions| {
+        workbook
+            .sheet_mut("Sheet1")
+            .unwrap()
+            .set_formula("C1", text, options)
+    };
+    formula(&mut workbook, "A1:A3*10", spill("C1:C3")).unwrap();
+    assert_eq!(column(&workbook), numbers(&[10.0, 20.0, 30.0]));
+    // Shorter, by range and by the result's own.
+    formula(&mut workbook, "A1:A2*10", spill("C1:C2")).unwrap();
+    assert_eq!(column(&workbook), numbers(&[10.0, 20.0]));
+    formula(
+        &mut workbook,
+        "A1:A3*10",
+        FormulaOptions {
+            stored: false,
+            spill: Some(Spill::Anchor),
+        },
+    )
+    .unwrap();
+    assert_eq!(column(&workbook), numbers(&[10.0, 20.0, 30.0]));
+    // A value over the anchor, then the cells it filled are free.
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("C1", 5.0)
+        .unwrap();
+    assert_eq!(column(&workbook), numbers(&[5.0]));
+    formula(&mut workbook, "A1:A3*10", spill("C1:C3")).unwrap();
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .clear("C1", oxoffice_xlsx::Clear::Contents)
+        .unwrap();
+    assert_eq!(column(&workbook), numbers(&[]));
+}
+
+/// With the answer to Q10 in, a workbook calculated whole is not asked to be
+/// calculated again; one with a formula Excel must calculate still is.
+#[test]
+fn a_workbook_excel_keeps_the_values_of_is_not_asked_to_calculate_on_open() {
+    let source = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>A1*2</f><v>2</v></c><c r="C1"><f>MYFUNCTION(A1)</f><v>7</v></c></row></sheetData>"#;
+    let mut whole = workbook_with_sheet(&source.replace("MYFUNCTION(A1)", "A1+1"));
+    whole.trust_computed_values(true);
+    whole
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    let saved = whole.to_bytes().unwrap();
+    assert!(!crate::support::part_text(&saved, "xl/workbook.xml").contains("fullCalcOnLoad"));
+    let read = Workbook::from_bytes(&saved).unwrap();
+    assert!(!read.recalculation_needed());
+    assert!(!read.sheet("Sheet1").unwrap().cell("B1").unwrap().stale);
+    assert_eq!(
+        read.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(10.0)
+    );
+    let mut skipped = workbook_with_sheet(source);
+    skipped.trust_computed_values(true);
+    skipped
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    let saved = skipped.to_bytes().unwrap();
+    assert!(crate::support::part_text(&saved, "xl/workbook.xml").contains("fullCalcOnLoad"));
+    let read = Workbook::from_bytes(&saved).unwrap();
+    assert!(read.sheet("Sheet1").unwrap().cell("C1").unwrap().stale);
+}

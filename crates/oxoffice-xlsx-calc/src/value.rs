@@ -80,7 +80,11 @@ pub fn number_to_text(number: f64) -> String {
     let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
     let digits = digits.trim_end_matches('0');
     let digits = if digits.is_empty() { "0" } else { digits };
-    let body = if (-6..=14).contains(&exponent) {
+    // Plain digits from 1E-10 to 1E+17, as measured (oracle Q4: 1E+15,
+    // 123456789012345000 and 1.5E-10 are plain, 1.25E+20 and 1E+21
+    // scientific); where the plain form ends between 1E+18 and 1E+20, and
+    // below 1E-10, is not measured.
+    let body = if (-10..=17).contains(&exponent) {
         if exponent >= 0 {
             let int_len = exponent as usize + 1;
             let mut int: String = digits.chars().take(int_len).collect();
@@ -121,8 +125,21 @@ pub(crate) fn fifteen_digits(number: f64) -> f64 {
 /// scientific text with surrounding spaces, a sign, a currency sign,
 /// thousands separators, `%`; or a date or a time. `None` for anything else.
 pub fn text_to_number(text: &str, system: DateSystem) -> Option<f64> {
+    text_to_number_at(text, system, current_year())
+}
+
+/// [`text_to_number`] with the year a date written without one (`1/2`, the
+/// 2nd of January) takes: the year of the calculation's clock.
+pub fn text_to_number_at(text: &str, system: DateSystem, year: i32) -> Option<f64> {
     let trimmed = text.trim_matches(' ');
-    plain_number(trimmed).or_else(|| date_text(trimmed, system))
+    plain_number(trimmed).or_else(|| date_text(trimmed, system, year))
+}
+
+pub(crate) fn current_year() -> i32 {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    1970 + (seconds as f64 / 31_556_952.0) as i32
 }
 
 fn plain_number(text: &str) -> Option<f64> {
@@ -197,7 +214,7 @@ fn plain_number(text: &str) -> Option<f64> {
     Some(if negative { -number } else { number })
 }
 
-fn date_text(text: &str, system: DateSystem) -> Option<f64> {
+fn date_text(text: &str, system: DateSystem, year: i32) -> Option<f64> {
     let (date, time) = match text.split_once(' ') {
         Some((date, time)) if date.contains(['-', '/']) => (Some(date), Some(time.trim())),
         _ if text.contains([':']) => (None, Some(text)),
@@ -213,6 +230,7 @@ fn date_text(text: &str, system: DateSystem) -> Option<f64> {
             match parts.as_slice() {
                 [y, m, d] if y.len() == 4 => (number(y)?, number(m)?, number(d)?),
                 [m, d, y] if date.contains('/') => (number(y)?, number(m)?, number(d)?),
+                [m, d] if date.contains('/') => (year as u32, number(m)?, number(d)?),
                 _ => return None,
             }
         }
@@ -257,6 +275,62 @@ fn date_text(text: &str, system: DateSystem) -> Option<f64> {
     })
 }
 
+/// The letter an accented one is ordered with: Excel puts `é` between `e`
+/// and `f`. Latin-1 and Latin Extended-A.
+fn base_letter(c: char) -> char {
+    const GROUPS: [(&str, char); 20] = [
+        ("àáâãäåāăą", 'a'),
+        ("çćĉċč", 'c'),
+        ("ďđ", 'd'),
+        ("èéêëēĕėęě", 'e'),
+        ("ĝğġģ", 'g'),
+        ("ĥħ", 'h'),
+        ("ìíîïĩīĭįı", 'i'),
+        ("ĵ", 'j'),
+        ("ķ", 'k'),
+        ("ĺļľŀł", 'l'),
+        ("ñńņňŉ", 'n'),
+        ("òóôõöøōŏő", 'o'),
+        ("ŕŗř", 'r'),
+        ("śŝşš", 's'),
+        ("ţťŧ", 't'),
+        ("ùúûüũūŭůűų", 'u'),
+        ("ŵ", 'w'),
+        ("ýÿŷ", 'y'),
+        ("źżž", 'z'),
+        ("ß", 's'),
+    ];
+    GROUPS
+        .iter()
+        .find(|(accented, _)| accented.contains(c))
+        .map_or(c, |(_, base)| *base)
+}
+
+/// The primary order of a character: symbols, then digits, then letters,
+/// an accented letter with its base letter.
+fn primary(c: char) -> (u8, u32) {
+    if c.is_alphabetic() {
+        (2, u32::from(base_letter(c)))
+    } else if c.is_numeric() {
+        (1, u32::from(c))
+    } else {
+        (0, u32::from(c))
+    }
+}
+
+/// How Excel orders two texts, as far as measured (oracle Q3: `"a"<"B"`,
+/// `"10"<"9"`); the rest is a documented rule: case does not count, accented
+/// letters order with their base letter (`é` before `f`), symbols come before
+/// digits and digits before letters; texts equal in that order are ordered by
+/// their lower-case characters. Equality is exact, apart from case.
+fn compare_text(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    a.chars()
+        .map(primary)
+        .cmp(b.chars().map(primary))
+        .then_with(|| a.cmp(&b))
+}
+
 /// The order Excel gives two values that are not errors: numbers, then
 /// text, then booleans; numbers equal to 15 significant digits are equal,
 /// text is compared without regard to case; an empty cell is 0, `""` or
@@ -279,7 +353,7 @@ pub(crate) fn compare(a: &Value, b: &Value) -> Ordering {
         (Value::Number(x), Value::Number(y)) => {
             (fifteen_digits(*x) + 0.0).total_cmp(&(fifteen_digits(*y) + 0.0))
         }
-        (Value::Text(x), Value::Text(y)) => x.to_lowercase().cmp(&y.to_lowercase()),
+        (Value::Text(x), Value::Text(y)) => compare_text(x, y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         _ => rank(&a).cmp(&rank(&b)),
     }

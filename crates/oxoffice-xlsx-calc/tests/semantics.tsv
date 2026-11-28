@@ -25,10 +25,12 @@ Q1	plain	A1=5	+A1	5
 Q1	plain	-	1/0	#DIV/0!
 Q1	plain	-	0^0	#NUM!
 Q1	plain	-	0/0	#DIV/0!
-Q1	plain	-	(-8)^(1/3)	#NUM!
-Q1	plain	-	-8^(1/3)	#NUM!
+Q1	plain	-	(-8)^(1/3)	-2
+Q1	plain	-	-8^(1/3)	-2
+Q1	plain	-	(-8)^(1/2)	#NUM!
+Q1	plain	-	(-8)^(2/3)	#NUM!
 Q1	plain	-	2^1024	#NUM!
-Q1	plain	-	1E308*10	#NUM!
+Q1	plain	-	9.99999999999999E+307*10	#NUM!
 # text to number
 Q2	plain	A1="3"	A1+0	3
 Q2	plain	A1=" 3 "	A1+0	3
@@ -40,6 +42,11 @@ Q2	plain	A1="1e3"	A1+0	1000
 Q2	plain	A1=".5"	A1*1	0.5
 Q2	plain	A1="5."	A1*1	5
 Q2	plain	A1="-5"	-A1	5
+Q2	plain	A1="1/2"	A1+0	46024
+Q2	plain	A1="(5)"	A1+0	-5
+Q2	plain	A1="TRUE"	A1+0	#VALUE!
+Q2	plain	A1="0x10"	A1+0	#VALUE!
+Q2	plain	A1="1 000"	A1+0	#VALUE!
 Q2	plain	A1="2020-01-01"	A1+0	43831
 Q2	plain	A1="1:30"	A1+0	0.0625
 Q2	plain	A1="abc"	A1+0	#VALUE!
@@ -64,6 +71,9 @@ Q3	plain	-	A7=""	TRUE
 Q3	plain	-	A7=FALSE	TRUE
 Q3	plain	-	"10"<"9"	TRUE
 Q3	plain	-	10<"9"	TRUE
+Q3	plain	-	(1+2^-52)=1	TRUE
+Q3	plain	-	(1+5E-15)=1	FALSE
+Q3	plain	-	(1+1E-15)-1	0
 Q3	plain	-	#N/A=#N/A	#N/A
 Q3	plain	-	1<#N/A	#N/A
 # number to text
@@ -71,10 +81,16 @@ Q4	plain	-	1/3&""	"0.333333333333333"
 Q4	plain	-	0.1+0.2&""	"0.3"
 Q4	plain	-	100*1.1&""	"110"
 Q4	plain	-	1E+21&""	"1E+21"
-Q4	plain	-	1E+15&""	"1E+15"
-Q4	plain	-	123456789012345678&""	"1.23456789012346E+17"
+Q4	plain	-	1E+15&""	"1000000000000000"
+Q4	plain	-	123456789012345678&""	"123456789012345000"
+Q4	plain	-	1234567890123456&""	"1234567890123450"
+Q4	plain	-	1E-5&""	"0.00001"
+Q4	plain	-	1.5E-10&""	"0.00000000015"
+Q4	plain	-	1E+300&""	"1E+300"
+Q4	plain	-	9.99999999999999E+22&""	"9.99999999999999E+22"
+Q4	plain	-	2/3&""	"0.666666666666667"
 Q4	plain	-	0.000001&""	"0.000001"
-Q4	plain	-	0.0000001&""	"1E-07"
+Q4	plain	-	0.0000001&""	"0.0000001"
 Q4	plain	-	12345678901234&""	"12345678901234"
 Q4	plain	-	TRUE&""	"TRUE"
 Q4	plain	-	A1&""	""
@@ -83,6 +99,7 @@ Q4	plain	-	-1.25E+20&""	"-1.25E+20"
 Q5	plain	A1=#N/A;A2=#DIV/0!	A1+A2	#N/A
 Q5	plain	A1=#N/A;A2=#DIV/0!	A2+A1	#DIV/0!
 Q5	plain	A1=#N/A;A2=#DIV/0!	A1&A2	#N/A
+Q5	plain	A1=#N/A;A2=#DIV/0!	A1=A2	#N/A
 Q5	plain	A1=#N/A;A2=#DIV/0!;A3=#VALUE!	A3*A1	#VALUE!
 Q5	plain	A1=#N/A;A2=#DIV/0!;A4=5	SUM(A1:A4)	#N/A
 Q5	plain	A1=#N/A;A2=#DIV/0!;A4=5	SUM(A2:A4,A1)	#DIV/0!
@@ -104,11 +121,25 @@ Q6	dynamic	A1=1;A2=2;A3=3	@A1:A3	1
 Q6	dynamic	-	{1,2;3,4}*10	{10,20;30,40}
 Q6	dynamic	-	{1,2,3}+{10;20}	{11,12,13;21,22,23}
 Q6	dynamic	A1=1;A2=2;A3=3	ROUND(A1:A3/3,1)	{0.3;0.7;1}
-# near zero
-Q7	plain	-	0.5-0.4-0.1	0
-Q7	plain	-	0.1+0.2-0.3	0
+# near zero: only the last operation of the formula snaps a cancelling sum
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	0.5-0.4-0.1	0
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	1*(0.5-0.4-0.1)	-2.77555756156289E-17
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	A1-A2-A3	0
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	(A1-A2)-A3	0
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	0.1+0.2-0.3	0
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	(0.1+0.2)-0.3	0
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	A3*3-0.3	0
+Q7	plain	-	1.1-1-0.1	0
+Q7	plain	-	SUM(0.1,0.2,-0.3)	0
+Q7	plain	-	100.1-100-0.1	-5.68989300120393E-15
+Q7	plain	-	ROUND(0.1+0.2-0.3,15)	0
+Q7	plain	-	0.3-0.1-0.2	0
 Q7	plain	-	1E-20+1-1	0
-Q7	plain	-	1+1E-15-1	1.11022302462516E-15
+Q7	plain	-	(1E-20+1)-1	0
+Q7	plain	A1=0.5;A2=0.4;A3=0.1	ABS(A1-A2-A3)<1E-17	FALSE
+Q7	plain	-	(0.1+0.2-0.3)*1	5.55111512312578E-17
+Q7	plain	-	SUM(0.1+0.2-0.3)	5.55111512312578E-17
+Q7	plain	-	1+1E-15-1	0
 # references, names, arrays, tables and the stub functions
 -	plain	A1=1;B1=2	SUM(A1:B1)	3
 -	plain	A1=1;B1=2	SUM(A:A,B:B)	3

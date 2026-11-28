@@ -484,10 +484,34 @@ fn call(parsed: &Parsed<'_>, name: usize, args: &[Option<Node>]) -> Expr {
     }
 }
 
+/// A number written in a formula: Excel keeps its first 15 significant
+/// digits and zeros the rest (`1.000000000000001` is 1, `123456789012345678`
+/// is 123456789012345000), as it reads the formula (oracle Q3, Q4).
+fn literal(text: &str) -> f64 {
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(at) => text.split_at(at),
+        None => (text, ""),
+    };
+    let mut significant = 0;
+    let cut: String = mantissa
+        .chars()
+        .map(|c| {
+            if c.is_ascii_digit() && (c != '0' || significant > 0) {
+                significant += 1;
+                if significant > 15 {
+                    return '0';
+                }
+            }
+            c
+        })
+        .collect();
+    format!("{cut}{exponent}").parse().unwrap_or(f64::NAN)
+}
+
 fn leaf(parsed: &Parsed<'_>, index: usize) -> Expr {
     let text = parsed.token(index);
     match parsed.kind(index) {
-        TokenKind::Number => Expr::Number(text.parse().unwrap_or(f64::NAN)),
+        TokenKind::Number => Expr::Number(literal(text)),
         TokenKind::Text => Expr::Text(text[1..text.len() - 1].replace("\"\"", "\"")),
         TokenKind::Boolean => Expr::Bool(text.eq_ignore_ascii_case("TRUE")),
         TokenKind::Error => Expr::Error(ErrorValue::from_code(text).unwrap_or(ErrorValue::Value)),
@@ -739,6 +763,19 @@ mod tests {
             (whole.items, whole.columns),
             (vec![TableItem::Headers], None)
         );
+    }
+
+    #[test]
+    fn a_number_keeps_its_first_15_significant_digits() {
+        for (text, expected) in [
+            ("123456789012345678", 123456789012345000.0),
+            ("1.000000000000001", 1.0),
+            ("1.00000000000001", 1.00000000000001),
+            ("0.000000000000000123456789012345678", 1.23456789012345e-16),
+            ("1E+21", 1e21),
+        ] {
+            assert_eq!(parsed(text), Expr::Number(expected), "{text}");
+        }
     }
 
     #[test]

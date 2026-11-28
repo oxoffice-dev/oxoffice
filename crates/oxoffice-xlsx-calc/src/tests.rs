@@ -164,24 +164,53 @@ fn a_shared_group_is_one_parse_and_each_member_reads_at_its_offset() {
     assert_eq!(values(&outcome), ["B2:21"]);
 }
 
-#[test]
-fn a_chain_of_a_million_formulas_neither_overflows_nor_recurses() {
+/// A chain of `length` formulas, `forward` (each reads the cell above, the
+/// first cell holds the constant) or reversed (each reads the cell below);
+/// calculated whole, then after an edit of the constant.
+fn chain(length: u32, forward: bool) {
     let mut memory = Memory::new(&["Sheet1"]);
-    memory.set("A1=1");
-    for row in 2..=1_000_000u32 {
+    let (head, tail) = if forward {
+        (format!("A{length}"), "A1".to_owned())
+    } else {
+        ("A1".to_owned(), format!("A{length}"))
+    };
+    memory.set(&format!("{tail}=1"));
+    for row in 1..=length {
+        let (cell, reads) = if forward {
+            (row, row.wrapping_sub(1))
+        } else {
+            (row, row + 1)
+        };
+        if (forward && row == 1) || (!forward && row == length) {
+            continue;
+        }
         memory.formula(
-            &format!("A{row}"),
-            &format!("A{}+1", row - 1),
+            &format!("A{cell}"),
+            &format!("A{reads}+1"),
             FormulaKind::Plain,
         );
     }
     let mut calc = Calc::build(&memory);
     let outcome = calc.recalculate(&memory, &everything());
     memory.apply(&outcome);
-    assert_eq!(show(&memory.get("A1000000")), "1000000");
-    let outcome = edit(&mut memory, &mut calc, "A1", Value::Number(5.0));
-    assert_eq!(outcome.values.len(), 999_999);
-    assert_eq!(show(&memory.get("A1000000")), "1000004");
+    assert_eq!(show(&memory.get(&head)), length.to_string());
+    let outcome = edit(&mut memory, &mut calc, &tail, Value::Number(5.0));
+    assert_eq!(outcome.values.len(), length as usize - 1);
+    assert_eq!(show(&memory.get(&head)), (length + 4).to_string());
+}
+
+#[test]
+fn a_chain_read_from_its_far_end_neither_overflows_nor_recurses() {
+    // Each formula reads the cell below: the stack holds the whole chain.
+    chain(100_000, false);
+}
+
+/// The scaling check: `cargo test --release -p oxoffice-xlsx-calc -- --ignored`.
+#[test]
+#[ignore = "scaling: a million formulas"]
+fn a_chain_of_a_million_formulas_is_calculated_in_both_directions() {
+    chain(1_000_000, true);
+    chain(1_000_000, false);
 }
 
 #[test]
@@ -238,7 +267,11 @@ fn test_registry() -> Arc<Registry> {
         args: &[],
         volatile: true,
         dynamic: false,
-        body: Body::Eager(|env, _| Value::Number(env.random())),
+        // A new value at each calculation, whatever the seed.
+        body: Body::Eager(|_, _| {
+            static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            Value::Number(CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as f64)
+        }),
     });
     // `PEEK(n)` reads A(n): a cell its text does not name.
     registry.add(FunctionDef {
@@ -272,7 +305,11 @@ fn a_volatile_formula_waits_for_an_explicit_calculation_and_a_dynamic_read_is_a_
     assert_eq!(show(&memory.get("B3")), "3");
     let first = memory.get("B1");
     let outcome = edit(&mut memory, &mut calc, "A1", Value::Number(9.0));
-    assert!(outcome.values.is_empty(), "{:?}", outcome.values);
+    assert!(
+        outcome.values.is_empty() && outcome.computed == 0,
+        "{:?}",
+        outcome.values
+    );
     // The cell PEEK read, found while evaluating, now dirties it.
     let outcome = edit(&mut memory, &mut calc, "A2", Value::Number(40.0));
     assert_eq!(values(&outcome), ["B2:40", "B3:41"]);
@@ -283,4 +320,227 @@ fn a_volatile_formula_waits_for_an_explicit_calculation_and_a_dynamic_read_is_a_
     let outcome = calc.recalculate(&memory, &options);
     assert_eq!(outcome.values.len(), 1);
     assert_ne!(outcome.values[0].1, first);
+}
+
+fn shown(memory: &Memory, cells: &[&str]) -> Vec<String> {
+    cells.iter().map(|cell| show(&memory.get(cell))).collect()
+}
+
+#[test]
+fn what_reads_a_cell_of_an_array_formula_follows_it() {
+    let array = |memory: &mut Memory| {
+        memory.formula(
+            "E1",
+            "A1:A3*2",
+            FormulaKind::Array {
+                range: crate::memory::area("E1:E3"),
+            },
+        );
+    };
+    // Whole, with the readers before and after the array in the order of the cells.
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=20;A3=30;B1=f:E2+1;G2=f:E2+1;G4=f:SUM(E3:E3)");
+    array(&mut memory);
+    let (mut calc, _) = memory.calculate();
+    assert_eq!(shown(&memory, &["B1", "G2", "G4"]), ["41", "41", "60"]);
+    // And on an edit.
+    let outcome = edit(&mut memory, &mut calc, "A2", Value::Number(100.0));
+    assert_eq!(values(&outcome), ["B1:201", "E2:200", "G2:201"]);
+    let outcome = edit(&mut memory, &mut calc, "A3", Value::Number(5.0));
+    assert_eq!(values(&outcome), ["E3:10", "G4:10"]);
+}
+
+#[test]
+fn a_spill_that_grows_calculates_what_reads_the_cells_it_covers_now() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=2;A3=3;A4=4;A5=5;A6=6;E1=10;F1=f:SUM(C5:C6)");
+    memory.formula("C1", "A1:A2*E1", FormulaKind::Dynamic { range: None });
+    let (mut calc, _) = memory.calculate();
+    assert_eq!(show(&memory.get("F1")), "0");
+    // F1 names neither C1 nor what C1 filled.
+    calc.update_source(
+        at("C1"),
+        Some(crate::FormulaSource {
+            text: "A1:A6*E1".into(),
+            kind: FormulaKind::Dynamic {
+                range: Some(crate::memory::area("C1:C2")),
+            },
+        }),
+    );
+    let outcome = calc.recalculate_dirty(&memory, &fixed());
+    memory.apply(&outcome);
+    assert_eq!(shown(&memory, &["C5", "C6", "F1"]), ["50", "60", "110"]);
+}
+
+#[test]
+fn a_spill_over_a_hundred_thousand_cells_reaches_every_reader() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("E1=1;F1=f:SUM(C120000:C130000)");
+    for row in 1..=130_000 {
+        memory
+            .cells
+            .insert(at(&format!("A{row}")), Value::Number(1.0));
+    }
+    memory.formula("C1", "A1:A130000*E1", FormulaKind::Dynamic { range: None });
+    let (mut calc, _) = memory.calculate();
+    assert_eq!(show(&memory.get("F1")), "10001");
+    edit(&mut memory, &mut calc, "E1", Value::Number(2.0));
+    assert_eq!(show(&memory.get("F1")), "20002");
+}
+
+#[test]
+fn an_empty_element_of_an_array_result_is_a_zero() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A3=3");
+    memory.formula("C1", "A1:A3", FormulaKind::Dynamic { range: None });
+    memory.formula(
+        "E1",
+        "A1:A3",
+        FormulaKind::Array {
+            range: crate::memory::area("E1:E3"),
+        },
+    );
+    memory.formula("G2", "A2:A3", FormulaKind::Plain);
+    memory.calculate();
+    assert_eq!(shown(&memory, &["C2", "E2", "G2"]), ["0", "0", "0"]);
+}
+
+#[test]
+fn a_spill_is_written_where_nothing_stands_in_its_way() {
+    use crate::memory::area;
+    // (case, cells, merged, formula text, old range, expected anchor, expected C2)
+    let cases = [
+        ("free", "", None, "A1:A2*10", "10", "20"),
+        (
+            "a value in the way",
+            "C2=\"x\"",
+            None,
+            "A1:A2*10",
+            "#SPILL!",
+            "\"x\"",
+        ),
+        (
+            "a formula in the way",
+            "C2=f:1+1",
+            None,
+            "A1:A2*10",
+            "#SPILL!",
+            "2",
+        ),
+        (
+            "a merge in the way",
+            "",
+            Some("C2:D2"),
+            "A1:A2*10",
+            "#SPILL!",
+            "empty",
+        ),
+        ("the edge of the sheet", "", None, "A1:A2*10", "10", "20"),
+    ];
+    for (case, cells, merge, text, anchor, below) in cases {
+        let mut memory = Memory::new(&["Sheet1"]);
+        memory.set("A1=1;A2=2");
+        memory.set(cells);
+        if let Some(merge) = merge {
+            memory.merges.push((0, area(merge)));
+        }
+        let mut place = "C1";
+        match case {
+            "the edge of the sheet" => {
+                place = "XFD1";
+                memory.formula(place, "A1:B2*10", FormulaKind::Dynamic { range: None });
+            }
+            _ => memory.formula("C1", text, FormulaKind::Dynamic { range: None }),
+        }
+        memory.calculate();
+        if case == "the edge of the sheet" {
+            assert_eq!(show(&memory.get(place)), "#SPILL!", "{case}");
+            continue;
+        }
+        assert_eq!(
+            (show(&memory.get("C1")), show(&memory.get("C2"))),
+            (anchor.to_owned(), below.to_owned()),
+            "{case}"
+        );
+    }
+    // Two spills over the same cell, neither formula in the other's way: the
+    // first in the order of the cells keeps it, the second is blocked.
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=2;A3=3");
+    memory.formula("C2", "A1:A3*10", FormulaKind::Dynamic { range: None });
+    memory.formula("B3", "{1,2,3}", FormulaKind::Dynamic { range: None });
+    memory.calculate();
+    assert_eq!(
+        shown(&memory, &["C2", "C3", "B3", "D3"]),
+        ["10", "20", "#SPILL!", "empty"]
+    );
+    // A formula in the way blocks it too.
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=2");
+    memory.formula("C1", "A1:A2*10", FormulaKind::Dynamic { range: None });
+    memory.formula("C2", "A1:A2*100", FormulaKind::Dynamic { range: None });
+    memory.calculate();
+    assert_eq!(shown(&memory, &["C1", "C2"]), ["#SPILL!", "100"]);
+    // Blocked, then freed: the value in the way goes and the spill is written.
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=2;C2=\"x\"");
+    memory.formula("C1", "A1:A2*10", FormulaKind::Dynamic { range: None });
+    let (mut calc, _) = memory.calculate();
+    assert_eq!(show(&memory.get("C1")), "#SPILL!");
+    memory.cells.remove(&at("C2"));
+    calc.mark_dirty(&[at("C2")]);
+    // C1 does not read C2: it is calculated again as an edit of its formula says.
+    calc.update_source(at("C1"), memory.formulas.get(&at("C1")).cloned());
+    let outcome = calc.recalculate_dirty(&memory, &fixed());
+    memory.apply(&outcome);
+    assert_eq!(shown(&memory, &["C1", "C2"]), ["10", "20"]);
+}
+
+#[test]
+fn a_formula_replaced_is_no_longer_dirtied_by_what_it_read() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;C1=5;B1=f:A1+1");
+    let (mut calc, _) = memory.calculate();
+    calc.update(at("B1"), Some("C1+1"));
+    let outcome = calc.recalculate_dirty(&memory, &fixed());
+    memory.apply(&outcome);
+    assert_eq!(show(&memory.get("B1")), "6");
+    let outcome = edit(&mut memory, &mut calc, "A1", Value::Number(9.0));
+    assert_eq!(outcome.computed, 0);
+}
+
+#[test]
+fn a_formula_that_a_changed_precedent_may_still_change_waits_for_it() {
+    // E1 reads B1 (unchanged by the edit) and D1 (behind C1, which changes).
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;B1=f:A1*0;C1=f:A1+1;D1=f:C1+1;E1=f:B1+D1");
+    let (mut calc, _) = memory.calculate();
+    assert_eq!(show(&memory.get("E1")), "3");
+    let outcome = edit(&mut memory, &mut calc, "A1", Value::Number(10.0));
+    assert_eq!(values(&outcome), ["C1:11", "D1:12", "E1:12"]);
+}
+
+#[test]
+fn the_edges_of_a_dynamic_read_are_replaced_not_piled_up() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=2;B1=f:PEEK(A1)");
+    let mut calc = Calc::build_with(&memory, test_registry());
+    let outcome = calc.recalculate(&memory, &everything());
+    memory.apply(&outcome);
+    let edges = calc.index_edges();
+    // The same reads again add nothing; reads that move are replaced, and
+    // the ones nothing reads any more are dropped once they are many.
+    for step in 0..6_000u32 {
+        edit(
+            &mut memory,
+            &mut calc,
+            "A1",
+            Value::Number(f64::from(1 + step % 2)),
+        );
+    }
+    assert!(
+        calc.index_edges() < edges + 5_000,
+        "{} edges",
+        calc.index_edges()
+    );
 }

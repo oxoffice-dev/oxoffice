@@ -18,7 +18,7 @@ use oxoffice_xlsx_formula::{
 use crate::calc::{Calc, Entry, EntryKind, Tree};
 use crate::cellset::CellSet;
 use crate::registry::{Arg, ArgKind, Body, Env, FunctionDef};
-use crate::value::{ArrayValue, MAX_ARRAY, Value, compare, number_to_text, text_to_number};
+use crate::value::{ArrayValue, MAX_ARRAY, Value, compare, number_to_text, text_to_number_at};
 use crate::{Area, CellAddress, NameScope, SkipReason, Source, TableInfo};
 
 /// An evaluation stopped for good: the formula is skipped.
@@ -122,6 +122,9 @@ pub(crate) struct Eval<'r, 'a> {
     /// The areas read, kept for a formula whose reads are dynamic.
     pub reads: Option<Vec<(usize, Area)>>,
     names_depth: usize,
+    /// The expression that is the whole formula: what ends in a sum that
+    /// cancels is snapped to zero only there.
+    root: usize,
 }
 
 const MAX_NAME_DEPTH: usize = 8;
@@ -136,11 +139,29 @@ impl<'r, 'a> Eval<'r, 'a> {
             needs: Vec::new(),
             reads: tree.dynamic.then(Vec::new),
             names_depth: 0,
+            root: 0,
         }
+    }
+
+    /// Evaluates the whole formula.
+    pub(crate) fn eval_root(&mut self, expr: &Expr) -> Res<Operand> {
+        self.root = expr as *const Expr as usize;
+        self.eval(expr)
+    }
+
+    fn is_root(&self, expr: &Expr) -> bool {
+        self.root == expr as *const Expr as usize
     }
 
     pub(crate) fn date_system(&self) -> DateSystem {
         self.run.env.date_system
+    }
+
+    fn conv(&self) -> Conv {
+        Conv {
+            system: self.run.env.date_system,
+            year: self.run.env.now.year,
+        }
     }
 
     fn sheet_named(&self, name: &str) -> Option<usize> {
@@ -319,10 +340,10 @@ impl<'r, 'a> Eval<'r, 'a> {
             Expr::Prefix { op, x } => {
                 let operand = self.eval(x)?;
                 let value = self.scalar_of(operand)?;
-                let system = self.date_system();
+                let system = self.conv();
                 Ok(Operand::Value(match op {
                     PrefixOp::Plus => value,
-                    PrefixOp::Minus => map_array(&value, &|v| match number_of(v, system) {
+                    PrefixOp::Minus => map_array(&value, &|v| match number_of_at(v, system) {
                         Ok(number) => Value::Number(-number + 0.0),
                         Err(error) => Value::Error(error),
                     }),
@@ -331,10 +352,10 @@ impl<'r, 'a> Eval<'r, 'a> {
             Expr::Percent(x) => {
                 let operand = self.eval(x)?;
                 let value = self.scalar_of(operand)?;
-                let system = self.date_system();
+                let system = self.conv();
                 Ok(Operand::Value(map_array(
                     &value,
-                    &|v| match number_of(v, system) {
+                    &|v| match number_of_at(v, system) {
                         Ok(number) => Value::Number(number / 100.0),
                         Err(error) => Value::Error(error),
                     },
@@ -366,6 +387,9 @@ impl<'r, 'a> Eval<'r, 'a> {
             }
             Expr::Intersect(a, b) => {
                 let (a, b) = (self.eval(a)?, self.eval(b)?);
+                if let Some(error) = operand_error(&a, &b) {
+                    return Ok(error);
+                }
                 Ok(match (&a, &b) {
                     (Operand::Ref(x), Operand::Ref(y)) if x.len() == 1 && y.len() == 1 => {
                         match (x[0].0 == y[0].0)
@@ -394,7 +418,7 @@ impl<'r, 'a> Eval<'r, 'a> {
                     Operand::Value(value) => value,
                 }))
             }
-            Expr::Call { name, args } => self.call(name, args),
+            Expr::Call { name, args } => self.call(name, args, self.is_root(expr)),
             Expr::Invoke { .. } => {
                 Err(Abort(SkipReason::Unsupported("a called LAMBDA".to_owned())))
             }
@@ -503,20 +527,28 @@ impl<'r, 'a> Eval<'r, 'a> {
             spine.push((*op, &**r));
             current = l;
         }
+        let last = self.is_root(expr);
         let first = self.eval(current)?;
         let mut acc = self.scalar_of(first)?;
-        let system = self.date_system();
-        for (op, right) in spine.into_iter().rev() {
+        let system = self.conv();
+        let count = spine.len();
+        for (at, (op, right)) in spine.into_iter().rev().enumerate() {
             let right = self.eval(right)?;
             let right = self.scalar_of(right)?;
-            acc = apply(op, &acc, &right, system);
+            let result = apply(op, &acc, &right, system);
+            // The last operation of the formula snaps a sum that cancels.
+            acc = if last && at + 1 == count {
+                snap(op, &acc, &right, result, system)
+            } else {
+                result
+            };
         }
         Ok(Operand::Value(acc))
     }
 
     // Calls -----------------------------------------------------------------
 
-    fn call(&mut self, name: &str, args: &[Option<Expr>]) -> Res<Operand> {
+    fn call(&mut self, name: &str, args: &[Option<Expr>], root: bool) -> Res<Operand> {
         let calc = self.run.calc;
         let Some(def) = calc.registry.get(name) else {
             return Err(Abort(SkipReason::UnknownFunction(name.to_owned())));
@@ -530,7 +562,7 @@ impl<'r, 'a> Eval<'r, 'a> {
         match &def.body {
             Body::Lazy(body) => body(self, args),
             Body::Eager(body) => {
-                let value = self.eager(def, *body, args)?;
+                let value = self.eager(def, *body, args, root)?;
                 Ok(Operand::Value(value))
             }
         }
@@ -541,12 +573,13 @@ impl<'r, 'a> Eval<'r, 'a> {
         def: &FunctionDef,
         body: crate::registry::Eager,
         args: &[Option<Expr>],
+        root: bool,
     ) -> Res<Value> {
         enum Staged {
             Fixed(Arg),
             Lifted(Arc<ArrayValue>, ArgKind),
         }
-        let system = self.date_system();
+        let system = self.conv();
         let mut staged = Vec::with_capacity(args.len());
         let mut failed: Option<ErrorValue> = None;
         for (position, arg) in args.iter().enumerate() {
@@ -608,7 +641,10 @@ impl<'r, 'a> Eval<'r, 'a> {
                     Staged::Lifted(..) => unreachable!("no lifted argument"),
                 })
                 .collect();
-            return Ok(body(&self.run.env, &fixed));
+            self.run.env.set_final(root);
+            let value = body(&self.run.env, &fixed);
+            self.run.env.set_final(false);
+            return Ok(value);
         }
         let mut data = Vec::with_capacity(rows * columns);
         for row in 0..rows {
@@ -640,9 +676,9 @@ impl<'r, 'a> Eval<'r, 'a> {
 }
 
 /// A scalar as a body takes it, or the error that is the call's result.
-fn coerce(kind: ArgKind, value: Value, system: DateSystem) -> Result<Arg, ErrorValue> {
+fn coerce(kind: ArgKind, value: Value, system: Conv) -> Result<Arg, ErrorValue> {
     match kind {
-        ArgKind::Number => number_of(&value, system).map(Arg::Number),
+        ArgKind::Number => number_of_at(&value, system).map(Arg::Number),
         _ => match value {
             Value::Error(error) => Err(error),
             value => Ok(Arg::Value(value)),
@@ -685,12 +721,33 @@ pub(crate) fn has_relative(expr: &Expr) -> bool {
 
 /// A value as a number: empty is 0, a boolean 0 or 1, text what
 /// [`text_to_number`] reads.
+#[allow(dead_code)] // for the functions of piece 3 that have no year at hand
 pub(crate) fn number_of(value: &Value, system: DateSystem) -> Result<f64, ErrorValue> {
+    number_of_at(
+        value,
+        Conv {
+            system,
+            year: crate::value::current_year(),
+        },
+    )
+}
+
+/// What a conversion reads of the calculation: the date system and the year
+/// a date without one takes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Conv {
+    pub system: DateSystem,
+    pub year: i32,
+}
+
+pub(crate) fn number_of_at(value: &Value, conv: Conv) -> Result<f64, ErrorValue> {
     match value {
         Value::Number(number) => Ok(*number),
         Value::Empty => Ok(0.0),
         Value::Bool(boolean) => Ok(f64::from(u8::from(*boolean))),
-        Value::Text(text) => text_to_number(text, system).ok_or(ErrorValue::Value),
+        Value::Text(text) => {
+            text_to_number_at(text, conv.system, conv.year).ok_or(ErrorValue::Value)
+        }
         Value::Error(error) => Err(*error),
         Value::Array(_) => Err(ErrorValue::Value),
     }
@@ -722,7 +779,7 @@ fn map_array(value: &Value, f: &dyn Fn(&Value) -> Value) -> Value {
 
 /// A binary operator on two values or arrays: elementwise, a dimension of 1
 /// repeated, `#N/A` where one is short.
-pub(crate) fn apply(op: BinaryOp, a: &Value, b: &Value, system: DateSystem) -> Value {
+pub(crate) fn apply(op: BinaryOp, a: &Value, b: &Value, system: Conv) -> Value {
     match (a, b) {
         (Value::Array(_), _) | (_, Value::Array(_)) => {
             let shape = |value: &Value| match value {
@@ -746,7 +803,7 @@ pub(crate) fn apply(op: BinaryOp, a: &Value, b: &Value, system: DateSystem) -> V
     }
 }
 
-fn scalar(op: BinaryOp, a: &Value, b: &Value, system: DateSystem) -> Value {
+fn scalar(op: BinaryOp, a: &Value, b: &Value, system: Conv) -> Value {
     if let Value::Error(error) = a {
         return Value::Error(*error);
     }
@@ -771,7 +828,7 @@ fn scalar(op: BinaryOp, a: &Value, b: &Value, system: DateSystem) -> Value {
             })
         }
         _ => {
-            let (x, y) = match (number_of(a, system), number_of(b, system)) {
+            let (x, y) = match (number_of_at(a, system), number_of_at(b, system)) {
                 (Ok(x), Ok(y)) => (x, y),
                 (Err(error), _) | (_, Err(error)) => return Value::Error(error),
             };
@@ -782,8 +839,8 @@ fn scalar(op: BinaryOp, a: &Value, b: &Value, system: DateSystem) -> Value {
 
 fn arithmetic(op: BinaryOp, x: f64, y: f64) -> Value {
     let result = match op {
-        BinaryOp::Add => near_zero(x + y, x, y),
-        BinaryOp::Sub => near_zero(x - y, x, -y),
+        BinaryOp::Add => x + y,
+        BinaryOp::Sub => x - y,
         BinaryOp::Mul => x * y,
         BinaryOp::Div => {
             if y == 0.0 {
@@ -799,9 +856,15 @@ fn arithmetic(op: BinaryOp, x: f64, y: f64) -> Value {
                 return Value::Error(ErrorValue::DivZero);
             }
             if x < 0.0 && y.fract() != 0.0 {
-                return Value::Error(ErrorValue::Num);
+                // A real root of an odd order: `(-8)^(1/3)` is -2 (oracle Q1).
+                let order = 1.0 / y;
+                if (order - order.round()).abs() > 1e-9 || order.round() % 2.0 == 0.0 {
+                    return Value::Error(ErrorValue::Num);
+                }
+                -(-x).powf(y)
+            } else {
+                x.powf(y)
             }
-            x.powf(y)
         }
     };
     if result.is_finite() {
@@ -811,16 +874,39 @@ fn arithmetic(op: BinaryOp, x: f64, y: f64) -> Value {
     }
 }
 
-/// A sum of operands that cancel to within a few units of the last place is
-/// zero.
-fn near_zero(result: f64, x: f64, y: f64) -> f64 {
+/// The result of the last operation of a formula, a sum or a difference
+/// that cancels to within 2^-49 of its larger operand (a few units of the
+/// last place) snaps to zero: `=0.5-0.4-0.1` is 0 and `=1*(0.5-0.4-0.1)` is
+/// not (oracle Q7).
+fn snap(op: BinaryOp, a: &Value, b: &Value, result: Value, conv: Conv) -> Value {
+    let (Value::Number(r), Ok(x), Ok(y)) = (&result, number_of_at(a, conv), number_of_at(b, conv))
+    else {
+        return result;
+    };
+    match op {
+        BinaryOp::Add => Value::Number(near_zero(*r, x, y)),
+        BinaryOp::Sub => Value::Number(near_zero(*r, x, -y)),
+        _ => result,
+    }
+}
+
+/// `result` of `x + y`, zero when the operands cancel to within 2^-49.
+pub(crate) fn near_zero(result: f64, x: f64, y: f64) -> f64 {
     if result != 0.0 && x != 0.0 && y != 0.0 && (x < 0.0) != (y < 0.0) {
         let largest = x.abs().max(y.abs());
-        if result.abs() <= largest * 4.0 * f64::EPSILON {
+        if result.abs() <= largest * 2f64.powi(-49) {
             return 0.0;
         }
     }
     result
+}
+
+/// The error an operand of `:` or of an intersection is, the left one first.
+fn operand_error(a: &Operand, b: &Operand) -> Option<Operand> {
+    [a, b].into_iter().find_map(|operand| match operand {
+        Operand::Value(Value::Error(error)) => Some(Operand::Value(Value::Error(*error))),
+        _ => None,
+    })
 }
 
 /// The area a structured reference names in `info`, read from the cell `home`

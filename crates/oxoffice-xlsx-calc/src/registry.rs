@@ -10,7 +10,7 @@ use oxoffice_numfmt::{DateSystem, DateTime};
 use oxoffice_xlsx_formula::{ErrorValue, Expr};
 
 use crate::eval::{Eval, Operand, Res};
-use crate::value::{ArrayValue, Value, fifteen_digits, text_to_number};
+use crate::value::{ArrayValue, Value, fifteen_digits, text_to_number, text_to_number_at};
 
 /// How an argument is taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,8 @@ pub(crate) struct Env {
     #[allow(dead_code)] // read by the date functions
     pub now: DateTime,
     rng: Cell<u64>,
+    /// Whether the call being evaluated is the whole formula.
+    last: Cell<bool>,
 }
 
 impl Env {
@@ -58,7 +60,18 @@ impl Env {
             date_system,
             now,
             rng: Cell::new(seed | 1),
+            last: Cell::new(false),
         }
+    }
+
+    pub(crate) fn set_final(&self, last: bool) {
+        self.last.set(last);
+    }
+
+    /// Whether the call is the whole formula (`=SUM(...)`): a sum that
+    /// cancels is snapped to zero there only.
+    pub(crate) fn is_final(&self) -> bool {
+        self.last.get()
     }
 
     /// A number in `[0, 1)`.
@@ -170,12 +183,20 @@ fn number_arg(arg: &Arg) -> f64 {
 
 fn sum(env: &Env, args: &[Arg]) -> Value {
     let mut total = 0.0;
+    // The total before the last term, and the last term: what a final sum
+    // that cancels is judged by.
+    let (mut before, mut last) = (0.0, 0.0);
+    let mut add = |term: f64| {
+        before = total;
+        last = term;
+        total += term;
+    };
     for arg in args {
         match arg {
             Arg::Cells(values) => {
                 for value in values {
                     match value {
-                        Value::Number(number) => total += number,
+                        Value::Number(number) => add(*number),
                         Value::Error(error) => return Value::Error(*error),
                         _ => {}
                     }
@@ -184,25 +205,28 @@ fn sum(env: &Env, args: &[Arg]) -> Value {
             Arg::Array(array) => {
                 for value in &array.data {
                     match value {
-                        Value::Number(number) => total += number,
+                        Value::Number(number) => add(*number),
                         Value::Error(error) => return Value::Error(*error),
                         _ => {}
                     }
                 }
             }
             Arg::Direct(value) | Arg::Value(value) => match value {
-                Value::Number(number) => total += number,
-                Value::Bool(boolean) => total += f64::from(u8::from(*boolean)),
-                Value::Text(text) => match text_to_number(text, env.date_system) {
-                    Some(number) => total += number,
+                Value::Number(number) => add(*number),
+                Value::Bool(boolean) => add(f64::from(u8::from(*boolean))),
+                Value::Text(text) => match text_to_number_at(text, env.date_system, env.now.year) {
+                    Some(number) => add(number),
                     None => return Value::Error(ErrorValue::Value),
                 },
                 Value::Error(error) => return Value::Error(*error),
                 Value::Empty | Value::Array(_) => {}
             },
-            Arg::Number(number) => total += number,
+            Arg::Number(number) => add(*number),
             Arg::Missing => {}
         }
+    }
+    if env.is_final() {
+        total = crate::eval::near_zero(total, before, last);
     }
     finite(total)
 }

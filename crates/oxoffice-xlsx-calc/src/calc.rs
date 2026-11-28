@@ -149,6 +149,8 @@ pub struct Calc {
     /// Entries whose precedents are not in the index yet.
     unindexed: Vec<CellAddress>,
     seeds: HashSet<CellAddress>,
+    /// Edges of the index that no entry reads any more.
+    garbage: usize,
     skipped: HashMap<CellAddress, SkipReason>,
     skipped_set: CellSet,
     generation: u32,
@@ -170,6 +172,7 @@ impl Calc {
             index: DepIndex::default(),
             unindexed: Vec::new(),
             seeds: HashSet::new(),
+            garbage: 0,
             skipped: HashMap::new(),
             skipped_set: CellSet::default(),
             generation: 0,
@@ -204,7 +207,8 @@ impl Calc {
             ),
         };
         let (kind, spill) = match formula.kind {
-            FormulaKind::Array { range } => (EntryKind::Array(range), None),
+            // An array formula fills its range as a spill fills its own.
+            FormulaKind::Array { range } => (EntryKind::Array(range), Some(range)),
             FormulaKind::Dynamic { range } => (EntryKind::Dynamic, range),
             _ => (EntryKind::Plain, None),
         };
@@ -299,7 +303,7 @@ impl Calc {
 
     /// As [`Calc::update`], with the kind of the formula.
     pub fn update_source(&mut self, at: CellAddress, formula: Option<FormulaSource>) {
-        self.entries.remove(&at);
+        self.garbage += usize::from(self.entries.remove(&at).is_some());
         if self.skipped_set.remove(at) {
             self.skipped.remove(&at);
         }
@@ -307,6 +311,11 @@ impl Calc {
             self.insert(at, formula);
         }
         self.seeds.insert(at);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn index_edges(&self) -> usize {
+        self.index.len()
     }
 
     #[cfg(test)]
@@ -403,11 +412,7 @@ impl Calc {
                 found.clear();
                 self.dependents(cell, &mut found);
                 if let Some(extent) = self.entries.get(&cell).and_then(|entry| entry.spill) {
-                    for at in cells_of(extent, cell.sheet).take(100_000) {
-                        if at != cell {
-                            self.dependents(at, &mut found);
-                        }
-                    }
+                    self.dependents_in(extent, cell.sheet, &mut found);
                 }
                 for dep in found.drain(..) {
                     if visited.insert(dep) {
@@ -484,6 +489,11 @@ impl Calc {
         let mut dependent_edges = Vec::new();
         for (cell, areas) in reads {
             if let Some(entry) = self.entries.get_mut(&cell) {
+                // The same reads again: the edges in the index stand.
+                if entry.dynamic_reads == areas {
+                    continue;
+                }
+                self.garbage += entry.dynamic_reads.len();
                 entry.dynamic_generation += 1;
                 entry.dynamic_reads = areas.clone();
                 let dep = Dep {
@@ -499,6 +509,12 @@ impl Calc {
                 self.index.insert_dynamic(sheet as u32, area, dep);
             }
         }
+        // Edges nothing reads any more are dropped once they are many.
+        if self.garbage > 4096 && self.garbage > self.entries.len() {
+            let entries = &self.entries;
+            self.index.retain(|dep| valid(entries, dep));
+            self.garbage = 0;
+        }
         Outcome {
             values,
             spills,
@@ -508,20 +524,45 @@ impl Calc {
         }
     }
 
+    /// The formulas that read a cell of `area`, valid ones only.
+    fn dependents_in(&self, area: Area, sheet: u32, out: &mut Vec<CellAddress>) {
+        let mut deps = Vec::new();
+        self.index.dependents_in(sheet, area, &mut deps);
+        out.extend(
+            deps.into_iter()
+                .filter(|dep| self.valid(dep))
+                .map(|dep| dep.cell),
+        );
+    }
+
+    fn valid(&self, dep: &Dep) -> bool {
+        valid(&self.entries, dep)
+    }
+
     /// The formulas that read `at`, valid ones only.
     fn dependents(&self, at: CellAddress, out: &mut Vec<CellAddress>) {
         let mut deps = Vec::new();
         self.index.dependents(at, &mut deps);
-        for dep in deps {
-            if let Some(entry) = self.entries.get(&dep.cell)
-                && entry.generation == dep.generation
-                && (dep.dynamic_generation == 0
-                    || dep.dynamic_generation == entry.dynamic_generation)
-            {
-                out.push(dep.cell);
-            }
-        }
+        out.extend(
+            deps.into_iter()
+                .filter(|dep| self.valid(dep))
+                .map(|dep| dep.cell),
+        );
     }
+}
+
+/// Whether an edge of the index is still one an entry reads.
+fn valid(entries: &HashMap<CellAddress, Entry>, dep: &Dep) -> bool {
+    entries.get(&dep.cell).is_some_and(|entry| {
+        entry.generation == dep.generation
+            && (dep.dynamic_generation == 0 || dep.dynamic_generation == entry.dynamic_generation)
+    })
+}
+
+/// The most cells of a range a spill or an array formula walks: an old range
+/// the file gives that is larger is not (such a formula is skipped).
+fn walkable(area: Area) -> bool {
+    u64::from(area.rows()) * u64::from(area.columns()) <= MAX_ARRAY as u64
 }
 
 fn cells_of(area: Area, sheet: u32) -> impl Iterator<Item = CellAddress> {
@@ -818,7 +859,7 @@ impl Scheduler {
             let result = match &tree.formula {
                 _ if tree.data_table => Err(Abort(SkipReason::DataTable)),
                 Ok(formula) => eval
-                    .eval(&formula.root)
+                    .eval_root(&formula.root)
                     .and_then(|operand| result_value(&mut eval, operand)),
                 Err(message) => Err(Abort(SkipReason::Unsupported(format!(
                     "a formula that cannot be read ({message})"
@@ -846,9 +887,9 @@ impl Scheduler {
     fn skipped(&mut self, run: &mut Run<'_>, at: CellAddress, entry: &Entry, reason: SkipReason) {
         run.skip(at, reason);
         run.changed.insert(at);
-        if let Some(old) = entry.spill {
+        if let Some(old) = entry.spill.filter(|old| walkable(*old)) {
             // What the old spill left behind is out of date too.
-            for cell in cells_of(old, at.sheet).take(1_000_000) {
+            for cell in cells_of(old, at.sheet) {
                 if cell != at {
                     run.skip(cell, SkipReason::DependsOnSkipped);
                     run.changed.insert(cell);
@@ -873,11 +914,11 @@ impl Scheduler {
     fn store(&mut self, run: &mut Run<'_>, at: CellAddress, entry: &Entry, value: Value) {
         match (&entry.kind, value) {
             (EntryKind::Plain, Value::Array(array)) => {
-                self.set(run, at, array.get(0, 0).clone());
+                self.set(run, at, zeros(array).get(0, 0).clone());
             }
             (EntryKind::Plain, value) => self.set(run, at, value),
             (EntryKind::Array(range), value) => {
-                let array = as_array(value);
+                let array = zeros(as_array(value));
                 for row in range.first_row..=range.last_row {
                     for column in range.first_column..=range.last_column {
                         let element = array.broadcast(
@@ -896,7 +937,7 @@ impl Scheduler {
                     }
                 }
             }
-            (EntryKind::Dynamic, value) => self.spill(run, at, entry, as_array(value)),
+            (EntryKind::Dynamic, value) => self.spill(run, at, entry, zeros(as_array(value))),
         }
     }
 
@@ -935,8 +976,8 @@ impl Scheduler {
             };
         // The cells of the old range the new one leaves, emptied.
         let clear = |this: &mut Self, run: &mut Run<'_>, keep: Option<Area>| {
-            if let Some(old) = old {
-                for cell in cells_of(old, at.sheet).take(1_000_000) {
+            if let Some(old) = old.filter(|old| walkable(*old)) {
+                for cell in cells_of(old, at.sheet) {
                     if cell != at && !keep.is_some_and(|k| k.contains(cell.row, cell.column)) {
                         this.set(run, cell, Value::Empty);
                     }
@@ -969,7 +1010,7 @@ impl Scheduler {
         if old != Some(extent) {
             run.changed.insert(at);
         }
-        self.late_dirty(run, extent, old, at);
+        self.late_dirty(run, extent, at);
         self.spills.push(SpillResult {
             anchor: at,
             old,
@@ -977,47 +1018,48 @@ impl Scheduler {
         });
     }
 
-    /// Formulas that read the cells a spill newly covers, and already
-    /// calculated, are calculated again.
-    fn late_dirty(
-        &mut self,
-        run: &mut Run<'_>,
-        extent: Area,
-        old: Option<Area>,
-        anchor: CellAddress,
-    ) {
+    /// The formulas that read a cell a spill now covers are calculated, or
+    /// calculated again when they were: whether or not the closure of the
+    /// edit reached them, and what reads them with them.
+    fn late_dirty(&mut self, run: &mut Run<'_>, extent: Area, anchor: CellAddress) {
         let calc = run.calc;
-        let mut found: Vec<CellAddress> = Vec::new();
-        for cell in cells_of(extent, anchor.sheet).take(100_000) {
-            if cell != anchor && !old.is_some_and(|o| o.contains(cell.row, cell.column)) {
-                let mut deps = Vec::new();
-                calc.index.dependents(cell, &mut deps);
-                found.extend(deps.into_iter().filter_map(|dep| {
-                    let entry = calc.entries.get(&dep.cell)?;
-                    (entry.generation == dep.generation).then_some(dep.cell)
-                }));
-            }
-        }
+        let mut queue: VecDeque<CellAddress> = VecDeque::new();
+        let mut found = Vec::new();
+        calc.dependents_in(extent, anchor.sheet, &mut found);
+        queue.extend(found);
         let mut seen = HashSet::new();
-        let mut queue: VecDeque<CellAddress> = found.into();
         while let Some(cell) = queue.pop_front() {
-            if !seen.insert(cell) || run.pending.contains(cell) || cell == anchor {
+            if cell == anchor || !seen.insert(cell) || run.pending.contains(cell) {
                 continue;
             }
-            if run
-                .values
-                .get(&cell.sheet)
-                .is_some_and(|v| v.contains_key(&(cell.row, cell.column)))
-            {
-                run.pending.insert(cell);
-                self.forced.insert(cell);
-                self.order.push(cell);
-                let mut next = Vec::new();
-                calc.index.dependents(cell, &mut next);
-                queue.extend(next.into_iter().map(|dep| dep.cell));
-            }
+            run.pending.insert(cell);
+            self.forced.insert(cell);
+            self.order.push(cell);
+            let mut next = Vec::new();
+            calc.dependents(cell, &mut next);
+            queue.extend(next);
         }
     }
+}
+
+/// A result array with `0` where an element is empty, as Excel stores it.
+fn zeros(array: Arc<ArrayValue>) -> Arc<ArrayValue> {
+    if !array.data.iter().any(|value| matches!(value, Value::Empty)) {
+        return array;
+    }
+    let data = array
+        .data
+        .iter()
+        .map(|value| match value {
+            Value::Empty => Value::Number(0.0),
+            other => other.clone(),
+        })
+        .collect();
+    Arc::new(ArrayValue {
+        rows: array.rows,
+        columns: array.columns,
+        data,
+    })
 }
 
 fn as_array(value: Value) -> Arc<ArrayValue> {
