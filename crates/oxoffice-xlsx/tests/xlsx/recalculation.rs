@@ -606,3 +606,116 @@ fn a_formula_reading_a_removed_sheet_shows_ref_at_once() {
         assert_eq!(cell.text, shown, "{mode:?}");
     }
 }
+
+/// A file oxoffice calculated keeps its values fresh through a save that
+/// changes no value (a filter, a rename, a write nothing reads) and loses
+/// them when the save leaves a value pending, unknown or dropped.
+#[test]
+fn a_save_that_changes_no_value_keeps_the_values_fresh() {
+    use oxoffice_xlsx::{CsvImport, SaveOptions, TableOptions};
+    let rows = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>3</v></c></row></sheetData>"#;
+    let mut first = workbook_with_sheet(rows);
+    let mut sheet = first.sheet_mut("Sheet1").unwrap();
+    sheet
+        .set_formula("B1", "A1*2", FormulaOptions::default())
+        .unwrap();
+    sheet
+        .set_formula("B2", "A2*2", FormulaOptions::default())
+        .unwrap();
+    let fresh = first.to_bytes().unwrap();
+    assert!(!Workbook::from_bytes(&fresh).unwrap().recalculation_needed());
+
+    type Edit = fn(&mut Workbook);
+    let cases: [(&str, Edit, bool, bool); 10] = [
+        (
+            "hide rows",
+            |w| w.sheet_mut("Sheet1").unwrap().hide_rows("2:2").unwrap(),
+            false,
+            false,
+        ),
+        (
+            "rename sheet",
+            |w| w.rename_sheet("Sheet1", "Data").unwrap(),
+            false,
+            false,
+        ),
+        (
+            "write nothing reads",
+            |w| w.sheet_mut("Sheet1").unwrap().set_value("D1", 9.0).unwrap(),
+            false,
+            false,
+        ),
+        (
+            "write an input, automatic",
+            |w| w.sheet_mut("Sheet1").unwrap().set_value("A1", 9.0).unwrap(),
+            false,
+            false,
+        ),
+        (
+            "write an input, manual",
+            |w| {
+                w.set_calculation(Calculation::Manual).unwrap();
+                w.sheet_mut("Sheet1").unwrap().set_value("A1", 9.0).unwrap();
+            },
+            true,
+            false,
+        ),
+        (
+            "csv over the inputs, manual",
+            |w| {
+                w.set_calculation(Calculation::Manual).unwrap();
+                w.sheet_mut("Sheet1")
+                    .unwrap()
+                    .import_csv("A1", b"5\n6\n", CsvImport::default())
+                    .unwrap();
+            },
+            true,
+            false,
+        ),
+        (
+            "insert rows",
+            |w| w.sheet_mut("Sheet1").unwrap().insert_rows("1:1").unwrap(),
+            false,
+            false,
+        ),
+        (
+            "add a table",
+            |w| {
+                let mut sheet = w.sheet_mut("Sheet1").unwrap();
+                sheet.set_value("D1", "H").unwrap();
+                sheet
+                    .add_table("T", "D1:D2", TableOptions::default())
+                    .unwrap();
+            },
+            true,
+            false,
+        ),
+        (
+            "define a name",
+            |w| {
+                w.define_name(
+                    "N",
+                    "Sheet1!$A$1",
+                    oxoffice_xlsx::NameScope::Workbook,
+                    Default::default(),
+                )
+                .unwrap();
+            },
+            true,
+            false,
+        ),
+        ("drop cached values", |_| {}, true, true),
+    ];
+    for (case, edit, needed, drop_cached_values) in cases {
+        let mut workbook = Workbook::from_bytes(&fresh).unwrap();
+        edit(&mut workbook);
+        let saved = workbook
+            .to_bytes_with_options(SaveOptions {
+                drop_cached_values,
+                ..SaveOptions::default()
+            })
+            .unwrap();
+        let reread = Workbook::from_bytes(&saved).unwrap();
+        assert_eq!(reread.recalculation_needed(), needed, "{case}");
+    }
+}

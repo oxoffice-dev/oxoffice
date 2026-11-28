@@ -48,6 +48,7 @@ impl Workbook {
     /// totals row is one the evaluator must see).
     pub(crate) fn forget_guards(&mut self) {
         self.calc.invalidate();
+        self.calc.values_changed();
         for sheet in &mut self.sheets {
             sheet.guards = Default::default();
         }

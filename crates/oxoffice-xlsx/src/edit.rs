@@ -161,8 +161,7 @@ impl Workbook {
         let asks = workbook
             .calc_pr()
             .is_some_and(|calc| calc.full_calc_on_load());
-        workbook
-            .mark_values_current(asks && !drop_cached_values && self.every_formula_calculated());
+        workbook.mark_values_current(asks && !drop_cached_values && self.values_fresh());
         if workbook.part().is_changed() {
             package.set_part(&self.workbook_part, workbook.to_xml());
         }

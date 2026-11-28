@@ -164,8 +164,7 @@ fn a_saved_formula_column_sorts_and_filters_after_reopening() {
         r#"[{"cell": "A1", "value": "Qty"}, {"cell": "B1", "value": "Double"},
             {"cell": "A2", "value": 25}, {"cell": "B2", "formula": "A2*2"},
             {"cell": "A3", "value": 40}, {"cell": "B3", "formula": "A3*2"},
-            {"cell": "A4", "value": 7}, {"cell": "B4", "formula": "A4*2"},
-            {"autofilter": "A1:B4"}]"#,
+            {"cell": "A4", "value": 7}, {"cell": "B4", "formula": "A4*2"}]"#,
     )
     .unwrap();
     run(&[
@@ -176,9 +175,18 @@ fn a_saved_formula_column_sorts_and_filters_after_reopening() {
         "-o",
         &path("b.xlsx"),
     ]);
-    let filtered = run(&[
+    // A save that calculates nothing in between keeps the values fresh.
+    run(&[
         "filter",
         &path("b.xlsx"),
+        "set",
+        "A1:B4",
+        "-o",
+        &path("b2.xlsx"),
+    ]);
+    let filtered = run(&[
+        "filter",
+        &path("b2.xlsx"),
         "where",
         "--header",
         "double",
