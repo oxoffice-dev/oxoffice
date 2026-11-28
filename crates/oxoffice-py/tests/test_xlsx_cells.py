@@ -104,3 +104,24 @@ def test_styles_comments_and_page_setup_are_frozen_snapshots(tmp_path):
         with pytest.raises(oxlsx.XlsxError, match="is a chartsheet: it holds no cells"):
             read()
     assert sheet.page_setup.paper_size == 1
+
+
+def test_column_widths_row_heights_and_hidden_rows_read_as_the_facade_reads_them(tmp_path):
+    wb = oxlsx.Workbook(CORPUS / "excel" / "budget.xlsx")
+    ws = wb.sheets[0]
+    assert ws.sheet_format.default_row_height == 15.0
+    assert (ws.column_dimensions[0].first, ws.column_dimensions[0].width) == (0, 24.0)
+    assert ws.column_dimension("B").width == 14.0 and ws.column_dimension("Z").width is None
+    assert (ws.row_dimension("1").height, ws.row_dimension("1").custom_height) == (30.0, True)
+    assert [(h.row, h.by) for h in ws.hidden_rows] == [(5, "filter"), (6, "filter"), (7, "filter"), (9, "filter")]
+    with pytest.raises(oxlsx.XlsxError, match="do not share"):
+        ws.row_dimension("1:2")
+
+    # What the setters write reads back.
+    book = oxlsx.Workbook()
+    sheet = book.sheets[0]
+    sheet.set_column_width("A", 20)
+    sheet.set_row_height("2:3", 12.75)
+    assert sheet.column_dimension("A").width == 20.0
+    assert [(r.row, r.height) for r in sheet.row_dimensions] == [(1, 12.75), (2, 12.75)]
+    assert (sheet.row_dimension("2:3").row, sheet.row_dimension("2:3").last) == (1, 2)

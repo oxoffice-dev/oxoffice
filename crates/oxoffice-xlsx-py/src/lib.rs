@@ -2,6 +2,7 @@
 //! `oxoffice.xlsx`.
 
 mod cell;
+mod dimensions;
 mod page_setup;
 mod style;
 mod write;
@@ -15,6 +16,7 @@ use pyo3::types::{PyBytes, PyList, PyTuple};
 use oxoffice_xlsx::{Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, SaveOptions, StylePatch};
 
 use crate::cell::{PyCell, PyComment, Values};
+use crate::dimensions::{PyColumnDimension, PyHiddenRow, PyRowDimension, PySheetFormat};
 use crate::page_setup::PyPageSetup;
 use crate::write::Inputs;
 
@@ -819,6 +821,65 @@ impl PyWorksheet {
         })
     }
 
+    /// What the sheet says about the columns and rows it does not name: default width (characters) and height
+    /// (points), whether unwritten rows are hidden, the deepest outline levels.
+    #[getter]
+    fn sheet_format(&self, py: Python<'_>) -> PyResult<PySheetFormat> {
+        self.read(py, |sheet| {
+            sheet
+                .sheet_format()
+                .map(|format| PySheetFormat::from(&format))
+        })
+    }
+
+    /// The `col` runs the sheet writes, in order: widths in characters, hidden, outline level, style.
+    #[getter]
+    fn column_dimensions(&self, py: Python<'_>) -> PyResult<Vec<PyColumnDimension>> {
+        self.read(py, |sheet| {
+            sheet
+                .column_dimensions()
+                .map(|columns| columns.iter().map(PyColumnDimension::from).collect())
+        })
+    }
+
+    /// The columns ``columns`` names (``"B"`` or ``"A:C"``); several that do not read alike raise.
+    fn column_dimension(&self, py: Python<'_>, columns: &str) -> PyResult<PyColumnDimension> {
+        self.read(py, |sheet| {
+            sheet
+                .column_dimension(columns)
+                .map(|column| PyColumnDimension::from(&column))
+        })
+    }
+
+    /// The rows the sheet writes with a height, state, outline level or style of their own.
+    #[getter]
+    fn row_dimensions(&self, py: Python<'_>) -> PyResult<Vec<PyRowDimension>> {
+        self.read(py, |sheet| {
+            sheet
+                .row_dimensions()
+                .map(|rows| rows.iter().map(PyRowDimension::from).collect())
+        })
+    }
+
+    /// The rows ``rows`` names (``"3"`` or ``"2:5"``); several that do not read alike raise.
+    fn row_dimension(&self, py: Python<'_>, rows: &str) -> PyResult<PyRowDimension> {
+        self.read(py, |sheet| {
+            sheet
+                .row_dimension(rows)
+                .map(|row| PyRowDimension::from(&row))
+        })
+    }
+
+    /// The hidden rows, in order, each with who hid it (``"manual"`` or ``"filter"``).
+    #[getter]
+    fn hidden_rows(&self, py: Python<'_>) -> PyResult<Vec<PyHiddenRow>> {
+        self.read(py, |sheet| {
+            sheet
+                .hidden_rows()
+                .map(|rows| rows.iter().map(PyHiddenRow::from).collect())
+        })
+    }
+
     /// The notes and comment threads, by cell, row by row.
     #[getter]
     fn comments(&self, py: Python<'_>) -> PyResult<Vec<PyComment>> {
@@ -923,5 +984,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     style::register(module)?;
     write::register(module)?;
     page_setup::register(module)?;
+    dimensions::register(module)?;
     Ok(())
 }

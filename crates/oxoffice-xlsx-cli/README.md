@@ -49,5 +49,9 @@ built by the `oxoffice-cli` crate.
   resolved style.
 - `oxoffice xlsx comments FILE [--sheet S]... [--json]`: notes and comment
   threads with their replies.
+- `oxoffice xlsx grid FILE [--sheet S]... [--json]`: the column widths (in
+  characters), row heights (in points) and defaults the file stores, and the
+  hidden rows, each hidden by a filter or by hand (what `SUBTOTAL` 1 to 11
+  and 101 to 111 tell apart).
 
 Sheets are named, or numbered from 1.

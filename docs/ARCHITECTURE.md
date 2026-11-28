@@ -72,7 +72,8 @@ crates/
   oxoffice-xlsx          the facade: Workbook, Worksheet, WorksheetMut, Cell;
                          open and save without loss, refusals told by
                          content; cells read with their displayed text and
-                         resolved style, comments, CSV and Markdown; cells
+                         resolved style, comments, column widths, row
+                         heights and hidden rows, CSV and Markdown; cells
                          written (values, dates, formulas, clears, bulk
                          writes, CSV imports, styles and number formats); a
                          new workbook from the text files under

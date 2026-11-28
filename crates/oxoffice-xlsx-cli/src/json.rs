@@ -1,7 +1,8 @@
 //! The JSON records of cells, styles, comments and page setups, schema 1.
 
 use oxoffice_xlsx::{
-    Border, BorderSide, Cell, Color, Comment, Fill, PageBreak, PageSetup, ResolvedStyle, Value,
+    Border, BorderSide, Cell, CellRef, Color, ColumnDimension, Comment, Fill, PageBreak, PageSetup,
+    ResolvedStyle, RowDimension, SheetFormat, Value,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -227,5 +228,58 @@ pub fn page_setup(setup: &PageSetup) -> Json {
         "column_breaks": breaks(&setup.column_breaks),
         "print_area": setup.print_area,
         "print_titles": setup.print_titles,
+    })
+}
+
+/// The letters of a 0-based column.
+pub fn column_letters(column: u32) -> String {
+    let address = CellRef::new(0, column).to_string();
+    address
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .to_owned()
+}
+
+/// A sheet's `format` of `grid --json`.
+pub fn sheet_format(format: &SheetFormat) -> Json {
+    json!({
+        "default_column_width": format.default_column_width,
+        "default_row_height": format.default_row_height,
+        "custom_height": format.custom_height,
+        "zero_height": format.zero_height,
+        "outline_level_column": format.outline_level_column,
+        "outline_level_row": format.outline_level_row,
+    })
+}
+
+/// A column run of `grid --json`: letters for its ends, the width in
+/// characters (`null` for the sheet's default) and as stored.
+pub fn column_dimension(column: &ColumnDimension) -> Json {
+    json!({
+        "first": column_letters(column.first),
+        "last": column_letters(column.last),
+        "width": column.width,
+        "stored_width": column.stored_width,
+        "custom_width": column.custom_width,
+        "best_fit": column.best_fit,
+        "hidden": column.hidden,
+        "outline_level": column.outline_level,
+        "collapsed": column.collapsed,
+        "style": column.style,
+    })
+}
+
+/// A row of `grid --json`, numbered from 1: the height in points (`null`
+/// for the sheet's default) and, for a hidden row, `manual` or `filter`.
+pub fn row_dimension(row: &RowDimension) -> Json {
+    json!({
+        "row": row.row + 1,
+        "last": row.last + 1,
+        "height": row.height,
+        "custom_height": row.custom_height,
+        "hidden": row.hidden,
+        "hidden_by": row.hidden_by.map(|by| by.as_str()),
+        "outline_level": row.outline_level,
+        "collapsed": row.collapsed,
+        "style": row.style,
     })
 }

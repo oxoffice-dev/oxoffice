@@ -32,6 +32,22 @@ pub(crate) fn stored_column_width(characters: f64) -> f64 {
     (pixels / MAX_DIGIT_WIDTH * 256.0).trunc() / 256.0
 }
 
+/// The characters a stored width shows, the inverse of
+/// [`stored_column_width`]: the whole pixels the width is, less the padding,
+/// in digits of the default font, to the two decimals Excel's Column Width
+/// box shows. A width set in characters reads back as set when it was a
+/// whole number of pixels (`20`, `8.43`); one between two pixels reads as
+/// the pixel Excel stored (`12.3` as `12.29`).
+pub(crate) fn characters_of_stored_width(stored: f64) -> f64 {
+    let pixels = (stored * MAX_DIGIT_WIDTH).round();
+    let characters = if pixels < MAX_DIGIT_WIDTH + PADDING {
+        pixels / (MAX_DIGIT_WIDTH + PADDING)
+    } else {
+        (pixels - PADDING) / MAX_DIGIT_WIDTH
+    };
+    (characters * 100.0).round() / 100.0
+}
+
 /// The stored width of a column no `col` names: the sheet's
 /// `defaultColWidth`, else its `baseColWidth` (8 by default) characters with
 /// the padding, rounded up to a multiple of 8 pixels as Excel does: 8 gives

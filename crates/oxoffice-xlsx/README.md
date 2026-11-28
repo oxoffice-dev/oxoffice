@@ -11,7 +11,9 @@ Transitional or Strict Open XML.
   a Word or PowerPoint file refused by their content, with a plain message.
 - The sheets: name, position, state (visible, hidden, very hidden), kind and
   used range; the date system; each sheet's page setup, merges and comments
-  (notes, and threads with their replies).
+  (notes, and threads with their replies); column widths (characters), row
+  heights (points), the sheet's defaults and the hidden rows, each hidden by a
+  filter or by hand.
 - Cells as snapshots: the value (for a formula, the cached one, marked stale
   when the file asks for a recalculation), the formula as Excel displays it
   and as stored (a shared formula's members moved from their master), array
