@@ -1,0 +1,30 @@
+# A kind of part, the element, its attribute (- for its text), a snippet of the part with @ where the value is, what the value becomes when the sheet
+# `Other` is renamed to `New name`, and when it is removed. = is the value as it was, refused is a refusal.
+# The value of a formula is `Other!$A$1`, of a location `Other!A1`, of a sheet name `Other`, of a sheet id `2`, of a pivot source `[Book1.xlsx]Other!PivotTable1`.
+worksheet	f	-	<sheetData><row r="1"><c r="A1"><f>@</f></c></row></sheetData>	'New name'!$A$1	#REF!
+worksheet	f	-	<extLst><ext><x14:dataValidations xmlns:x14="urn:x14" xmlns:xm="urn:xm"><x14:dataValidation><x14:formula1><xm:f>@</xm:f></x14:formula1></x14:dataValidation></x14:dataValidations></ext></extLst>	'New name'!$A$1	#REF!
+worksheet	formula	-	<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>@</formula></cfRule></conditionalFormatting>	'New name'!$A$1	#REF!
+worksheet	formula1	-	<dataValidations count="1"><dataValidation type="list" sqref="A1"><formula1>@</formula1></dataValidation></dataValidations>	'New name'!$A$1	#REF!
+worksheet	formula2	-	<dataValidations count="1"><dataValidation type="between" sqref="A1"><formula1>0</formula1><formula2>@</formula2></dataValidation></dataValidations>	'New name'!$A$1	#REF!
+worksheet	cfvo	val	<conditionalFormatting sqref="A1"><cfRule type="colorScale" priority="1"><colorScale><cfvo type="formula" val="@"/></colorScale></cfRule></conditionalFormatting>	'New name'!$A$1	#REF!
+worksheet	hyperlink	location	<hyperlinks><hyperlink ref="A1" location="@"/></hyperlinks>	'New name'!A1	=
+worksheet	controlPr	linkedCell	<controls><control shapeId="1"><controlPr linkedCell="@"/></control></controls>	'New name'!$A$1	#REF!
+worksheet	controlPr	listFillRange	<controls><control shapeId="1"><controlPr listFillRange="@"/></control></controls>	'New name'!$A$1	#REF!
+worksheet	dataRef	sheet	<dataConsolidate><dataRefs><dataRef sheet="@" ref="A1"/></dataRefs></dataConsolidate>	New name	refused
+chart	f	-	<c:ser xmlns:c="urn:c"><c:val><c:numRef><c:f>@</c:f></c:numRef></c:val></c:ser>	'New name'!$A$1	#REF!
+chart	name	-	<c:pivotSource xmlns:c="urn:c"><c:name>@</c:name></c:pivotSource>	[Book1.xlsx]'New name'!PivotTable1	[Book1.xlsx]#REF!
+drawing	sp	textlink	<xdr:sp xmlns:xdr="urn:xdr" textlink="@"/>	'New name'!$A$1	#REF!
+drawing	graphicFrame	textlink	<xdr:graphicFrame xmlns:xdr="urn:xdr" textlink="@"/>	'New name'!$A$1	#REF!
+table	calculatedColumnFormula	-	<tableColumns count="1"><tableColumn id="1" name="a"><calculatedColumnFormula>@</calculatedColumnFormula></tableColumn></tableColumns>	'New name'!$A$1	#REF!
+table	totalsRowFormula	-	<tableColumns count="1"><tableColumn id="1" name="a"><totalsRowFormula>@</totalsRowFormula></tableColumn></tableColumns>	'New name'!$A$1	#REF!
+vmlDrawing	FmlaLink	-	<x:ClientData xmlns:x="urn:x"><x:FmlaLink>@</x:FmlaLink></x:ClientData>	refused	refused
+vmlDrawing	FmlaRange	-	<x:ClientData xmlns:x="urn:x"><x:FmlaRange>@</x:FmlaRange></x:ClientData>	refused	refused
+vmlDrawing	FmlaTxbx	-	<x:ClientData xmlns:x="urn:x"><x:FmlaTxbx>@</x:FmlaTxbx></x:ClientData>	refused	refused
+vmlDrawing	FmlaGroup	-	<x:ClientData xmlns:x="urn:x"><x:FmlaGroup>@</x:FmlaGroup></x:ClientData>	refused	refused
+ctrlProp	formControlPr	fmlaLink	<formControlPr fmlaLink="@"/>	refused	refused
+ctrlProp	formControlPr	fmlaRange	<formControlPr fmlaRange="@"/>	refused	refused
+ctrlProp	formControlPr	fmlaGroup	<formControlPr fmlaGroup="@"/>	refused	refused
+ctrlProp	formControlPr	fmlaTxbx	<formControlPr fmlaTxbx="@"/>	refused	refused
+pivotCacheDefinition	worksheetSource	sheet	<cacheSource type="worksheet"><worksheetSource sheet="@" ref="A1:B2"/></cacheSource>	New name	=
+slicerCache	pivotTable	tabId	<pivotTables><pivotTable tabId="@" name="p"/></pivotTables>	=	refused
+workbook	customWorkbookView	activeSheetId	<customWorkbookViews><customWorkbookView name="v" guid="{00000000-0000-0000-0000-000000000000}" windowWidth="1" windowHeight="1" activeSheetId="@"/></customWorkbookViews>	=	refused

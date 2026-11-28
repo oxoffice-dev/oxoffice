@@ -7,7 +7,8 @@ is kept as written.
 ## Capabilities
 
 - The workbook part: date system, sheets, defined names, calculation
-  properties.
+  properties; its sheet and name lists can lose, gain and reorder records
+  (`replace_sheets`, `replace_defined_names`), `bookViews` is typed.
 - Shared strings: the plain text of each item, its runs and phonetics kept
   as written; new items appended, so existing indexes stay valid.
 - Styles: number formats, fonts, fills, borders, cell formats and cell styles,
@@ -23,6 +24,11 @@ is kept as written.
   appended, the part made when the workbook has none.
 - Comments, read only: notes, threaded comments and the persons who wrote
   them.
+- Table parts: name, range, columns with their formulas, totals row and
+  style; rename, resize, insert or drop a column.
+- Byte-level rewriting of the texts and attributes of a part found by their
+  element names (`texts`), and of the references of a chart (`chart_refs`),
+  the rest of the part untouched.
 - Transitional and Strict Open XML.
 
 ## Use it when

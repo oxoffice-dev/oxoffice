@@ -46,12 +46,16 @@ mod lexer;
 mod mover;
 mod parser;
 mod reference;
+mod rewrite;
 
 pub use extent::{DefinedName, Extent, NameLookup, NameScope, Shape, result_extent};
 pub use forms::{check_stored, to_displayed, to_stored};
 pub use functions::{Function, Prefix, function};
 pub use lexer::{Token, TokenKind, tokenize};
 pub use mover::move_references;
+pub use rewrite::{
+    Change, Order, Rewritten, needs_quotes, quote_sheet_name, rewrite, rewrite_area, sheet_spans,
+};
 
 /// A formula that cannot be read, or that Excel would repair, with a plain
 /// message and where in the formula it is.

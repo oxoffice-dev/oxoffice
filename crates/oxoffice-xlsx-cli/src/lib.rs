@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use oxoffice_cli_support::{
     StagedOutputSet, ensure_new_output_allowed, ensure_output_paths_allowed, json_envelope,
 };
@@ -28,6 +28,85 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+/// Where the workbook an edit made is written.
+#[derive(Args)]
+struct OutputArgs {
+    /// The file to write, never the input and never replaced unless --force
+    #[arg(short = 'o', long)]
+    output: PathBuf,
+    /// Replace the output when it exists
+    #[arg(long)]
+    force: bool,
+    /// Drop every formula's cached value, so that LibreOffice computes them on open
+    #[arg(long)]
+    drop_cached_values: bool,
+    /// Output the result as schema-1 JSON
+    #[arg(long)]
+    json: bool,
+}
+
+impl From<OutputArgs> for Output {
+    fn from(args: OutputArgs) -> Self {
+        Output {
+            path: args.output,
+            force: args.force,
+            drop_cached_values: args.drop_cached_values,
+            json: args.json,
+        }
+    }
+}
+
+/// What `oxoffice xlsx sheet FILE` does to the sheets of a workbook. A sheet
+/// is named by its name or its number from 1; positions count from 1.
+#[derive(Subcommand)]
+enum SheetCommand {
+    /// Add an empty sheet, after the others or at a position
+    Add {
+        name: String,
+        /// The position the sheet takes, from 1 (after the others by default)
+        #[arg(long)]
+        at: Option<usize>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Rename a sheet; formulas, names, charts and links that read it follow
+    Rename {
+        old: String,
+        new: String,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Remove a sheet and the parts only it used; references to it become #REF!
+    Remove {
+        name: String,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Move a sheet to a position, from 1
+    Move {
+        name: String,
+        /// The position the sheet has once moved, from 1
+        #[arg(long)]
+        to: usize,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Hide a sheet (--very: not even listed by Excel's Unhide)
+    Hide {
+        name: String,
+        #[arg(long)]
+        very: bool,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Show a hidden sheet
+    Show {
+        name: String,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -153,8 +232,12 @@ enum Command {
     /// range of cells writes at most 1,000,000 of them, of whole rows at most
     /// 100,000 rows; a clear of formats writes at most 1,000,000 cells under a
     /// styled row or column.
-    /// {"add_sheet": "Summary"} adds a sheet after the others and makes it
-    /// the sheet of the entries after it; {"columns": "A:C", "width": 20}
+    /// {"add_sheet": "Summary"} adds a sheet after the others (at a position
+    /// from 1 with "at") and makes it the sheet of the entries after it;
+    /// {"rename_sheet": {"from": "Old", "to": "New"}}, {"remove_sheet": "Old"},
+    /// {"move_sheet": "Old", "to": 1} and {"sheet_state": "Old", "state":
+    /// "hidden"} (visible, hidden or veryHidden) name a sheet by its name or
+    /// its number from 1; {"columns": "A:C", "width": 20}
     /// sets column widths, in characters; {"rows": "2:5", "height": 30} sets
     /// row heights, in points; {"freeze": "B2"} freezes the rows above and
     /// the columns left of a cell, {"freeze": null} removes the frozen
@@ -178,6 +261,18 @@ enum Command {
         /// Output the result as schema-1 JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Add, rename, remove, move, hide or show a sheet
+    ///
+    /// Everything that follows a sheet follows it: the formulas, names,
+    /// conditional formats, validations, charts and links that read it, and
+    /// the parts only it used. A change that cannot be made whole (the last
+    /// sheet, a form control linked to the sheet) is refused and writes
+    /// nothing.
+    Sheet {
+        file: PathBuf,
+        #[command(subcommand)]
+        command: SheetCommand,
     },
     /// Write a value or a formula into a cell
     ///
@@ -314,6 +409,7 @@ pub fn run(cli: Cli) {
                 json,
             },
         ),
+        Command::Sheet { file, command } => sheet_command(&file, command),
         Command::Set {
             file,
             cell,
@@ -572,6 +668,80 @@ impl Output {
         workbook.save_with_options(&self.path, options)?;
         written(operation, detail, &self.path, self.json)
     }
+}
+
+/// A position counted from 1 as a 0-based one, in a workbook of `count`
+/// sheets (`at_end`: the place after the last counts): the facade's messages
+/// count from 0, the command line's from 1.
+fn from_one(position: usize, what: &str, count: usize, at_end: bool) -> Result<usize> {
+    let last = count + usize::from(at_end);
+    if position == 0 {
+        return Err(format!("{what} is a position, a number from 1").into());
+    }
+    if position > last {
+        return Err(format!(
+            "{what} {position} is past the end: the workbook has {count} sheets, numbered from 1"
+        )
+        .into());
+    }
+    Ok(position - 1)
+}
+
+fn sheet_command(file: &Path, command: SheetCommand) -> Result<()> {
+    match command {
+        SheetCommand::Add { name, at, output } => sheet_edit(file, output.into(), |workbook| {
+            let count = workbook.sheets().len();
+            let at = match at {
+                Some(at) => from_one(at, "--at", count, true)?,
+                None => count,
+            };
+            workbook.insert_sheet(&name, at)?;
+            Ok(json!({"action": "add", "sheet": at + 1, "name": name}))
+        }),
+        SheetCommand::Rename { old, new, output } => sheet_edit(file, output.into(), |workbook| {
+            let old = sheet(workbook, &old)?.name().to_owned();
+            workbook.rename_sheet(&old, &new)?;
+            Ok(json!({"action": "rename", "from": old, "to": new}))
+        }),
+        SheetCommand::Remove { name, output } => sheet_edit(file, output.into(), |workbook| {
+            let name = sheet(workbook, &name)?.name().to_owned();
+            workbook.remove_sheet(&name)?;
+            Ok(json!({"action": "remove", "name": name}))
+        }),
+        SheetCommand::Move { name, to, output } => sheet_edit(file, output.into(), |workbook| {
+            let to = from_one(to, "--to", workbook.sheets().len(), false)?;
+            let name = sheet(workbook, &name)?.name().to_owned();
+            workbook.move_sheet(&name, to)?;
+            Ok(json!({"action": "move", "name": name, "sheet": to + 1}))
+        }),
+        SheetCommand::Hide { name, very, output } => sheet_edit(file, output.into(), |workbook| {
+            let name = sheet(workbook, &name)?.name().to_owned();
+            let state = if very {
+                SheetState::VeryHidden
+            } else {
+                SheetState::Hidden
+            };
+            workbook.set_sheet_state(&name, state)?;
+            Ok(json!({"action": "hide", "name": name, "state": state.as_str()}))
+        }),
+        SheetCommand::Show { name, output } => sheet_edit(file, output.into(), |workbook| {
+            let name = sheet(workbook, &name)?.name().to_owned();
+            workbook.set_sheet_state(&name, SheetState::Visible)?;
+            Ok(json!({"action": "show", "name": name}))
+        }),
+    }
+}
+
+/// Opens `file`, makes the change `edit` makes, and writes the result.
+fn sheet_edit(
+    file: &Path,
+    output: Output,
+    edit: impl FnOnce(&mut Workbook) -> Result<serde_json::Value>,
+) -> Result<()> {
+    ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
+    let mut workbook = Workbook::open(file)?;
+    let detail = edit(&mut workbook)?;
+    output.save(&workbook, "sheet", detail)
 }
 
 fn edit_workbook(file: &Path, map: &Path, output: &Output) -> Result<()> {

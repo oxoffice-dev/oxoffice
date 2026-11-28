@@ -58,13 +58,17 @@ crates/
   # SpreadsheetML
   oxoffice-xlsx-formula  formula tokens, stored and displayed forms, shared
                          formula members moved, the syntax check, the
-                         function table (prefixes, argument counts) and how
-                         large a result is, read from its formula
+                         function table (prefixes, argument counts), how
+                         large a result is, read from its formula, and the
+                         reference-rewrite module (what a formula becomes
+                         when a sheet, a table or a name changes)
   oxoffice-xlsx-oxml     the parts of a workbook: workbook, shared strings,
                          styles, worksheets (the row index and the splice
                          writer, column widths, frozen panes), page setup,
-                         the dynamic array block of metadata.xml, comments
-                         read only; Strict read as Transitional
+                         the dynamic array block of metadata.xml, the table
+                         part, the byte-level rewriter of a part's values
+                         and of a chart's references, comments read only;
+                         Strict read as Transitional
   oxoffice-xlsx          the facade: Workbook, Worksheet, WorksheetMut, Cell;
                          open and save without loss, refusals told by
                          content; cells read with their displayed text and
@@ -72,8 +76,10 @@ crates/
                          written (values, dates, formulas, clears, bulk
                          writes, CSV imports, styles and number formats); a
                          new workbook from the text files under
-                         assets/default/, sheets added, column widths, row
-                         heights and frozen panes
+                         assets/default/, sheets added, renamed, removed,
+                         moved, hidden and shown (every reference following,
+                         driven by the registry of holders, holders.toml),
+                         column widths, row heights and frozen panes
   oxoffice-xlsx-cli      the `oxoffice xlsx` commands (library)
   oxoffice-xlsx-py       the `oxoffice.xlsx` bindings (library)
 
@@ -130,6 +136,19 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   cached value too, for LibreOffice); a package signature the save no
   longer matches is marked invalidated, as docx and pptx do; a workbook
   nobody edited saves as it was read
+  sheet changes (sheet_ops.rs): a change is planned before it is made: each
+  part that holds a reference is found by the registry of holders
+  (holders.toml: its element or attribute, what it holds, what a rename, a
+  removal, a reorder, rows and columns do to it), read only when its bytes
+  mention the sheet (every part when the name is outside ASCII or holds `'`,
+  `&`, `<`, `>` or `"`), a part of a kind the registry does not know that
+  seems to refer to it refusing the change, and rewritten by the reference-rewrite module of the
+  formula crate; a sheet's staged edits are written first; the refusals come
+  out of the plan, and only a plan that passed is written: the parts
+  rewritten, the parts that go with a removed sheet (those only it and the
+  parts that go relate to), the workbook part's sheet and name records
+  (`localSheetId`, the tab the workbook opens on). A holder nobody decided
+  about fails the corpus walk of the registry
   new workbook: Workbook::new assembles a package from text files and the
   package writer's sorted entries and fixed ZIP date give the same bytes
   every time

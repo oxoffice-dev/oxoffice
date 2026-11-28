@@ -1,0 +1,1014 @@
+# Every place a reference or a sheet name lives in a workbook, and what a change does to it (M3 of #724).
+#
+# Read by `oxoffice_xlsx::holders` and driven by the sheet operations: a part is classified by its content type
+# ([[part]]), and each of its holders ([[holder]]: the element by its local name, the attribute, or the text when
+# `attr` is missing) says what each kind of change does to it.
+#
+#   holds   what the value is: formula (a stored formula), location (a hyperlink target: `Sheet!A1` or a name),
+#           sheet-name, sheet-id, sheet-index (a 0-based tab position), area, cell, column-name, name, flag
+#   rename / remove / move   what renaming, removing, and reordering or inserting a sheet does
+#   rows / columns           what inserting or deleting rows or columns does (piece 5 of #724; `todo` until then)
+#
+# Actions: rewritten (the value follows), removed (goes with its part or its sheet), kept (Excel keeps it as it is),
+# refuses (the change is refused when the value names the sheet), unaffected (nothing to do), todo (not written yet).
+# `not-a-reference` marks a value that looks like a reference and is not.
+#
+# The test `every_reference_of_the_corpus_is_a_known_holder` walks every part of every corpus workbook: a value that
+# reads as a reference and has no entry here fails it. A piece that writes a part adds entries for what it writes.
+
+# ---- Parts
+
+[[part]]
+kind = "workbook"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml", "application/vnd.ms-excel.sheet.macroEnabled.main+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml", "application/vnd.ms-excel.template.macroEnabled.main+xml"]
+
+[[part]]
+kind = "worksheet"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml", "application/vnd.ms-excel.macrosheet+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.dialogsheet+xml"]
+
+[[part]]
+kind = "chartsheet"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml"]
+
+[[part]]
+kind = "table"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"]
+
+[[part]]
+kind = "chart"
+content_types = ["application/vnd.openxmlformats-officedocument.drawingml.chart+xml", "application/vnd.ms-office.chartex+xml"]
+
+[[part]]
+kind = "drawing"
+content_types = ["application/vnd.openxmlformats-officedocument.drawing+xml", "application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml"]
+
+[[part]]
+kind = "comments"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"]
+
+[[part]]
+kind = "threadedComments"
+content_types = ["application/vnd.ms-excel.threadedcomments+xml"]
+
+[[part]]
+kind = "vmlDrawing"
+content_types = ["application/vnd.openxmlformats-officedocument.vmlDrawing"]
+
+[[part]]
+kind = "pivotCacheDefinition"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"]
+
+[[part]]
+kind = "pivotTable"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"]
+
+[[part]]
+kind = "ctrlProp"
+content_types = ["application/vnd.ms-excel.controlproperties+xml"]
+
+[[part]]
+kind = "slicerCache"
+content_types = ["application/vnd.ms-excel.slicerCache+xml", "application/vnd.ms-excel.timelineCache+xml"]
+
+# Parts that hold no reference to a sheet of this workbook: another workbook's cells (external links, queries),
+# styles, text, properties, caches of values.
+[[part]]
+kind = "none"
+content_types = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml", "application/vnd.openxmlformats-officedocument.theme+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml", "application/vnd.openxmlformats-package.core-properties+xml", "application/vnd.openxmlformats-officedocument.custom-properties+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml", "application/vnd.ms-excel.person+xml", "application/vnd.ms-excel.documenttasks+xml", "application/vnd.ms-office.chartcolorstyle+xml", "application/vnd.ms-office.chartstyle+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.queryTable+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.userNames+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.revisionHeaders+xml", "application/vnd.openxmlformats-officedocument.drawingml.themeOverride+xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.volatileDependencies+xml", "application/vnd.ms-excel.slicer+xml", "application/vnd.ms-excel.timeline+xml", "application/vnd.ms-excel.rdrichvalue+xml", "application/vnd.ms-excel.rdrichvaluestructure+xml", "application/vnd.ms-excel.rdrichvaluetypes+xml", "application/vnd.ms-excel.richvaluerel+xml", "application/vnd.openxmlformats-package.digital-signature-xml-signature+xml"]
+
+# ---- workbook (the model: definedNames, bookViews and sheets are written by the workbook part itself)
+
+[[holder]]
+part = "workbook"
+element = "definedName"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "workbook"
+element = "definedName"
+attr = "localSheetId"
+holds = "sheet-index"
+rename = "unaffected"
+remove = "rewritten"
+move = "rewritten"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "workbook"
+element = "workbookView"
+attr = "activeTab"
+holds = "sheet-index"
+rename = "unaffected"
+remove = "rewritten"
+move = "rewritten"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "workbook"
+element = "workbookView"
+attr = "firstSheet"
+holds = "sheet-index"
+rename = "unaffected"
+remove = "rewritten"
+move = "rewritten"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "workbook"
+element = "customWorkbookView"
+attr = "activeSheetId"
+holds = "sheet-id"
+rename = "unaffected"
+remove = "refuses"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "workbook"
+element = "oleSize"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+# ---- worksheet and the other sheets
+
+[[holder]]
+part = "worksheet"
+element = "f"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "f"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "f"
+attr = "r1"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "f"
+attr = "r2"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "formula"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "formula1"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "formula2"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+# A value of a conditional format's scale or bar is a formula when its type says so.
+[[holder]]
+part = "worksheet"
+element = "cfvo"
+attr = "val"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "hyperlink"
+attr = "location"
+holds = "location"
+rename = "rewritten"
+remove = "kept"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "hyperlink"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "controlPr"
+attr = "linkedCell"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "controlPr"
+attr = "listFillRange"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "dataRef"
+attr = "sheet"
+holds = "sheet-name"
+rename = "rewritten"
+remove = "refuses"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "worksheet"
+element = "dataRef"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "sheetView"
+attr = "tabSelected"
+holds = "flag"
+rename = "unaffected"
+remove = "rewritten"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "worksheet"
+element = "sheetView"
+attr = "topLeftCell"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "pane"
+attr = "topLeftCell"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "selection"
+attr = "activeCell"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "selection"
+attr = "sqref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "dimension"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "c"
+attr = "r"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "mergeCell"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "autoFilter"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "sortState"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "sortCondition"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "conditionalFormatting"
+attr = "sqref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "dataValidation"
+attr = "sqref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "sqref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "ignoredError"
+attr = "sqref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "protectedRange"
+attr = "sqref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "cellWatch"
+attr = "r"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "worksheet"
+element = "v"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "worksheet"
+element = "t"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "chartsheet"
+element = "chartsheetView"
+attr = "tabSelected"
+holds = "flag"
+rename = "unaffected"
+remove = "rewritten"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+# ---- tables
+
+[[holder]]
+part = "table"
+element = "calculatedColumnFormula"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "table"
+element = "totalsRowFormula"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "table"
+element = "table"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "table"
+element = "autoFilter"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "table"
+element = "sortState"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "table"
+element = "sortCondition"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "table"
+element = "tableColumn"
+attr = "name"
+holds = "column-name"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "unaffected"
+columns = "todo"
+
+# ---- charts and drawings
+
+[[holder]]
+part = "chart"
+element = "f"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "drawing"
+element = "sp"
+attr = "textlink"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "drawing"
+element = "graphicFrame"
+attr = "textlink"
+holds = "formula"
+rename = "rewritten"
+remove = "rewritten"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "drawing"
+element = "col"
+holds = "anchor"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "unaffected"
+columns = "todo"
+
+[[holder]]
+part = "drawing"
+element = "row"
+holds = "anchor"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "unaffected"
+
+# ---- comments, notes and form controls
+
+[[holder]]
+part = "comments"
+element = "comment"
+attr = "ref"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "threadedComments"
+element = "threadedComment"
+attr = "ref"
+holds = "cell"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "vmlDrawing"
+element = "FmlaLink"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "vmlDrawing"
+element = "FmlaRange"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "vmlDrawing"
+element = "FmlaTxbx"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "vmlDrawing"
+element = "FmlaGroup"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "vmlDrawing"
+element = "Row"
+holds = "anchor"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "unaffected"
+
+[[holder]]
+part = "vmlDrawing"
+element = "Column"
+holds = "anchor"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "unaffected"
+columns = "todo"
+
+[[holder]]
+part = "vmlDrawing"
+element = "Anchor"
+holds = "anchor"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "ctrlProp"
+element = "formControlPr"
+attr = "fmlaLink"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "ctrlProp"
+element = "formControlPr"
+attr = "fmlaRange"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "ctrlProp"
+element = "formControlPr"
+attr = "fmlaGroup"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "ctrlProp"
+element = "formControlPr"
+attr = "fmlaTxbx"
+holds = "formula"
+rename = "refuses"
+remove = "refuses"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+# ---- pivot tables and slicers: the cache keeps its source, whatever happens to the sheet
+
+[[holder]]
+part = "pivotCacheDefinition"
+element = "worksheetSource"
+attr = "sheet"
+holds = "sheet-name"
+rename = "rewritten"
+remove = "kept"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "pivotCacheDefinition"
+element = "worksheetSource"
+attr = "name"
+holds = "name"
+rename = "unaffected"
+remove = "kept"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "pivotCacheDefinition"
+element = "worksheetSource"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "kept"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "pivotTable"
+element = "location"
+attr = "ref"
+holds = "area"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+[[holder]]
+part = "slicerCache"
+element = "pivotTable"
+attr = "tabId"
+holds = "sheet-id"
+rename = "unaffected"
+remove = "refuses"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+# A slicer of a table of the sheet that goes cannot be left without it.
+[[holder]]
+part = "slicerCache"
+element = "tableSlicerCache"
+attr = "tableId"
+holds = "table-id"
+rename = "unaffected"
+remove = "refuses"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+# A chart of a pivot table reads it as `[Book.xlsx]Sheet1!PivotTable1`.
+[[holder]]
+part = "chart"
+element = "name"
+holds = "pivot-source"
+rename = "rewritten"
+remove = "rewritten"
+move = "unaffected"
+rows = "todo"
+columns = "todo"
+
+# ---- relationships of any part: an internal link of a shape is a relationship whose target is `#Sheet!A1`
+
+[[holder]]
+part = "relationship"
+element = "Relationship"
+attr = "Target"
+holds = "location"
+rename = "rewritten"
+remove = "kept"
+move = "rewritten"
+rows = "todo"
+columns = "todo"
+
+# ---- values that read as a reference and are not: markup-compatibility lists, cached values, authors, dates
+
+[[holder]]
+part = "chart"
+element = "Choice"
+attr = "Requires"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "chart"
+element = "v"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "comments"
+element = "author"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "threadedComments"
+element = "threadedComment"
+attr = "dT"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "workbook"
+element = "Choice"
+attr = "Requires"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "workbook"
+element = "calcPr"
+attr = "refMode"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "workbook"
+element = "revisionPtr"
+attr = "documentId"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+# Colours (`bg1`, `tx1`, hex) and rule types (`top10`) read as cells.
+
+[[holder]]
+part = "drawing"
+element = "schemeClr"
+attr = "val"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "drawing"
+element = "srgbClr"
+attr = "val"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "worksheet"
+element = "cfRule"
+attr = "type"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+# The sheet records of the workbook part: the name of a sheet is the one place its name is written; the plan writes it.
+
+[[holder]]
+part = "workbook"
+element = "sheet"
+attr = "name"
+holds = "sheet-name"
+rename = "rewritten"
+remove = "removed"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+# The columns a row's cells span: a hint that follows the columns.
+
+[[holder]]
+part = "worksheet"
+element = "row"
+attr = "spans"
+holds = "anchor"
+rename = "unaffected"
+remove = "removed"
+move = "unaffected"
+rows = "unaffected"
+columns = "todo"

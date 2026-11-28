@@ -4,13 +4,15 @@
 //! One entry does one thing, told by its key: `value`, `formula` (with
 //! `stored` and `spill`) or `date` of a `cell`; `style`, `number_format` or
 //! `clear` of a `range`; `add_sheet`, `columns` (with `width`), `rows` (with
-//! `height`) or `freeze`. An entry names the sheet it edits with `sheet`, a
+//! `height`) or `freeze`; and the sheets themselves: `add_sheet` (at a
+//! position with `at`), `rename_sheet`, `remove_sheet`, `move_sheet` (to a
+//! position with `to`) and `sheet_state`. An entry names the sheet it edits with `sheet`, a
 //! name or a number from 1; without it, it edits the sheet of the entry
 //! before it, and the first entry the first visible worksheet. A refusal
 //! names the entry, counted from 0.
 
 use oxoffice_xlsx::{
-    CellInput, CellRange, Clear, DateValue, FormulaOptions, Spill, StylePatch, Workbook,
+    CellInput, CellRange, Clear, DateValue, FormulaOptions, SheetState, Spill, StylePatch, Workbook,
 };
 use serde_json::{Map, Value};
 
@@ -27,7 +29,25 @@ enum SheetRef {
 /// What one entry does.
 #[derive(Debug, PartialEq)]
 enum Operation {
-    AddSheet(String),
+    /// A sheet added, at a 0-based position or after the others.
+    AddSheet {
+        name: String,
+        at: Option<usize>,
+    },
+    RenameSheet {
+        sheet: SheetRef,
+        to: String,
+    },
+    RemoveSheet(SheetRef),
+    /// A sheet moved to a 0-based position.
+    MoveSheet {
+        sheet: SheetRef,
+        to: usize,
+    },
+    SetState {
+        sheet: SheetRef,
+        state: SheetState,
+    },
     ColumnWidth {
         columns: String,
         width: f64,
@@ -60,8 +80,12 @@ pub(crate) struct Edit {
 }
 
 /// The operations of an entry, by the key that names each.
-const OPERATIONS: [&str; 10] = [
+const OPERATIONS: [&str; 14] = [
     "add_sheet",
+    "rename_sheet",
+    "remove_sheet",
+    "move_sheet",
+    "sheet_state",
     "columns",
     "rows",
     "freeze",
@@ -99,14 +123,66 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
     let (operation, allowed): (Operation, &[&str]) = match named.as_slice() {
         [] => {
             return Err(
-                "an entry names its operation: a cell and its value, formula or date; a range and its style, number_format or clear; add_sheet, columns and width, rows and height, or freeze"
+                "an entry names its operation: a cell and its value, formula or date; a range and its style, number_format or clear; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, or freeze"
                     .to_owned(),
             );
         }
         [one] => match *one {
             "add_sheet" => (
-                Operation::AddSheet(text(entry, "add_sheet")?),
-                &["add_sheet"],
+                Operation::AddSheet {
+                    name: text(entry, "add_sheet")?,
+                    at: position_from_one(entry, "at")?,
+                },
+                &["add_sheet", "at"],
+            ),
+            "rename_sheet" => {
+                let Value::Object(names) = &entry["rename_sheet"] else {
+                    return Err(
+                        "rename_sheet is an object such as {\"from\": \"Old\", \"to\": \"New\"}"
+                            .to_owned(),
+                    );
+                };
+                if let Some(key) = names
+                    .keys()
+                    .find(|key| !["from", "to"].contains(&key.as_str()))
+                {
+                    return Err(format!("{key} does not go with rename_sheet: from and to"));
+                }
+                (
+                    Operation::RenameSheet {
+                        sheet: sheet_reference(names.get("from"), "from")?,
+                        to: text(names, "to")?,
+                    },
+                    &["rename_sheet"],
+                )
+            }
+            "remove_sheet" => (
+                Operation::RemoveSheet(sheet_reference(entry.get("remove_sheet"), "remove_sheet")?),
+                &["remove_sheet"],
+            ),
+            "move_sheet" => (
+                Operation::MoveSheet {
+                    sheet: sheet_reference(entry.get("move_sheet"), "move_sheet")?,
+                    to: position_from_one(entry, "to")?
+                        .ok_or("move_sheet takes its place in to, a number from 1")?,
+                },
+                &["move_sheet", "to"],
+            ),
+            "sheet_state" => (
+                Operation::SetState {
+                    sheet: sheet_reference(entry.get("sheet_state"), "sheet_state")?,
+                    state: match text(entry, "state")?.as_str() {
+                        "visible" => SheetState::Visible,
+                        "hidden" => SheetState::Hidden,
+                        "veryHidden" => SheetState::VeryHidden,
+                        other => {
+                            return Err(format!(
+                                "state is \"visible\", \"hidden\" or \"veryHidden\", not {other:?}"
+                            ));
+                        }
+                    },
+                },
+                &["sheet_state", "state"],
             ),
             "columns" => (
                 Operation::ColumnWidth {
@@ -233,6 +309,33 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
     Ok(Edit { sheet, operation })
 }
 
+/// A sheet named by a name, or by a number from 1.
+fn sheet_reference(value: Option<&Value>, key: &str) -> std::result::Result<SheetRef, String> {
+    match value {
+        Some(Value::String(name)) => Ok(SheetRef::Name(name.clone())),
+        Some(Value::Number(number)) => match number.as_u64().filter(|number| *number >= 1) {
+            Some(number) => Ok(SheetRef::Number(number as usize)),
+            None => Err(format!("{key} is a sheet's name, or its number from 1")),
+        },
+        _ => Err(format!("{key} is a sheet's name, or its number from 1")),
+    }
+}
+
+/// A position counted from 1 (the command line's), as 0-based, when the
+/// entry has it.
+fn position_from_one(
+    entry: &Map<String, Value>,
+    key: &str,
+) -> std::result::Result<Option<usize>, String> {
+    match entry.get(key) {
+        None => Ok(None),
+        Some(value) => match value.as_u64().filter(|position| *position >= 1) {
+            Some(position) => Ok(Some(position as usize - 1)),
+            None => Err(format!("{key} is a position, a number from 1")),
+        },
+    }
+}
+
 fn text(entry: &Map<String, Value>, key: &str) -> std::result::Result<String, String> {
     match entry.get(key) {
         Some(Value::String(text)) => Ok(text.clone()),
@@ -329,6 +432,37 @@ fn position(workbook: &Workbook, reference: &SheetRef) -> std::result::Result<us
     }
 }
 
+/// The name of the sheet `reference` names.
+fn named(workbook: &Workbook, reference: &SheetRef) -> std::result::Result<String, String> {
+    let position = position(workbook, reference)?;
+    Ok(workbook
+        .sheet_at(position)
+        .expect("a position just found")
+        .name()
+        .to_owned())
+}
+
+/// The relationship id of the sheet at `position`: what names it through
+/// the changes that move sheets.
+fn relationship_of(workbook: &Workbook, position: usize) -> Option<String> {
+    workbook
+        .sheet_at(position)
+        .map(|sheet| sheet.relationship_id().to_owned())
+}
+
+/// Where the sheet `relationship` names is now; `fallback`, kept in range,
+/// when it is gone.
+fn position_of(workbook: &Workbook, relationship: Option<&str>, fallback: usize) -> usize {
+    relationship
+        .and_then(|id| {
+            workbook
+                .sheets()
+                .find(|sheet| sheet.relationship_id() == id)
+                .map(|sheet| sheet.position())
+        })
+        .unwrap_or_else(|| fallback.min(workbook.sheets().len().saturating_sub(1)))
+}
+
 /// Makes `edits` in `workbook`, in order; the first that is refused ends it,
 /// named by its place in the map.
 pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
@@ -346,11 +480,56 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
             current = position(workbook, reference).map_err(refused)?;
         }
         match &edit.operation {
-            Operation::AddSheet(name) => {
+            Operation::AddSheet { name, at } => {
+                let count = workbook.sheets().len();
+                if at.is_some_and(|at| at > count) {
+                    return Err(refused(format!(
+                        "at {} is past the end: the workbook has {count} sheets, numbered from 1",
+                        at.unwrap_or(0) + 1
+                    ))
+                    .into());
+                }
+                let at = at.unwrap_or(count);
                 current = workbook
-                    .add_sheet(name)
+                    .insert_sheet(name, at)
                     .map_err(|e| refused(e.to_string()))?
                     .position();
+            }
+            Operation::RenameSheet { sheet, to } => {
+                let name = named(workbook, sheet).map_err(refused)?;
+                workbook
+                    .rename_sheet(&name, to)
+                    .map_err(|e| refused(e.to_string()))?;
+            }
+            Operation::RemoveSheet(sheet) => {
+                let name = named(workbook, sheet).map_err(refused)?;
+                let keep = relationship_of(workbook, current);
+                workbook
+                    .remove_sheet(&name)
+                    .map_err(|e| refused(e.to_string()))?;
+                current = position_of(workbook, keep.as_deref(), current);
+            }
+            Operation::MoveSheet { sheet, to } => {
+                let name = named(workbook, sheet).map_err(refused)?;
+                let count = workbook.sheets().len();
+                if *to >= count {
+                    return Err(refused(format!(
+                        "to {} is past the end: the workbook has {count} sheets, numbered from 1",
+                        to + 1
+                    ))
+                    .into());
+                }
+                let keep = relationship_of(workbook, current);
+                workbook
+                    .move_sheet(&name, *to)
+                    .map_err(|e| refused(e.to_string()))?;
+                current = position_of(workbook, keep.as_deref(), current);
+            }
+            Operation::SetState { sheet, state } => {
+                let name = named(workbook, sheet).map_err(refused)?;
+                workbook
+                    .set_sheet_state(&name, *state)
+                    .map_err(|e| refused(e.to_string()))?;
             }
             operation => {
                 let mut sheet = workbook
@@ -365,7 +544,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Write { cell, input } => sheet.set_value(cell, input.clone()),
                     Operation::Style { range, patch } => sheet.set_style(range, patch),
                     Operation::Clear { range, what } => sheet.clear(range, *what),
-                    Operation::AddSheet(_) => unreachable!("added above"),
+                    _ => unreachable!("a sheet's own operations are made above"),
                 }
                 .map_err(|e| refused(e.to_string()))?;
             }

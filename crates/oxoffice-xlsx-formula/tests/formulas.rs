@@ -556,3 +556,119 @@ fn no_text_makes_a_function_panic() {
         let _ = result_extent(&text, &names);
     }
 }
+
+#[test]
+fn sheets_tables_and_names_rewrite_the_references_that_follow_them() {
+    use oxoffice_xlsx_formula::{Change, Order, rewrite};
+    for case in cases(include_str!("sheets.tsv")) {
+        let [change, home, order, formula, expected, lost] = case[..] else {
+            panic!("{case:?}")
+        };
+        let order: Vec<&str> = order.split(',').collect();
+        let parts: Vec<&str> = change.split(':').collect();
+        let split = |text: &'_ str| -> (String, String) {
+            let (a, b) = text.split_once('>').unwrap();
+            (a.to_owned(), b.to_owned())
+        };
+        let (kind, rest) = (parts[0], &change[parts[0].len() + 1..]);
+        let result = match kind {
+            "rename" => {
+                let (from, to) = split(rest);
+                rewrite(
+                    formula,
+                    home,
+                    &Order(&order),
+                    &Change::RenameSheet {
+                        from: &from,
+                        to: &to,
+                    },
+                )
+            }
+            "remove" => rewrite(
+                formula,
+                home,
+                &Order(&order),
+                &Change::RemoveSheet { name: rest },
+            ),
+            "move" => {
+                let (name, to) = rest.split_once('>').unwrap();
+                rewrite(
+                    formula,
+                    home,
+                    &Order(&order),
+                    &Change::MoveSheet {
+                        name,
+                        to: to.parse().unwrap(),
+                    },
+                )
+            }
+            "rename_table" => {
+                let (from, to) = split(rest);
+                rewrite(
+                    formula,
+                    home,
+                    &Order(&order),
+                    &Change::RenameTable {
+                        from: &from,
+                        to: &to,
+                    },
+                )
+            }
+            "remove_table" => rewrite(
+                formula,
+                home,
+                &Order(&order),
+                &Change::RemoveTable { name: rest },
+            ),
+            "rename_column" => {
+                let (table, names) = rest.split_once(':').unwrap();
+                let (from, to) = split(names);
+                rewrite(
+                    formula,
+                    home,
+                    &Order(&order),
+                    &Change::RenameTableColumn {
+                        table,
+                        from: &from,
+                        to: &to,
+                    },
+                )
+            }
+            "delete_column" => {
+                let (table, column) = rest.split_once(':').unwrap();
+                rewrite(
+                    formula,
+                    home,
+                    &Order(&order),
+                    &Change::DeleteTableColumn { table, column },
+                )
+            }
+            "rename_name" => {
+                let (names, scope) = match rest.split_once('@') {
+                    Some((names, scope)) => (names, Some(scope)),
+                    None => (rest, None),
+                };
+                let (from, to) = split(names);
+                rewrite(
+                    formula,
+                    home,
+                    &Order(&order),
+                    &Change::RenameName {
+                        from: &from,
+                        to: &to,
+                        scope,
+                    },
+                )
+            }
+            other => panic!("{other}"),
+        }
+        .unwrap();
+        assert_eq!(result.text, expected, "{change} {formula}");
+        assert_eq!(
+            result.lost,
+            lost.parse::<usize>().unwrap(),
+            "{change} {formula}"
+        );
+        assert_eq!(result.changed, result.text != formula, "{change} {formula}");
+    }
+}

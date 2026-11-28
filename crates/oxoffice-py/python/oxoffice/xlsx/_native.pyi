@@ -96,14 +96,48 @@ class Workbook:
         Raises ``KeyError`` when there is none.
         """
 
-    def add_sheet(self, name: str) -> Worksheet:
-        """Adds an empty sheet after the others and gives it.
+    def add_sheet(self, name: str, *, at: int | None = None) -> Worksheet:
+        """Adds an empty sheet after the others, or at the 0-based position ``at``, and gives it.
 
         The name follows Excel's rules: 1 to 31 characters, none of
         ``: \\ / ? * [ ]``, no apostrophe at either end, not ``History``.
-        Raises ``ValueError`` for a name that breaks them and ``XlsxError``
-        when another sheet has the name in any case.
+        Raises ``ValueError`` for a name that breaks them or a position past the end, and ``XlsxError``
+        when another sheet has the name in any case. A name scoped to a sheet keeps its sheet, and the tab
+        the workbook opens on stays on its sheet.
         """
+
+    def rename_sheet(self, old: str, new: str) -> None:
+        """Renames the sheet ``old``; every reference to it follows.
+
+        The formulas of cells, names, conditional formats, validations, table formulas, charts, hyperlinks
+        and shapes' links that read it are rewritten, the prefix quoted when Excel quotes it; a name scoped
+        to the sheet keeps its scope. ``new`` follows the rules of ``add_sheet``; a change of case alone is
+        allowed. Raises ``KeyError`` for a sheet that is not there, ``ValueError`` for a name Excel refuses,
+        ``XlsxError`` for a name another sheet has or a reference this library cannot rewrite (a form
+        control linked to a cell of the sheet), and then changes nothing.
+        """
+
+    def remove_sheet(self, name: str) -> None:
+        """Removes a sheet with its part and the parts only it used (drawing, charts, pictures, notes, tables).
+
+        A reference to it becomes ``#REF!`` alone, as Excel writes it, in formulas, names, conditional formats,
+        validations, table formulas and charts; a 3D reference loses the sheet; a name scoped to the sheet
+        goes. The handle of the sheet raises ``XlsxError`` afterwards. Raises ``KeyError`` for a sheet that is
+        not there and ``XlsxError`` for the last sheet, the last visible one, or a sheet that holds a slicer
+        or a reference this library cannot rewrite, and then changes nothing.
+        """
+
+    def move_sheet(self, name: str, to: int) -> None:
+        """Moves a sheet to the 0-based tab position ``to`` it has once moved.
+
+        Names scoped to a sheet keep their sheet, the tab the workbook opens on stays on its sheet, and a
+        3D reference keeps its text and spans the tabs between its ends. Raises ``KeyError`` for a sheet
+        that is not there and ``ValueError`` for a position past the last tab.
+        """
+
+    def set_sheet_state(self, name: str, state: Literal["visible", "hidden", "veryHidden"]) -> None:
+        """Hides or shows a sheet. Hiding the sheet the workbook opens on moves the tab to the next visible
+        sheet to its right, else to its left. Raises ``XlsxError`` for the last visible sheet."""
 
     @property
     def date1904(self) -> bool:
@@ -165,6 +199,22 @@ class Worksheet:
     @property
     def kind(self) -> Literal["worksheet", "chartsheet", "dialogsheet", "macrosheet"]:
         """What the sheet holds."""
+
+    def rename(self, new: str) -> None:
+        """Renames the sheet, as ``Workbook.rename_sheet`` does."""
+
+    def remove(self) -> None:
+        """Removes the sheet from its workbook, as ``Workbook.remove_sheet`` does. Every later call on this
+        handle raises ``XlsxError("this sheet was removed")``."""
+
+    def move(self, to: int) -> None:
+        """Moves the sheet to the 0-based tab position ``to`` it has once moved."""
+
+    def hide(self, *, very: bool = False) -> None:
+        """Hides the sheet; ``very`` also keeps it out of Excel's Unhide list."""
+
+    def show(self) -> None:
+        """Shows the sheet."""
 
     def set_column_width(self, columns: str, width: float) -> None:
         """Sets the width of columns, in characters: ``"B"`` or ``"A:C"``.

@@ -111,6 +111,16 @@ pub struct PyWorkbook {
     inner: oxoffice_xlsx::Workbook,
 }
 
+impl PyWorkbook {
+    /// A sheet by name, or the `KeyError` of a sheet that is not there.
+    fn require_sheet(&self, name: &str) -> PyResult<()> {
+        self.inner
+            .sheet(name)
+            .map(|_| ())
+            .ok_or_else(|| PyKeyError::new_err(format!("no sheet named {name:?}")))
+    }
+}
+
 fn workbook(
     py: Python<'_>,
     opened: Result<oxoffice_xlsx::Workbook, Error>,
@@ -209,19 +219,71 @@ impl PyWorkbook {
         })
     }
 
-    /// Adds an empty sheet after the others and gives it.
-    fn add_sheet(slf: &Bound<'_, Self>, name: &str) -> PyResult<PyWorksheet> {
+    /// Adds an empty sheet after the others, or at the 0-based position
+    /// `at`, and gives it.
+    #[pyo3(signature = (name, *, at = None))]
+    fn add_sheet(slf: &Bound<'_, Self>, name: &str, at: Option<usize>) -> PyResult<PyWorksheet> {
         let py = slf.py();
-        let relationship_id = slf
-            .borrow_mut()
-            .inner
-            .add_sheet(name)
-            .map(|sheet| sheet.relationship_id().to_owned())
-            .map_err(|error| xlsx_to_pyerr(py, error))?;
+        let relationship_id = {
+            let mut workbook = slf.borrow_mut();
+            let at = at.unwrap_or_else(|| workbook.inner.sheets().len());
+            workbook
+                .inner
+                .insert_sheet(name, at)
+                .map(|sheet| sheet.relationship_id().to_owned())
+                .map_err(|error| xlsx_to_pyerr(py, error))?
+        };
         Ok(PyWorksheet {
             workbook: slf.clone().unbind(),
             relationship_id,
         })
+    }
+
+    /// Renames the sheet `old`: the formulas, names, conditional formats,
+    /// validations, charts and links that read it follow. Raises `KeyError`
+    /// for a sheet that is not there, `ValueError` for a name Excel refuses
+    /// and `XlsxError` for a name another sheet has.
+    fn rename_sheet(&mut self, py: Python<'_>, old: &str, new: &str) -> PyResult<()> {
+        self.require_sheet(old)?;
+        self.inner
+            .rename_sheet(old, new)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Removes a sheet and the parts only it used; the references to it
+    /// become `#REF!`. Raises `XlsxError` for the last sheet, the last
+    /// visible one, or a sheet that cannot be removed whole; nothing changes.
+    fn remove_sheet(&mut self, py: Python<'_>, name: &str) -> PyResult<()> {
+        self.require_sheet(name)?;
+        self.inner
+            .remove_sheet(name)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Moves a sheet to the 0-based tab position `to` it has once moved.
+    fn move_sheet(&mut self, py: Python<'_>, name: &str, to: usize) -> PyResult<()> {
+        self.require_sheet(name)?;
+        self.inner
+            .move_sheet(name, to)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Hides (`"hidden"`, `"veryHidden"`) or shows (`"visible"`) a sheet.
+    fn set_sheet_state(&mut self, py: Python<'_>, name: &str, state: &str) -> PyResult<()> {
+        self.require_sheet(name)?;
+        let state = match state {
+            "visible" => oxoffice_xlsx::SheetState::Visible,
+            "hidden" => oxoffice_xlsx::SheetState::Hidden,
+            "veryHidden" => oxoffice_xlsx::SheetState::VeryHidden,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "a sheet state is \"visible\", \"hidden\" or \"veryHidden\", not {other:?}"
+                )));
+            }
+        };
+        self.inner
+            .set_sheet_state(name, state)
+            .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
     /// Whether dates count from 1904 rather than 1900.
@@ -364,7 +426,7 @@ impl PyWorksheet {
                     py,
                     MODULE,
                     "XlsxError",
-                    "the sheet is no longer in the workbook".to_owned(),
+                    "this sheet was removed".to_owned(),
                 )
             })?;
         Ok(read(sheet))
@@ -389,7 +451,7 @@ impl PyWorksheet {
                     py,
                     MODULE,
                     "XlsxError",
-                    "the sheet is no longer in the workbook".to_owned(),
+                    "this sheet was removed".to_owned(),
                 )
             })?;
         let mut sheet = workbook
@@ -400,8 +462,56 @@ impl PyWorksheet {
     }
 }
 
+impl PyWorksheet {
+    /// `change` of the workbook, given the name this sheet has now.
+    fn change<T>(
+        &self,
+        py: Python<'_>,
+        change: impl FnOnce(&mut oxoffice_xlsx::Workbook, &str) -> Result<T, Error>,
+    ) -> PyResult<T> {
+        let name = self.with(py, |sheet| sheet.name().to_owned())?;
+        let mut workbook = self.workbook.borrow_mut(py);
+        change(&mut workbook.inner, &name).map_err(|error| xlsx_to_pyerr(py, error))
+    }
+}
+
 #[pymethods]
 impl PyWorksheet {
+    /// Renames the sheet: what reads it follows, as `Workbook.rename_sheet`.
+    fn rename(&self, py: Python<'_>, new: &str) -> PyResult<()> {
+        self.change(py, |workbook, name| workbook.rename_sheet(name, new))
+    }
+
+    /// Removes the sheet from its workbook, as `Workbook.remove_sheet`. The
+    /// handle raises `XlsxError` afterwards.
+    fn remove(&self, py: Python<'_>) -> PyResult<()> {
+        self.change(py, |workbook, name| workbook.remove_sheet(name))
+    }
+
+    /// Moves the sheet to the 0-based tab position `to` it has once moved.
+    #[pyo3(name = "move")]
+    fn move_to(&self, py: Python<'_>, to: usize) -> PyResult<()> {
+        self.change(py, |workbook, name| workbook.move_sheet(name, to))
+    }
+
+    /// Hides the sheet; `very` also keeps it out of Excel's Unhide list.
+    #[pyo3(signature = (*, very = false))]
+    fn hide(&self, py: Python<'_>, very: bool) -> PyResult<()> {
+        let state = if very {
+            oxoffice_xlsx::SheetState::VeryHidden
+        } else {
+            oxoffice_xlsx::SheetState::Hidden
+        };
+        self.change(py, |workbook, name| workbook.set_sheet_state(name, state))
+    }
+
+    /// Shows the sheet.
+    fn show(&self, py: Python<'_>) -> PyResult<()> {
+        self.change(py, |workbook, name| {
+            workbook.set_sheet_state(name, oxoffice_xlsx::SheetState::Visible)
+        })
+    }
+
     /// The name, as its tab shows it.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<String> {

@@ -6,8 +6,10 @@
 //! as its source bytes with each change spliced in: a record appended at the
 //! end of its list (the list's `count` updated, the list written at its
 //! schema position when the part has none), a single element replaced in
-//! place or written at its schema position. Records are never removed or
-//! reordered, so the indexes that point at them stay valid.
+//! place or written at its schema position. Records are appended unless a
+//! list is replaced whole ([`RecordList::replace_all`]: the sheets of a
+//! workbook that lose, gain or change places), so the indexes that point at
+//! them are the caller's to keep valid.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -48,6 +50,8 @@ pub struct RecordList {
     tag: Option<Tag>,
     records: Vec<Located<Element>>,
     added: Vec<Element>,
+    /// The records the list holds now, when an edit replaced them whole.
+    replaced: Option<Vec<Element>>,
 }
 
 impl RecordList {
@@ -62,7 +66,10 @@ impl RecordList {
     }
 
     pub fn len(&self) -> usize {
-        self.records.len() + self.added.len()
+        match &self.replaced {
+            Some(replaced) => replaced.len(),
+            None => self.records.len() + self.added.len(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -71,6 +78,9 @@ impl RecordList {
 
     /// The record at `index`, read or appended.
     pub fn get(&self, index: usize) -> Option<&Element> {
+        if let Some(replaced) = &self.replaced {
+            return replaced.get(index);
+        }
         match self.records.get(index) {
             Some(record) => Some(&record.value),
             None => self.added.get(index - self.records.len()),
@@ -79,10 +89,21 @@ impl RecordList {
 
     /// The records, read then appended.
     pub fn iter(&self) -> impl Iterator<Item = &Element> {
-        self.records
-            .iter()
+        let replaced = self.replaced.as_deref().unwrap_or_default();
+        let kept = if self.replaced.is_some() {
+            &[][..]
+        } else {
+            &self.records[..]
+        };
+        let added = if self.replaced.is_some() {
+            &[][..]
+        } else {
+            &self.added[..]
+        };
+        kept.iter()
             .map(|record| &record.value)
-            .chain(&self.added)
+            .chain(added)
+            .chain(replaced)
     }
 
     /// The records read, with where they were read.
@@ -92,8 +113,20 @@ impl RecordList {
 
     /// Appends `record` and gives its index.
     pub fn push(&mut self, record: Element) -> usize {
-        self.added.push(record);
+        match &mut self.replaced {
+            Some(replaced) => replaced.push(record),
+            None => self.added.push(record),
+        }
         self.len() - 1
+    }
+
+    /// Replaces every record, those read and those appended, by `records`,
+    /// in this order: records that went, records that changed and records
+    /// that changed places. The part writes the records where the first one
+    /// was; what the list holds besides records stays as read. No record
+    /// left removes the list.
+    pub fn replace_all(&mut self, records: Vec<Element>) {
+        self.replaced = Some(records);
     }
 }
 
@@ -140,6 +173,7 @@ impl TypedPart {
                 tag: None,
                 records: Vec::new(),
                 added: Vec::new(),
+                replaced: None,
             })
             .collect();
         let mut singles: Vec<Single> = shape
@@ -280,7 +314,9 @@ impl TypedPart {
 
     /// Whether an edit changed the part.
     pub fn is_changed(&self) -> bool {
-        self.lists.iter().any(|list| !list.added.is_empty())
+        self.lists
+            .iter()
+            .any(|list| !list.added.is_empty() || list.replaced.is_some())
             || self.singles.iter().any(|single| single.replaced.is_some())
     }
 
@@ -307,7 +343,68 @@ impl TypedPart {
                 )),
             }
         }
-        for list in self.lists.iter().filter(|list| !list.added.is_empty()) {
+        for list in self.lists.iter().filter(|list| list.replaced.is_some()) {
+            let replaced = list.replaced.as_deref().unwrap_or_default();
+            let (Some(span), Some(tag)) = (&list.span, &list.tag) else {
+                if replaced.is_empty() {
+                    continue;
+                }
+                // A list the part lacks, written at its schema position.
+                let mut content = Vec::new();
+                for record in replaced {
+                    record.write(&mut content);
+                }
+                let mut tag = Tag::new(&qualified(self.prefix(), list.name));
+                if list.counted {
+                    tag.set("count", Some(&replaced.len().to_string()));
+                }
+                let mut element = Vec::new();
+                tag.write_start(&mut element);
+                element.extend_from_slice(&content);
+                tag.write_end(&mut element);
+                inserted.push((
+                    outline.insertion_point(self.order, list.name),
+                    rank(list.name).unwrap_or(usize::MAX),
+                    element,
+                ));
+                continue;
+            };
+            if replaced.is_empty() {
+                splice.replace(span.range(), Vec::new());
+                continue;
+            }
+            let mut content = Vec::new();
+            for record in replaced {
+                record.write(&mut content);
+            }
+            match list.records.split_first() {
+                None => {
+                    let mut counted = tag.clone();
+                    if list.counted && tag.get("count").is_some() {
+                        counted.set("count", Some(&replaced.len().to_string()));
+                    }
+                    append_to(&mut splice, span, tag, Some(&counted), content);
+                }
+                Some((first, rest)) => {
+                    splice.replace(first.range.clone(), content);
+                    for record in rest {
+                        splice.replace(record.range.clone(), Vec::new());
+                    }
+                    if list.counted && tag.get("count").is_some() {
+                        let mut counted = tag.clone();
+                        counted.set("count", Some(&replaced.len().to_string()));
+                        let mut start = Vec::new();
+                        counted.write_start(&mut start);
+                        splice.replace(span.start_tag.clone(), start);
+                    }
+                }
+            }
+        }
+        for list in self
+            .lists
+            .iter()
+            .filter(|list| list.replaced.is_none() && !list.added.is_empty())
+        {
             let mut content = Vec::new();
             for record in &list.added {
                 record.write(&mut content);

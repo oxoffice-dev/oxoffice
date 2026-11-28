@@ -165,7 +165,7 @@ comments, tables and the render.
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Workbooks | ✅ | ⚠️ | ⚠️ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added, column widths, row heights and frozen panes |
+| Workbooks | ✅ | ⚠️ | ⚠️ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added at a position, renamed, removed, moved, hidden or shown, with every reference to it following (formulas, names, conditional formats, validations, charts, links; `#REF!` for a removed sheet), column widths, row heights and frozen panes |
 | Cells, formulas and styles | ✅ | ⚠️ | ✅ | values, formulas as Excel displays them (shared ones moved to each cell) and as stored, cached values marked stale when the file asks for a recalculation or after an edit, the text Excel displays, dates, merges, the resolved style; the whole workbook as Markdown, a sheet as CSV. Values, dates, formulas (checked, stored as Excel stores them, spilling ones included), clears, bulk writes, CSV imports, styles and number formats, the records reused; a write into a shared formula's range keeps the other cells' formulas; what Excel would repair is refused. A spilling formula is written over its result's range, or the most the data can fill (`UNIQUE`, `FILTER`), so Google Sheets spills it too; when nothing in the formula gives that size (`SEQUENCE(B1)`, `GROUPBY`, a table reference), Google Sheets shows one value until the range is given. No evaluator yet: an edited workbook asks Excel and Google Sheets to calculate it on open, and `drop_cached_values` lets LibreOffice do it too (a function it lacks, such as `LAMBDA`, then shows an error) |
 | Comments | ✅ | ❌ | ❌ | notes and threads with their replies, authors and resolution |
 | Encryption | ✅ | — | ✅ | open and save with a password, from Rust and Python |
@@ -184,6 +184,8 @@ oxoffice xlsx edit review.xlsx --map edits.json -o edited.xlsx --drop-cached-val
 #    {"cell": "I2", "date": "2026-01-05"}, {"range": "A1:G1", "style": {"bold": true, "fill": "FFFF00"}},
 #    {"range": "F2:F38", "number_format": "#,##0.00"}, {"range": "A39:G39", "clear": "contents"}]
 oxoffice xlsx new --sheet Data --sheet Summary -o book.xlsx
+oxoffice xlsx sheet review.xlsx rename Orders "Q1 orders" -o edited.xlsx   # every formula, name and chart that reads it follows
+oxoffice xlsx sheet review.xlsx add Notes --at 1 -o edited.xlsx             # also remove, move --to N, hide [--very], show
 oxoffice xlsx edit book.xlsx --map grid.json -o formatted.xlsx   # [{"columns": "A:C", "width": 20}, {"rows": "1", "height": 30}, {"freeze": "A2"}]
 ```
 
@@ -217,6 +219,10 @@ data.set_column_width("A:C", 20)     # characters, as Excel's Column Width box
 data.set_row_height("1", 30)         # points
 data.freeze_panes("A2")              # the header row stays in view
 wb.save("book.xlsx")
+
+wb.rename_sheet("Data", "Q1 data")   # formulas, names, charts and links that read it follow
+wb.add_sheet("Notes", at=0)          # at a position; remove_sheet, move_sheet, set_sheet_state,
+data.hide()                          # and rename, remove, move, hide, show on the sheet itself
 ```
 
 ```rust
@@ -244,6 +250,8 @@ let mut data = workbook.add_sheet("Data")?;
 data.set_column_width("A:C", 20.0)?;
 data.set_row_height("1", 30.0)?;
 data.freeze_panes(Some("A2"))?;
+workbook.rename_sheet("Data", "Q1 data")?;   // every reference to it follows
+workbook.insert_sheet("Notes", 0)?;          // also remove_sheet, move_sheet, set_sheet_state
 workbook.save("book.xlsx")?;
 ```
 

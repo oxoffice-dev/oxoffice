@@ -1,0 +1,164 @@
+# change, home sheet, tab order, formula, result, references lost. Changes: rename:A>B, remove:A, rename_table:A>B,
+# remove_table:A, rename_column:T:a>b, delete_column:T:a, rename_name:A>B (workbook) or rename_name:A>B@Sheet.
+# The quoting of renamed sheets is proposed (oracle Q20); 3D removals are proposed (Q21).
+# A rename quotes the prefix when Excel quotes it, and leaves every other reference as it was written.
+rename:Other>Renamed	Data	Data,Other	Other!A1+Data!A1+A1	Renamed!A1+Data!A1+A1	0
+rename:Other>Q1 data	Data	Data,Other	SUM(Other!$A$1:$B$2)	SUM('Q1 data'!$A$1:$B$2)	0
+rename:Q1 data>Plain	Data	Data,Q1 data	SUM('Q1 data'!A:A)*'q1 DATA'!1:1	SUM(Plain!A:A)*Plain!1:1	0
+rename:Other>it's	Data	Data,Other	Other!A1	'it''s'!A1	0
+rename:Other>A1	Data	Data,Other	Other!A1	'A1'!A1	0
+rename:Other>R1C1	Data	Data,Other	Other!A1	'R1C1'!A1	0
+rename:Other>2024	Data	Data,Other	Other!A1	'2024'!A1	0
+rename:Other>Sheet.1	Data	Data,Other	Other!A1	Sheet.1!A1	0
+rename:Other>Лист1	Data	Data,Other	Other!A1	Лист1!A1	0
+rename:Other>TRUE	Data	Data,Other	Other!A1	'TRUE'!A1	0
+rename:Other>XFE1	Data	Data,Other	Other!A1	XFE1!A1	0
+rename:Other>Other	Data	Data,Other	Other!A1	Other!A1	0
+rename:Other>OTHER	Data	Data,Other	Other!A1+other!B1	OTHER!A1+OTHER!B1	0
+# Names, tables, texts, other workbooks and removed sheets are not touched.
+rename:Other>Renamed	Data	Data,Other	Other!Sales+Other!T[c]+"Other!A1"+[1]Other!A1+#REF!A1+Others!A1	Renamed!Sales+Renamed!T[c]+"Other!A1"+[1]Other!A1+#REF!A1+Others!A1	0
+# 3D references: each end is renamed on its own.
+rename:Jan>Start	Data	Data,Jan,Feb,Dec	SUM(Jan:Dec!B2)	SUM(Start:Dec!B2)	0
+rename:Dec>End of year	Data	Data,Jan,Feb,Dec	SUM(Jan:Dec!B2)	SUM('Jan:End of year'!B2)	0
+rename:Feb>Mid	Data	Data,Jan,Feb,Dec	SUM(Jan:Dec!B2)	SUM(Jan:Dec!B2)	0
+rename:Jan>Jan 1	Data	Data,Jan,Dec	SUM('Jan:Dec'!B2)	SUM('Jan 1:Dec'!B2)	0
+# Removing a sheet: a reference to it becomes #REF! alone, whatever its area (oracle Q21).
+remove:Other	Data	Data,Other	Other!A1+Data!A1	#REF!+Data!A1	1
+remove:Other	Data	Data,Other	SUM(Other!$A$1:$B$2)+Other!A:A+Other!1:1	SUM(#REF!)+#REF!+#REF!	3
+remove:Q1 data	Data	Data,Q1 data	'Q1 data'!A1	#REF!	1
+remove:Other	Data	Data,Other	Other!Name1+Other!#REF!	#REF!+#REF!	2
+remove:Other	Data	Data,Other	Name2+SUM(A1:B2)+Others!A1	Name2+SUM(A1:B2)+Others!A1	0
+# 3D spans: an interior sheet leaves the text, an end moves inward, a span of one sheet becomes its reference.
+remove:Feb	Data	Data,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Jan:Dec!B2)	0
+remove:Jan	Data	Data,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Feb:Dec!B2)	0
+remove:Dec	Data	Data,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Jan:Mar!B2)	0
+remove:Mar	Data	Data,Jan,Feb,Mar,Dec	SUM(Feb:Mar!B2)	SUM(Feb!B2)	0
+remove:Feb	Data	Data,Jan,Feb,Mar,Dec	SUM(Feb:Mar!B2)	SUM(Mar!B2)	0
+remove:Jan	Data	Data,Jan,Feb,Mar,Dec	SUM(Jan:Jan!B2)	SUM(#REF!)	1
+remove:Dec	Data	Data,Jan,Feb,Mar,Dec	SUM(Dec:Jan!B2)	SUM(Mar:Jan!B2)	0
+remove:Other	Data	Data,Jan,Feb,Mar,Dec,Other	SUM(Jan:Dec!B2)	SUM(Jan:Dec!B2)	0
+remove:Jan	Data	Data,Jan,Feb	SUM('Jan:Feb'!B2)	SUM(Feb!B2)	0
+# Tables: structured references carry their table name in a file.
+rename_table:Expenses>Costs	Ledger	Ledger	SUBTOTAL(109,Expenses[Quantity])+expenses[[#This Row],[Amount]]	SUBTOTAL(109,Costs[Quantity])+Costs[[#This Row],[Amount]]	0
+rename_table:Expenses>Costs	Ledger	Ledger	Expenses2[a]+Ledger!Expenses[#Totals]+[Amount]	Expenses2[a]+Ledger!Costs[#Totals]+[Amount]	0
+remove_table:Tbl	Data	Data,Other	SUM(Tbl[c])+Tbl[[#This Row],[c]]+Tbl10[c]	SUM(#REF!)+#REF!+Tbl10[c]	2
+rename_column:Tbl:c>d	Data	Data	SUM(Tbl[c])+Tbl[[#This Row],[c]]+Tbl[[c]:[e]]+Tbl2[c]+Tbl[#Totals]	SUM(Tbl[d])+Tbl[[#This Row],[d]]+Tbl[[d]:[e]]+Tbl2[c]+Tbl[#Totals]	0
+rename_column:Tbl:Unit price>Price [eur]	Data	Data	Tbl[Unit price]	Tbl[Price '[eur']]	0
+delete_column:Tbl:c	Data	Data	SUM(Tbl[c])+Tbl[[#This Row],[c]]+Tbl[[a]:[c]]+Tbl[a]	SUM(#REF!)+#REF!+#REF!+Tbl[a]	3
+# Names: a workbook name, or a sheet's own name (by its prefix, or from its own sheet).
+rename_name:Rate>Tax	Data	Data,Other	Rate*Other!Rate+Data!Rate+RateX	Tax*Other!Rate+Data!Rate+RateX	0
+rename_name:Rate>Tax@Other	Data	Data,Other	Rate*Other!Rate+Data!Rate	Rate*Other!Tax+Data!Rate	0
+rename_name:Rate>Tax@Data	Data	Data,Other	Rate*Other!Rate+Data!Rate	Tax*Other!Rate+Data!Tax	0
+# Golden: Excel for Mac 16.115 renamed a sheet to each name (oracle Q20): the formulas it wrote for B2, B2:C3 and SUM(B2:C3).
+# Refused by Excel: A1:B2, 'a', History, 32 characters (see the facade's name rules).
+rename:Other>Target	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	Target!B2+Target!B2:C3+SUM(Target!B2:C3)	0
+rename:Other>Target 2	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'Target 2'!B2+'Target 2'!B2:C3+SUM('Target 2'!B2:C3)	0
+rename:Other>2024	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'2024'!B2+'2024'!B2:C3+SUM('2024'!B2:C3)	0
+rename:Other>A1	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'A1'!B2+'A1'!B2:C3+SUM('A1'!B2:C3)	0
+rename:Other>AB12	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'AB12'!B2+'AB12'!B2:C3+SUM('AB12'!B2:C3)	0
+rename:Other>XFD1	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'XFD1'!B2+'XFD1'!B2:C3+SUM('XFD1'!B2:C3)	0
+rename:Other>XFE1	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	XFE1!B2+XFE1!B2:C3+SUM(XFE1!B2:C3)	0
+rename:Other>R1C1	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'R1C1'!B2+'R1C1'!B2:C3+SUM('R1C1'!B2:C3)	0
+rename:Other>R	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'R'!B2+'R'!B2:C3+SUM('R'!B2:C3)	0
+rename:Other>C	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'C'!B2+'C'!B2:C3+SUM('C'!B2:C3)	0
+rename:Other>R2	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'R2'!B2+'R2'!B2:C3+SUM('R2'!B2:C3)	0
+rename:Other>Q1	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'Q1'!B2+'Q1'!B2:C3+SUM('Q1'!B2:C3)	0
+rename:Other>TRUE	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'TRUE'!B2+'TRUE'!B2:C3+SUM('TRUE'!B2:C3)	0
+rename:Other>FALSE	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'FALSE'!B2+'FALSE'!B2:C3+SUM('FALSE'!B2:C3)	0
+rename:Other>Sheet.1	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	Sheet.1!B2+Sheet.1!B2:C3+SUM(Sheet.1!B2:C3)	0
+rename:Other>a-b	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'a-b'!B2+'a-b'!B2:C3+SUM('a-b'!B2:C3)	0
+rename:Other>a_b	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	a_b!B2+a_b!B2:C3+SUM(a_b!B2:C3)	0
+rename:Other>_x	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	_x!B2+_x!B2:C3+SUM(_x!B2:C3)	0
+rename:Other>é	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	é!B2+é!B2:C3+SUM(é!B2:C3)	0
+rename:Other>日本語	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	日本語!B2+日本語!B2:C3+SUM(日本語!B2:C3)	0
+rename:Other>Лист1	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	Лист1!B2+Лист1!B2:C3+SUM(Лист1!B2:C3)	0
+rename:Other>it's	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'it''s'!B2+'it''s'!B2:C3+SUM('it''s'!B2:C3)	0
+rename:Other>a&b	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'a&b'!B2+'a&b'!B2:C3+SUM('a&b'!B2:C3)	0
+rename:Other>a!b	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'a!b'!B2+'a!b'!B2:C3+SUM('a!b'!B2:C3)	0
+rename:Other>(a)	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'(a)'!B2+'(a)'!B2:C3+SUM('(a)'!B2:C3)	0
+rename:Other>a,b	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'a,b'!B2+'a,b'!B2:C3+SUM('a,b'!B2:C3)	0
+rename:Other>1a	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'1a'!B2+'1a'!B2:C3+SUM('1a'!B2:C3)	0
+rename:Other>a1b	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	a1b!B2+a1b!B2:C3+SUM(a1b!B2:C3)	0
+rename:Other>NA	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	NA!B2+NA!B2:C3+SUM(NA!B2:C3)	0
+rename:Other>INDEX	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	INDEX!B2+INDEX!B2:C3+SUM(INDEX!B2:C3)	0
+rename:Other>COUNT	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	COUNT!B2+COUNT!B2:C3+SUM(COUNT!B2:C3)	0
+rename:Other>=a	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'=a'!B2+'=a'!B2:C3+SUM('=a'!B2:C3)	0
+rename:Other>#a	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'#a'!B2+'#a'!B2:C3+SUM('#a'!B2:C3)	0
+rename:Other>a#b	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	'a#b'!B2+'a#b'!B2:C3+SUM('a#b'!B2:C3)	0
+rename:Other>Abcdefghijklmnopqrstuvwxyz12345	Data	Data,Other	Other!B2+Other!B2:C3+SUM(Other!B2:C3)	Abcdefghijklmnopqrstuvwxyz12345!B2+Abcdefghijklmnopqrstuvwxyz12345!B2:C3+SUM(Abcdefghijklmnopqrstuvwxyz12345!B2:C3)	0
+# Golden: Excel deleted each sheet of Data, Other, Jan, Feb, Mar, Dec (oracle Q21): the formulas of Data it wrote.
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1	#REF!	1
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	Other!$A$1:$B$2	#REF!	1
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other!A1:B2)	SUM(#REF!)	1
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1+Data!A1	#REF!+Data!A1	1
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Jan:Dec!B2)	0
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Mar!B2)	SUM(Jan:Mar!B2)	0
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Mar!B2)	SUM(Feb:Mar!B2)	0
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan!B2)	SUM(Jan!B2)	0
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Dec!B2)	SUM(Feb:Dec!B2)	0
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	INDIRECT("Other!A1")	INDIRECT("Other!A1")	0
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A:A	#REF!	1
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	Other!1:1	#REF!	1
+remove:Other	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other:Feb!B2)	SUM(Jan:Feb!B2)	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1	Other!A1	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	Other!$A$1:$B$2	Other!$A$1:$B$2	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other!A1:B2)	SUM(Other!A1:B2)	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1+Data!A1	Other!A1+Data!A1	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Feb:Dec!B2)	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Mar!B2)	SUM(Feb:Mar!B2)	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Mar!B2)	SUM(Feb:Mar!B2)	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan!B2)	SUM(#REF!)	1
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Dec!B2)	SUM(Feb:Dec!B2)	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	INDIRECT("Other!A1")	INDIRECT("Other!A1")	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A:A	Other!A:A	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	Other!1:1	Other!1:1	0
+remove:Jan	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other:Feb!B2)	SUM(Other:Feb!B2)	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1	Other!A1	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	Other!$A$1:$B$2	Other!$A$1:$B$2	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other!A1:B2)	SUM(Other!A1:B2)	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1+Data!A1	Other!A1+Data!A1	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Jan:Dec!B2)	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Mar!B2)	SUM(Jan:Mar!B2)	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Mar!B2)	SUM(Mar!B2)	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan!B2)	SUM(Jan!B2)	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Dec!B2)	SUM(Mar:Dec!B2)	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	INDIRECT("Other!A1")	INDIRECT("Other!A1")	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A:A	Other!A:A	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	Other!1:1	Other!1:1	0
+remove:Feb	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other:Feb!B2)	SUM(Other:Jan!B2)	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1	Other!A1	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	Other!$A$1:$B$2	Other!$A$1:$B$2	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other!A1:B2)	SUM(Other!A1:B2)	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1+Data!A1	Other!A1+Data!A1	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Jan:Dec!B2)	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Mar!B2)	SUM(Jan:Feb!B2)	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Mar!B2)	SUM(Feb!B2)	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan!B2)	SUM(Jan!B2)	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Dec!B2)	SUM(Feb:Dec!B2)	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	INDIRECT("Other!A1")	INDIRECT("Other!A1")	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A:A	Other!A:A	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	Other!1:1	Other!1:1	0
+remove:Mar	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other:Feb!B2)	SUM(Other:Feb!B2)	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1	Other!A1	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	Other!$A$1:$B$2	Other!$A$1:$B$2	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other!A1:B2)	SUM(Other!A1:B2)	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A1+Data!A1	Other!A1+Data!A1	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Dec!B2)	SUM(Jan:Mar!B2)	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan:Mar!B2)	SUM(Jan:Mar!B2)	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Mar!B2)	SUM(Feb:Mar!B2)	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Jan!B2)	SUM(Jan!B2)	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Feb:Dec!B2)	SUM(Feb:Mar!B2)	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	INDIRECT("Other!A1")	INDIRECT("Other!A1")	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	Other!A:A	Other!A:A	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	Other!1:1	Other!1:1	0
+remove:Dec	Data	Data,Other,Jan,Feb,Mar,Dec	SUM(Other:Feb!B2)	SUM(Other:Feb!B2)	0
+# Golden: Excel moved a sheet (oracle Q22): a 3D span changes only when a moved end crosses the other end, which is replaced by its former neighbour inside the span.
+# move:NAME>POSITION is the final 0-based position.
+move:Dec>0	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Jan:Apr!B2)+SUM(Feb:Mar!B2)	0
+move:Jan>4	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Feb:Dec!B2)+SUM(Feb:Mar!B2)	0
+move:Mar>0	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Jan:Dec!B2)+SUM(Feb!B2)	0
+move:Apr>2	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	0
+move:Feb>3	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Jan:Dec!B2)+SUM(Mar!B2)	0
+move:Mar>1	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Jan:Dec!B2)+SUM(Feb!B2)	0
+move:Summary>2	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	0
+move:Feb>0	Summary	Jan,Feb,Mar,Apr,Dec,Summary	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	SUM(Jan:Dec!B2)+SUM(Feb:Mar!B2)	0
