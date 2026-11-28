@@ -132,7 +132,71 @@ pub fn text_to_number(text: &str, system: DateSystem) -> Option<f64> {
 /// 2nd of January) takes: the year of the calculation's clock.
 pub fn text_to_number_at(text: &str, system: DateSystem, year: i32) -> Option<f64> {
     let trimmed = text.trim_matches(' ');
-    plain_number(trimmed).or_else(|| date_text(trimmed, system, year))
+    plain_number(trimmed)
+        .or_else(|| month_name_date(trimmed, system, year))
+        .or_else(|| date_text(trimmed, system, year))
+}
+
+/// A date written with an en-US month name, full or three letters, in
+/// either order: `31 Jan 2026`, `Jan 31, 2026`, `31-January-2026`, `Jan 31`
+/// (this year), `Jan 2026` (the 1st).
+fn month_name_date(text: &str, system: DateSystem, year: i32) -> Option<f64> {
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let parts: Vec<&str> = text
+        .split([' ', ',', '-'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    let named = parts.iter().position(|part| {
+        let lower = part.to_ascii_lowercase();
+        lower.len() >= 3
+            && MONTHS
+                .iter()
+                .any(|m| *m == lower || (lower.len() == 3 && m.starts_with(&lower)))
+    })?;
+    let month = MONTHS
+        .iter()
+        .position(|m| m.starts_with(&parts[named].to_ascii_lowercase()))? as u32
+        + 1;
+    let numbers: Vec<&str> = parts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != named)
+        .map(|(_, part)| *part)
+        .collect();
+    let number = |part: &str| -> Option<u32> {
+        (part.len() <= 4 && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok())?
+    };
+    let (day, mut year) = match numbers.as_slice() {
+        [d, y] if named < 2 => (number(d)?, number(y)?),
+        [n] if n.len() == 4 => (1, number(n)?),
+        [d] => (number(d)?, year as u32),
+        _ => return None,
+    };
+    if year < 100 {
+        year += if year < 30 { 2000 } else { 1900 };
+    }
+    system.to_serial(DateTime {
+        year: year as i32,
+        month,
+        day,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+    })
 }
 
 pub(crate) fn current_year() -> i32 {

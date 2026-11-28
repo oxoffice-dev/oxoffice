@@ -102,3 +102,7 @@ Q16-X09	plain	A1="k";C1=5;A2="j";B2="v";C2=6	VLOOKUP("k",A1:B2,2,FALSE)+1	1
 Q16-X10	plain	A1="k";C1=5;A2="j";B2="v";C2=6	ISBLANK(INDEX(A1:B2,1,2))	TRUE
 Q16-X11	plain	A1="k";C1=5;A2="j";B2="v";C2=6	ISBLANK(XLOOKUP("k",A1:A2,B1:B2))	TRUE
 Q16-X12	plain	A1="k";C1=5;A2="j";B2="v";C2=6	XLOOKUP("k",A1:A2,B1:B2)&""	""
+Q16-L22	plain	A1=10;B1="a";A2=20;B2="b";A3=30;B3="c";A4=25;B4="d";A5=5;B5="e";A6="x";B6="f"	INDEX(A1:B6,2)	#REF!
+Q16-L62	plain	A1=10;B1="a";A2=20;B2="b";A3=30;B3="c";A4=25;B4="d";A5=5;B5="e";A6="x";B6="f"	SUM(TRANSPOSE(A1:A3))	10
+Q16-B-2-1	plain	A1=1;A3=3;A4=5;A6=9	XLOOKUP(4,A1:A6,A1:A6,"nf",-1,-2)	1
+Q16-B-21	plain	A1=1;A3=3;A4=5;A6=9	XLOOKUP(4,A1:A6,A1:A6,"nf",1,-2)	"nf"

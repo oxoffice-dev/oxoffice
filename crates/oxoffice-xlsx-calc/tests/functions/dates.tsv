@@ -118,3 +118,5 @@ Q17	plain	-	EOMONTH(32,0)	59
 -	plain	-	WEEKDAY(61)	5
 Q17	plain	-	WEEKDAY(1)+WEEKDAY(7)	8
 -	dynamic	-	WEEKDAY({43831,43832})	{4,5}
+-	plain	-	DAY("March 5, 2026")	5
+-	plain	-	MONTH("15-Sep-2026")	9
