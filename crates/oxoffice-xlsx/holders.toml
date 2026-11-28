@@ -952,6 +952,41 @@ move = "unaffected"
 rows = "unaffected"
 columns = "unaffected"
 
+# Colours (`bg1`, `tx1`, hex) and rule types (`top10`) read as cells.
+
+[[holder]]
+part = "drawing"
+element = "schemeClr"
+attr = "val"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "drawing"
+element = "srgbClr"
+attr = "val"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
+[[holder]]
+part = "worksheet"
+element = "cfRule"
+attr = "type"
+holds = "not-a-reference"
+rename = "unaffected"
+remove = "unaffected"
+move = "unaffected"
+rows = "unaffected"
+columns = "unaffected"
+
 # The sheet records of the workbook part: the name of a sheet is the one place its name is written; the plan writes it.
 
 [[holder]]
