@@ -441,6 +441,7 @@ impl Workbook {
     pub(crate) fn values_fresh(&self) -> bool {
         self.every_formula_calculated()
             || (self.calc.opened_current
+                && self.calc.broken.is_none()
                 && !self.calc.pending
                 && !self.calc.first_complete
                 && self.calc.store.is_none())
