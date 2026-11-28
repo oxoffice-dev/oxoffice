@@ -211,3 +211,40 @@ fn a_saved_formula_column_sorts_and_filters_after_reopening() {
     let sorted = cells(&path("d.xlsx"));
     assert!(sorted.iter().any(|cell| cell == "A240.0"), "{sorted:?}");
 }
+
+/// A workbook whose values are current when opened (calculated by `calc`, or
+/// straight from Excel) stays current through a save that changes none.
+#[test]
+fn values_current_at_open_stay_current_through_a_save_that_changes_none() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-open-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let excel = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/corpus/files/excel/budget.xlsx"
+    );
+    run(&["calc", excel, "-o", &path("calculated.xlsx")]);
+    for (start, from) in [
+        ("calculated", path("calculated.xlsx")),
+        ("excel", excel.to_owned()),
+    ] {
+        let set = path(&format!("{start}-set.xlsx"));
+        run(&["sheet", &from, "add", "Notes", "-o", &set]);
+        let out = oxoffice(&[
+            "filter",
+            &set,
+            "where",
+            "F",
+            "--gt",
+            "50000",
+            "-o",
+            &path(&format!("{start}-where.xlsx")),
+        ]);
+        assert!(
+            out.status.success(),
+            "{start}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

@@ -119,7 +119,8 @@ pub(crate) struct CalcState {
     /// workbook (oracle Q10).
     trusts: bool,
     chain_dropped: bool,
-    /// The file opened with oxoffice's mark (its values are fresh) and no
+    /// The file opened with current values (oxoffice's mark, or nothing marks
+    /// them stale) and no
     /// edit since could have changed a value: a save keeps the mark.
     opened_current: bool,
 }
@@ -223,10 +224,10 @@ impl CalcState {
 
     /// The state of a workbook as it opens: calculated whole at its first
     /// calculation when the file asks Excel to calculate it on open.
-    pub(crate) fn opened(asks_to_calculate: bool, marked_current: bool) -> CalcState {
+    pub(crate) fn opened(asks_to_calculate: bool, current_at_open: bool) -> CalcState {
         CalcState {
             first_complete: asks_to_calculate,
-            opened_current: marked_current,
+            opened_current: current_at_open,
             trusts: EXCEL_KEEPS_COMPUTED_VALUES,
             ..CalcState::default()
         }
