@@ -175,6 +175,7 @@ oxoffice xlsx text review.xlsx --markdown                 # every sheet as a tab
 oxoffice xlsx cells review.xlsx "Orders!F2:F5" --json     # values, formulas, number formats, styles
 oxoffice xlsx csv review.xlsx --sheet Orders -o orders.csv
 oxoffice xlsx comments review.xlsx
+oxoffice xlsx diff old.xlsx new.xlsx                       # changed sheets, cells, formulas, comments (--json, --exit-code)
 oxoffice xlsx set review.xlsx "Orders!D2" 12 -o edited.xlsx     # VALUE read as a CSV field: 007 stays text
 oxoffice xlsx set review.xlsx G2 "D2*E2" --formula -o edited.xlsx
 oxoffice xlsx import-csv review.xlsx orders.csv --sheet Orders --at A40 -o edited.xlsx

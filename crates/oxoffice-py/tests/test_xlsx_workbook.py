@@ -148,3 +148,16 @@ def test_each_argument_error_raises_the_builtin_or_package_class(call, error, me
     with pytest.raises(error, match=message):
         call(wb)
     assert wb.to_bytes() == before
+
+
+def test_diff_lists_what_changed_between_two_workbooks():
+    old, new = CORPUS / "excel" / "budget.xlsx", CORPUS / "libreoffice" / "budget.xlsx"
+    changes = oxlsx.diff(old, oxlsx.Workbook(new))
+    assert (changes.summary.cells, changes.summary.recalculated) == (4, 2)
+    assert [(c.sheet, c.ref, c.kind) for c in changes.cells[2:]] == [
+        ("Ledger", "D17", "formula"),
+        ("Ledger", "F17", "formula"),
+    ]
+    assert changes.cells[1].recalculated and changes.cells[1].new == 949531.33
+    assert oxlsx.diff(old, new, sheets=[]).cells == changes.cells
+    assert changes and not oxlsx.diff(old, old) and '"schema": 1' in changes.to_json()

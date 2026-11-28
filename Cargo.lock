@@ -1496,6 +1496,7 @@ dependencies = [
  "oxoffice-xlsx-formula",
  "oxoffice-xlsx-oxml",
  "oxoffice-xml-test",
+ "serde_json",
  "thiserror",
  "zip",
 ]

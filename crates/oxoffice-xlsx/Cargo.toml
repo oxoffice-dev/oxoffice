@@ -25,6 +25,7 @@ oxoffice-numfmt.workspace = true
 oxoffice-opc.workspace = true
 oxoffice-xlsx-formula.workspace = true
 oxoffice-xlsx-oxml.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 

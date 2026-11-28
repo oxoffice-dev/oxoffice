@@ -249,6 +249,16 @@ impl<'a> Worksheet<'a> {
         self.entry().kind
     }
 
+    /// The `sheetId` the workbook gives the sheet, which a rename and a move
+    /// keep.
+    pub fn sheet_id(&self) -> Option<u32> {
+        self.workbook
+            .workbook
+            .sheets()
+            .nth(self.position)
+            .and_then(|record| record.sheet_id())
+    }
+
     /// The id of the relationship from the workbook part to this sheet's
     /// part: what names the sheet whatever its position or name.
     pub fn relationship_id(&self) -> &'a str {

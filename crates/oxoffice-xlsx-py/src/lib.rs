@@ -778,10 +778,37 @@ fn displayed_texts(
     Ok(rows)
 }
 
+/// The JSON of the diff of two workbooks, each a `Workbook` or a path.
+#[pyfunction]
+#[pyo3(signature = (old, new, sheets = None))]
+fn diff_json(
+    py: Python<'_>,
+    old: &Bound<'_, PyAny>,
+    new: &Bound<'_, PyAny>,
+    sheets: Option<Vec<String>>,
+) -> PyResult<String> {
+    let load = |value: &Bound<'_, PyAny>| -> PyResult<oxoffice_xlsx::Workbook> {
+        if let Ok(workbook) = value.extract::<PyRef<'_, PyWorkbook>>() {
+            return Ok(workbook.inner.clone());
+        }
+        let path: PathBuf = value
+            .extract()
+            .map_err(|_| PyTypeError::new_err("a workbook is a Workbook or the path of a file"))?;
+        py.detach(|| oxoffice_xlsx::Workbook::open(path))
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    };
+    let (old, new) = (load(old)?, load(new)?);
+    let options = oxoffice_xlsx::DiffOptions { sheets };
+    oxoffice_xlsx::diff(&old, &new, &options)
+        .map(|diff| diff.to_json())
+        .map_err(|error| xlsx_to_pyerr(py, error))
+}
+
 /// Register every class of the xlsx bindings on `module`.
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyWorkbook>()?;
     module.add_class::<PyWorksheet>()?;
+    module.add_function(wrap_pyfunction!(diff_json, module)?)?;
     cell::register(module)?;
     style::register(module)?;
     write::register(module)?;

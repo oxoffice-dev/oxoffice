@@ -1,0 +1,782 @@
+//! What changed between two versions of a workbook: sheets, cells (values and
+//! formulas), comments and merged ranges.
+//!
+//! Everything is read through the facade as it stands: a cell's cached value
+//! is never recomputed, so a copy saved by another producer differs where its
+//! producer cached another value (`recalculated`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use oxoffice_xlsx_oxml::{CellRange, CellRef};
+use serde_json::{Map, Value as Json, json};
+
+use crate::{Cell, Comment, Error, Result, SheetKind, SheetState, Value, Workbook, Worksheet};
+
+/// The most changes a [`Diff`] lists; its [`Summary`] counts all.
+pub const MAX_LISTED_CHANGES: usize = 100_000;
+
+/// What [`diff`] compares.
+#[derive(Clone, Debug, Default)]
+pub struct DiffOptions {
+    /// Compare only the sheets with these names (in either workbook, in any
+    /// case); every sheet when `None` or empty.
+    pub sheets: Option<Vec<String>>,
+}
+
+/// A change to the sheets of a workbook.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SheetChangeKind {
+    Added,
+    Removed,
+    /// `old` and `new` are the names.
+    Renamed,
+    /// `old` and `new` are the positions, from 1.
+    Moved,
+    /// `old` and `new` are the states: `visible`, `hidden` or `veryHidden`.
+    State,
+}
+
+impl SheetChangeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SheetChangeKind::Added => "added",
+            SheetChangeKind::Removed => "removed",
+            SheetChangeKind::Renamed => "renamed",
+            SheetChangeKind::Moved => "moved",
+            SheetChangeKind::State => "state",
+        }
+    }
+}
+
+/// A change to a sheet as a whole. A sheet's other changes follow
+/// [`SheetChange::sheet`], its name in the new workbook (in the old one when
+/// it was removed).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetChange {
+    pub sheet: String,
+    pub kind: SheetChangeKind,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
+/// What changed in a cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CellChangeKind {
+    /// The cell holds a value or a formula it did not.
+    Added,
+    Removed,
+    /// The value differs, the formula (if any) is equal.
+    Value,
+    /// The formula differs, or one is added or removed.
+    Formula,
+}
+
+impl CellChangeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CellChangeKind::Added => "added",
+            CellChangeKind::Removed => "removed",
+            CellChangeKind::Value => "value",
+            CellChangeKind::Formula => "formula",
+        }
+    }
+}
+
+/// A change to a cell of a sheet both workbooks have.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellChange {
+    pub sheet: String,
+    pub address: CellRef,
+    pub kind: CellChangeKind,
+    /// The cached values, `None` where the cell had no content or the change
+    /// is not of a value (`Formula`).
+    pub old: Option<Value>,
+    pub new: Option<Value>,
+    /// The formulas as Excel displays them: the ones compared by `Formula`,
+    /// the ones a cell added or removed holds.
+    pub old_formula: Option<String>,
+    pub new_formula: Option<String>,
+    /// A `Value` change of a cell whose formula is equal: another producer
+    /// cached another value, or the cache is stale.
+    pub recalculated: bool,
+}
+
+/// What changed in a note or a thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CommentChangeKind {
+    Added,
+    Removed,
+    /// The text of the note, or of the thread's root.
+    Text,
+    ReplyAdded,
+    ReplyRemoved,
+    Resolved,
+    Reopened,
+}
+
+impl CommentChangeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CommentChangeKind::Added => "added",
+            CommentChangeKind::Removed => "removed",
+            CommentChangeKind::Text => "text",
+            CommentChangeKind::ReplyAdded => "reply_added",
+            CommentChangeKind::ReplyRemoved => "reply_removed",
+            CommentChangeKind::Resolved => "resolved",
+            CommentChangeKind::Reopened => "reopened",
+        }
+    }
+}
+
+/// A change to a comment of a cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentChange {
+    pub sheet: String,
+    pub address: CellRef,
+    pub kind: CommentChangeKind,
+    pub old: Option<String>,
+    pub new: Option<String>,
+    /// Who wrote and when, of the comment or reply the change is about (the
+    /// new one for a `Text`, `Resolved` or `Reopened`).
+    pub author: Option<String>,
+    pub date: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MergeChangeKind {
+    Added,
+    Removed,
+}
+
+impl MergeChangeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MergeChangeKind::Added => "added",
+            MergeChangeKind::Removed => "removed",
+        }
+    }
+}
+
+/// A merged range added or removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeChange {
+    pub sheet: String,
+    pub range: CellRange,
+    pub kind: MergeChangeKind,
+}
+
+/// How many changes there are, those beyond [`MAX_LISTED_CHANGES`] included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub sheets: usize,
+    pub cells: usize,
+    pub comments: usize,
+    pub merges: usize,
+    /// Of `cells`, those that are `recalculated`.
+    pub recalculated: usize,
+    /// Some changes are counted and not listed.
+    pub truncated: bool,
+}
+
+impl Summary {
+    /// Every change counted.
+    pub fn total(&self) -> usize {
+        self.sheets + self.cells + self.comments + self.merges
+    }
+}
+
+/// The differences between two workbooks: [`diff`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Diff {
+    pub sheets: Vec<SheetChange>,
+    pub cells: Vec<CellChange>,
+    pub comments: Vec<CommentChange>,
+    pub merges: Vec<MergeChange>,
+    pub summary: Summary,
+}
+
+impl Diff {
+    /// Whether the workbooks do not differ.
+    pub fn is_empty(&self) -> bool {
+        self.summary.total() == 0
+    }
+
+    /// The diff as schema-1 JSON, pretty-printed.
+    pub fn to_json(&self) -> String {
+        let value = |value: &Option<Value>| match value {
+            None | Some(Value::Empty) => Json::Null,
+            Some(Value::Number(number)) => json!(number),
+            Some(Value::Text(text)) => json!(text),
+            Some(Value::Boolean(boolean)) => json!(boolean),
+            Some(Value::Error(error)) => json!({ "error": error.code() }),
+        };
+        let cells: Vec<Json> = self
+            .cells
+            .iter()
+            .map(|change| {
+                let mut record = Map::new();
+                record.insert("sheet".into(), json!(change.sheet));
+                record.insert("ref".into(), json!(change.address.to_string()));
+                record.insert("kind".into(), json!(change.kind.as_str()));
+                let formulas = change.kind == CellChangeKind::Formula;
+                if formulas {
+                    record.insert("old".into(), json!(change.old_formula));
+                    record.insert("new".into(), json!(change.new_formula));
+                } else {
+                    record.insert("old".into(), value(&change.old));
+                    record.insert("new".into(), value(&change.new));
+                    if matches!(change.kind, CellChangeKind::Added | CellChangeKind::Removed) {
+                        if let Some(formula) = &change.old_formula {
+                            record.insert("old_formula".into(), json!(formula));
+                        }
+                        if let Some(formula) = &change.new_formula {
+                            record.insert("new_formula".into(), json!(formula));
+                        }
+                    }
+                }
+                record.insert("recalculated".into(), json!(change.recalculated));
+                Json::Object(record)
+            })
+            .collect();
+        let record = json!({
+            "schema": 1,
+            "summary": {
+                "sheets": self.summary.sheets,
+                "cells": self.summary.cells,
+                "comments": self.summary.comments,
+                "merges": self.summary.merges,
+                "recalculated": self.summary.recalculated,
+                "truncated": self.summary.truncated,
+            },
+            "sheets": self.sheets.iter().map(|change| json!({
+                "sheet": change.sheet,
+                "kind": change.kind.as_str(),
+                "old": change.old,
+                "new": change.new,
+            })).collect::<Vec<_>>(),
+            "cells": cells,
+            "comments": self.comments.iter().map(|change| json!({
+                "sheet": change.sheet,
+                "ref": change.address.to_string(),
+                "kind": change.kind.as_str(),
+                "old": change.old,
+                "new": change.new,
+                "author": change.author,
+                "date": change.date,
+            })).collect::<Vec<_>>(),
+            "merges": self.merges.iter().map(|change| json!({
+                "sheet": change.sheet,
+                "range": change.range.to_string(),
+                "kind": change.kind.as_str(),
+            })).collect::<Vec<_>>(),
+        });
+        serde_json::to_string_pretty(&record).expect("JSON of strings and numbers")
+    }
+}
+
+/// What changed between `old` and `new`.
+///
+/// Sheets are matched by name, then by `sheetId` (a rename keeps the id); the
+/// cells, comments and merged ranges of matched sheets by address. A chartsheet
+/// and the other sheets without cells are listed as sheets only. A cell that
+/// holds neither a value nor a formula is the same as one the sheet does not
+/// write. The date system (1900 or 1904) is not compared: values are
+/// compared as stored.
+pub fn diff(old: &Workbook, new: &Workbook, options: &DiffOptions) -> Result<Diff> {
+    diff_capped(old, new, options, MAX_LISTED_CHANGES)
+}
+
+fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize) -> Result<Diff> {
+    let filter = match &options.sheets {
+        None => None,
+        Some(names) if names.is_empty() => None,
+        Some(names) => {
+            let mut wanted = BTreeSet::new();
+            for name in names {
+                if old.sheet(name).is_none() && new.sheet(name).is_none() {
+                    return Err(Error::InvalidArgument(format!(
+                        "no sheet is named {name} in either workbook"
+                    )));
+                }
+                wanted.insert(name.to_lowercase());
+            }
+            Some(wanted)
+        }
+    };
+    let selected = |pair: &Pair<'_>| {
+        filter.as_ref().is_none_or(|wanted| {
+            [pair.old, pair.new]
+                .into_iter()
+                .flatten()
+                .any(|sheet| wanted.contains(&sheet.name().to_lowercase()))
+        })
+    };
+
+    let mut out = Out {
+        cap,
+        ..Out::default()
+    };
+    let pairs = match_sheets(old, new);
+    let moved = moved_sheets(&pairs);
+    for (index, pair) in pairs.iter().enumerate() {
+        if !selected(pair) {
+            continue;
+        }
+        sheet_changes(pair, moved.contains(&index), &mut out);
+        let (Some(before), Some(after)) = (pair.old, pair.new) else {
+            continue;
+        };
+        if before.kind() != SheetKind::Worksheet || after.kind() != SheetKind::Worksheet {
+            continue;
+        }
+        cell_changes(before, after, &mut out)?;
+        comment_changes(before, after, &mut out)?;
+        merge_changes(before, after, &mut out)?;
+    }
+    Ok(out.diff)
+}
+
+/// A sheet of the old workbook and the one of the new workbook it is.
+struct Pair<'a> {
+    old: Option<Worksheet<'a>>,
+    new: Option<Worksheet<'a>>,
+}
+
+/// The sheets matched by name, in any case, then by `sheetId` alone (a
+/// rename). Producers that number sheets by
+/// position (Google, LibreOffice) give another id to a sheet after an
+/// insertion; a name that is still there is the stronger sign. The new
+/// workbook's order, its removed sheets after.
+fn match_sheets<'a>(old: &'a Workbook, new: &'a Workbook) -> Vec<Pair<'a>> {
+    let before: Vec<Worksheet<'a>> = old.sheets().collect();
+    let after: Vec<Worksheet<'a>> = new.sheets().collect();
+    let mut taken = vec![false; before.len()];
+    let mut matched: Vec<Option<usize>> = vec![None; after.len()];
+    let same_name =
+        |a: &Worksheet<'_>, b: &Worksheet<'_>| a.name().to_lowercase() == b.name().to_lowercase();
+    type Test<'t> = &'t dyn Fn(&Worksheet<'_>, &Worksheet<'_>) -> bool;
+    let same_id = |a: &Worksheet<'_>, b: &Worksheet<'_>| {
+        a.sheet_id().is_some() && a.sheet_id() == b.sheet_id()
+    };
+    let passes: [Test<'_>; 2] = [&same_name, &same_id];
+    for test in passes {
+        for (i, sheet) in after.iter().enumerate() {
+            if matched[i].is_some() {
+                continue;
+            }
+            if let Some(j) = (0..before.len()).find(|&j| !taken[j] && test(&before[j], sheet)) {
+                taken[j] = true;
+                matched[i] = Some(j);
+            }
+        }
+    }
+    let mut pairs: Vec<Pair<'a>> = after
+        .iter()
+        .zip(&matched)
+        .map(|(sheet, j)| Pair {
+            old: j.map(|j| before[j]),
+            new: Some(*sheet),
+        })
+        .collect();
+    pairs.extend(
+        before
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| !taken[*j])
+            .map(|(_, sheet)| Pair {
+                old: Some(*sheet),
+                new: None,
+            }),
+    );
+    pairs
+}
+
+/// The matched sheets that left their place among the others: those outside
+/// the longest run that kept its order.
+fn moved_sheets(pairs: &[Pair<'_>]) -> BTreeSet<usize> {
+    let order: Vec<(usize, usize)> = pairs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, pair)| pair.new.is_some().then_some((index, pair.old?.position())))
+        .collect();
+    // Longest increasing subsequence of the old positions, by dynamic
+    // programming: sheets are few.
+    let mut length = vec![1usize; order.len()];
+    let mut from = vec![None; order.len()];
+    for i in 0..order.len() {
+        for j in 0..i {
+            if order[j].1 < order[i].1 && length[j] + 1 > length[i] {
+                length[i] = length[j] + 1;
+                from[i] = Some(j);
+            }
+        }
+    }
+    let mut kept = BTreeSet::new();
+    let mut at = (0..order.len()).max_by_key(|&i| (length[i], std::cmp::Reverse(i)));
+    while let Some(i) = at {
+        kept.insert(order[i].0);
+        at = from[i];
+    }
+    order
+        .iter()
+        .map(|(index, _)| *index)
+        .filter(|index| !kept.contains(index))
+        .collect()
+}
+
+fn sheet_changes(pair: &Pair<'_>, moved: bool, out: &mut Out) {
+    let change = |sheet: &str, kind, old: Option<String>, new: Option<String>| SheetChange {
+        sheet: sheet.to_owned(),
+        kind,
+        old,
+        new,
+    };
+    match (pair.old, pair.new) {
+        (None, Some(new)) => out.sheet(change(new.name(), SheetChangeKind::Added, None, None)),
+        (Some(old), None) => out.sheet(change(old.name(), SheetChangeKind::Removed, None, None)),
+        (Some(old), Some(new)) => {
+            if old.name() != new.name() {
+                out.sheet(change(
+                    new.name(),
+                    SheetChangeKind::Renamed,
+                    Some(old.name().to_owned()),
+                    Some(new.name().to_owned()),
+                ));
+            }
+            if moved {
+                out.sheet(change(
+                    new.name(),
+                    SheetChangeKind::Moved,
+                    Some((old.position() + 1).to_string()),
+                    Some((new.position() + 1).to_string()),
+                ));
+            }
+            if old.state() != new.state() {
+                let state = |state: SheetState| Some(state.as_str().to_owned());
+                out.sheet(change(
+                    new.name(),
+                    SheetChangeKind::State,
+                    state(old.state()),
+                    state(new.state()),
+                ));
+            }
+        }
+        (None, None) => {}
+    }
+}
+
+/// Two numbers are equal to 15 significant digits.
+fn same_number(a: f64, b: f64) -> bool {
+    a == b || format!("{:.14e}", a + 0.0) == format!("{:.14e}", b + 0.0)
+}
+
+/// Two formulas of the same address mean the same when their tokens are
+/// equal, whatever the spacing and the case of their references: the
+/// relative parts of the same address are then the same in R1C1. A shared
+/// formula's member is read already moved to its own cell.
+fn same_formula(a: Option<&str>, b: Option<&str>) -> bool {
+    let tokens = |formula: &str| -> Option<Vec<String>> {
+        Some(
+            oxoffice_xlsx_formula::tokenize(formula)
+                .ok()?
+                .iter()
+                .filter(|token| token.kind != oxoffice_xlsx_formula::TokenKind::Whitespace)
+                .map(|token| {
+                    let text = &formula[token.span.clone()];
+                    match token.kind {
+                        oxoffice_xlsx_formula::TokenKind::Reference
+                        | oxoffice_xlsx_formula::TokenKind::Function
+                        | oxoffice_xlsx_formula::TokenKind::Name => text.to_uppercase(),
+                        _ => text.to_owned(),
+                    }
+                })
+                .collect(),
+        )
+    };
+    match (a, b) {
+        (Some(a), Some(b)) => a == b || tokens(a).zip(tokens(b)).is_some_and(|(a, b)| a == b),
+        (a, b) => a == b,
+    }
+}
+
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => same_number(*a, *b),
+        _ => a == b,
+    }
+}
+
+fn cell_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result<()> {
+    let read = |sheet: Worksheet<'_>| -> Result<BTreeMap<CellRef, Cell>> {
+        Ok(match sheet.used_range()? {
+            Some(used) => sheet
+                .cells_in(used)?
+                .into_iter()
+                .map(|cell| (cell.address, cell))
+                .collect(),
+            None => BTreeMap::new(),
+        })
+    };
+    let (before, after) = (read(old)?, read(new)?);
+    let addresses: BTreeSet<CellRef> = before.keys().chain(after.keys()).copied().collect();
+    let sheet = new.name();
+    let change = |address: CellRef, kind| CellChange {
+        sheet: sheet.to_owned(),
+        address,
+        kind,
+        old: None,
+        new: None,
+        old_formula: None,
+        new_formula: None,
+        recalculated: false,
+    };
+    for address in addresses {
+        match (before.get(&address), after.get(&address)) {
+            (Some(old), None) => out.cell(CellChange {
+                old: Some(old.value.clone()),
+                old_formula: old.formula.clone(),
+                ..change(address, CellChangeKind::Removed)
+            }),
+            (None, Some(new)) => out.cell(CellChange {
+                new: Some(new.value.clone()),
+                new_formula: new.formula.clone(),
+                ..change(address, CellChangeKind::Added)
+            }),
+            (Some(old), Some(new)) => {
+                if !same_formula(old.formula.as_deref(), new.formula.as_deref()) {
+                    out.cell(CellChange {
+                        old_formula: old.formula.clone(),
+                        new_formula: new.formula.clone(),
+                        ..change(address, CellChangeKind::Formula)
+                    });
+                } else if !same_value(&old.value, &new.value) {
+                    out.cell(CellChange {
+                        old: Some(old.value.clone()),
+                        new: Some(new.value.clone()),
+                        recalculated: old.formula.is_some(),
+                        ..change(address, CellChangeKind::Value)
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    Ok(())
+}
+
+fn comment_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result<()> {
+    let key = |comment: &Comment| (comment.address, comment.kind.as_str());
+    let before: BTreeMap<_, _> = old.comments()?.into_iter().map(|c| (key(&c), c)).collect();
+    let after: BTreeMap<_, _> = new.comments()?.into_iter().map(|c| (key(&c), c)).collect();
+    let sheet = new.name();
+    let change = |address: CellRef,
+                  kind,
+                  old: Option<&str>,
+                  new: Option<&str>,
+                  by: (&Option<String>, &Option<String>)| {
+        CommentChange {
+            sheet: sheet.to_owned(),
+            address,
+            kind,
+            old: old.map(str::to_owned),
+            new: new.map(str::to_owned),
+            author: by.0.clone(),
+            date: by.1.clone(),
+        }
+    };
+    let keys: BTreeSet<_> = before.keys().chain(after.keys()).copied().collect();
+    for key in keys {
+        let address = key.0;
+        match (before.get(&key), after.get(&key)) {
+            (Some(old), None) => out.comment(change(
+                address,
+                CommentChangeKind::Removed,
+                Some(&old.text),
+                None,
+                (&old.author, &old.date),
+            )),
+            (None, Some(new)) => out.comment(change(
+                address,
+                CommentChangeKind::Added,
+                None,
+                Some(&new.text),
+                (&new.author, &new.date),
+            )),
+            (Some(old), Some(new)) => {
+                let by = (&new.author, &new.date);
+                if old.text != new.text {
+                    out.comment(change(
+                        address,
+                        CommentChangeKind::Text,
+                        Some(&old.text),
+                        Some(&new.text),
+                        by,
+                    ));
+                }
+                for (kind, from, to) in [
+                    (CommentChangeKind::ReplyRemoved, &old.replies, &new.replies),
+                    (CommentChangeKind::ReplyAdded, &new.replies, &old.replies),
+                ] {
+                    for reply in from.iter().filter(|reply| !to.contains(reply)) {
+                        let text = Some(reply.text.as_str());
+                        let (old_text, new_text) = if kind == CommentChangeKind::ReplyAdded {
+                            (None, text)
+                        } else {
+                            (text, None)
+                        };
+                        out.comment(change(
+                            address,
+                            kind,
+                            old_text,
+                            new_text,
+                            (&reply.author, &reply.date),
+                        ));
+                    }
+                }
+                if old.resolved != new.resolved {
+                    let kind = if new.resolved {
+                        CommentChangeKind::Resolved
+                    } else {
+                        CommentChangeKind::Reopened
+                    };
+                    out.comment(change(address, kind, None, None, by));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    Ok(())
+}
+
+fn merge_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result<()> {
+    let key = |range: &CellRange| (range.first, range.last);
+    let before: BTreeMap<_, _> = old
+        .merged_ranges()?
+        .into_iter()
+        .map(|r| (key(&r), r))
+        .collect();
+    let after: BTreeMap<_, _> = new
+        .merged_ranges()?
+        .into_iter()
+        .map(|r| (key(&r), r))
+        .collect();
+    let mut changes: Vec<(CellRef, MergeChange)> = Vec::new();
+    for (kind, from, to) in [
+        (MergeChangeKind::Removed, &before, &after),
+        (MergeChangeKind::Added, &after, &before),
+    ] {
+        for (key, range) in from.iter().filter(|(key, _)| !to.contains_key(key)) {
+            changes.push((
+                key.0,
+                MergeChange {
+                    sheet: new.name().to_owned(),
+                    range: *range,
+                    kind,
+                },
+            ));
+        }
+    }
+    changes.sort_by_key(|(first, _)| *first);
+    for (_, change) in changes {
+        out.merge(change);
+    }
+    Ok(())
+}
+
+/// The diff under construction: lists capped, counts not.
+#[derive(Default)]
+struct Out {
+    cap: usize,
+    diff: Diff,
+}
+
+impl Out {
+    fn listed(&self) -> usize {
+        let diff = &self.diff;
+        diff.sheets.len() + diff.cells.len() + diff.comments.len() + diff.merges.len()
+    }
+
+    /// Whether one more change may be listed; counts it as truncated if not.
+    fn room(&mut self) -> bool {
+        let room = self.listed() < self.cap;
+        self.diff.summary.truncated |= !room;
+        room
+    }
+
+    fn sheet(&mut self, change: SheetChange) {
+        self.diff.summary.sheets += 1;
+        if self.room() {
+            self.diff.sheets.push(change);
+        }
+    }
+
+    fn cell(&mut self, change: CellChange) {
+        self.diff.summary.cells += 1;
+        self.diff.summary.recalculated += usize::from(change.recalculated);
+        if self.room() {
+            self.diff.cells.push(change);
+        }
+    }
+
+    fn comment(&mut self, change: CommentChange) {
+        self.diff.summary.comments += 1;
+        if self.room() {
+            self.diff.comments.push(change);
+        }
+    }
+
+    fn merge(&mut self, change: MergeChange) {
+        self.diff.summary.merges += 1;
+        if self.room() {
+            self.diff.merges.push(change);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formulas_mean_the_same_when_their_tokens_do() {
+        for (a, b, same) in [
+            ("SUM(A1)", "SUM(A1)", true),
+            ("sumif(a1,B1)", "SUMIF(A1,b1)", true),
+            ("SUM(A1, B1)", "SUM(A1,B1)", true),
+            ("SUM(A1)", "SUM(A2)", false),
+            ("SUM(A1)", "AVERAGE(A1)", false),
+            ("\"a\"&A1", "\"A\"&A1", false),
+            ("Rate*2", "RATE*2", true),
+        ] {
+            assert_eq!(same_formula(Some(a), Some(b)), same, "{a} / {b}");
+        }
+        assert!(!same_formula(Some("A1"), None));
+        assert!(same_formula(None, None));
+    }
+
+    #[test]
+    fn the_list_is_cut_at_the_cap_and_the_summary_counts_all() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/corpus/files/excel/multi.xlsx");
+        let old = Workbook::open(&path).unwrap();
+        let mut new = Workbook::open(&path).unwrap();
+        let mut summary = new.sheet_mut("Summary").unwrap();
+        for cell in ["A4", "A5", "A6"] {
+            summary
+                .set_value(cell, crate::CellInput::Value(Value::Number(1.0)))
+                .unwrap();
+        }
+        for (cap, listed, truncated) in [(2, 2, true), (3, 3, false), (4, 3, false)] {
+            let found = diff_capped(&old, &new, &DiffOptions::default(), cap).unwrap();
+            assert_eq!(
+                (
+                    found.cells.len(),
+                    found.summary.cells,
+                    found.summary.truncated
+                ),
+                (listed, 3, truncated),
+                "cap {cap}"
+            );
+        }
+    }
+}
