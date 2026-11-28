@@ -14,8 +14,8 @@ use oxoffice_xlsx_oxml::worksheet::{
 };
 
 use crate::open::is_external;
-use crate::page_setup::PageSetup;
 use crate::{Error, Lazy, Result, Workbook};
+use oxoffice_xlsx_oxml::page_setup::PageSetup;
 
 /// Whether a sheet shows in Excel's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -345,7 +345,7 @@ impl<'a> Worksheet<'a> {
                 part: self.entry().part.clone(),
                 message: error.to_string(),
             })?;
-        Ok(PageSetup::resolve(
+        Ok(crate::page_setup::resolve(
             &elements,
             &self.workbook.workbook,
             self.position,

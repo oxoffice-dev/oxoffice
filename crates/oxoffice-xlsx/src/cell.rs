@@ -8,8 +8,8 @@ use oxoffice_numfmt::DateTime;
 use oxoffice_xlsx_oxml::reference::parse_column;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
-use crate::style::ResolvedStyle;
 use crate::{Error, Result};
+use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
 /// The value of a cell; for a formula, the value its producer computed at
 /// its last save.
