@@ -684,8 +684,8 @@ pub enum Panes { Frozen { rows: u32, columns: u32, top_left: CellRef }, Split { 
 | --- | --- | --- |
 | Hide a column | the `col` runs are cut as `set_column_width` cuts them; `hidden="1"` is set and a width kept (a run with no width gets the sheet's default stored width and `customWidth` as Excel writes it: L6); style, outline level and `collapsed` kept | proposed (L6) |
 | Hide a row | `hidden="1"` on the row, written when the row is missing (no cells); `ht`, `customHeight`, the row style and the outline level kept | proposed (L6) |
-| Show | `hidden` removed; a row or `col` run left saying nothing (no cells, no attribute) is **removed**, so hide then show gives back the original bytes; `customWidth` is not removed (it may have been there before) | proposed (L6) |
-| `zeroHeight` sheet (`sheetFormatPr`, rows the file does not list are hidden) | `show_rows` writes the row without `hidden`, `hide_rows` on a row with no cells and nothing else removes its element | proposed (L10) |
+| Show | `hidden` removed; a row or `col` run left saying nothing (no cells, no attribute) is **removed**, so hide then show gives back the original bytes, **except on a `zeroHeight` sheet where the row element is kept** (see the next row: there the absence of the element is what hides); `customWidth` is not removed (it may have been there before) | proposed (L6) |
+| `zeroHeight` sheet (`sheetFormatPr`, rows the file does not list are hidden) | `show_rows` writes the row element without `hidden` (and keeps it when it says nothing else); `hide_rows` removes the element of a row that has no cells and says nothing else, else sets `hidden="1"`; columns are not concerned | proposed (L10) |
 | Rows hidden by a filter | `show_rows` on a row the reader reports `HiddenBy::Filter` is **refused**: `row 7 is hidden by the filter on Data!A1:D20: clear the criterion (clear_filter) or reapply it`; a row hidden by hand (including inside a filter range with no criterion) is shown | decided |
 | Last visible | hiding every row or column of the sheet is allowed (Excel allows it) | proposed (L7) |
 | Width and height 0 | `set_column_width(.., 0)` and `set_row_height(.., 0)` stay **refused**, the message now saying `use hide_columns` / `hide_rows` (Excel's 0 hides and forgets the old size on unhide: whether it does is L7, so no equivalence is written) | decided, L7 |
@@ -699,7 +699,7 @@ pub enum Panes { Frozen { rows: u32, columns: u32, top_left: CellRef }, Split { 
 | Ungroup | `outlineLevel` -1, 0 stays 0; ungrouping a row that holds a collapsed group's hidden rows to level 0 shows it, and a `collapsed` flag that no longer has a group is removed | proposed (L8) |
 | Summary position | `sheetPr/outlinePr summaryBelow` and `summaryRight` (both true when absent) say which row or column carries the `collapsed` flag: the one after the group, or before it when false; `set_outline_summary` writes them (`sheetPr` and `outlinePr` made at their place when missing) and the reader's `SheetFormat` gains `summary_below` and `summary_right` | ECMA-376 18.3.1.31, L8, L9 |
 | Collapse | the group is the maximal run of rows (columns) with level at least *k* around the span, *k* the least level in the span, and at least 1; every row of the run is hidden, and the summary row (the neighbour of the run with a lower level, below or above as `summaryBelow` says; none at the edge of the sheet: the flag is written nowhere) gets `collapsed="1"`. A nested group stays as it was inside, so expanding the outer one leaves a collapsed inner one collapsed | proposed (L8) |
-| Expand | the run's rows with level *k* are shown and the summary row's `collapsed` goes; rows of a deeper group whose own summary is `collapsed="1"` stay hidden | proposed (L8) |
+| Expand | the run's rows with level *k* are shown and the summary row's `collapsed` goes; rows of a deeper group whose own summary is `collapsed="1"` stay hidden; a row the sheet's filter criteria hide (the run lies in a filtered range) stays hidden: the filter is evaluated for it, as 10a applies it | proposed (L8) |
 | Sheet counters | `sheetFormatPr outlineLevelRow` and `outlineLevelCol` are rewritten to the deepest level in the sheet after every call here (Excel draws its outline gutter from them); piece 5's deletion calls the same function | proposed (L8) |
 | Rows with only an outline | a missing row is written for a level and its element goes when the level returns to 0 and it says nothing else | as hide |
 
@@ -737,15 +737,14 @@ and the table, array and spill checks: the used range of the range's rows).
 refusal, `zeroHeight`), `layout/outline.tsv` (group, ungroup, nested collapse and expand, summary above, level 7,
 counters), `layout/panes.tsv` (freeze, split, remove, read); the Excel answers L1 to L11 are copied into them as the
 golden rows; every corpus workbook with a merge, a hidden row, an outline or a pane is read, written back unchanged
-(unmerge then merge the same range, hide then show, group then ungroup) and equals itself; `SUBTOTAL` over hidden rows
-(`corpus/excel/budget.xlsx` holds 8 of them) before and after; a piece 5 pair (insert rows into a collapsed group); one
+(unmerge then merge the same range, hide then show, group then ungroup): every such row first asserts the middle state (the `mergeCells`, `hidden` or `outlineLevel` it must hold, different from the start) and then that the end equals the start, so a call that does nothing fails the row; `SUBTOTAL` over hidden rows (the 8 `SUBTOTAL` formulas of the corpus) before and after; a piece 5 pair (insert rows into a collapsed group); one
 CLI and one Python smoke.
 **Oracle.** Blocking: L1, L3, L4, L6, L8. Not blocking: L2, L5, L7, L9 to L11, L29. Check C5 after the build.
 
 ### 10. Piece 10: filter and sort
 
 Two pull requests because they depend on different pieces and share only the model of the filter and its sort state:
-**10a** reads and writes the autofilter, its criteria and the hiding of rows; **10b** sorts. A table's own filter and
+**10a** reads the autofilter and its criteria, writes `Values`, `Custom` and `Blanks` and the hiding of rows; **10b** sorts. A table's own filter and
 sort buttons, and everything about the table's columns (header names, style, totals row, the `showButton` of a column) are
 **piece 7's**: this piece takes a table as a *target* of the same calls and writes only the `autoFilter` and `sortState` of
 its part through M8; it does not create tables, rename columns or draw anything of a table.
@@ -764,12 +763,10 @@ impl Worksheet<'_> {
 pub struct AutoFilter { pub range: CellRange, pub columns: Vec<ColumnFilter>, pub sort: Option<SortState> }
 pub struct ColumnFilter { pub column: u32, pub header: Option<String>, pub criterion: Criterion }   // column: 0-based, in the sheet
 pub enum Criterion {
-    Values { values: Vec<Value>, blanks: bool },                       // the dropdown's checked items; dates by day, month, year groups
+    Values { values: Vec<Value>, blanks: bool },                       // the dropdown's checked items; a date by its day
     Custom { first: Comparison, second: Option<(Join, Comparison)> },  // equals, not equals, >, >=, <, <=, begins, ends, contains, not contains
     Blanks, NonBlanks,
-    Top { top: bool, count: f64, percent: bool },                      // Top 10 / Bottom 10 items or percent
-    AboveAverage, BelowAverage,
-    Other { kind: String },                                            // colour, icon and date filters: read, kept, listed
+    Other { kind: String },                                            // top 10, averages, colour, icon, date filters: read, kept, listed, not written
 }
 pub struct Comparison { pub operator: Operator, pub operand: Value }  // Operator: Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, BeginsWith, EndsWith, Contains, NotContains
 pub enum Join { And, Or }
@@ -786,9 +783,9 @@ impl WorksheetMut<'_> {
 
 | Surface | Spelling |
 | --- | --- |
-| CLI | `filter FILE set RANGE`, `filter FILE show` (prints the range, criteria, hidden rows; `--json` schema 1), `filter FILE remove`, `filter FILE where COLUMN CRITERION` with `CRITERION` one of `--values "a,b" [--blanks]`, `--equals V`, `--not-equals V`, `--gt V`, `--ge V`, `--lt V`, `--le V` (up to two joined by `--and` / `--or`), `--begins V`, `--ends V`, `--contains V`, `--not-contains V`, `--blanks-only`, `--non-blanks`, `--top N`, `--bottom N` (`--percent`), `--above-average`, `--below-average`; `filter FILE clear [COLUMN]`, `filter FILE reapply`; every one takes `--table NAME` for a table's filter and `--sheet S`, `-o OUT`; `COLUMN` is a letter or `--header TEXT` |
-| Edit map | `{"autofilter": "A1:F20"}`, `{"filter": "C", "values": ["a", "b"], "blanks": false}`, `{"filter": "C", "gt": 100, "and_lt": 500}`, `{"filter": "B", "top": 10}`, `{"filter": "C", "clear": true}`, `{"filter": null}` removes, each with optional `"table"` |
-| Python | `ws.set_autofilter(range)`, `ws.autofilter(table=None) -> AutoFilter \| None`, `ws.set_filter(column, criterion, *, table=None) -> FilterOutcome`, `ws.clear_filter(column=None, *, table=None)`, `ws.reapply_filter(table=None)`, `ws.remove_autofilter(table=None)`; `column` is `"C"` or `("header", "Amount")`; `criterion` is a small class family (`Values([...], blanks=False)`, `Compare(">", 100)` with `and_` / `or_`, `Blanks()`, `Top(10, percent=False, bottom=False)`) with `Other` read only |
+| CLI | `filter FILE set RANGE`, `filter FILE show` (prints the range, criteria, hidden rows; `--json` schema 1), `filter FILE remove`, `filter FILE where COLUMN CRITERION` with `CRITERION` one of `--values "a,b" [--blanks]`, `--equals V`, `--not-equals V`, `--gt V`, `--ge V`, `--lt V`, `--le V` (up to two joined by `--and` / `--or`), `--begins V`, `--ends V`, `--contains V`, `--not-contains V`, `--blanks-only`, `--non-blanks`; `filter FILE clear [COLUMN]`, `filter FILE reapply`; every one takes `--table NAME` for a table's filter and `--sheet S`, `-o OUT`; `COLUMN` is a letter or `--header TEXT` |
+| Edit map | `{"autofilter": "A1:F20"}`, `{"filter": "C", "values": ["a", "b"], "blanks": false}`, `{"filter": "C", "gt": 100, "and_lt": 500}`, `{"filter": "C", "clear": true}`, `{"filter": null}` removes, each with optional `"table"` |
+| Python | `ws.set_autofilter(range)`, `ws.autofilter(table=None) -> AutoFilter \| None`, `ws.set_filter(column, criterion, *, table=None) -> FilterOutcome`, `ws.clear_filter(column=None, *, table=None)`, `ws.reapply_filter(table=None)`, `ws.remove_autofilter(table=None)`; `column` is `"C"` or `("header", "Amount")`; `criterion` is a small class family (`Values([...], blanks=False)`, `Compare(">", 100)` with `and_` / `or_`, `Blanks()`, `NonBlanks()`) with `Other` read only |
 
 **Rules.** *Proposed (L12 to L19)* unless a source is named.
 
@@ -796,15 +793,14 @@ impl WorksheetMut<'_> {
 | --- | --- | --- |
 | Where it lives | the sheet's `autoFilter` (one per sheet) or the table part's `autoFilter` (M8); the written `ref` covers the header and the body; a `filterColumn@colId` is the column's index inside it; at most one `filterColumn` per column, in column order | ECMA-376 18.3.1.2 |
 | `set_autofilter` | the first row of the range is the header, the range has at least one column; **refused** when the sheet already has an autofilter (`Data!A1:D20 has a filter: remove it first`), when the range touches a table (`a table has its own filter: use the table`), when a merge spans several body rows (as for a merge), when the range is a chartsheet's. Writes `autoFilter@ref`, and the hidden defined name `_xlnm._FilterDatabase` (`localSheetId` = the sheet, the absolute range) through piece 7's names list, as Excel does; a table's filter has no such name | proposed (L18) |
-| `remove_autofilter` | the element, the `_FilterDatabase` name and every hidden row of its body (hidden by hand inside it too: the file does not tell them apart, and Excel shows all when the filter goes) | proposed (L18, L16) |
-| Which values the criteria read | the value of each body cell **as the sheet shows it**: a formula's current value (piece 2 keeps it), a number through its number format. Values lists compare the displayed text, ignoring case, and match what `filter@val` holds; a date-formatted column writes `dateGroupItem` at the finest level chosen (day, else month, else year); blanks are `filter@blank` and an empty text from a formula counts as blank | proposed (L12) |
+| `remove_autofilter` | the element, the `_FilterDatabase` name and every hidden row of its body (hidden by hand inside it too: the file does not tell them apart, and Excel shows all when the filter goes) **except the rows a collapsed outline hides**, which stay hidden with their `collapsed` flag | proposed (L18, L16) |
+| Which values the criteria read | the value of each body cell **as the sheet shows it**: a formula's current value (piece 2 keeps it; stale ones: see below), a number through its number format. Values lists compare the displayed text, ignoring case, and match what `filter@val` holds (`filter` has only `val`); a date-formatted column writes one `dateGroupItem` per chosen day (a child of `filters`, with `dateTimeGrouping="day"`); blanks are `filters@blank="1"` (an attribute of `filters`, not of `filter`) and an empty text from a formula counts as blank | proposed (L12) |
 | Custom comparisons | numbers compare as numbers, text through **functions-A's criteria matcher** (`COUNTIF`'s: case-insensitive, `*` `?` `~`, operators), so `begins with x` is `equal` `x*`, `contains` `*x*`, `not contains` `notEqual` `*x*` as the file stores them; booleans and errors match only themselves; a text cell never satisfies a numeric comparison; the empty cell satisfies only `notEqual` and the blank criteria | proposed (L13) |
-| `Blanks` and `NonBlanks` | `filter blank="1"` alone, and `customFilter notEqual " "` (Excel's own spelling of "non-blanks"); the difference with a space text is read in L13 | proposed (L13) |
-| Top and bottom | the first `count` items (or `count` percent of the rows, rounded as L14 says) by number among the numeric cells of the column, ties at the cut included (so more rows than `count` may show); text, blanks and errors never pass; written as `top10` with `top`, `percent`, `val` and the cut as `filterVal`. Evaluated over the rows the **other** columns' criteria leave (in the order of columns) or all rows: L14 | proposed (L14) |
-| Above and below average | `dynamicFilter type="aboveAverage"` / `belowAverage` with `val` the average of the column's numeric cells, written; equal to the average passes neither | proposed (L15) |
-| Colour, icon, date filters (`colorFilter`, `iconFilter`, `dynamicFilter` of dates) | **not written** (a colour filter must read the fill after conditional formats, a date filter the clock). Read as `Other`, kept byte for byte, and counted in the outcome; a call that would reapply or clear while one is present **refuses** that filter alone (`column C has a colour filter: clear it from Excel, or clear_filter(C)`), `clear_filter` of that column removes it | decided |
-| Applying | `set_filter`, `clear_filter` and `reapply_filter` end with the application: each body row is shown when it passes **every** column's criterion and hidden otherwise (`hidden="1"` on a written row, a row created when missing); all body rows are re-evaluated, a row hidden by hand that passes becomes visible; rows outside the range and the header never change; the range's outline levels stay. A criterion cannot be written without being applied: the file would hold a filter and rows that disagree | proposed (L16) |
-| Editing after a filter | an edit of a cell does **not** change the hidden rows (Excel keeps them until Reapply); `reapply_filter` is the call, | proposed (L16) |
+| `Blanks` and `NonBlanks` | `filters blank="1"` with no `filter` child, and `customFilter notEqual " "` (Excel's own spelling of "non-blanks"); the difference with a space text is read in L13 | proposed (L13) |
+| Top and bottom, averages, colour, icon and date filters (`top10`, `dynamicFilter`, `colorFilter`, `iconFilter`, a `dateGroupItem` above the day) | **not written, later** (maintainer's cut: a top 10 needs the other columns' order of evaluation, an average the whole column, a colour filter the fill after conditional formats, a date filter the clock; L14 and L15 stay in the kit for that later pull request). Read as `Other`, kept byte for byte, and counted in the outcome; a call that would reapply or clear while one is present **refuses** that filter alone (`column C has a colour filter: clear it from Excel, or clear_filter(C)`), `clear_filter` of that column removes it | decided |
+| Applying | `set_filter`, `clear_filter` and `reapply_filter` end with the application: each body row is shown when it passes **every** column's criterion and hidden otherwise (`hidden="1"` on a written row, a row created when missing); all body rows are re-evaluated, a row hidden by hand that passes becomes visible; **a row hidden by a collapsed outline stays hidden** (a body row with an outline level in a run whose summary row carries `collapsed="1"`: it is never shown by the filter, and the `collapsed` flags and levels are never changed by it); rows outside the range and the header never change. A criterion cannot be written without being applied: the file would hold a filter and rows that disagree | proposed (L16) |
+| Editing after a filter | an edit of a cell does **not** change the hidden rows (Excel keeps them until Reapply); `reapply_filter` is the call. | proposed (L16) |
+| Stale values | any call that evaluates a criterion (`set_filter`, `reapply_filter`, `clear_filter` while other criteria remain) reads the **current** value like sort's key: a body cell of a criterion's column whose value is stale or skipped (an uncomputed formula, set 1's stale rule before piece 2) is **refused**, naming it: the rows would be hidden on a guess | decided |
 | Cached values | `SUBTOTAL` 1 to 11 and 101 to 111 and `AGGREGATE` over the toggled rows are dirty (piece 9's hook); a hidden row's own formulas are unaffected | M6 |
 | Header | `Col::Header` finds the header cell text in the first row (the displayed text, case-insensitive); empty or duplicated headers are reachable by letter only; a header that is a number is its display text | proposed (L17) |
 | Table target | the same calls on `Target::Table(name)` read and write `autoFilter` of the part and the sheet's rows; `showButton` per column, the header names, the totals row are piece 7's; a table whose `autoFilter` is absent (filter buttons off) is turned on by `set_filter` as Excel does: the element is added | proposed (L19) |
@@ -812,14 +808,14 @@ impl WorksheetMut<'_> {
 **Cost.** The body rows of the range (the rows are read, not the other rows); one pass per column; a million-row range
 costs its cells, the same as `SUM`.
 **Refused**, each with its message: the cases above; a criterion on a column outside the range; more than two comparisons
-in a custom filter; `Top` with a count below 1 or a percent over 100; an `Other` criterion built by hand; a sheet with
+in a custom filter; an `Other` criterion built by hand; a sheet with
 `sheetProtection` that locks `autoFilter` is **not** a refusal (the library does not enforce protection, as piece 4).
 **Tests.** `filter/criteria.tsv`: column of cells (value, format), criterion, expected shown rows and the XML written,
-the Excel answers L12 to L16 copied in; one row per refusal; table target on `corpus/excel/budget.xlsx`'s `Expenses`;
+the Excel answers L12, L13 and L16 copied in; one row per refusal; table target on `corpus/excel/budget.xlsx`'s `Expenses`;
 every corpus workbook with an autofilter is read, its criteria listed, a `reapply` of a filter Excel saved equals the
-rows Excel saved hidden (except colour and date filters, listed); round trip (set, then remove) equals the original
-bytes; `SUBTOTAL` over a filtered column; one CLI and one Python smoke.
-**Oracle.** Blocking: L12 to L16, L18, L19. Not blocking: L17. Check C6 after the build.
+rows Excel saved hidden (except the criteria listed as `Other`); round trip (set, then remove) equals the original
+bytes, with the middle state asserted in the same row (the `autoFilter`, the criteria and the hidden rows written; a collapsed outline's rows still hidden after the removal); `SUBTOTAL` over a filtered column; one CLI and one Python smoke.
+**Oracle.** Blocking: L12, L13, L16, L18, L19. Not blocking: L14, L15 (kept for the later criteria), L17. Check C6 after the build.
 
 #### 10b. Sort
 
@@ -868,7 +864,7 @@ a filter's part goes through M8.
 **Tests.** `sort/order.tsv`: a column (typed cells), direction, case flag, expected order, the Excel answers L20 and L21
 copied in; `sort/formulas.tsv` (the L22 cases with the expected moved text and value); `sort/block.tsv` (what moves and
 what stays, filtered block, `sortState` written in the three places, refusals one per row); a sort of a corpus
-workbook's block, then the inverse sort: cells equal modulo formulas that read neighbouring rows (listed); a
+workbook's block against a **fixed expected order** written in the row (keys unique, or ties listed with their original order; the order must differ from the original, so a no-op fails; no inverse sort, which ties would break); a
 shared formula in a sorted block; a table sort on `budget.xlsx`'s `Expenses` (structured references stay valid,
 `calculatedColumnFormula` untouched); one CLI and one Python smoke.
 **Oracle.** Blocking: L20 to L25, L27. Not blocking: L26. Check C6 after the build.
@@ -915,44 +911,47 @@ displayed text at a width: `format_fitting`, rich runs, wrap), piece 9 (the `col
 this set (displayed values). The one conversion from characters to a stored width is **#725 piece 2's** (it replaces
 `grid.rs`'s 7-pixel `stored_column_width` for new code; set 1's `set_column_width` keeps its documented Windows
 conversion, L28 includes a column whose width was set both ways).
-**Tests.** `autofit/columns.tsv`: the strings and formats of L28 with Excel's width; a corpus workbook's columns autofitted
-equal their stored `bestFit` widths within the table's tolerance (`excel/budget.xlsx` has them); the substituted-font
-listing; one CLI and one Python smoke. **Oracle.** Blocking: L28. Check C7 after the build.
+**Tests.** `autofit/columns.tsv`: the strings and formats of L28 with Excel's width; no corpus workbook holds `bestFit` (checked on every file of `tests/corpus/files`), so the golden is L28's probes, saved by Excel for Mac (digit width 6),
+with a tolerance of one pixel of that model (1/6 character); widths written by Windows Excel (digit width 7) or another producer are never compared; the
+substituted-font listing; one CLI and one Python smoke. **Oracle.** Blocking: L28. Check C7 after the build.
 
 ### Plan of the addition
 
 | Piece | Pull request | Content | Needs | Checked by |
 | --- | --- | --- | --- | --- |
-| 9 | `feat(xlsx): merge cells, hide, group and split` | the writes above, the `cols` patch generalized, `Source::row_hidden`, panes read, `grid --json` panes | 4 (M8: the table ranges), 2 (M6 dirty), the reader pull request; L1, L3, L4, L6, L8 | the four tables, round trips, `SUBTOTAL` rows |
-| 10a | `feat(xlsx): autofilter and filter criteria` | read and write of the filter, the application, `_FilterDatabase`, the table target | 9 (hidden write path), 2 and 3A (values, **the criteria matcher made public** in `oxoffice-xlsx-calc::criteria`), 7 (the names list edit, the table part M8 through its API); L12 to L16, L18, L19 | `criteria.tsv`, corpus filters |
-| 10b | `feat(xlsx): sort a range, a filter or a table` | `sort`, `permute_rows` (M10), `sortState` | 10a (filter model, `sortState`), 5 (M5, M7, the cell holders), 4 (M2, which wraps `move_references`), 3 (the `SORT` comparer), 2 (values, dirty); L20 to L25, L27 | `order.tsv`, `formulas.tsv`, `block.tsv` |
+| 9 | `feat(xlsx): merge cells, hide, group and split` | the writes above, the `cols` patch generalized, panes read, `grid --json` panes; `Source::row_hidden` with the `SUBTOTAL` rows once 2 and 3 exist | **build: the reader pull request** (`HiddenBy`, `SheetFormat`, the dimension reads). Nothing else: the merge reads each table's `ref` from its `tableParts` target (a short read that M8 replaces when 4 lands), spill extents are the stored `ref` before 2, dirty marks use M6 (set 1's stale rule before 2), and `row_hidden` and its golden rows are added by whichever of 2, 3 and 9 lands last; L1, L3, L4, L6, L8 | the four tables, round trips, `SUBTOTAL` rows |
+| 10a | `feat(xlsx): autofilter and filter criteria` | read of every criterion, write of `Values`, `Custom`, `Blanks`; the application; `_FilterDatabase`; the table target | 9 (hidden write path, collapse), 2 and 3A (values, **the criteria matcher made public** in `oxoffice-xlsx-calc::criteria`); **sheet target: 7's names list edit, for `_FilterDatabase` only**; **table target: 4's M8 only** (it writes the part's `autoFilter`, nothing of 7's API); L12, L13, L16, L18, L19 | `criteria.tsv`, corpus filters |
+| 10b | `feat(xlsx): sort a range, a filter or a table` | `sort`, `permute_rows` (M10), `sortState` | 10a (filter model, `sortState`), 5 (M5, M7, the cell holders), 4 (M2, which wraps `move_references`; M8 for a table target), 3 (the `SORT` comparer), 2 (values, dirty); L20 to L25, L27 | `order.tsv`, `formulas.tsv`, `block.tsv` |
 | 11 | `feat(xlsx): fit a column to its content` | `autofit_columns` | 9, 2, #725 pieces 2 and 3; L28 | `columns.tsv` |
 
 ```
-4 (M8) ---> 9 layout ---> 10a filter ---> 10b sort <--- 5 rows/columns
-2, 3 -----------------------^                  ^------- 4 (M2)
-7 (names, tables) ----------^
+reader PR ---> 9 layout ---> 10a filter ---> 10b sort <--- 5 rows/columns
+2, 3A -----------------------^   ^   ^            ^------- 4 (M2, M8)
+4 (M8, table target) ------------+   |
+7 (names: _FilterDatabase) ----------+
 9 ---> 11 autofit <--- #725 pieces 2, 3
 ```
 
-9 and 10a can start when the Mac answers their blocking questions; 10b waits for 5 as a build (it can be written
+9 starts as soon as the reader pull request is merged and the Mac answers its blocking questions, in parallel with 4. 10a starts after 9 and when 2 and 3A offer values and the matcher (it can be built against its table target with 4's M8 alone); it **merges** with the sheet target after 7's names list, unless C6 shows Excel opens an autofilter without `_FilterDatabase`, in which case the name is added by 7's pull request or a follow-up. 10b waits for 5 as a build (it can be written
 beforehand on the branch of 5). Each piece carries its README rows and the skill text of the xlsx skill (one block for the
 layout verbs, one for filter and sort, with the refusals). `diff` keeps comparing merges; hidden rows, outlines, panes and
 filters are not compared (not planned).
 
-### Decided and to confirm in this addition
+### Decided in this addition (maintainer, review of #747)
 
 1. **Merging clears the other cells and reports them** (Excel's rule, without its dialog): the call returns the cleared
-   cells, the CLI and Python print them; no `confirm` flag. *To confirm: or refuse when a cleared cell holds content unless `discard=True`.*
+   cells, the CLI and Python print them; no `confirm` flag.
 2. **Hiding keeps the size, 0 stays refused** (L7 may turn 0 into a hide later).
 3. **Filtering always applies** (rows hidden in the same call), and an edit never reapplies it: Excel's two behaviours.
 4. **Sort takes the exact range, no expansion, and the header is said, not guessed.**
-5. **Colour, icon and date filters are read and kept, not written; sorting by colour or custom list and left to right are
-   not written** (listed, refused with a message). *To confirm: cheap colour filters (`cellColor` against the resolved fill)
-   could join 10a if the review wants them.*
+5. **Colour filters come later; colour, icon, date, top 10 and average filters are read and kept, not written; sorting by
+   colour or custom list and left to right are not written** (listed, refused with a message).
 6. **Piece 10 is two pull requests**, 10a and 10b, so the filter does not wait for the row machinery of piece 5.
 7. **Autofit is columns only, in this set, after #725 piece 3**; rows are `reset_row_height`.
 8. **`merge_cells` refuses a note, thread or hyperlink in a cleared cell** until L5 says what Excel does.
+9. **10a writes `Values`, `Custom` and `Blanks` only** (token budget): top and bottom, averages, colour, icon and date filters
+   are a later pull request, their questions L14 and L15 stay in the kit.
+10. **A filter never shows a row a collapsed outline hides, and refuses a stale value** like sort.
 
 ## Links
 
