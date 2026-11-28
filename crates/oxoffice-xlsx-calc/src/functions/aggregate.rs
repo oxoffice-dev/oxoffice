@@ -562,7 +562,7 @@ mod tests {
     use crate::memory::{Memory, at, show};
 
     #[test]
-    fn subtotal_from_101_leaves_out_hidden_rows_and_waits_for_a_source_that_cannot_tell() {
+    fn subtotal_leaves_out_hidden_rows_and_waits_for_a_source_that_cannot_tell() {
         let mut memory = Memory::new(&["Sheet1"]);
         memory.set("A1=1;A2=2;A3=4");
         memory.hidden_rows.push((0, 1));
@@ -608,7 +608,9 @@ mod tests {
         let blind = Blind(memory);
         let mut calc = crate::Calc::build(&blind);
         let outcome = calc.recalculate(&blind, &crate::memory::everything());
-        assert_eq!(outcome.skipped.len(), 1);
-        assert_eq!(outcome.skipped[0].cell, at("B1"));
+        // Filtered rows matter to every code, so both formulas wait.
+        let mut cells: Vec<_> = outcome.skipped.iter().map(|s| s.cell).collect();
+        cells.sort();
+        assert_eq!(cells, [at("B1"), at("B2")]);
     }
 }
