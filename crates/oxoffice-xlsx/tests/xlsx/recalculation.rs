@@ -374,3 +374,45 @@ fn a_workbook_excel_keeps_the_values_of_is_not_asked_to_calculate_on_open() {
     let read = Workbook::from_bytes(&saved).unwrap();
     assert!(read.sheet("Sheet1").unwrap().cell("C1").unwrap().stale);
 }
+
+#[test]
+fn a_sheet_renamed_or_moved_leaves_the_calculation_following_the_new_names() {
+    let wrap = |data: &str| {
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{data}</worksheet>"#
+        )
+    };
+    let first =
+        wrap(r#"<sheetData><row r="1"><c r="B1"><f>Sheet2!A1+1</f><v>2</v></c></row></sheetData>"#);
+    let second = wrap(r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#);
+    let mut workbook = crate::support::workbook_with_sheets(&[&first, &second], false);
+    workbook
+        .sheet_mut("Sheet2")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(6.0)
+    );
+    workbook.rename_sheet("Sheet2", "Data").unwrap();
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_value("A1", 7.0)
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(8.0)
+    );
+    workbook.move_sheet("Data", 0).unwrap();
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_value("A1", 9.0)
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(10.0)
+    );
+}

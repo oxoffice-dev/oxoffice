@@ -58,10 +58,10 @@ pub use forms::{check_stored, to_displayed, to_stored};
 pub use functions::{Function, Prefix, function};
 pub use lexer::{Token, TokenKind, tokenize};
 pub use mover::move_references;
+pub use reference::{MAX_COLUMNS, MAX_ROWS};
 pub use rewrite::{
     Change, Order, Rewritten, needs_quotes, quote_sheet_name, rewrite, rewrite_area, sheet_spans,
 };
-pub use reference::{MAX_COLUMNS, MAX_ROWS};
 
 /// A formula that cannot be read, or that Excel would repair, with a plain
 /// message and where in the formula it is.

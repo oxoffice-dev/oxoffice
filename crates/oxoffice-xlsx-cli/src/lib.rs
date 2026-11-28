@@ -54,6 +54,8 @@ impl From<OutputArgs> for Output {
             path: args.output,
             force: args.force,
             drop_cached_values: args.drop_cached_values,
+            // The sheet commands change no value.
+            no_calc: false,
             json: args.json,
         }
     }
