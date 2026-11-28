@@ -15,6 +15,10 @@ performance). See
   [`xlsx_families.py`](generate/xlsx_families.py), the raw OOXML the libraries
   lack in [`ooxml.py`](generate/ooxml.py) (Word) and at the top of
   `xlsx_families.py` (a shared formula).
+  Eight of them, `render-*.xlsx`, are layout probes for the xlsx render (#725), written by
+  [`generate/xlsx_render.py`](generate/xlsx_render.py), one rule per sheet; their Excel PDFs and
+  those of the other xlsx files are under [`../render/references/excel/`](../render/references/excel/),
+  described by [`../render/references.toml`](../render/references.toml).
 - `files/word/`, `files/powerpoint/`, `files/excel/`, `files/libreoffice/`,
   `files/google/`: the same sources opened and saved by each editor, written
   by [`generate/produce.py`](generate/produce.py), except `word/toc.docx`,

@@ -270,7 +270,11 @@ fn libreoffice_opens_every_edited_copy_and_calculates_what_an_edit_feeds_once_ca
     };
     let mut expected = Vec::new();
     let mut paths = Vec::new();
-    for file in corpus_workbooks() {
+    // The `render-*` workbooks (#725) are hand-made layout probes with none of these families' cells.
+    for file in corpus_workbooks()
+        .into_iter()
+        .filter(|file| !file.path.contains("/render-"))
+    {
         let name = file
             .path
             .rsplit('/')
