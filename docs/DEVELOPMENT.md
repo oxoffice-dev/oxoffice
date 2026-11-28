@@ -465,3 +465,4 @@ The code should stay easy to reason about from one file.
 - No new trait, generic parameter or feature flag without two users today.
 - No wrapper that only forwards. Smallest diff that solves the problem.
 - Match the conventions of the file you edit.
+- Excel for Mac oracle kits (what each answers, how to run, why actions fail): [tools/excel-oracle/README.md](../tools/excel-oracle/README.md).
