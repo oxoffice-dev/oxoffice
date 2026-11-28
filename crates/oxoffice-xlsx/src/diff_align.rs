@@ -226,7 +226,19 @@ fn align_hashes(a: &[u64], b: &[u64]) -> Alignment {
         ..Alignment::default()
     };
     let mut cursor = 0u32;
-    for step in &steps {
+    let mut shift = 0i64;
+    // Rows added or dropped after the last row the versions share move
+    // nothing: their cells are added or removed, not their rows.
+    let last_shared = steps
+        .iter()
+        .rposition(|step| matches!(step, Step::Same(..)));
+    for (at, step) in steps.iter().enumerate() {
+        if last_shared.is_none_or(|last| at > last) {
+            if let Step::Removed(old) = *step {
+                alignment.to_new[old] = u32::try_from(old as i64 + shift).ok();
+            }
+            continue;
+        }
         match *step {
             Step::Same(old, new) => {
                 alignment.to_new[old] = Some(new as u32);
@@ -241,6 +253,7 @@ fn align_hashes(a: &[u64], b: &[u64]) -> Alignment {
                     Some((false, at, count)) if *at == cursor => *count += 1,
                     _ => alignment.ops.push((false, cursor, 1)),
                 }
+                shift -= 1;
             }
             Step::Inserted(new) => {
                 alignment.inserted_rows[new] = true;
@@ -253,6 +266,7 @@ fn align_hashes(a: &[u64], b: &[u64]) -> Alignment {
                     _ => alignment.ops.push((true, cursor, 1)),
                 }
                 cursor += 1;
+                shift += 1;
             }
         }
     }
@@ -303,6 +317,12 @@ mod tests {
             case(&["a", "b", "c"], &["a", "B", "c"]),
             (vec![], vec![], vec![])
         );
+        // Rows added or dropped at the end move nothing.
+        assert_eq!(
+            case(&["a", "b"], &["a", "b", "c", "d"]),
+            (vec![], vec![], vec![])
+        );
+        assert_eq!(case(&["a", "b", "c"], &["a"]), (vec![], vec![], vec![]));
         // An edit and an insertion in one gap: the first rows pair, the last is new.
         assert_eq!(
             case(&["a", "b", "c"], &["a", "B", "y", "c"]),

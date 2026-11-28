@@ -143,7 +143,12 @@ impl Workbook {
                 });
             }
             if root != before {
-                let head = &bytes_of(part)?[..root_start(bytes_of(part)?)];
+                let source = bytes_of(part)?;
+                let start = oxoffice_core::xml_element::root_element_span(source)
+                    .map_err(|error| malformed(part, error))?
+                    .start_tag
+                    .start;
+                let head = &source[..start];
                 let mut out = head.to_vec();
                 root.write(&mut out);
                 plan.parts.insert(part.clone(), out);
@@ -603,23 +608,5 @@ impl Workbook {
             }
         }
         Ok(())
-    }
-}
-
-/// Where the root element of a part starts: after the declaration.
-fn root_start(xml: &[u8]) -> usize {
-    let mut at = 0;
-    loop {
-        while xml.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
-        if xml[at..].starts_with(b"<?") {
-            match xml[at..].windows(2).position(|window| window == b"?>") {
-                Some(end) => at += end + 2,
-                None => return at,
-            }
-        } else {
-            return at;
-        }
     }
 }

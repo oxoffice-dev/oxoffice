@@ -43,7 +43,9 @@ const RELATIONSHIP_ATTRIBUTES: [&str; 6] = ["embed", "id", "link", "pict", "dm",
 
 /// The drawing `xml` after the change `geometry` says.
 pub fn shift_anchors(xml: &[u8], geometry: &Geometry<'_>) -> Result<Anchored, OxmlError> {
-    let head_end = root_start(xml);
+    let head_end = oxoffice_core::xml_element::root_element_span(xml)?
+        .start_tag
+        .start;
     let mut root = Element::parse(xml)?;
     let mut found = Anchored::default();
     let mut changed = false;
@@ -54,29 +56,6 @@ pub fn shift_anchors(xml: &[u8], geometry: &Geometry<'_>) -> Result<Anchored, Ox
         found.xml = Some(out);
     }
     Ok(found)
-}
-
-/// Where the root element starts: after the declaration and white space.
-fn root_start(xml: &[u8]) -> usize {
-    let mut at = 0;
-    loop {
-        while xml.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
-        if xml[at..].starts_with(b"<?") || xml[at..].starts_with(b"<!--") {
-            let close: &[u8] = if xml[at..].starts_with(b"<?") {
-                b"?>"
-            } else {
-                b"-->"
-            };
-            match xml[at..].windows(close.len()).position(|w| w == close) {
-                Some(end) => at += end + close.len(),
-                None => return at,
-            }
-        } else {
-            return at;
-        }
-    }
 }
 
 fn shift_children(
