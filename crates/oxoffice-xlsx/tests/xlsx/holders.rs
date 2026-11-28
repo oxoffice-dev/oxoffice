@@ -268,3 +268,120 @@ fn every_holder_follows_a_rename_and_a_removal_as_its_entry_says() {
         }
     }
 }
+
+/// The holders only a related part reaches (a note, a shape, a pivot table's
+/// location, the changed sheet's own table, panes and breaks, column spans,
+/// links of shapes): `rows-columns.tsv` and the corpus tests cover them.
+const GRID_COVERED_ELSEWHERE: [(&str, &str); 22] = [
+    ("comments", "comment"),
+    ("threadedComments", "threadedComment"),
+    ("vmlDrawing", "Row"),
+    ("vmlDrawing", "Column"),
+    ("vmlDrawing", "Anchor"),
+    ("drawing", "col"),
+    ("drawing", "row"),
+    ("pivotTable", "location"),
+    ("table", "table"),
+    ("table", "autoFilter"),
+    ("table", "sortState"),
+    ("table", "sortCondition"),
+    ("table", "tableColumn"),
+    ("worksheet", "pane"),
+    ("worksheet", "dimension"),
+    ("worksheet", "col"),
+    ("worksheet", "row"),
+    ("worksheet", "brk"),
+    ("relationship", "Relationship"),
+    ("worksheet", "sheetView"),
+    ("worksheet", "selection"),
+    ("workbook", "workbookView"),
+];
+
+/// One snippet per holder that a change of rows or columns rewrites, through
+/// an insertion and a deletion of the second row (column).
+#[test]
+fn every_holder_follows_inserted_and_deleted_rows_and_columns_as_its_entry_says() {
+    use oxoffice_xlsx::holders::Action;
+    let registry = registry();
+    let mut covered = BTreeSet::new();
+    for line in include_str!("holder-grid-cases.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let [
+            kind,
+            element,
+            attribute,
+            sheet,
+            axis,
+            snippet,
+            inserted,
+            deleted,
+        ] = line.split('\t').collect::<Vec<_>>()[..]
+        else {
+            panic!("{line}");
+        };
+        let attribute = (attribute != "-").then(|| attribute.to_owned());
+        assert!(
+            registry
+                .holders_of(kind)
+                .any(|holder| holder.element == element && holder.attribute == attribute),
+            "no holder for {line}"
+        );
+        covered.insert((kind.to_owned(), element.to_owned(), attribute.clone()));
+        for (change, expected) in [("insert", inserted), ("delete", deleted)] {
+            let mut workbook = with_snippet(kind, snippet);
+            let mut target = workbook.sheet_mut(sheet).unwrap();
+            let result = match (change, axis) {
+                ("insert", "rows") => target.insert_rows("2"),
+                ("delete", "rows") => target.delete_rows("2"),
+                ("insert", _) => target.insert_columns("B"),
+                _ => target.delete_columns("B"),
+            };
+            let case = format!("{kind}/{element}@{attribute:?} {change} {axis}");
+            if expected == "refused" {
+                let error = result.expect_err(&case).to_string();
+                assert!(error.contains("cannot"), "{case}: {error}");
+                continue;
+            }
+            result.unwrap_or_else(|error| panic!("{case}: {error}"));
+            let parts = package_parts(&workbook.to_bytes().unwrap());
+            let part = match kind {
+                "worksheet" => "xl/worksheets/sheet1.xml",
+                "workbook" => "xl/workbook.xml",
+                _ => "xl/test/part1.xml",
+            };
+            let text = String::from_utf8(parts[part].clone())
+                .unwrap()
+                .replace("&apos;", "'")
+                .replace("&gt;", ">");
+            assert!(
+                text.contains(expected),
+                "{case}: {expected} is not in {text}"
+            );
+        }
+    }
+    for holder in &registry.holders {
+        let changes = |action: Action| {
+            matches!(
+                action,
+                Action::Rewritten | Action::Removed | Action::Refuses
+            )
+        };
+        if !(changes(holder.rows) || changes(holder.columns)) {
+            continue;
+        }
+        let key = (
+            holder.part.clone(),
+            holder.element.clone(),
+            holder.attribute.clone(),
+        );
+        assert!(
+            covered.contains(&key)
+                || GRID_COVERED_ELSEWHERE
+                    .iter()
+                    .any(|(part, element)| *part == key.0 && *element == key.1),
+            "no case for {key:?} in holder-grid-cases.tsv"
+        );
+    }
+}

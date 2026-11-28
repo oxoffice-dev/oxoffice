@@ -1,5 +1,6 @@
 //! What changed between two versions of a workbook: sheets, cells (values and
-//! formulas), comments and merged ranges.
+//! formulas), comments, merged ranges and the rows inserted or deleted
+//! between them.
 //!
 //! Everything is read through the facade as it stands: a cell's cached value
 //! is never recomputed, so a copy saved by another producer differs where its
@@ -7,10 +8,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oxoffice_xlsx_formula::{Change, Order, rewrite, rewrite_area};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 use serde_json::{Map, Value as Json, json};
 
-use crate::{Cell, Comment, Error, Result, SheetKind, SheetState, Value, Workbook, Worksheet};
+use crate::diff_align::{self, Alignment, RowOp};
+use crate::{Cell, Error, Result, SheetKind, SheetState, Value, Workbook, Worksheet};
 
 /// The most changes a [`Diff`] lists; its [`Summary`] counts all.
 pub const MAX_LISTED_CHANGES: usize = 100_000;
@@ -21,6 +24,47 @@ pub struct DiffOptions {
     /// Compare only the sheets with these names (in either workbook, in any
     /// case); every sheet when `None` or empty.
     pub sheets: Option<Vec<String>>,
+    /// How rows inserted or deleted between the versions are read.
+    pub align: Align,
+}
+
+/// How [`diff`] reads rows inserted or deleted between two versions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    /// Rows are aligned (a longest common subsequence over a hash of what
+    /// each holds): a row inserted or deleted is one change, the cells below
+    /// it do not all read as changed, and the old formulas are read with the
+    /// rows moved.
+    #[default]
+    Auto,
+    /// A cell is compared with the cell at its address.
+    None,
+}
+
+/// Rows inserted into, or deleted from, a sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RowChangeKind {
+    Inserted,
+    Removed,
+}
+
+impl RowChangeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RowChangeKind::Inserted => "rows_inserted",
+            RowChangeKind::Removed => "rows_removed",
+        }
+    }
+}
+
+/// A run of rows inserted (in the new sheet) or removed (in the old one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowChange {
+    pub sheet: String,
+    pub kind: RowChangeKind,
+    /// The first row of the run, 0-based.
+    pub first: u32,
+    pub count: u32,
 }
 
 /// A change to the sheets of a workbook.
@@ -172,6 +216,7 @@ pub struct Summary {
     pub cells: usize,
     pub comments: usize,
     pub merges: usize,
+    pub rows: usize,
     /// Of `cells`, those that are `recalculated`.
     pub recalculated: usize,
     /// Some changes are counted and not listed.
@@ -181,7 +226,7 @@ pub struct Summary {
 impl Summary {
     /// Every change counted.
     pub fn total(&self) -> usize {
-        self.sheets + self.cells + self.comments + self.merges
+        self.sheets + self.cells + self.comments + self.merges + self.rows
     }
 }
 
@@ -192,6 +237,7 @@ pub struct Diff {
     pub cells: Vec<CellChange>,
     pub comments: Vec<CommentChange>,
     pub merges: Vec<MergeChange>,
+    pub rows: Vec<RowChange>,
     pub summary: Summary,
 }
 
@@ -245,6 +291,7 @@ impl Diff {
                 "cells": self.summary.cells,
                 "comments": self.summary.comments,
                 "merges": self.summary.merges,
+                "rows": self.summary.rows,
                 "recalculated": self.summary.recalculated,
                 "truncated": self.summary.truncated,
             },
@@ -268,6 +315,12 @@ impl Diff {
                 "sheet": change.sheet,
                 "range": change.range.to_string(),
                 "kind": change.kind.as_str(),
+            })).collect::<Vec<_>>(),
+            "rows": self.rows.iter().map(|change| json!({
+                "sheet": change.sheet,
+                "kind": change.kind.as_str(),
+                "first": change.first + 1,
+                "count": change.count,
             })).collect::<Vec<_>>(),
         });
         serde_json::to_string_pretty(&record).expect("JSON of strings and numbers")
@@ -318,6 +371,38 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
     };
     let pairs = match_sheets(old, new);
     let moved = moved_sheets(&pairs);
+    // The cells of each matched pair, and the rows the two versions share.
+    let mut matched: BTreeMap<usize, Alignment> = BTreeMap::new();
+    let mut row_ops: Vec<(String, RowOp)> = Vec::new();
+    for (index, pair) in pairs.iter().enumerate() {
+        let (Some(before), Some(after)) = (pair.old, pair.new) else {
+            continue;
+        };
+        if !selected(pair)
+            || before.kind() != SheetKind::Worksheet
+            || after.kind() != SheetKind::Worksheet
+        {
+            continue;
+        }
+        let (cells_before, cells_after) = (read_cells(before)?, read_cells(after)?);
+        let rows = |cells: &BTreeMap<CellRef, Cell>| {
+            cells.keys().next_back().map_or(0, |at| at.row as usize + 1)
+        };
+        let (rows_before, rows_after) = (rows(&cells_before), rows(&cells_after));
+        let alignment = match options.align {
+            Align::Auto => diff_align::align(&cells_before, &cells_after, rows_before, rows_after),
+            Align::None => Alignment::none(rows_before),
+        };
+        row_ops.extend(
+            alignment
+                .ops
+                .iter()
+                .map(|op| (before.name().to_owned(), *op)),
+        );
+        // Only the alignment is kept: the cells are read again, a sheet at
+        // a time, so that the memory stays that of one sheet.
+        matched.insert(index, alignment);
+    }
     for (index, pair) in pairs.iter().enumerate() {
         if !selected(pair) {
             continue;
@@ -326,14 +411,74 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
         let (Some(before), Some(after)) = (pair.old, pair.new) else {
             continue;
         };
-        if before.kind() != SheetKind::Worksheet || after.kind() != SheetKind::Worksheet {
+        let Some(alignment) = matched.get(&index) else {
             continue;
+        };
+        for (kind, runs) in [
+            (RowChangeKind::Removed, &alignment.removed),
+            (RowChangeKind::Inserted, &alignment.inserted),
+        ] {
+            for &(first, count) in runs {
+                out.rows(RowChange {
+                    sheet: after.name().to_owned(),
+                    kind,
+                    first,
+                    count,
+                });
+            }
         }
-        cell_changes(before, after, &mut out)?;
-        comment_changes(before, after, &mut out)?;
-        merge_changes(before, after, &mut out)?;
+        let (cells_before, cells_after) = (read_cells(before)?, read_cells(after)?);
+        cell_changes(
+            before,
+            after,
+            &Matched {
+                before: cells_before,
+                after: cells_after,
+                alignment,
+            },
+            &row_ops,
+            &mut out,
+        );
+        comment_changes(before, after, alignment, &mut out)?;
+        merge_changes(before, after, &row_ops, &mut out)?;
     }
     Ok(out.diff)
+}
+
+/// The cells of a matched pair of sheets and the rows they share.
+struct Matched<'a> {
+    before: BTreeMap<CellRef, Cell>,
+    after: BTreeMap<CellRef, Cell>,
+    alignment: &'a Alignment,
+}
+
+fn read_cells(sheet: Worksheet<'_>) -> Result<BTreeMap<CellRef, Cell>> {
+    Ok(match sheet.used_range()? {
+        Some(used) => sheet
+            .cells_in(used)?
+            .into_iter()
+            .map(|cell| (cell.address, cell))
+            .collect(),
+        None => BTreeMap::new(),
+    })
+}
+
+/// A formula of the old workbook, written on `home`, as the rows inserted
+/// and deleted between the versions leave it.
+fn old_formula(home: &str, formula: &str, row_ops: &[(String, RowOp)]) -> String {
+    let mut text = formula.to_owned();
+    for (sheet, (insert, at, count)) in row_ops {
+        let (at, count) = (*at, *count);
+        let change = if *insert {
+            Change::InsertRows { sheet, at, count }
+        } else {
+            Change::DeleteRows { sheet, at, count }
+        };
+        if let Ok(rewritten) = rewrite(&text, home, &Order(&[]), &change) {
+            text = rewritten.text;
+        }
+    }
+    text
 }
 
 /// A sheet of the old workbook and the one of the new workbook it is.
@@ -506,19 +651,29 @@ fn same_value(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn cell_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result<()> {
-    let read = |sheet: Worksheet<'_>| -> Result<BTreeMap<CellRef, Cell>> {
-        Ok(match sheet.used_range()? {
-            Some(used) => sheet
-                .cells_in(used)?
-                .into_iter()
-                .map(|cell| (cell.address, cell))
-                .collect(),
-            None => BTreeMap::new(),
-        })
-    };
-    let (before, after) = (read(old)?, read(new)?);
-    let addresses: BTreeSet<CellRef> = before.keys().chain(after.keys()).copied().collect();
+fn cell_changes(
+    old: Worksheet<'_>,
+    new: Worksheet<'_>,
+    matched: &Matched<'_>,
+    row_ops: &[(String, RowOp)],
+    out: &mut Out,
+) {
+    // The cells of both versions by their address in the new sheet; those of
+    // a row inserted or deleted are the row's change, not their own.
+    let mut cells: BTreeMap<CellRef, (Option<&Cell>, Option<&Cell>)> = BTreeMap::new();
+    for (address, cell) in &matched.before {
+        if let Some(row) = matched.alignment.new_row(address.row) {
+            cells
+                .entry(CellRef::new(row, address.column))
+                .or_default()
+                .0 = Some(cell);
+        }
+    }
+    for (address, cell) in &matched.after {
+        if !matched.alignment.row_was_inserted(address.row) {
+            cells.entry(*address).or_default().1 = Some(cell);
+        }
+    }
     let sheet = new.name();
     let change = |address: CellRef, kind| CellChange {
         sheet: sheet.to_owned(),
@@ -530,30 +685,34 @@ fn cell_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result
         new_formula: None,
         recalculated: false,
     };
-    for address in addresses {
-        match (before.get(&address), after.get(&address)) {
-            (Some(old), None) => out.cell(CellChange {
-                old: Some(old.value.clone()),
-                old_formula: old.formula.clone(),
+    for (address, pair) in cells {
+        match pair {
+            (Some(old_cell), None) => out.cell(CellChange {
+                old: Some(old_cell.value.clone()),
+                old_formula: old_cell.formula.clone(),
                 ..change(address, CellChangeKind::Removed)
             }),
-            (None, Some(new)) => out.cell(CellChange {
-                new: Some(new.value.clone()),
-                new_formula: new.formula.clone(),
+            (None, Some(new_cell)) => out.cell(CellChange {
+                new: Some(new_cell.value.clone()),
+                new_formula: new_cell.formula.clone(),
                 ..change(address, CellChangeKind::Added)
             }),
-            (Some(old), Some(new)) => {
-                if !same_formula(old.formula.as_deref(), new.formula.as_deref()) {
+            (Some(old_cell), Some(new_cell)) => {
+                let moved_formula = old_cell
+                    .formula
+                    .as_deref()
+                    .map(|formula| old_formula(old.name(), formula, row_ops));
+                if !same_formula(moved_formula.as_deref(), new_cell.formula.as_deref()) {
                     out.cell(CellChange {
-                        old_formula: old.formula.clone(),
-                        new_formula: new.formula.clone(),
+                        old_formula: old_cell.formula.clone(),
+                        new_formula: new_cell.formula.clone(),
                         ..change(address, CellChangeKind::Formula)
                     });
-                } else if !same_value(&old.value, &new.value) {
+                } else if !same_value(&old_cell.value, &new_cell.value) {
                     out.cell(CellChange {
-                        old: Some(old.value.clone()),
-                        new: Some(new.value.clone()),
-                        recalculated: old.formula.is_some(),
+                        old: Some(old_cell.value.clone()),
+                        new: Some(new_cell.value.clone()),
+                        recalculated: old_cell.formula.is_some(),
                         ..change(address, CellChangeKind::Value)
                     });
                 }
@@ -561,13 +720,30 @@ fn cell_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result
             (None, None) => {}
         }
     }
-    Ok(())
 }
 
-fn comment_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result<()> {
-    let key = |comment: &Comment| (comment.address, comment.kind.as_str());
-    let before: BTreeMap<_, _> = old.comments()?.into_iter().map(|c| (key(&c), c)).collect();
-    let after: BTreeMap<_, _> = new.comments()?.into_iter().map(|c| (key(&c), c)).collect();
+fn comment_changes(
+    old: Worksheet<'_>,
+    new: Worksheet<'_>,
+    alignment: &Alignment,
+    out: &mut Out,
+) -> Result<()> {
+    // A comment is on a cell: of the old sheet, at the row it is now; those
+    // of a row that was inserted or deleted are the row's change.
+    let before: BTreeMap<_, _> = old
+        .comments()?
+        .into_iter()
+        .filter_map(|mut comment| {
+            comment.address.row = alignment.new_row(comment.address.row)?;
+            Some(((comment.address, comment.kind.as_str()), comment))
+        })
+        .collect();
+    let after: BTreeMap<_, _> = new
+        .comments()?
+        .into_iter()
+        .filter(|comment| !alignment.row_was_inserted(comment.address.row))
+        .map(|comment| ((comment.address, comment.kind.as_str()), comment))
+        .collect();
     let sheet = new.name();
     let change = |address: CellRef,
                   kind,
@@ -648,11 +824,38 @@ fn comment_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Res
     Ok(())
 }
 
-fn merge_changes(old: Worksheet<'_>, new: Worksheet<'_>, out: &mut Out) -> Result<()> {
+fn merge_changes(
+    old: Worksheet<'_>,
+    new: Worksheet<'_>,
+    row_ops: &[(String, RowOp)],
+    out: &mut Out,
+) -> Result<()> {
     let key = |range: &CellRange| (range.first, range.last);
+    // The old merges with the rows inserted and deleted between the versions.
+    let moved = |range: CellRange| -> Option<CellRange> {
+        let mut text = range.to_string();
+        for (sheet, (insert, at, count)) in row_ops {
+            if !sheet.eq_ignore_ascii_case(old.name()) {
+                continue;
+            }
+            let (at, count) = (*at, *count);
+            let change = if *insert {
+                Change::InsertRows { sheet, at, count }
+            } else {
+                Change::DeleteRows { sheet, at, count }
+            };
+            let rewritten = rewrite_area(&text, sheet, &change).ok()?;
+            if rewritten.text.is_empty() {
+                return None;
+            }
+            text = rewritten.text;
+        }
+        CellRange::parse(&text)
+    };
     let before: BTreeMap<_, _> = old
         .merged_ranges()?
         .into_iter()
+        .filter_map(moved)
         .map(|r| (key(&r), r))
         .collect();
     let after: BTreeMap<_, _> = new
@@ -693,7 +896,11 @@ struct Out {
 impl Out {
     fn listed(&self) -> usize {
         let diff = &self.diff;
-        diff.sheets.len() + diff.cells.len() + diff.comments.len() + diff.merges.len()
+        diff.sheets.len()
+            + diff.cells.len()
+            + diff.comments.len()
+            + diff.merges.len()
+            + diff.rows.len()
     }
 
     /// Whether one more change may be listed; counts it as truncated if not.
@@ -722,6 +929,13 @@ impl Out {
         self.diff.summary.comments += 1;
         if self.room() {
             self.diff.comments.push(change);
+        }
+    }
+
+    fn rows(&mut self, change: RowChange) {
+        self.diff.summary.rows += 1;
+        if self.room() {
+            self.diff.rows.push(change);
         }
     }
 

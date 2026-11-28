@@ -175,7 +175,7 @@ fn holders(workbook: &Workbook) -> Vec<(String, String)> {
 
 /// Every internal relationship of a package names a part it holds, every
 /// part has a content type, and the workbook opens again.
-fn assert_valid(workbook: &Workbook, case: &str) {
+pub(crate) fn assert_valid(workbook: &Workbook, case: &str) {
     let bytes = workbook.to_bytes().unwrap();
     let parts = package_parts(&bytes);
     let content_types = text_of(&parts, "[Content_Types].xml");

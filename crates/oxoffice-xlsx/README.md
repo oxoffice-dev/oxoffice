@@ -54,6 +54,19 @@ Transitional or Strict Open XML.
   sheet), its parts and tables go with it, the names scoped to the sheets
   after it and the tab the workbook opens on follow the sheets; a change
   that cannot be made whole is refused and changes nothing.
+- Rows and columns inserted and deleted (`insert_rows("5:6")`,
+  `delete_rows`, `insert_columns("C:D")`, `delete_columns`, named as
+  Excel's selection names them): formulas and shared formulas (a group stays
+  one while its cells read what they read), array formulas, merges,
+  validations and conditional formats (cut into rules where their relative
+  formulas stop reading the same cells), names, tables, hyperlinks, drawing
+  anchors, notes and threads with their shapes, charts, pivot tables, the
+  filter, the print area, panes, breaks, row and column properties follow, as
+  Excel's own answers say; the new rows and columns take the format of the
+  row above and the column to the left. A change that cannot be made whole
+  (rows through an array formula, a table's header, content pushed off the
+  sheet, a pivot table cut, a form control below) is refused and changes
+  nothing. `diff` aligns rows inserted or deleted between two versions.
 - A new workbook, `Workbook::new()`: one empty sheet, Calibri 11 under the
   Office 2013-2022 theme, the same bytes every time. `add_sheet` adds a
   sheet after the others under Excel's naming rules, `set_column_width`,

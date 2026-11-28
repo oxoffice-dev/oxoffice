@@ -254,8 +254,14 @@ mod tests {
         assert!(registry.holders.len() > 50);
         for holder in &registry.holders {
             let name = format!("{}/{}@{:?}", holder.part, holder.element, holder.attribute);
-            // The three changes of piece 4 are all written.
-            for action in [holder.rename, holder.remove, holder.moves] {
+            // Every change is written.
+            for action in [
+                holder.rename,
+                holder.remove,
+                holder.moves,
+                holder.rows,
+                holder.columns,
+            ] {
                 assert_ne!(action, Action::Todo, "{name}");
             }
             // A holder of a part kind the registry knows.

@@ -67,11 +67,13 @@ mod comments;
 mod cond_format;
 mod csv_import;
 mod diff;
+mod diff_align;
 mod dimensions;
 mod edit;
 mod filter;
 mod format;
 mod grid;
+mod grid_ops;
 pub mod holders;
 mod layout;
 mod names;
@@ -107,8 +109,9 @@ pub use comments::{Comment, CommentKind, Reply};
 pub use cond_format::{ConditionalFormat, Rule, TextMatch};
 pub use csv_import::CsvImport;
 pub use diff::{
-    CellChange, CellChangeKind, CommentChange, CommentChangeKind, Diff, DiffOptions, MergeChange,
-    MergeChangeKind, SheetChange, SheetChangeKind, Summary, diff,
+    Align, CellChange, CellChangeKind, CommentChange, CommentChangeKind, Diff, DiffOptions,
+    MergeChange, MergeChangeKind, RowChange, RowChangeKind, SheetChange, SheetChangeKind, Summary,
+    diff,
 };
 pub use dimensions::{ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat};
 pub use edit::WorksheetMut;

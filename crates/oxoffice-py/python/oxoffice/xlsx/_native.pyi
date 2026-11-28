@@ -288,6 +288,26 @@ class Worksheet:
         ``ValueError``, a sheet that holds no cells ``XlsxError``.
         """
 
+    def insert_rows(self, rows: str) -> None:
+        """Inserts rows before the rows ``rows`` names: ``"5"`` or ``"5:6"`` (two rows).
+
+        Every reference follows: formulas, names, tables, merges, validations, conditional formats, links, shapes,
+        notes, the filter, panes and breaks. The new rows take the formats of the row above. A change that cannot
+        be made whole (rows through an array formula or a data table, a table's header cut, content pushed off the
+        sheet, a pivot table cut, form controls below) raises ``XlsxError`` and changes nothing; a span that is
+        not rows raises ``ValueError``.
+        """
+
+    def delete_rows(self, rows: str) -> None:
+        """Deletes the rows ``rows`` names; a reference to a deleted row becomes ``#REF!``. See ``insert_rows``."""
+
+    def insert_columns(self, columns: str) -> None:
+        """Inserts columns before the columns ``columns`` names: ``"C"`` or ``"C:D"``. The new columns take the
+        width (when it was set), format and outline of the column to their left. See ``insert_rows``."""
+
+    def delete_columns(self, columns: str) -> None:
+        """Deletes the columns ``columns`` names; a reference to a deleted column becomes ``#REF!``."""
+
     def set_row_height(self, rows: str, height: float) -> None:
         """Sets the height of rows, in points: ``"3"`` or ``"2:5"``.
 
@@ -1069,7 +1089,7 @@ class PageSetup:
     def print_titles(self) -> str | None: ...
 
 
-def diff_json(old: object, new: object, sheets: list[str] | None = None) -> str: ...
+def diff_json(old: object, new: object, sheets: list[str] | None = None, align: str = "auto") -> str: ...
 
 
 class SheetFormat:

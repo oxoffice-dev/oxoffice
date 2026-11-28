@@ -29,6 +29,10 @@ is kept as written.
 - Byte-level rewriting of the texts and attributes of a part found by their
   element names (`texts`), and of the references of a chart (`chart_refs`),
   the rest of the part untouched.
+- Rows and columns inserted or deleted, at the byte level: a row renumbered
+  with its cells (`renumber_row`), `cols` spans cut and merged, the anchors of
+  a drawing (`drawing`: stretch, move or stay by `editAs`) and the shapes of a
+  legacy drawing read leniently, with their cell and box (`vml`).
 - Transitional and Strict Open XML.
 
 ## Use it when

@@ -2,7 +2,6 @@
 //! references moved by the member's offset.
 
 use crate::SyntaxError;
-use crate::lexer::{TokenKind, tokenize};
 use crate::reference::{MAX_COLUMNS, MAX_ROWS, Part, Target, column_letters, target, target_start};
 
 /// The formula `formula` becomes in a cell `rows` below and `columns` to the
@@ -24,19 +23,20 @@ use crate::reference::{MAX_COLUMNS, MAX_ROWS, Part, Target, column_letters, targ
 /// # Ok::<(), oxoffice_xlsx_formula::SyntaxError>(())
 /// ```
 pub fn move_references(formula: &str, rows: i64, columns: i64) -> Result<String, SyntaxError> {
-    let tokens = tokenize(formula)?;
-    let mut moved = String::with_capacity(formula.len());
-    for token in &tokens {
-        let text = &formula[token.span.clone()];
-        if token.kind == TokenKind::Reference
-            && let Some(target) = target(text)
-        {
-            moved.push_str(&move_reference(text, &target, rows, columns));
-        } else {
-            moved.push_str(text);
-        }
-    }
-    Ok(moved)
+    Ok(crate::rewrite::rewrite(
+        formula,
+        "",
+        &crate::rewrite::Order(&[]),
+        &crate::rewrite::Change::MoveRelative { rows, columns },
+    )?
+    .text)
+}
+
+/// The reference token `text` moved by `rows` and `columns`, `None` when it
+/// has no target to move (a name, a table reference).
+pub(crate) fn move_token(text: &str, rows: i64, columns: i64) -> Option<String> {
+    let target = target(text)?;
+    Some(move_reference(text, &target, rows, columns))
 }
 
 /// A part moved by `by`, or `None` when it leaves the grid (an offset past

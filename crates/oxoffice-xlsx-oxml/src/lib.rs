@@ -12,6 +12,7 @@
 pub mod app_properties;
 pub mod chart_refs;
 pub mod comments;
+pub mod drawing;
 pub mod metadata;
 pub mod namespaces;
 pub mod page_setup;
@@ -22,6 +23,7 @@ pub mod shared_strings;
 pub mod styles;
 pub mod table;
 pub mod texts;
+pub mod vml;
 pub mod workbook;
 pub mod worksheet;
 mod xml;

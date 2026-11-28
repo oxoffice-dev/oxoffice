@@ -26,7 +26,10 @@ use oxoffice_core::OxmlError;
 use oxoffice_core::xml_element::ElementSpan;
 
 pub use children::{children_named, replace_children};
-pub use cols::{set_style as set_column_style, set_width as set_column_width};
+pub use cols::{
+    delete_columns as delete_column_spans, insert_columns as insert_column_spans,
+    set_style as set_column_style, set_width as set_column_width,
+};
 pub use lines::{filter_mode, outline_summary, patch_columns, patch_sheet_format};
 pub use page_setup::{PAGE_SETUP_CHILDREN, PageSetupElements};
 pub use row::{
@@ -496,6 +499,66 @@ fn rows_numbered_after_removals(
     numbered
 }
 
+/// The row `xml` holds (the `row` element alone) numbered `row` (1-based):
+/// `r` of the row and of each of its cells, at the byte level, the rest of
+/// the bytes kept as read. What an insertion or deletion of rows does to a
+/// row that holds no formula: no row model is built.
+pub fn renumber_row(xml: &[u8], row: u32) -> Result<Vec<u8>> {
+    let mut source = XmlSource::new(xml);
+    let opened = source.root()?;
+    let mut splice = Splice::default();
+    let rewrite = |opened: &Opened<'_>, number: Option<u32>, splice: &mut Splice| {
+        let mut tag = Tag::read(&opened.start);
+        match number {
+            // The row: its `r` is the number.
+            None => tag.set("r", Some(&row.to_string())),
+            // A cell: its column, the new row. A cell without `r` follows the
+            // one before it and has no row to change.
+            Some(_) => {
+                let Some(at) = tag.get("r").as_deref().and_then(CellRef::parse) else {
+                    return;
+                };
+                tag.set("r", Some(&CellRef::new(row - 1, at.column).to_string()));
+            }
+        }
+        let mut written = Vec::new();
+        if opened.empty {
+            tag.write_empty(&mut written);
+        } else {
+            tag.write_start(&mut written);
+        }
+        splice.replace(opened.tag.clone(), written);
+    };
+    rewrite(&opened, None, &mut splice);
+    if !opened.empty {
+        loop {
+            match source.next_child()? {
+                Child::Element(cell) if cell.is("c") => {
+                    rewrite(&cell, Some(0), &mut splice);
+                    source.finish(&cell)?;
+                }
+                Child::Element(other) => {
+                    source.finish(&other)?;
+                }
+                Child::Raw(_) => {}
+                Child::End(_) => break,
+            }
+        }
+    }
+    Ok(splice.apply(xml))
+}
+
+/// `xml` with each range of `edits` (byte ranges of `xml`, which must not
+/// overlap) replaced by its bytes: what a pass that rewrites several
+/// children and rows at once writes.
+pub fn splice_ranges(xml: &[u8], edits: Vec<(Range<usize>, Vec<u8>)>) -> Vec<u8> {
+    let mut splice = Splice::default();
+    for (range, bytes) in edits {
+        splice.replace(range, bytes);
+    }
+    splice.apply(xml)
+}
+
 /// `xml`, the sheet `index` was built from, with `edits` made. See the
 /// [module](self).
 pub fn splice(xml: &[u8], index: &SheetIndex, edits: &SheetEdits) -> Result<Vec<u8>> {
@@ -634,6 +697,21 @@ mod tests {
 
     fn row(xml: &str) -> CT_Row {
         CT_Row::parse(xml.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_row_is_renumbered_with_its_cells_and_nothing_else_changes() {
+        let row = concat!(
+            r#"<row r="3" spans="1:3" ht="20"><c r="A3" s="1"><v>1</v></c><c><v>2</v></c>"#,
+            r#"<c r="C3" t="inlineStr"><is><t>r="4"</t></is></c><extLst/></row>"#
+        );
+        let renumbered = renumber_row(row.as_bytes(), 7).unwrap();
+        assert_eq!(
+            String::from_utf8(renumbered).unwrap(),
+            row.replace(r#"r="3""#, r#"r="7""#)
+                .replace(r#"r="A3""#, r#"r="A7""#)
+                .replace(r#"r="C3""#, r#"r="C7""#)
+        );
     }
 
     #[test]

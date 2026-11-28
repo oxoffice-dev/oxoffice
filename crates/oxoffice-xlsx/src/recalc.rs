@@ -600,7 +600,11 @@ impl Workbook {
         Ok(())
     }
 
-    fn calculate(&mut self, volatile: bool, mut options: CalcOptions) -> Result<Recalculation> {
+    pub(crate) fn calculate(
+        &mut self,
+        volatile: bool,
+        mut options: CalcOptions,
+    ) -> Result<Recalculation> {
         if let Some(message) = &self.calc.broken {
             return Err(Error::Refused(format!(
                 "the cells cannot be read for a calculation: {message}"
