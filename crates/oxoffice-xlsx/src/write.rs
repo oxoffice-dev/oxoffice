@@ -1770,14 +1770,21 @@ impl WorksheetMut<'_> {
     /// A text written over the header cell of a table's column renames the
     /// column, as typing in the header does in Excel: every formula that
     /// names it follows, and the header cell then already holds the text.
-    fn rename_written_headers(&mut self, writes: &[CellWrite]) -> Result<()> {
+    fn header_renames(&self, writes: &[CellWrite]) -> Result<Vec<(String, String, String)>> {
         let mut renames: Vec<(String, String, String)> = Vec::new();
         {
             let guards = self.guards()?;
-            for write in writes {
+            // The last write of a cell wins.
+            for (position, write) in writes.iter().enumerate() {
                 let Some(Content::Text(text)) = &write.content else {
                     continue;
                 };
+                if writes[position + 1..]
+                    .iter()
+                    .any(|later| later.at == write.at)
+                {
+                    continue;
+                }
                 for header in &guards.headers {
                     let column = write.at.column.wrapping_sub(header.first) as usize;
                     if write.at.row == header.row
@@ -1793,22 +1800,41 @@ impl WorksheetMut<'_> {
                 }
             }
         }
-        for (table, from, to) in renames {
-            self.rename_table_column(&table, &from, &to)?;
-        }
-        Ok(())
+        Ok(renames)
     }
 
     /// Makes `writes`: the one path of every write of cells. See the
     /// [module](self).
     pub(crate) fn apply(
         &mut self,
-        mut writes: Vec<CellWrite>,
+        writes: Vec<CellWrite>,
         region: Region,
         patch: Option<&StylePatch>,
     ) -> Result<()> {
         self.require_worksheet("cells")?;
-        self.rename_written_headers(&writes)?;
+        // A refused write changes nothing, the renames of headers it made
+        // included: the workbook is put back as it was.
+        let renames = self.header_renames(&writes)?;
+        if renames.is_empty() {
+            return self.apply_cells(writes, region, patch);
+        }
+        let before = self.workbook.clone();
+        let result = renames
+            .iter()
+            .try_for_each(|(table, from, to)| self.rename_table_column(table, from, to))
+            .and_then(|()| self.apply_cells(writes, region, patch));
+        if result.is_err() {
+            *self.workbook = before;
+        }
+        result
+    }
+
+    fn apply_cells(
+        &mut self,
+        mut writes: Vec<CellWrite>,
+        region: Region,
+        patch: Option<&StylePatch>,
+    ) -> Result<()> {
         // A write over a dynamic array's anchor replaces the spill it cached:
         // the cells it filled are cleared first, a later write of one wins.
         let mut earlier = self.own_spill_clears(&writes)?;

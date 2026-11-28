@@ -1588,3 +1588,98 @@ fn an_icon_set_is_written_with_its_thresholds_and_read_back() {
         assert!(error.to_string().contains(message), "{error}");
     }
 }
+
+#[test]
+fn a_formula_column_is_read_by_every_form_of_structured_reference() {
+    let mut workbook = budget();
+    {
+        let mut data = workbook.sheet_mut("Data").unwrap();
+        data.write("D1", vec![vec!["Dbl".into()]]).unwrap();
+        for row in 2..=4 {
+            data.set_formula(&format!("D{row}"), "[@Qty]*2", FormulaOptions::default())
+                .unwrap();
+        }
+        data.add_table(
+            "Sales",
+            "A1:D4",
+            TableOptions {
+                totals_row: true,
+                ..TableOptions::default()
+            },
+        )
+        .unwrap();
+        data.set_table_total("Sales", "Dbl", &TableTotal::Sum)
+            .unwrap();
+        // (the cell, its formula, the value Excel gives)
+        for (cell, formula) in [
+            ("F1", "SUM(Sales[Dbl])"),
+            ("F2", "SUM(Sales[[#Data],[Dbl]])"),
+            ("F3", "SUM(Sales[[#Totals],[Dbl]])"),
+            ("F4", "SUBTOTAL(109,Sales[Dbl])"),
+            ("F5", "SUM(Sales[[#All],[Dbl]])"),
+            ("F6", "MAX(Sales[Dbl])"),
+        ] {
+            data.set_formula(cell, formula, FormulaOptions::default())
+                .unwrap();
+        }
+    }
+    workbook
+        .recalculate_with(CalcOptions {
+            everything: true,
+            ..CalcOptions::default()
+        })
+        .unwrap();
+    for (cell, value) in [
+        ("F1", 18.0),
+        ("F2", 18.0),
+        ("F3", 18.0),
+        ("F4", 18.0),
+        ("F5", 36.0),
+        ("F6", 10.0),
+        ("D3", 6.0),
+    ] {
+        assert_eq!(number_at(&workbook, "Data", cell), value, "{cell}");
+    }
+}
+
+#[test]
+fn a_write_that_renames_headers_and_is_refused_changes_nothing() {
+    let mut workbook = budget();
+    {
+        let mut data = workbook.sheet_mut("Data").unwrap();
+        data.add_table("Sales", "A1:C4", TableOptions::default())
+            .unwrap();
+        data.set_formula("E1", "SUM(Sales[Qty])", FormulaOptions::default())
+            .unwrap();
+    }
+    let before = workbook.to_bytes().unwrap();
+    let error = workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .write("A1", vec![vec!["N2".into(), "Q2".into(), 5.0.into()]])
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("a header is plain text"),
+        "{error}"
+    );
+    assert_eq!(workbook.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn an_icon_set_threshold_that_is_no_number_is_refused() {
+    let mut workbook = budget();
+    let mut data = workbook.sheet_mut("Data").unwrap();
+    let rule = Rule::IconSet {
+        icons: "3Arrows".into(),
+        threshold_type: "num".into(),
+        thresholds: vec!["abc".into(), "2".into()],
+        reverse: false,
+        show_value: true,
+    };
+    assert!(
+        data.add_conditional_format("B2:B4", rule, StylePatch::default())
+            .unwrap_err()
+            .to_string()
+            .contains("is a number")
+    );
+}

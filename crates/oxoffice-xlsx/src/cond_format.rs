@@ -356,6 +356,15 @@ fn rule_element(
                     thresholds.len()
                 )));
             }
+            if threshold_type != "formula" {
+                for value in thresholds {
+                    if value.trim().parse::<f64>().is_err() {
+                        return Err(Error::InvalidArgument(format!(
+                            "a {threshold_type} threshold is a number, not {value:?}"
+                        )));
+                    }
+                }
+            }
             let mut set = Element::new(&qualified(prefix, "iconSet"));
             set.tag.set("iconSet", Some(name));
             set.tag.set("showValue", (!show_value).then_some("0"));
@@ -489,9 +498,18 @@ fn read_rule(rule: &Element) -> Rule {
                     )
                 })
                 .collect();
-            let known = ICON_SETS
-                .iter()
-                .any(|(name, count)| *name == icons && *count == cfvos.len());
+            // What the library writes: the first threshold is 0 percent and every
+            // one counts "greater or equal"; anything else stays as it is.
+            let plain = cfvos
+                .first()
+                .is_some_and(|(kind, value)| kind == "percent" && value == "0")
+                && set
+                    .elements_named("cfvo")
+                    .all(|cfvo| cfvo.tag.get("gte").is_none());
+            let known = plain
+                && ICON_SETS
+                    .iter()
+                    .any(|(name, count)| *name == icons && *count == cfvos.len());
             let kind = cfvos
                 .get(1)
                 .map(|(kind, _)| kind.clone())
