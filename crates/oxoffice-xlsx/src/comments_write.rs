@@ -1,0 +1,1202 @@
+//! Notes and threaded comments written (piece 6 of #724): `add_note`,
+//! `add_thread`, `reply`, `edit_comment`, `resolve`, `remove_comment` and
+//! `remove_reply` of a sheet.
+//!
+//! A note is an entry of the sheet's `comments` part and a shape of its
+//! legacy drawing; a thread is entries of `threadedComments`, a person of
+//! `persons`, and the copy of the thread among the notes (its author
+//! `tc={thread id}`) that Excel writes for older versions. An operation loads
+//! the parts it may change, changes them in memory and writes the ones that
+//! differ, so a refusal writes nothing and an edit touches only the entries
+//! it changes (the shape of a note whose text changes is not even read).
+//! The legacy drawing is edited by ranges of its text, as the rows and
+//! columns of piece 5 do: shapes of other kinds stay.
+//!
+//! What Excel writes that no file of the corpus shows is as the spec
+//! proposes it until Q37 and Q38 answer: a note's text has no author prefix,
+//! a person stays when its comments go.
+
+use std::collections::HashSet;
+
+use oxoffice_opc::OpcPackage;
+use oxoffice_xlsx_oxml::namespaces::{rel_types, strict};
+use oxoffice_xlsx_oxml::vml;
+use oxoffice_xlsx_oxml::worksheet::{SheetIndex, replace_children, splice_ranges};
+use oxoffice_xlsx_oxml::{CellRef, Element, Node, qualified, xstring};
+use sha1::{Digest, Sha1};
+
+use crate::read::related_parts;
+use crate::{DateTime, Error, Result, Workbook, WorksheetMut};
+
+const COMMENTS_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
+const THREADED_TYPE: &str = "application/vnd.ms-excel.threadedcomments+xml";
+const PERSON_TYPE: &str = "application/vnd.ms-excel.person+xml";
+const VML_TYPE: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
+const VML_REL: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing";
+const THREADED_NAMESPACE: &str =
+    "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
+const REVISION_NAMESPACE: &str = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
+const MARKUP_NAMESPACE: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+/// What the namespace of the GUIDs derived for threads and people is.
+const GUID_NAMESPACE: [u8; 16] = [
+    0x6f, 0x78, 0x6f, 0x66, 0x66, 0x69, 0x63, 0x65, 0x2d, 0x63, 0x6f, 0x6d, 0x6d, 0x65, 0x6e, 0x74,
+];
+/// The most characters Excel keeps in a comment.
+const MAX_TEXT: usize = 32_767;
+/// What a thread's copy among the notes says to an Excel that does not know
+/// threads (the English text Excel writes, the corpus's French copy has its
+/// translation).
+const NOTICE: &str = "Your version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924";
+
+/// An XML part of the comments, as read or as made.
+struct Xml {
+    part: String,
+    /// What comes before the root: the XML declaration.
+    head: Vec<u8>,
+    root: Element,
+    /// The root as read; `None` for a part made now.
+    before: Option<Element>,
+}
+
+impl Xml {
+    fn read(package: &OpcPackage, part: &str) -> Result<Xml> {
+        let bytes = package.get_part(part).ok_or_else(|| Error::MissingPart {
+            part: part.to_owned(),
+        })?;
+        let root = Element::parse(bytes).map_err(|error| Error::MalformedPart {
+            part: part.to_owned(),
+            message: error.to_string(),
+        })?;
+        let mut head = 0;
+        while bytes.get(head).is_some_and(u8::is_ascii_whitespace) {
+            head += 1;
+        }
+        while bytes[head..].starts_with(b"<?") {
+            let Some(end) = bytes[head..].windows(2).position(|pair| pair == b"?>") else {
+                break;
+            };
+            head += end + 2;
+            while bytes.get(head).is_some_and(u8::is_ascii_whitespace) {
+                head += 1;
+            }
+        }
+        Ok(Xml {
+            part: part.to_owned(),
+            head: bytes[..head].to_vec(),
+            before: Some(root.clone()),
+            root,
+        })
+    }
+
+    fn made(part: String, root: Element) -> Xml {
+        Xml {
+            part,
+            head: DECLARATION.as_bytes().to_vec(),
+            root,
+            before: None,
+        }
+    }
+
+    fn changed(&self) -> bool {
+        self.before.as_ref() != Some(&self.root)
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = self.head.clone();
+        self.root.write(&mut bytes);
+        bytes
+    }
+}
+
+/// The legacy drawing of the sheet, as text.
+struct Drawing {
+    part: String,
+    bytes: Vec<u8>,
+    /// The bytes as read; `None` for a drawing made now.
+    before: Option<Vec<u8>>,
+    /// A note's shape went: the drawing goes when no shape is left.
+    shrunk: bool,
+}
+
+/// What an operation may change.
+struct Parts {
+    comments: Option<Xml>,
+    threads: Option<Xml>,
+    persons: Option<Xml>,
+    drawing: Option<Drawing>,
+}
+
+struct Operation<'a> {
+    workbook: &'a Workbook,
+    sheet_part: String,
+    parts: Parts,
+}
+
+fn same_cell(entry: &Element, cell: CellRef) -> bool {
+    entry
+        .tag
+        .get("ref")
+        .and_then(|reference| CellRef::parse(&reference))
+        == Some(cell)
+}
+
+fn same_id(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+fn element(name: &str, attributes: &[(&str, &str)], children: Vec<Node>) -> Element {
+    let mut element = Element::new(name);
+    for (key, value) in attributes {
+        element.tag.set(key, Some(value));
+    }
+    element.children = children;
+    element
+}
+
+fn text_element(name: &str, text: &str) -> Element {
+    let stored = xstring::encode(text).into_owned();
+    let mut element = element(name, &[], vec![Node::Text(stored)]);
+    if text != text.trim() {
+        element.tag.set("xml:space", Some("preserve"));
+    }
+    element
+}
+
+fn prefix_of(root: &Element) -> String {
+    oxoffice_xlsx_oxml::prefix_of_name(&root.tag.name()).to_owned()
+}
+
+fn child_mut<'a>(root: &'a mut Element, local: &str) -> Option<&'a mut Element> {
+    root.children.iter_mut().find_map(|node| match node {
+        Node::Element(child) if child.tag.is(local) => Some(child),
+        _ => None,
+    })
+}
+
+/// The id of a thread or a person: a GUID derived from what names it, so
+/// that the same call writes the same bytes.
+fn guid(name: &str) -> String {
+    let mut data = GUID_NAMESPACE.to_vec();
+    data.extend_from_slice(name.as_bytes());
+    let digest = Sha1::digest(&data);
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+    format!(
+        "{{{}-{}-{}-{}-{}}}",
+        hex[..4].concat(),
+        hex[4..6].concat(),
+        hex[6..8].concat(),
+        hex[8..10].concat(),
+        hex[10..].concat()
+    )
+}
+
+/// `dT` as Excel writes it: `2026-11-23T09:10:00.00`.
+fn days_in(year: i32, month: u32) -> u32 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn date_text(at: DateTime) -> Result<String> {
+    let valid = (1..=9999).contains(&at.year)
+        && (1..=12).contains(&at.month)
+        && (1..=days_in(at.year, at.month)).contains(&at.day)
+        && at.hour < 24
+        && at.minute < 60
+        && at.second < 60
+        && at.millisecond < 1000;
+    if !valid {
+        return Err(Error::Refused(format!(
+            "{at:?} is not a date and time a comment can carry"
+        )));
+    }
+    Ok(format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:02}",
+        at.year,
+        at.month,
+        at.day,
+        at.hour,
+        at.minute,
+        at.second,
+        at.millisecond / 10
+    ))
+}
+
+fn check_text(text: &str) -> Result<()> {
+    if text.is_empty() {
+        return Err(Error::Refused("the text of a comment is empty".to_owned()));
+    }
+    if text.chars().count() > MAX_TEXT {
+        return Err(Error::Refused(format!(
+            "the text of a comment is at most {MAX_TEXT} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// What the note copy of a thread says.
+fn copy_text(root: &str, replies: &[String]) -> String {
+    let mut text = format!("[Threaded comment]\n\n{NOTICE}\n\nComment:\n    {root}");
+    for reply in replies {
+        text.push_str("\nReply:\n    ");
+        text.push_str(reply);
+    }
+    text
+}
+
+/// The path of the part `to` as a relationship of `from` names it.
+fn relative_target(from: &str, to: &str) -> String {
+    let from: Vec<&str> = from.trim_start_matches('/').split('/').collect();
+    let to: Vec<&str> = to.trim_start_matches('/').split('/').collect();
+    let directory = &from[..from.len() - 1];
+    let common = directory
+        .iter()
+        .zip(&to[..to.len() - 1])
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut path = vec![".."; directory.len() - common];
+    path.extend(&to[common..]);
+    path.join("/")
+}
+
+fn add_relationship(package: &mut OpcPackage, owner: &str, rel_type: &str, part: &str) -> String {
+    let target = relative_target(owner, part);
+    let relationships = package.get_or_create_part_rels(owner);
+    // A relationships part made now starts its ids at `rId0`.
+    if relationships.items.is_empty() {
+        relationships.add_with_id("rId1", rel_type, &target);
+        "rId1".to_owned()
+    } else {
+        relationships.add(rel_type, &target)
+    }
+}
+
+fn remove_part(package: &mut OpcPackage, owner: &str, part: &str) {
+    package.remove_relationships_where(owner, |relationship| {
+        OpcPackage::resolve_rel_target(owner, &relationship.target).eq_ignore_ascii_case(part)
+    });
+    package.remove_part(part);
+    package.remove_part_rels(part);
+    package.remove_content_type_override(part);
+}
+
+/// Declares the revision namespace Excel's `xr:uid` is in, and the markup
+/// compatibility attribute that lets older readers ignore it; its prefix.
+fn revision_prefix(root: &mut Element) -> String {
+    let declared = root.tag.namespace_declarations();
+    if let Some((prefix, _)) = declared.iter().find(|(_, uri)| uri == REVISION_NAMESPACE) {
+        return prefix.clone();
+    }
+    let mc = declared
+        .iter()
+        .find(|(_, uri)| uri == MARKUP_NAMESPACE)
+        .map_or_else(
+            || {
+                root.tag.set("xmlns:mc", Some(MARKUP_NAMESPACE));
+                "mc".to_owned()
+            },
+            |(prefix, _)| prefix.clone(),
+        );
+    root.tag.set("xmlns:xr", Some(REVISION_NAMESPACE));
+    let key = format!("{mc}:Ignorable");
+    let ignorable = root.tag.get(&key).unwrap_or_default();
+    if !ignorable.split_whitespace().any(|name| name == "xr") {
+        let joined = format!("{ignorable} xr");
+        root.tag.set(&key, Some(joined.trim()));
+    }
+    "xr".to_owned()
+}
+
+impl Operation<'_> {
+    // The parts ----------------------------------------------------------
+
+    fn directory(&self) -> &str {
+        self.workbook.part_directory()
+    }
+
+    fn free_part(&self, folder: &str, stem: &str, extension: &str) -> String {
+        let directory = self.directory();
+        (1..)
+            .map(|number| format!("{directory}/{folder}{stem}{number}.{extension}"))
+            .find(|part| !self.workbook.package.contains_part(part))
+            .expect("a free part name")
+    }
+
+    fn comments_mut(&mut self) -> &mut Xml {
+        if self.parts.comments.is_none() {
+            let namespace = self.workbook.main_namespace();
+            let mut root = Element::new("comments");
+            root.tag.set("xmlns", Some(namespace));
+            revision_prefix(&mut root);
+            root.children = vec![
+                Node::Element(Element::new("authors")),
+                Node::Element(Element::new("commentList")),
+            ];
+            let part = self.free_part("", "comments", "xml");
+            self.parts.comments = Some(Xml::made(part, root));
+        }
+        self.parts.comments.as_mut().expect("comments just made")
+    }
+
+    fn threads_mut(&mut self) -> &mut Xml {
+        if self.parts.threads.is_none() {
+            let mut root = Element::new("ThreadedComments");
+            root.tag.set("xmlns", Some(THREADED_NAMESPACE));
+            root.tag
+                .set("xmlns:x", Some(self.workbook.main_namespace()));
+            let part = self.free_part("threadedComments/", "threadedComment", "xml");
+            self.parts.threads = Some(Xml::made(part, root));
+        }
+        self.parts.threads.as_mut().expect("threads just made")
+    }
+
+    fn persons_mut(&mut self) -> &mut Xml {
+        if self.parts.persons.is_none() {
+            let mut root = Element::new("personList");
+            root.tag.set("xmlns", Some(THREADED_NAMESPACE));
+            root.tag
+                .set("xmlns:x", Some(self.workbook.main_namespace()));
+            let part = format!("{}/persons/person.xml", self.directory());
+            self.parts.persons = Some(Xml::made(part, root));
+        }
+        self.parts.persons.as_mut().expect("persons just made")
+    }
+
+    // What a cell holds ----------------------------------------------------
+
+    /// The thread on `cell`: the position of its first comment among the
+    /// children of the root, and its id.
+    fn thread_at(&self, cell: CellRef) -> Option<(usize, String)> {
+        let threads = &self.parts.threads.as_ref()?.root;
+        threads.children.iter().enumerate().find_map(|(at, node)| {
+            let Node::Element(entry) = node else {
+                return None;
+            };
+            (entry.tag.is("threadedComment")
+                && entry.tag.get("parentId").is_none()
+                && same_cell(entry, cell))
+            .then(|| (at, entry.tag.get("id").unwrap_or_default()))
+        })
+    }
+
+    /// The replies of the thread `id`, by date, as positions among the
+    /// children of the root (the order a read lists them in).
+    fn replies_of(&self, id: &str) -> Vec<usize> {
+        let Some(threads) = &self.parts.threads else {
+            return Vec::new();
+        };
+        let mut found: Vec<(Option<String>, usize)> = threads
+            .root
+            .children
+            .iter()
+            .enumerate()
+            .filter_map(|(at, node)| match node {
+                Node::Element(entry)
+                    if entry.tag.is("threadedComment")
+                        && entry
+                            .tag
+                            .get("parentId")
+                            .is_some_and(|parent| same_id(&parent, id)) =>
+                {
+                    Some((entry.tag.get("dT"), at))
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found.into_iter().map(|(_, at)| at).collect()
+    }
+
+    /// The position of the note on `cell` among the children of `commentList`.
+    fn note_at(&self, cell: CellRef) -> Option<usize> {
+        let list = self.parts.comments.as_ref()?.root.child("commentList")?;
+        list.children.iter().position(|node| {
+            matches!(node, Node::Element(entry) if entry.tag.is("comment") && same_cell(entry, cell))
+        })
+    }
+
+    fn require_thread(&self, cell: CellRef) -> Result<(usize, String)> {
+        self.thread_at(cell).ok_or_else(|| {
+            if self.note_at(cell).is_some() {
+                Error::Refused(format!("{cell} holds a note, which has no replies"))
+            } else {
+                Error::Refused(format!("{cell} holds no comment thread"))
+            }
+        })
+    }
+
+    fn require_comment(&self, cell: CellRef) -> Result<()> {
+        if self.thread_at(cell).is_some() || self.note_at(cell).is_some() {
+            Ok(())
+        } else {
+            Err(Error::Refused(format!("{cell} holds no comment")))
+        }
+    }
+
+    // Notes ----------------------------------------------------------------
+
+    fn author_index(&mut self, name: &str) -> usize {
+        let comments = self.comments_mut();
+        let prefix = prefix_of(&comments.root);
+        let authors =
+            child_mut(&mut comments.root, "authors").expect("a comments part has authors");
+        let known = authors
+            .elements_named("author")
+            .position(|author| xstring::decode(&author.text()) == name);
+        known.unwrap_or_else(|| {
+            authors.children.push(Node::Element(text_element(
+                &qualified(&prefix, "author"),
+                name,
+            )));
+            authors.elements_named("author").count() - 1
+        })
+    }
+
+    /// The text of a note: one run in Excel's default font, or in the font
+    /// of the last run of the text it replaces.
+    fn note_text(prefix: &str, old: Option<&Element>, text: &str) -> Element {
+        let name = |local: &str| qualified(prefix, local);
+        let run = |properties: Option<Element>| {
+            let mut children = Vec::new();
+            children.extend(properties.map(Node::Element));
+            children.push(Node::Element(text_element(&name("t"), text)));
+            Node::Element(element(&name("r"), &[], children))
+        };
+        let last_run = old.and_then(|old| old.elements_named("r").last());
+        let node = match (last_run, old) {
+            (Some(run_before), _) => run(run_before.child("rPr").cloned()),
+            (None, Some(_)) => Node::Element(text_element(&name("t"), text)),
+            (None, None) => run(Some(element(
+                &name("rPr"),
+                &[],
+                vec![
+                    Node::Element(element(&name("sz"), &[("val", "8")], Vec::new())),
+                    Node::Element(element(&name("color"), &[("indexed", "81")], Vec::new())),
+                    Node::Element(element(&name("rFont"), &[("val", "Tahoma")], Vec::new())),
+                    Node::Element(element(&name("family"), &[("val", "2")], Vec::new())),
+                ],
+            ))),
+        };
+        element(&name("text"), &[], vec![node])
+    }
+
+    /// Puts a comment on `cell` among the others, in row-major order.
+    fn insert_comment(&mut self, cell: CellRef, author: &str, text: &str, uid: Option<&str>) {
+        // A thread's copy is a bare `<t>`, as Excel writes it; a note has a run.
+        let bare = Element::new("text");
+        let old = uid.map(|_| &bare);
+        let author_id = self.author_index(author).to_string();
+        let comments = self.comments_mut();
+        let prefix = prefix_of(&comments.root);
+        let revision = uid.map(|_| revision_prefix(&mut comments.root));
+        let reference = cell.to_string();
+        let mut comment = element(
+            &qualified(&prefix, "comment"),
+            &[
+                ("ref", &reference),
+                ("authorId", &author_id),
+                ("shapeId", "0"),
+            ],
+            vec![Node::Element(Self::note_text(&prefix, old, text))],
+        );
+        if let (Some(uid), Some(revision)) = (uid, revision) {
+            comment.tag.set(&format!("{revision}:uid"), Some(uid));
+        }
+        if child_mut(&mut comments.root, "commentList").is_none() {
+            comments
+                .root
+                .children
+                .push(Node::Element(Element::new(&qualified(
+                    &prefix,
+                    "commentList",
+                ))));
+        }
+        let list = child_mut(&mut comments.root, "commentList").expect("a list just made");
+        let at = list.children.iter().position(|node| {
+            matches!(node, Node::Element(entry) if entry.tag.is("comment")
+                && entry.tag.get("ref").and_then(|r| CellRef::parse(&r)).is_some_and(|other| other > cell))
+        });
+        match at {
+            Some(at) => list.children.insert(at, Node::Element(comment)),
+            None => list.children.push(Node::Element(comment)),
+        }
+    }
+
+    /// Replaces the text of the comment at `at` in the list.
+    fn set_comment_text(&mut self, at: usize, text: &str) {
+        let comments = self.comments_mut();
+        let prefix = prefix_of(&comments.root);
+        let list = child_mut(&mut comments.root, "commentList").expect("a list that has a comment");
+        let Node::Element(comment) = &mut list.children[at] else {
+            return;
+        };
+        let old = comment.child("text").cloned();
+        let new = Self::note_text(&prefix, old.as_ref(), text);
+        match comment.children.iter_mut().find_map(|node| match node {
+            Node::Element(child) if child.tag.is("text") => Some(child),
+            _ => None,
+        }) {
+            Some(slot) => *slot = new,
+            None => comment.children.insert(0, Node::Element(new)),
+        }
+    }
+
+    fn remove_comment_at(&mut self, at: usize) {
+        let comments = self.comments_mut();
+        let list = child_mut(&mut comments.root, "commentList").expect("a list that has a comment");
+        list.children.remove(at);
+    }
+
+    // The legacy drawing ----------------------------------------------------
+
+    /// The blocks of shape ids the drawings of the workbook (and the one
+    /// being changed) own.
+    fn used_blocks(&self) -> HashSet<u32> {
+        let own = self.parts.drawing.iter().map(|drawing| &drawing.bytes);
+        self.workbook
+            .package
+            .parts
+            .iter()
+            .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".vml"))
+            .map(|(_, bytes)| bytes.as_slice())
+            .chain(own.map(|bytes| bytes.as_slice()))
+            .flat_map(vml::idmap_data)
+            .collect()
+    }
+
+    fn ensure_drawing(&mut self) -> Result<()> {
+        if self.parts.drawing.is_some() {
+            return Ok(());
+        }
+        let used = self.used_blocks();
+        let data = (1..)
+            .find(|number| !used.contains(number))
+            .expect("a free block");
+        let part = self.free_part("drawings/", "vmlDrawing", "vml");
+        let bytes = vml::new_drawing(data).into_bytes();
+        self.parts.drawing = Some(Drawing {
+            part,
+            bytes,
+            before: None,
+            shrunk: false,
+        });
+        // The notes the sheet already has get their shape too: a drawing made
+        // now must not leave one without.
+        let cells: Vec<CellRef> = self
+            .parts
+            .comments
+            .iter()
+            .filter_map(|comments| comments.root.child("commentList"))
+            .flat_map(|list| list.elements_named("comment"))
+            .filter_map(|comment| comment.tag.get("ref").and_then(|r| CellRef::parse(&r)))
+            .collect();
+        for cell in cells {
+            self.add_shape(cell)?;
+        }
+        Ok(())
+    }
+
+    /// Draws the note on `cell`, when its shape is not there.
+    fn add_shape(&mut self, cell: CellRef) -> Result<()> {
+        self.ensure_drawing()?;
+        let self_used = self.used_blocks();
+        let drawing = self.parts.drawing.as_mut().expect("a drawing just made");
+        let shapes = vml::shapes(&drawing.bytes);
+        let at_cell = |shape: &vml::Shape| {
+            shape.is_note()
+                && shape.row.as_ref().map(|(_, row)| *row) == Some(cell.row)
+                && shape.column.as_ref().map(|(_, column)| *column) == Some(cell.column)
+        };
+        if shapes.iter().any(at_cell) {
+            return Ok(());
+        }
+        let (bytes, number) =
+            vml::allocate_shape_number(&drawing.bytes, &self_used).ok_or_else(|| {
+                Error::MalformedPart {
+                    part: drawing.part.clone(),
+                    message: "the legacy drawing has no `o:idmap` to number a shape from"
+                        .to_owned(),
+                }
+            })?;
+        drawing.bytes = bytes;
+        let z = shapes.iter().filter(|shape| shape.is_note()).count() as u32 + 1;
+        let shape = vml::note_shape(number, z, cell.row, cell.column);
+        drawing.bytes =
+            vml::append_shape(&drawing.bytes, &shape).ok_or_else(|| Error::MalformedPart {
+                part: drawing.part.clone(),
+                message: "the legacy drawing is not UTF-8 text with a closing `xml` tag".to_owned(),
+            })?;
+        Ok(())
+    }
+
+    fn remove_shape(&mut self, cell: CellRef) {
+        let Some(drawing) = self.parts.drawing.as_mut() else {
+            return;
+        };
+        let edits: Vec<_> = vml::shapes(&drawing.bytes)
+            .into_iter()
+            .filter(|shape| {
+                shape.is_note()
+                    && shape.row.as_ref().map(|(_, row)| *row) == Some(cell.row)
+                    && shape.column.as_ref().map(|(_, column)| *column) == Some(cell.column)
+            })
+            .map(|shape| (shape.range, Vec::new()))
+            .collect();
+        if !edits.is_empty() {
+            drawing.bytes = splice_ranges(&drawing.bytes, edits);
+            drawing.shrunk = true;
+        }
+    }
+
+    // Threads ----------------------------------------------------------------
+
+    /// The person called `name`, made when there is none.
+    fn person(&mut self, name: &str) -> String {
+        let persons = self.persons_mut();
+        let prefix = prefix_of(&persons.root);
+        let known = persons
+            .root
+            .elements_named("person")
+            .find(|person| person.tag.get("displayName").as_deref() == Some(name));
+        if let Some(person) = known {
+            return person.tag.get("id").unwrap_or_default();
+        }
+        let id = guid(&format!("person\0{name}"));
+        persons.root.children.push(Node::Element(element(
+            &qualified(&prefix, "person"),
+            &[
+                ("displayName", name),
+                ("id", &id),
+                ("userId", name),
+                ("providerId", "None"),
+            ],
+            Vec::new(),
+        )));
+        id
+    }
+
+    fn push_thread_entry(
+        &mut self,
+        cell: CellRef,
+        person: &str,
+        at: &str,
+        id: &str,
+        parent: Option<&str>,
+        text: &str,
+    ) {
+        let threads = self.threads_mut();
+        let prefix = prefix_of(&threads.root);
+        let reference = cell.to_string();
+        let mut attributes = vec![
+            ("ref", reference.as_str()),
+            ("dT", at),
+            ("personId", person),
+            ("id", id),
+        ];
+        match parent {
+            Some(parent) => attributes.push(("parentId", parent)),
+            None => attributes.push(("done", "0")),
+        }
+        let entry = element(
+            &qualified(&prefix, "threadedComment"),
+            &attributes,
+            vec![Node::Element(text_element(
+                &qualified(&prefix, "text"),
+                text,
+            ))],
+        );
+        // A reply goes after the last entry of its thread, a thread at the end.
+        let last = threads.root.children.iter().rposition(|node| {
+            parent.is_some() && matches!(node, Node::Element(other) if same_cell(other, cell))
+        });
+        match last {
+            Some(last) => threads.root.children.insert(last + 1, Node::Element(entry)),
+            None => threads.root.children.push(Node::Element(entry)),
+        }
+    }
+
+    fn thread_texts(&self, root: usize, id: &str) -> (String, Vec<String>) {
+        let threads = &self.parts.threads.as_ref().expect("a thread").root;
+        let text = |at: usize| match &threads.children[at] {
+            Node::Element(entry) => entry
+                .child("text")
+                .map(|text| xstring::decode(&text.text()).into_owned())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        (
+            text(root),
+            self.replies_of(id).into_iter().map(text).collect(),
+        )
+    }
+
+    /// The position of the copy of the thread `id` among the notes.
+    fn copy_of(&self, id: &str) -> Option<usize> {
+        let list = self.parts.comments.as_ref()?.root.child("commentList")?;
+        let authors: Vec<String> = self
+            .parts
+            .comments
+            .as_ref()?
+            .root
+            .child("authors")
+            .map(|authors| {
+                authors
+                    .elements_named("author")
+                    .map(|author| xstring::decode(&author.text()).into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        list.children.iter().position(|node| {
+            let Node::Element(entry) = node else {
+                return false;
+            };
+            entry.tag.is("comment")
+                && (entry
+                    .tag
+                    .get_prefixed("uid")
+                    .is_some_and(|uid| same_id(&uid, id))
+                    || entry
+                        .tag
+                        .u32("authorId")
+                        .and_then(|author| authors.get(author as usize))
+                        .and_then(|author| author.strip_prefix("tc="))
+                        .is_some_and(|copy| same_id(copy, id)))
+        })
+    }
+
+    /// Writes the copy of the thread among the notes as the thread now is.
+    fn refresh_copy(&mut self, cell: CellRef, root: usize, id: &str) -> Result<()> {
+        let (first, replies) = self.thread_texts(root, id);
+        let text = copy_text(&first, &replies);
+        match self.copy_of(id) {
+            Some(at) => self.set_comment_text(at, &text),
+            None => {
+                self.insert_comment(cell, &format!("tc={id}"), &text, Some(id));
+                self.add_shape(cell)?;
+            }
+        }
+        Ok(())
+    }
+
+    // The operations ---------------------------------------------------------
+
+    fn add_note(&mut self, cell: CellRef, author: &str, text: &str) -> Result<()> {
+        check_text(text)?;
+        if author.is_empty() {
+            return Err(Error::Refused(
+                "a note needs the name of its author".to_owned(),
+            ));
+        }
+        if self.thread_at(cell).is_some() {
+            return Err(Error::Refused(format!(
+                "{cell} holds a threaded comment: a cell has one note or one thread, remove it first"
+            )));
+        }
+        match self.note_at(cell) {
+            Some(at) => self.set_comment_text(at, text),
+            None => {
+                self.insert_comment(cell, author, text, None);
+                self.add_shape(cell)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn add_thread(&mut self, cell: CellRef, author: &str, text: &str, at: DateTime) -> Result<()> {
+        check_text(text)?;
+        if author.is_empty() {
+            return Err(Error::Refused(
+                "a thread needs the name of its author".to_owned(),
+            ));
+        }
+        if self.note_at(cell).is_some() || self.thread_at(cell).is_some() {
+            return Err(Error::Refused(format!(
+                "{cell} already holds a comment: a cell has one note or one thread (reply to a thread, or remove the comment first)"
+            )));
+        }
+        let when = date_text(at)?;
+        let person = self.person(author);
+        let count = self
+            .parts
+            .threads
+            .as_ref()
+            .map_or(0, |threads| threads.root.elements().count());
+        let id = guid(&format!(
+            "thread\0{author}\0{cell}\0{when}\0{text}\0{count}"
+        ));
+        self.push_thread_entry(cell, &person, &when, &id, None, text);
+        let (root, _) = self.require_thread(cell)?;
+        self.refresh_copy(cell, root, &id)
+    }
+
+    fn reply(&mut self, cell: CellRef, author: &str, text: &str, at: DateTime) -> Result<()> {
+        check_text(text)?;
+        if author.is_empty() {
+            return Err(Error::Refused(
+                "a reply needs the name of its author".to_owned(),
+            ));
+        }
+        let (root, id) = self.require_thread(cell)?;
+        let when = date_text(at)?;
+        let person = self.person(author);
+        let count = self
+            .parts
+            .threads
+            .as_ref()
+            .map_or(0, |threads| threads.root.elements().count());
+        let reply = guid(&format!("reply\0{author}\0{cell}\0{when}\0{text}\0{count}"));
+        self.push_thread_entry(cell, &person, &when, &reply, Some(&id), text);
+        self.refresh_copy(cell, root, &id)
+    }
+
+    fn edit_comment(&mut self, cell: CellRef, text: &str) -> Result<()> {
+        check_text(text)?;
+        self.require_comment(cell)?;
+        if let Some((root, id)) = self.thread_at(cell) {
+            let threads = &mut self.parts.threads.as_mut().expect("a thread").root;
+            let Node::Element(entry) = &mut threads.children[root] else {
+                unreachable!("a thread's first comment is an element");
+            };
+            let prefix = oxoffice_xlsx_oxml::prefix_of_name(&entry.tag.name()).to_owned();
+            let new = text_element(&qualified(&prefix, "text"), text);
+            match entry.children.iter_mut().find_map(|node| match node {
+                Node::Element(child) if child.tag.is("text") => Some(child),
+                _ => None,
+            }) {
+                Some(slot) => *slot = new,
+                None => entry.children.push(Node::Element(new)),
+            }
+            return self.refresh_copy(cell, root, &id);
+        }
+        let at = self
+            .note_at(cell)
+            .expect("a note: the cell holds a comment");
+        self.set_comment_text(at, text);
+        Ok(())
+    }
+
+    fn resolve(&mut self, cell: CellRef, resolved: bool) -> Result<()> {
+        let (root, _) = self.require_thread(cell)?;
+        let threads = &mut self.parts.threads.as_mut().expect("a thread").root;
+        let Node::Element(entry) = &mut threads.children[root] else {
+            unreachable!("a thread's first comment is an element");
+        };
+        if entry.tag.bool("done").unwrap_or(false) != resolved {
+            entry
+                .tag
+                .set("done", Some(if resolved { "1" } else { "0" }));
+        }
+        Ok(())
+    }
+
+    fn remove_comment(&mut self, cell: CellRef) -> Result<()> {
+        self.require_comment(cell)?;
+        if let Some((root, id)) = self.thread_at(cell) {
+            let mut gone = self.replies_of(&id);
+            gone.push(root);
+            gone.sort_unstable_by(|a, b| b.cmp(a));
+            let threads = &mut self.parts.threads.as_mut().expect("a thread").root;
+            for at in gone {
+                threads.children.remove(at);
+            }
+            if let Some(at) = self.copy_of(&id) {
+                self.remove_comment_at(at);
+            }
+        } else if let Some(at) = self.note_at(cell) {
+            self.remove_comment_at(at);
+        }
+        self.remove_shape(cell);
+        Ok(())
+    }
+
+    fn remove_reply(&mut self, cell: CellRef, index: usize) -> Result<()> {
+        let (root, id) = self.require_thread(cell)?;
+        let replies = self.replies_of(&id);
+        let Some(at) = replies.get(index) else {
+            return Err(Error::Refused(format!(
+                "the thread on {cell} has {} replies, numbered from 0: there is no reply {index}",
+                replies.len()
+            )));
+        };
+        self.parts
+            .threads
+            .as_mut()
+            .expect("a thread")
+            .root
+            .children
+            .remove(*at);
+        // The root comes before its replies in the file: its position holds.
+        self.refresh_copy(cell, root, &id)
+    }
+}
+
+impl Workbook {
+    /// The part named by `rel_type` from the sheet, read.
+    fn comment_part(&self, sheet_part: &str, rel_type: &str) -> Result<Option<Xml>> {
+        related_parts(&self.package, sheet_part, rel_type)
+            .into_iter()
+            .next()
+            .map(|part| Xml::read(&self.package, &part))
+            .transpose()
+    }
+}
+
+impl WorksheetMut<'_> {
+    fn comments_operation(
+        &mut self,
+        cell: &str,
+        change: impl FnOnce(&mut Operation<'_>, CellRef) -> Result<()>,
+    ) -> Result<()> {
+        self.require_worksheet("comments")?;
+        let cell = CellRef::parse(cell).ok_or_else(|| Error::InvalidReference {
+            reference: cell.to_owned(),
+        })?;
+        let sheet_part = self.read().entry().part.clone();
+        let relationship = self
+            .child("legacyDrawing")?
+            .and_then(|drawing| drawing.tag.get_prefixed("id"));
+        let workbook: &Workbook = self.workbook;
+        let drawing = match &relationship {
+            Some(id) => {
+                let relationships = workbook.package.get_part_rels(&sheet_part);
+                let target = relationships
+                    .and_then(|relationships| relationships.get_by_id(id))
+                    .ok_or_else(|| Error::MissingRelationship {
+                        source_part: sheet_part.clone(),
+                        relationship_id: id.clone(),
+                    })?;
+                let part = OpcPackage::resolve_rel_target(&sheet_part, &target.target);
+                let bytes = workbook
+                    .package
+                    .get_part(&part)
+                    .ok_or_else(|| Error::MissingPart { part: part.clone() })?
+                    .to_vec();
+                Some(Drawing {
+                    part,
+                    before: Some(bytes.clone()),
+                    bytes,
+                    shrunk: false,
+                })
+            }
+            None => None,
+        };
+        let parts = Parts {
+            comments: workbook.comment_part(&sheet_part, rel_types::COMMENTS)?,
+            threads: workbook.comment_part(&sheet_part, rel_types::THREADED_COMMENT)?,
+            persons: match workbook.related_part(rel_types::PERSON) {
+                Some(part) => Some(Xml::read(&workbook.package, &part)?),
+                None => None,
+            },
+            drawing,
+        };
+        let mut operation = Operation {
+            workbook,
+            sheet_part,
+            parts,
+        };
+        change(&mut operation, cell)?;
+        let Operation {
+            sheet_part, parts, ..
+        } = operation;
+        self.write_comment_parts(&sheet_part, parts)
+    }
+
+    /// Writes the parts an operation changed.
+    fn write_comment_parts(&mut self, sheet_part: &str, parts: Parts) -> Result<()> {
+        let strict_types = self.workbook.workbook.is_strict();
+        let rel = |rel_type: &'static str| {
+            if strict_types {
+                strict(rel_type)
+            } else {
+                rel_type
+            }
+        };
+        let workbook_part = self.workbook.workbook_part.clone();
+        let package = &mut self.workbook.package;
+        let mut changed = false;
+        let empty = |xml: &Xml, list: Option<&str>, item: &str| {
+            let holder = match list {
+                Some(list) => xml.root.child(list),
+                None => Some(&xml.root),
+            };
+            holder.is_none_or(|holder| holder.elements_named(item).next().is_none())
+        };
+        for (xml, list, item, rel_type, content_type) in [
+            (
+                parts.comments,
+                Some("commentList"),
+                "comment",
+                rel(rel_types::COMMENTS),
+                COMMENTS_TYPE,
+            ),
+            (
+                parts.threads,
+                None,
+                "threadedComment",
+                rel_types::THREADED_COMMENT,
+                THREADED_TYPE,
+            ),
+        ] {
+            let Some(xml) = xml else { continue };
+            if !xml.changed() {
+                continue;
+            }
+            changed = true;
+            if empty(&xml, list, item) {
+                if xml.before.is_some() {
+                    remove_part(package, sheet_part, &xml.part);
+                }
+                continue;
+            }
+            package.set_part(&xml.part, xml.bytes());
+            if xml.before.is_none() {
+                add_relationship(package, sheet_part, rel_type, &xml.part);
+                package.content_types.add_override(&xml.part, content_type);
+            }
+        }
+        if let Some(persons) = parts.persons.filter(Xml::changed) {
+            changed = true;
+            package.set_part(&persons.part, persons.bytes());
+            if persons.before.is_none() {
+                add_relationship(package, &workbook_part, rel_types::PERSON, &persons.part);
+                package
+                    .content_types
+                    .add_override(&persons.part, PERSON_TYPE);
+            }
+            self.workbook.forget_persons();
+        }
+        let Some(drawing) = parts
+            .drawing
+            .filter(|drawing| Some(&drawing.bytes) != drawing.before.as_ref())
+        else {
+            if changed {
+                self.workbook.mark_edited();
+            }
+            return Ok(());
+        };
+        let bytes = self.workbook.sheet_bytes(self.position)?;
+        let package = &mut self.workbook.package;
+        let index = SheetIndex::build(&bytes).map_err(|error| Error::MalformedPart {
+            part: sheet_part.to_owned(),
+            message: error.to_string(),
+        })?;
+        let malformed = |error: oxoffice_xlsx_oxml::OxmlError| Error::MalformedPart {
+            part: sheet_part.to_owned(),
+            message: error.to_string(),
+        };
+        let updated = if drawing.shrunk && vml::shapes(&drawing.bytes).is_empty() {
+            remove_part(package, sheet_part, &drawing.part);
+            replace_children(&bytes, &index, "legacyDrawing", &[]).map_err(malformed)?
+        } else {
+            package.set_part(&drawing.part, drawing.bytes.clone());
+            if drawing.before.is_some() {
+                self.workbook.mark_edited();
+                return Ok(());
+            }
+            package.content_types.add_default("vml", VML_TYPE);
+            let id = add_relationship(package, sheet_part, rel(VML_REL), &drawing.part);
+            let block = legacy_drawing(&bytes, &index, &id)?;
+            replace_children(&bytes, &index, "legacyDrawing", &[block]).map_err(malformed)?
+        };
+        self.workbook.put_sheet_bytes(self.position, updated);
+        Ok(())
+    }
+
+    /// Puts a note on `cell`, written by `author`: its text, one run in the
+    /// font Excel gives notes, and its hidden shape. A cell that holds a note
+    /// has its text replaced (its author stays); a cell that holds a thread
+    /// is refused. Text only: the runs of a note are not written.
+    pub fn add_note(&mut self, cell: &str, author: &str, text: &str) -> Result<()> {
+        self.comments_operation(cell, |operation, cell| {
+            operation.add_note(cell, author, text)
+        })
+    }
+
+    /// Starts a comment thread on `cell`, by `author`, at `at` (the clock
+    /// when `None`: only a call that passes `at` writes the same bytes
+    /// twice). The thread's note copy for older versions of Excel is written
+    /// with it, and a person for the author when the workbook has none of
+    /// that name.
+    pub fn add_thread(
+        &mut self,
+        cell: &str,
+        author: &str,
+        text: &str,
+        at: Option<DateTime>,
+    ) -> Result<()> {
+        let at = at.unwrap_or_else(|| oxoffice_xlsx_calc::system_time(0));
+        self.comments_operation(cell, |operation, cell| {
+            operation.add_thread(cell, author, text, at)
+        })
+    }
+
+    /// Adds a reply to the thread on `cell`; `at` as in
+    /// [`add_thread`](Self::add_thread).
+    pub fn reply(
+        &mut self,
+        cell: &str,
+        author: &str,
+        text: &str,
+        at: Option<DateTime>,
+    ) -> Result<()> {
+        let at = at.unwrap_or_else(|| oxoffice_xlsx_calc::system_time(0));
+        self.comments_operation(cell, |operation, cell| {
+            operation.reply(cell, author, text, at)
+        })
+    }
+
+    /// Changes the text of the note on `cell`, or of the first comment of the
+    /// thread on it (its replies stay).
+    pub fn edit_comment(&mut self, cell: &str, text: &str) -> Result<()> {
+        self.comments_operation(cell, |operation, cell| operation.edit_comment(cell, text))
+    }
+
+    /// Resolves the thread on `cell`, or reopens it.
+    pub fn resolve(&mut self, cell: &str, resolved: bool) -> Result<()> {
+        self.comments_operation(cell, |operation, cell| operation.resolve(cell, resolved))
+    }
+
+    /// Removes the note on `cell`, or the whole thread: its replies, its copy
+    /// among the notes and its shape. The comments part and the legacy drawing
+    /// go when nothing is left in them; a person stays.
+    pub fn remove_comment(&mut self, cell: &str) -> Result<()> {
+        self.comments_operation(cell, |operation, cell| operation.remove_comment(cell))
+    }
+
+    /// Removes reply `index` (from 0, by date) of the thread on `cell`.
+    pub fn remove_reply(&mut self, cell: &str, index: usize) -> Result<()> {
+        self.comments_operation(cell, |operation, cell| operation.remove_reply(cell, index))
+    }
+}
+
+/// The `legacyDrawing` element naming the relationship `id`.
+fn legacy_drawing(xml: &[u8], index: &SheetIndex, id: &str) -> Result<Vec<u8>> {
+    let prefix = index.prefix.clone().unwrap_or_default();
+    let declared = index
+        .root_tag
+        .namespace_declarations()
+        .into_iter()
+        .find(|(_, uri)| oxoffice_xlsx_oxml::namespaces::is_relationships_namespace(uri))
+        .map(|(declared, _)| declared);
+    let r = declared.clone().unwrap_or_else(|| "r".to_owned());
+    let mut drawing = Element::new(&qualified(&prefix, "legacyDrawing"));
+    if declared.is_none() {
+        drawing.tag.set(
+            "xmlns:r",
+            Some(oxoffice_xlsx_oxml::namespaces::RELATIONSHIPS),
+        );
+    }
+    drawing.tag.set(&format!("{r}:id"), Some(id));
+    let _ = xml;
+    Ok(drawing.to_xml())
+}

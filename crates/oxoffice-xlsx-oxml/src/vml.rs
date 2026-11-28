@@ -244,6 +244,176 @@ pub fn write_anchor(numbers: &[i64; 8]) -> String {
     )
 }
 
+/// The numbers of the shapes of a drawing (`_x0000_s1025` is 1025), in order.
+pub fn shape_numbers(xml: &[u8]) -> Vec<u32> {
+    let Ok(text) = std::str::from_utf8(xml) else {
+        return Vec::new();
+    };
+    text.match_indices("_x0000_s")
+        .filter_map(|(at, found)| {
+            let digits: String = text[at + found.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+/// The `data` numbers of the `o:idmap` of a drawing (`data="1,2"`): the
+/// blocks of 1024 shape ids it owns.
+pub fn idmap_data(xml: &[u8]) -> Vec<u32> {
+    let Ok(text) = std::str::from_utf8(xml) else {
+        return Vec::new();
+    };
+    tags(text)
+        .iter()
+        .filter(|tag| !tag.closing && local(tag.name) == "idmap")
+        .filter_map(|tag| attribute(tag.attributes, "data"))
+        .flat_map(|data| {
+            data.split(',')
+                .filter_map(|number| number.trim().parse().ok())
+                .collect::<Vec<u32>>()
+        })
+        .collect()
+}
+
+/// `xml` with block `data` added to the `data` of its `o:idmap` (`1` becomes
+/// `1,2`); `None` when it has none.
+pub fn add_idmap_block(xml: &[u8], data: u32) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(xml).ok()?;
+    let tag = text.find("idmap")?;
+    let value = tag + text[tag..].find("data=\"")? + "data=\"".len();
+    let end = value + text[value..].find('"')?;
+    Some(format!("{},{data}{}", &text[..end], &text[end..]).into_bytes())
+}
+
+/// The number of the next shape of a drawing, in the last block of its
+/// `o:idmap` (ids `1024 * data + 1` to `+ 1023`); when that block is full,
+/// the drawing takes the smallest block not in `used` and its bytes say so.
+/// `None` when it has no `o:idmap` to extend.
+pub fn allocate_shape_number(
+    xml: &[u8],
+    used: &std::collections::HashSet<u32>,
+) -> Option<(Vec<u8>, u32)> {
+    let last = *idmap_data(xml).last()?;
+    let base = last * 1024;
+    let top = shape_numbers(xml)
+        .into_iter()
+        .filter(|number| (base + 1..base + 1024).contains(number))
+        .max();
+    let next = top.map_or(base + 1, |top| top + 1);
+    if next < base + 1024 {
+        return Some((xml.to_vec(), next));
+    }
+    let data = (1..).find(|data| !used.contains(data))?;
+    Some((add_idmap_block(xml, data)?, data * 1024 + 1))
+}
+
+/// The box Excel gives a new note on a cell (0-based `row`, `column`): from
+/// one column right of the cell to three, from one row above it to three
+/// below, as `review.xlsx` shows. The display is by column widths in Excel,
+/// which sizes the box itself when it opens the file.
+pub fn note_anchor(row: u32, column: u32) -> [i64; 8] {
+    let (row, column) = (i64::from(row), i64::from(column));
+    let columns = |at: i64| at.min(16_383);
+    let top = (row - 1).max(0);
+    let (top_offset, bottom, bottom_offset) = if row == 0 {
+        (2, 3, 16)
+    } else {
+        (10, top + 4, 4)
+    };
+    [
+        columns(column + 1),
+        15,
+        top,
+        top_offset,
+        columns(column + 3),
+        15,
+        bottom.min(1_048_575),
+        bottom_offset,
+    ]
+}
+
+const SHAPE_TYPE: &str = concat!(
+    "<v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\"\n",
+    "  path=\"m,l,21600r21600,l21600,xe\">\n",
+    "  <v:stroke joinstyle=\"miter\"/>\n",
+    "  <v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/>\n",
+    " </v:shapetype>"
+);
+
+/// An empty legacy drawing as Excel writes it, its shape ids in the block
+/// `data` (1 to 1024 are block 1's).
+pub fn new_drawing(data: u32) -> String {
+    format!(
+        concat!(
+            "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\"\n",
+            " xmlns:o=\"urn:schemas-microsoft-com:office:office\"\n",
+            " xmlns:x=\"urn:schemas-microsoft-com:office:excel\">\n",
+            " <o:shapelayout v:ext=\"edit\">\n",
+            "  <o:idmap v:ext=\"edit\" data=\"{}\"/>\n",
+            " </o:shapelayout>{}</xml>"
+        ),
+        data, SHAPE_TYPE
+    )
+}
+
+/// The shape of a note on `row`, `column` (0-based), hidden, as Excel
+/// writes it: `number` is the `_x0000_s` number, `z` its stacking order.
+pub fn note_shape(number: u32, z: u32, row: u32, column: u32) -> String {
+    let anchor = write_anchor(&note_anchor(row, column));
+    format!(
+        concat!(
+            "<v:shape id=\"_x0000_s{number}\" type=\"#_x0000_t202\" style='position:absolute;\n",
+            "  margin-left:{left}pt;margin-top:{top}pt;width:108pt;height:59.25pt;z-index:{z};\n",
+            "  visibility:hidden' fillcolor=\"#ffffe1 [80]\" strokecolor=\"none [81]\"\n",
+            "  o:insetmode=\"auto\">\n",
+            "  <v:fill color2=\"#ffffe1 [80]\"/>\n",
+            "  <v:shadow on=\"t\" color=\"none [81]\" obscured=\"t\"/>\n",
+            "  <v:path o:connecttype=\"none\"/>\n",
+            "  <v:textbox style='mso-direction-alt:auto'>\n",
+            "   <div style='text-align:left'></div>\n",
+            "  </v:textbox>\n",
+            "  <x:ClientData ObjectType=\"Note\">\n",
+            "   <x:MoveWithCells/>\n",
+            "   <x:SizeWithCells/>\n",
+            "   <x:Anchor>{anchor}</x:Anchor>\n",
+            "   <x:AutoFill>False</x:AutoFill>\n",
+            "   <x:Row>{row}</x:Row>\n",
+            "   <x:Column>{column}</x:Column>\n",
+            "  </x:ClientData>\n",
+            " </v:shape>"
+        ),
+        number = number,
+        z = z,
+        left = (u64::from(column) + 1) * 48 + 11,
+        top = u64::from(row.saturating_sub(1)) * 15 + 7,
+        anchor = anchor,
+        row = row,
+        column = column,
+    )
+}
+
+/// `xml` with `shape` written before the end of its root; the shape type
+/// notes use goes first when the drawing has none. `None` when the
+/// drawing is not UTF-8 text or has no end tag.
+pub fn append_shape(xml: &[u8], shape: &str) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(xml).ok()?;
+    let end = tags(text)
+        .iter()
+        .rev()
+        .find(|tag| tag.closing && local(tag.name) == "xml")?
+        .start;
+    let mut out = text[..end].to_owned();
+    if !text.contains("id=\"_x0000_t202\"") {
+        out.push_str(SHAPE_TYPE);
+    }
+    out.push_str(shape);
+    out.push_str(&text[end..]);
+    Some(out.into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,5 +447,58 @@ mod tests {
         assert_eq!(control.kind.as_deref(), Some("Checkbox"));
         assert_eq!(control.formulas[0].1, "Sheet1!$A$1");
         assert_eq!(&VML[control.formulas[0].0.clone()], "Sheet1!$A$1");
+    }
+
+    #[test]
+    fn a_note_shape_is_added_numbered_and_found_again() {
+        let mut xml = new_drawing(1).into_bytes();
+        assert_eq!(idmap_data(&xml), [1]);
+        xml = append_shape(&xml, &note_shape(1025, 1, 4, 4)).unwrap();
+        xml = append_shape(&xml, &note_shape(1026, 2, 0, 0)).unwrap();
+        assert_eq!(shape_numbers(&xml), [1025, 1026]);
+        let found = shapes(&xml);
+        let cells: Vec<_> = found
+            .iter()
+            .map(|shape| {
+                (
+                    shape.row.as_ref().unwrap().1,
+                    shape.column.as_ref().unwrap().1,
+                )
+            })
+            .collect();
+        assert_eq!(cells, [(4, 4), (0, 0)]);
+        // The box is Excel's: review.xlsx's for E5, and the top row's.
+        assert_eq!(
+            found[0].anchor.as_ref().unwrap().1,
+            [5, 15, 3, 10, 7, 15, 7, 4]
+        );
+        assert_eq!(
+            found[1].anchor.as_ref().unwrap().1,
+            [1, 15, 0, 2, 3, 15, 3, 16]
+        );
+        // One shape type, whatever the shapes added.
+        assert_eq!(
+            String::from_utf8(xml)
+                .unwrap()
+                .matches("<v:shapetype")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_full_block_of_shape_ids_takes_the_next_free_one() {
+        let used = std::collections::HashSet::from([1, 2]);
+        let mut xml = new_drawing(1).into_bytes();
+        assert_eq!(allocate_shape_number(&xml, &used).unwrap().1, 1025);
+        xml = append_shape(&xml, &note_shape(2047, 1, 0, 0)).unwrap();
+        // 2047 is the last id of block 1: block 3 is the first not used.
+        let (bytes, number) = allocate_shape_number(&xml, &used).unwrap();
+        assert_eq!(number, 3 * 1024 + 1);
+        assert_eq!(idmap_data(&bytes), [1, 3]);
+        // The next shape is numbered in the new block.
+        let bytes = append_shape(&bytes, &note_shape(number, 2, 1, 0)).unwrap();
+        assert_eq!(allocate_shape_number(&bytes, &used).unwrap().1, 3074);
+        assert!(allocate_shape_number(b"<xml/>", &used).is_none());
     }
 }

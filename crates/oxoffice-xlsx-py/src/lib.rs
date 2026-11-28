@@ -79,6 +79,25 @@ fn number_argument(value: &Bound<'_, PyAny>, name: &str, unit: &str) -> PyResult
         .map_err(|_| PyTypeError::new_err(format!("{name} is a number of {unit}")))
 }
 
+/// A `datetime` argument, or none.
+fn datetime_argument(
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Option<oxoffice_xlsx::DateTime>> {
+    let Some(value) = value.filter(|value| !value.is_none()) else {
+        return Ok(None);
+    };
+    let part = |name: &str| value.getattr(name)?.extract::<u32>();
+    Ok(Some(oxoffice_xlsx::DateTime {
+        year: value.getattr("year")?.extract()?,
+        month: part("month")?,
+        day: part("day")?,
+        hour: part("hour").unwrap_or(0),
+        minute: part("minute").unwrap_or(0),
+        second: part("second").unwrap_or(0),
+        millisecond: part("microsecond").unwrap_or(0) / 1000,
+    }))
+}
+
 /// The A1 text of a cell given as text or as a 0-based `(row, column)`.
 fn cell_argument(value: &Bound<'_, PyAny>) -> PyResult<String> {
     if let Ok(text) = value.extract::<String>() {
@@ -1683,6 +1702,73 @@ impl PyWorksheet {
     #[pyo3(signature = (name, on = true))]
     fn set_totals_row(&self, py: Python<'_>, name: &str, on: bool) -> PyResult<()> {
         self.edit(py, |sheet| sheet.set_totals_row(name, on))
+    }
+
+    /// Puts a note on `cell`, written by `author`; a cell that holds a note has its text
+    /// replaced, one that holds a thread is refused.
+    fn add_note(
+        &self,
+        py: Python<'_>,
+        cell: &Bound<'_, PyAny>,
+        author: &str,
+        text: &str,
+    ) -> PyResult<()> {
+        let cell = cell_argument(cell)?;
+        self.edit(py, |sheet| sheet.add_note(&cell, author, text))
+    }
+
+    /// Starts a comment thread on `cell`, at `at` (a `datetime`; the clock when `None`: only a call
+    /// that passes `at` writes the same bytes twice).
+    #[pyo3(signature = (cell, author, text, at = None))]
+    fn add_thread(
+        &self,
+        py: Python<'_>,
+        cell: &Bound<'_, PyAny>,
+        author: &str,
+        text: &str,
+        at: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let (cell, at) = (cell_argument(cell)?, datetime_argument(at)?);
+        self.edit(py, |sheet| sheet.add_thread(&cell, author, text, at))
+    }
+
+    /// Adds a reply to the thread on `cell`; `at` as in `add_thread`.
+    #[pyo3(signature = (cell, author, text, at = None))]
+    fn reply(
+        &self,
+        py: Python<'_>,
+        cell: &Bound<'_, PyAny>,
+        author: &str,
+        text: &str,
+        at: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let (cell, at) = (cell_argument(cell)?, datetime_argument(at)?);
+        self.edit(py, |sheet| sheet.reply(&cell, author, text, at))
+    }
+
+    /// Changes the text of the note on `cell`, or of the first comment of its thread.
+    fn edit_comment(&self, py: Python<'_>, cell: &Bound<'_, PyAny>, text: &str) -> PyResult<()> {
+        let cell = cell_argument(cell)?;
+        self.edit(py, |sheet| sheet.edit_comment(&cell, text))
+    }
+
+    /// Resolves the thread on `cell`, or reopens it (`resolved=False`).
+    #[pyo3(signature = (cell, resolved = true))]
+    fn resolve(&self, py: Python<'_>, cell: &Bound<'_, PyAny>, resolved: bool) -> PyResult<()> {
+        let cell = cell_argument(cell)?;
+        self.edit(py, |sheet| sheet.resolve(&cell, resolved))
+    }
+
+    /// Removes the note on `cell`, or the whole thread with its replies.
+    fn remove_comment(&self, py: Python<'_>, cell: &Bound<'_, PyAny>) -> PyResult<()> {
+        let cell = cell_argument(cell)?;
+        self.edit(py, |sheet| sheet.remove_comment(&cell))
+    }
+
+    /// Removes reply `index` (from 0, by date) of the thread on `cell`.
+    fn remove_reply(&self, py: Python<'_>, cell: &Bound<'_, PyAny>, index: usize) -> PyResult<()> {
+        let cell = cell_argument(cell)?;
+        self.edit(py, |sheet| sheet.remove_reply(&cell, index))
     }
 
     /// Removes the table; its cells stay.

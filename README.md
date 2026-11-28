@@ -177,6 +177,7 @@ oxoffice xlsx csv review.xlsx --sheet Orders -o orders.csv
 oxoffice xlsx comments review.xlsx
 oxoffice xlsx grid review.xlsx --json                      # column widths (characters), row heights (points), hidden rows and who hid them
 oxoffice xlsx diff old.xlsx new.xlsx                       # changed sheets, cells, formulas, comments (--json, --exit-code)
+oxoffice xlsx comment review.xlsx edit E5 "Checked" -o edited.xlsx             # add (note), thread, reply, edit, resolve, remove; --author, --at
 oxoffice xlsx set review.xlsx "Orders!D2" 12 -o edited.xlsx     # VALUE read as a CSV field: 007 stays text
 oxoffice xlsx set review.xlsx G2 "D2*E2" --formula -o edited.xlsx
 oxoffice xlsx import-csv review.xlsx orders.csv --sheet Orders --at A40 -o edited.xlsx
@@ -240,6 +241,7 @@ wb.add_sheet("Notes", at=0)          # at a position; remove_sheet, move_sheet, 
 data.hide()                          # and rename, remove, move, hide, show on the sheet itself
 data.insert_rows("5:6")              # two rows before row 5: formulas, names, tables, merges, validations,
 data.delete_columns("C")             # shapes, notes, the filter... follow; delete_rows, insert_columns too
+data.add_note("B2", "Ann", "Check"); data.edit_comment("B2", "Checked")   # add_thread, reply, resolve, remove_comment, remove_reply
 ```
 
 ```rust

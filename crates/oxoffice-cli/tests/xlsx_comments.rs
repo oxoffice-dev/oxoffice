@@ -1,0 +1,130 @@
+//! `oxoffice xlsx comment` and the comment entries of `edit` write notes
+//! and threads, which `comments --json` reads back.
+
+use std::fs;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn oxoffice(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .arg("xlsx")
+        .args(args)
+        .output()
+        .expect("oxoffice runs")
+}
+
+fn comments(file: &std::path::Path) -> Vec<Value> {
+    let output = oxoffice(&["comments", file.to_str().unwrap(), "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+    record["sheets"][0]["comments"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_note_and_a_thread_are_written_by_the_command_and_by_the_edit_map() {
+    let dir =
+        std::env::temp_dir().join(format!("oxoffice-cli-xlsx-comments-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let run = |args: &[&str]| {
+        let output = oxoffice(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&["new", "-o", &path("0.xlsx")]);
+    run(&[
+        "comment",
+        &path("0.xlsx"),
+        "add",
+        "B2",
+        "Check",
+        "--author",
+        "Ann",
+        "-o",
+        &path("1.xlsx"),
+    ]);
+    run(&[
+        "comment",
+        &path("1.xlsx"),
+        "thread",
+        "C3",
+        "Why?",
+        "--author",
+        "Ann",
+        "--at",
+        "2026-11-24 09:10",
+        "-o",
+        &path("2.xlsx"),
+    ]);
+    fs::write(
+        path("map.json"),
+        r#"[{"reply": "C3", "text": "Because", "author": "Bob", "at": "2026-11-24 09:20"},
+            {"resolve": "C3"}, {"edit_comment": "B2", "text": "Checked"},
+            {"comment": "D4", "text": "More", "thread": true, "at": "2026-11-24T10:00:00"}]"#,
+    )
+    .unwrap();
+    run(&[
+        "edit",
+        &path("2.xlsx"),
+        "--map",
+        &path("map.json"),
+        "-o",
+        &path("3.xlsx"),
+    ]);
+    let found = comments(std::path::Path::new(&path("3.xlsx")));
+    let summary: Vec<String> = found
+        .iter()
+        .map(|c| format!("{} {} {} {}", c["ref"], c["kind"], c["text"], c["resolved"]))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            "\"B2\" \"note\" \"Checked\" false",
+            "\"C3\" \"thread\" \"Why?\" true",
+            "\"D4\" \"thread\" \"More\" false"
+        ]
+    );
+    assert_eq!(found[1]["replies"][0]["text"], "Because");
+    // A comment on a cell that has none is refused, nothing written.
+    let refused = oxoffice(&[
+        "comment",
+        &path("3.xlsx"),
+        "remove",
+        "Z9",
+        "-o",
+        &path("4.xlsx"),
+    ]);
+    assert!(!refused.status.success());
+    assert!(!dir.join("4.xlsx").exists());
+    // A date goes with a thread or a reply only; resolve takes no text.
+    let at = oxoffice(&[
+        "comment",
+        &path("3.xlsx"),
+        "resolve",
+        "C3",
+        "--at",
+        "2026-11-24 09:00",
+        "-o",
+        &path("5.xlsx"),
+    ]);
+    let text = oxoffice(&[
+        "comment",
+        &path("3.xlsx"),
+        "remove",
+        "B2",
+        "words",
+        "-o",
+        &path("5.xlsx"),
+    ]);
+    assert!(!at.status.success() && !text.status.success());
+    assert!(!dir.join("5.xlsx").exists());
+}
