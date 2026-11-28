@@ -248,6 +248,8 @@ pub fn sheet_format(format: &SheetFormat) -> Json {
         "zero_height": format.zero_height,
         "outline_level_column": format.outline_level_column,
         "outline_level_row": format.outline_level_row,
+        "summary_below": format.summary_below,
+        "summary_right": format.summary_right,
     })
 }
 
@@ -282,4 +284,20 @@ pub fn row_dimension(row: &RowDimension) -> Json {
         "collapsed": row.collapsed,
         "style": row.style,
     })
+}
+
+/// A sheet's `panes` of `grid --json`: `null`, a freeze (rows and columns
+/// kept, the first cell that scrolls) or a split (points).
+pub fn panes(panes: Option<oxoffice_xlsx::Panes>) -> Json {
+    match panes {
+        None => Json::Null,
+        Some(oxoffice_xlsx::Panes::Frozen {
+            rows,
+            columns,
+            top_left,
+        }) => {
+            json!({"type": "frozen", "rows": rows, "columns": columns, "top_left": top_left.to_string()})
+        }
+        Some(oxoffice_xlsx::Panes::Split { x, y }) => json!({"type": "split", "x": x, "y": y}),
+    }
 }

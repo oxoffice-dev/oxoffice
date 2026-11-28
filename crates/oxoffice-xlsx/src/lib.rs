@@ -64,6 +64,7 @@ mod edit;
 mod format;
 mod grid;
 pub mod holders;
+mod layout;
 mod new_workbook;
 mod open;
 mod page_setup;
@@ -95,6 +96,7 @@ pub use diff::{
 pub use dimensions::{ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat};
 pub use edit::WorksheetMut;
 pub use format::StylePatch;
+pub use layout::{Merged, Panes};
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_calc::CalcOptions;
 pub use oxoffice_xlsx_oxml::{CellRange, CellRef};

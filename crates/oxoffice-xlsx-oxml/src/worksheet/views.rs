@@ -62,21 +62,41 @@ fn leaf(prefix: &str, local: &str, attributes: &[(&str, &str)]) -> Node {
 
 /// The panes frozen above and left of `cell`.
 fn freeze(view: &mut Element, cell: CellRef) {
+    arrange(
+        view,
+        cell,
+        (cell.column > 0).then(|| cell.column.to_string()),
+        (cell.row > 0).then(|| cell.row.to_string()),
+        true,
+    );
+}
+
+/// The view split in panes, `cell` the first cell of the bottom-right one:
+/// the split as it is written (rows and columns when frozen, twentieths of
+/// a point when not), the pane the cursor is in, and the selection of each
+/// pane. A split that is not frozen writes no `state`.
+fn arrange(
+    view: &mut Element,
+    cell: CellRef,
+    x_split: Option<String>,
+    y_split: Option<String>,
+    frozen: bool,
+) {
     let prefix = prefix_of_name(&view.tag.name()).to_owned();
-    let (rows, columns) = (cell.row, cell.column);
+    let (rows, columns) = (y_split.is_some(), x_split.is_some());
     let at = cell.to_string();
-    let top_right = CellRef::new(0, columns).to_string();
-    let bottom_left = CellRef::new(rows, 0).to_string();
+    let top_right = CellRef::new(0, cell.column).to_string();
+    let bottom_left = CellRef::new(cell.row, 0).to_string();
 
     let mut pane = Tag::new(&qualified(&prefix, "pane"));
-    if columns > 0 {
-        pane.set("xSplit", Some(&columns.to_string()));
+    if let Some(x) = &x_split {
+        pane.set("xSplit", Some(x));
     }
-    if rows > 0 {
-        pane.set("ySplit", Some(&rows.to_string()));
+    if let Some(y) = &y_split {
+        pane.set("ySplit", Some(y));
     }
     pane.set("topLeftCell", Some(&at));
-    let (active, selections): (&str, Vec<(&str, &str)>) = match (rows > 0, columns > 0) {
+    let (active, selections): (&str, Vec<(&str, &str)>) = match (rows, columns) {
         (true, true) => (
             "bottomRight",
             vec![
@@ -89,7 +109,9 @@ fn freeze(view: &mut Element, cell: CellRef) {
         _ => ("bottomLeft", vec![("bottomLeft", &at)]),
     };
     pane.set("activePane", Some(active));
-    pane.set("state", Some("frozen"));
+    if frozen {
+        pane.set("state", Some("frozen"));
+    }
 
     view.tag.set("topLeftCell", None);
     let others: Vec<Node> = std::mem::take(&mut view.children)
@@ -130,6 +152,85 @@ fn unfreeze(view: &mut Element) {
         ),
         _ => true,
     });
+}
+
+/// `sheetViews` split, not frozen: `x` and `y` are twentieths of a point
+/// from the top-left of the window (0 for no split on that axis), `at` the
+/// first cell of the bottom-right pane. Every `sheetView` takes it, a frozen
+/// pane or a split it had replaced; a missing `sheetViews` is made.
+pub fn split_panes(views: Option<Element>, prefix: &str, x: u32, y: u32, at: CellRef) -> Element {
+    let mut views = views.unwrap_or_else(|| {
+        let mut views = Element::new(&qualified(prefix, "sheetViews"));
+        let mut view = Element::new(&qualified(prefix, "sheetView"));
+        view.tag.set("workbookViewId", Some("0"));
+        views.children.push(Node::Element(view));
+        views
+    });
+    for child in &mut views.children {
+        if let Node::Element(view) = child
+            && view.tag.is("sheetView")
+        {
+            arrange(
+                view,
+                at,
+                (x > 0).then(|| x.to_string()),
+                (y > 0).then(|| y.to_string()),
+                false,
+            );
+        }
+    }
+    views
+}
+
+/// `sheetViews` with every pane removed, frozen or split, and the
+/// selections of the panes that go.
+pub fn remove_panes(views: Option<Element>) -> Option<Element> {
+    let mut views = views?;
+    for child in &mut views.children {
+        if let Node::Element(view) = child
+            && view.tag.is("sheetView")
+        {
+            view.children.retain(|node| match node {
+                Node::Element(element) if element.tag.is("pane") => false,
+                Node::Element(element) if element.tag.is("selection") => !matches!(
+                    element.tag.get("pane").as_deref(),
+                    Some("topRight" | "bottomLeft" | "bottomRight")
+                ),
+                _ => true,
+            });
+        }
+    }
+    Some(views)
+}
+
+/// What the pane of the first `sheetView` says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneRead {
+    /// `xSplit`, 0 when absent.
+    pub x: f64,
+    /// `ySplit`, 0 when absent.
+    pub y: f64,
+    pub top_left: Option<CellRef>,
+    /// `state` is `frozen` or `frozenSplit`.
+    pub frozen: bool,
+}
+
+/// The pane of the first `sheetView`, none when it has none.
+pub fn read_pane(views: &Element) -> Option<PaneRead> {
+    let pane = views.child("sheetView")?.child("pane")?;
+    Some(PaneRead {
+        x: pane.tag.f64("xSplit").unwrap_or(0.0),
+        y: pane.tag.f64("ySplit").unwrap_or(0.0),
+        top_left: pane
+            .tag
+            .get("topLeftCell")
+            .as_deref()
+            .and_then(CellRef::parse),
+        frozen: matches!(
+            pane.tag.get("state").as_deref(),
+            Some("frozen" | "frozenSplit")
+        ),
+    })
 }
 
 #[cfg(test)]

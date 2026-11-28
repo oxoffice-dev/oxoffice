@@ -190,6 +190,9 @@ oxoffice xlsx new --sheet Data --sheet Summary -o book.xlsx
 oxoffice xlsx sheet review.xlsx rename Orders "Q1 orders" -o edited.xlsx   # every formula, name and chart that reads it follows
 oxoffice xlsx sheet review.xlsx add Notes --at 1 -o edited.xlsx             # also remove, move --to N, hide [--very], show
 oxoffice xlsx edit book.xlsx --map grid.json -o formatted.xlsx   # [{"columns": "A:C", "width": 20}, {"rows": "1", "height": 30}, {"freeze": "A2"}]
+oxoffice xlsx merge book.xlsx A1:D1 -o merged.xlsx                     # the cells that lost a value are listed; also unmerge, --across
+oxoffice xlsx rows book.xlsx 3:8 group -o grouped.xlsx                  # also hide, show, collapse, expand, ungroup, level N, reset, height H; columns the same
+oxoffice xlsx panes book.xlsx split 120 40 -o split.xlsx                # also freeze B2, remove; outline --summary-below false
 ```
 
 ```python

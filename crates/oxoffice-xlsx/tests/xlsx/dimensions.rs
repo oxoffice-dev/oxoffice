@@ -82,6 +82,8 @@ fn what_a_sheet_writes_reads_as_the_producer_meant_it() {
             zero_height: true,
             outline_level_column: 0,
             outline_level_row: 2,
+            summary_below: true,
+            summary_right: true,
         }
     );
     let column =

@@ -543,6 +543,63 @@ impl Workbook {
         Ok(())
     }
 
+    /// Takes a change of which rows a sheet hides into the graph: the
+    /// hidden rows of the sheet are read again and what reads the cells of
+    /// the rows that changed (`SUBTOTAL` and `AGGREGATE` among it) is dirty. The call ends with
+    /// the calculation of what that dirtied, in automatic mode.
+    pub(crate) fn rows_hidden_changed(&mut self, position: usize, rows: &[u32]) -> Result<()> {
+        if self.calc.broken.is_some() {
+            self.require_calculation();
+            return Ok(());
+        }
+        if self.calc.store.is_none() {
+            if !self.holds_formula() {
+                return Ok(());
+            }
+            match self.build_store() {
+                Ok(store) => self.calc.store = Some(store),
+                Err(error) => {
+                    self.calc.broken = Some(error.to_string());
+                    self.require_calculation();
+                    return Ok(());
+                }
+            }
+        }
+        let hidden: std::collections::HashMap<u32, HiddenBy> = (Worksheet {
+            workbook: &*self,
+            position,
+        })
+        .hidden_rows()?
+        .into_iter()
+        .map(|hidden| (hidden.row, hidden.by))
+        .collect();
+        let store = self.calc.store.as_mut().expect("a store");
+        store.data.hidden[position] = hidden;
+        // The cells of the rows that changed are dirty, and the `SUBTOTAL`
+        // and `AGGREGATE` that read them with them; a row that holds nothing
+        // changes no result.
+        let mut readers = Vec::new();
+        for row in rows {
+            if let Some(cells) = store.data.sheets[position].rows.get(row) {
+                readers.extend(
+                    cells
+                        .iter()
+                        .map(|(column, _)| address(position, CellRef::new(*row, *column))),
+                );
+            }
+        }
+        if readers.is_empty() {
+            return Ok(());
+        }
+        store.calc.mark_dirty(&readers);
+        if self.calc.mode == Calculation::Automatic {
+            self.calculate(false, CalcOptions::default())?;
+        } else {
+            self.calc.pending = true;
+        }
+        Ok(())
+    }
+
     fn calculate(&mut self, volatile: bool, mut options: CalcOptions) -> Result<Recalculation> {
         if let Some(message) = &self.calc.broken {
             return Err(Error::Refused(format!(

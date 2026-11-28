@@ -250,6 +250,67 @@ class Worksheet:
         ``set_column_width``.
         """
 
+    def merge(self, range: str, *, across: bool = False) -> list[str]:
+        """Merges the cells of ``range``: the top-left cell keeps its content, the others lose theirs and keep their
+        styles. Returns the cells that lost a value or a formula. ``across`` makes one merge for each row. A merge
+        that cuts another, touches an array formula, a table, a pivot table or more than one row of a filter, or
+        would drop a note, a thread or a hyperlink with a cell's content raises ``XlsxError``."""
+
+    def unmerge(self, range: str) -> list[str]:
+        """Removes every merge ``range`` touches, whole or in part; returns the merges removed."""
+
+    def hide_rows(self, rows: str) -> None:
+        """Hides rows (``"3:5"``), keeping their height."""
+
+    def show_rows(self, rows: str) -> None:
+        """Shows rows; a row a filter hides raises ``XlsxError``."""
+
+    def hide_columns(self, columns: str) -> None:
+        """Hides columns (``"B:D"``), keeping their width."""
+
+    def show_columns(self, columns: str) -> None: ...
+    def group_rows(self, rows: str) -> None:
+        """Outline level +1 on the rows; a span at level 7 raises ``XlsxError``."""
+
+    def ungroup_rows(self, rows: str) -> None: ...
+    def group_columns(self, columns: str) -> None: ...
+    def ungroup_columns(self, columns: str) -> None: ...
+    def collapse_rows(self, rows: str) -> None:
+        """Hides the group the rows are in and flags its summary row."""
+
+    def expand_rows(self, rows: str) -> None: ...
+    def collapse_columns(self, columns: str) -> None: ...
+    def expand_columns(self, columns: str) -> None: ...
+    def set_outline_level(self, span: str, level: int) -> None:
+        """Writes an outline level, 0 to 7, on rows (``"3:5"``) or columns (``"B:D"``), told by the spelling."""
+
+    def set_outline_summary(self, below: bool = True, right: bool = True) -> None:
+        """Which side of a group its summary line is on: below the rows, right of the columns."""
+
+    def reset_column_width(self, columns: str) -> None:
+        """Takes columns back to the sheet's default width."""
+
+    def reset_row_height(self, rows: str) -> None:
+        """Takes rows back to the height of their font; Excel measures them on open."""
+
+    @property
+    def default_column_width(self) -> float: ...
+    @default_column_width.setter
+    def default_column_width(self, width: float) -> None: ...
+    @property
+    def default_row_height(self) -> float: ...
+    @default_row_height.setter
+    def default_row_height(self, height: float) -> None: ...
+    def split_panes(self, x: float, y: float) -> None:
+        """Splits the view in panes that scroll, ``x`` and ``y`` points from the top-left of the window (0 for none)."""
+
+    def remove_panes(self) -> None:
+        """Removes the panes, frozen or split."""
+
+    @property
+    def panes(self) -> Panes | None:
+        """The panes of the first view."""
+
     def freeze_panes(self, cell: str | tuple[int, int] | None) -> None:
         """Freezes the panes above and left of ``cell``, or removes them.
 
@@ -817,6 +878,11 @@ class SheetFormat:
     def outline_level_column(self) -> int: ...
     @property
     def outline_level_row(self) -> int: ...
+    @property
+    def summary_below(self) -> bool:
+        """A row group's summary row is below it."""
+    @property
+    def summary_right(self) -> bool: ...
 
 class ColumnDimension:
     """A run of columns that share a ``col``; ``first`` and ``last`` are 0-based, both included."""
@@ -883,3 +949,21 @@ class HiddenRow:
     @property
     def by(self) -> str:
         """``"manual"`` or ``"filter"``."""
+
+
+class Panes:
+    """How a view is divided: ``kind`` is ``"frozen"`` (``rows`` and ``columns`` stay in view, ``top_left`` is the
+    first cell that scrolls) or ``"split"`` (``x`` and ``y`` points from the top-left of the window)."""
+
+    @property
+    def kind(self) -> str: ...
+    @property
+    def rows(self) -> int | None: ...
+    @property
+    def columns(self) -> int | None: ...
+    @property
+    def top_left(self) -> str | None: ...
+    @property
+    def x(self) -> float | None: ...
+    @property
+    def y(self) -> float | None: ...
