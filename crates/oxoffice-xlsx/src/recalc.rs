@@ -26,7 +26,7 @@ use crate::cell::Value;
 use crate::read::related_parts;
 use crate::sheet::SheetKind;
 use crate::write::{RowIndex, is_bare, rebuild_row, widen_spans};
-use crate::{DateSystem, Error, Result, Workbook, Worksheet, WorksheetMut};
+use crate::{DateSystem, Error, HiddenBy, Result, Workbook, Worksheet, WorksheetMut};
 
 /// Whether Excel opens a workbook that has no calculation chain and no
 /// `fullCalcOnLoad` without a word and shows the values we wrote (oracle
@@ -93,6 +93,8 @@ struct Data {
     names: Vec<String>,
     tables: Vec<(String, calc::TableInfo)>,
     merges: Vec<Vec<calc::Area>>,
+    /// The rows each sheet hides, and what hides them.
+    hidden: Vec<std::collections::HashMap<u32, HiddenBy>>,
 }
 
 #[derive(Clone, Debug)]
@@ -317,6 +319,15 @@ impl calc::Source for View<'_> {
             .map(|(_, info)| info.clone())
     }
 
+    fn row_hidden(&self, sheet: usize, row: u32) -> Option<calc::Hiding> {
+        let rows = self.data.hidden.get(sheet)?;
+        Some(match rows.get(&row) {
+            None => calc::Hiding::Shown,
+            Some(HiddenBy::Manual) => calc::Hiding::Manual,
+            Some(HiddenBy::Filter) => calc::Hiding::Filter,
+        })
+    }
+
     fn table_at(&self, sheet: usize, row: u32, column: u32) -> Option<calc::TableInfo> {
         self.data
             .tables
@@ -424,6 +435,15 @@ impl Workbook {
             });
             data.merges
                 .push(sheet.merged_ranges()?.into_iter().map(area_of).collect());
+            data.hidden.push(if worksheet {
+                sheet
+                    .hidden_rows()?
+                    .into_iter()
+                    .map(|hidden| (hidden.row, hidden.by))
+                    .collect()
+            } else {
+                Default::default()
+            });
             if !worksheet {
                 continue;
             }

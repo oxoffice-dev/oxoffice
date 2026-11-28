@@ -8,7 +8,7 @@ use super::criteria::Pattern;
 use super::{eager, number_or};
 use crate::eval::text_of;
 use crate::registry::{Arg, ArgKind::*, Env, Registry};
-use crate::value::{Value, number_to_text, text_to_number};
+use crate::value::{Value, number_to_text, text_to_number_at};
 
 /// The longest text a cell holds, in UTF-16 units.
 const MAX_TEXT: usize = 32_767;
@@ -169,7 +169,7 @@ fn textjoin(env: &Env, args: &[Arg]) -> Value {
         _ => delimiters.push(String::new()),
     }
     let ignore_empty = match args.get(1) {
-        Some(Arg::Value(value)) => match super::logic::truthy(value, env.date_system) {
+        Some(Arg::Value(value)) => match super::logic::truthy(value, env.conv()) {
             Ok(b) => b,
             Err(e) => return Value::Error(e),
         },
@@ -332,7 +332,7 @@ fn format_text(env: &Env, args: &[Arg]) -> Value {
     let number = match value {
         Value::Number(n) => Some(*n),
         Value::Empty => Some(0.0),
-        Value::Text(t) => text_to_number(t, env.date_system),
+        Value::Text(t) => text_to_number_at(t, env.date_system, env.now.year),
         _ => None,
     };
     let shown = match (number, value) {
@@ -356,10 +356,12 @@ fn value(env: &Env, args: &[Arg]) -> Value {
     match args.first() {
         Some(Arg::Value(Value::Number(n))) => Value::Number(*n),
         Some(Arg::Value(Value::Empty)) => Value::Number(0.0),
-        Some(Arg::Value(Value::Text(t))) => match text_to_number(t, env.date_system) {
-            Some(n) => Value::Number(n),
-            None => Value::Error(ErrorValue::Value),
-        },
+        Some(Arg::Value(Value::Text(t))) => {
+            match text_to_number_at(t, env.date_system, env.now.year) {
+                Some(n) => Value::Number(n),
+                None => Value::Error(ErrorValue::Value),
+            }
+        }
         _ => Value::Error(ErrorValue::Value),
     }
 }

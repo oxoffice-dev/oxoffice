@@ -3,14 +3,13 @@
 
 use std::sync::Arc;
 
-use oxoffice_numfmt::DateSystem;
 use oxoffice_xlsx_formula::{ErrorValue, Expr};
 
 use super::{eager, row};
 use crate::SkipReason;
-use crate::eval::{Abort, Eval, Operand, Res};
+use crate::eval::{Abort, Conv, Eval, Operand, Res};
 use crate::registry::{Arg, ArgKind::*, Body, Env, Registry};
-use crate::value::{ArrayValue, Value, compare, text_to_number};
+use crate::value::{ArrayValue, Value, compare, text_to_number_at};
 
 pub(super) fn register(registry: &mut Registry) {
     row(registry, ("IF", 1, 3), &[Any], Body::Lazy(if_function));
@@ -28,7 +27,7 @@ pub(super) fn register(registry: &mut Registry) {
     });
     eager(registry, ("NOT", 1, 1), &[Scalar], |env, a| {
         match a.first() {
-            Some(Arg::Value(value)) => match strict(value, env.date_system) {
+            Some(Arg::Value(value)) => match strict(value, env.conv()) {
                 Ok(b) => Value::Bool(!b),
                 Err(e) => Value::Error(e),
             },
@@ -38,7 +37,7 @@ pub(super) fn register(registry: &mut Registry) {
 }
 
 /// What `IF` and the logical functions take as true.
-pub(crate) fn truthy(value: &Value, system: DateSystem) -> Result<bool, ErrorValue> {
+pub(crate) fn truthy(value: &Value, system: Conv) -> Result<bool, ErrorValue> {
     match value {
         Value::Bool(boolean) => Ok(*boolean),
         Value::Number(number) => Ok(*number != 0.0),
@@ -46,7 +45,7 @@ pub(crate) fn truthy(value: &Value, system: DateSystem) -> Result<bool, ErrorVal
         Value::Error(error) => Err(*error),
         Value::Text(text) if text.eq_ignore_ascii_case("TRUE") => Ok(true),
         Value::Text(text) if text.eq_ignore_ascii_case("FALSE") => Ok(false),
-        Value::Text(text) => text_to_number(text, system)
+        Value::Text(text) => text_to_number_at(text, system.system, system.year)
             .map(|number| number != 0.0)
             .ok_or(ErrorValue::Value),
         Value::Array(_) => Err(ErrorValue::Value),
@@ -55,7 +54,7 @@ pub(crate) fn truthy(value: &Value, system: DateSystem) -> Result<bool, ErrorVal
 
 /// What `IF`, `IFS` and `NOT` take as true: only `"TRUE"` and `"FALSE"` convert
 /// from text, numeric text is `#VALUE!`.
-fn strict(value: &Value, system: DateSystem) -> Result<bool, ErrorValue> {
+fn strict(value: &Value, system: Conv) -> Result<bool, ErrorValue> {
     match value {
         Value::Text(text)
             if !text.eq_ignore_ascii_case("TRUE") && !text.eq_ignore_ascii_case("FALSE") =>
@@ -88,7 +87,7 @@ fn gather(env: &Env, args: &[Arg], all: bool) -> Value {
                 for value in values {
                     match value {
                         Value::Bool(_) | Value::Number(_) | Value::Error(_) => {
-                            take(truthy(value, env.date_system));
+                            take(truthy(value, env.conv()));
                         }
                         _ => {}
                     }
@@ -96,7 +95,7 @@ fn gather(env: &Env, args: &[Arg], all: bool) -> Value {
             }
             Arg::Direct(value) | Arg::Value(value) => match value {
                 Value::Empty | Value::Array(_) => {}
-                value => take(truthy(value, env.date_system)),
+                value => take(truthy(value, env.conv())),
             },
             Arg::Number(n) => take(Ok(*n != 0.0)),
             Arg::Missing => take(Ok(false)),
@@ -131,7 +130,7 @@ fn operand(value: Value) -> Res<Operand> {
 /// test chooses for each element.
 fn if_function(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     let test = eval.scalar_expr(args[0].as_ref())?;
-    let system = eval.date_system();
+    let system = eval.conv();
     let missing_then = || Operand::Value(Value::Number(0.0));
     let missing_else = |written: bool| {
         Operand::Value(if written {
@@ -189,7 +188,7 @@ fn ifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     if !args.len().is_multiple_of(2) {
         return operand(Value::Error(ErrorValue::Na));
     }
-    let system = eval.date_system();
+    let system = eval.conv();
     for pair in args.chunks(2) {
         match eval.scalar_expr(pair[0].as_ref())? {
             Value::Array(_) => {

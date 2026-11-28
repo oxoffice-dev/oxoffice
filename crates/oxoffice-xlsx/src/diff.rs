@@ -761,7 +761,7 @@ mod tests {
         let old = Workbook::open(&path).unwrap();
         let mut new = Workbook::open(&path).unwrap();
         let mut summary = new.sheet_mut("Summary").unwrap();
-        for cell in ["A4", "A5", "A6"] {
+        for cell in ["K40", "K41", "K42"] {
             summary
                 .set_value(cell, crate::CellInput::Value(Value::Number(1.0)))
                 .unwrap();

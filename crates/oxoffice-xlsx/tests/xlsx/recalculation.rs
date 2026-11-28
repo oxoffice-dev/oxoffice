@@ -424,3 +424,104 @@ fn a_sheet_renamed_or_moved_leaves_the_calculation_following_the_new_names() {
         Value::Number(10.0)
     );
 }
+
+/// `budget` hides rows 6, 7, 8 and 10 with an autofilter, in every producer's
+/// copy: `SUBTOTAL` leaves them out for 1-11 as for 101-111, and is
+/// calculated, not kept.
+#[test]
+fn a_subtotal_over_a_filtered_table_leaves_out_the_filtered_rows() {
+    let mut checked = 0;
+    for file in corpus_workbooks()
+        .iter()
+        .filter(|f| f.path.ends_with("budget.xlsx"))
+    {
+        let mut workbook = Workbook::from_bytes(&file.bytes()).unwrap();
+        let cached = formula_cells(&workbook);
+        let subtotals: Vec<_> = cached
+            .iter()
+            .filter(|(_, cell)| {
+                cell.formula
+                    .as_deref()
+                    .is_some_and(|f| f.contains("SUBTOTAL(109,"))
+            })
+            .map(|(key, cell)| (key.clone(), cell.clone()))
+            .collect();
+        for ((sheet, address), cell) in subtotals {
+            let Value::Number(expected) = cell.value else {
+                continue;
+            };
+            for code in ["109", "9"] {
+                let formula = cell
+                    .formula
+                    .as_deref()
+                    .unwrap()
+                    .replace("SUBTOTAL(109,", &format!("SUBTOTAL({code},"));
+                workbook
+                    .sheet_mut(&sheet)
+                    .unwrap()
+                    .set_formula(&address, &formula, FormulaOptions::default())
+                    .unwrap();
+                let result = workbook.recalculate_with(everything()).unwrap();
+                assert!(
+                    result.skipped.is_empty(),
+                    "{}: {:?}",
+                    file.path,
+                    result.skipped
+                );
+                let now = workbook.sheet(&sheet).unwrap().cell(&address).unwrap();
+                assert!(
+                    matches!(now.value, Value::Number(n) if (n - expected).abs() < 1e-9),
+                    "{} {code}: {:?}, Excel cached {expected}",
+                    file.path,
+                    now.value
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 8, "only {checked} subtotals were checked");
+}
+/// `Budget` of every producer's copy hides rows 6, 7, 8 and 10 with an
+/// autofilter: `SUBTOTAL` adds the four rows that show, with 9 as with 109,
+/// where `SUM` adds all eight.
+#[test]
+fn a_subtotal_over_filtered_rows_adds_the_rows_that_show() {
+    for file in corpus_workbooks()
+        .iter()
+        .filter(|f| f.path.ends_with("budget.xlsx"))
+    {
+        let mut workbook = Workbook::from_bytes(&file.bytes()).unwrap();
+        let amount = |workbook: &Workbook, row: u32| match workbook
+            .sheet("Budget")
+            .unwrap()
+            .cell(&format!("B{row}"))
+            .unwrap()
+            .value
+        {
+            Value::Number(n) => n,
+            other => panic!("B{row} is {other:?}"),
+        };
+        let shown: f64 = [4, 5, 9, 11]
+            .iter()
+            .map(|row| amount(&workbook, *row))
+            .sum();
+        let all: f64 = (4..=11).map(|row| amount(&workbook, row)).sum();
+        for (cell, formula, expected) in [
+            ("M1", "SUBTOTAL(9,B4:B11)", shown),
+            ("M2", "SUBTOTAL(109,B4:B11)", shown),
+            ("M3", "SUM(B4:B11)", all),
+        ] {
+            workbook
+                .sheet_mut("Budget")
+                .unwrap()
+                .set_formula(cell, formula, FormulaOptions::default())
+                .unwrap();
+            let value = workbook.sheet("Budget").unwrap().cell(cell).unwrap().value;
+            assert!(
+                matches!(value, Value::Number(n) if (n - expected).abs() < 1e-6),
+                "{} {formula}: {value:?}, expected {expected}",
+                file.path
+            );
+        }
+    }
+}

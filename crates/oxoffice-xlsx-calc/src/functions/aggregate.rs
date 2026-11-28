@@ -3,15 +3,14 @@
 
 use std::sync::Arc;
 
-use oxoffice_numfmt::DateSystem;
 use oxoffice_xlsx_formula::{ErrorValue, Expr};
 
 use super::criteria::{Grid, Matcher, area_of, each_match, resized};
 use super::{eager, finite, row};
-use crate::SkipReason;
-use crate::eval::{Abort, Eval, Operand, Res, number_of};
+use crate::eval::{Abort, Conv, Eval, Operand, Res, number_of_at};
 use crate::registry::{Arg, ArgKind::*, Body, Env, Registry};
-use crate::value::{Value, text_to_number};
+use crate::value::{Value, text_to_number_at};
+use crate::{Hiding, SkipReason};
 
 pub(super) fn register(registry: &mut Registry) {
     eager(registry, ("SUM", 1, 255), &[Range], |env, a| {
@@ -113,7 +112,7 @@ fn numbers(env: &Env, args: &[Arg], skip_missing: bool) -> Result<Vec<f64>, Erro
             }
             Arg::Direct(value) | Arg::Value(value) => match value {
                 Value::Empty | Value::Array(_) => {}
-                value => found.push(number_of(value, env.date_system)?),
+                value => found.push(number_of_at(value, env.conv())?),
             },
             Arg::Number(n) => found.push(*n),
             Arg::Missing if !skip_missing => found.push(0.0),
@@ -130,7 +129,19 @@ pub(super) fn fold_product(env: &Env, args: &[Arg]) -> Value {
 
 fn fold(env: &Env, args: &[Arg], stat: Stat) -> Value {
     match numbers(env, args, matches!(stat, Stat::Product)) {
-        Ok(found) => stat.of(found),
+        Ok(found) => match stat {
+            // Whole-formula sums that cancel are snapped to zero, as `+`.
+            Stat::Sum if env.is_final() && !found.is_empty() => {
+                let last = found.len() - 1;
+                let before: f64 = found[..last].iter().sum();
+                finite(crate::eval::near_zero(
+                    before + found[last],
+                    before,
+                    found[last],
+                ))
+            }
+            _ => stat.of(found),
+        },
         Err(error) => Value::Error(error),
     }
 }
@@ -147,7 +158,9 @@ fn count(env: &Env, args: &[Arg]) -> Value {
             }
             Arg::Direct(value) | Arg::Value(value) => match value {
                 Value::Number(_) | Value::Bool(_) => total += 1.0,
-                Value::Text(text) if text_to_number(text, env.date_system).is_some() => {
+                Value::Text(text)
+                    if text_to_number_at(text, env.date_system, env.now.year).is_some() =>
+                {
                     total += 1.0;
                 }
                 _ => {}
@@ -242,7 +255,7 @@ fn per_criterion(
     expr: Option<&Expr>,
     mut each: impl FnMut(&Matcher) -> Value,
 ) -> Res<Operand> {
-    let system = eval.date_system();
+    let system = eval.conv();
     let criterion = eval.scalar_expr(expr)?;
     value(match &criterion {
         Value::Array(array) => Value::array(
@@ -273,7 +286,7 @@ fn grid_of(eval: &mut Eval<'_, '_>, expr: Option<&Expr>) -> Res<Result<Grid, Err
 }
 
 fn countif(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
-    let system = eval.date_system();
+    let system = eval.conv();
     let grid = match grid_of(eval, args[0].as_ref())? {
         Ok(found) => found,
         Err(e) => return error(e),
@@ -315,7 +328,7 @@ fn pairs(
     args: &[Option<Expr>],
     shape: Option<(u32, u32)>,
 ) -> Res<Result<Pairs, ErrorValue>> {
-    let system = eval.date_system();
+    let system = eval.conv();
     let mut found = Pairs {
         grids: Vec::new(),
         matchers: Vec::new(),
@@ -352,7 +365,7 @@ fn pairs(
 }
 
 fn countifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
-    let system = eval.date_system();
+    let system = eval.conv();
     if !args.len().is_multiple_of(2) {
         return error(ErrorValue::Value);
     }
@@ -390,7 +403,7 @@ fn matched_numbers(
     tests: &[(&Grid, &Matcher)],
     target: &Grid,
     shape: (u32, u32),
-    system: DateSystem,
+    system: Conv,
 ) -> Res<Result<Vec<f64>, ErrorValue>> {
     let mut found = Vec::new();
     let mut failed = None;
@@ -414,7 +427,7 @@ fn matched_numbers(
 }
 
 fn if_total(eval: &mut Eval<'_, '_>, args: &[Option<Expr>], average: bool) -> Res<Operand> {
-    let system = eval.date_system();
+    let system = eval.conv();
     let grid = match grid_of(eval, args[0].as_ref())? {
         Ok(found) => found,
         Err(e) => return error(e),
@@ -455,7 +468,7 @@ fn averageif(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
 }
 
 fn sumifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
-    let system = eval.date_system();
+    let system = eval.conv();
     if args.len().is_multiple_of(2) {
         return error(ErrorValue::Value);
     }
@@ -478,14 +491,14 @@ fn sumifs(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
 // SUBTOTAL ------------------------------------------------------------------
 
 /// `SUBTOTAL(number, ref1, ...)`: the function of the number over the
-/// references, leaving out the cells that hold a `SUBTOTAL` and, from 101
-/// on, the hidden rows (a source that does not know them keeps the old
-/// value). The statistical numbers (7, 8, 10, 11) are not
+/// references, leaving out the cells that hold a `SUBTOTAL`, the rows a
+/// filter hides and, from 101 on, the rows hidden by hand (a source that does
+/// not know them keeps the old value). The statistical numbers (7, 8, 10, 11) are not
 /// computed yet.
 fn subtotal(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
-    let system = eval.date_system();
+    let system = eval.conv();
     let chosen = eval.scalar_expr(args[0].as_ref())?;
-    let number = match number_of(&chosen, system) {
+    let number = match number_of_at(&chosen, system) {
         Ok(n) => n.trunc() as i64,
         Err(e) => return error(e),
     };
@@ -511,15 +524,14 @@ fn subtotal(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
         };
         for (sheet, area) in areas {
             for (row, column, found) in eval.read_cells(sheet, area)? {
-                if hidden {
-                    match eval.run.source.row_hidden(sheet, row) {
-                        Some(true) => continue,
-                        Some(false) => {}
-                        None => {
-                            return Err(Abort(SkipReason::Unsupported(format!(
-                                "SUBTOTAL({number}) when rows may be hidden"
-                            ))));
-                        }
+                match eval.run.source.row_hidden(sheet, row) {
+                    Some(Hiding::Filter) => continue,
+                    Some(Hiding::Manual) if hidden => continue,
+                    Some(_) => {}
+                    None => {
+                        return Err(Abort(SkipReason::Unsupported(format!(
+                            "SUBTOTAL({number}) when rows may be hidden"
+                        ))));
                     }
                 }
                 let at = crate::CellAddress::new(sheet, row, column);

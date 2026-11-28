@@ -16,8 +16,9 @@ pub struct Memory {
     pub names: Vec<(String, String)>,
     pub tables: Vec<(String, TableInfo)>,
     pub merges: Vec<(usize, Area)>,
-    /// The rows (sheet, 0-based row) the workbook hides.
+    /// The rows (sheet, 0-based row) hidden by hand, and those a filter hides.
     pub hidden_rows: Vec<(usize, u32)>,
+    pub filtered_rows: Vec<(usize, u32)>,
 }
 
 pub fn at(reference: &str) -> CellAddress {
@@ -196,8 +197,14 @@ impl Source for Memory {
         DateSystem::Date1900
     }
 
-    fn row_hidden(&self, sheet: usize, row: u32) -> Option<bool> {
-        Some(self.hidden_rows.contains(&(sheet, row)))
+    fn row_hidden(&self, sheet: usize, row: u32) -> Option<crate::Hiding> {
+        Some(if self.filtered_rows.contains(&(sheet, row)) {
+            crate::Hiding::Filter
+        } else if self.hidden_rows.contains(&(sheet, row)) {
+            crate::Hiding::Manual
+        } else {
+            crate::Hiding::Shown
+        })
     }
 
     fn merged(&self, sheet: usize, area: Area) -> bool {

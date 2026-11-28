@@ -9,7 +9,7 @@ use std::sync::Arc;
 use oxoffice_numfmt::{DateSystem, DateTime};
 use oxoffice_xlsx_formula::Expr;
 
-use crate::eval::{Eval, Operand, Res};
+use crate::eval::{Conv, Eval, Operand, Res};
 use crate::value::{ArrayValue, Value};
 
 /// How an argument is taken.
@@ -61,6 +61,14 @@ impl Env {
             now,
             rng: Cell::new(seed | 1),
             last: Cell::new(false),
+        }
+    }
+
+    /// How text becomes a number in this calculation.
+    pub(crate) fn conv(&self) -> Conv {
+        Conv {
+            system: self.date_system,
+            year: self.now.year,
         }
     }
 

@@ -83,6 +83,16 @@ pub struct TableInfo {
     pub columns: Vec<String>,
 }
 
+/// Whether a row shows, and if not what hides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hiding {
+    Shown,
+    /// Hidden by hand.
+    Manual,
+    /// Left out by an autofilter.
+    Filter,
+}
+
 /// The workbook an evaluator reads, never changed by a calculation: the
 /// results come back as an [`crate::Outcome`].
 pub trait Source {
@@ -104,10 +114,10 @@ pub trait Source {
         None
     }
     fn date_system(&self) -> DateSystem;
-    /// Whether the row is hidden (by hand or by a filter), `None` when the
-    /// source does not know: `SUBTOTAL` with a function number above 100 leaves
-    /// hidden rows out, and keeps its old value when it cannot tell.
-    fn row_hidden(&self, _sheet: usize, _row: u32) -> Option<bool> {
+    /// Whether the row is hidden and why, `None` when the source does not
+    /// know: `SUBTOTAL` leaves out the filtered rows, and from 101 on every
+    /// hidden row; it keeps its old value when it cannot tell.
+    fn row_hidden(&self, _sheet: usize, _row: u32) -> Option<Hiding> {
         None
     }
     /// Whether a merged range meets `area` (a spill cannot).

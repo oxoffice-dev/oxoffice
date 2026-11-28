@@ -191,3 +191,4 @@ LEFT-err	plain	B1=#N/A;C1="3";D1="x";E1=3;F1=TRUE	LEFT(B1)	#N/A
 LEFT-cellnumtext	plain	B1=#N/A;C1="3";D1="x";E1=3;F1=TRUE	LEFT(C1)	"3"
 LEFT-celltext	plain	B1=#N/A;C1="3";D1="x";E1=3;F1=TRUE	LEFT(D1)	"x"
 LEFT-range	plain	B1=#N/A;C1="3";D1="x";E1=3;F1=TRUE	LEFT(A1:F1)	#VALUE!
+T044	plain	-	VALUE("1/2")	46024

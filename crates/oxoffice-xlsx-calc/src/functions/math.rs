@@ -35,7 +35,7 @@ pub(super) fn register(registry: &mut Registry) {
             BinaryOp::Pow,
             &Value::Number(num(a, 0)),
             &Value::Number(num(a, 1)),
-            env.date_system,
+            env.conv(),
         )
     });
     eager(registry, ("MOD", 2, 2), &[Number, Number], |_, a| {

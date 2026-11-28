@@ -107,7 +107,7 @@
 -	plain	K1=1;K2=2;K3=f:SUBTOTAL(9,K1:K2);K4=10	SUBTOTAL(7,K1:K2)	skipped
 -	plain	K1=1;K2=#N/A	SUBTOTAL(9,K1:K2)	#N/A
 # open: Excel's answer is not in the documentation
-open:Q13	plain	-	SUM(0.1,0.2,-0.3)	5.55111512312578E-17
+open:Q13	plain	-	SUM(0.1,0.2,-0.3)	0
 Q13	plain	A1="apple";A2="Banana";A3="apple pie";A4="cherry";A5=5;A6=;B1=10;B2=20;B3=30;B4=40;B5=50;B6=60	COUNTIF(A1:A6,">")	0
 # rows that pin the criteria: a boolean, a text and an error against <>, a sum that is 0.3 only to 15 digits
 open:Q13	plain	A1=TRUE;A2=FALSE;A3=1;A4="x"	COUNTIF(A1:A4,"<>TRUE")	3

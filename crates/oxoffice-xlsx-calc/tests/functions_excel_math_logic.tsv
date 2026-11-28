@@ -49,7 +49,7 @@ M31	plain	-	SQRT("4")	2
 M32	plain	-	ABS("-3")	3
 M34	plain	-	RAND()<1	TRUE
 M35	plain	-	RAND()>=0	TRUE
-M41	plain	-	ROUND(1E+15+0.5,0)	1E+15
+M41	plain	-	ROUND(1E+15+0.5,0)	1000000000000000
 M42	plain	-	INT(1E+300)	1E+300
 M43	plain	-	MOD(1E+15,3)	#NUM!
 Q14-02	plain	-	IF("x",1,2)	#VALUE!

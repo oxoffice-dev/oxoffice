@@ -153,11 +153,7 @@ impl<'r, 'a> Eval<'r, 'a> {
         self.root == expr as *const Expr as usize
     }
 
-    pub(crate) fn date_system(&self) -> DateSystem {
-        self.run.env.date_system
-    }
-
-    fn conv(&self) -> Conv {
+    pub(crate) fn conv(&self) -> Conv {
         Conv {
             system: self.run.env.date_system,
             year: self.run.env.now.year,

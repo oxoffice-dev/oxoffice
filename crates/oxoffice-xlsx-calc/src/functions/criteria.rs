@@ -4,11 +4,10 @@
 
 use std::collections::HashMap;
 
-use oxoffice_numfmt::DateSystem;
 use oxoffice_xlsx_formula::{ErrorValue, Expr};
 
-use crate::eval::{Abort, Eval, Operand, Res};
-use crate::value::{Value, compare, fifteen_digits, text_to_number};
+use crate::eval::{Abort, Conv, Eval, Operand, Res};
+use crate::value::{Value, compare, fifteen_digits, text_to_number_at};
 use crate::{Area, SkipReason};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,7 +42,7 @@ pub(super) struct Matcher {
 
 impl Matcher {
     /// The test a criterion value stands for.
-    pub(super) fn new(criterion: &Value, system: DateSystem) -> Result<Matcher, ErrorValue> {
+    pub(super) fn new(criterion: &Value, system: Conv) -> Result<Matcher, ErrorValue> {
         if matches!(criterion, Value::Text(text) if text.encode_utf16().count() > 255) {
             return Err(ErrorValue::Value);
         }
@@ -62,7 +61,7 @@ impl Matcher {
                         Some(Op::Ne) => Target::NotBlank,
                         Some(_) => Target::Never,
                     }
-                } else if let Some(n) = text_to_number(rest, system) {
+                } else if let Some(n) = text_to_number_at(rest, system.system, system.year) {
                     Target::Number(n)
                 } else if rest.eq_ignore_ascii_case("TRUE") {
                     Target::Bool(true)
@@ -83,7 +82,7 @@ impl Matcher {
         })
     }
 
-    pub(super) fn matches(&self, cell: &Value, system: DateSystem) -> bool {
+    pub(super) fn matches(&self, cell: &Value, system: Conv) -> bool {
         let negate = self.op == Op::Ne;
         match &self.target {
             Target::Never => false,
@@ -97,7 +96,9 @@ impl Matcher {
             Target::Number(target) => {
                 let found = match cell {
                     Value::Number(x) => Some(*x),
-                    Value::Text(text) if self.op == Op::Eq => text_to_number(text, system),
+                    Value::Text(text) if self.op == Op::Eq => {
+                        text_to_number_at(text, system.system, system.year)
+                    }
                     _ => None,
                 };
                 match found {
@@ -133,7 +134,7 @@ impl Matcher {
 
     /// Whether an empty cell passes (what the cells outside the stored ones
     /// of a range do).
-    pub(super) fn accepts_empty(&self, system: DateSystem) -> bool {
+    pub(super) fn accepts_empty(&self, system: Conv) -> bool {
         self.matches(&Value::Empty, system)
     }
 }
@@ -350,7 +351,7 @@ pub(super) fn each_match(
     tests: &[(&Grid, &Matcher)],
     shape: (u32, u32),
     extra: &[&Grid],
-    system: DateSystem,
+    system: Conv,
     mut visit: impl FnMut(u32, u32),
 ) -> Res<u64> {
     let used_rows = tests

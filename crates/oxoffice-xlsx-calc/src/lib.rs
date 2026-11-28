@@ -26,7 +26,7 @@ pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_formula::ErrorValue;
 pub use registry::Registry;
 pub use source::{
-    Area, CellAddress, DateSystem, DefinedName, FormulaKind, FormulaSource, NameScope, Source,
-    TableInfo,
+    Area, CellAddress, DateSystem, DefinedName, FormulaKind, FormulaSource, Hiding, NameScope,
+    Source, TableInfo,
 };
 pub use value::{ArrayValue, MAX_ARRAY, Value, number_to_text, text_to_number, text_to_number_at};
