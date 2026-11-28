@@ -412,6 +412,18 @@ impl Workbook {
             .collect()
     }
 
+    /// Whether the last calculation computed every formula of the workbook:
+    /// nothing pending, nothing skipped, the first full calculation done.
+    pub(crate) fn every_formula_calculated(&self) -> bool {
+        !self.calc.pending
+            && !self.calc.first_complete
+            && self
+                .calc
+                .store
+                .as_ref()
+                .is_some_and(|store| store.calc.skipped().is_empty())
+    }
+
     /// Whether a formula keeps an old value the last calculation could not
     /// replace.
     pub(crate) fn is_skipped(&self, sheet: usize, cell: CellRef) -> bool {

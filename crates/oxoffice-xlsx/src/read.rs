@@ -70,17 +70,25 @@ fn lazy<'a, T>(
         })
 }
 
+/// Whether the file asks for a calculation (`fullCalcOnLoad`, or manual
+/// mode with no calculation at save) and its values are not marked current.
+pub(crate) fn asks_to_calculate(workbook: &oxoffice_xlsx_oxml::workbook::WorkbookXml) -> bool {
+    workbook.calc_pr().is_some_and(|calc| {
+        calc.full_calc_on_load() || (calc.calc_mode() == "manual" && !calc.calc_on_save())
+    }) && !workbook.values_marked_current()
+}
+
 impl Workbook {
     /// Whether the cached values of formulas may be out of date: the file
     /// asks for a recalculation on open (`calcPr fullCalcOnLoad`, as
     /// XlsxWriter writes it over placeholder results), calculation is
     /// manual and was not run at the last save, or an edit changed a
     /// workbook that holds a formula (which then asks for the calculation).
+    /// A file oxoffice saved after calculating every formula still asks
+    /// Excel to calculate, yet its values are fresh: it carries a mark
+    /// ([`WorkbookXml::values_marked_current`]) and reads as current.
     pub fn recalculation_needed(&self) -> bool {
-        self.calc.pending
-            || self.workbook.calc_pr().is_some_and(|calc| {
-                calc.full_calc_on_load() || (calc.calc_mode() == "manual" && !calc.calc_on_save())
-            })
+        self.calc.pending || asks_to_calculate(&self.workbook)
     }
 
     /// The part the first workbook relationship of `rel_type` names.

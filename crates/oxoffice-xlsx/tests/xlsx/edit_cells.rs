@@ -459,6 +459,7 @@ fn a_formula_is_written_in_its_stored_form_once_checked() {
             .unwrap()
             .set_formula("A1", input, options)
             .unwrap_or_else(|e| panic!("{input}: {e}"));
+        let skipped = !workbook.skipped_formulas().is_empty();
         let saved = workbook.to_bytes().unwrap();
         let (xml, _, _) = parts(&saved);
         // The value the calculation caches is told by the calculation's tests.
@@ -482,8 +483,9 @@ fn a_formula_is_written_in_its_stored_form_once_checked() {
         );
         let read = Workbook::from_bytes(&saved).unwrap();
         let cell = read.sheet_at(0).unwrap().cell("A1").unwrap();
-        // Excel is still asked to calculate it (oracle Q10 is open).
-        assert!(cell.stale, "{input}");
+        // Excel is still asked to calculate it (oracle Q10 is open); the
+        // values the evaluator computed read as fresh, a skipped one as stale.
+        assert_eq!(cell.stale, skipped, "{input}");
     }
     // What Excel would repair is refused with a plain message, and nothing
     // changes.

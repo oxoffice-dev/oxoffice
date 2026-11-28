@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::namespaces::{RELATIONSHIPS, STRICT_MAIN, is_relationships_namespace, strict};
 use crate::part::{Shape, TypedPart};
-use crate::xml::{Element, Result, qualified};
+use crate::xml::{Element, Node, Result, qualified};
 use crate::xstring;
 
 /// The children of a workbook, in schema order.
@@ -40,8 +40,15 @@ const SHAPE: Shape = Shape {
         ("sheets", "sheet", false),
         ("definedNames", "definedName", false),
     ],
-    singles: &["workbookPr", "calcPr", "bookViews"],
+    singles: &["workbookPr", "calcPr", "bookViews", "extLst"],
 };
+
+const CURRENT_VALUES_URI: &str = "{5D1C0E0B-6F0B-4D1E-9A57-0A0FF1CE0C1C}";
+const CURRENT_VALUES_NAMESPACE: &str = "urn:oxoffice:calculated";
+
+fn is_current_mark(ext: &Element) -> bool {
+    ext.tag.is("ext") && ext.tag.get("uri").as_deref() == Some(CURRENT_VALUES_URI)
+}
 
 /// The workbook part. See the [module](self).
 #[derive(Clone, Debug)]
@@ -265,6 +272,41 @@ impl WorkbookXml {
         };
         element.tag.set_bool("fullCalcOnLoad", Some(true));
         self.set_calc_pr(element);
+    }
+
+    /// Whether the workbook carries oxoffice's mark that every formula was
+    /// calculated before the last save (an `ext` of `extLst` Excel ignores):
+    /// its cached values are fresh although the file asks Excel to
+    /// calculate it on open.
+    pub fn values_marked_current(&self) -> bool {
+        self.part
+            .single("extLst")
+            .is_some_and(|list| list.elements().any(is_current_mark))
+    }
+
+    /// Writes or removes the mark of [`WorkbookXml::values_marked_current`];
+    /// nothing changes when the workbook is as asked already.
+    pub fn mark_values_current(&mut self, current: bool) {
+        if self.values_marked_current() == current {
+            return;
+        }
+        let prefix = self.part.prefix().to_owned();
+        let mut list = match self.part.single("extLst") {
+            Some(list) => list.clone(),
+            None => Element::new(&qualified(&prefix, "extLst")),
+        };
+        if current {
+            let mut ext = Element::new(&qualified(&prefix, "ext"));
+            ext.tag.set("uri", Some(CURRENT_VALUES_URI));
+            let mut mark = Element::new("oxo:calculated");
+            mark.tag.set("xmlns:oxo", Some(CURRENT_VALUES_NAMESPACE));
+            ext.children.push(Node::Element(mark));
+            list.children.push(Node::Element(ext));
+        } else {
+            list.children
+                .retain(|node| !matches!(node, Node::Element(ext) if is_current_mark(ext)));
+        }
+        self.part.set_single("extLst", list);
     }
 
     /// The part as it stands. See [`TypedPart::to_xml`].

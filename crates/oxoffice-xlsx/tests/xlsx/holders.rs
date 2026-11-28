@@ -238,6 +238,9 @@ fn every_holder_follows_a_rename_and_a_removal_as_its_entry_says() {
                 .unwrap()
                 .replace("&apos;", "'")
                 .replace("&gt;", ">");
+            // A formula the removal turned to #REF! is calculated: its
+            // cached value follows (see the calculation's own tests).
+            let text = text.replace(r#" t="e""#, "").replace("<v>#REF!</v>", "");
             assert!(text.contains(&after), "{case}: {after} is not in {text}");
         }
     }

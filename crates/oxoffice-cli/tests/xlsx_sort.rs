@@ -148,3 +148,58 @@ fn sort_orders_the_rows_by_a_column_or_a_header_and_edit_does_the_same() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("column D is outside the block"));
     assert!(!dir.join("e.xlsx").exists());
 }
+
+/// A formula column written by oxoffice is current when the file is opened
+/// again: `sort` and `filter where` read it without a `calc` in between.
+#[test]
+fn a_saved_formula_column_sorts_and_filters_after_reopening() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-fresh-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    run(&["new", "-o", &path("a.xlsx")]);
+    let map = path("edits.json");
+    fs::write(
+        &map,
+        r#"[{"cell": "A1", "value": "Qty"}, {"cell": "B1", "value": "Double"},
+            {"cell": "A2", "value": 25}, {"cell": "B2", "formula": "A2*2"},
+            {"cell": "A3", "value": 40}, {"cell": "B3", "formula": "A3*2"},
+            {"cell": "A4", "value": 7}, {"cell": "B4", "formula": "A4*2"},
+            {"autofilter": "A1:B4"}]"#,
+    )
+    .unwrap();
+    run(&[
+        "edit",
+        &path("a.xlsx"),
+        "--map",
+        &map,
+        "-o",
+        &path("b.xlsx"),
+    ]);
+    let filtered = run(&[
+        "filter",
+        &path("b.xlsx"),
+        "where",
+        "--header",
+        "double",
+        "--gt",
+        "20",
+        "-o",
+        &path("c.xlsx"),
+        "--json",
+    ]);
+    let written: Value = serde_json::from_slice(&filtered.stdout).unwrap();
+    assert_eq!(written["shown"].as_u64(), Some(2));
+    run(&[
+        "sort",
+        &path("c.xlsx"),
+        "A1:B4",
+        "--header",
+        "--by",
+        "name=double:desc",
+        "-o",
+        &path("d.xlsx"),
+    ]);
+    let sorted = cells(&path("d.xlsx"));
+    assert!(sorted.iter().any(|cell| cell == "A240.0"), "{sorted:?}");
+}
