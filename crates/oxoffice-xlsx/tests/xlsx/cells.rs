@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use oxoffice_xlsx::{CellRef, Error, Value, Workbook};
+use oxoffice_xlsx::{CellRef, Error, SheetKind, Value, Workbook};
 
 use crate::support::{corpus_bytes, corpus_workbooks, edited};
 
@@ -91,6 +91,9 @@ fn every_copy_reads_the_cells_of_its_source() {
             Workbook::from_bytes(&corpus_bytes(&format!("authored/{family}.xlsx"))).unwrap();
         // Every cell and comment of every sheet reads.
         for sheet in workbook.sheets() {
+            if sheet.kind() == SheetKind::Chartsheet {
+                continue; // holds no cells to read
+            }
             let read = sheet.cells("1:1048576").and(sheet.comments());
             if let Err(error) = read {
                 failures.push(format!("{} {}: {error}", file.path, sheet.name()));

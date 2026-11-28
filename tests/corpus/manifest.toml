@@ -113,6 +113,54 @@ size = 42746
 features = ["headings", "numbered-list", "multi-level-list", "table", "merged-cells", "comment", "comment-reply", "tracked-changes", "header-footer", "toc", "page-fields", "ref-fields", "bookmark", "hyperlink", "content-control", "checkbox-control", "date-control", "list-control", "rsid"]
 
 [[file]]
+path = "authored/render-anchors.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 23076
+features = ["multiple-sheets", "full-calc-on-load", "hidden-row", "column-widths", "picture", "chart"]
+
+[[file]]
+path = "authored/render-formats.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 11590
+features = ["multiple-sheets", "full-calc-on-load", "conditional-format", "color-scale", "data-bar", "extensions", "column-widths", "number-formats", "fonts", "fills", "borders"]
+
+[[file]]
+path = "authored/render-grid-aptos.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 6526
+features = ["multiple-sheets", "full-calc-on-load", "hidden-row", "column-widths", "row-heights", "fonts"]
+
+[[file]]
+path = "authored/render-grid-arial.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 6517
+features = ["multiple-sheets", "full-calc-on-load", "hidden-row", "column-widths", "row-heights", "fonts"]
+
+[[file]]
+path = "authored/render-grid.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 10024
+features = ["multiple-sheets", "full-calc-on-load", "merged-cells", "hidden-column", "hidden-row", "column-widths", "row-heights", "fonts", "fills", "borders", "alignment"]
+
+[[file]]
+path = "authored/render-headers.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 34517
+features = ["multiple-sheets", "full-calc-on-load", "column-widths", "print-setup", "header-footer"]
+
+[[file]]
+path = "authored/render-pages.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 128366
+features = ["multiple-sheets", "hidden-sheet", "full-calc-on-load", "column-widths", "row-heights", "print-setup", "header-footer"]
+
+[[file]]
+path = "authored/render-text.xlsx"
+producer = "XlsxWriter 3.3.3"
+size = 11963
+features = ["multiple-sheets", "full-calc-on-load", "formulas", "error-values", "booleans", "rich-text", "cjk", "rtl", "merged-cells", "hidden-column", "column-widths", "row-heights", "hyperlink", "internal-link", "number-formats", "fonts", "fills", "borders", "alignment"]
+
+[[file]]
 path = "authored/report.docx"
 producer = "python-docx 1.2.0"
 size = 41241

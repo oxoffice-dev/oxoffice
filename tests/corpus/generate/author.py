@@ -5,8 +5,8 @@
         tests/corpus/generate/author.py [family ...]
 
 Every family by default. The producers (produce.py) then open and save these
-sources. Families live in docx_families.py, pptx_families.py and
-xlsx_families.py.
+sources. Families live in docx_families.py, pptx_families.py,
+xlsx_families.py and xlsx_render.py (the render workbooks, #725).
 """
 
 import sys
@@ -20,6 +20,7 @@ import docx_families  # noqa: F401  (registers the Word families)
 import manifest
 import pptx_families  # noqa: F401  (registers the PowerPoint families)
 import xlsx_families  # noqa: F401  (registers the Excel families)
+import xlsx_render  # noqa: F401  (registers the render workbooks)
 from common import AUTHORED, FAMILIES, normalize_zip
 
 
