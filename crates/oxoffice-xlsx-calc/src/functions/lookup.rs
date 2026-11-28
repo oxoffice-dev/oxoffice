@@ -441,11 +441,6 @@ fn xlookup(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
             match (near, match_mode) {
                 (Some(p), _) if is_match(at(p), wanted, match_mode == 2) => Some(p),
                 (near, -1) if ascending => near,
-                // Descending search of a column that starts below the key:
-                // Excel's "next smaller" is that first value.
-                (None, -1) if (0..used).any(|i| kind(at(i)) == kind(wanted)) => {
-                    (0..used).find(|i| kind(at(*i)) == kind(wanted))
-                }
                 (near, 1) if !ascending => near,
                 (_, 1) | (_, -1) => nearest_position(used, &at, wanted, match_mode == -1, false),
                 _ => exact_position(used, &at, wanted, match_mode == 2, false),

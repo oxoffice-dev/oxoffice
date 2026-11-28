@@ -180,7 +180,7 @@ fn month_name_date(text: &str, system: DateSystem, year: i32) -> Option<f64> {
         (part.len() <= 4 && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok())?
     };
     let (day, mut year) = match numbers.as_slice() {
-        [d, y] if named < 2 => (number(d)?, number(y)?),
+        [d, y] if named < 2 && matches!(y.len(), 2 | 4) => (number(d)?, number(y)?),
         [n] if n.len() == 4 => (1, number(n)?),
         [d] => (number(d)?, year as u32),
         _ => return None,

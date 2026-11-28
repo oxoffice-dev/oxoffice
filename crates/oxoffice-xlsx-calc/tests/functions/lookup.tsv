@@ -231,3 +231,5 @@ Q16	plain	-	SUM(ROW(A1:A3))	1
 -	plain	-	INDIRECT("A")	#REF!
 -	plain	B2=7	INDIRECT("Undefined")	#REF!
 Q16	plain	A1=1;A2=2;A3=3	SUM(OFFSET(A3,0,0,-2,1))	5
+-	plain	A1=1;B1=2;A2=3;B2=4	IFERROR(INDEX(A1:B2,2),"r")	"r"
+-	plain	A1=1;A2=3;A3=5	SUM(TRANSPOSE(A2:A3))	#VALUE!
