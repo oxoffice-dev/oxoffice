@@ -56,6 +56,7 @@ mod cell;
 mod comments;
 mod csv_import;
 mod diff;
+mod dimensions;
 mod edit;
 mod format;
 mod grid;
@@ -87,6 +88,7 @@ pub use diff::{
     CellChange, CellChangeKind, CommentChange, CommentChangeKind, Diff, DiffOptions, MergeChange,
     MergeChangeKind, SheetChange, SheetChangeKind, Summary, diff,
 };
+pub use dimensions::{ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat};
 pub use edit::WorksheetMut;
 pub use format::StylePatch;
 pub use oxoffice_numfmt::DateTime;

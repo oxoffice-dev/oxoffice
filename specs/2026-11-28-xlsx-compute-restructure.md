@@ -553,6 +553,33 @@ filled-down formula): expected change tables with one driver; two producers' cop
 differences (a table in the test: the cells where the producers' cached values or text spelling differ, empty for the
 Excel copy against itself); one CLI and one Python smoke.
 
+### Addition: reading column widths and row heights
+
+Added on the user's request (#724). `set_column_width` and `set_row_height` write; users still read the XML to see
+what a file holds. The readers give what the file stores, as Excel means it, and measure nothing (rendered sizes are
+the render model's, #725).
+
+- **Facade** (`Worksheet`): `sheet_format()` (default column width in characters and row height in points, `customHeight`,
+  `zeroHeight`, outline levels); `column_dimensions()` (the `col` runs as written) and `column_dimension("B" | "A:C")`;
+  `row_dimensions()` (the rows that write a height, a state, a level or a style) and `row_dimension("3" | "2:5")`;
+  `hidden_rows()`. Several columns or rows that do not read alike are refused, not averaged. A sheet that holds no cells
+  reads empty.
+- **Width** is in characters, the unit `set_column_width` takes: the stored width less the padding of 5 pixels over a
+  7-pixel digit, to two decimals; `stored_width` gives the file's value. A width set by the setter reads back as set when
+  it is a whole number of pixels (`20`, `8.43`); one between two pixels reads as the pixel Excel stored (`12.3` is
+  `12.29`). A `col` that writes a width without `customWidth` (an automatic fit, a column given a style) still gives
+  it, with `custom_width` false; `None` means the file writes none and the default applies. Files from a producer whose
+  default font has another digit width read with the 7-pixel rule too.
+- **Height** is the stored `ht` in points, `None` when absent; `custom_height` is `customHeight`.
+- **Hidden by whom.** A hidden row is `Filter` when it is a data row (under the header row) of an autofilter that has a
+  criterion, the sheet's or a table's, else `Manual` (by hand or a collapsed group). The file does not record why a
+  row is hidden, so a row hidden by hand inside a filtered range reads as `Filter`; an autofilter with buttons and no
+  criterion hides nothing by itself. `SUBTOTAL` 1 to 11 leave out `Filter` rows only, 101 to 111 every hidden row.
+  Rows a sheet with `zeroHeight` hides by not writing them are not listed (`SheetFormat::zero_height` says so).
+- **CLI** `oxoffice xlsx grid FILE [--sheet S]... [--json]`: per sheet the defaults, the column runs (letters) and the
+  rows (from 1). **Python**: `Worksheet.sheet_format`, `column_dimensions`, `column_dimension(...)`, `row_dimensions`,
+  `row_dimension(...)`, `hidden_rows`, 0-based as the rest of the binding.
+
 ### Not in this set
 
 (Sorting, filtering, hidden rows and columns, merges and fitting a column are the section "Addition: sheet layout, filter and sort" below.) `LAMBDA` and its helpers, statistics, financial and engineering functions beyond tier 1, iterative calculation, external

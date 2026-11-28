@@ -176,6 +176,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print the column widths and row heights of each sheet as the file stores them
+    ///
+    /// Widths in characters, heights in points; a column or row the file
+    /// does not name has the sheet's default. A hidden row says whether a
+    /// filter hid it (what SUBTOTAL 1 to 11 leave out) or the user did.
+    /// Nothing is measured: the rendered size is not computed.
+    Grid {
+        file: PathBuf,
+        /// A sheet, by name or number from 1 (repeatable; every worksheet by default)
+        #[arg(long)]
+        sheet: Vec<String>,
+        /// Output schema-1 JSON: the sheet's defaults, its column runs and its rows
+        #[arg(long)]
+        json: bool,
+    },
     /// Print what changed between two versions of a workbook: sheets, cells, formulas, comments and merged ranges
     ///
     /// Sheets match by name, then by sheet id (a rename); cells by address,
@@ -506,6 +521,7 @@ pub fn run(cli: Cli) {
             json,
         } => cells(&file, &range, sheet.as_deref(), json),
         Command::Comments { file, sheet, json } => comments(&file, &sheet, json),
+        Command::Grid { file, sheet, json } => grid(&file, &sheet, json),
     };
     let flushed = io::stdout().flush();
     if let Err(error) = result.and(flushed.map_err(Into::into)) {
@@ -1014,6 +1030,86 @@ fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool) -> Result<
         match &cell.formula {
             Some(formula) => writeln!(out, "{}\t{}\t={formula}", cell.address, cell.text)?,
             None => writeln!(out, "{}\t{}", cell.address, cell.text)?,
+        }
+    }
+    Ok(())
+}
+
+fn grid(file: &Path, specs: &[String], as_json: bool) -> Result<()> {
+    let workbook = Workbook::open(file)?;
+    let sheets: Vec<_> = sheets(&workbook, specs)?
+        .into_iter()
+        .filter(|sheet| !specs.is_empty() || sheet.kind() == SheetKind::Worksheet)
+        .collect();
+    let mut out = io::stdout().lock();
+    if as_json {
+        let mut records = Vec::new();
+        for sheet in &sheets {
+            records.push(json!({
+                "sheet": sheet.position() + 1,
+                "name": sheet.name(),
+                "format": json::sheet_format(&sheet.sheet_format()?),
+                "columns": sheet.column_dimensions()?.iter().map(json::column_dimension).collect::<Vec<_>>(),
+                "rows": sheet.row_dimensions()?.iter().map(json::row_dimension).collect::<Vec<_>>(),
+            }));
+        }
+        let record = json_envelope(json!({ "sheets": records }))?;
+        writeln!(out, "{}", serde_json::to_string_pretty(&record)?)?;
+        return Ok(());
+    }
+    for sheet in &sheets {
+        let format = sheet.sheet_format()?;
+        writeln!(
+            out,
+            "{}: default column width {}, default row height {}{}",
+            sheet.name(),
+            format.default_column_width,
+            format.default_row_height,
+            if format.zero_height {
+                ", unwritten rows hidden"
+            } else {
+                ""
+            }
+        )?;
+        for column in sheet.column_dimensions()? {
+            let span = if column.first == column.last {
+                json::column_letters(column.first)
+            } else {
+                format!(
+                    "{}:{}",
+                    json::column_letters(column.first),
+                    json::column_letters(column.last)
+                )
+            };
+            let mut notes = Vec::new();
+            if column.hidden {
+                notes.push("hidden".to_owned());
+            }
+            if column.outline_level > 0 {
+                notes.push(format!("level {}", column.outline_level));
+            }
+            let width = column
+                .width
+                .map_or("default".to_owned(), |width| width.to_string());
+            writeln!(out, "  column {span}\twidth {width}\t{}", notes.join(", "))?;
+        }
+        for row in sheet.row_dimensions()? {
+            let mut notes = Vec::new();
+            if let Some(by) = row.hidden_by {
+                notes.push(format!("hidden by {}", by.as_str()));
+            }
+            if row.outline_level > 0 {
+                notes.push(format!("level {}", row.outline_level));
+            }
+            let height = row
+                .height
+                .map_or("default".to_owned(), |height| height.to_string());
+            writeln!(
+                out,
+                "  row {}\theight {height}\t{}",
+                row.row + 1,
+                notes.join(", ")
+            )?;
         }
     }
     Ok(())

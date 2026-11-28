@@ -87,7 +87,7 @@ impl Workbook {
         related_part(&self.package, &self.workbook_part, rel_type)
     }
 
-    fn part_bytes(&self, part: &str) -> Result<&[u8]> {
+    pub(crate) fn part_bytes(&self, part: &str) -> Result<&[u8]> {
         self.package
             .get_part_shared(part)
             .map(|bytes| bytes.as_slice())

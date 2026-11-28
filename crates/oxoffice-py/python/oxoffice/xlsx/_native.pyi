@@ -361,6 +361,32 @@ class Worksheet:
         """The merged ranges, ``["A1:J1", ...]``."""
 
     @property
+    def sheet_format(self) -> SheetFormat:
+        """What the sheet says about the columns and rows it does not name: default width and height, whether
+        unwritten rows are hidden, the deepest outline levels."""
+
+    @property
+    def column_dimensions(self) -> list[ColumnDimension]:
+        """The ``col`` runs the sheet writes, in order. Widths are characters, as ``set_column_width`` takes them;
+        nothing is measured in pixels."""
+
+    def column_dimension(self, columns: str) -> ColumnDimension:
+        """The columns ``columns`` names (``"B"`` or ``"A:C"``). A column no run names reads as unwritten (width
+        ``None``). Columns that do not read alike raise."""
+
+    @property
+    def row_dimensions(self) -> list[RowDimension]:
+        """The rows the sheet writes with a height, a state, an outline level or a style of their own, by row."""
+
+    def row_dimension(self, rows: str) -> RowDimension:
+        """The rows ``rows`` names (``"3"`` or ``"2:5"``), in points. Rows that do not read alike raise."""
+
+    @property
+    def hidden_rows(self) -> list[HiddenRow]:
+        """The hidden rows, in order, each with who hid it: ``"manual"`` (by hand or a collapsed group: ``SUBTOTAL``
+        1-11 count it) or ``"filter"`` (under a filter with a criterion: no ``SUBTOTAL`` counts it)."""
+
+    @property
     def comments(self) -> list[Comment]:
         """The notes and comment threads, by cell, row by row."""
 
@@ -733,3 +759,82 @@ class PageSetup:
 
 
 def diff_json(old: object, new: object, sheets: list[str] | None = None) -> str: ...
+
+
+class SheetFormat:
+    """The sheet's defaults for what it does not name."""
+
+    @property
+    def default_column_width(self) -> float:
+        """In characters."""
+    @property
+    def default_row_height(self) -> float:
+        """In points."""
+    @property
+    def custom_height(self) -> bool: ...
+    @property
+    def zero_height(self) -> bool:
+        """Rows the sheet does not write are hidden."""
+    @property
+    def outline_level_column(self) -> int: ...
+    @property
+    def outline_level_row(self) -> int: ...
+
+class ColumnDimension:
+    """A run of columns that share a ``col``; ``first`` and ``last`` are 0-based, both included."""
+
+    @property
+    def first(self) -> int: ...
+    @property
+    def last(self) -> int: ...
+    @property
+    def width(self) -> float | None:
+        """In characters; ``None`` when the run writes none and the columns take the sheet's default."""
+    @property
+    def stored_width(self) -> float | None:
+        """The width as the file stores it, with the padding, in 256ths of a digit."""
+    @property
+    def custom_width(self) -> bool: ...
+    @property
+    def best_fit(self) -> bool: ...
+    @property
+    def hidden(self) -> bool: ...
+    @property
+    def outline_level(self) -> int: ...
+    @property
+    def collapsed(self) -> bool: ...
+    @property
+    def style(self) -> int:
+        """The style record of the cells the sheet does not write, 0 for none."""
+
+class RowDimension:
+    """A row, 0-based."""
+
+    @property
+    def row(self) -> int: ...
+    @property
+    def height(self) -> float | None:
+        """In points; ``None`` when the row writes none and takes the sheet's default."""
+    @property
+    def custom_height(self) -> bool: ...
+    @property
+    def hidden(self) -> bool: ...
+    @property
+    def hidden_by(self) -> str | None:
+        """``"manual"`` or ``"filter"`` for a hidden row, else ``None``."""
+    @property
+    def outline_level(self) -> int: ...
+    @property
+    def collapsed(self) -> bool: ...
+    @property
+    def style(self) -> int | None:
+        """The style record of the cells the row does not write, when the row has its own."""
+
+class HiddenRow:
+    """A hidden row, 0-based, and who hid it."""
+
+    @property
+    def row(self) -> int: ...
+    @property
+    def by(self) -> str:
+        """``"manual"`` or ``"filter"``."""

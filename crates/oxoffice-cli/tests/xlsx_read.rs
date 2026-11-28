@@ -1,4 +1,4 @@
-//! `oxoffice xlsx text`, `csv`, `cells` and `comments` read what the facade
+//! `oxoffice xlsx text`, `csv`, `cells`, `comments` and `grid` read what the facade
 //! reads: displayed texts as tab-separated rows, Markdown tables or schema-1
 //! records; a sheet as CSV; the cells of a range with their formulas and
 //! styles; notes and threads. Sheets are named or numbered from 1.
@@ -278,4 +278,46 @@ fn a_chartsheet_is_listed_by_its_kind_and_refused_for_its_cells() {
         (&json!("chartsheet"), &Value::Null)
     );
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn grid_prints_widths_heights_and_the_rows_a_filter_hides() {
+    let budget = corpus("excel/budget.xlsx");
+    let budget = budget.to_str().unwrap();
+    let record: Value =
+        serde_json::from_str(&stdout(&["xlsx", "grid", "--json", "--sheet", "1", budget])).unwrap();
+    let sheet = &record["sheets"][0];
+    assert_eq!(sheet["format"]["default_row_height"], json!(15.0));
+    assert_eq!(sheet["columns"][0]["first"], "A");
+    assert_eq!(sheet["columns"][0]["width"], json!(24.0));
+    assert_eq!(sheet["columns"][1]["last"], "F");
+    let rows = sheet["rows"].as_array().unwrap();
+    assert_eq!(
+        (
+            &rows[0]["row"],
+            &rows[0]["height"],
+            &rows[0]["custom_height"]
+        ),
+        (&json!(1), &json!(30.0), &json!(true))
+    );
+    let hidden: Vec<(i64, &str)> = rows
+        .iter()
+        .filter(|row| row["hidden"] == true)
+        .map(|row| {
+            (
+                row["row"].as_i64().unwrap(),
+                row["hidden_by"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        hidden,
+        [(6, "filter"), (7, "filter"), (8, "filter"), (10, "filter")]
+    );
+    let text = stdout(&["xlsx", "grid", "--sheet", "1", budget]);
+    assert!(text.contains("  column A\twidth 24\t\n"), "{text}");
+    assert!(
+        text.contains("  row 6\theight default\thidden by filter\n"),
+        "{text}"
+    );
 }

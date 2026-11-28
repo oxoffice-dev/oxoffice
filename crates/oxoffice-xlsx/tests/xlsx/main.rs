@@ -5,6 +5,7 @@ mod cells;
 mod comments;
 mod corpus;
 mod diff;
+mod dimensions;
 mod edit_cells;
 mod equivalent_writings;
 mod grid;
