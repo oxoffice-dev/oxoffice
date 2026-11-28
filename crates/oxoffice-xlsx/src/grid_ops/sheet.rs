@@ -472,12 +472,17 @@ impl<'a> Pass<'a> {
                 }
             }
             if grid.insert && row.cells().any(holds_content) {
-                let at = row
-                    .cells()
-                    .find(|cell| holds_content(cell))
-                    .and_then(CT_Cell::r)
-                    .map(|cell| cell.to_string())
-                    .unwrap_or_default();
+                // A cell without `r` is the one after the cell before it.
+                let mut next = 0;
+                let mut at = String::new();
+                for cell in row.cells() {
+                    let column = cell.r().map_or(next, |r| r.column);
+                    next = column + 1;
+                    if holds_content(cell) {
+                        at = CellRef::new(number, column).to_string();
+                        break;
+                    }
+                }
                 return Err(ctx.refusal(format_args!(
                     "the last rows hold content ({at}): Excel does not push content off the sheet"
                 )));

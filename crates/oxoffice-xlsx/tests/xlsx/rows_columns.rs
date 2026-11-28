@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use oxoffice_xlsx::Workbook;
+use oxoffice_xlsx::{Value, Workbook};
 use quick_xml::events::{BytesStart, Event};
 
 use crate::support::package_parts;
@@ -594,74 +594,6 @@ fn answers(folder: &Path) -> Vec<(String, String, String, bool, String, PathBuf)
     found
 }
 
-/// The scenarios the table holds: each shape of change of each question.
-const TABLE: [&str; 64] = [
-    "Q26-ins-5-6",
-    "Q26-ins-1-2",
-    "Q26-ins-6-6",
-    "Q26-ins-10-10",
-    "Q26-ins-11-11",
-    "Q26-del-5-5",
-    "Q26-del-5-6",
-    "Q26-del-1-2",
-    "Q26-del-3-5",
-    "Q26-del-7-10",
-    "Q26-del-1-10",
-    "Q27-ins-E-F",
-    "Q27-ins-F-F",
-    "Q27-del-E-F",
-    "Q27-del-A-B",
-    "Q27-3d-ins-Feb-3-3",
-    "Q27-3d-del-Feb-2-2",
-    "Q27-3d-ins-Feb-A-A",
-    "Q28-ins-3-3",
-    "Q28-ins-5-5",
-    "Q28-del-2-4",
-    "Q28-del-6-7",
-    "Q28-ins-C-C",
-    "Q28-del-D-D",
-    "Q29-cse-ins-1-1",
-    "Q29-cse-ins-3-3",
-    "Q29-cse-del-1-5",
-    "Q29-spill-ins-3-3",
-    "Q29-spill-del-3-3",
-    "Q29-dt-ins-1-1",
-    "Q29-dt-del-2-3",
-    "Q30-ins-3-3",
-    "Q30-ins-5-5",
-    "Q30-ins-17-17",
-    "Q30-ins-18-18",
-    "Q30-del-4-4",
-    "Q30-del-5-5",
-    "Q30-del-17-17",
-    "Q30-del-4-17",
-    "Q30-del-5-16",
-    "Q30-ins-C-C",
-    "Q30-ins-G-G",
-    "Q30-del-C-C",
-    "Q30-del-A-F",
-    "Q31-ins-4-4",
-    "Q31-ins-8-8",
-    "Q31-ins-12-12",
-    "Q31-ins-G-G",
-    "Q31-nofilter-del-8-8",
-    "Q31-nofilter-del-5-6",
-    "Q31-nofilter-del-10-12",
-    "Q32-ins-4-4",
-    "Q32-del-3-3",
-    "Q32-del-C-C",
-    "Q33-asis-ins-3-3",
-    "Q33-asis-del-1-3",
-    "Q33-breaks-ins-20-20",
-    "Q33-breaks-del-20-20",
-    "Q33-frozenD5-ins-5-5",
-    "Q33-frozenD5-del-1-4",
-    "Q35-ins-22-22",
-    "Q35-del-21-23",
-    "Q35-del-20-36",
-    "Q35-del-B-D",
-];
-
 /// The holders each question is about; the table holds those only.
 fn kept(fixture: &str, line: &str) -> bool {
     let kind = line.split('\t').nth(1).unwrap_or("");
@@ -709,11 +641,60 @@ const DEVIATIONS: [(&str, &str); 7] = [
     ("Q29-spill-ins-3-3", "Excel recalculates the spill"),
 ];
 
+/// The rows of every sheet are in order, and the cells of each row: Excel
+/// repairs a sheet that is not.
+fn assert_in_order(bytes: &[u8], case: &str) {
+    for (part, xml) in package_parts(bytes) {
+        if !part.starts_with("xl/worksheets/sheet") || !part.ends_with(".xml") {
+            continue;
+        }
+        let root = parse(&xml);
+        // A rule cut in two takes a new priority: no two share one.
+        let mut priorities: Vec<&str> = root
+            .named("cfRule")
+            .iter()
+            .map(|rule| rule.get("priority"))
+            .filter(|priority| !priority.is_empty())
+            .collect();
+        let count = priorities.len();
+        priorities.sort_unstable();
+        priorities.dedup();
+        assert_eq!(
+            priorities.len(),
+            count,
+            "{case}: {part} has two rules of one priority"
+        );
+        let mut last_row = 0;
+        for row in root.named("row") {
+            let number: u32 = row.get("r").parse().unwrap_or(last_row + 1);
+            assert!(
+                number > last_row,
+                "{case}: {part} row {number} after row {last_row}"
+            );
+            last_row = number;
+            let mut last_column = 0;
+            for cell in row.children.iter().filter(|child| child.name == "c") {
+                let at = oxoffice_xlsx::CellRef::parse(cell.get("r")).unwrap();
+                assert_eq!(at.row + 1, number, "{case}: {part} {}", cell.get("r"));
+                assert!(
+                    at.column + 1 > last_column,
+                    "{case}: {part} {}",
+                    cell.get("r")
+                );
+                last_column = at.column + 1;
+            }
+        }
+    }
+}
+
 /// This library's lines for a scenario: the difference, or `refused`.
 fn run(fixture: &str, sheet: &str, insert: bool, span: &str) -> Vec<String> {
     let base = std::fs::read(fixtures().join(format!("{fixture}.xlsx"))).unwrap();
     match apply(&base, sheet, insert, span) {
-        Ok(bytes) => difference(fixture, &holders(&base), &holders(&bytes)),
+        Ok(bytes) => {
+            assert_in_order(&bytes, &format!("{fixture} {span}"));
+            difference(fixture, &holders(&base), &holders(&bytes))
+        }
         Err(error) => vec![format!(
             "refused\t{}",
             error.to_string().split(':').nth(1).unwrap_or("").trim()
@@ -727,10 +708,10 @@ fn rows_and_columns_follow_what_excel_did() {
     let mut expected: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for line in table.lines().filter(|line| !line.starts_with('#')) {
         let (scenario, rest) = line.split_once('\t').unwrap();
-        expected
-            .entry(scenario.to_owned())
-            .or_default()
-            .push(rest.to_owned());
+        let lines = expected.entry(scenario.to_owned()).or_default();
+        if rest != "=" {
+            lines.push(rest.to_owned());
+        }
     }
     // `OXOFFICE_EXCEL_ANSWERS`: the table is written from Excel's files.
     if let Some(folder) = std::env::var_os("OXOFFICE_EXCEL_ANSWERS") {
@@ -740,12 +721,6 @@ fn rows_and_columns_follow_what_excel_did() {
         );
         let mut report = String::new();
         for (fixture, label, sheet, insert, span, answer) in answers(Path::new(&folder)) {
-            let in_table = TABLE.contains(&label.as_str())
-                || fixture.starts_with("Q34")
-                || label.starts_with("Q32-ins-1");
-            if !in_table {
-                continue;
-            }
             let base = std::fs::read(fixtures().join(format!("{fixture}.xlsx"))).unwrap();
             let before = holders(&base);
             let excel_after = holders(&std::fs::read(&answer).unwrap());
@@ -768,6 +743,10 @@ fn rows_and_columns_follow_what_excel_did() {
             }
             if excel.is_empty() || deviation {
                 excel = mine.clone();
+            }
+            if excel.is_empty() {
+                // What Excel left as it was is asserted too.
+                written.push_str(&format!("{label}\t=\n"));
             }
             for line in excel {
                 written.push_str(&format!("{label}\t{line}\n"));
@@ -1005,7 +984,8 @@ fn libreoffice_computes_the_same_values_after_rows_and_columns_change() {
         ..Default::default()
     };
     // The change, and where the total with tax (F13) is afterwards.
-    let cases: [(&str, fn(&mut oxoffice_xlsx::WorksheetMut<'_>), &str); 4] = [
+    type Change = fn(&mut oxoffice_xlsx::WorksheetMut<'_>);
+    let cases: [(&str, Change, &str); 4] = [
         ("start", |_| {}, "F13"),
         ("insert rows 6", |s| s.insert_rows("6").unwrap(), "F14"),
         (
@@ -1077,4 +1057,360 @@ fn deleting_every_formula_leaves_no_calculation_chain() {
     let parts = package_parts(&workbook.to_bytes().unwrap());
     assert!(!parts.contains_key("xl/calcChain.xml"));
     assert!(!String::from_utf8_lossy(&parts["[Content_Types].xml"]).contains("calcChain"));
+}
+
+fn number_at(workbook: &Workbook, sheet: &str, cell: &str) -> f64 {
+    match workbook.sheet(sheet).unwrap().cell(cell).unwrap().value {
+        Value::Number(number) => number,
+        other => panic!("{sheet}!{cell} is {other:?}"),
+    }
+}
+
+/// The calculation follows the change: what an edit calculates after rows
+/// were inserted is what it calculates when they were inserted first, and
+/// what read a deleted column reads the cells that are left.
+#[test]
+fn the_calculation_follows_inserted_and_deleted_rows_and_columns() {
+    let open = || Workbook::from_bytes(&crate::support::corpus_bytes("excel/budget.xlsx")).unwrap();
+    let edit = |workbook: &mut Workbook, cell: &str| {
+        workbook
+            .sheet_mut("Budget")
+            .unwrap()
+            .set_value(cell, oxoffice_xlsx::CellInput::Value(Value::Number(2.0)))
+            .unwrap();
+    };
+    // Edit, insert, edit: the graph built by the first edit is not the one the second reads.
+    let mut late = open();
+    edit(&mut late, "B5");
+    late.sheet_mut("Budget").unwrap().insert_rows("6").unwrap();
+    edit(&mut late, "B8");
+    let mut early = open();
+    early.sheet_mut("Budget").unwrap().insert_rows("6").unwrap();
+    edit(&mut early, "B5");
+    edit(&mut early, "B8");
+    // B5 is above the inserted row, B8 (the old B7) below it, in both.
+    assert_eq!(
+        number_at(&late, "Budget", "F13"),
+        number_at(&early, "Budget", "F13")
+    );
+
+    let mut deleted = open();
+    deleted
+        .sheet_mut("Budget")
+        .unwrap()
+        .delete_columns("B")
+        .unwrap();
+    let sum: f64 = ["B4", "C4", "D4"]
+        .iter()
+        .map(|cell| number_at(&deleted, "Budget", cell))
+        .sum();
+    assert_eq!(
+        deleted
+            .sheet("Budget")
+            .unwrap()
+            .cell("E4")
+            .unwrap()
+            .formula
+            .as_deref(),
+        Some("SUM(B4:D4)")
+    );
+    assert!((number_at(&deleted, "Budget", "E4") - sum).abs() < 1e-9);
+    // In manual mode the change waits to be calculated, and is whole then.
+    let mut manual = open();
+    manual
+        .set_calculation(oxoffice_xlsx::Calculation::Manual)
+        .unwrap();
+    manual
+        .sheet_mut("Budget")
+        .unwrap()
+        .delete_columns("B")
+        .unwrap();
+    assert!(manual.recalculate().unwrap().changed > 0);
+    assert!((number_at(&manual, "Budget", "E4") - sum).abs() < 1e-9);
+}
+
+/// The functions whose result depends on where a cell is, builds a
+/// reference from text, or changes with every calculation: a formula that holds one may change when rows are
+/// inserted.
+const POSITION_DEPENDENT: [&str; 16] = [
+    "ROW",
+    "COLUMN",
+    "ROWS",
+    "COLUMNS",
+    "OFFSET",
+    "INDIRECT",
+    "CELL",
+    "INFO",
+    "ADDRESS",
+    "SHEET",
+    "SUBTOTAL",
+    "AGGREGATE", // and the volatile ones, which differ with every calculation
+    "RAND",
+    "RANDBETWEEN",
+    "NOW",
+    "TODAY",
+];
+
+fn position_dependent(formula: &str) -> bool {
+    oxoffice_xlsx_formula::tokenize(formula).is_ok_and(|tokens| {
+        tokens.iter().any(|token| {
+            token.kind == oxoffice_xlsx_formula::TokenKind::Function
+                && POSITION_DEPENDENT.contains(
+                    &formula[token.span.clone()]
+                        .trim_start_matches("_xlfn.")
+                        .to_uppercase()
+                        .as_str(),
+                )
+        })
+    })
+}
+
+/// Empty rows and columns inserted anywhere change no value that moved,
+/// except those of a formula that reads its own position (the spec's
+/// invariant 1): the workbook is calculated whole before and after.
+#[test]
+fn inserting_empty_rows_and_columns_changes_no_value_that_moved() {
+    let mut compared = 0;
+    for file in crate::support::corpus_workbooks() {
+        if !(file.path.starts_with("excel/") && file.path.ends_with(".xlsx")) {
+            continue;
+        }
+        let Ok(mut base) = Workbook::from_bytes(&file.bytes()) else {
+            continue;
+        };
+        let everything = oxoffice_xlsx::CalcOptions {
+            everything: true,
+            ..Default::default()
+        };
+        if base.recalculate_with(everything.clone()).is_err() {
+            continue;
+        }
+        let names: Vec<String> = base
+            .sheets()
+            .filter(|sheet| sheet.kind() == oxoffice_xlsx::SheetKind::Worksheet)
+            .map(|sheet| sheet.name().to_owned())
+            .collect();
+        for name in names {
+            for (span, at, rows) in [("3:4", 2u32, true), ("C:D", 2, false)] {
+                let mut changed = Workbook::from_bytes(&base.to_bytes().unwrap()).unwrap();
+                let case = format!("{} {name} {span}", file.path);
+                let mut sheet = changed.sheet_mut(&name).unwrap();
+                if (if rows {
+                    sheet.insert_rows(span)
+                } else {
+                    sheet.insert_columns(span)
+                })
+                .is_err()
+                {
+                    continue;
+                }
+                changed.recalculate_with(everything.clone()).unwrap();
+                let (before, after) = (base.sheet(&name).unwrap(), changed.sheet(&name).unwrap());
+                let Some(used) = before.used_range().unwrap() else {
+                    continue;
+                };
+                for cell in before.cells(&used.to_string()).unwrap() {
+                    if cell.formula.as_deref().is_some_and(position_dependent) {
+                        continue;
+                    }
+                    let moved = |index: u32| if index >= at { index + 2 } else { index };
+                    let to = if rows {
+                        oxoffice_xlsx::CellRef::new(moved(cell.address.row), cell.address.column)
+                    } else {
+                        oxoffice_xlsx::CellRef::new(cell.address.row, moved(cell.address.column))
+                    };
+                    let found = after.cell(&to.to_string()).unwrap();
+                    assert_eq!(
+                        found.value, cell.value,
+                        "{case}: {} is now {to}",
+                        cell.address
+                    );
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 1000, "{compared} cells compared");
+}
+
+fn plain_sheet(extra: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>{extra}</worksheet>"#
+    )
+}
+
+fn root_of(bytes: &[u8], sheet: &str) -> Node {
+    let parts = package_parts(bytes);
+    let book = parse(&parts["xl/workbook.xml"]);
+    let rels = parse(&parts["xl/_rels/workbook.xml.rels"]);
+    let id = book
+        .named("sheet")
+        .into_iter()
+        .find(|s| s.get("name") == sheet)
+        .unwrap()
+        .get("id")
+        .to_owned();
+    let target = rels
+        .named("Relationship")
+        .into_iter()
+        .find(|r| r.get("Id") == id)
+        .unwrap()
+        .get("Target")
+        .trim_start_matches('/')
+        .to_owned();
+    parse(
+        &parts[&if target.starts_with("xl/") {
+            target
+        } else {
+            format!("xl/{target}")
+        }],
+    )
+}
+
+fn number_input(value: f64) -> oxoffice_xlsx::CellInput {
+    oxoffice_xlsx::CellInput::Value(Value::Number(value))
+}
+
+#[test]
+fn content_that_would_be_pushed_off_the_sheet_refuses_the_change_and_changes_nothing() {
+    let mut workbook = Workbook::with_sheet_names(&["Data"]).unwrap();
+    let mut sheet = workbook.sheet_mut("Data").unwrap();
+    sheet.set_value("A1048575", number_input(1.0)).unwrap();
+    sheet.set_value("XFC1", number_input(2.0)).unwrap();
+    // One row fits, two push the cell off; so for columns.
+    for (change, message) in [
+        (sheet.insert_rows("1:2"), "A1048575"),
+        (sheet.insert_columns("A:B"), "XFC1"),
+    ] {
+        let error = change.unwrap_err().to_string();
+        assert!(
+            error.contains("cannot") && error.contains(message),
+            "{error}"
+        );
+    }
+    assert_eq!(number_at(&workbook, "Data", "A1048575"), 1.0);
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .insert_rows("1")
+        .unwrap();
+    assert_eq!(number_at(&workbook, "Data", "A1048576"), 1.0);
+}
+
+#[test]
+fn rows_inserted_in_a_table_take_its_formula_and_new_columns_are_named_and_headed() {
+    let base = std::fs::read(fixtures().join("Q30.xlsx")).unwrap();
+    let formula = "Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]";
+    let rows = Workbook::from_bytes(&apply(&base, "Ledger", true, "9:10").unwrap()).unwrap();
+    let ledger = rows.sheet("Ledger").unwrap();
+    for cell in ["F9", "F10"] {
+        assert_eq!(
+            ledger.cell(cell).unwrap().formula.as_deref(),
+            Some(formula),
+            "{cell}"
+        );
+    }
+    let columns = Workbook::from_bytes(&apply(&base, "Ledger", true, "C:D").unwrap()).unwrap();
+    let ledger = columns.sheet("Ledger").unwrap();
+    assert_eq!(
+        (
+            ledger.cell("C4").unwrap().text.as_str(),
+            ledger.cell("D4").unwrap().text.as_str()
+        ),
+        ("Column1", "Column2")
+    );
+    // The totals row deleted alone: what read it reads nothing.
+    let mut workbook = Workbook::from_bytes(&base).unwrap();
+    workbook
+        .sheet_mut("Budget")
+        .unwrap()
+        .set_formula(
+            "Z1",
+            "SUM(Expenses[[#Totals],[Quantity]])+SUM(Expenses[Quantity])",
+            oxoffice_xlsx::FormulaOptions::default(),
+        )
+        .unwrap();
+    workbook
+        .sheet_mut("Ledger")
+        .unwrap()
+        .delete_rows("17")
+        .unwrap();
+    assert_eq!(
+        workbook
+            .sheet("Budget")
+            .unwrap()
+            .cell("Z1")
+            .unwrap()
+            .formula
+            .as_deref(),
+        Some("SUM(#REF!)+SUM(Expenses[Quantity])")
+    );
+}
+
+#[test]
+fn the_dimension_grows_with_the_cells_a_change_adds_and_the_outline_follows_the_rows_left() {
+    let ledger = std::fs::read(fixtures().join("Q30.xlsx")).unwrap();
+    let below = apply(&ledger, "Ledger", true, "18").unwrap();
+    assert_eq!(
+        root_of(&below, "Ledger")
+            .child("dimension")
+            .unwrap()
+            .get("ref"),
+        "A1:F18"
+    );
+    let outlined = std::fs::read(fixtures().join("Q34.xlsx")).unwrap();
+    let format = |bytes: &[u8]| {
+        root_of(bytes, "S")
+            .child("sheetFormatPr")
+            .unwrap()
+            .get("outlineLevelRow")
+            .to_owned()
+    };
+    assert_eq!(format(&outlined), "1");
+    assert_eq!(format(&apply(&outlined, "S", false, "6:7").unwrap()), "");
+    assert_eq!(format(&apply(&outlined, "S", false, "8").unwrap()), "1");
+}
+
+#[test]
+fn a_rule_cut_in_two_is_two_rules_and_a_rule_of_another_sheet_is_cut_too() {
+    let data = plain_sheet(
+        r#"<dataValidations count="1"><dataValidation type="custom" sqref="A4:A11" xmlns:xr="urn:xr" xr:uid="{1}"><formula1>B12&gt;0</formula1></dataValidation></dataValidations>"#,
+    );
+    let other = plain_sheet(
+        r#"<conditionalFormatting sqref="A1:A6"><cfRule type="expression" priority="1"><formula>Sheet1!A1&gt;3</formula></cfRule></conditionalFormatting>"#,
+    );
+    let mut workbook = crate::support::workbook_with_sheets(&[&data, &other], false);
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .insert_rows("8")
+        .unwrap();
+    let parts = package_parts(&workbook.to_bytes().unwrap());
+    let validations = parse(&parts["xl/worksheets/sheet1.xml"]);
+    let found: Vec<(&str, bool)> = validations
+        .named("dataValidation")
+        .iter()
+        .map(|v| (v.get("sqref"), v.attributes.contains_key("uid")))
+        .collect();
+    assert_eq!(found, [("A9:A12", true), ("A4:A8", false)]);
+    assert_eq!(
+        validations.child("dataValidations").unwrap().get("count"),
+        "2"
+    );
+    // The formats of another sheet that read Sheet1 by their own cells.
+    let cf = |workbook: &Workbook| -> Vec<String> {
+        let parts = package_parts(&workbook.to_bytes().unwrap());
+        parse(&parts["xl/worksheets/sheet2.xml"])
+            .named("conditionalFormatting")
+            .iter()
+            .map(|block| format!("{} {}", block.get("sqref"), block.named("formula")[0].text))
+            .collect()
+    };
+    let mut workbook = crate::support::workbook_with_sheets(&[&plain_sheet(""), &other], false);
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .insert_rows("3")
+        .unwrap();
+    assert_eq!(cf(&workbook), ["A3:A6 Sheet1!A4>3", "A1:A2 Sheet1!A1>3"]);
 }

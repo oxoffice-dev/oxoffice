@@ -372,7 +372,7 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
     let pairs = match_sheets(old, new);
     let moved = moved_sheets(&pairs);
     // The cells of each matched pair, and the rows the two versions share.
-    let mut matched: BTreeMap<usize, Matched> = BTreeMap::new();
+    let mut matched: BTreeMap<usize, Alignment> = BTreeMap::new();
     let mut row_ops: Vec<(String, RowOp)> = Vec::new();
     for (index, pair) in pairs.iter().enumerate() {
         let (Some(before), Some(after)) = (pair.old, pair.new) else {
@@ -399,14 +399,9 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
                 .iter()
                 .map(|op| (before.name().to_owned(), *op)),
         );
-        matched.insert(
-            index,
-            Matched {
-                before: cells_before,
-                after: cells_after,
-                alignment,
-            },
-        );
+        // Only the alignment is kept: the cells are read again, a sheet at
+        // a time, so that the memory stays that of one sheet.
+        matched.insert(index, alignment);
     }
     for (index, pair) in pairs.iter().enumerate() {
         if !selected(pair) {
@@ -416,12 +411,12 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
         let (Some(before), Some(after)) = (pair.old, pair.new) else {
             continue;
         };
-        let Some(matched) = matched.get(&index) else {
+        let Some(alignment) = matched.get(&index) else {
             continue;
         };
         for (kind, runs) in [
-            (RowChangeKind::Removed, &matched.alignment.removed),
-            (RowChangeKind::Inserted, &matched.alignment.inserted),
+            (RowChangeKind::Removed, &alignment.removed),
+            (RowChangeKind::Inserted, &alignment.inserted),
         ] {
             for &(first, count) in runs {
                 out.rows(RowChange {
@@ -432,18 +427,29 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
                 });
             }
         }
-        cell_changes(before, after, matched, &row_ops, &mut out);
-        comment_changes(before, after, &matched.alignment, &mut out)?;
+        let (cells_before, cells_after) = (read_cells(before)?, read_cells(after)?);
+        cell_changes(
+            before,
+            after,
+            &Matched {
+                before: cells_before,
+                after: cells_after,
+                alignment,
+            },
+            &row_ops,
+            &mut out,
+        );
+        comment_changes(before, after, alignment, &mut out)?;
         merge_changes(before, after, &row_ops, &mut out)?;
     }
     Ok(out.diff)
 }
 
 /// The cells of a matched pair of sheets and the rows they share.
-struct Matched {
+struct Matched<'a> {
     before: BTreeMap<CellRef, Cell>,
     after: BTreeMap<CellRef, Cell>,
-    alignment: Alignment,
+    alignment: &'a Alignment,
 }
 
 fn read_cells(sheet: Worksheet<'_>) -> Result<BTreeMap<CellRef, Cell>> {
@@ -648,7 +654,7 @@ fn same_value(a: &Value, b: &Value) -> bool {
 fn cell_changes(
     old: Worksheet<'_>,
     new: Worksheet<'_>,
-    matched: &Matched,
+    matched: &Matched<'_>,
     row_ops: &[(String, RowOp)],
     out: &mut Out,
 ) {

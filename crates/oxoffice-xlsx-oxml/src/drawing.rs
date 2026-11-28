@@ -184,6 +184,16 @@ fn shift_anchor(anchor: &mut Element, geometry: &Geometry<'_>) -> Option<bool> {
     };
     let (new_to, new_to_offset) = if stretches {
         match (geometry.point)(to) {
+            // An end at the very top of a row is the bottom of the row
+            // before: an insertion at that row does not stretch the shape.
+            Some(row)
+                if to_offset == 0
+                    && to > from
+                    && row != to
+                    && (geometry.point)(to - 1) == Some(to - 1) =>
+            {
+                (to, 0)
+            }
             Some(row) => (row, to_offset),
             None => (geometry.after_deletion, 0),
         }
@@ -219,7 +229,7 @@ mod tests {
     const DRAWING: &str = concat!(
         r#"<?xml version="1.0"?><xdr:wsDr xmlns:xdr="urn:xdr" xmlns:r="urn:r">"#,
         r#"<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>5</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>7</xdr:rowOff></xdr:from>"#,
-        r#"<xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>35</xdr:row><xdr:rowOff>9</xdr:rowOff></xdr:to><xdr:graphicFrame><c r:id="rId2"/></xdr:graphicFrame></xdr:twoCellAnchor>"#,
+        r#"<xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>35</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><c r:id="rId2"/></xdr:graphicFrame></xdr:twoCellAnchor>"#,
         r#"<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>"#,
         r#"<xdr:to><xdr:col>9</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>27</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:pic><a r:embed="rId1"/></xdr:pic></xdr:twoCellAnchor>"#,
         r#"<xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="1" cy="1"/></xdr:oneCellAnchor>"#,
@@ -272,6 +282,10 @@ mod tests {
         let covered = rows(None, Some((19, 18)));
         assert_eq!(covered.removed, ["rId2"]);
         assert_eq!(rows_of(&covered), [19, 26, 2, 22, 23]);
+        // The chart ends at the top of row 36 (`to` 35, offset 0 in a shape
+        // that starts higher): rows inserted there do not stretch it.
+        assert_eq!(rows(Some((35, 1)), None).xml, None);
+        assert_eq!(rows_of(&rows(Some((34, 1)), None))[..2], [20, 36]);
         // Nothing below the anchors: nothing written.
         assert_eq!(rows(Some((100, 1)), None).xml, None);
     }

@@ -265,8 +265,26 @@ impl Workbook {
         self.plan_other_sheets(&mut plan, &ctx, position)?;
         self.plan_related_parts(&mut plan, &ctx, position, &related)?;
         self.plan_grid_names(&mut plan, &ctx, position, removed_filter)?;
+        // The graph reads the cells where they were: forgotten, and the next
+        // calculation reads the workbook again and calculates it whole (a
+        // formula that read a deleted row now reads `#REF!`, one that read
+        // across an insertion reads more cells).
+        self.calc.invalidate();
+        self.calc.first_complete = true;
         let app = None;
         self.commit(plan, app);
+        if self.calc.mode == crate::Calculation::Automatic {
+            // A change is made: a calculation that cannot be made leaves
+            // the save to ask Excel for it.
+            if self
+                .calculate(false, crate::CalcOptions::default())
+                .is_err()
+            {
+                self.require_calculation();
+            }
+        } else {
+            self.calc.pending = true;
+        }
         Ok(())
     }
 

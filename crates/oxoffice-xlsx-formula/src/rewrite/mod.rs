@@ -102,6 +102,10 @@ pub enum Change<'a> {
         table: &'a str,
         column: &'a str,
     },
+    /// The totals row of a table is deleted: references to it are `#REF!`.
+    RemoveTableTotals {
+        table: &'a str,
+    },
     /// The table is converted to a range (Convert to Range): its structured
     /// references read the cells they named.
     TableToRange(&'a TableShape<'a>),
@@ -245,6 +249,8 @@ fn rewrite_token(
             (kind == TokenKind::StructuredReference)
                 .then(|| tables::rename_column(source, table, from, to))?
         }
+        Change::RemoveTableTotals { table } => (kind == TokenKind::StructuredReference)
+            .then(|| tables::remove_totals(source, table, lost))?,
         Change::DeleteTableColumn { table, column } => (kind == TokenKind::StructuredReference)
             .then(|| tables::delete_column(source, table, column, lost))?,
         Change::RenameName { from, to, scope } => {

@@ -37,3 +37,7 @@ insert_columns:Sheet1:1:1	Sheet2	Sheet1!XFD1+Sheet1!A1	Sheet1!#REF!+Sheet1!B1	1
 delete_columns:Sheet1:5:1	Sheet2	Sheet1!E1+SUM(Sheet1!A1:E1)+SUM(Sheet1!F1:H1)	Sheet1!#REF!+SUM(Sheet1!A1:D1)+SUM(Sheet1!E1:G1)	1
 delete_columns:Sheet1:1:2	Sheet2	SUM(Sheet1!A:C)+Sheet1!D4	SUM(Sheet1!A:A)+Sheet1!B4	0
 delete_columns:Sheet1:3:3	Sheet2	SUM(Sheet1!A:F)	SUM(Sheet1!A:C)	0
+# A 3D reference keeps its text whichever sheet of its span changes (Q27).
+insert_rows:Jan:2:1	Sum	SUM(Jan:Mar!B2)	SUM(Jan:Mar!B2)	0
+insert_rows:Mar:2:1	Sum	SUM(Jan:Mar!B2)	SUM(Jan:Mar!B2)	0
+delete_rows:Feb:2:1	Sum	SUM(Jan:Mar!B2:B4)	SUM(Jan:Mar!B2:B4)	0

@@ -510,13 +510,12 @@ fn rows_inserted_or_deleted_between_the_versions_are_the_only_change_when_aligne
         }
         let found = diff(&old, &new, &DiffOptions::default()).unwrap();
         assert_eq!(rows(&found), expected, "{change:?}");
-        assert_eq!(
-            (
-                found.summary.cells,
-                found.summary.merges,
-                found.summary.comments
-            ),
-            (0, 0, 0),
+        assert_eq!((found.summary.merges, found.summary.comments), (0, 0));
+        // Blank rows change no value; a deleted row changes the totals that
+        // summed it, which are recalculated, and nothing else.
+        assert!(
+            found.cells.iter().all(|cell| cell.recalculated)
+                && (change.0 == "delete" || found.cells.is_empty()),
             "{change:?}: {:?}",
             lines(&found)
         );
@@ -543,5 +542,8 @@ fn rows_inserted_or_deleted_between_the_versions_are_the_only_change_when_aligne
         (found.rows.len(), found.rows[0].kind),
         (1, RowChangeKind::Inserted)
     );
-    assert_eq!(found.cells.len(), 1, "{:?}", lines(&found));
+    // The edit, and the cells that read it, recalculated.
+    let edited: Vec<_> = found.cells.iter().filter(|c| !c.recalculated).collect();
+    assert_eq!(edited.len(), 1, "{:?}", lines(&found));
+    assert_eq!(edited[0].address.to_string(), "B8");
 }

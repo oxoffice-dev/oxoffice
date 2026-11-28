@@ -264,6 +264,11 @@ impl Related {
         };
         if let Some((_, part)) = &notes.vml {
             let bytes = workbook.package.get_part(part).unwrap_or_default();
+            if std::str::from_utf8(bytes).is_err() {
+                return Err(refuse(
+                    "the legacy drawing of its notes is not UTF-8 text, which this library does not read".to_owned(),
+                ));
+            }
             let shapes = vml::shapes(bytes);
             let mut only_notes = true;
             for shape in &shapes {
@@ -328,6 +333,10 @@ impl Related {
         for table in &self.tables {
             if table.new_range.is_none() {
                 changes.push(Change::RemoveTable { name: &table.name });
+                needles.push(table.name.clone());
+            }
+            if table.totals_removed && table.new_range.is_some() {
+                changes.push(Change::RemoveTableTotals { table: &table.name });
                 needles.push(table.name.clone());
             }
             for column in &table.dropped {

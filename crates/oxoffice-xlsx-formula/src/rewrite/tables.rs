@@ -163,6 +163,15 @@ pub(super) fn remove(source: &str, name: &str, lost: &mut usize) -> Option<Strin
     })
 }
 
+/// A reference to the totals row of the table `name` (`T[#Totals]`,
+/// `T[[#Totals],[Qty]]`) after that row was deleted: `#REF!`.
+pub(super) fn remove_totals(source: &str, name: &str, lost: &mut usize) -> Option<String> {
+    source
+        .to_lowercase()
+        .contains("[#totals]")
+        .then(|| remove(source, name, lost))?
+}
+
 pub(super) fn rename_column(source: &str, table: &str, from: &str, to: &str) -> Option<String> {
     let parts = parts(source)?;
     if !same(&source[parts.table.clone()], table) {

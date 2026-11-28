@@ -778,7 +778,7 @@ impl<'a> Kids<'a> {
         let Some(ranges) = ranges.filter(|ranges| !ranges.is_empty()) else {
             return plain(self);
         };
-        if formulas.is_empty() || !self.target {
+        if formulas.is_empty() {
             return plain(self);
         }
         let rows = ctx.rows();
@@ -806,8 +806,15 @@ impl<'a> Kids<'a> {
             .max()
             .unwrap_or(0);
         let refs: Vec<&str> = formulas.iter().map(String::as_str).collect();
-        let Some(groups) = read_groups(&refs, base, self.home, &ctx.changes[0], low, high, true)
-        else {
+        let Some(groups) = read_groups(
+            &refs,
+            base,
+            self.home,
+            &ctx.changes[0],
+            low,
+            high,
+            self.target,
+        ) else {
             return Err(ctx.refusal("a conditional format or validation formula cannot be read"));
         };
         if groups.len() > 1 && !splittable {
@@ -904,7 +911,12 @@ impl<'a> Kids<'a> {
             } else {
                 (piece.first.column, piece.last.column)
             };
-            let Some((new_first, new_last)) = grid.span_by(first, last, AreaRule::Formats) else {
+            // The cells of another sheet stay where they are.
+            let Some((new_first, new_last)) = (if self.target {
+                grid.span_by(first, last, AreaRule::Formats)
+            } else {
+                Some((first, last))
+            }) else {
                 continue;
             };
             moved.push(if rows {
@@ -959,17 +971,7 @@ impl<'a> Kids<'a> {
         let Some(sqref) = original.tag.get("sqref") else {
             return Ok(Child::Keep);
         };
-        let rules = if self.target {
-            self.rules(&original, &sqref, true)?
-        } else {
-            let mut element = original.clone();
-            self.rewrite_formulas_only(&mut element)?;
-            return Ok(if element == original {
-                Child::Keep
-            } else {
-                Child::Replace(vec![element])
-            });
-        };
+        let rules = self.rules(&original, &sqref, true)?;
         let Some(rules) = rules else {
             return Ok(Child::Remove);
         };
@@ -1012,12 +1014,6 @@ impl<'a> Kids<'a> {
                 continue;
             };
             if !validation.tag.is("dataValidation") {
-                out.push(Node::Element(validation));
-                continue;
-            }
-            if !self.target {
-                let mut validation = validation;
-                self.rewrite_formulas_only(&mut validation)?;
                 out.push(Node::Element(validation));
                 continue;
             }

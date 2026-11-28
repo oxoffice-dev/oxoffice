@@ -2,7 +2,7 @@
 //! between them (`diff --align`, piece 5 of #724).
 //!
 //! Rows are aligned by a longest common subsequence over a hash of each
-//! row's cached values and its formulas without their row numbers, after the
+//! row's constants and its formulas without their row numbers, after the
 //! rows the versions share at the start and at the end are set aside, so
 //! that a few inserted rows cost a few comparisons whatever the sheet's
 //! size. Between two shared rows, the rows of one version and those of the
@@ -111,15 +111,17 @@ fn row_hashes(cells: &BTreeMap<CellRef, Cell>, rows: usize) -> Vec<u64> {
         }
         let hasher = hashers[at.row as usize].get_or_insert_with(DefaultHasher::new);
         at.column.hash(hasher);
-        match &cell.value {
-            Value::Empty => 0u8.hash(hasher),
-            Value::Number(number) => (1u8, number_text(*number)).hash(hasher),
-            Value::Text(text) => (2u8, text).hash(hasher),
-            Value::Boolean(boolean) => (3u8, boolean).hash(hasher),
-            Value::Error(error) => (4u8, error.code()).hash(hasher),
-        }
-        if let Some(formula) = &cell.formula {
-            shape(formula).hash(hasher);
+        match &cell.formula {
+            // A formula is what it says: its cached value follows what it
+            // reads, which an edit elsewhere in the sheet changes.
+            Some(formula) => (5u8, shape(formula)).hash(hasher),
+            None => match &cell.value {
+                Value::Empty => 0u8.hash(hasher),
+                Value::Number(number) => (1u8, number_text(*number)).hash(hasher),
+                Value::Text(text) => (2u8, text).hash(hasher),
+                Value::Boolean(boolean) => (3u8, boolean).hash(hasher),
+                Value::Error(error) => (4u8, error.code()).hash(hasher),
+            },
         }
     }
     hashers

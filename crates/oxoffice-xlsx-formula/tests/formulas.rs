@@ -697,3 +697,25 @@ fn inserted_and_deleted_rows_and_columns_move_the_references_they_cross() {
         assert_eq!(result.changed, result.text != formula, "{formula}");
     }
 }
+
+#[test]
+fn a_names_relative_references_are_offsets_and_stay_while_its_absolute_ones_follow() {
+    use oxoffice_xlsx_formula::{Change, Order, rewrite_name};
+    let change = Change::InsertRows {
+        sheet: "Budget",
+        at: 4,
+        count: 2,
+    };
+    let renamed = |formula: &str| {
+        rewrite_name(formula, "", &Order(&[]), &change)
+            .unwrap()
+            .text
+    };
+    assert_eq!(renamed("Budget!B12"), "Budget!B12");
+    assert_eq!(renamed("Budget!$B$12"), "Budget!$B$14");
+    assert_eq!(
+        renamed("Budget!$B$12:$C$20+Budget!B12:C20"),
+        "Budget!$B$14:$C$22+Budget!B12:C20"
+    );
+    assert_eq!(renamed("Budget!B$12"), "Budget!B$14");
+}

@@ -49,6 +49,12 @@ Q26-del-1-2	-	Sheet2	formula	A5=SUM(Sheet1!A3:A7)
 Q26-del-1-2	-	Sheet2	formula	A6=SUM(Sheet1!A5:A5)
 Q26-del-1-2	-	Sheet2	formula	A7=ROWS(Sheet1!5:7)
 Q26-del-1-2	-	Sheet2	formula	A9=SUM(Sheet1!A1:A10)
+Q26-del-10-10	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!#REF!
+Q26-del-10-10	+	Sheet2	formula	A4=SUM(Sheet1!A5:A9)
+Q26-del-10-10	+	Sheet2	formula	A9=SUM(Sheet1!A1:A9)
+Q26-del-10-10	-	Sheet2	formula	A10=Sheet1!A1+Sheet1!A10
+Q26-del-10-10	-	Sheet2	formula	A4=SUM(Sheet1!A5:A10)
+Q26-del-10-10	-	Sheet2	formula	A9=SUM(Sheet1!A1:A10)
 Q26-del-3-5	+	Sheet1	formula	C3=SUM(A1:A2)
 Q26-del-3-5	+	Sheet1	formula	C4=$A$4
 Q26-del-3-5	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!A7
@@ -123,6 +129,20 @@ Q26-del-5-6	-	Sheet2	formula	A5=SUM(Sheet1!A3:A7)
 Q26-del-5-6	-	Sheet2	formula	A6=SUM(Sheet1!A5:A5)
 Q26-del-5-6	-	Sheet2	formula	A7=ROWS(Sheet1!5:7)
 Q26-del-5-6	-	Sheet2	formula	A9=SUM(Sheet1!A1:A10)
+Q26-del-6-10	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!#REF!
+Q26-del-6-10	+	Sheet2	formula	A11=SUM(Sheet1!#REF!)
+Q26-del-6-10	+	Sheet2	formula	A4=SUM(Sheet1!A5:A5)
+Q26-del-6-10	+	Sheet2	formula	A5=SUM(Sheet1!A3:A5)
+Q26-del-6-10	+	Sheet2	formula	A7=ROWS(Sheet1!5:5)
+Q26-del-6-10	+	Sheet2	formula	A9=SUM(Sheet1!A1:A5)
+Q26-del-6-10	-	Sheet1	formula	C6=SUM(A1:A5)
+Q26-del-6-10	-	Sheet1	formula	C7=$A$7
+Q26-del-6-10	-	Sheet2	formula	A10=Sheet1!A1+Sheet1!A10
+Q26-del-6-10	-	Sheet2	formula	A11=SUM(Sheet1!A6:A6)
+Q26-del-6-10	-	Sheet2	formula	A4=SUM(Sheet1!A5:A10)
+Q26-del-6-10	-	Sheet2	formula	A5=SUM(Sheet1!A3:A7)
+Q26-del-6-10	-	Sheet2	formula	A7=ROWS(Sheet1!5:7)
+Q26-del-6-10	-	Sheet2	formula	A9=SUM(Sheet1!A1:A10)
 Q26-del-7-10	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!#REF!
 Q26-del-7-10	+	Sheet2	formula	A4=SUM(Sheet1!A5:A6)
 Q26-del-7-10	+	Sheet2	formula	A5=SUM(Sheet1!A3:A6)
@@ -166,6 +186,7 @@ Q26-ins-10-10	+	Sheet2	formula	A9=SUM(Sheet1!A1:A11)
 Q26-ins-10-10	-	Sheet2	formula	A10=Sheet1!A1+Sheet1!A10
 Q26-ins-10-10	-	Sheet2	formula	A4=SUM(Sheet1!A5:A10)
 Q26-ins-10-10	-	Sheet2	formula	A9=SUM(Sheet1!A1:A10)
+Q26-ins-11-11	=
 Q26-ins-5-6	+	Sheet1	formula	C7=A7
 Q26-ins-5-6	+	Sheet1	formula	C8=SUM(A1:A7)
 Q26-ins-5-6	+	Sheet1	formula	C9=$A$9
@@ -234,6 +255,56 @@ Q27-del-A-B	-	Sheet2	formula	A5=SUM(Sheet1!C1:G1)
 Q27-del-A-B	-	Sheet2	formula	A6=SUM(Sheet1!E1:E1)
 Q27-del-A-B	-	Sheet2	formula	A7=COLUMNS(Sheet1!E:G)
 Q27-del-A-B	-	Sheet2	formula	A9=SUM(Sheet1!A1:J1)
+Q27-del-C-E	+	Sheet1	formula	C3=SUM(A1:B1)
+Q27-del-C-E	+	Sheet1	formula	D3=$D$1
+Q27-del-C-E	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!G1
+Q27-del-C-E	+	Sheet2	formula	A11=SUM(Sheet1!C1:C1)
+Q27-del-C-E	+	Sheet2	formula	A1=Sheet1!#REF!
+Q27-del-C-E	+	Sheet2	formula	A2=Sheet1!#REF!
+Q27-del-C-E	+	Sheet2	formula	A3=SUM(Sheet1!A1:B1)
+Q27-del-C-E	+	Sheet2	formula	A4=SUM(Sheet1!C1:G1)
+Q27-del-C-E	+	Sheet2	formula	A5=SUM(Sheet1!C1:D1)
+Q27-del-C-E	+	Sheet2	formula	A6=SUM(Sheet1!#REF!)
+Q27-del-C-E	+	Sheet2	formula	A7=COLUMNS(Sheet1!C:D)
+Q27-del-C-E	+	Sheet2	formula	A9=SUM(Sheet1!A1:G1)
+Q27-del-C-E	-	Sheet1	formula	E3=E1
+Q27-del-C-E	-	Sheet1	formula	F3=SUM(A1:E1)
+Q27-del-C-E	-	Sheet1	formula	G3=$G$1
+Q27-del-C-E	-	Sheet2	formula	A10=Sheet1!A1+Sheet1!J1
+Q27-del-C-E	-	Sheet2	formula	A11=SUM(Sheet1!F1:F1)
+Q27-del-C-E	-	Sheet2	formula	A1=Sheet1!E1
+Q27-del-C-E	-	Sheet2	formula	A2=Sheet1!$E$1
+Q27-del-C-E	-	Sheet2	formula	A3=SUM(Sheet1!A1:E1)
+Q27-del-C-E	-	Sheet2	formula	A4=SUM(Sheet1!E1:J1)
+Q27-del-C-E	-	Sheet2	formula	A5=SUM(Sheet1!C1:G1)
+Q27-del-C-E	-	Sheet2	formula	A6=SUM(Sheet1!E1:E1)
+Q27-del-C-E	-	Sheet2	formula	A7=COLUMNS(Sheet1!E:G)
+Q27-del-C-E	-	Sheet2	formula	A9=SUM(Sheet1!A1:J1)
+Q27-del-E-E	+	Sheet1	formula	E3=SUM(A1:D1)
+Q27-del-E-E	+	Sheet1	formula	F3=$F$1
+Q27-del-E-E	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!I1
+Q27-del-E-E	+	Sheet2	formula	A11=SUM(Sheet1!E1:E1)
+Q27-del-E-E	+	Sheet2	formula	A1=Sheet1!#REF!
+Q27-del-E-E	+	Sheet2	formula	A2=Sheet1!#REF!
+Q27-del-E-E	+	Sheet2	formula	A3=SUM(Sheet1!A1:D1)
+Q27-del-E-E	+	Sheet2	formula	A4=SUM(Sheet1!E1:I1)
+Q27-del-E-E	+	Sheet2	formula	A5=SUM(Sheet1!C1:F1)
+Q27-del-E-E	+	Sheet2	formula	A6=SUM(Sheet1!#REF!)
+Q27-del-E-E	+	Sheet2	formula	A7=COLUMNS(Sheet1!E:F)
+Q27-del-E-E	+	Sheet2	formula	A9=SUM(Sheet1!A1:I1)
+Q27-del-E-E	-	Sheet1	formula	E3=E1
+Q27-del-E-E	-	Sheet1	formula	F3=SUM(A1:E1)
+Q27-del-E-E	-	Sheet1	formula	G3=$G$1
+Q27-del-E-E	-	Sheet2	formula	A10=Sheet1!A1+Sheet1!J1
+Q27-del-E-E	-	Sheet2	formula	A11=SUM(Sheet1!F1:F1)
+Q27-del-E-E	-	Sheet2	formula	A1=Sheet1!E1
+Q27-del-E-E	-	Sheet2	formula	A2=Sheet1!$E$1
+Q27-del-E-E	-	Sheet2	formula	A3=SUM(Sheet1!A1:E1)
+Q27-del-E-E	-	Sheet2	formula	A4=SUM(Sheet1!E1:J1)
+Q27-del-E-E	-	Sheet2	formula	A5=SUM(Sheet1!C1:G1)
+Q27-del-E-E	-	Sheet2	formula	A6=SUM(Sheet1!E1:E1)
+Q27-del-E-E	-	Sheet2	formula	A7=COLUMNS(Sheet1!E:G)
+Q27-del-E-E	-	Sheet2	formula	A9=SUM(Sheet1!A1:J1)
 Q27-del-E-F	+	Sheet1	formula	E3=$E$1
 Q27-del-E-F	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!H1
 Q27-del-E-F	+	Sheet2	formula	A11=SUM(Sheet1!#REF!)
@@ -258,6 +329,43 @@ Q27-del-E-F	-	Sheet2	formula	A5=SUM(Sheet1!C1:G1)
 Q27-del-E-F	-	Sheet2	formula	A6=SUM(Sheet1!E1:E1)
 Q27-del-E-F	-	Sheet2	formula	A7=COLUMNS(Sheet1!E:G)
 Q27-del-E-F	-	Sheet2	formula	A9=SUM(Sheet1!A1:J1)
+Q27-del-G-J	+	Sheet2	formula	A10=Sheet1!A1+Sheet1!#REF!
+Q27-del-G-J	+	Sheet2	formula	A4=SUM(Sheet1!E1:F1)
+Q27-del-G-J	+	Sheet2	formula	A5=SUM(Sheet1!C1:F1)
+Q27-del-G-J	+	Sheet2	formula	A7=COLUMNS(Sheet1!E:F)
+Q27-del-G-J	+	Sheet2	formula	A9=SUM(Sheet1!A1:F1)
+Q27-del-G-J	-	Sheet1	formula	G3=$G$1
+Q27-del-G-J	-	Sheet2	formula	A10=Sheet1!A1+Sheet1!J1
+Q27-del-G-J	-	Sheet2	formula	A4=SUM(Sheet1!E1:J1)
+Q27-del-G-J	-	Sheet2	formula	A5=SUM(Sheet1!C1:G1)
+Q27-del-G-J	-	Sheet2	formula	A7=COLUMNS(Sheet1!E:G)
+Q27-del-G-J	-	Sheet2	formula	A9=SUM(Sheet1!A1:J1)
+Q27-ins-A-A	+	Sheet1	formula	F3=F1
+Q27-ins-A-A	+	Sheet1	formula	G3=SUM(B1:F1)
+Q27-ins-A-A	+	Sheet1	formula	H3=$H$1
+Q27-ins-A-A	+	Sheet2	formula	A10=Sheet1!B1+Sheet1!K1
+Q27-ins-A-A	+	Sheet2	formula	A11=SUM(Sheet1!G1:G1)
+Q27-ins-A-A	+	Sheet2	formula	A1=Sheet1!F1
+Q27-ins-A-A	+	Sheet2	formula	A2=Sheet1!$F$1
+Q27-ins-A-A	+	Sheet2	formula	A3=SUM(Sheet1!B1:F1)
+Q27-ins-A-A	+	Sheet2	formula	A4=SUM(Sheet1!F1:K1)
+Q27-ins-A-A	+	Sheet2	formula	A5=SUM(Sheet1!D1:H1)
+Q27-ins-A-A	+	Sheet2	formula	A6=SUM(Sheet1!F1:F1)
+Q27-ins-A-A	+	Sheet2	formula	A7=COLUMNS(Sheet1!F:H)
+Q27-ins-A-A	+	Sheet2	formula	A9=SUM(Sheet1!B1:K1)
+Q27-ins-A-A	-	Sheet1	formula	E3=E1
+Q27-ins-A-A	-	Sheet1	formula	F3=SUM(A1:E1)
+Q27-ins-A-A	-	Sheet1	formula	G3=$G$1
+Q27-ins-A-A	-	Sheet2	formula	A10=Sheet1!A1+Sheet1!J1
+Q27-ins-A-A	-	Sheet2	formula	A11=SUM(Sheet1!F1:F1)
+Q27-ins-A-A	-	Sheet2	formula	A1=Sheet1!E1
+Q27-ins-A-A	-	Sheet2	formula	A2=Sheet1!$E$1
+Q27-ins-A-A	-	Sheet2	formula	A3=SUM(Sheet1!A1:E1)
+Q27-ins-A-A	-	Sheet2	formula	A4=SUM(Sheet1!E1:J1)
+Q27-ins-A-A	-	Sheet2	formula	A5=SUM(Sheet1!C1:G1)
+Q27-ins-A-A	-	Sheet2	formula	A6=SUM(Sheet1!E1:E1)
+Q27-ins-A-A	-	Sheet2	formula	A7=COLUMNS(Sheet1!E:G)
+Q27-ins-A-A	-	Sheet2	formula	A9=SUM(Sheet1!A1:J1)
 Q27-ins-E-F	+	Sheet1	formula	G3=G1
 Q27-ins-E-F	+	Sheet1	formula	H3=SUM(A1:G1)
 Q27-ins-E-F	+	Sheet1	formula	I3=$I$1
@@ -300,10 +408,16 @@ Q27-ins-F-F	-	Sheet2	formula	A4=SUM(Sheet1!E1:J1)
 Q27-ins-F-F	-	Sheet2	formula	A5=SUM(Sheet1!C1:G1)
 Q27-ins-F-F	-	Sheet2	formula	A7=COLUMNS(Sheet1!E:G)
 Q27-ins-F-F	-	Sheet2	formula	A9=SUM(Sheet1!A1:J1)
+Q27-ins-K-K	=
 Q27-3d-del-Feb-2-2	+	Sum	formula	A3=Feb!#REF!
 Q27-3d-del-Feb-2-2	-	Sum	formula	A3=Feb!B2
+Q27-3d-del-Feb-B-B	+	Sum	formula	A3=Feb!#REF!
+Q27-3d-del-Feb-B-B	-	Sum	formula	A3=Feb!B2
+Q27-3d-del-Mar-2-2	=
+Q27-3d-ins-Feb-3-3	=
 Q27-3d-ins-Feb-A-A	+	Sum	formula	A3=Feb!C2
 Q27-3d-ins-Feb-A-A	-	Sum	formula	A3=Feb!B2
+Q27-3d-ins-Jan-2-2	=
 Q28-del-2-4	+	Sheet1	merge	F3:F5
 Q28-del-2-4	+	Sheet1	value	F3=F6
 Q28-del-2-4	+	Sheet1	value	F4=F7
@@ -325,11 +439,112 @@ Q28-del-2-4	-	Sheet1	value	F7=F7
 Q28-del-2-4	-	Sheet1	value	F8=F8
 Q28-del-2-4	-	Sheet1	value	H2=H2
 Q28-del-2-4	-	Sheet1	value	I2=I2
+Q28-del-3-3	+	Sheet1	merge	B2:D3
+Q28-del-3-3	+	Sheet1	merge	F5:F7
+Q28-del-3-3	+	Sheet1	value	B3=B4
+Q28-del-3-3	+	Sheet1	value	C3=C4
+Q28-del-3-3	+	Sheet1	value	D3=D4
+Q28-del-3-3	+	Sheet1	value	F5=F6
+Q28-del-3-3	+	Sheet1	value	F6=F7
+Q28-del-3-3	+	Sheet1	value	F7=F8
+Q28-del-3-3	-	Sheet1	merge	B2:D4
+Q28-del-3-3	-	Sheet1	merge	F6:F8
+Q28-del-3-3	-	Sheet1	value	B3=B3
+Q28-del-3-3	-	Sheet1	value	B4=B4
+Q28-del-3-3	-	Sheet1	value	C3=C3
+Q28-del-3-3	-	Sheet1	value	C4=C4
+Q28-del-3-3	-	Sheet1	value	D3=D3
+Q28-del-3-3	-	Sheet1	value	D4=D4
+Q28-del-3-3	-	Sheet1	value	F6=F6
+Q28-del-3-3	-	Sheet1	value	F7=F7
+Q28-del-3-3	-	Sheet1	value	F8=F8
+Q28-del-3-5	+	Sheet1	merge	B2:D2
+Q28-del-3-5	+	Sheet1	merge	F3:F5
+Q28-del-3-5	+	Sheet1	value	F3=F6
+Q28-del-3-5	+	Sheet1	value	F4=F7
+Q28-del-3-5	+	Sheet1	value	F5=F8
+Q28-del-3-5	-	Sheet1	merge	B2:D4
+Q28-del-3-5	-	Sheet1	merge	F6:F8
+Q28-del-3-5	-	Sheet1	value	B3=B3
+Q28-del-3-5	-	Sheet1	value	B4=B4
+Q28-del-3-5	-	Sheet1	value	C3=C3
+Q28-del-3-5	-	Sheet1	value	C4=C4
+Q28-del-3-5	-	Sheet1	value	D3=D3
+Q28-del-3-5	-	Sheet1	value	D4=D4
+Q28-del-3-5	-	Sheet1	value	F6=F6
+Q28-del-3-5	-	Sheet1	value	F7=F7
+Q28-del-3-5	-	Sheet1	value	F8=F8
+Q28-del-4-7	+	Sheet1	merge	B2:D3
+Q28-del-4-7	+	Sheet1	value	F4=F8
+Q28-del-4-7	-	Sheet1	merge	B2:D4
+Q28-del-4-7	-	Sheet1	merge	F6:F8
+Q28-del-4-7	-	Sheet1	value	B4=B4
+Q28-del-4-7	-	Sheet1	value	C4=C4
+Q28-del-4-7	-	Sheet1	value	D4=D4
+Q28-del-4-7	-	Sheet1	value	F6=F6
+Q28-del-4-7	-	Sheet1	value	F7=F7
+Q28-del-4-7	-	Sheet1	value	F8=F8
 Q28-del-6-7	+	Sheet1	value	F6=F8
 Q28-del-6-7	-	Sheet1	merge	F6:F8
 Q28-del-6-7	-	Sheet1	value	F6=F6
 Q28-del-6-7	-	Sheet1	value	F7=F7
 Q28-del-6-7	-	Sheet1	value	F8=F8
+Q28-del-B-B	+	Sheet1	merge	B2:C4
+Q28-del-B-B	+	Sheet1	merge	E6:E8
+Q28-del-B-B	+	Sheet1	merge	G2:H2
+Q28-del-B-B	+	Sheet1	value	B2=C2
+Q28-del-B-B	+	Sheet1	value	B3=C3
+Q28-del-B-B	+	Sheet1	value	B4=C4
+Q28-del-B-B	+	Sheet1	value	C2=D2
+Q28-del-B-B	+	Sheet1	value	C3=D3
+Q28-del-B-B	+	Sheet1	value	C4=D4
+Q28-del-B-B	+	Sheet1	value	E6=F6
+Q28-del-B-B	+	Sheet1	value	E7=F7
+Q28-del-B-B	+	Sheet1	value	E8=F8
+Q28-del-B-B	+	Sheet1	value	G2=H2
+Q28-del-B-B	+	Sheet1	value	H2=I2
+Q28-del-B-B	-	Sheet1	merge	B2:D4
+Q28-del-B-B	-	Sheet1	merge	F6:F8
+Q28-del-B-B	-	Sheet1	merge	H2:I2
+Q28-del-B-B	-	Sheet1	value	B2=B2
+Q28-del-B-B	-	Sheet1	value	B3=B3
+Q28-del-B-B	-	Sheet1	value	B4=B4
+Q28-del-B-B	-	Sheet1	value	C2=C2
+Q28-del-B-B	-	Sheet1	value	C3=C3
+Q28-del-B-B	-	Sheet1	value	C4=C4
+Q28-del-B-B	-	Sheet1	value	D2=D2
+Q28-del-B-B	-	Sheet1	value	D3=D3
+Q28-del-B-B	-	Sheet1	value	D4=D4
+Q28-del-B-B	-	Sheet1	value	F6=F6
+Q28-del-B-B	-	Sheet1	value	F7=F7
+Q28-del-B-B	-	Sheet1	value	F8=F8
+Q28-del-B-B	-	Sheet1	value	H2=H2
+Q28-del-B-B	-	Sheet1	value	I2=I2
+Q28-del-C-C	+	Sheet1	merge	B2:C4
+Q28-del-C-C	+	Sheet1	merge	E6:E8
+Q28-del-C-C	+	Sheet1	merge	G2:H2
+Q28-del-C-C	+	Sheet1	value	C2=D2
+Q28-del-C-C	+	Sheet1	value	C3=D3
+Q28-del-C-C	+	Sheet1	value	C4=D4
+Q28-del-C-C	+	Sheet1	value	E6=F6
+Q28-del-C-C	+	Sheet1	value	E7=F7
+Q28-del-C-C	+	Sheet1	value	E8=F8
+Q28-del-C-C	+	Sheet1	value	G2=H2
+Q28-del-C-C	+	Sheet1	value	H2=I2
+Q28-del-C-C	-	Sheet1	merge	B2:D4
+Q28-del-C-C	-	Sheet1	merge	F6:F8
+Q28-del-C-C	-	Sheet1	merge	H2:I2
+Q28-del-C-C	-	Sheet1	value	C2=C2
+Q28-del-C-C	-	Sheet1	value	C3=C3
+Q28-del-C-C	-	Sheet1	value	C4=C4
+Q28-del-C-C	-	Sheet1	value	D2=D2
+Q28-del-C-C	-	Sheet1	value	D3=D3
+Q28-del-C-C	-	Sheet1	value	D4=D4
+Q28-del-C-C	-	Sheet1	value	F6=F6
+Q28-del-C-C	-	Sheet1	value	F7=F7
+Q28-del-C-C	-	Sheet1	value	F8=F8
+Q28-del-C-C	-	Sheet1	value	H2=H2
+Q28-del-C-C	-	Sheet1	value	I2=I2
 Q28-del-D-D	+	Sheet1	merge	B2:C4
 Q28-del-D-D	+	Sheet1	merge	E6:E8
 Q28-del-D-D	+	Sheet1	merge	G2:H2
@@ -349,6 +564,92 @@ Q28-del-D-D	-	Sheet1	value	F7=F7
 Q28-del-D-D	-	Sheet1	value	F8=F8
 Q28-del-D-D	-	Sheet1	value	H2=H2
 Q28-del-D-D	-	Sheet1	value	I2=I2
+Q28-del-E-E	+	Sheet1	merge	E6:E8
+Q28-del-E-E	+	Sheet1	merge	G2:H2
+Q28-del-E-E	+	Sheet1	value	E6=F6
+Q28-del-E-E	+	Sheet1	value	E7=F7
+Q28-del-E-E	+	Sheet1	value	E8=F8
+Q28-del-E-E	+	Sheet1	value	G2=H2
+Q28-del-E-E	+	Sheet1	value	H2=I2
+Q28-del-E-E	-	Sheet1	merge	F6:F8
+Q28-del-E-E	-	Sheet1	merge	H2:I2
+Q28-del-E-E	-	Sheet1	value	F6=F6
+Q28-del-E-E	-	Sheet1	value	F7=F7
+Q28-del-E-E	-	Sheet1	value	F8=F8
+Q28-del-E-E	-	Sheet1	value	H2=H2
+Q28-del-E-E	-	Sheet1	value	I2=I2
+Q28-del-H-H	+	Sheet1	value	H2=I2
+Q28-del-H-H	-	Sheet1	merge	H2:I2
+Q28-del-H-H	-	Sheet1	value	H2=H2
+Q28-del-H-H	-	Sheet1	value	I2=I2
+Q28-ins-1-1	+	Sheet1	merge	B3:D5
+Q28-ins-1-1	+	Sheet1	merge	F7:F9
+Q28-ins-1-1	+	Sheet1	merge	H3:I3
+Q28-ins-1-1	+	Sheet1	value	B3=B2
+Q28-ins-1-1	+	Sheet1	value	B4=B3
+Q28-ins-1-1	+	Sheet1	value	B5=B4
+Q28-ins-1-1	+	Sheet1	value	C3=C2
+Q28-ins-1-1	+	Sheet1	value	C4=C3
+Q28-ins-1-1	+	Sheet1	value	C5=C4
+Q28-ins-1-1	+	Sheet1	value	D3=D2
+Q28-ins-1-1	+	Sheet1	value	D4=D3
+Q28-ins-1-1	+	Sheet1	value	D5=D4
+Q28-ins-1-1	+	Sheet1	value	F7=F6
+Q28-ins-1-1	+	Sheet1	value	F8=F7
+Q28-ins-1-1	+	Sheet1	value	F9=F8
+Q28-ins-1-1	+	Sheet1	value	H3=H2
+Q28-ins-1-1	+	Sheet1	value	I3=I2
+Q28-ins-1-1	-	Sheet1	merge	B2:D4
+Q28-ins-1-1	-	Sheet1	merge	F6:F8
+Q28-ins-1-1	-	Sheet1	merge	H2:I2
+Q28-ins-1-1	-	Sheet1	value	B2=B2
+Q28-ins-1-1	-	Sheet1	value	B3=B3
+Q28-ins-1-1	-	Sheet1	value	B4=B4
+Q28-ins-1-1	-	Sheet1	value	C2=C2
+Q28-ins-1-1	-	Sheet1	value	C3=C3
+Q28-ins-1-1	-	Sheet1	value	C4=C4
+Q28-ins-1-1	-	Sheet1	value	D2=D2
+Q28-ins-1-1	-	Sheet1	value	D3=D3
+Q28-ins-1-1	-	Sheet1	value	D4=D4
+Q28-ins-1-1	-	Sheet1	value	F6=F6
+Q28-ins-1-1	-	Sheet1	value	F7=F7
+Q28-ins-1-1	-	Sheet1	value	F8=F8
+Q28-ins-1-1	-	Sheet1	value	H2=H2
+Q28-ins-1-1	-	Sheet1	value	I2=I2
+Q28-ins-2-2	+	Sheet1	merge	B3:D5
+Q28-ins-2-2	+	Sheet1	merge	F7:F9
+Q28-ins-2-2	+	Sheet1	merge	H3:I3
+Q28-ins-2-2	+	Sheet1	value	B3=B2
+Q28-ins-2-2	+	Sheet1	value	B4=B3
+Q28-ins-2-2	+	Sheet1	value	B5=B4
+Q28-ins-2-2	+	Sheet1	value	C3=C2
+Q28-ins-2-2	+	Sheet1	value	C4=C3
+Q28-ins-2-2	+	Sheet1	value	C5=C4
+Q28-ins-2-2	+	Sheet1	value	D3=D2
+Q28-ins-2-2	+	Sheet1	value	D4=D3
+Q28-ins-2-2	+	Sheet1	value	D5=D4
+Q28-ins-2-2	+	Sheet1	value	F7=F6
+Q28-ins-2-2	+	Sheet1	value	F8=F7
+Q28-ins-2-2	+	Sheet1	value	F9=F8
+Q28-ins-2-2	+	Sheet1	value	H3=H2
+Q28-ins-2-2	+	Sheet1	value	I3=I2
+Q28-ins-2-2	-	Sheet1	merge	B2:D4
+Q28-ins-2-2	-	Sheet1	merge	F6:F8
+Q28-ins-2-2	-	Sheet1	merge	H2:I2
+Q28-ins-2-2	-	Sheet1	value	B2=B2
+Q28-ins-2-2	-	Sheet1	value	B3=B3
+Q28-ins-2-2	-	Sheet1	value	B4=B4
+Q28-ins-2-2	-	Sheet1	value	C2=C2
+Q28-ins-2-2	-	Sheet1	value	C3=C3
+Q28-ins-2-2	-	Sheet1	value	C4=C4
+Q28-ins-2-2	-	Sheet1	value	D2=D2
+Q28-ins-2-2	-	Sheet1	value	D3=D3
+Q28-ins-2-2	-	Sheet1	value	D4=D4
+Q28-ins-2-2	-	Sheet1	value	F6=F6
+Q28-ins-2-2	-	Sheet1	value	F7=F7
+Q28-ins-2-2	-	Sheet1	value	F8=F8
+Q28-ins-2-2	-	Sheet1	value	H2=H2
+Q28-ins-2-2	-	Sheet1	value	I2=I2
 Q28-ins-3-3	+	Sheet1	merge	B2:D5
 Q28-ins-3-3	+	Sheet1	merge	F7:F9
 Q28-ins-3-3	+	Sheet1	value	B4=B3
@@ -371,6 +672,22 @@ Q28-ins-3-3	-	Sheet1	value	D4=D4
 Q28-ins-3-3	-	Sheet1	value	F6=F6
 Q28-ins-3-3	-	Sheet1	value	F7=F7
 Q28-ins-3-3	-	Sheet1	value	F8=F8
+Q28-ins-4-4	+	Sheet1	merge	B2:D5
+Q28-ins-4-4	+	Sheet1	merge	F7:F9
+Q28-ins-4-4	+	Sheet1	value	B5=B4
+Q28-ins-4-4	+	Sheet1	value	C5=C4
+Q28-ins-4-4	+	Sheet1	value	D5=D4
+Q28-ins-4-4	+	Sheet1	value	F7=F6
+Q28-ins-4-4	+	Sheet1	value	F8=F7
+Q28-ins-4-4	+	Sheet1	value	F9=F8
+Q28-ins-4-4	-	Sheet1	merge	B2:D4
+Q28-ins-4-4	-	Sheet1	merge	F6:F8
+Q28-ins-4-4	-	Sheet1	value	B4=B4
+Q28-ins-4-4	-	Sheet1	value	C4=C4
+Q28-ins-4-4	-	Sheet1	value	D4=D4
+Q28-ins-4-4	-	Sheet1	value	F6=F6
+Q28-ins-4-4	-	Sheet1	value	F7=F7
+Q28-ins-4-4	-	Sheet1	value	F8=F8
 Q28-ins-5-5	+	Sheet1	merge	F7:F9
 Q28-ins-5-5	+	Sheet1	value	F7=F6
 Q28-ins-5-5	+	Sheet1	value	F8=F7
@@ -379,6 +696,40 @@ Q28-ins-5-5	-	Sheet1	merge	F6:F8
 Q28-ins-5-5	-	Sheet1	value	F6=F6
 Q28-ins-5-5	-	Sheet1	value	F7=F7
 Q28-ins-5-5	-	Sheet1	value	F8=F8
+Q28-ins-B-B	+	Sheet1	merge	C2:E4
+Q28-ins-B-B	+	Sheet1	merge	G6:G8
+Q28-ins-B-B	+	Sheet1	merge	I2:J2
+Q28-ins-B-B	+	Sheet1	value	C2=B2
+Q28-ins-B-B	+	Sheet1	value	C3=B3
+Q28-ins-B-B	+	Sheet1	value	C4=B4
+Q28-ins-B-B	+	Sheet1	value	D2=C2
+Q28-ins-B-B	+	Sheet1	value	D3=C3
+Q28-ins-B-B	+	Sheet1	value	D4=C4
+Q28-ins-B-B	+	Sheet1	value	E2=D2
+Q28-ins-B-B	+	Sheet1	value	E3=D3
+Q28-ins-B-B	+	Sheet1	value	E4=D4
+Q28-ins-B-B	+	Sheet1	value	G6=F6
+Q28-ins-B-B	+	Sheet1	value	G7=F7
+Q28-ins-B-B	+	Sheet1	value	G8=F8
+Q28-ins-B-B	+	Sheet1	value	I2=H2
+Q28-ins-B-B	+	Sheet1	value	J2=I2
+Q28-ins-B-B	-	Sheet1	merge	B2:D4
+Q28-ins-B-B	-	Sheet1	merge	F6:F8
+Q28-ins-B-B	-	Sheet1	merge	H2:I2
+Q28-ins-B-B	-	Sheet1	value	B2=B2
+Q28-ins-B-B	-	Sheet1	value	B3=B3
+Q28-ins-B-B	-	Sheet1	value	B4=B4
+Q28-ins-B-B	-	Sheet1	value	C2=C2
+Q28-ins-B-B	-	Sheet1	value	C3=C3
+Q28-ins-B-B	-	Sheet1	value	C4=C4
+Q28-ins-B-B	-	Sheet1	value	D2=D2
+Q28-ins-B-B	-	Sheet1	value	D3=D3
+Q28-ins-B-B	-	Sheet1	value	D4=D4
+Q28-ins-B-B	-	Sheet1	value	F6=F6
+Q28-ins-B-B	-	Sheet1	value	F7=F7
+Q28-ins-B-B	-	Sheet1	value	F8=F8
+Q28-ins-B-B	-	Sheet1	value	H2=H2
+Q28-ins-B-B	-	Sheet1	value	I2=I2
 Q28-ins-C-C	+	Sheet1	merge	B2:E4
 Q28-ins-C-C	+	Sheet1	merge	G6:G8
 Q28-ins-C-C	+	Sheet1	merge	I2:J2
@@ -407,6 +758,119 @@ Q28-ins-C-C	-	Sheet1	value	F7=F7
 Q28-ins-C-C	-	Sheet1	value	F8=F8
 Q28-ins-C-C	-	Sheet1	value	H2=H2
 Q28-ins-C-C	-	Sheet1	value	I2=I2
+Q28-ins-D-D	+	Sheet1	merge	B2:E4
+Q28-ins-D-D	+	Sheet1	merge	G6:G8
+Q28-ins-D-D	+	Sheet1	merge	I2:J2
+Q28-ins-D-D	+	Sheet1	value	E2=D2
+Q28-ins-D-D	+	Sheet1	value	E3=D3
+Q28-ins-D-D	+	Sheet1	value	E4=D4
+Q28-ins-D-D	+	Sheet1	value	G6=F6
+Q28-ins-D-D	+	Sheet1	value	G7=F7
+Q28-ins-D-D	+	Sheet1	value	G8=F8
+Q28-ins-D-D	+	Sheet1	value	I2=H2
+Q28-ins-D-D	+	Sheet1	value	J2=I2
+Q28-ins-D-D	-	Sheet1	merge	B2:D4
+Q28-ins-D-D	-	Sheet1	merge	F6:F8
+Q28-ins-D-D	-	Sheet1	merge	H2:I2
+Q28-ins-D-D	-	Sheet1	value	D2=D2
+Q28-ins-D-D	-	Sheet1	value	D3=D3
+Q28-ins-D-D	-	Sheet1	value	D4=D4
+Q28-ins-D-D	-	Sheet1	value	F6=F6
+Q28-ins-D-D	-	Sheet1	value	F7=F7
+Q28-ins-D-D	-	Sheet1	value	F8=F8
+Q28-ins-D-D	-	Sheet1	value	H2=H2
+Q28-ins-D-D	-	Sheet1	value	I2=I2
+Q28-ins-E-E	+	Sheet1	merge	G6:G8
+Q28-ins-E-E	+	Sheet1	merge	I2:J2
+Q28-ins-E-E	+	Sheet1	value	G6=F6
+Q28-ins-E-E	+	Sheet1	value	G7=F7
+Q28-ins-E-E	+	Sheet1	value	G8=F8
+Q28-ins-E-E	+	Sheet1	value	I2=H2
+Q28-ins-E-E	+	Sheet1	value	J2=I2
+Q28-ins-E-E	-	Sheet1	merge	F6:F8
+Q28-ins-E-E	-	Sheet1	merge	H2:I2
+Q28-ins-E-E	-	Sheet1	value	F6=F6
+Q28-ins-E-E	-	Sheet1	value	F7=F7
+Q28-ins-E-E	-	Sheet1	value	F8=F8
+Q28-ins-E-E	-	Sheet1	value	H2=H2
+Q28-ins-E-E	-	Sheet1	value	I2=I2
+Q29-all-del-1-5	+	Sheet1	value	J5=1
+Q29-all-del-1-5	+	Sheet1	value	J6=2
+Q29-all-del-1-5	-	Sheet1	formula	C1=A1:A5*2
+Q29-all-del-1-5	-	Sheet1	formula	E1=A1:A5*2
+Q29-all-del-1-5	-	Sheet1	formula	G1=J10+J11*100
+Q29-all-del-1-5	-	Sheet1	value	A1=1
+Q29-all-del-1-5	-	Sheet1	value	A2=2
+Q29-all-del-1-5	-	Sheet1	value	A3=3
+Q29-all-del-1-5	-	Sheet1	value	A4=4
+Q29-all-del-1-5	-	Sheet1	value	A5=5
+Q29-all-del-1-5	-	Sheet1	value	C2=4
+Q29-all-del-1-5	-	Sheet1	value	C3=6
+Q29-all-del-1-5	-	Sheet1	value	C4=8
+Q29-all-del-1-5	-	Sheet1	value	C5=10
+Q29-all-del-1-5	-	Sheet1	value	E2=4
+Q29-all-del-1-5	-	Sheet1	value	E3=6
+Q29-all-del-1-5	-	Sheet1	value	E4=8
+Q29-all-del-1-5	-	Sheet1	value	E5=10
+Q29-all-del-1-5	-	Sheet1	value	G2=1
+Q29-all-del-1-5	-	Sheet1	value	G3=2
+Q29-all-del-1-5	-	Sheet1	value	H1=5
+Q29-all-del-1-5	-	Sheet1	value	H3=205
+Q29-all-del-1-5	-	Sheet1	value	J10=1
+Q29-all-del-1-5	-	Sheet1	value	J11=2
+Q29-all-del-2-3	refused	rows 2
+Q29-all-del-3-3	refused	rows 3
+Q29-all-ins-1-1	+	Sheet1	formula	C2=A2:A6*2
+Q29-all-ins-1-1	+	Sheet1	formula	E2=A2:A6*2
+Q29-all-ins-1-1	+	Sheet1	formula	G2=J11+J12*100
+Q29-all-ins-1-1	+	Sheet1	value	A2=1
+Q29-all-ins-1-1	+	Sheet1	value	A3=2
+Q29-all-ins-1-1	+	Sheet1	value	A4=3
+Q29-all-ins-1-1	+	Sheet1	value	A5=4
+Q29-all-ins-1-1	+	Sheet1	value	A6=5
+Q29-all-ins-1-1	+	Sheet1	value	C3=4
+Q29-all-ins-1-1	+	Sheet1	value	C4=6
+Q29-all-ins-1-1	+	Sheet1	value	C5=8
+Q29-all-ins-1-1	+	Sheet1	value	C6=10
+Q29-all-ins-1-1	+	Sheet1	value	E3=4
+Q29-all-ins-1-1	+	Sheet1	value	E4=6
+Q29-all-ins-1-1	+	Sheet1	value	E5=8
+Q29-all-ins-1-1	+	Sheet1	value	E6=10
+Q29-all-ins-1-1	+	Sheet1	value	G3=1
+Q29-all-ins-1-1	+	Sheet1	value	G4=2
+Q29-all-ins-1-1	+	Sheet1	value	H2=5
+Q29-all-ins-1-1	+	Sheet1	value	H4=205
+Q29-all-ins-1-1	+	Sheet1	value	J11=1
+Q29-all-ins-1-1	+	Sheet1	value	J12=2
+Q29-all-ins-1-1	-	Sheet1	formula	C1=A1:A5*2
+Q29-all-ins-1-1	-	Sheet1	formula	E1=A1:A5*2
+Q29-all-ins-1-1	-	Sheet1	formula	G1=J10+J11*100
+Q29-all-ins-1-1	-	Sheet1	value	A1=1
+Q29-all-ins-1-1	-	Sheet1	value	A2=2
+Q29-all-ins-1-1	-	Sheet1	value	A3=3
+Q29-all-ins-1-1	-	Sheet1	value	A4=4
+Q29-all-ins-1-1	-	Sheet1	value	A5=5
+Q29-all-ins-1-1	-	Sheet1	value	C2=4
+Q29-all-ins-1-1	-	Sheet1	value	C3=6
+Q29-all-ins-1-1	-	Sheet1	value	C4=8
+Q29-all-ins-1-1	-	Sheet1	value	C5=10
+Q29-all-ins-1-1	-	Sheet1	value	E2=4
+Q29-all-ins-1-1	-	Sheet1	value	E3=6
+Q29-all-ins-1-1	-	Sheet1	value	E4=8
+Q29-all-ins-1-1	-	Sheet1	value	E5=10
+Q29-all-ins-1-1	-	Sheet1	value	G2=1
+Q29-all-ins-1-1	-	Sheet1	value	G3=2
+Q29-all-ins-1-1	-	Sheet1	value	H1=5
+Q29-all-ins-1-1	-	Sheet1	value	H3=205
+Q29-all-ins-1-1	-	Sheet1	value	J10=1
+Q29-all-ins-1-1	-	Sheet1	value	J11=2
+Q29-all-ins-3-3	refused	rows 3
+Q29-all-ins-6-6	+	Sheet1	formula	G1=J11+J12*100
+Q29-all-ins-6-6	+	Sheet1	value	J11=1
+Q29-all-ins-6-6	+	Sheet1	value	J12=2
+Q29-all-ins-6-6	-	Sheet1	formula	G1=J10+J11*100
+Q29-all-ins-6-6	-	Sheet1	value	J10=1
+Q29-all-ins-6-6	-	Sheet1	value	J11=2
 Q29-cse-del-1-5	-	Sheet1	formula	C1=A1:A5*2
 Q29-cse-del-1-5	-	Sheet1	value	A1=1
 Q29-cse-del-1-5	-	Sheet1	value	A2=2
@@ -417,6 +881,8 @@ Q29-cse-del-1-5	-	Sheet1	value	C2=4
 Q29-cse-del-1-5	-	Sheet1	value	C3=6
 Q29-cse-del-1-5	-	Sheet1	value	C4=8
 Q29-cse-del-1-5	-	Sheet1	value	C5=10
+Q29-cse-del-2-3	refused	rows 2
+Q29-cse-del-3-3	refused	rows 3
 Q29-cse-ins-1-1	+	Sheet1	formula	C2=A2:A6*2
 Q29-cse-ins-1-1	+	Sheet1	value	A2=1
 Q29-cse-ins-1-1	+	Sheet1	value	A3=2
@@ -438,6 +904,21 @@ Q29-cse-ins-1-1	-	Sheet1	value	C3=6
 Q29-cse-ins-1-1	-	Sheet1	value	C4=8
 Q29-cse-ins-1-1	-	Sheet1	value	C5=10
 Q29-cse-ins-3-3	refused	rows 3
+Q29-cse-ins-6-6	=
+Q29-dt-del-1-5	+	Sheet1	value	J5=1
+Q29-dt-del-1-5	+	Sheet1	value	J6=2
+Q29-dt-del-1-5	-	Sheet1	formula	G1=J10+J11*100
+Q29-dt-del-1-5	-	Sheet1	value	A1=1
+Q29-dt-del-1-5	-	Sheet1	value	A2=2
+Q29-dt-del-1-5	-	Sheet1	value	A3=3
+Q29-dt-del-1-5	-	Sheet1	value	A4=4
+Q29-dt-del-1-5	-	Sheet1	value	A5=5
+Q29-dt-del-1-5	-	Sheet1	value	G2=1
+Q29-dt-del-1-5	-	Sheet1	value	G3=2
+Q29-dt-del-1-5	-	Sheet1	value	H1=5
+Q29-dt-del-1-5	-	Sheet1	value	H3=205
+Q29-dt-del-1-5	-	Sheet1	value	J10=1
+Q29-dt-del-1-5	-	Sheet1	value	J11=2
 Q29-dt-del-2-3	+	Sheet1	formula	G1=J8+J9*100
 Q29-dt-del-2-3	+	Sheet1	value	A2=4
 Q29-dt-del-2-3	+	Sheet1	value	A3=5
@@ -453,6 +934,7 @@ Q29-dt-del-2-3	-	Sheet1	value	G3=2
 Q29-dt-del-2-3	-	Sheet1	value	H3=205
 Q29-dt-del-2-3	-	Sheet1	value	J10=1
 Q29-dt-del-2-3	-	Sheet1	value	J11=2
+Q29-dt-del-3-3	refused	rows 3
 Q29-dt-ins-1-1	+	Sheet1	formula	G2=J11+J12*100
 Q29-dt-ins-1-1	+	Sheet1	value	A2=1
 Q29-dt-ins-1-1	+	Sheet1	value	A3=2
@@ -477,6 +959,37 @@ Q29-dt-ins-1-1	-	Sheet1	value	H1=5
 Q29-dt-ins-1-1	-	Sheet1	value	H3=205
 Q29-dt-ins-1-1	-	Sheet1	value	J10=1
 Q29-dt-ins-1-1	-	Sheet1	value	J11=2
+Q29-dt-ins-3-3	refused	rows 3
+Q29-dt-ins-6-6	+	Sheet1	formula	G1=J11+J12*100
+Q29-dt-ins-6-6	+	Sheet1	value	J11=1
+Q29-dt-ins-6-6	+	Sheet1	value	J12=2
+Q29-dt-ins-6-6	-	Sheet1	formula	G1=J10+J11*100
+Q29-dt-ins-6-6	-	Sheet1	value	J10=1
+Q29-dt-ins-6-6	-	Sheet1	value	J11=2
+Q29-spill-del-1-5	-	Sheet1	formula	E1=A1:A5*2
+Q29-spill-del-1-5	-	Sheet1	value	A1=1
+Q29-spill-del-1-5	-	Sheet1	value	A2=2
+Q29-spill-del-1-5	-	Sheet1	value	A3=3
+Q29-spill-del-1-5	-	Sheet1	value	A4=4
+Q29-spill-del-1-5	-	Sheet1	value	A5=5
+Q29-spill-del-1-5	-	Sheet1	value	E2=4
+Q29-spill-del-1-5	-	Sheet1	value	E3=6
+Q29-spill-del-1-5	-	Sheet1	value	E4=8
+Q29-spill-del-1-5	-	Sheet1	value	E5=10
+Q29-spill-del-2-3	+	Sheet1	formula	E1=A1:A3*2
+Q29-spill-del-2-3	+	Sheet1	value	A2=4
+Q29-spill-del-2-3	+	Sheet1	value	A3=5
+Q29-spill-del-2-3	+	Sheet1	value	E2=8
+Q29-spill-del-2-3	+	Sheet1	value	E3=10
+Q29-spill-del-2-3	-	Sheet1	formula	E1=A1:A5*2
+Q29-spill-del-2-3	-	Sheet1	value	A2=2
+Q29-spill-del-2-3	-	Sheet1	value	A3=3
+Q29-spill-del-2-3	-	Sheet1	value	A4=4
+Q29-spill-del-2-3	-	Sheet1	value	A5=5
+Q29-spill-del-2-3	-	Sheet1	value	E2=4
+Q29-spill-del-2-3	-	Sheet1	value	E3=6
+Q29-spill-del-2-3	-	Sheet1	value	E4=8
+Q29-spill-del-2-3	-	Sheet1	value	E5=10
 Q29-spill-del-3-3	+	Sheet1	formula	E1=A1:A4*2
 Q29-spill-del-3-3	+	Sheet1	value	A3=4
 Q29-spill-del-3-3	+	Sheet1	value	A4=5
@@ -489,10 +1002,31 @@ Q29-spill-del-3-3	-	Sheet1	value	A5=5
 Q29-spill-del-3-3	-	Sheet1	value	E3=6
 Q29-spill-del-3-3	-	Sheet1	value	E4=8
 Q29-spill-del-3-3	-	Sheet1	value	E5=10
+Q29-spill-ins-1-1	+	Sheet1	formula	E2=A2:A6*2
+Q29-spill-ins-1-1	+	Sheet1	value	A2=1
+Q29-spill-ins-1-1	+	Sheet1	value	A3=2
+Q29-spill-ins-1-1	+	Sheet1	value	A4=3
+Q29-spill-ins-1-1	+	Sheet1	value	A5=4
+Q29-spill-ins-1-1	+	Sheet1	value	A6=5
+Q29-spill-ins-1-1	+	Sheet1	value	E3=4
+Q29-spill-ins-1-1	+	Sheet1	value	E4=6
+Q29-spill-ins-1-1	+	Sheet1	value	E5=8
+Q29-spill-ins-1-1	+	Sheet1	value	E6=10
+Q29-spill-ins-1-1	-	Sheet1	formula	E1=A1:A5*2
+Q29-spill-ins-1-1	-	Sheet1	value	A1=1
+Q29-spill-ins-1-1	-	Sheet1	value	A2=2
+Q29-spill-ins-1-1	-	Sheet1	value	A3=3
+Q29-spill-ins-1-1	-	Sheet1	value	A4=4
+Q29-spill-ins-1-1	-	Sheet1	value	A5=5
+Q29-spill-ins-1-1	-	Sheet1	value	E2=4
+Q29-spill-ins-1-1	-	Sheet1	value	E3=6
+Q29-spill-ins-1-1	-	Sheet1	value	E4=8
+Q29-spill-ins-1-1	-	Sheet1	value	E5=10
 Q29-spill-ins-3-3	+	Sheet1	formula	E1=A1:A6*2
 Q29-spill-ins-3-3	+	Sheet1	value	A4=3
 Q29-spill-ins-3-3	+	Sheet1	value	A5=4
 Q29-spill-ins-3-3	+	Sheet1	value	A6=5
+Q29-spill-ins-3-3	+	Sheet1	value	E3=0
 Q29-spill-ins-3-3	+	Sheet1	value	E4=6
 Q29-spill-ins-3-3	+	Sheet1	value	E5=8
 Q29-spill-ins-3-3	+	Sheet1	value	E6=10
@@ -503,6 +1037,9 @@ Q29-spill-ins-3-3	-	Sheet1	value	A5=5
 Q29-spill-ins-3-3	-	Sheet1	value	E3=6
 Q29-spill-ins-3-3	-	Sheet1	value	E4=8
 Q29-spill-ins-3-3	-	Sheet1	value	E5=10
+Q29-spill-ins-6-6	=
+Q30-del-16-16	+	-	table	Expenses ref=A4:F16 filter=A4:F15 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-del-16-16	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-del-17-17	+	-	table	Expenses ref=A4:F16 filter=A4:F16 totals= columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-del-17-17	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-del-4-17	-	-	part	table1.xml
@@ -511,6 +1048,15 @@ Q30-del-4-4	refused	the table Expenses has its header in row 4
 Q30-del-5-16	refused	the table Expenses would have no data row
 Q30-del-5-5	+	-	table	Expenses ref=A4:F16 filter=A4:F15 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-del-5-5	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-del-9-9	+	-	table	Expenses ref=A4:F16 filter=A4:F15 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-del-9-9	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-del-A-A	+	-	table	Expenses ref=A4:E17 filter=A4:E16 totals=1 columns=Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-del-A-A	+	Ledger	col	2 width=20.664063 style= level= hidden=
+Q30-del-A-A	+	Ledger	col	3 width=12.664063 style= level= hidden=
+Q30-del-A-A	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-del-A-A	-	Ledger	col	2 width=12.664063 style= level= hidden=
+Q30-del-A-A	-	Ledger	col	3 width=20.664063 style= level= hidden=
+Q30-del-A-A	-	Ledger	col	6 width=12.664063 style= level= hidden=
 Q30-del-A-F	-	-	part	table1.xml
 Q30-del-A-F	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-del-A-F	-	Ledger	col	1 width=12.664063 style= level= hidden=
@@ -524,12 +1070,30 @@ Q30-del-C-C	+	Ledger	col	3 width=12.664063 style= level= hidden=
 Q30-del-C-C	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-del-C-C	-	Ledger	col	3 width=20.664063 style= level= hidden=
 Q30-del-C-C	-	Ledger	col	6 width=12.664063 style= level= hidden=
+Q30-del-F-F	+	-	table	Expenses ref=A4:E17 filter=A4:E16 totals=1 columns=Date,Category,Description,Quantity,Unit price calc=
+Q30-del-F-F	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-del-F-F	-	Ledger	col	6 width=12.664063 style= level= hidden=
+Q30-ins-16-16	+	-	table	Expenses ref=A4:F18 filter=A4:F17 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-16-16	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-17-17	+	-	table	Expenses ref=A4:F18 filter=A4:F17 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-17-17	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-18-18	=
 Q30-ins-3-3	+	-	table	Expenses ref=A5:F18 filter=A5:F17 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-3-3	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-4-4	+	-	table	Expenses ref=A5:F18 filter=A5:F17 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-4-4	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-5-5	+	-	table	Expenses ref=A4:F18 filter=A4:F17 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-5-5	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-9-9	+	-	table	Expenses ref=A4:F18 filter=A4:F17 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-9-9	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-A-A	+	-	table	Expenses ref=B4:G17 filter=B4:G16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-A-A	+	Ledger	col	3 width=12.664063 style= level= hidden=
+Q30-ins-A-A	+	Ledger	col	4 width=20.664063 style= level= hidden=
+Q30-ins-A-A	+	Ledger	col	7 width=12.664063 style= level= hidden=
+Q30-ins-A-A	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-A-A	-	Ledger	col	1 width=12.664063 style= level= hidden=
+Q30-ins-A-A	-	Ledger	col	3 width=20.664063 style= level= hidden=
+Q30-ins-A-A	-	Ledger	col	4 width=12.664063 style= level= hidden=
 Q30-ins-C-C	+	-	table	Expenses ref=A4:G17 filter=A4:G16 totals=1 columns=Date,Category,Column1,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-C-C	+	Ledger	col	3 width=12.664063 style= level= hidden=
 Q30-ins-C-C	+	Ledger	col	4 width=20.664063 style= level= hidden=
@@ -537,7 +1101,65 @@ Q30-ins-C-C	+	Ledger	col	7 width=12.664063 style= level= hidden=
 Q30-ins-C-C	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-C-C	-	Ledger	col	3 width=20.664063 style= level= hidden=
 Q30-ins-C-C	-	Ledger	col	4 width=12.664063 style= level= hidden=
+Q30-ins-F-F	+	-	table	Expenses ref=A4:G17 filter=A4:G16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Column1,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
+Q30-ins-F-F	+	Ledger	col	7 width=12.664063 style= level= hidden=
+Q30-ins-F-F	-	-	table	Expenses ref=A4:F17 filter=A4:F16 totals=1 columns=Date,Category,Description,Quantity,Unit price,Amount calc=Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]
 Q30-ins-G-G	+	Ledger	col	7 width=12.664063 style= level= hidden=
+Q31-del-G-G	+	Budget	cf	G4:G11 | cellIs | 0
+Q31-del-G-G	+	Budget	dv	H4:H11 | whole | 0 ; 500
+Q31-del-G-G	+	Budget	dv	I4:I11 | list | "Finance,Operations,Sales,IT"
+Q31-del-G-G	+	Budget	dv	J4:J11 | custom | $B4>0
+Q31-del-G-G	+	Budget	dv	K4:K11 | list | $B$4:$B$11
+Q31-del-G-G	+	Budget	filter	A3:I11 cols 8
+Q31-del-G-G	-	Budget	cf	G4:G11 | colorScale | 
+Q31-del-G-G	-	Budget	cf	H4:H11 | cellIs | 0
+Q31-del-G-G	-	Budget	dv	I4:I11 | whole | 0 ; 500
+Q31-del-G-G	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
+Q31-del-G-G	-	Budget	dv	K4:K11 | custom | $B4>0
+Q31-del-G-G	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-del-G-G	-	Budget	filter	A3:J11 cols 9
+Q31-del-H-H	+	Budget	dv	H4:H11 | whole | 0 ; 500
+Q31-del-H-H	+	Budget	dv	I4:I11 | list | "Finance,Operations,Sales,IT"
+Q31-del-H-H	+	Budget	dv	J4:J11 | custom | $B4>0
+Q31-del-H-H	+	Budget	dv	K4:K11 | list | $B$4:$B$11
+Q31-del-H-H	+	Budget	filter	A3:I11 cols 8
+Q31-del-H-H	-	Budget	cf	H4:H11 | cellIs | 0
+Q31-del-H-H	-	Budget	dv	I4:I11 | whole | 0 ; 500
+Q31-del-H-H	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
+Q31-del-H-H	-	Budget	dv	K4:K11 | custom | $B4>0
+Q31-del-H-H	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-del-H-H	-	Budget	filter	A3:J11 cols 9
+Q31-del-I-I	+	Budget	dv	I4:I11 | list | "Finance,Operations,Sales,IT"
+Q31-del-I-I	+	Budget	dv	J4:J11 | custom | $B4>0
+Q31-del-I-I	+	Budget	dv	K4:K11 | list | $B$4:$B$11
+Q31-del-I-I	+	Budget	filter	A3:I11 cols 8
+Q31-del-I-I	-	Budget	dv	I4:I11 | whole | 0 ; 500
+Q31-del-I-I	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
+Q31-del-I-I	-	Budget	dv	K4:K11 | custom | $B4>0
+Q31-del-I-I	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-del-I-I	-	Budget	filter	A3:J11 cols 9
+Q31-ins-11-11	+	Budget	cf	A12 | expression | $B12>$C12
+Q31-ins-11-11	+	Budget	cf	A12 | expression | B20>0
+Q31-ins-11-11	+	Budget	cf	A4:A11 | expression | B13>0
+Q31-ins-11-11	+	Budget	cf	A4:A6 A9:A12 | expression | B4>1000
+Q31-ins-11-11	+	Budget	cf	F4:F12 | dataBar | 
+Q31-ins-11-11	+	Budget	cf	G4:G12 | colorScale | 
+Q31-ins-11-11	+	Budget	cf	H4:H12 | cellIs | 0
+Q31-ins-11-11	+	Budget	dv	I4:I12 | whole | 0 ; 500
+Q31-ins-11-11	+	Budget	dv	J4:J12 | list | "Finance,Operations,Sales,IT"
+Q31-ins-11-11	+	Budget	dv	K4:K12 | custom | $B4>0
+Q31-ins-11-11	+	Budget	dv	L4:L12 | list | $B$4:$B$12
+Q31-ins-11-11	+	Budget	filter	A3:J12 cols 9
+Q31-ins-11-11	-	Budget	cf	A4:A11 | expression | B12>0
+Q31-ins-11-11	-	Budget	cf	A4:A6 A9:A11 | expression | B4>1000
+Q31-ins-11-11	-	Budget	cf	F4:F11 | dataBar | 
+Q31-ins-11-11	-	Budget	cf	G4:G11 | colorScale | 
+Q31-ins-11-11	-	Budget	cf	H4:H11 | cellIs | 0
+Q31-ins-11-11	-	Budget	dv	I4:I11 | whole | 0 ; 500
+Q31-ins-11-11	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
+Q31-ins-11-11	-	Budget	dv	K4:K11 | custom | $B4>0
+Q31-ins-11-11	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-ins-11-11	-	Budget	filter	A3:J11 cols 9
 Q31-ins-12-12	+	Budget	cf	A4:A12 | expression | $B4>$C4
 Q31-ins-12-12	+	Budget	cf	A4:A12 | expression | B13>0
 Q31-ins-12-12	+	Budget	cf	A4:A6 A9:A12 | expression | B4>1000
@@ -558,6 +1180,28 @@ Q31-ins-12-12	-	Budget	dv	I4:I11 | whole | 0 ; 500
 Q31-ins-12-12	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
 Q31-ins-12-12	-	Budget	dv	K4:K11 | custom | $B4>0
 Q31-ins-12-12	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-ins-3-3	+	Budget	cf	A10:A12 A5:A7 | expression | B5>1000
+Q31-ins-3-3	+	Budget	cf	A5:A12 | expression | $B5>$C5
+Q31-ins-3-3	+	Budget	cf	A5:A12 | expression | B13>0
+Q31-ins-3-3	+	Budget	cf	F5:F12 | dataBar | 
+Q31-ins-3-3	+	Budget	cf	G5:G12 | colorScale | 
+Q31-ins-3-3	+	Budget	cf	H5:H12 | cellIs | 0
+Q31-ins-3-3	+	Budget	dv	I5:I12 | whole | 0 ; 500
+Q31-ins-3-3	+	Budget	dv	J5:J12 | list | "Finance,Operations,Sales,IT"
+Q31-ins-3-3	+	Budget	dv	K5:K12 | custom | $B5>0
+Q31-ins-3-3	+	Budget	dv	L5:L12 | list | $B$5:$B$12
+Q31-ins-3-3	+	Budget	filter	A4:J12 cols 9
+Q31-ins-3-3	-	Budget	cf	A4:A11 | expression | $B4>$C4
+Q31-ins-3-3	-	Budget	cf	A4:A11 | expression | B12>0
+Q31-ins-3-3	-	Budget	cf	A4:A6 A9:A11 | expression | B4>1000
+Q31-ins-3-3	-	Budget	cf	F4:F11 | dataBar | 
+Q31-ins-3-3	-	Budget	cf	G4:G11 | colorScale | 
+Q31-ins-3-3	-	Budget	cf	H4:H11 | cellIs | 0
+Q31-ins-3-3	-	Budget	dv	I4:I11 | whole | 0 ; 500
+Q31-ins-3-3	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
+Q31-ins-3-3	-	Budget	dv	K4:K11 | custom | $B4>0
+Q31-ins-3-3	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-ins-3-3	-	Budget	filter	A3:J11 cols 9
 Q31-ins-4-4	+	Budget	cf	A10:A12 A5:A7 | expression | B5>1000
 Q31-ins-4-4	+	Budget	cf	A5:A12 | expression | $B5>$C5
 Q31-ins-4-4	+	Budget	cf	A5:A12 | expression | B13>0
@@ -620,6 +1264,18 @@ Q31-ins-G-G	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
 Q31-ins-G-G	-	Budget	dv	K4:K11 | custom | $B4>0
 Q31-ins-G-G	-	Budget	dv	L4:L11 | list | $B$4:$B$11
 Q31-ins-G-G	-	Budget	filter	A3:J11 cols 9
+Q31-ins-I-I	+	Budget	cf	H4:I11 | cellIs | 0
+Q31-ins-I-I	+	Budget	dv	J4:J11 | whole | 0 ; 500
+Q31-ins-I-I	+	Budget	dv	K4:K11 | list | "Finance,Operations,Sales,IT"
+Q31-ins-I-I	+	Budget	dv	L4:L11 | custom | $B4>0
+Q31-ins-I-I	+	Budget	dv	M4:M11 | list | $B$4:$B$11
+Q31-ins-I-I	+	Budget	filter	A3:K11 cols 10
+Q31-ins-I-I	-	Budget	cf	H4:H11 | cellIs | 0
+Q31-ins-I-I	-	Budget	dv	I4:I11 | whole | 0 ; 500
+Q31-ins-I-I	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
+Q31-ins-I-I	-	Budget	dv	K4:K11 | custom | $B4>0
+Q31-ins-I-I	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-ins-I-I	-	Budget	filter	A3:J11 cols 9
 Q31-nofilter-del-10-12	+	Budget	cf	A4 | expression | #REF!>0
 Q31-nofilter-del-10-12	+	Budget	cf	A4 | expression | $B4>$C4
 Q31-nofilter-del-10-12	+	Budget	cf	A4:A6 A9 | expression | B4>1000
@@ -644,6 +1300,18 @@ Q31-nofilter-del-10-12	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
 Q31-nofilter-del-10-12	-	Budget	dv	K4:K11 | custom | $B4>0
 Q31-nofilter-del-10-12	-	Budget	dv	L4:L11 | list | $B$4:$B$11
 Q31-nofilter-del-10-12	-	Budget	filter	A3:J11 cols 
+Q31-nofilter-del-4-11	+	Budget	filter	A3:J3 cols 
+Q31-nofilter-del-4-11	-	Budget	cf	A4:A11 | expression | $B4>$C4
+Q31-nofilter-del-4-11	-	Budget	cf	A4:A11 | expression | B12>0
+Q31-nofilter-del-4-11	-	Budget	cf	A4:A6 A9:A11 | expression | B4>1000
+Q31-nofilter-del-4-11	-	Budget	cf	F4:F11 | dataBar | 
+Q31-nofilter-del-4-11	-	Budget	cf	G4:G11 | colorScale | 
+Q31-nofilter-del-4-11	-	Budget	cf	H4:H11 | cellIs | 0
+Q31-nofilter-del-4-11	-	Budget	dv	I4:I11 | whole | 0 ; 500
+Q31-nofilter-del-4-11	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
+Q31-nofilter-del-4-11	-	Budget	dv	K4:K11 | custom | $B4>0
+Q31-nofilter-del-4-11	-	Budget	dv	L4:L11 | list | $B$4:$B$11
+Q31-nofilter-del-4-11	-	Budget	filter	A3:J11 cols 
 Q31-nofilter-del-5-6	+	Budget	cf	A4 A7:A9 | expression | B4>1000
 Q31-nofilter-del-5-6	+	Budget	cf	A4 | expression | $B4>$C4
 Q31-nofilter-del-5-6	+	Budget	cf	A4 | expression | B10>0
@@ -692,6 +1360,20 @@ Q31-nofilter-del-8-8	-	Budget	dv	J4:J11 | list | "Finance,Operations,Sales,IT"
 Q31-nofilter-del-8-8	-	Budget	dv	K4:K11 | custom | $B4>0
 Q31-nofilter-del-8-8	-	Budget	dv	L4:L11 | list | $B$4:$B$11
 Q31-nofilter-del-8-8	-	Budget	filter	A3:J11 cols 
+Q32-del-A-A	+	-	name	-:TaxRate=Budget!$A$15
+Q32-del-A-A	+	-	name	Budget:Totals=Budget!$E$4:$E$11
+Q32-del-A-A	+	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$I$36
+Q32-del-A-A	+	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$I$11
+Q32-del-A-A	+	Budget	filter	A3:I11 cols 1,8
+Q32-del-A-A	+	Budget	sort	A4:I11 A4:A11
+Q32-del-A-A	-	-	name	-:TaxRate=Budget!$B$15
+Q32-del-A-A	-	-	name	Budget:Totals=Budget!$F$4:$F$11
+Q32-del-A-A	-	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$36
+Q32-del-A-A	-	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$J$11
+Q32-del-A-A	-	Budget	filter	A3:J11 cols 2,9
+Q32-del-A-A	-	Budget	link	A5
+Q32-del-A-A	-	Budget	link	A6
+Q32-del-A-A	-	Budget	sort	A4:J11 B4:B11
 Q32-del-C-C	+	-	name	Budget:Totals=Budget!$E$4:$E$11
 Q32-del-C-C	+	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$I$36
 Q32-del-C-C	+	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$I$11
@@ -734,6 +1416,30 @@ Q32-ins-12-12	+	Budget	row	20 ht=20.25 customHeight=1
 Q32-ins-12-12	-	-	name	-:TaxRate=Budget!$B$15
 Q32-ins-12-12	-	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$36
 Q32-ins-12-12	-	Budget	row	17 ht=20.25 customHeight=1
+Q32-ins-3-3	+	-	name	-:TaxRate=Budget!$B$16
+Q32-ins-3-3	+	-	name	Budget:Totals=Budget!$F$5:$F$12
+Q32-ins-3-3	+	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$37
+Q32-ins-3-3	+	-	name	Budget:_xlnm.Print_Titles=Budget!$4:$4
+Q32-ins-3-3	+	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$4:$J$12
+Q32-ins-3-3	+	Budget	filter	A4:J12 cols 2,9
+Q32-ins-3-3	+	Budget	link	A7
+Q32-ins-3-3	+	Budget	row	11 hidden=1
+Q32-ins-3-3	+	Budget	row	20 ht=20.25 customHeight=1
+Q32-ins-3-3	+	Budget	row	4 ht=32.25 customHeight=1
+Q32-ins-3-3	+	Budget	row	9 hidden=1
+Q32-ins-3-3	+	Budget	sort	A5:J12 B5:B12
+Q32-ins-3-3	-	-	name	-:TaxRate=Budget!$B$15
+Q32-ins-3-3	-	-	name	Budget:Totals=Budget!$F$4:$F$11
+Q32-ins-3-3	-	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$36
+Q32-ins-3-3	-	-	name	Budget:_xlnm.Print_Titles=Budget!$3:$3
+Q32-ins-3-3	-	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$J$11
+Q32-ins-3-3	-	Budget	filter	A3:J11 cols 2,9
+Q32-ins-3-3	-	Budget	link	A5
+Q32-ins-3-3	-	Budget	row	10 hidden=1
+Q32-ins-3-3	-	Budget	row	17 ht=20.25 customHeight=1
+Q32-ins-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q32-ins-3-3	-	Budget	row	6 hidden=1
+Q32-ins-3-3	-	Budget	sort	A4:J11 B4:B11
 Q32-ins-4-4	+	-	name	-:TaxRate=Budget!$B$16
 Q32-ins-4-4	+	-	name	Budget:Totals=Budget!$F$5:$F$12
 Q32-ins-4-4	+	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$37
@@ -755,6 +1461,50 @@ Q32-ins-4-4	-	Budget	row	10 hidden=1
 Q32-ins-4-4	-	Budget	row	17 ht=20.25 customHeight=1
 Q32-ins-4-4	-	Budget	row	6 hidden=1
 Q32-ins-4-4	-	Budget	sort	A4:J11 B4:B11
+Q32-ins-C-C	+	-	name	Budget:Totals=Budget!$G$4:$G$11
+Q32-ins-C-C	+	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$K$36
+Q32-ins-C-C	+	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$K$11
+Q32-ins-C-C	+	Budget	filter	A3:K11 cols 10,3
+Q32-ins-C-C	+	Budget	sort	A4:K11 B4:B11
+Q32-ins-C-C	-	-	name	Budget:Totals=Budget!$F$4:$F$11
+Q32-ins-C-C	-	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$36
+Q32-ins-C-C	-	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$J$11
+Q32-ins-C-C	-	Budget	filter	A3:J11 cols 2,9
+Q32-ins-C-C	-	Budget	sort	A4:J11 B4:B11
+Q32-nofilter-del-4-11	+	-	name	-:TaxRate=Budget!$B$7
+Q32-nofilter-del-4-11	+	-	name	Budget:Totals=Budget!#REF!
+Q32-nofilter-del-4-11	+	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$28
+Q32-nofilter-del-4-11	+	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$J$3
+Q32-nofilter-del-4-11	+	Budget	filter	A3:J3 cols 
+Q32-nofilter-del-4-11	+	Budget	row	10 ht=20.25 customHeight=1
+Q32-nofilter-del-4-11	+	Budget	row	11 ht=20.25 customHeight=1
+Q32-nofilter-del-4-11	+	Budget	row	9 ht=20.25 customHeight=1
+Q32-nofilter-del-4-11	-	-	name	-:TaxRate=Budget!$B$15
+Q32-nofilter-del-4-11	-	-	name	Budget:Totals=Budget!$F$4:$F$11
+Q32-nofilter-del-4-11	-	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$36
+Q32-nofilter-del-4-11	-	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$J$11
+Q32-nofilter-del-4-11	-	Budget	filter	A3:J11 cols 
+Q32-nofilter-del-4-11	-	Budget	link	A5
+Q32-nofilter-del-4-11	-	Budget	link	A6
+Q32-nofilter-del-4-11	-	Budget	row	17 ht=20.25 customHeight=1
+Q32-nofilter-del-4-11	-	Budget	row	18 ht=20.25 customHeight=1
+Q32-nofilter-del-4-11	-	Budget	row	19 ht=20.25 customHeight=1
+Q32-nofilter-del-5-6	+	-	name	-:TaxRate=Budget!$B$13
+Q32-nofilter-del-5-6	+	-	name	Budget:Totals=Budget!$F$4:$F$9
+Q32-nofilter-del-5-6	+	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$34
+Q32-nofilter-del-5-6	+	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$J$9
+Q32-nofilter-del-5-6	+	Budget	filter	A3:J9 cols 
+Q32-nofilter-del-5-6	+	Budget	row	15 ht=20.25 customHeight=1
+Q32-nofilter-del-5-6	+	Budget	row	16 ht=20.25 customHeight=1
+Q32-nofilter-del-5-6	-	-	name	-:TaxRate=Budget!$B$15
+Q32-nofilter-del-5-6	-	-	name	Budget:Totals=Budget!$F$4:$F$11
+Q32-nofilter-del-5-6	-	-	name	Budget:_xlnm.Print_Area=Budget!$A$1:$J$36
+Q32-nofilter-del-5-6	-	-	name	Budget:_xlnm._FilterDatabase=Budget!$A$3:$J$11
+Q32-nofilter-del-5-6	-	Budget	filter	A3:J11 cols 
+Q32-nofilter-del-5-6	-	Budget	link	A5
+Q32-nofilter-del-5-6	-	Budget	link	A6
+Q32-nofilter-del-5-6	-	Budget	row	18 ht=20.25 customHeight=1
+Q32-nofilter-del-5-6	-	Budget	row	19 ht=20.25 customHeight=1
 Q33-asis-del-1-3	+	Budget	pane	x1 y1 B2
 Q33-asis-del-1-3	+	Budget	row	14 ht=20.25 customHeight=1
 Q33-asis-del-1-3	+	Budget	row	15 ht=20.25 customHeight=1
@@ -769,6 +1519,39 @@ Q33-asis-del-1-3	-	Budget	row	3 ht=32.25 customHeight=1
 Q33-asis-del-1-3	-	Budget	row	6 hidden=1
 Q33-asis-del-1-3	-	Budget	row	7 hidden=1
 Q33-asis-del-1-3	-	Budget	row	8 hidden=1
+Q33-asis-del-3-3	+	Budget	pane	x1 y2 B3
+Q33-asis-del-3-3	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-asis-del-3-3	-	Budget	pane	x1 y3 B4
+Q33-asis-del-3-3	-	Budget	row	10 hidden=1
+Q33-asis-del-3-3	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-asis-del-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-asis-del-3-3	-	Budget	row	6 hidden=1
+Q33-asis-del-3-3	-	Budget	row	7 hidden=1
+Q33-asis-del-3-3	-	Budget	row	8 hidden=1
+Q33-asis-del-A-A	=
+Q33-asis-ins-1-1	+	Budget	pane	x1 y4 B5
+Q33-asis-ins-1-1	+	Budget	row	11 hidden=1
+Q33-asis-ins-1-1	+	Budget	row	2 ht=30 customHeight=1
+Q33-asis-ins-1-1	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-asis-ins-1-1	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-asis-ins-1-1	+	Budget	row	9 hidden=1
+Q33-asis-ins-1-1	-	Budget	pane	x1 y3 B4
+Q33-asis-ins-1-1	-	Budget	row	1 ht=30 customHeight=1
+Q33-asis-ins-1-1	-	Budget	row	10 hidden=1
+Q33-asis-ins-1-1	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-asis-ins-1-1	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-asis-ins-1-1	-	Budget	row	6 hidden=1
+Q33-asis-ins-2-2	+	Budget	pane	x1 y4 B5
+Q33-asis-ins-2-2	+	Budget	row	11 hidden=1
+Q33-asis-ins-2-2	+	Budget	row	2 ht=30 customHeight=1
+Q33-asis-ins-2-2	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-asis-ins-2-2	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-asis-ins-2-2	+	Budget	row	9 hidden=1
+Q33-asis-ins-2-2	-	Budget	pane	x1 y3 B4
+Q33-asis-ins-2-2	-	Budget	row	10 hidden=1
+Q33-asis-ins-2-2	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-asis-ins-2-2	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-asis-ins-2-2	-	Budget	row	6 hidden=1
 Q33-asis-ins-3-3	+	Budget	pane	x1 y4 B5
 Q33-asis-ins-3-3	+	Budget	row	11 hidden=1
 Q33-asis-ins-3-3	+	Budget	row	20 ht=20.25 customHeight=1
@@ -779,10 +1562,132 @@ Q33-asis-ins-3-3	-	Budget	row	10 hidden=1
 Q33-asis-ins-3-3	-	Budget	row	17 ht=20.25 customHeight=1
 Q33-asis-ins-3-3	-	Budget	row	3 ht=32.25 customHeight=1
 Q33-asis-ins-3-3	-	Budget	row	6 hidden=1
+Q33-asis-ins-4-4	+	Budget	row	11 hidden=1
+Q33-asis-ins-4-4	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-asis-ins-4-4	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-asis-ins-4-4	+	Budget	row	9 hidden=1
+Q33-asis-ins-4-4	-	Budget	row	10 hidden=1
+Q33-asis-ins-4-4	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-asis-ins-4-4	-	Budget	row	6 hidden=1
+Q33-asis-ins-A-A	+	Budget	pane	x2 y3 C4
+Q33-asis-ins-A-A	-	Budget	pane	x1 y3 B4
+Q33-asis-ins-B-B	=
+Q33-breaks-del-1-3	+	Budget	pane	x1 y1 B2
+Q33-breaks-del-1-3	+	Budget	row	14 ht=20.25 customHeight=1
+Q33-breaks-del-1-3	+	Budget	row	15 ht=20.25 customHeight=1
+Q33-breaks-del-1-3	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-breaks-del-1-3	+	Budget	rowBreaks	16
+Q33-breaks-del-1-3	-	Budget	pane	x1 y3 B4
+Q33-breaks-del-1-3	-	Budget	row	1 ht=30 customHeight=1
+Q33-breaks-del-1-3	-	Budget	row	10 hidden=1
+Q33-breaks-del-1-3	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-breaks-del-1-3	-	Budget	row	18 ht=20.25 customHeight=1
+Q33-breaks-del-1-3	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-breaks-del-1-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-breaks-del-1-3	-	Budget	row	6 hidden=1
+Q33-breaks-del-1-3	-	Budget	row	7 hidden=1
+Q33-breaks-del-1-3	-	Budget	row	8 hidden=1
+Q33-breaks-del-1-3	-	Budget	rowBreaks	19
+Q33-breaks-del-19-19	+	Budget	rowBreaks	18
+Q33-breaks-del-19-19	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-breaks-del-19-19	-	Budget	rowBreaks	19
 Q33-breaks-del-20-20	-	Budget	rowBreaks	19
+Q33-breaks-del-3-3	+	Budget	pane	x1 y2 B3
+Q33-breaks-del-3-3	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-breaks-del-3-3	+	Budget	rowBreaks	18
+Q33-breaks-del-3-3	-	Budget	pane	x1 y3 B4
+Q33-breaks-del-3-3	-	Budget	row	10 hidden=1
+Q33-breaks-del-3-3	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-breaks-del-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-breaks-del-3-3	-	Budget	row	6 hidden=1
+Q33-breaks-del-3-3	-	Budget	row	7 hidden=1
+Q33-breaks-del-3-3	-	Budget	row	8 hidden=1
+Q33-breaks-del-3-3	-	Budget	rowBreaks	19
+Q33-breaks-del-A-A	+	Budget	colBreaks	4
+Q33-breaks-del-A-A	-	Budget	colBreaks	5
+Q33-breaks-del-E-E	+	Budget	colBreaks	4
+Q33-breaks-del-E-E	-	Budget	colBreaks	5
+Q33-breaks-del-F-F	-	Budget	colBreaks	5
+Q33-breaks-ins-1-1	+	Budget	pane	x1 y4 B5
+Q33-breaks-ins-1-1	+	Budget	row	11 hidden=1
+Q33-breaks-ins-1-1	+	Budget	row	2 ht=30 customHeight=1
+Q33-breaks-ins-1-1	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-breaks-ins-1-1	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-breaks-ins-1-1	+	Budget	row	9 hidden=1
+Q33-breaks-ins-1-1	+	Budget	rowBreaks	20
+Q33-breaks-ins-1-1	-	Budget	pane	x1 y3 B4
+Q33-breaks-ins-1-1	-	Budget	row	1 ht=30 customHeight=1
+Q33-breaks-ins-1-1	-	Budget	row	10 hidden=1
+Q33-breaks-ins-1-1	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-breaks-ins-1-1	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-breaks-ins-1-1	-	Budget	row	6 hidden=1
+Q33-breaks-ins-1-1	-	Budget	rowBreaks	19
+Q33-breaks-ins-19-19	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-breaks-ins-19-19	+	Budget	rowBreaks	20
+Q33-breaks-ins-19-19	-	Budget	rowBreaks	19
+Q33-breaks-ins-2-2	+	Budget	pane	x1 y4 B5
+Q33-breaks-ins-2-2	+	Budget	row	11 hidden=1
+Q33-breaks-ins-2-2	+	Budget	row	2 ht=30 customHeight=1
+Q33-breaks-ins-2-2	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-breaks-ins-2-2	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-breaks-ins-2-2	+	Budget	row	9 hidden=1
+Q33-breaks-ins-2-2	+	Budget	rowBreaks	20
+Q33-breaks-ins-2-2	-	Budget	pane	x1 y3 B4
+Q33-breaks-ins-2-2	-	Budget	row	10 hidden=1
+Q33-breaks-ins-2-2	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-breaks-ins-2-2	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-breaks-ins-2-2	-	Budget	row	6 hidden=1
+Q33-breaks-ins-2-2	-	Budget	rowBreaks	19
 Q33-breaks-ins-20-20	+	Budget	row	20 ht=20.25 customHeight=1
 Q33-breaks-ins-20-20	+	Budget	rowBreaks	20
 Q33-breaks-ins-20-20	-	Budget	rowBreaks	19
+Q33-breaks-ins-21-21	=
+Q33-breaks-ins-3-3	+	Budget	pane	x1 y4 B5
+Q33-breaks-ins-3-3	+	Budget	row	11 hidden=1
+Q33-breaks-ins-3-3	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-breaks-ins-3-3	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-breaks-ins-3-3	+	Budget	row	9 hidden=1
+Q33-breaks-ins-3-3	+	Budget	rowBreaks	20
+Q33-breaks-ins-3-3	-	Budget	pane	x1 y3 B4
+Q33-breaks-ins-3-3	-	Budget	row	10 hidden=1
+Q33-breaks-ins-3-3	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-breaks-ins-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-breaks-ins-3-3	-	Budget	row	6 hidden=1
+Q33-breaks-ins-3-3	-	Budget	rowBreaks	19
+Q33-breaks-ins-4-4	+	Budget	row	11 hidden=1
+Q33-breaks-ins-4-4	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-breaks-ins-4-4	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-breaks-ins-4-4	+	Budget	row	9 hidden=1
+Q33-breaks-ins-4-4	+	Budget	rowBreaks	20
+Q33-breaks-ins-4-4	-	Budget	row	10 hidden=1
+Q33-breaks-ins-4-4	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-breaks-ins-4-4	-	Budget	row	6 hidden=1
+Q33-breaks-ins-4-4	-	Budget	rowBreaks	19
+Q33-breaks-ins-A-A	+	Budget	colBreaks	6
+Q33-breaks-ins-A-A	+	Budget	pane	x2 y3 C4
+Q33-breaks-ins-A-A	-	Budget	colBreaks	5
+Q33-breaks-ins-A-A	-	Budget	pane	x1 y3 B4
+Q33-breaks-ins-B-B	+	Budget	colBreaks	6
+Q33-breaks-ins-B-B	-	Budget	colBreaks	5
+Q33-breaks-ins-E-E	+	Budget	colBreaks	6
+Q33-breaks-ins-E-E	-	Budget	colBreaks	5
+Q33-breaks-ins-F-F	+	Budget	colBreaks	6
+Q33-breaks-ins-F-F	-	Budget	colBreaks	5
+Q33-breaks-ins-G-G	=
+Q33-frozenD5-del-1-3	+	Budget	pane	x3 y1 D2
+Q33-frozenD5-del-1-3	+	Budget	row	14 ht=20.25 customHeight=1
+Q33-frozenD5-del-1-3	+	Budget	row	15 ht=20.25 customHeight=1
+Q33-frozenD5-del-1-3	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-frozenD5-del-1-3	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-del-1-3	-	Budget	row	1 ht=30 customHeight=1
+Q33-frozenD5-del-1-3	-	Budget	row	10 hidden=1
+Q33-frozenD5-del-1-3	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-frozenD5-del-1-3	-	Budget	row	18 ht=20.25 customHeight=1
+Q33-frozenD5-del-1-3	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-frozenD5-del-1-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-frozenD5-del-1-3	-	Budget	row	6 hidden=1
+Q33-frozenD5-del-1-3	-	Budget	row	7 hidden=1
+Q33-frozenD5-del-1-3	-	Budget	row	8 hidden=1
 Q33-frozenD5-del-1-4	+	Budget	pane	x3 y1 D2
 Q33-frozenD5-del-1-4	+	Budget	row	13 ht=20.25 customHeight=1
 Q33-frozenD5-del-1-4	+	Budget	row	14 ht=20.25 customHeight=1
@@ -797,12 +1702,140 @@ Q33-frozenD5-del-1-4	-	Budget	row	3 ht=32.25 customHeight=1
 Q33-frozenD5-del-1-4	-	Budget	row	6 hidden=1
 Q33-frozenD5-del-1-4	-	Budget	row	7 hidden=1
 Q33-frozenD5-del-1-4	-	Budget	row	8 hidden=1
+Q33-frozenD5-del-3-3	+	Budget	pane	x3 y3 D4
+Q33-frozenD5-del-3-3	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-frozenD5-del-3-3	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-del-3-3	-	Budget	row	10 hidden=1
+Q33-frozenD5-del-3-3	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-frozenD5-del-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-frozenD5-del-3-3	-	Budget	row	6 hidden=1
+Q33-frozenD5-del-3-3	-	Budget	row	7 hidden=1
+Q33-frozenD5-del-3-3	-	Budget	row	8 hidden=1
+Q33-frozenD5-del-4-4	+	Budget	pane	x3 y3 D4
+Q33-frozenD5-del-4-4	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-frozenD5-del-4-4	+	Budget	row	5 hidden=1
+Q33-frozenD5-del-4-4	+	Budget	row	9 hidden=1
+Q33-frozenD5-del-4-4	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-del-4-4	-	Budget	row	10 hidden=1
+Q33-frozenD5-del-4-4	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-frozenD5-del-4-4	-	Budget	row	8 hidden=1
+Q33-frozenD5-del-A-A	+	Budget	pane	x2 y4 C5
+Q33-frozenD5-del-A-A	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-del-A-C	+	Budget	pane	x1 y4 B5
+Q33-frozenD5-del-A-C	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-del-C-C	+	Budget	pane	x2 y4 C5
+Q33-frozenD5-del-C-C	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-1-1	+	Budget	pane	x3 y5 D6
+Q33-frozenD5-ins-1-1	+	Budget	row	11 hidden=1
+Q33-frozenD5-ins-1-1	+	Budget	row	2 ht=30 customHeight=1
+Q33-frozenD5-ins-1-1	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-frozenD5-ins-1-1	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-frozenD5-ins-1-1	+	Budget	row	9 hidden=1
+Q33-frozenD5-ins-1-1	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-1-1	-	Budget	row	1 ht=30 customHeight=1
+Q33-frozenD5-ins-1-1	-	Budget	row	10 hidden=1
+Q33-frozenD5-ins-1-1	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-frozenD5-ins-1-1	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-frozenD5-ins-1-1	-	Budget	row	6 hidden=1
+Q33-frozenD5-ins-2-2	+	Budget	pane	x3 y5 D6
+Q33-frozenD5-ins-2-2	+	Budget	row	11 hidden=1
+Q33-frozenD5-ins-2-2	+	Budget	row	2 ht=30 customHeight=1
+Q33-frozenD5-ins-2-2	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-frozenD5-ins-2-2	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-frozenD5-ins-2-2	+	Budget	row	9 hidden=1
+Q33-frozenD5-ins-2-2	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-2-2	-	Budget	row	10 hidden=1
+Q33-frozenD5-ins-2-2	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-frozenD5-ins-2-2	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-frozenD5-ins-2-2	-	Budget	row	6 hidden=1
+Q33-frozenD5-ins-3-3	+	Budget	pane	x3 y5 D6
+Q33-frozenD5-ins-3-3	+	Budget	row	11 hidden=1
+Q33-frozenD5-ins-3-3	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-frozenD5-ins-3-3	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-frozenD5-ins-3-3	+	Budget	row	9 hidden=1
+Q33-frozenD5-ins-3-3	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-3-3	-	Budget	row	10 hidden=1
+Q33-frozenD5-ins-3-3	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-frozenD5-ins-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-frozenD5-ins-3-3	-	Budget	row	6 hidden=1
+Q33-frozenD5-ins-4-4	+	Budget	pane	x3 y5 D6
+Q33-frozenD5-ins-4-4	+	Budget	row	11 hidden=1
+Q33-frozenD5-ins-4-4	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-frozenD5-ins-4-4	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-frozenD5-ins-4-4	+	Budget	row	9 hidden=1
+Q33-frozenD5-ins-4-4	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-4-4	-	Budget	row	10 hidden=1
+Q33-frozenD5-ins-4-4	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-frozenD5-ins-4-4	-	Budget	row	6 hidden=1
 Q33-frozenD5-ins-5-5	+	Budget	row	11 hidden=1
 Q33-frozenD5-ins-5-5	+	Budget	row	20 ht=20.25 customHeight=1
 Q33-frozenD5-ins-5-5	+	Budget	row	9 hidden=1
 Q33-frozenD5-ins-5-5	-	Budget	row	10 hidden=1
 Q33-frozenD5-ins-5-5	-	Budget	row	17 ht=20.25 customHeight=1
 Q33-frozenD5-ins-5-5	-	Budget	row	6 hidden=1
+Q33-frozenD5-ins-A-A	+	Budget	pane	x4 y4 E5
+Q33-frozenD5-ins-A-A	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-B-B	+	Budget	pane	x4 y4 E5
+Q33-frozenD5-ins-B-B	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-C-C	+	Budget	pane	x4 y4 E5
+Q33-frozenD5-ins-C-C	-	Budget	pane	x3 y4 D5
+Q33-frozenD5-ins-D-D	=
+Q33-split-del-1-3	+	Budget	row	14 ht=20.25 customHeight=1
+Q33-split-del-1-3	+	Budget	row	15 ht=20.25 customHeight=1
+Q33-split-del-1-3	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-split-del-1-3	-	Budget	row	1 ht=30 customHeight=1
+Q33-split-del-1-3	-	Budget	row	10 hidden=1
+Q33-split-del-1-3	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-split-del-1-3	-	Budget	row	18 ht=20.25 customHeight=1
+Q33-split-del-1-3	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-split-del-1-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-split-del-1-3	-	Budget	row	6 hidden=1
+Q33-split-del-1-3	-	Budget	row	7 hidden=1
+Q33-split-del-1-3	-	Budget	row	8 hidden=1
+Q33-split-del-3-3	+	Budget	row	16 ht=20.25 customHeight=1
+Q33-split-del-3-3	-	Budget	row	10 hidden=1
+Q33-split-del-3-3	-	Budget	row	19 ht=20.25 customHeight=1
+Q33-split-del-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-split-del-3-3	-	Budget	row	6 hidden=1
+Q33-split-del-3-3	-	Budget	row	7 hidden=1
+Q33-split-del-3-3	-	Budget	row	8 hidden=1
+Q33-split-del-A-A	=
+Q33-split-ins-1-1	+	Budget	row	11 hidden=1
+Q33-split-ins-1-1	+	Budget	row	2 ht=30 customHeight=1
+Q33-split-ins-1-1	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-split-ins-1-1	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-split-ins-1-1	+	Budget	row	9 hidden=1
+Q33-split-ins-1-1	-	Budget	row	1 ht=30 customHeight=1
+Q33-split-ins-1-1	-	Budget	row	10 hidden=1
+Q33-split-ins-1-1	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-split-ins-1-1	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-split-ins-1-1	-	Budget	row	6 hidden=1
+Q33-split-ins-2-2	+	Budget	row	11 hidden=1
+Q33-split-ins-2-2	+	Budget	row	2 ht=30 customHeight=1
+Q33-split-ins-2-2	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-split-ins-2-2	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-split-ins-2-2	+	Budget	row	9 hidden=1
+Q33-split-ins-2-2	-	Budget	row	10 hidden=1
+Q33-split-ins-2-2	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-split-ins-2-2	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-split-ins-2-2	-	Budget	row	6 hidden=1
+Q33-split-ins-3-3	+	Budget	row	11 hidden=1
+Q33-split-ins-3-3	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-split-ins-3-3	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-split-ins-3-3	+	Budget	row	9 hidden=1
+Q33-split-ins-3-3	-	Budget	row	10 hidden=1
+Q33-split-ins-3-3	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-split-ins-3-3	-	Budget	row	3 ht=32.25 customHeight=1
+Q33-split-ins-3-3	-	Budget	row	6 hidden=1
+Q33-split-ins-4-4	+	Budget	row	11 hidden=1
+Q33-split-ins-4-4	+	Budget	row	20 ht=20.25 customHeight=1
+Q33-split-ins-4-4	+	Budget	row	4 ht=32.25 customHeight=1
+Q33-split-ins-4-4	+	Budget	row	9 hidden=1
+Q33-split-ins-4-4	-	Budget	row	10 hidden=1
+Q33-split-ins-4-4	-	Budget	row	17 ht=20.25 customHeight=1
+Q33-split-ins-4-4	-	Budget	row	6 hidden=1
+Q33-split-ins-A-A	=
+Q33-split-ins-B-B	=
 Q34-del-5-5	+	S	row	5 outlineLevel=1
 Q34-del-5-5	+	S	row	7 s=3 customFormat=1
 Q34-del-5-5	+	S	styled	A7
@@ -967,6 +2000,39 @@ Q35-del-21-23	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+1
 Q35-del-21-23	-	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+63500 3+,26+101600
 Q35-del-21-23	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
 Q35-del-21-23	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-22-30	+	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,26+0
+Q35-del-22-30	+	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+0 3+,26+38100
+Q35-del-22-30	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-del-22-30	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-22-30	-	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+63500 3+,26+101600
+Q35-del-22-30	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-22-30	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-22-30	-	-	chart	Budget!$B$4:$B$11
+Q35-del-22-30	-	-	part	chart2.xml
+Q35-del-5-5	+	-	anchor	Chart 2 twoCellAnchor  0+0,19+0 4+361950,34+0
+Q35-del-5-5	+	-	anchor	NewChart twoCellAnchor  1+152400,20+63500 3+254000,25+101600
+Q35-del-5-5	+	-	anchor	PicMove twoCellAnchor oneCell 1+152400,20+63500 3+,25+101600
+Q35-del-5-5	+	-	anchor	PicMoveSize twoCellAnchor  1+152400,20+63500 3+254000,25+101600
+Q35-del-5-5	+	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,19+0 9+,26+166688
+Q35-del-5-5	+	-	anchor	Rect twoCellAnchor  1+152400,20+63500 3+254000,25+101600
+Q35-del-5-5	+	-	chart	Budget!$B$11:$E$11 ; Budget!$B$3:$E$3
+Q35-del-5-5	+	-	chart	Budget!$B$4:$B$10
+Q35-del-5-5	+	-	note	D5
+Q35-del-5-5	+	-	shape	row=4 col=3 anchor=4, 15, 3, 10, 9, 15, 23, 4
+Q35-del-5-5	+	-	thread	D5
+Q35-del-5-5	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-del-5-5	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-5-5	-	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+63500 3+,26+101600
+Q35-del-5-5	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-5-5	-	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,20+0 9+,27+166688
+Q35-del-5-5	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-5-5	-	-	chart	Budget!$B$12:$E$12 ; Budget!$B$3:$E$3
+Q35-del-5-5	-	-	chart	Budget!$B$4:$B$11
+Q35-del-5-5	-	-	note	C5
+Q35-del-5-5	-	-	note	D6
+Q35-del-5-5	-	-	shape	row=4 col=2 anchor=3, 15, 3, 5, 4, 31, 11, 14
+Q35-del-5-5	-	-	shape	row=5 col=3 anchor=4, 15, 4, 10, 9, 15, 24, 4
+Q35-del-5-5	-	-	thread	D6
 Q35-del-B-D	+	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 1+361950,35+0
 Q35-del-B-D	+	-	anchor	PicMove twoCellAnchor oneCell 1+0,21+63500 3+,26+101600
 Q35-del-B-D	+	-	anchor	Picture 1 twoCellAnchor oneCell 3+0,20+0 6+,27+166688
@@ -988,6 +2054,39 @@ Q35-del-B-D	-	-	part	vmlDrawing1.vml
 Q35-del-B-D	-	-	shape	row=4 col=2 anchor=3, 15, 3, 5, 4, 31, 11, 14
 Q35-del-B-D	-	-	shape	row=5 col=3 anchor=4, 15, 4, 10, 9, 15, 24, 4
 Q35-del-B-D	-	-	thread	D6
+Q35-del-C-C	+	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 3+361950,35+0
+Q35-del-C-C	+	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 2+254000,26+101600
+Q35-del-C-C	+	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 2+254000,26+101600
+Q35-del-C-C	+	-	anchor	Picture 1 twoCellAnchor oneCell 5+0,20+0 8+,27+166688
+Q35-del-C-C	+	-	anchor	Rect twoCellAnchor  1+152400,21+63500 2+254000,26+101600
+Q35-del-C-C	+	-	chart	Budget!$B$12:$D$12 ; Budget!$B$3:$D$3
+Q35-del-C-C	+	-	note	C6
+Q35-del-C-C	+	-	shape	row=5 col=2 anchor=3, 15, 4, 10, 8, 15, 24, 4
+Q35-del-C-C	+	-	thread	C6
+Q35-del-C-C	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-del-C-C	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-C-C	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-C-C	-	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,20+0 9+,27+166688
+Q35-del-C-C	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-del-C-C	-	-	chart	Budget!$B$12:$E$12 ; Budget!$B$3:$E$3
+Q35-del-C-C	-	-	note	C5
+Q35-del-C-C	-	-	note	D6
+Q35-del-C-C	-	-	shape	row=4 col=2 anchor=3, 15, 3, 5, 4, 31, 11, 14
+Q35-del-C-C	-	-	shape	row=5 col=3 anchor=4, 15, 4, 10, 9, 15, 24, 4
+Q35-del-C-C	-	-	thread	D6
+Q35-del-G-H	=
+Q35-ins-20-20	+	-	anchor	Chart 2 twoCellAnchor  0+0,21+0 4+361950,36+0
+Q35-ins-20-20	+	-	anchor	NewChart twoCellAnchor  1+152400,22+63500 3+254000,27+101600
+Q35-ins-20-20	+	-	anchor	PicMove twoCellAnchor oneCell 1+152400,22+63500 3+,27+101600
+Q35-ins-20-20	+	-	anchor	PicMoveSize twoCellAnchor  1+152400,22+63500 3+254000,27+101600
+Q35-ins-20-20	+	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,21+0 9+,28+166688
+Q35-ins-20-20	+	-	anchor	Rect twoCellAnchor  1+152400,22+63500 3+254000,27+101600
+Q35-ins-20-20	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-ins-20-20	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-20-20	-	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+63500 3+,26+101600
+Q35-ins-20-20	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-20-20	-	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,20+0 9+,27+166688
+Q35-ins-20-20	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
 Q35-ins-22-22	+	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,36+0
 Q35-ins-22-22	+	-	anchor	NewChart twoCellAnchor  1+152400,22+63500 3+254000,27+101600
 Q35-ins-22-22	+	-	anchor	PicMove twoCellAnchor oneCell 1+152400,22+63500 3+,27+101600
@@ -998,3 +2097,81 @@ Q35-ins-22-22	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+1
 Q35-ins-22-22	-	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+63500 3+,26+101600
 Q35-ins-22-22	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
 Q35-ins-22-22	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-30-30	+	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,36+0
+Q35-ins-30-30	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-ins-40-40	=
+Q35-ins-5-5	+	-	anchor	Chart 2 twoCellAnchor  0+0,21+0 4+361950,36+0
+Q35-ins-5-5	+	-	anchor	NewChart twoCellAnchor  1+152400,22+63500 3+254000,27+101600
+Q35-ins-5-5	+	-	anchor	PicMove twoCellAnchor oneCell 1+152400,22+63500 3+,27+101600
+Q35-ins-5-5	+	-	anchor	PicMoveSize twoCellAnchor  1+152400,22+63500 3+254000,27+101600
+Q35-ins-5-5	+	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,21+0 9+,28+166688
+Q35-ins-5-5	+	-	anchor	Rect twoCellAnchor  1+152400,22+63500 3+254000,27+101600
+Q35-ins-5-5	+	-	chart	Budget!$B$13:$E$13 ; Budget!$B$3:$E$3
+Q35-ins-5-5	+	-	chart	Budget!$B$4:$B$12
+Q35-ins-5-5	+	-	note	C6
+Q35-ins-5-5	+	-	note	D7
+Q35-ins-5-5	+	-	shape	row=5 col=2 anchor=3, 15, 4, 5, 4, 31, 12, 14
+Q35-ins-5-5	+	-	shape	row=6 col=3 anchor=4, 15, 5, 10, 9, 15, 25, 4
+Q35-ins-5-5	+	-	thread	D7
+Q35-ins-5-5	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-ins-5-5	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-5-5	-	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+63500 3+,26+101600
+Q35-ins-5-5	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-5-5	-	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,20+0 9+,27+166688
+Q35-ins-5-5	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-5-5	-	-	chart	Budget!$B$12:$E$12 ; Budget!$B$3:$E$3
+Q35-ins-5-5	-	-	chart	Budget!$B$4:$B$11
+Q35-ins-5-5	-	-	note	C5
+Q35-ins-5-5	-	-	note	D6
+Q35-ins-5-5	-	-	shape	row=4 col=2 anchor=3, 15, 3, 5, 4, 31, 11, 14
+Q35-ins-5-5	-	-	shape	row=5 col=3 anchor=4, 15, 4, 10, 9, 15, 24, 4
+Q35-ins-5-5	-	-	thread	D6
+Q35-ins-B-B	+	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 5+361950,35+0
+Q35-ins-B-B	+	-	anchor	NewChart twoCellAnchor  2+152400,21+63500 4+254000,26+101600
+Q35-ins-B-B	+	-	anchor	PicMove twoCellAnchor oneCell 2+152400,21+63500 4+,26+101600
+Q35-ins-B-B	+	-	anchor	PicMoveSize twoCellAnchor  2+152400,21+63500 4+254000,26+101600
+Q35-ins-B-B	+	-	anchor	Picture 1 twoCellAnchor oneCell 7+0,20+0 10+,27+166688
+Q35-ins-B-B	+	-	anchor	Rect twoCellAnchor  2+152400,21+63500 4+254000,26+101600
+Q35-ins-B-B	+	-	chart	Budget!$C$12:$F$12 ; Budget!$C$3:$F$3
+Q35-ins-B-B	+	-	chart	Budget!$C$4:$C$11
+Q35-ins-B-B	+	-	note	D5
+Q35-ins-B-B	+	-	note	E6
+Q35-ins-B-B	+	-	shape	row=4 col=3 anchor=4, 15, 3, 5, 5, 31, 11, 14
+Q35-ins-B-B	+	-	shape	row=5 col=4 anchor=5, 15, 4, 10, 10, 15, 24, 4
+Q35-ins-B-B	+	-	thread	E6
+Q35-ins-B-B	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-ins-B-B	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-B-B	-	-	anchor	PicMove twoCellAnchor oneCell 1+152400,21+63500 3+,26+101600
+Q35-ins-B-B	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-B-B	-	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,20+0 9+,27+166688
+Q35-ins-B-B	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-B-B	-	-	chart	Budget!$B$12:$E$12 ; Budget!$B$3:$E$3
+Q35-ins-B-B	-	-	chart	Budget!$B$4:$B$11
+Q35-ins-B-B	-	-	note	C5
+Q35-ins-B-B	-	-	note	D6
+Q35-ins-B-B	-	-	shape	row=4 col=2 anchor=3, 15, 3, 5, 4, 31, 11, 14
+Q35-ins-B-B	-	-	shape	row=5 col=3 anchor=4, 15, 4, 10, 9, 15, 24, 4
+Q35-ins-B-B	-	-	thread	D6
+Q35-ins-C-C	+	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 5+361950,35+0
+Q35-ins-C-C	+	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 4+254000,26+101600
+Q35-ins-C-C	+	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 4+254000,26+101600
+Q35-ins-C-C	+	-	anchor	Picture 1 twoCellAnchor oneCell 7+0,20+0 10+,27+166688
+Q35-ins-C-C	+	-	anchor	Rect twoCellAnchor  1+152400,21+63500 4+254000,26+101600
+Q35-ins-C-C	+	-	chart	Budget!$B$12:$F$12 ; Budget!$B$3:$F$3
+Q35-ins-C-C	+	-	note	D5
+Q35-ins-C-C	+	-	note	E6
+Q35-ins-C-C	+	-	shape	row=4 col=3 anchor=4, 15, 3, 5, 5, 31, 11, 14
+Q35-ins-C-C	+	-	shape	row=5 col=4 anchor=5, 15, 4, 10, 10, 15, 24, 4
+Q35-ins-C-C	+	-	thread	E6
+Q35-ins-C-C	-	-	anchor	Chart 2 twoCellAnchor  0+0,20+0 4+361950,35+0
+Q35-ins-C-C	-	-	anchor	NewChart twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-C-C	-	-	anchor	PicMoveSize twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-C-C	-	-	anchor	Picture 1 twoCellAnchor oneCell 6+0,20+0 9+,27+166688
+Q35-ins-C-C	-	-	anchor	Rect twoCellAnchor  1+152400,21+63500 3+254000,26+101600
+Q35-ins-C-C	-	-	chart	Budget!$B$12:$E$12 ; Budget!$B$3:$E$3
+Q35-ins-C-C	-	-	note	C5
+Q35-ins-C-C	-	-	note	D6
+Q35-ins-C-C	-	-	shape	row=4 col=2 anchor=3, 15, 3, 5, 4, 31, 11, 14
+Q35-ins-C-C	-	-	shape	row=5 col=3 anchor=4, 15, 4, 10, 9, 15, 24, 4
+Q35-ins-C-C	-	-	thread	D6
+Q35-ins-H-H	=
