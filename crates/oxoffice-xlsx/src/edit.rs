@@ -77,7 +77,20 @@ impl Workbook {
     pub(crate) fn mark_edited(&mut self) {
         self.edited = true;
         if self.holds_formula() {
-            self.require_calculation();
+            // Any edit may change what a formula reads: the chain goes. Excel
+            // is asked to calculate the workbook unless it is known to keep
+            // the values a calculation wrote (a calculation asks otherwise).
+            self.drop_calculation_chain();
+            if !self.calc.trusts_computed_values() {
+                self.require_calculation();
+            }
+        }
+    }
+
+    /// Removes the calculation chain, once.
+    pub(crate) fn drop_calculation_chain(&mut self) {
+        if !self.calc.chain_dropped() {
+            remove_calculation_chain(&mut self.package, &self.workbook_part);
         }
     }
 
@@ -101,7 +114,7 @@ impl Workbook {
             return;
         }
         self.workbook.set_full_calc_on_load();
-        remove_calculation_chain(&mut self.package, &self.workbook_part);
+        self.drop_calculation_chain();
     }
 
     /// Writes into `package`, a copy of the workbook's own, every part an
@@ -138,7 +151,7 @@ impl Workbook {
             })?;
             package.set_part(&entry.part, spliced);
         }
-        if drop_cached_values && !self.calculates {
+        if (drop_cached_values || self.calc.pending) && !self.calculates {
             let mut workbook = self.workbook.clone();
             workbook.set_full_calc_on_load();
             remove_calculation_chain(package, &self.workbook_part);

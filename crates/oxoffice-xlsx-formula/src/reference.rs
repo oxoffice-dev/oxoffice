@@ -5,9 +5,9 @@
 use std::ops::Range;
 
 /// The rows of a worksheet: 1,048,576.
-pub(crate) const MAX_ROWS: u32 = 1_048_576;
+pub const MAX_ROWS: u32 = 1_048_576;
 /// The columns of a worksheet: 16,384, `A` to `XFD`.
-pub(crate) const MAX_COLUMNS: u32 = 16_384;
+pub const MAX_COLUMNS: u32 = 16_384;
 
 /// A column or a row of a reference: its 0-based index, whether it is
 /// absolute, and where its letters or digits are in the text.

@@ -14,10 +14,11 @@ use clap::{Args, Parser, Subcommand};
 use oxoffice_cli_support::{
     StagedOutputSet, ensure_new_output_allowed, ensure_output_paths_allowed, json_envelope,
 };
+use oxoffice_xlsx::DateTime;
 use oxoffice_xlsx::{
-    CellChangeKind, CellInput, CellRange, CsvImport, CsvOptions, DateSystem, DiffOptions,
-    FormulaOptions, SaveOptions, SheetKind, SheetState, Spill, Value, Workbook, WorkbookClass,
-    Worksheet,
+    CalcOptions, Calculation, CellChangeKind, CellInput, CellRange, CsvImport, CsvOptions,
+    DateSystem, DiffOptions, FormulaOptions, SaveOptions, SheetKind, SheetState, SkipReason, Spill,
+    Value, Workbook, WorkbookClass, Worksheet,
 };
 use serde_json::json;
 
@@ -53,6 +54,8 @@ impl From<OutputArgs> for Output {
             path: args.output,
             force: args.force,
             drop_cached_values: args.drop_cached_values,
+            // The sheet commands change no value.
+            no_calc: false,
             json: args.json,
         }
     }
@@ -273,6 +276,9 @@ enum Command {
         /// Replace the output when it exists
         #[arg(long)]
         force: bool,
+        /// Do not calculate the formulas: their cached values stay as they were and Excel calculates them on open
+        #[arg(long)]
+        no_calc: bool,
         /// Drop every formula's cached value, so that LibreOffice computes them on open
         #[arg(long)]
         drop_cached_values: bool,
@@ -342,9 +348,40 @@ enum Command {
         /// Replace the output when it exists
         #[arg(long)]
         force: bool,
+        /// Do not calculate the formulas: their cached values stay as they were and Excel calculates them on open
+        #[arg(long)]
+        no_calc: bool,
         /// Drop every formula's cached value, so that LibreOffice computes them on open
         #[arg(long)]
         drop_cached_values: bool,
+        /// Output the result as schema-1 JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Calculate the formulas of a workbook: check its cached values, or write the computed ones
+    ///
+    /// Without -o, every formula is calculated again and the ones whose
+    /// cached value differs are listed (volatile ones, which Excel
+    /// calculates on every open, only with --all). With -o, the workbook is
+    /// written with the computed values. A formula the evaluator does not
+    /// compute yet keeps its old value and is listed as skipped.
+    Calc {
+        file: PathBuf,
+        /// List the volatile formulas (TODAY, RAND...) among the differences
+        #[arg(long)]
+        all: bool,
+        /// The time TODAY and NOW read, `2026-11-28T10:00:00` (the clock by default)
+        #[arg(long, value_name = "TIME")]
+        now: Option<String>,
+        /// Exit with status 1 when a cached value differs
+        #[arg(long)]
+        exit_code: bool,
+        /// The file to write with the computed values, never the input and never replaced unless --force
+        #[arg(short = 'o', long)]
+        output: Option<PathBuf>,
+        /// Replace the output when it exists
+        #[arg(long)]
+        force: bool,
         /// Output the result as schema-1 JSON
         #[arg(long)]
         json: bool,
@@ -375,6 +412,9 @@ enum Command {
         /// Replace the output when it exists
         #[arg(long)]
         force: bool,
+        /// Do not calculate the formulas: their cached values stay as they were and Excel calculates them on open
+        #[arg(long)]
+        no_calc: bool,
         /// Drop every formula's cached value, so that LibreOffice computes them on open
         #[arg(long)]
         drop_cached_values: bool,
@@ -416,6 +456,7 @@ pub fn run(cli: Cli) {
             output,
             force,
             drop_cached_values,
+            no_calc,
             json,
         } => edit_workbook(
             &file,
@@ -424,6 +465,7 @@ pub fn run(cli: Cli) {
                 path: output,
                 force,
                 drop_cached_values,
+                no_calc,
                 json,
             },
         ),
@@ -441,6 +483,7 @@ pub fn run(cli: Cli) {
             output,
             force,
             drop_cached_values,
+            no_calc,
             json,
         } => (|| -> Result<()> {
             let input = if formula {
@@ -467,6 +510,7 @@ pub fn run(cli: Cli) {
                     path: output,
                     force,
                     drop_cached_values,
+                    no_calc,
                     json,
                 },
             )
@@ -480,6 +524,7 @@ pub fn run(cli: Cli) {
             output,
             force,
             drop_cached_values,
+            no_calc,
             json,
         } => import_csv(
             &file,
@@ -491,8 +536,26 @@ pub fn run(cli: Cli) {
                 path: output,
                 force,
                 drop_cached_values,
+                no_calc,
                 json,
             },
+        ),
+        Command::Calc {
+            file,
+            all,
+            now,
+            exit_code,
+            output,
+            force,
+            json,
+        } => calc(
+            &file,
+            all,
+            now.as_deref(),
+            exit_code,
+            output.as_deref(),
+            force,
+            json,
         ),
         Command::Text {
             file,
@@ -674,12 +737,14 @@ struct Output {
     path: PathBuf,
     force: bool,
     drop_cached_values: bool,
+    no_calc: bool,
     json: bool,
 }
 
 impl Output {
     /// Saves `workbook` with the options asked, and reports it.
     fn save(&self, workbook: &Workbook, operation: &str, detail: serde_json::Value) -> Result<()> {
+        report_skipped(workbook);
         let options = SaveOptions {
             drop_cached_values: self.drop_cached_values,
             ..SaveOptions::default()
@@ -767,7 +832,12 @@ fn edit_workbook(file: &Path, map: &Path, output: &Output) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let edits = edit::parse(&std::fs::read_to_string(map)?)?;
     let mut workbook = Workbook::open(file)?;
+    // The map is one call: the formulas are calculated once, at its end.
+    workbook.set_calculation(Calculation::Manual)?;
     edit::apply(&mut workbook, &edits)?;
+    if !output.no_calc {
+        workbook.set_calculation(Calculation::Automatic)?;
+    }
     output.save(&workbook, "edit", json!({"edits": edits.len()}))
 }
 
@@ -801,6 +871,9 @@ fn set(
 ) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let mut workbook = Workbook::open(file)?;
+    if output.no_calc {
+        workbook.set_calculation(Calculation::Manual)?;
+    }
     let (position, reference) = sheet_position(&workbook, cell, spec)?;
     let mut sheet = workbook
         .sheet_at_mut(position)
@@ -825,6 +898,9 @@ fn import_csv(
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let text = std::fs::read(csv)?;
     let mut workbook = Workbook::open(file)?;
+    if output.no_calc {
+        workbook.set_calculation(Calculation::Manual)?;
+    }
     let (position, reference) = sheet_position(&workbook, at, spec)?;
     let mut sheet = workbook
         .sheet_at_mut(position)
@@ -836,6 +912,206 @@ fn import_csv(
         "import-csv",
         json!({"sheet": position + 1, "name": name, "at": reference}),
     )
+}
+
+/// Tells on stderr the formulas that keep their old value.
+fn report_skipped(workbook: &Workbook) {
+    let skipped = workbook.skipped_formulas();
+    if skipped.is_empty() {
+        return;
+    }
+    let mut reasons: Vec<String> = Vec::new();
+    for item in &skipped {
+        if item.reason != SkipReason::DependsOnSkipped {
+            let reason = item.reason.to_string();
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+    }
+    let shown = reasons
+        .iter()
+        .take(3)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = if reasons.len() > 3 { ", ..." } else { "" };
+    eprintln!(
+        "{} formulas keep their old values ({shown}{more}); Excel recalculates them on open",
+        skipped.len()
+    );
+}
+
+/// `2026-11-28T10:00:00` as a time.
+fn parse_time(text: &str) -> Result<DateTime> {
+    let bad = || format!("--now is a time like 2026-11-28T10:00:00, not {text:?}");
+    let (date, time) = text.split_once(['T', ' ']).unwrap_or((text, "00:00:00"));
+    let number = |part: Option<&str>| -> Result<u32> {
+        Ok(part.ok_or_else(bad)?.parse().map_err(|_| bad())?)
+    };
+    let mut date = date.split('-');
+    let mut time = time.split(':');
+    Ok(DateTime {
+        year: number(date.next())? as i32,
+        month: number(date.next())?,
+        day: number(date.next())?,
+        hour: number(time.next())?,
+        minute: number(time.next())?,
+        second: time.next().map_or(Ok(0), |s| number(Some(s)))?,
+        millisecond: 0,
+    })
+}
+
+/// A formula cell with its cached value.
+struct FormulaCell {
+    sheet: String,
+    cell: String,
+    formula: String,
+    value: Value,
+    stale: bool,
+}
+
+/// The formula cells of a workbook with their cached value.
+fn formula_values(workbook: &Workbook) -> Result<Vec<FormulaCell>> {
+    let mut found = Vec::new();
+    for sheet in workbook.sheets() {
+        let Some(used) = sheet.used_range()? else {
+            continue;
+        };
+        for cell in sheet.cells(&used.to_string())? {
+            if let Some(formula) = cell.formula {
+                found.push(FormulaCell {
+                    sheet: sheet.name().to_owned(),
+                    cell: cell.address.to_string(),
+                    formula,
+                    value: cell.value,
+                    stale: cell.stale,
+                });
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => (a - b).abs() <= 1e-15 * a.abs().max(b.abs()),
+        (Value::Empty, Value::Number(n)) | (Value::Number(n), Value::Empty) => *n == 0.0,
+        (a, b) => a == b,
+    }
+}
+
+fn calc(
+    file: &Path,
+    all: bool,
+    now: Option<&str>,
+    exit_code: bool,
+    output: Option<&Path>,
+    force: bool,
+    as_json: bool,
+) -> Result<()> {
+    if let Some(output) = output {
+        ensure_output_paths_allowed(std::slice::from_ref(&output.to_path_buf()), file, force)?;
+    }
+    let mut workbook = Workbook::open(file)?;
+    // A workbook that asks to be calculated on open marks every formula stale:
+    // only in the others does stale tell a volatile formula.
+    let asks = workbook.recalculation_needed();
+    let before = formula_values(&workbook)?;
+    let options = CalcOptions {
+        now: now.map(parse_time).transpose()?,
+        everything: true,
+        ..CalcOptions::default()
+    };
+    let result = workbook.recalculate_with(options)?;
+    let after = formula_values(&workbook)?;
+    let skipped: Vec<(&str, String)> = result
+        .skipped
+        .iter()
+        .map(|item| (item.sheet.as_str(), item.cell.to_string()))
+        .collect();
+    let mut differences = Vec::new();
+    for (old, new) in before.iter().zip(&after) {
+        let is_skipped = skipped
+            .iter()
+            .any(|(sheet, cell)| *sheet == old.sheet && *cell == old.cell);
+        if !is_skipped && !same_value(&old.value, &new.value) && (all || asks || !old.stale) {
+            differences.push((old, new));
+        }
+    }
+    let show = |value: &Value| match value {
+        Value::Empty => String::new(),
+        Value::Number(number) => number.to_string(),
+        Value::Text(text) => format!("{text:?}"),
+        Value::Boolean(boolean) => boolean.to_string().to_uppercase(),
+        Value::Error(error) => error.code().to_owned(),
+    };
+    if let Some(output) = output {
+        report_skipped(&workbook);
+        workbook.save(output)?;
+    }
+    let mut out = io::stdout().lock();
+    if as_json {
+        let payload = json!({
+            "checked": before.len(),
+            "computed": result.computed,
+            "differences": differences.iter().map(|(old, new)| json!({
+                "sheet": old.sheet, "cell": old.cell, "formula": old.formula,
+                "cached": show(&old.value), "computed": show(&new.value),
+            })).collect::<Vec<_>>(),
+            "skipped": result.skipped.iter().map(|item| json!({
+                "sheet": item.sheet, "cell": item.cell.to_string(), "reason": item.reason.to_string(),
+            })).collect::<Vec<_>>(),
+            "cycles": result.cycles.iter().map(|cycle| cycle.iter().map(|c| format!("{}!{}", c.sheet, c.cell)).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            "output": output.map(|path| path.display().to_string()),
+        });
+        writeln!(
+            out,
+            "{}",
+            serde_json::to_string_pretty(&json_envelope(payload)?)?
+        )?;
+    } else {
+        for (old, new) in &differences {
+            writeln!(
+                out,
+                "{}!{}  {}  cached {}, computed {}",
+                old.sheet,
+                old.cell,
+                old.formula,
+                show(&old.value),
+                show(&new.value)
+            )?;
+        }
+        for item in &result.skipped {
+            writeln!(
+                out,
+                "{}!{}  skipped: {}",
+                item.sheet, item.cell, item.reason
+            )?;
+        }
+        for cycle in &result.cycles {
+            let cells: Vec<String> = cycle
+                .iter()
+                .map(|c| format!("{}!{}", c.sheet, c.cell))
+                .collect();
+            writeln!(out, "circular reference: {}", cells.join(" -> "))?;
+        }
+        writeln!(
+            out,
+            "{} formulas checked, {} differ, {} skipped",
+            before.len(),
+            differences.len(),
+            result.skipped.len()
+        )?;
+        if let Some(output) = output {
+            writeln!(out, "Written to {}", output.display())?;
+        }
+    }
+    out.flush()?;
+    if exit_code && !differences.is_empty() {
+        process::exit(1);
+    }
+    Ok(())
 }
 
 /// Reports a file written: a schema-1 record, or a line.

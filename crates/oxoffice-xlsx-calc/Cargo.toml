@@ -1,0 +1,25 @@
+[package]
+name = "oxoffice-xlsx-calc"
+description = "Spreadsheet formula evaluator: dependency graph, recalculation on edit, array spills"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["xlsx", "excel", "formula", "spreadsheet", "calculation"]
+categories = ["parser-implementations"]
+publish = true
+
+[dependencies]
+oxoffice-numfmt.workspace = true
+oxoffice-xlsx-formula.workspace = true
+
+[features]
+# A workbook in memory, for the tests of this crate and of its users.
+testing = []
+
+[dev-dependencies]
+oxoffice-xlsx-calc = { path = ".", features = ["testing"] }

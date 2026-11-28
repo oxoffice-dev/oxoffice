@@ -614,6 +614,8 @@ impl Workbook {
         if current == to {
             return Ok(());
         }
+        // The names every formula and the graph read change.
+        self.calc.invalidate();
         check_sheet_name(
             to,
             self.sheets
@@ -674,6 +676,7 @@ impl Workbook {
         if count == 1 {
             return Err(Error::Refused("cannot remove the last sheet".to_owned()));
         }
+        self.calc.invalidate();
         let states: Vec<SheetState> = self.sheets.iter().map(|sheet| sheet.state).collect();
         if states[position] == SheetState::Visible
             && states
@@ -881,6 +884,7 @@ impl Workbook {
     /// sheet that a 3D reference would span in its new place.
     pub fn move_sheet(&mut self, name: &str, to: usize) -> Result<()> {
         let from = self.require_sheet(name)?;
+        self.calc.invalidate();
         let count = self.sheets.len();
         if to >= count {
             return Err(Error::InvalidArgument(format!(
@@ -1002,6 +1006,7 @@ impl Workbook {
     /// on its sheet, and a 3D reference spans the new sheet when it is
     /// between its ends.
     pub fn insert_sheet(&mut self, name: &str, at: usize) -> Result<WorksheetMut<'_>> {
+        self.calc.invalidate();
         let count = self.sheets.len();
         if at > count {
             return Err(Error::InvalidArgument(format!(

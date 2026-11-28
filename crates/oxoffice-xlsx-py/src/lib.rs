@@ -107,6 +107,38 @@ fn cell_argument(value: &Bound<'_, PyAny>) -> PyResult<String> {
 const MAX_ROWS: i64 = 1_048_576;
 const MAX_COLUMNS: i64 = 16_384;
 
+/// What a calculation did.
+#[pyclass(
+    name = "Recalculation",
+    module = "oxoffice.xlsx",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub struct PyRecalculation {
+    /// The formulas calculated.
+    computed: usize,
+    /// The cells whose cached value changed.
+    changed: usize,
+    /// The formulas that keep their old value: `("Sheet1!B2", reason)`.
+    skipped: Vec<(String, String)>,
+    /// The circular references found, each a list of cells.
+    cycles: Vec<Vec<String>>,
+}
+
+#[pymethods]
+impl PyRecalculation {
+    fn __repr__(&self) -> String {
+        format!(
+            "<Recalculation computed={} changed={} skipped={}>",
+            self.computed,
+            self.changed,
+            self.skipped.len()
+        )
+    }
+}
+
 /// An Excel-compatible workbook.
 #[pyclass(name = "Workbook", module = "oxoffice.xlsx")]
 pub struct PyWorkbook {
@@ -300,6 +332,90 @@ impl PyWorkbook {
     #[getter]
     fn recalculation_needed(&self) -> bool {
         self.inner.recalculation_needed()
+    }
+
+    /// When the formulas are calculated: `"automatic"` (every edit call ends
+    /// with the calculation of what it changed) or `"manual"` (until
+    /// `recalculate()`).
+    #[getter]
+    fn calculation(&self) -> &'static str {
+        match self.inner.calculation() {
+            oxoffice_xlsx::Calculation::Automatic => "automatic",
+            oxoffice_xlsx::Calculation::Manual => "manual",
+        }
+    }
+
+    #[setter(calculation)]
+    fn set_calculation(&mut self, py: Python<'_>, mode: &str) -> PyResult<()> {
+        let mode = match mode {
+            "automatic" => oxoffice_xlsx::Calculation::Automatic,
+            "manual" => oxoffice_xlsx::Calculation::Manual,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "calculation is \"automatic\" or \"manual\", not {other:?}"
+                )));
+            }
+        };
+        self.inner
+            .set_calculation(mode)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Calculates what edits changed and the volatile formulas, writes the
+    /// values as the formulas' cached values and tells what was done.
+    /// `everything` calculates every formula; `now` (a `datetime`) is the
+    /// time `TODAY` and `NOW` read.
+    #[pyo3(signature = (*, everything = false, now = None))]
+    fn recalculate(
+        &mut self,
+        py: Python<'_>,
+        everything: bool,
+        now: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyRecalculation> {
+        let now = now
+            .map(|now| -> PyResult<oxoffice_xlsx::DateTime> {
+                let part = |name: &str| now.getattr(name)?.extract::<u32>();
+                Ok(oxoffice_xlsx::DateTime {
+                    year: now.getattr("year")?.extract()?,
+                    month: part("month")?,
+                    day: part("day")?,
+                    hour: part("hour")?,
+                    minute: part("minute")?,
+                    second: part("second")?,
+                    millisecond: part("microsecond")? / 1000,
+                })
+            })
+            .transpose()?;
+        let options = oxoffice_xlsx::CalcOptions {
+            now,
+            everything,
+            ..Default::default()
+        };
+        let done = self
+            .inner
+            .recalculate_with(options)
+            .map_err(|error| xlsx_to_pyerr(py, error))?;
+        let place = |sheet: &str, cell: &oxoffice_xlsx::CellRef| {
+            if sheet.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                format!("{sheet}!{cell}")
+            } else {
+                format!("'{}'!{cell}", sheet.replace('\'', "''"))
+            }
+        };
+        Ok(PyRecalculation {
+            computed: done.computed,
+            changed: done.changed,
+            skipped: done
+                .skipped
+                .iter()
+                .map(|item| (place(&item.sheet, &item.cell), item.reason.to_string()))
+                .collect(),
+            cycles: done
+                .cycles
+                .iter()
+                .map(|cycle| cycle.iter().map(|at| place(&at.sheet, &at.cell)).collect())
+                .collect(),
+        })
     }
 
     /// The workbook as Markdown: `## <name>` and a table per worksheet,
@@ -980,6 +1096,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyWorkbook>()?;
     module.add_class::<PyWorksheet>()?;
     module.add_function(wrap_pyfunction!(diff_json, module)?)?;
+    module.add_class::<PyRecalculation>()?;
     cell::register(module)?;
     style::register(module)?;
     write::register(module)?;

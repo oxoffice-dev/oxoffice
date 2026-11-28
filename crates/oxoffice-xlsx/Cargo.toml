@@ -23,6 +23,7 @@ oxoffice-core.workspace = true
 oxoffice-drawing.workspace = true
 oxoffice-numfmt.workspace = true
 oxoffice-opc.workspace = true
+oxoffice-xlsx-calc.workspace = true
 oxoffice-xlsx-formula.workspace = true
 oxoffice-xlsx-oxml.workspace = true
 serde_json.workspace = true

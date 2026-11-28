@@ -221,6 +221,11 @@ outside the band it is expected in (under 2.5 times, or 1.5 to 24 times for a
 docx call of `GROWING`) is measured again, so that a load spike on a runner
 neither fails a flat call nor reads as a fix.
 
+The formula evaluator has its own scaling check, chains of a million formulas
+calculated in both directions (`#[ignore]`d in the unit tests, which run a chain
+of 100,000 read from its far end): `cargo test --release -p oxoffice-xlsx-calc
+-- --ignored`.
+
 ## Render tests
 
 The `render` modules of the docx and pptx test binaries render every file

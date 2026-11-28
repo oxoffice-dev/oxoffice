@@ -823,7 +823,7 @@ fn write_content(cell: &mut CT_Cell, at: CellRef, content: &Written<'_>, prefix:
 }
 
 /// Whether a cell says nothing but where it is: no style, no content.
-fn is_bare(cell: &CT_Cell) -> bool {
+pub(crate) fn is_bare(cell: &CT_Cell) -> bool {
     cell.children.is_empty() && cell.tag.attributes_except(&["r"]).is_empty()
 }
 
@@ -1364,7 +1364,8 @@ impl WorksheetMut<'_> {
         }
         let lookup = self.read().range_lookup()?;
         let merges = self.guards()?.merges.clone();
-        let cleared = cleared_cells(writes);
+        let mut cleared = cleared_cells(writes);
+        cleared.extend(self.own_spill_clears(writes)?.iter().map(|clear| clear.at));
         let mut blocked = Vec::new();
         for (position, write) in writes.iter().enumerate() {
             let Some(spill) = bound(write) else { continue };
@@ -1683,6 +1684,44 @@ impl WorksheetMut<'_> {
         check_batch_spills(&contents)
     }
 
+    /// The clears of the cells a dynamic array formula filled (the values
+    /// its calculation cached), for each of `writes` that writes its anchor.
+    fn own_spill_clears(&self, writes: &[CellWrite]) -> Result<Vec<CellWrite>> {
+        let lookup = self.read().range_lookup()?;
+        let mut clears = Vec::new();
+        for write in writes.iter().filter(|write| write.content.is_some()) {
+            let Some(entry) = lookup.find(write.at).filter(|entry| {
+                entry.kind == crate::FormulaKind::Array
+                    && entry.range.first == write.at
+                    && entry.range.last != write.at
+            }) else {
+                continue;
+            };
+            let rows = self.rows_in(entry.range.first.row, entry.range.last.row)?;
+            let dynamic = rows
+                .get(&write.at.row)
+                .and_then(|row| cell_at(Some(row), write.at.column))
+                .is_some_and(|cell| cell.tag.get("cm").is_some());
+            if !dynamic {
+                continue;
+            }
+            for (&number, row) in &rows {
+                for (column, cell) in columns(row) {
+                    let at = CellRef::new(number, column);
+                    if entry.range.contains(at) && at != write.at && holds_content(cell) {
+                        clears.push(CellWrite {
+                            at,
+                            content: Some(Content::Empty),
+                            date_code: None,
+                            style: StyleChange::Keep,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(clears)
+    }
+
     /// Refuses a spill range whose cells other than the formula's hold a
     /// value or a formula (but those `cleared` by the same call), or meet
     /// another array formula or a merge.
@@ -1737,6 +1776,16 @@ impl WorksheetMut<'_> {
         patch: Option<&StylePatch>,
     ) -> Result<()> {
         self.require_worksheet("cells")?;
+        // A write over a dynamic array's anchor replaces the spill it cached:
+        // the cells it filled are cleared first, a later write of one wins.
+        let mut earlier = self.own_spill_clears(&writes)?;
+        let mut region = region;
+        if !earlier.is_empty() {
+            earlier.append(&mut writes);
+            writes = earlier;
+            // Every cell the spill held is written now.
+            region = Region::Cells;
+        }
         // The last write of a cell wins.
         writes.reverse();
         writes.sort_by_key(|write| write.at);
@@ -1959,11 +2008,22 @@ impl WorksheetMut<'_> {
             }
             entry.array_edits.extend(arrays);
         }
-        if formula_written && changed {
+        if formula_written && changed && !self.workbook.calc.trusts_computed_values() {
             self.workbook.require_calculation();
         }
         if let Some(touched) = touched {
             self.widen_dimension(touched)?;
+        }
+        // The graph learns the cells whose content was written, and the
+        // calculation they dirtied follows.
+        let cells: Vec<CellRef> = writes
+            .iter()
+            .filter(|write| write.content.is_some())
+            .map(|write| write.at)
+            .collect();
+        if changed && !cells.is_empty() {
+            self.workbook
+                .cells_written(self.position, &cells, &written_rows, formula_written)?;
         }
         Ok(())
     }

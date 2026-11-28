@@ -1,0 +1,418 @@
+//! Calculation: the corpus recomputed against what Excel cached, and an edit
+//! calculating what reads it, on real workbooks and on small ones.
+
+use std::collections::BTreeMap;
+
+use oxoffice_xlsx::{
+    CalcOptions, Calculation, Cell, CellInput, FormulaOptions, SkipReason, Spill, Value, Workbook,
+};
+
+use crate::support::{corpus_bytes, corpus_workbooks, workbook_with_sheet as workbook_of};
+
+fn workbook_with_sheet(data: &str) -> Workbook {
+    workbook_of(&format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{data}</worksheet>"#
+    ))
+}
+
+/// The formula cells of a workbook by sheet and reference.
+fn formula_cells(workbook: &Workbook) -> BTreeMap<(String, String), Cell> {
+    let mut found = BTreeMap::new();
+    for sheet in workbook.sheets() {
+        let Ok(Some(used)) = sheet.used_range() else {
+            continue;
+        };
+        for cell in sheet.cells(&used.to_string()).unwrap() {
+            if cell.formula.is_some() {
+                found.insert((sheet.name().to_owned(), cell.address.to_string()), cell);
+            }
+        }
+    }
+    found
+}
+
+/// Whether two values are the same to `tolerance` (relative for numbers).
+fn same(a: &Value, b: &Value, tolerance: f64) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => {
+            (a - b).abs() <= tolerance * a.abs().max(b.abs()).max(f64::MIN_POSITIVE)
+        }
+        (a, b) => a == b,
+    }
+}
+
+fn everything() -> CalcOptions {
+    CalcOptions {
+        everything: true,
+        ..CalcOptions::default()
+    }
+}
+
+/// Recomputes `path` and compares every formula the evaluator calculated
+/// with `reference`: the cached values of Excel's copy, or of the file itself.
+fn recompute(path: &str, reference: &BTreeMap<(String, String), Cell>, tolerance: f64) -> usize {
+    let mut workbook = Workbook::from_bytes(&corpus_bytes(path)).unwrap();
+    let before = formula_cells(&workbook);
+    let result = workbook.recalculate_with(everything()).unwrap();
+    let skipped: Vec<_> = result
+        .skipped
+        .iter()
+        .map(|s| (s.sheet.clone(), s.cell.to_string()))
+        .collect();
+    let after = formula_cells(&workbook);
+    let mut compared = 0;
+    for (key, cell) in &after {
+        let Some(old) = reference.get(key) else {
+            continue;
+        };
+        // Volatile formulas (`ca`) differ by nature, skipped ones are not calculated.
+        // A producer's copy whose own value differs holds other data (a
+        // 1904 workbook Google stores in the 1900 system).
+        if before[key].stale
+            || old.stale
+            || skipped.contains(key)
+            || !same(&before[key].value, &old.value, tolerance)
+        {
+            continue;
+        }
+        assert!(
+            same(&cell.value, &old.value, tolerance),
+            "{path} {}!{}: {} is {:?}, Excel cached {:?}",
+            key.0,
+            key.1,
+            cell.formula.as_deref().unwrap_or_default(),
+            cell.value,
+            old.value
+        );
+        compared += 1;
+    }
+    compared
+}
+
+#[test]
+fn every_formula_the_evaluator_calculates_equals_what_excel_cached() {
+    let mut compared = 0;
+    for file in corpus_workbooks()
+        .iter()
+        .filter(|f| f.path.starts_with("excel/"))
+    {
+        let own = formula_cells(&Workbook::from_bytes(&file.bytes()).unwrap());
+        compared += recompute(&file.path, &own, 1e-15);
+    }
+    // The other producers' copies of a workbook hold Excel's values, up to
+    // their own rounding.
+    for file in corpus_workbooks()
+        .iter()
+        .filter(|f| !f.path.starts_with("excel/"))
+    {
+        let name = file.path.rsplit('/').next().unwrap();
+        let excel = format!("excel/{name}");
+        if corpus_workbooks().iter().any(|f| f.path == excel) {
+            let reference = formula_cells(&Workbook::from_bytes(&corpus_bytes(&excel)).unwrap());
+            compared += recompute(&file.path, &reference, 1e-12);
+        }
+    }
+    assert!(compared >= 300, "only {compared} formulas were compared");
+}
+
+/// `budget`: B6 totals B2:B5 on the sheet this workbook is read from.
+#[test]
+fn an_edit_calculates_what_reads_the_cell_and_the_file_reopens_with_it() {
+    let mut workbook = Workbook::from_bytes(&corpus_bytes("excel/budget.xlsx")).unwrap();
+    let formulas = formula_cells(&workbook);
+    let (sheet, total) = formulas
+        .iter()
+        .find(|(_, cell)| {
+            cell.formula
+                .as_deref()
+                .is_some_and(|f| f.starts_with("SUM("))
+        })
+        .map(|(key, cell)| (key.0.clone(), cell.clone()))
+        .expect("a SUM");
+    let formula = total.formula.clone().unwrap();
+    // The first cell the SUM reads.
+    let first = formula
+        .trim_start_matches("SUM(")
+        .split([':', ')', ','])
+        .next()
+        .unwrap()
+        .to_owned();
+    let read = workbook.sheet(&sheet).unwrap().cell(&first).unwrap();
+    let Value::Number(old) = read.value else {
+        panic!("{first} is not a number");
+    };
+    let before = total.value.clone();
+    workbook
+        .sheet_mut(&sheet)
+        .unwrap()
+        .set_value(&first, old + 1000.0)
+        .unwrap();
+    let Value::Number(before) = before else {
+        panic!("the total is not a number");
+    };
+    let now = workbook
+        .sheet(&sheet)
+        .unwrap()
+        .cell(&total.address.to_string())
+        .unwrap();
+    assert!(
+        matches!(now.value, Value::Number(n) if (n - before - 1000.0).abs() < 1e-9),
+        "{:?} after {before}",
+        now.value
+    );
+    // The file holds the new value, and asks Excel to calculate it on open.
+    let saved = workbook.to_bytes().unwrap();
+    let reread = Workbook::from_bytes(&saved).unwrap();
+    let again = reread
+        .sheet(&sheet)
+        .unwrap()
+        .cell(&total.address.to_string())
+        .unwrap();
+    assert_eq!(again.value, now.value);
+    assert!(reread.recalculation_needed());
+}
+
+#[test]
+fn a_manual_workbook_notes_edits_until_it_is_asked_to_calculate() {
+    let mut workbook = workbook_with_sheet(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>A1*2</f><v>2</v></c></row></sheetData>"#,
+    );
+    workbook.set_calculation(Calculation::Manual).unwrap();
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    let cell = workbook.sheet("Sheet1").unwrap().cell("B1").unwrap();
+    assert_eq!((cell.value, cell.stale), (Value::Number(2.0), true));
+    assert!(workbook.recalculation_needed());
+    let result = workbook.recalculate().unwrap();
+    assert_eq!((result.computed, result.changed), (1, 1));
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(10.0)
+    );
+}
+
+#[test]
+fn a_formula_the_evaluator_lacks_keeps_its_value_and_what_reads_it_too() {
+    let mut workbook = workbook_with_sheet(concat!(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>MYFUNCTION(A1)</f><v>7</v></c>"#,
+        r#"<c r="C1"><f>B1+1</f><v>8</v></c><c r="D1"><f>A1+1</f><v>2</v></c></row></sheetData>"#,
+    ));
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    let sheet = workbook.sheet("Sheet1").unwrap();
+    let values: Vec<Value> = ["B1", "C1", "D1"]
+        .iter()
+        .map(|c| sheet.cell(c).unwrap().value)
+        .collect();
+    assert_eq!(
+        values,
+        [Value::Number(7.0), Value::Number(8.0), Value::Number(6.0)]
+    );
+    assert!(sheet.cell("B1").unwrap().stale && sheet.cell("C1").unwrap().stale);
+    let result = workbook.recalculate().unwrap();
+    let reasons: Vec<_> = result
+        .skipped
+        .iter()
+        .map(|s| (s.cell.to_string(), s.reason.clone()))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (
+                "B1".to_owned(),
+                SkipReason::UnknownFunction("MYFUNCTION".to_owned())
+            ),
+            ("C1".to_owned(), SkipReason::DependsOnSkipped),
+        ]
+    );
+}
+
+#[test]
+fn a_dynamic_array_writes_its_spill_and_follows_the_data() {
+    let mut workbook = workbook_with_sheet(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>"#,
+    );
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    sheet
+        .set_formula(
+            "C1",
+            "A1:A3*10",
+            FormulaOptions {
+                stored: false,
+                spill: Some(Spill::Range(
+                    oxoffice_xlsx::CellRange::parse("C1:C3").unwrap(),
+                )),
+            },
+        )
+        .unwrap();
+    sheet
+        .set_value(
+            "E1",
+            CellInput::Formula("SUM(C1#)".to_owned(), FormulaOptions::default()),
+        )
+        .unwrap();
+    let column = |workbook: &Workbook, cell: &str| {
+        workbook.sheet("Sheet1").unwrap().cell(cell).unwrap().value
+    };
+    let spilled: Vec<Value> = ["C1", "C2", "C3", "E1"]
+        .iter()
+        .map(|c| column(&workbook, c))
+        .collect();
+    assert_eq!(spilled, [10.0, 20.0, 30.0, 60.0].map(Value::Number));
+    // The written cells hold plain values, the anchor its range.
+    let saved = workbook.to_bytes().unwrap();
+    let xml = crate::support::part_text(&saved, "xl/worksheets/sheet1.xml");
+    assert!(xml.contains(r#"<f t="array" ref="C1:C3">"#), "{xml}");
+    assert!(xml.contains(r#"<c r="C3"><v>30</v></c>"#), "{xml}");
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A2", 5.0)
+        .unwrap();
+    assert_eq!(column(&workbook, "C2"), Value::Number(50.0));
+    assert_eq!(column(&workbook, "E1"), Value::Number(90.0));
+}
+
+/// What a spill's calculation cached is its own: the anchor rewritten,
+/// replaced by a value or cleared takes its cells with it, and the cells
+/// are no obstacle to the spill that replaces it.
+#[test]
+fn a_dynamic_array_rewritten_replaces_the_spill_it_cached() {
+    let spill = |range: &str| FormulaOptions {
+        stored: false,
+        spill: Some(Spill::Range(
+            oxoffice_xlsx::CellRange::parse(range).unwrap(),
+        )),
+    };
+    let column = |workbook: &Workbook| -> Vec<Value> {
+        ["C1", "C2", "C3", "C4"]
+            .iter()
+            .map(|c| workbook.sheet("Sheet1").unwrap().cell(c).unwrap().value)
+            .collect()
+    };
+    let mut workbook = workbook_with_sheet(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>"#,
+    );
+    let numbers = |values: &[f64]| -> Vec<Value> {
+        (0..4)
+            .map(|i| values.get(i).map_or(Value::Empty, |n| Value::Number(*n)))
+            .collect()
+    };
+    let formula = |workbook: &mut Workbook, text: &str, options: FormulaOptions| {
+        workbook
+            .sheet_mut("Sheet1")
+            .unwrap()
+            .set_formula("C1", text, options)
+    };
+    formula(&mut workbook, "A1:A3*10", spill("C1:C3")).unwrap();
+    assert_eq!(column(&workbook), numbers(&[10.0, 20.0, 30.0]));
+    // Shorter, by range and by the result's own.
+    formula(&mut workbook, "A1:A2*10", spill("C1:C2")).unwrap();
+    assert_eq!(column(&workbook), numbers(&[10.0, 20.0]));
+    formula(
+        &mut workbook,
+        "A1:A3*10",
+        FormulaOptions {
+            stored: false,
+            spill: Some(Spill::Anchor),
+        },
+    )
+    .unwrap();
+    assert_eq!(column(&workbook), numbers(&[10.0, 20.0, 30.0]));
+    // A value over the anchor, then the cells it filled are free.
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("C1", 5.0)
+        .unwrap();
+    assert_eq!(column(&workbook), numbers(&[5.0]));
+    formula(&mut workbook, "A1:A3*10", spill("C1:C3")).unwrap();
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .clear("C1", oxoffice_xlsx::Clear::Contents)
+        .unwrap();
+    assert_eq!(column(&workbook), numbers(&[]));
+}
+
+/// With the answer to Q10 in, a workbook calculated whole is not asked to be
+/// calculated again; one with a formula Excel must calculate still is.
+#[test]
+fn a_workbook_excel_keeps_the_values_of_is_not_asked_to_calculate_on_open() {
+    let source = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>A1*2</f><v>2</v></c><c r="C1"><f>MYFUNCTION(A1)</f><v>7</v></c></row></sheetData>"#;
+    let mut whole = workbook_with_sheet(&source.replace("MYFUNCTION(A1)", "A1+1"));
+    whole.trust_computed_values(true);
+    whole
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    let saved = whole.to_bytes().unwrap();
+    assert!(!crate::support::part_text(&saved, "xl/workbook.xml").contains("fullCalcOnLoad"));
+    let read = Workbook::from_bytes(&saved).unwrap();
+    assert!(!read.recalculation_needed());
+    assert!(!read.sheet("Sheet1").unwrap().cell("B1").unwrap().stale);
+    assert_eq!(
+        read.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(10.0)
+    );
+    let mut skipped = workbook_with_sheet(source);
+    skipped.trust_computed_values(true);
+    skipped
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    let saved = skipped.to_bytes().unwrap();
+    assert!(crate::support::part_text(&saved, "xl/workbook.xml").contains("fullCalcOnLoad"));
+    let read = Workbook::from_bytes(&saved).unwrap();
+    assert!(read.sheet("Sheet1").unwrap().cell("C1").unwrap().stale);
+}
+
+#[test]
+fn a_sheet_renamed_or_moved_leaves_the_calculation_following_the_new_names() {
+    let wrap = |data: &str| {
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{data}</worksheet>"#
+        )
+    };
+    let first =
+        wrap(r#"<sheetData><row r="1"><c r="B1"><f>Sheet2!A1+1</f><v>2</v></c></row></sheetData>"#);
+    let second = wrap(r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#);
+    let mut workbook = crate::support::workbook_with_sheets(&[&first, &second], false);
+    workbook
+        .sheet_mut("Sheet2")
+        .unwrap()
+        .set_value("A1", 5.0)
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(6.0)
+    );
+    workbook.rename_sheet("Sheet2", "Data").unwrap();
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_value("A1", 7.0)
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(8.0)
+    );
+    workbook.move_sheet("Data", 0).unwrap();
+    workbook
+        .sheet_mut("Data")
+        .unwrap()
+        .set_value("A1", 9.0)
+        .unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value,
+        Value::Number(10.0)
+    );
+}

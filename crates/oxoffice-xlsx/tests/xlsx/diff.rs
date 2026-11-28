@@ -75,6 +75,10 @@ fn lines(diff: &Diff) -> Vec<String> {
 
 fn edit_cells(f: impl FnOnce(&mut oxoffice_xlsx::WorksheetMut<'_>)) -> Workbook {
     let mut workbook = open(MULTI);
+    // The edit alone: what reads the cells is not calculated.
+    workbook
+        .set_calculation(oxoffice_xlsx::Calculation::Manual)
+        .unwrap();
     f(&mut workbook.sheet_mut("Summary").unwrap());
     workbook
 }

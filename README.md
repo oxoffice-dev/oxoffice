@@ -181,6 +181,8 @@ oxoffice xlsx set review.xlsx "Orders!D2" 12 -o edited.xlsx     # VALUE read as 
 oxoffice xlsx set review.xlsx G2 "D2*E2" --formula -o edited.xlsx
 oxoffice xlsx import-csv review.xlsx orders.csv --sheet Orders --at A40 -o edited.xlsx
 oxoffice xlsx edit review.xlsx --map edits.json -o edited.xlsx --drop-cached-values
+oxoffice xlsx calc review.xlsx                              # recompute every formula, list the cached values that differ
+oxoffice xlsx calc review.xlsx -o computed.xlsx             # write the computed values (--no-calc on set, edit, import-csv keeps the old ones)
 #   [{"sheet": "Orders", "cell": "D2", "value": 12}, {"cell": "H2", "formula": "D2*E2"},
 #    {"cell": "I2", "date": "2026-01-05"}, {"range": "A1:G1", "style": {"bold": true, "fill": "FFFF00"}},
 #    {"range": "F2:F38", "number_format": "#,##0.00"}, {"range": "A39:G39", "clear": "contents"}]
@@ -213,6 +215,8 @@ ws.set_number_format("F2:F38", "#,##0.00")
 ws.import_csv("north,12\nsouth,007\n", at="A50")  # 12 a number, 007 a str
 ws.clear("A39:G39")                             # contents; formats=True for both
 wb.save("edited.xlsx")                          # drop_cached_values=True for LibreOffice
+ws.set_value("D2", 5)                           # H2, A40... that read D2 are calculated now
+wb.calculation = "manual"                       # edits keep what they changed until wb.recalculate()
 
 wb = Workbook()                      # one empty sheet, Calibri 11
 data = wb.add_sheet("Data")

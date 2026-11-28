@@ -39,6 +39,7 @@
 //! The parser, the evaluator and the reference updates of inserted rows
 //! come later, on these tokens. See `specs/2026-11-27-xlsx-open-read-edit.md`.
 
+mod ast;
 mod extent;
 mod forms;
 mod functions;
@@ -48,11 +49,16 @@ mod parser;
 mod reference;
 mod rewrite;
 
+pub use ast::{
+    AreaRef, BinaryOp, Bound, ErrorValue, Expr, Formula, NameRef, PrefixOp, Rect, Reference, Scope,
+    TableItem, TableRef, Whole,
+};
 pub use extent::{DefinedName, Extent, NameLookup, NameScope, Shape, result_extent};
 pub use forms::{check_stored, to_displayed, to_stored};
 pub use functions::{Function, Prefix, function};
 pub use lexer::{Token, TokenKind, tokenize};
 pub use mover::move_references;
+pub use reference::{MAX_COLUMNS, MAX_ROWS};
 pub use rewrite::{
     Change, Order, Rewritten, needs_quotes, quote_sheet_name, rewrite, rewrite_area, sheet_spans,
 };
