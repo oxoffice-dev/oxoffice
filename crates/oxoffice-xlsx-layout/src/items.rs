@@ -97,6 +97,13 @@ pub trait ItemSource {
     /// A sheet starts, before any of its pages.
     fn begin_sheet(&mut self, _sheet: &SheetView<'_>, _services: &mut Services<'_, '_>) {}
 
+    /// Whether the source draws in a block of print titles repeated after the
+    /// rows or columns they stand on: cells do, objects that lie on the sheet
+    /// (pictures, charts) do not.
+    fn draws_repeated_blocks(&self) -> bool {
+        true
+    }
+
     /// The items of the `cells` of one page.
     fn items(
         &mut self,

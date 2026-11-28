@@ -67,6 +67,17 @@ Transitional or Strict Open XML.
   (rows through an array formula, a table's header, content pushed off the
   sheet, a pivot table cut, a form control below) is refused and changes
   nothing. `diff` aligns rows inserted or deleted between two versions.
+- Render (feature `render`, on by default): `to_pdf`, `to_pdf_with_diagnostics`,
+  `render_page_to_png`, `render_pages` and `page_count`, as Excel's own export
+  of the whole workbook: every visible sheet laid out on its paper, with its
+  scale or fit to pages, manual breaks, print titles, print areas, page order,
+  centring, gridlines and headings, headers and footers (`&P`, `&N`, `&D`,
+  `&T`, `&F`, `&Z`, `&A`, fonts, sizes, colours), and its pictures and charts
+  placed by their anchors. `RenderOptions` names the sheets, the fonts and the
+  `date` the header codes `&D` and `&T` print (the workbook's modified date by
+  default: a render never reads the clock). CLI: `oxoffice xlsx convert` and
+  `render` (`--sheet`, `--pages`, `--date`, `--json`); Python: `to_pdf(date=)`.
+  Shapes and text boxes are not drawn yet, a diagnostic names each.
 - A new workbook, `Workbook::new()`: one empty sheet, Calibri 11 under the
   Office 2013-2022 theme, the same bytes every time. `add_sheet` adds a
   sheet after the others under Excel's naming rules, `set_column_width`,

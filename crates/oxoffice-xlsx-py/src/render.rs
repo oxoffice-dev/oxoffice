@@ -38,6 +38,7 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new<'py>(
         py: Python<'py>,
         sheets: Option<Vec<Bound<'py, PyAny>>>,
@@ -46,6 +47,7 @@ impl Prepared {
         font_dirs: Option<Bound<'py, PyAny>>,
         bundled_fonts_only: bool,
         system_fonts: bool,
+        date: Option<String>,
     ) -> PyResult<Self> {
         let files = oxoffice_py_support::fonts::collect_caller_fonts(
             py,
@@ -55,11 +57,13 @@ impl Prepared {
             |error| oxoffice_py_support::public_error(py, MODULE, "XlsxError", error.to_string()),
         )?
         .unwrap_or_default();
+        let mut options = RenderOptions::default()
+            .with_sheets(selectors(sheets)?)
+            .with_bundled_fonts_only(bundled_fonts_only)
+            .with_system_fonts(system_fonts);
+        options.date = date;
         Ok(Prepared {
-            options: RenderOptions::default()
-                .with_sheets(selectors(sheets)?)
-                .with_bundled_fonts_only(bundled_fonts_only)
-                .with_system_fonts(system_fonts),
+            options,
             fonts: files,
         })
     }

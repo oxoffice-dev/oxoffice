@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use oxoffice_xlsx_oxml::CellRange;
+use oxoffice_xlsx_oxml::drawing::Anchor;
 use oxoffice_xlsx_oxml::page_setup::PageSetup;
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
@@ -73,6 +74,29 @@ pub struct SheetFormat {
     pub zero_height: bool,
 }
 
+/// What an anchor of a drawing holds, read from the parts it names.
+#[derive(Clone, Debug)]
+pub enum DrawingContent {
+    /// A picture: the bytes of its image and their content type.
+    Picture {
+        data: Arc<Vec<u8>>,
+        content_type: String,
+    },
+    /// A chart, from its cached values.
+    Chart(Arc<oxoffice_chart::CT_ChartSpace>),
+    /// A picture or chart that could not be read: why, for the diagnostic.
+    Unavailable(String),
+    /// Not drawn: a shape, a group, a connector, SmartArt (what it is).
+    Other(String),
+}
+
+/// An anchored object of a sheet's drawing.
+#[derive(Clone, Debug)]
+pub struct DrawingInput {
+    pub anchor: Anchor,
+    pub content: DrawingContent,
+}
+
 /// A sheet to print.
 #[derive(Clone, Debug, Default)]
 pub struct SheetInput {
@@ -90,6 +114,12 @@ pub struct SheetInput {
     /// used range). A range to the last row or column is cut at the used
     /// extent.
     pub print_ranges: Vec<CellRange>,
+    /// The anchored pictures, charts and shapes, in the order of the drawing
+    /// part. A chartsheet holds its chart here.
+    pub drawings: Vec<DrawingInput>,
+    /// Whether the sheet was named by the caller (`--sheet`): Excel's export of
+    /// a whole workbook leaves a chartsheet out, a named one is printed.
+    pub chosen: bool,
 }
 
 /// The workbook, as far as the layout reads it.
@@ -102,4 +132,13 @@ pub struct WorkbookInput {
     pub normal: Arc<ResolvedStyle>,
     pub title: Option<String>,
     pub author: Option<String>,
+    /// The date `&D` and `&T` of a header or footer print, as ISO 8601
+    /// (`2026-11-28T15:27:00Z`, or a date alone): the caller's, else the
+    /// workbook's last-modified date. The render never reads the clock.
+    pub date: Option<String>,
+    /// The file name `&F` prints, and the folder `&Z` prints.
+    pub file_name: Option<String>,
+    pub file_folder: Option<String>,
+    /// The theme of the workbook, for its charts; Office's when absent.
+    pub theme: Option<Arc<oxoffice_drawing::theme::CT_OfficeStyleSheet>>,
 }

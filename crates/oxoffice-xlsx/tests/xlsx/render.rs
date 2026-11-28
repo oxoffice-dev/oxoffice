@@ -61,17 +61,6 @@ fn rendered() -> &'static [Result<Rendered, String>] {
     })
 }
 
-/// Whether the sheets of a workbook declare one paper size only: Excel gives
-/// every page of the others the first sheet's.
-fn one_paper(workbook: &Workbook) -> bool {
-    let papers: BTreeSet<(u32, String)> = workbook
-        .sheets()
-        .filter_map(|sheet| sheet.page_setup().ok())
-        .map(|setup| (setup.paper_size, format!("{:?}", setup.paper_width)))
-        .collect();
-    papers.len() <= 1
-}
-
 fn render(file: &CorpusFile) -> Result<Rendered, String> {
     let workbook =
         Workbook::from_bytes(&file.bytes()).map_err(|e| format!("{}: open: {e}", file.path))?;
@@ -124,7 +113,7 @@ fn render(file: &CorpusFile) -> Result<Rendered, String> {
     // The comparison with Excel's own PDF of the same file.
     if let Ok(reference) = std::fs::read(reference_path(&file.path)) {
         let reference = Pdf::read(&reference);
-        for (check, (page, why)) in compare(&pdf, &reference, one_paper(&workbook), false) {
+        for (check, (page, why)) in compare(&pdf, &reference, true, false) {
             find(check, page, why);
         }
     }
@@ -274,6 +263,13 @@ fn a_render_refuses_what_has_no_page_with_a_message_that_names_the_way_out() {
             options(),
             "refused",
             "more than 10000 pages to print: render fewer sheets (--sheet) or set a smaller print area",
+        ),
+        (
+            "a date that is not ISO 8601",
+            corpus_workbook("excel/review.xlsx"),
+            options().with_date("28/11/2026"),
+            "invalid",
+            "the date \"28/11/2026\" is not ISO 8601: write 2026-11-28 or 2026-11-28T15:27",
         ),
         (
             "system fonts first and bundled fonts only together",
@@ -541,4 +537,102 @@ fn a_dialog_sheet_and_a_macro_sheet_are_skipped_with_their_kind_named() {
             .contains("no sheet to print: Sales (a dialog sheet), Values (a macro sheet)"),
         "{error}"
     );
+}
+
+/// The text a PDF draws on one page, as one string.
+fn page_text(layout: &oxoffice_layout::LayoutResult, page: usize) -> String {
+    let pdf = Pdf::read(&oxoffice_pdf::render_to_pdf_checked(layout).unwrap());
+    pdf.drawn(page)
+        .iter()
+        .map(|piece| piece.text.as_str())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// `review` with a header and footer written into its first sheet.
+fn with_header_and_footer(header: &str, footer: &str) -> Workbook {
+    crate::support::edited(
+        "excel/review.xlsx",
+        "xl/worksheets/sheet1.xml",
+        &[(
+            "<legacyDrawing",
+            &format!(
+                "<headerFooter><oddHeader>{header}</oddHeader><oddFooter>{footer}</oddFooter></headerFooter><legacyDrawing"
+            ),
+        )],
+    )
+}
+
+#[test]
+fn a_header_and_footer_print_the_export_page_the_file_date_and_the_sheet_name() {
+    // `review` is two pages: the codes count over the export, the date is the
+    // workbook's modified date unless the options give one.
+    let workbook = with_header_and_footer(
+        "&amp;L&amp;A&amp;R&amp;D &amp;T",
+        "&amp;CPage &amp;P of &amp;N, next &amp;P+1",
+    );
+    let layout = workbook.render_layout(&[], &options()).unwrap();
+    assert_eq!(layout.pages.len(), 2);
+    let first = page_text(&layout, 0);
+    let second = page_text(&layout, 1);
+    assert!(first.contains("Page 1 of 2, next 2"), "{first}");
+    assert!(second.contains("Page 2 of 2, next 3"), "{second}");
+    assert!(first.contains("11/") && first.contains("/26"), "{first}");
+    let given = workbook
+        .render_layout(&[], &options().with_date("2027-03-04T08:09"))
+        .unwrap();
+    assert!(page_text(&given, 0).contains("3/4/27 8:09"));
+}
+
+#[test]
+fn a_file_name_is_printed_when_the_workbook_comes_from_a_path_or_is_given() {
+    let workbook = with_header_and_footer("&amp;L&amp;F|&amp;Z", "");
+    let none = workbook.render_layout(&[], &options()).unwrap();
+    assert!(
+        messages(&none)
+            .iter()
+            .any(|m| m.contains("&F prints nothing"))
+    );
+    let given = workbook
+        .render_layout(
+            &[],
+            &options()
+                .with_file_name("plan.xlsx")
+                .with_file_folder("/data/"),
+        )
+        .unwrap();
+    assert!(page_text(&given, 0).contains("plan.xlsx|/data/"));
+}
+
+#[test]
+fn a_chartsheet_is_left_out_of_a_workbook_export_and_printed_when_named() {
+    let workbook = corpus_workbook("authored/render-anchors.xlsx");
+    let whole = workbook.render_layout(&[], &options()).unwrap();
+    assert_eq!(whole.pages.len(), 11);
+    assert!(
+        messages(&whole)
+            .iter()
+            .any(|m| m.contains("a chartsheet is not printed"))
+    );
+    let named = workbook
+        .render_layout(&[], &options().with_sheets(vec!["Chart sheet".into()]))
+        .unwrap();
+    assert_eq!(named.pages.len(), 1);
+    // Landscape A4, the sheet's own page.
+    assert!(named.pages[0].width > named.pages[0].height);
+}
+
+#[test]
+fn a_sheet_is_laid_out_on_its_own_paper_and_cut_to_the_first_sheets_page() {
+    // `budget`: the first sheet is A4 landscape, the others Letter portrait:
+    // every page of the export is A4, turned as its sheet is.
+    let layout = corpus_workbook("authored/budget.xlsx")
+        .render_layout(&[], &options())
+        .unwrap();
+    let sizes: Vec<(i32, i32)> = layout
+        .pages
+        .iter()
+        .map(|page| (page.width.round() as i32, page.height.round() as i32))
+        .collect();
+    assert_eq!(sizes, [(842, 595), (595, 842), (595, 842), (595, 842)]);
 }

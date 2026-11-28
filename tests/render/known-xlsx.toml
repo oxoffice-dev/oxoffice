@@ -127,114 +127,147 @@ pages = [7]
 issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
 
 
-# ---- Pages (piece 4): fit to pages, scale, print titles, breaks, columns wider than a page, headers ----
-
-[[known]]
-file = "authored/budget.xlsx"
-check = "off-page"
-pages = [3]
-issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
-
-[[known]]
-file = "excel/budget.xlsx"
-check = "off-page"
-pages = [3]
-issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
-
-[[known]]
-file = "google/budget.xlsx"
-check = "off-page"
-pages = [2]
-issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
-
-[[known]]
-file = "libreoffice/budget.xlsx"
-check = "off-page"
-pages = [3]
-issue = 725 # a merged title with text wider than its cell: fit to one page wide (Q23) rescales the page it sits on
-
-[[known]]
-file = "authored/budget.xlsx"
-check = "reference-pages"
-pages = [0]
-finding = "7 pages"
-issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
-
-[[known]]
-file = "excel/budget.xlsx"
-check = "reference-pages"
-pages = [0]
-finding = "7 pages"
-issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
-
-[[known]]
-file = "google/budget.xlsx"
-check = "reference-pages"
-pages = [0]
-finding = "4 pages"
-issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
-
-[[known]]
-file = "libreoffice/budget.xlsx"
-check = "reference-pages"
-pages = [0]
-finding = "7 pages"
-issue = 725 # the Budget sheet fits one page wide at a scale (Q23) and repeats its title row (Q25), and later sheets have their own paper (Q27)
+# ---- Pages (piece 4): headers and footers, headings ----
+#
+# Issue 756: header pictures and the run styles of header codes. Headings: Excel draws them as two page-sized images.
 
 [[known]]
 file = "authored/render-headers.xlsx"
-check = "reference-pages"
+check = "dropped"
 pages = [0]
-finding = "39 pages"
-issue = 725 # breaks, titles, areas, fit shapes, scales and the first page number of this workbook (Q22 to Q27)
+finding = "1 diagnostics say content was not drawn"
+issue = 756 # a picture in a header or footer (&G) is not drawn
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-grid"
+pages = [5]
+finding = "x 6/6 y 6/5 edges"
+issue = 756 # the underline of a header run starts after the space Excel puts before it, and the struck run sits two points lower (Q29)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-grid"
+pages = [6]
+finding = "x 6/6 y 6/5 edges"
+issue = 756 # the underline of a header run starts after the space Excel puts before it, and the struck run sits two points lower (Q29)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-grid"
+pages = [7]
+finding = "x 6/6 y 6/5 edges"
+issue = 756 # the underline of a header run starts after the space Excel puts before it, and the struck run sits two points lower (Q29)
+
+[[known]]
+file = "authored/render-headers.xlsx"
+check = "reference-grid"
+pages = [8]
+finding = "x 6/6 y 6/5 edges"
+issue = 756 # the underline of a header run starts after the space Excel puts before it, and the struck run sits two points lower (Q29)
 
 [[known]]
 file = "authored/render-pages.xlsx"
-check = "reference-pages"
-pages = [0]
-finding = "163 pages"
-issue = 725 # breaks, titles, areas, fit shapes, scales and the first page number of this workbook (Q22 to Q27)
-
-[[known]]
-file = "authored/render-grid-aptos.xlsx"
-check = "off-page"
-pages = [4, 5]
-issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
-
-[[known]]
-file = "authored/render-grid-arial.xlsx"
-check = "off-page"
-pages = [4, 5]
-issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
-
-[[known]]
-file = "authored/render-grid.xlsx"
-check = "off-page"
-pages = [4, 5]
-issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
-
-[[known]]
-file = "authored/render-pages.xlsx"
-check = "off-page"
-pages = [162, 163]
-issue = 725 # a column wider than the page is one page that clips it; Excel cuts it across pages (Q22)
+check = "reference-grid"
+pages = [140]
+finding = "x 16/18 y 64/66 edges"
+issue = 761 # the headings of Excel are two page-sized images whose edges the grid reads (Q30)
 
 
-# ---- Drawings (piece 5) ----
-
-[[known]]
-file = "authored/render-anchors.xlsx"
-check = "reference-pages"
-pages = [0]
-finding = "5 pages"
-issue = 725 # the pictures and charts take room Excel gives them (anchors, a chartsheet, splits across pages: Q33, Q34)
+# ---- Drawings (piece 5): charts, text boxes and the pages the formats take ----
+#
+# Issue 755: shapes and text boxes. Issue 757: the default chart style.
 
 [[known]]
 file = "authored/render-anchors.xlsx"
 check = "dropped"
 pages = [0]
-finding = "1 diagnostics say content was not drawn"
-issue = 725 # the chartsheet is drawn by the drawings piece
+finding = "6 diagnostics say content was not drawn"
+issue = 755 # shapes and text boxes are drawn later; a diagnostic names each
+
+[[known]]
+file = "authored/budget.xlsx"
+check = "reference-grid"
+pages = [1]
+finding = "x 36/58 y 47/74 edges"
+issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
+
+[[known]]
+file = "authored/budget.xlsx"
+check = "reference-grid"
+pages = [2]
+finding = "x 0/4 y 0/32 edges"
+issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-grid"
+pages = [2]
+finding = "x 16/31 y 34/52 edges"
+issue = 757 # the charts of this workbook draw other rules than Excel (its chart area has a frame and darker gridlines); text boxes are #755
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-grid"
+pages = [3]
+finding = "x 16/31 y 17/26 edges"
+issue = 757 # the charts of this workbook draw other rules than Excel (its chart area has a frame and darker gridlines); text boxes are #755
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-grid"
+pages = [4]
+finding = "x 0/11 y 0/16 edges"
+issue = 757 # the charts of this workbook draw other rules than Excel (its chart area has a frame and darker gridlines); text boxes are #755
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-grid"
+pages = [5]
+finding = "x 16/31 y 17/26 edges"
+issue = 757 # the charts of this workbook draw other rules than Excel (its chart area has a frame and darker gridlines); text boxes are #755
+
+[[known]]
+file = "authored/render-anchors.xlsx"
+check = "reference-grid"
+pages = [11]
+finding = "x 0/9 y 0/12 edges"
+issue = 757 # the charts of this workbook draw other rules than Excel (its chart area has a frame and darker gridlines); text boxes are #755
+
+[[known]]
+file = "excel/budget.xlsx"
+check = "reference-grid"
+pages = [1]
+finding = "x 45/58 y 49/74 edges"
+issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
+
+[[known]]
+file = "excel/budget.xlsx"
+check = "reference-grid"
+pages = [2]
+finding = "x 0/4 y 0/32 edges"
+issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
+
+[[known]]
+file = "google/budget.xlsx"
+check = "reference-grid"
+pages = [1]
+finding = "x 24/37 y 31/54 edges"
+issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
+
+[[known]]
+file = "google/budget.xlsx"
+check = "reference-grid"
+pages = [2]
+finding = "x 0/14 y 0/30 edges"
+issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
+
+[[known]]
+file = "libreoffice/budget.xlsx"
+check = "reference-grid"
+pages = [1]
+finding = "x 45/53 y 49/66 edges"
+issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
 
 
 # ---- Formats (piece 6): rules, data bars, icon sets, table styles ----

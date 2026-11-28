@@ -262,6 +262,17 @@ themselves, on a few built documents and corpus files, always run. The
 update always renders the whole corpus and only rewrites the files that
 moved.
 
+**Workbook render.** The `render` module of the xlsx test binary
+(`crates/oxoffice-xlsx/tests/xlsx/render.rs`) renders the corpus the same way
+and also compares each file with the PDF Excel for Mac exported from it
+(`tests/render/references/excel/`, listed by `tests/render/references.toml`):
+the pages and their sizes, then the grid (the distinct x and y of every rule and
+fill) of each page. Known failures are in `tests/render/known-xlsx.toml`, a
+block for each piece of the series; the baselines are
+`tests/render/baseline/<producer>/<name>.xlsx.json`. The header and footer
+codes `&D` and `&T` print the workbook's modified date, so the render is the
+same bytes on any day.
+
 **Deck text layout.** Tools check whether text fits its frame from
 `Presentation::text_layout_deterministic`, at the frame's width and at 95 %
 of it. Every frame of the training and pitch decks is pinned in

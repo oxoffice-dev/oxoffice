@@ -288,6 +288,14 @@ enum Command {
         /// Preserve unpainted PNG pixels as transparent
         #[arg(long)]
         transparent: bool,
+        /// The date `&D` and `&T` print in a header or footer, ISO 8601
+        /// (2026-11-28 or 2026-11-28T15:27); the workbook's last-modified
+        /// date by default: a render never reads the clock
+        #[arg(long)]
+        date: Option<String>,
+        /// Write the files made as schema-1 JSON on standard output
+        #[arg(long)]
+        json: bool,
     },
     /// Render selected pages to image files in a folder
     Render {
@@ -319,6 +327,14 @@ enum Command {
         quality: u8,
         #[arg(long)]
         transparent: bool,
+        /// The date `&D` and `&T` print in a header or footer, ISO 8601
+        /// (2026-11-28 or 2026-11-28T15:27); the workbook's last-modified
+        /// date by default: a render never reads the clock
+        #[arg(long)]
+        date: Option<String>,
+        /// Write the files made as schema-1 JSON on standard output
+        #[arg(long)]
+        json: bool,
     },
     /// Make a workbook with one empty sheet, or one for each --sheet
     ///
@@ -658,6 +674,8 @@ pub fn run(cli: Cli) {
             pages,
             quality,
             transparent,
+            date,
+            json,
         } => render::convert(
             &file,
             &to,
@@ -668,6 +686,8 @@ pub fn run(cli: Cli) {
                 font_dir: font_dir.as_deref(),
                 bundled_fonts_only,
                 system_fonts,
+                date: date.as_deref(),
+                json,
             },
             &render::Images {
                 dpi,
@@ -689,6 +709,8 @@ pub fn run(cli: Cli) {
             format,
             quality,
             transparent,
+            date,
+            json,
         } => render::render_pages(
             &file,
             output.as_deref(),
@@ -699,6 +721,8 @@ pub fn run(cli: Cli) {
                 font_dir: font_dir.as_deref(),
                 bundled_fonts_only,
                 system_fonts,
+                date: date.as_deref(),
+                json,
             },
             &render::Images {
                 dpi,

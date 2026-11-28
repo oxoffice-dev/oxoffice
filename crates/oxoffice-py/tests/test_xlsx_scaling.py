@@ -1,4 +1,4 @@
-"""xlsx: a read costs the cells it reads, an edit the rows it writes. A bulk read (cells, values, CSV, Markdown) of a
+"""xlsx: a read costs the cells it reads, an edit the rows it writes. A bulk read (cells, values, CSV, Markdown) or a render to PDF of a
 sheet of 4N rows, each with an array formula and its own cell style, takes about 4 times what it takes at N rows, not
 16; so does the first read of a workbook of 4N cell styles, and a read of one row of 4W cells; and N single-cell reads,
 writes (spilling formulas among them) or style edits take about the same time whatever the size of the sheet (measured on a build without debug
@@ -106,6 +106,8 @@ TIMED = {
     "Worksheet.values": (lambda book: book.ws.values(book.used), True),
     "Worksheet.to_csv": (lambda book: book.ws.to_csv(), True),
     "Workbook.to_markdown": (lambda book: book.wb.to_markdown(), True),
+    # The render costs its printed cells and its pages: 4 times the rows are 4 times the pages.
+    "Workbook.to_pdf": (lambda book: book.wb.to_pdf(bundled_fonts_only=True), True),
     "Workbook.from_bytes + first cell": (lambda book: oxlsx.Workbook.from_bytes(book.data).sheets[0].cell("A1"), True),
     "Worksheet.cell x N": (lambda book: [book.ws.cell((row, 1)) for row in range(N)], False),
     "Worksheet.cells, one wide row": (lambda book: book.ws.cells(book.used), True),
@@ -124,6 +126,7 @@ WIDE = {"Worksheet.cells, one wide row"}
 # ci.yml times these on every pull request and push to main.
 QUICK = {
     "Worksheet.cells",
+    "Workbook.to_pdf",
     "Workbook.from_bytes + first cell",
     "Worksheet.cell x N",
     "Worksheet.cells, one wide row",
