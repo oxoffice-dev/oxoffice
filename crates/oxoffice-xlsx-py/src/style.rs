@@ -62,6 +62,46 @@ pub struct PyFont {
     color: Option<PyColor>,
 }
 
+#[pymethods]
+impl PyFont {
+    fn __repr__(&self) -> String {
+        format!("<Font{}>", self.parts().concat())
+    }
+}
+
+impl PyFont {
+    /// The parts the font sets, each led by a space: what its repr, and a
+    /// rich text run's, list.
+    pub(crate) fn parts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if let Some(name) = &self.name {
+            parts.push(format!(" name={name:?}"));
+        }
+        if let Some(size) = self.size {
+            parts.push(format!(" size={size}"));
+        }
+        for (set, word) in [
+            (self.bold, "bold"),
+            (self.italic, "italic"),
+            (self.strike, "strike"),
+        ] {
+            if set {
+                parts.push(format!(" {word}"));
+            }
+        }
+        if let Some(underline) = &self.underline {
+            parts.push(format!(" underline={underline}"));
+        }
+        if let Some(align) = &self.vertical_align {
+            parts.push(format!(" vertical_align={align}"));
+        }
+        if let Some(color) = &self.color {
+            parts.push(format!(" color={}", color.rgb.as_deref().unwrap_or("auto")));
+        }
+        parts
+    }
+}
+
 impl From<&Font> for PyFont {
     fn from(font: &Font) -> Self {
         PyFont {

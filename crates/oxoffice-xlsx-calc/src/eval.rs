@@ -304,6 +304,21 @@ impl<'r, 'a> Eval<'r, 'a> {
         Ok(cells.into_iter().next().map_or(Value::Empty, |cell| cell.2))
     }
 
+    /// Whether a cell holds a formula: its own, or the one of an array
+    /// formula or a spill that fills it (what `ISFORMULA` asks).
+    pub(crate) fn holds_formula(&self, sheet: usize, row: u32, column: u32) -> bool {
+        let at = CellAddress::new(sheet, row, column);
+        let calc = self.run.calc;
+        calc.entries.contains_key(&at)
+            || calc.fills.iter().any(|anchor| {
+                let extent = match self.run.spills.get(anchor) {
+                    Some(extent) => *extent,
+                    None => calc.entries.get(anchor).and_then(|entry| entry.spill),
+                };
+                anchor.sheet == at.sheet && extent.is_some_and(|e| e.contains(row, column))
+            })
+    }
+
     /// An area as an array, empty cells included.
     fn dense(&mut self, sheet: usize, area: Area) -> Res<Value> {
         let (rows, columns) = (area.rows() as usize, area.columns() as usize);
@@ -342,9 +357,11 @@ impl<'r, 'a> Eval<'r, 'a> {
         }
     }
 
-    fn intersect_home(&mut self, sheet: usize, area: Area) -> Res<Value> {
+    /// The cell of `area` that crosses the formula's own row or column (the
+    /// implicit intersection of a plain formula), if one does.
+    pub(crate) fn crossing(&self, area: Area) -> Option<(u32, u32)> {
         let (row, column) = (self.home.row, self.home.column);
-        let at = if area.columns() == 1 && (area.first_row..=area.last_row).contains(&row) {
+        if area.columns() == 1 && (area.first_row..=area.last_row).contains(&row) {
             Some((row, area.first_column))
         } else if area.rows() == 1 && (area.first_column..=area.last_column).contains(&column) {
             Some((area.first_row, column))
@@ -352,8 +369,11 @@ impl<'r, 'a> Eval<'r, 'a> {
             Some((row, column))
         } else {
             None
-        };
-        match at {
+        }
+    }
+
+    fn intersect_home(&mut self, sheet: usize, area: Area) -> Res<Value> {
+        match self.crossing(area) {
             Some((row, column)) => self.cell_value(sheet, row, column),
             None => Ok(Value::Error(ErrorValue::Value)),
         }

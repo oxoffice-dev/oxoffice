@@ -124,4 +124,10 @@ pub trait Source {
     fn merged(&self, _sheet: usize, _area: Area) -> bool {
         false
     }
+    /// Whether the sheet is protected: its cells' protection may hide their
+    /// formulas, which `FORMULATEXT` does not show. A source that cannot tell
+    /// says no.
+    fn protected(&self, _sheet: usize) -> bool {
+        false
+    }
 }

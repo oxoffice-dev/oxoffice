@@ -93,6 +93,8 @@ struct Data {
     names: Vec<String>,
     tables: Vec<(String, calc::TableInfo)>,
     merges: Vec<Vec<calc::Area>>,
+    /// The sheets whose protection is on.
+    protected: Vec<bool>,
     /// The rows each sheet hides, and what hides them.
     hidden: Vec<std::collections::HashMap<u32, HiddenBy>>,
 }
@@ -397,6 +399,10 @@ impl calc::Source for View<'_> {
         }
     }
 
+    fn protected(&self, sheet: usize) -> bool {
+        self.data.protected.get(sheet).copied().unwrap_or(false)
+    }
+
     fn merged(&self, sheet: usize, area: calc::Area) -> bool {
         self.data
             .merges
@@ -590,6 +596,12 @@ impl Workbook {
             });
             data.merges
                 .push(sheet.merged_ranges()?.into_iter().map(area_of).collect());
+            data.protected.push(
+                worksheet
+                    && sheet
+                        .root_child("sheetProtection")?
+                        .is_some_and(|element| element.tag.bool("sheet").unwrap_or(false)),
+            );
             data.hidden.push(if worksheet {
                 sheet
                     .hidden_rows()?

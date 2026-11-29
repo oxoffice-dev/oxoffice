@@ -407,6 +407,28 @@ fn a_rule_that_cannot_be_calculated_is_left_out_with_the_reason() {
 }
 
 #[test]
+fn a_rule_that_asks_for_a_formula_marks_the_typed_cells_only() {
+    let mut workbook = Workbook::new();
+    {
+        let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+        sheet.set_value("A1", 21.0).unwrap();
+        sheet
+            .set_formula("A2", "A1*2", FormulaOptions::default())
+            .unwrap();
+        sheet
+            .add_conditional_format("A1:A2", expression("NOT(ISFORMULA(A1))"), green())
+            .unwrap();
+    }
+    let layout = workbook.render_layout(&[], &options()).unwrap();
+    assert_eq!(filled_rows(&layout, "00B050"), [1]);
+    assert!(
+        notes(&layout).iter().all(|n| !n.contains("not applied")),
+        "{:?}",
+        notes(&layout)
+    );
+}
+
+#[test]
 fn a_rule_reads_the_values_the_render_calculated() {
     // B1 and B2 are formulas the file leaves to calculate on open; the rule
     // reads them: the render calculates a copy, then the rule.

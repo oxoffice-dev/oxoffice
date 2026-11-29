@@ -53,6 +53,8 @@ VLOOKUP(D2:D5,A:C,{2,3},FALSE)	4x2
 MATCH(D2:D5,A:A,0)	4x1
 LARGE(A2:A10,{1;2;3})	3x1
 EDATE(A2:A10,1)	-
+_xlfn.ISFORMULA(A2:A10)	9x1
+ISREF(A2:A10)	1x1
 # N: a reference is its first cell, an array is applied to each element; a name or a variable may hold either.
 N(A2:A10)	1x1
 N(Sales)	-

@@ -283,8 +283,8 @@ enum Rule {
 fn rule(name: &str) -> Option<Rule> {
     Some(match name {
         "AND" | "AVERAGE" | "AVERAGEA" | "COLUMNS" | "CONCAT" | "COUNT" | "COUNTA"
-        | "COUNTBLANK" | "FALSE" | "MAX" | "MAXA" | "MEDIAN" | "MIN" | "MINA" | "NA" | "NOW"
-        | "OR" | "PI" | "PRODUCT" | "RAND" | "ROWS" | "SINGLE" | "STDEV" | "STDEV.P"
+        | "COUNTBLANK" | "FALSE" | "ISREF" | "MAX" | "MAXA" | "MEDIAN" | "MIN" | "MINA" | "NA"
+        | "NOW" | "OR" | "PI" | "PRODUCT" | "RAND" | "ROWS" | "SINGLE" | "STDEV" | "STDEV.P"
         | "STDEV.S" | "STDEVA" | "STDEVP" | "SUM" | "SUMPRODUCT" | "SUMSQ" | "TEXTJOIN"
         | "TODAY" | "TRUE" | "VAR" | "VAR.P" | "VAR.S" | "VARA" | "VARP" | "XOR" => Rule::One,
         // Every argument a value. Not the Analysis ToolPak functions
@@ -294,14 +294,13 @@ fn rule(name: &str) -> Option<Rule> {
         | "CEILING.MATH" | "CHAR" | "CLEAN" | "CODE" | "CONCATENATE" | "COS" | "COSH" | "DATE"
         | "DATEVALUE" | "DAY" | "DAYS" | "DEGREES" | "EVEN" | "EXACT" | "EXP" | "FACT" | "FIND"
         | "FIXED" | "FLOOR" | "FLOOR.MATH" | "HOUR" | "IFERROR" | "IFNA" | "INT" | "ISBLANK"
-        | "ISERR" | "ISERROR" | "ISLOGICAL" | "ISNA" | "ISNONTEXT" | "ISNUMBER" | "ISOWEEKNUM"
-        | "ISTEXT" | "LEFT" | "LEN" | "LN" | "LOG" | "LOG10" | "LOWER" | "MID" | "MINUTE"
-        | "MOD" | "MONTH" | "NOT" | "ODD" | "POWER" | "PROPER" | "RADIANS" | "REPLACE" | "REPT"
-        | "RIGHT" | "ROUND" | "ROUNDDOWN" | "ROUNDUP" | "SEARCH" | "SECOND" | "SIGN" | "SIN"
-        | "SINH" | "SQRT" | "SUBSTITUTE" | "TAN" | "TANH" | "TEXT" | "TIME" | "TIMEVALUE"
-        | "TRIM" | "TRUNC" | "UNICHAR" | "UNICODE" | "UPPER" | "VALUE" | "WEEKDAY" | "YEAR" => {
-            Rule::Each("|v")
-        }
+        | "ISERR" | "ISERROR" | "ISFORMULA" | "ISLOGICAL" | "ISNA" | "ISNONTEXT" | "ISNUMBER"
+        | "ISOWEEKNUM" | "ISTEXT" | "LEFT" | "LEN" | "LN" | "LOG" | "LOG10" | "LOWER" | "MID"
+        | "MINUTE" | "MOD" | "MONTH" | "NOT" | "ODD" | "POWER" | "PROPER" | "RADIANS"
+        | "REPLACE" | "REPT" | "RIGHT" | "ROUND" | "ROUNDDOWN" | "ROUNDUP" | "SEARCH"
+        | "SECOND" | "SIGN" | "SIN" | "SINH" | "SQRT" | "SUBSTITUTE" | "TAN" | "TANH" | "TEXT"
+        | "TIME" | "TIMEVALUE" | "TRIM" | "TRUNC" | "UNICHAR" | "UNICODE" | "UPPER" | "VALUE"
+        | "WEEKDAY" | "YEAR" => Rule::Each("|v"),
         // A reference is its first cell, an array is applied to each element.
         "N" => Rule::Each("r"),
         // A range taken whole, the values it is searched for applied to each

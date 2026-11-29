@@ -243,6 +243,37 @@ fn a_formula_the_evaluator_lacks_keeps_its_value_and_what_reads_it_too() {
 }
 
 #[test]
+fn the_formula_text_of_a_protected_sheet_keeps_its_old_value() {
+    // Excel shows #N/A for a formula the cell's protection hides, and the
+    // calculation does not know which cells hide theirs: it leaves the text out.
+    let cells = concat!(
+        r#"<sheetData><row r="1"><c r="A1"><f>1+1</f><v>2</v></c>"#,
+        r#"<c r="B1" t="str"><f>_xlfn.FORMULATEXT(A1)</f><v>old</v></c></row></sheetData>"#,
+    );
+    let shown = |protection: &str| {
+        let mut workbook = workbook_with_sheet(&format!("{cells}{protection}"));
+        let result = workbook.recalculate_with(everything()).unwrap();
+        let value = workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value;
+        (value, result.skipped.len())
+    };
+    assert_eq!(
+        shown(""),
+        (Value::Text("=1+1".to_owned()), 0),
+        "an open sheet shows its formulas"
+    );
+    assert_eq!(
+        shown(r#"<sheetProtection sheet="1" objects="1"/>"#),
+        (Value::Text("old".to_owned()), 1),
+        "a protected one keeps what Excel cached"
+    );
+    assert_eq!(
+        shown(r#"<sheetProtection sheet="0"/>"#),
+        (Value::Text("=1+1".to_owned()), 0),
+        "protection that is off protects nothing"
+    );
+}
+
+#[test]
 fn a_dynamic_array_writes_its_spill_and_follows_the_data() {
     let mut workbook = workbook_with_sheet(
         r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>"#,

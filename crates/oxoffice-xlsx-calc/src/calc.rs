@@ -143,6 +143,9 @@ pub(crate) struct Tree {
 pub struct Calc {
     pub(crate) registry: Arc<Registry>,
     pub(crate) entries: HashMap<CellAddress, Entry>,
+    /// The formulas that fill a range (array and dynamic array formulas):
+    /// where to look for the formula a cell of such a range is part of.
+    pub(crate) fills: HashSet<CellAddress>,
     trees: Vec<Tree>,
     shared: HashMap<CellAddress, usize>,
     index: DepIndex,
@@ -167,6 +170,7 @@ impl Calc {
         let mut calc = Calc {
             registry,
             entries: HashMap::new(),
+            fills: HashSet::new(),
             trees: Vec::new(),
             shared: HashMap::new(),
             index: DepIndex::default(),
@@ -213,6 +217,9 @@ impl Calc {
             _ => (EntryKind::Plain, None),
         };
         self.generation += 1;
+        if !matches!(kind, EntryKind::Plain) {
+            self.fills.insert(at);
+        }
         self.entries.insert(
             at,
             Entry {
@@ -349,6 +356,7 @@ impl Calc {
     /// As [`Calc::update`], with the kind of the formula.
     pub fn update_source(&mut self, at: CellAddress, formula: Option<FormulaSource>) {
         self.garbage += usize::from(self.entries.remove(&at).is_some());
+        self.fills.remove(&at);
         if self.skipped_set.remove(at) {
             self.skipped.remove(&at);
         }
