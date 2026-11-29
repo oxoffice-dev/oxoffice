@@ -131,6 +131,12 @@ impl StyleTable {
         self.dxfs.get(index as usize)
     }
 
+    /// A `dxf` written in place, as the x14 conditional formats do (`x14:dxf`).
+    #[cfg_attr(not(feature = "render"), allow(dead_code))]
+    pub(crate) fn dxf_of(&self, element: &Element) -> Option<Dxf> {
+        Some(self.palette.as_ref()?.dxf(element))
+    }
+
     /// The table styles the file defines.
     #[cfg_attr(not(feature = "render"), allow(dead_code))]
     pub(crate) fn table_styles(&self) -> &[TableStyleDef] {

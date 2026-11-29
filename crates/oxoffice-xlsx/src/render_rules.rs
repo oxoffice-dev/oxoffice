@@ -38,7 +38,10 @@ fn needs_formula(rule: &CfRule) -> bool {
 }
 
 fn is_formula(cfvo: &Cfvo) -> bool {
-    matches!(cfvo.value, CfValue::Formula(_))
+    matches!(
+        cfvo.value,
+        CfValue::Formula(_) | CfValue::PercentFormula(_) | CfValue::PercentileFormula(_)
+    )
 }
 
 /// Calculates the formulas of the rules of the conditional formats of the
@@ -136,8 +139,12 @@ impl Calculator<'_> {
     /// a formula: read once, in the top-left cell.
     fn numbers<'v>(&self, values: impl Iterator<Item = &'v mut Cfvo>) -> Option<String> {
         for cfvo in values {
-            let CfValue::Formula(text) = &cfvo.value else {
-                continue;
+            // What the formula gives is a number, a percent or a percentile.
+            let (text, result): (&String, fn(f64) -> CfValue) = match &cfvo.value {
+                CfValue::Formula(text) => (text, CfValue::Number),
+                CfValue::PercentFormula(text) => (text, CfValue::Percent),
+                CfValue::PercentileFormula(text) => (text, CfValue::Percentile),
+                _ => continue,
             };
             let formula = text.trim().trim_start_matches('=').to_owned();
             let value = self
@@ -145,7 +152,7 @@ impl Calculator<'_> {
                 .formula_in(self.sheet, &formula, self.base, &[self.base])
                 .pop()?;
             match value {
-                Ok(calc::Value::Number(number)) => cfvo.value = CfValue::Number(number),
+                Ok(calc::Value::Number(number)) => cfvo.value = result(number),
                 Ok(_) => return Some(format!("{formula} does not give a number")),
                 Err(reason) => return Some(format!("{formula} cannot be calculated: {reason}")),
             }

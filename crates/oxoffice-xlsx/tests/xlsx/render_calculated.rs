@@ -525,23 +525,449 @@ fn the_values_of_a_scale_a_bar_and_an_icon_set_may_be_formulas() {
     }
 }
 
-#[test]
-fn a_rule_only_the_x14_extension_holds_is_said_not_dropped() {
-    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-    // Excel writes a rule over another sheet as an x14 rule with `xm:f`.
-    let xml = format!(
-        r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData><extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="expression" priority="1" id="{{00000000-0000-0000-0000-000000000001}}"><xm:f>Sheet2!$A1&gt;2</xm:f></x14:cfRule><xm:sqref>A1:A4</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#
+const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const X14: &str = r#"xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main""#;
+
+/// The `extLst` of a sheet with the x14 conditional formats `formats`.
+fn x14_list(formats: &str) -> String {
+    format!(
+        r#"<extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}" {X14}><x14:conditionalFormattings>{formats}</x14:conditionalFormattings></ext></extLst>"#
+    )
+}
+
+/// An x14 conditional format over `range` with one rule: its attributes and
+/// what is inside it (`xm:f`, `x14:dxf`, a bar or an icon set).
+fn x14_format(attributes: &str, body: &str, range: &str) -> String {
+    format!(
+        r#"<x14:conditionalFormatting><x14:cfRule {attributes}>{body}</x14:cfRule><xm:sqref>{range}</xm:sqref></x14:conditionalFormatting>"#
+    )
+}
+
+/// A format written in place: a fill, or bold.
+fn x14_dxf(fill: Option<&str>, bold: bool) -> String {
+    let font = if bold { "<font><b/></font>" } else { "" };
+    let fill = fill.map_or(String::new(), |rgb| {
+        format!(r#"<fill><patternFill><bgColor rgb="FF{rgb}"/></patternFill></fill>"#)
+    });
+    format!("<x14:dxf>{font}{fill}</x14:dxf>")
+}
+
+/// Two sheets: `Sheet1` with numbers in A (3, 6, 9, 4) and fruits in B, and
+/// `Sheet2` with numbers in A (5, 1, 9, 2) and a word in B1; the extension
+/// list `extensions` goes in `Sheet1`.
+fn two_sheets(extensions: &str) -> Workbook {
+    let rows = |cells: &[(&str, &str)]| {
+        let mut xml = String::new();
+        for row in 0..4 {
+            xml += &format!(r#"<row r="{}">"#, row + 1);
+            for (column, values) in cells
+                .iter()
+                .map(|(c, v)| (*c, v.split(' ').collect::<Vec<_>>()))
+            {
+                let Some(value) = values.get(row) else {
+                    continue;
+                };
+                let at = format!("{column}{}", row + 1);
+                xml += &if value.parse::<f64>().is_ok() {
+                    format!(r#"<c r="{at}"><v>{value}</v></c>"#)
+                } else {
+                    format!(r#"<c r="{at}" t="inlineStr"><is><t>{value}</t></is></c>"#)
+                };
+            }
+            xml += "</row>";
+        }
+        xml
+    };
+    let first = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData>{}</sheetData>{extensions}</worksheet>"#,
+        rows(&[("A", "3 6 9 4"), ("B", "apple pear grape fig")])
     );
-    let layout = crate::support::workbook_with_sheet(&xml)
+    let second = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData>{}</sheetData></worksheet>"#,
+        rows(&[("A", "5 1 9 2"), ("B", "ap")])
+    );
+    crate::support::workbook_with_sheets(&[&first, &second], false)
+}
+
+/// What the first page of `two_sheets(extensions)` draws.
+fn drawn(extensions: &str) -> Vec<PositionedElement> {
+    two_sheets(extensions)
+        .render_layout(&[], &options())
+        .unwrap()
+        .pages[0]
+        .elements
+        .clone()
+}
+
+/// The thresholds of an icon set: `(type, value)`.
+type Thresholds<'a> = [(&'a str, &'a str); 3];
+const PERCENTS: Thresholds = [("percent", "0"), ("percent", "33"), ("percent", "67")];
+const PAIR_ID: &str = "{00000000-0000-0000-0000-000000000002}";
+
+/// The `x14:iconSet` of the set `name`, with `icons` (`x14:cfIcon`) after its thresholds.
+fn x14_icon_set(name: &str, attributes: &str, thresholds: &Thresholds, icons: &str) -> String {
+    let values: String = thresholds
+        .iter()
+        .map(|(kind, formula)| {
+            format!(r#"<x14:cfvo type="{kind}"><xm:f>{formula}</xm:f></x14:cfvo>"#)
+        })
+        .collect();
+    format!(r#"<x14:iconSet iconSet="{name}"{attributes}>{values}{icons}</x14:iconSet>"#)
+}
+
+/// An icon set over `A1:A4` that only the x14 extension holds.
+fn x14_only_icons(name: &str, thresholds: &Thresholds) -> String {
+    x14_list(&x14_format(
+        &format!(r#"type="iconSet" priority="1" id="{PAIR_ID}""#),
+        &x14_icon_set(name, "", thresholds, ""),
+        "A1:A4",
+    ))
+}
+
+/// An icon set of a main rule over `A1:A4`; `pair` is what points it at its x14 rule.
+fn main_icons(name: &str, thresholds: &Thresholds, pair: &str) -> String {
+    let values: String = thresholds
+        .iter()
+        .map(|(kind, value)| format!(r#"<cfvo type="{kind}" val="{value}"/>"#))
+        .collect();
+    format!(
+        r#"<conditionalFormatting sqref="A1:A4"><cfRule type="iconSet" priority="1"><iconSet iconSet="{name}">{values}</iconSet>{pair}</cfRule></conditionalFormatting>"#
+    )
+}
+
+/// The `extLst` of a main rule that points at the x14 rule `PAIR_ID`.
+fn pointer() -> String {
+    format!(
+        r#"<extLst><ext uri="{{B025F937-C7B1-47D3-B67F-A62EFF666E3E}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:id>{PAIR_ID}</x14:id></ext></extLst>"#
+    )
+}
+
+#[test]
+fn a_rule_only_the_x14_extension_holds_is_drawn_as_a_main_rule_is() {
+    let fill = x14_dxf(Some("00B050"), false);
+    let rule = |kind: &str, formulas: &[&str]| {
+        let body: String = formulas
+            .iter()
+            .map(|formula| format!("<xm:f>{formula}</xm:f>"))
+            .collect();
+        (
+            format!(r#"type="{kind}" priority="1" id="{{00000000-0000-0000-0000-000000000001}}""#),
+            body,
+        )
+    };
+    // (what the rule is, its attributes, what is in it, its range, what the render shows)
+    let (expression, expression_body) = rule("expression", &["Sheet2!$A1&gt;2"]);
+    let (cell_is, cell_is_body) = rule("cellIs", &["Sheet2!$A$1"]);
+    let (text, text_body) = rule(
+        "containsText",
+        &["NOT(ISERROR(SEARCH(Sheet2!$B$1,B1)))", "Sheet2!$B$1"],
+    );
+    // (the label, the attributes of the rule, what is in it, its range, the rows
+    // drawn green or the note said)
+    type Case<'a> = (&'a str, String, String, &'a str, Result<Vec<u32>, &'a str>);
+    let cases: Vec<Case> = vec![
+        (
+            "expression over another sheet",
+            expression,
+            format!("{expression_body}{fill}"),
+            "A1:A4",
+            Ok(vec![1, 3]),
+        ),
+        (
+            "cellIs against a cell of another sheet",
+            format!(r#"{cell_is} operator="greaterThan""#),
+            format!("{cell_is_body}{fill}"),
+            "A1:A4",
+            Ok(vec![2, 3]),
+        ),
+        (
+            "text the other sheet holds",
+            format!(r#"{text} operator="containsText""#),
+            format!("{text_body}{fill}"),
+            "B1:B4",
+            Ok(vec![1, 3]),
+        ),
+        (
+            "a bar has its fill colour in the main rule",
+            r#"type="dataBar" priority="1" id="{00000000-0000-0000-0000-000000000001}""#.to_owned(),
+            r#"<x14:dataBar><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/></x14:dataBar>"#
+                .to_owned(),
+            "A1:A4",
+            Err("it is only in the x14 extension, which holds no fill colour"),
+        ),
+        (
+            "icons chosen one by one",
+            r#"type="iconSet" priority="1" id="{00000000-0000-0000-0000-000000000001}""#.to_owned(),
+            x14_icon_set("3Triangles", r#" custom="1""#, &PERCENTS, ""),
+            "A1:A4",
+            Err("its icons are chosen one by one"),
+        ),
+    ];
+    for (label, attributes, body, range, expected) in cases {
+        let extensions = x14_list(&x14_format(&attributes, &body, range));
+        let layout = two_sheets(&extensions)
+            .render_layout(&[], &options())
+            .unwrap();
+        match expected {
+            Ok(rows) => {
+                assert_eq!(filled_rows(&layout, "00B050"), rows, "{label}");
+                assert!(
+                    notes(&layout).iter().all(|n| !n.contains("not applied")),
+                    "{label}: {:?}",
+                    notes(&layout)
+                );
+            }
+            Err(why) => {
+                assert!(filled_rows(&layout, "00B050").is_empty(), "{label}");
+                assert!(
+                    notes(&layout)
+                        .iter()
+                        .any(|n| n.contains(why) && n.ends_with("is not applied")),
+                    "{label}: {:?}",
+                    notes(&layout)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn main_and_x14_rules_are_ordered_together_by_priority_and_stop_if_true_ends_both() {
+    /// What the rules are: the main one over the rows with a number over 10
+    /// (2 and 3), the x14 one over the rows marked Done (1 and 3).
+    struct Case {
+        label: &'static str,
+        /// The main rule fills green, or only makes the text bold.
+        main_fills: bool,
+        main: (u32, bool),
+        /// The x14 rule fills red, or only makes the text bold.
+        x14_fills: bool,
+        x14: (u32, bool),
+        /// The rows left green, the rows left red.
+        green: Vec<u32>,
+        red: Vec<u32>,
+    }
+    let case = |label, main_fills, main, x14_fills, x14, green: &[u32], red: &[u32]| Case {
+        label,
+        main_fills,
+        main,
+        x14_fills,
+        x14,
+        green: green.to_vec(),
+        red: red.to_vec(),
+    };
+    let cases = [
+        case(
+            "the x14 rule is first",
+            true,
+            (2, false),
+            true,
+            (1, false),
+            &[2],
+            &[1, 3],
+        ),
+        case(
+            "the main rule is first",
+            true,
+            (1, false),
+            true,
+            (2, false),
+            &[2, 3],
+            &[1],
+        ),
+        // The same number: the main rule goes first.
+        case(
+            "a priority both have",
+            true,
+            (1, false),
+            true,
+            (1, false),
+            &[2, 3],
+            &[1],
+        ),
+        // Bold sets no fill: only a stop keeps the main rule's green from row 3.
+        case(
+            "an x14 rule that does not stop",
+            true,
+            (2, false),
+            false,
+            (1, false),
+            &[2, 3],
+            &[],
+        ),
+        case(
+            "an x14 rule that stops",
+            true,
+            (2, false),
+            false,
+            (1, true),
+            &[2],
+            &[],
+        ),
+        // The same the other way: the main rule's stop keeps the x14 red from row 3.
+        case(
+            "a main rule that does not stop",
+            false,
+            (1, false),
+            true,
+            (2, false),
+            &[],
+            &[1, 3],
+        ),
+        case(
+            "a main rule that stops",
+            false,
+            (1, true),
+            true,
+            (2, false),
+            &[],
+            &[1],
+        ),
+    ];
+    for case in cases {
+        let mut workbook = tracker();
+        let patch = if case.main_fills {
+            green()
+        } else {
+            StylePatch {
+                bold: Some(true),
+                ..StylePatch::default()
+            }
+        };
+        workbook
+            .sheet_mut("Sheet1")
+            .unwrap()
+            .add_conditional_format("A1:A4", expression("$B1>10"), patch)
+            .unwrap();
+        let bytes = workbook.to_bytes().unwrap();
+        let stop = |stops: bool| if stops { r#" stopIfTrue="1""# } else { "" };
+        let format = x14_dxf(case.x14_fills.then_some("FF0000"), !case.x14_fills);
+        let extensions = x14_list(&x14_format(
+            &format!(
+                r#"type="expression" priority="{}"{} id="{{00000000-0000-0000-0000-000000000001}}""#,
+                case.x14.0,
+                stop(case.x14.1)
+            ),
+            &format!(r#"<xm:f>$A1="Done"</xm:f>{format}"#),
+            "A1:A4",
+        ));
+        let layout = reopened(&bytes, |name, text| {
+            if name == "xl/worksheets/sheet1.xml" {
+                text.replace(
+                    r#"priority="1""#,
+                    &format!(r#"priority="{}"{}"#, case.main.0, stop(case.main.1)),
+                )
+                .replace("</worksheet>", &format!("{extensions}</worksheet>"))
+            } else {
+                text
+            }
+        })
         .render_layout(&[], &options())
         .unwrap();
+        assert_eq!(filled_rows(&layout, "00B050"), case.green, "{}", case.label);
+        assert_eq!(filled_rows(&layout, "FF0000"), case.red, "{}", case.label);
+    }
+}
+
+#[test]
+fn the_x14_extension_is_kept_whole_when_a_workbook_with_x14_rules_is_rendered_and_saved() {
+    let extensions = x14_list(&x14_format(
+        r#"type="expression" priority="1" id="{00000000-0000-0000-0000-000000000001}""#,
+        &format!(
+            "<xm:f>Sheet2!$A1&gt;2</xm:f>{}",
+            x14_dxf(Some("00B050"), false)
+        ),
+        "A1:A4",
+    ));
+    let workbook = two_sheets(&extensions);
+    workbook.render_layout(&[], &options()).unwrap();
+    let saved = package_parts(&workbook.to_bytes().unwrap());
+    let sheet = saved
+        .iter()
+        .find(|(name, _)| *name == "xl/worksheets/sheet1.xml")
+        .unwrap();
+    assert!(String::from_utf8_lossy(sheet.1).contains(&extensions));
+}
+
+#[test]
+fn an_icon_set_the_extension_holds_or_completes_is_drawn_as_a_main_one_is() {
+    let plain = drawn("");
+    let numbers: Thresholds = [("num", "0"), ("num", "100"), ("num", "200")];
+    // Sheet2 holds 5, 1, 9, 2 in A: A4 is 2 and A1 is 5.
+    let cells: Thresholds = [
+        ("percent", "0"),
+        ("percent", "Sheet2!$A$4"),
+        ("percent", "Sheet2!$A$1"),
+    ];
+    let literal: Thresholds = [("percent", "0"), ("percent", "2"), ("percent", "5")];
+    let zeros: Thresholds = [("percent", "0"), ("percent", "0"), ("percent", "0")];
+    let pair = format!(
+        "{}{}",
+        main_icons("3Arrows", &PERCENTS, &pointer()),
+        x14_list(&x14_format(
+            &format!(r#"type="iconSet" priority="1" id="{PAIR_ID}""#),
+            &x14_icon_set("3Arrows", "", &numbers, ""),
+            "A1:A4",
+        ))
+    );
+    // (what the file holds, the main rule that draws the same, a main rule it must not draw)
+    let cases = [
+        (
+            "an icon set only the extension holds",
+            x14_only_icons("3Triangles", &PERCENTS),
+            main_icons("3Triangles", &PERCENTS, ""),
+            None,
+        ),
+        // The thresholds are the numbers of the cells, not 0.
+        (
+            "percents that are cells of another sheet, in the extension",
+            x14_only_icons("3Triangles", &cells),
+            main_icons("3Triangles", &literal, ""),
+            Some(main_icons("3Triangles", &zeros, "")),
+        ),
+        (
+            "percents that are cells of another sheet, in a main rule",
+            main_icons("3Arrows", &cells, ""),
+            main_icons("3Arrows", &literal, ""),
+            Some(main_icons("3Arrows", &zeros, "")),
+        ),
+        // Once, with the thresholds of the pair.
+        (
+            "a main icon set with its x14 pair",
+            pair,
+            main_icons("3Arrows", &numbers, ""),
+            Some(main_icons("3Arrows", &PERCENTS, "")),
+        ),
+    ];
+    for (label, file, same, other) in cases {
+        let icons = drawn(&file);
+        assert_ne!(icons, plain, "{label}: icons are drawn");
+        assert_eq!(icons, drawn(&same), "{label}: the icons of the main rule");
+        if let Some(other) = other {
+            assert_ne!(icons, drawn(&other), "{label}: not the other thresholds");
+        }
+    }
+}
+
+#[test]
+fn a_main_icon_set_whose_x14_pair_chooses_the_icons_one_by_one_is_said_not_drawn_plain() {
+    let flags = r#"<x14:cfIcon iconSet="3Flags" iconId="0"/><x14:cfIcon iconSet="3Flags" iconId="1"/><x14:cfIcon iconSet="3Flags" iconId="2"/>"#;
+    let file = format!(
+        "{}{}",
+        main_icons("3Arrows", &PERCENTS, &pointer()),
+        x14_list(&x14_format(
+            &format!(r#"type="iconSet" priority="1" id="{PAIR_ID}""#),
+            &x14_icon_set("3Arrows", r#" custom="1""#, &PERCENTS, flags),
+            "A1:A4",
+        ))
+    );
+    let layout = two_sheets(&file).render_layout(&[], &options()).unwrap();
     assert!(
-        notes(&layout)
-            .iter()
-            .any(|n| n.contains("A1:A4 (expression: ")
-                && n.contains("x14 extension")
-                && n.ends_with("is not applied")),
+        notes(&layout).iter().any(|n| n
+            .contains("A1:A4 (iconSet: its icons are chosen one by one")
+            && n.ends_with("is not applied")),
         "{:?}",
         notes(&layout)
     );
+    assert_eq!(layout.pages[0].elements, drawn(""));
 }

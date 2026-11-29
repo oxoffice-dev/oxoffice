@@ -37,14 +37,25 @@ pdf`) and Python (`to_pdf`, `render_*`, `*_with_diagnostics`).
 | --- | --- |
 | `expression`, `timePeriod` (its stored formula) | the formula in each cell of the rule's ranges that the sheet prints; TRUE or a number other than 0 marks the cell (`CfKind::Matched`) |
 | `cellIs` with a formula operand | the comparison as a formula: `A1>(operand)`, `AND(A1>=(a),A1<=(b))` for `between`; a cell holding text or an error is compared as a formula compares it |
-| `cfvo` of type `formula` (colour scale, data bar, icon set) | the formula once, in the top-left cell, as a number |
+| `cfvo` of type `formula`, or `percent` or `percentile` with a formula for its value (colour scale, data bar, icon set) | the formula once, in the top-left cell, as a number, a percent or a percentile |
 
 A relative reference is read from the top-left cell of the first range of the format and moves with the cell, as in a
 shared formula (the same anchor `add_conditional_format` writes: proposed, Q43). A formula that cannot be
 calculated leaves its rule out with one diagnostic naming the range, the kind and the reason (`the conditional format
 of A1:A4 (expression: ... is not computed yet) is not applied`). A rule of a kind the render does not know keeps the
-same diagnostic, without the reason, and so does a rule only the x14 extension holds (`xm:f`, as Excel writes a rule
-over another sheet): it is said, not read.
+same diagnostic, without the reason.
+
+**Rules only the x14 extension holds.** Excel writes a rule that reads another sheet, and some icon sets, in the
+`extLst` of the sheet (`x14:conditionalFormatting/x14:cfRule`: formulas in `xm:f`, range in `xm:sqref`, format in
+place as `x14:dxf`). The render reads such a rule (one no main rule points to by `x14:id`) like a main rule: same
+kinds, the format of its `x14:dxf` (or `dxfId`), its own `priority` and `stopIfTrue`. The numbering is shared with the
+main rules, so the layout orders both together (lowest number first; at the same number the main rule goes first) and
+a stop ends both. A `containsText`, `beginsWith`, blanks or errors rule is applied as the formula Excel stores for it
+in `xm:f`. A main data bar or icon set that points at an x14 rule is drawn once: its x14 settings are read (bar
+colours, axis, direction; the thresholds of an icon set, when as many as the main rule's, which is where a cell of
+another sheet is). Two kinds keep the diagnostic: a data bar only the extension holds (the fill colour is in the main
+rule only) and an icon set with `custom="1"`, whether the rule is the extension's alone or a main rule whose pair is
+custom (icons picked one by one).
 
 ## Plan
 

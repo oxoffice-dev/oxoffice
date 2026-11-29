@@ -137,7 +137,9 @@ fn resolve(cfvo: &Cfvo, sorted: &[f64]) -> Option<f64> {
             let (below, above) = (position.floor() as usize, position.ceil() as usize);
             sorted[below] + (sorted[above] - sorted[below]) * (position - position.floor())
         }
-        CfValue::Formula(_) => return None,
+        CfValue::Formula(_) | CfValue::PercentFormula(_) | CfValue::PercentileFormula(_) => {
+            return None;
+        }
     })
 }
 

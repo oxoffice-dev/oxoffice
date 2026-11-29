@@ -1,6 +1,7 @@
 //! The conditional formats and tables of a sheet, read for the render: the
-//! rules with their `dxf`s, the x14 extension of data bars, and the tables
-//! with their style.
+//! rules with their `dxf`s, the x14 extension (the settings of a data bar or
+//! an icon set, and the rules only it holds), and the tables with their
+//! style.
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,14 +27,29 @@ fn cfvo(element: &Element) -> Cfvo {
     let value = match element.tag.get("type").unwrap_or_default().as_str() {
         "min" | "autoMin" => CfValue::Min,
         "max" | "autoMax" => CfValue::Max,
-        "percent" => CfValue::Percent(number().unwrap_or(0.0)),
-        "percentile" => CfValue::Percentile(number().unwrap_or(0.0)),
+        // A percent with no value is 0; one that is not a number is a formula.
+        "percent" => number().map_or_else(
+            || percent(&text, CfValue::Percent, CfValue::PercentFormula),
+            CfValue::Percent,
+        ),
+        "percentile" => number().map_or_else(
+            || percent(&text, CfValue::Percentile, CfValue::PercentileFormula),
+            CfValue::Percentile,
+        ),
         "formula" => number().map_or_else(|| CfValue::Formula(text.clone()), CfValue::Number),
         _ => number().map_or_else(|| CfValue::Formula(text.clone()), CfValue::Number),
     };
     Cfvo {
         value,
         gte: element.tag.bool("gte").unwrap_or(true),
+    }
+}
+
+fn percent(text: &str, number: fn(f64) -> CfValue, formula: fn(String) -> CfValue) -> CfValue {
+    if text.trim().is_empty() {
+        number(0.0)
+    } else {
+        formula(text.to_owned())
     }
 }
 
@@ -58,10 +74,10 @@ impl Worksheet<'_> {
     pub(crate) fn render_conditional_formats(&self) -> Result<Vec<ConditionalFormat>> {
         let (xml, index) = self.index()?;
         let table = self.workbook.style_table()?;
-        // The x14 rules by id, and every one with its ranges and type: a rule
-        // no main rule points to is a rule of the x14 extension alone.
+        // The x14 rules by id, and every one with its ranges: a rule no main
+        // rule points to is a rule of the x14 extension alone.
         let mut x14: HashMap<String, Element> = HashMap::new();
-        let mut x14_rules: Vec<(Option<String>, Vec<CellRange>, String)> = Vec::new();
+        let mut x14_rules: Vec<(Option<String>, Vec<CellRange>, Element)> = Vec::new();
         if let Some(extensions) = index.child("extLst")
             && let Ok(list) = Element::parse(&xml[extensions.range.clone()])
         {
@@ -80,8 +96,7 @@ impl Worksheet<'_> {
                             if let Some(id) = &id {
                                 x14.insert(id.clone(), rule.clone());
                             }
-                            let kind = rule.tag.get("type").unwrap_or_default();
-                            x14_rules.push((id, ranges.clone(), kind));
+                            x14_rules.push((id, ranges.clone(), rule.clone()));
                         }
                     }
                 }
@@ -120,21 +135,16 @@ impl Worksheet<'_> {
             }
         }
         // A rule only the extension holds (Excel writes a rule over another
-        // sheet so) is not read: said, not dropped.
-        for (id, ranges, kind) in x14_rules {
+        // sheet so) comes after the main ones and is read like them. Its
+        // priority shares the numbering of the main rules, so the layout
+        // orders both together; at the same number the main rule goes first.
+        for (id, ranges, rule) in x14_rules {
             if ranges.is_empty() || id.is_some_and(|id| used.contains(&id)) {
                 continue;
             }
             formats.push(ConditionalFormat {
                 ranges,
-                rules: vec![CfRule {
-                    kind: CfKind::NeedsFormulas(format!(
-                        "{kind}: it is only in the x14 extension, which the render does not read"
-                    )),
-                    priority: i64::from(u32::MAX),
-                    stop_if_true: false,
-                    dxf: None,
-                }],
+                rules: vec![read_x14_rule(table, &rule)],
             });
         }
         Ok(formats)
@@ -177,10 +187,47 @@ impl Worksheet<'_> {
     }
 }
 
+/// A rule only the x14 extension holds: the same attributes and settings as a
+/// main rule, the formulas in `xm:f`, the format in place (`x14:dxf`).
+fn read_x14_rule(table: &StyleTable, rule: &Element) -> CfRule {
+    let kind_name = rule.tag.get("type").unwrap_or_default();
+    let mut read = read_rule(table, rule, None);
+    match (kind_name.as_str(), &read.kind) {
+        // Excel writes the test of these as a formula (over another sheet it
+        // is the only place the text is), and the formula is what it applies.
+        (
+            "containsText" | "notContainsText" | "beginsWith" | "endsWith" | "containsBlanks"
+            | "notContainsBlanks" | "containsErrors" | "notContainsErrors",
+            _,
+        ) => {
+            if let Some(test) = rule.child("f") {
+                read.kind = CfKind::Formula(FormulaRule {
+                    kind: kind_name,
+                    operator: None,
+                    formulas: vec![test.text()],
+                });
+            }
+        }
+        // The fill colour of a bar is in the main rule, which this one has not.
+        ("dataBar", CfKind::NeedsFormulas(_)) => {
+            read.kind = CfKind::NeedsFormulas(
+                "dataBar: it is only in the x14 extension, which holds no fill colour".to_owned(),
+            );
+        }
+        _ => {}
+    }
+    read
+}
+
 fn read_rule(table: &StyleTable, rule: &Element, extension: Option<&Element>) -> CfRule {
     let tag = &rule.tag;
     let kind_name = tag.get("type").unwrap_or_default();
-    let formulas: Vec<String> = rule.elements_named("formula").map(Element::text).collect();
+    // A main rule writes its formulas in `formula`, an x14 rule in `xm:f`.
+    let formulas: Vec<String> = rule
+        .elements_named("formula")
+        .chain(rule.elements_named("f"))
+        .map(Element::text)
+        .collect();
     let needs = || CfKind::NeedsFormulas(kind_name.clone());
     let kind = match kind_name.as_str() {
         "cellIs" => {
@@ -249,15 +296,7 @@ fn read_rule(table: &StyleTable, rule: &Element, extension: Option<&Element>) ->
             None => needs(),
         },
         "iconSet" => match rule.child("iconSet") {
-            Some(set) => CfKind::IconSet(IconSet {
-                name: set
-                    .tag
-                    .get("iconSet")
-                    .unwrap_or_else(|| "3TrafficLights1".to_owned()),
-                values: set.elements_named("cfvo").map(cfvo).collect(),
-                reverse: set.tag.bool("reverse").unwrap_or(false),
-                show_value: set.tag.bool("showValue").unwrap_or(true),
-            }),
+            Some(set) => icon_set(set, extension.and_then(|rule| rule.child("iconSet"))),
             None => needs(),
         },
         _ => needs(),
@@ -266,8 +305,46 @@ fn read_rule(table: &StyleTable, rule: &Element, extension: Option<&Element>) ->
         kind,
         priority: i64::from(tag.u32("priority").unwrap_or(u32::MAX)),
         stop_if_true: tag.bool("stopIfTrue").unwrap_or(false),
-        dxf: tag.u32("dxfId").and_then(|id| table.dxf(id)).cloned(),
+        // An x14 rule may carry its format in place, as an `x14:dxf`.
+        dxf: tag
+            .u32("dxfId")
+            .and_then(|id| table.dxf(id))
+            .cloned()
+            .or_else(|| rule.child("dxf").and_then(|dxf| table.dxf_of(dxf))),
     }
+}
+
+/// An icon set, with the thresholds of its x14 pair when it has one.
+fn icon_set(set: &Element, pair: Option<&Element>) -> CfKind {
+    // Icons chosen one by one (`custom`, in the rule or in its x14 pair, which
+    // is where Excel writes them) are not drawn: said.
+    if [Some(set), pair]
+        .into_iter()
+        .flatten()
+        .any(|set| set.tag.bool("custom").unwrap_or(false))
+    {
+        return CfKind::NeedsFormulas(
+            "iconSet: its icons are chosen one by one, which the render does not draw".to_owned(),
+        );
+    }
+    let mut values: Vec<Cfvo> = set.elements_named("cfvo").map(cfvo).collect();
+    // The thresholds the extension holds (a cell of another sheet is one) are
+    // the ones Excel applies, when they are as many.
+    let pair_values: Vec<Cfvo> = pair
+        .map(|pair| pair.elements_named("cfvo").map(cfvo).collect())
+        .unwrap_or_default();
+    if !pair_values.is_empty() && pair_values.len() == values.len() {
+        values = pair_values;
+    }
+    CfKind::IconSet(IconSet {
+        name: set
+            .tag
+            .get("iconSet")
+            .unwrap_or_else(|| "3TrafficLights1".to_owned()),
+        values,
+        reverse: set.tag.bool("reverse").unwrap_or(false),
+        show_value: set.tag.bool("showValue").unwrap_or(true),
+    })
 }
 
 fn read_bar(table: &StyleTable, bar: &Element, extension: Option<&Element>) -> CfKind {
@@ -381,6 +458,13 @@ mod tests {
             .flat_map(|format| &format.rules)
             .any(|rule| matches!(&rule.kind, CfKind::DataBar(bar) if bar.right_to_left && bar.max.value == CfValue::Number(200.0)));
         assert!(right_to_left);
+        // Each bar's x14 rule is the settings of a main rule, not a rule of its own.
+        assert!(
+            bars.iter()
+                .flat_map(|format| &format.rules)
+                .all(|rule| !matches!(rule.kind, CfKind::NeedsFormulas(_)))
+        );
+        assert_eq!(bars.iter().flat_map(|format| &format.rules).count(), 6);
         let budget = corpus("authored/budget.xlsx");
         let tables = budget.sheet("Ledger").map_or_else(
             || {
