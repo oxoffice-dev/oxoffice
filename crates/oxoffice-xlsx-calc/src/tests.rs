@@ -715,3 +715,94 @@ fn the_edges_of_a_dynamic_read_are_replaced_not_piled_up() {
         calc.index_edges()
     );
 }
+
+#[test]
+fn isformula_follows_the_formulas_an_edit_adds_and_removes() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=5;B1=f:ISFORMULA(A1);C1=f:FORMULATEXT(A1)");
+    let (mut calc, _) = memory.calculate();
+    assert_eq!(show(&memory.get("B1")), "FALSE");
+    assert_eq!(show(&memory.get("C1")), "#N/A");
+    for (formula, expected) in [
+        (Some("A2+1"), ["TRUE", "\"=A2+1\""]),
+        (None, ["FALSE", "#N/A"]),
+    ] {
+        let source = formula.map(crate::memory::plain);
+        match &source {
+            Some(source) => memory.formulas.insert(at("A1"), source.clone()),
+            None => memory.formulas.remove(&at("A1")),
+        };
+        calc.update_source(at("A1"), source);
+        let outcome = calc.recalculate_dirty(&memory, &fixed());
+        memory.apply(&outcome);
+        assert_eq!(
+            [show(&memory.get("B1")), show(&memory.get("C1"))],
+            expected,
+            "{formula:?}"
+        );
+    }
+}
+
+#[test]
+fn isformula_is_true_in_the_cells_a_spill_and_an_array_formula_fill() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=2;A3=3");
+    memory.formula("C1", "A1:A3*10", FormulaKind::Dynamic { range: None });
+    memory.formula(
+        "E1",
+        "A1:A3",
+        FormulaKind::Array {
+            range: crate::memory::area("E1:E3"),
+        },
+    );
+    for row in 1..=4 {
+        memory.set(&format!(
+            "G{row}=f:ISFORMULA(C{row});H{row}=f:ISFORMULA(E{row})"
+        ));
+    }
+    let (mut calc, _) = memory.calculate();
+    let shown = |memory: &Memory, column: &str| -> Vec<String> {
+        (1..=4)
+            .map(|row| show(&memory.get(&format!("{column}{row}"))))
+            .collect()
+    };
+    assert_eq!(shown(&memory, "G"), ["TRUE", "TRUE", "TRUE", "FALSE"]);
+    assert_eq!(shown(&memory, "H"), ["TRUE", "TRUE", "TRUE", "FALSE"]);
+    // The cells a spill leaves are not its any more.
+    let shorter = crate::FormulaSource {
+        text: "A1:A2*10".into(),
+        kind: FormulaKind::Dynamic {
+            range: Some(crate::memory::area("C1:C3")),
+        },
+    };
+    calc.update_source(at("C1"), Some(shorter));
+    let outcome = calc.recalculate_dirty(&memory, &fixed());
+    memory.apply(&outcome);
+    assert_eq!(shown(&memory, "G"), ["TRUE", "TRUE", "FALSE", "FALSE"]);
+}
+
+#[test]
+fn formulatext_moves_the_formula_of_a_shared_group_member_and_skips_what_it_cannot_write() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=1;A2=2;D1=f:FORMULATEXT(B1);D2=f:FORMULATEXT(B2);D3=f:FORMULATEXT(C1);D4=f:FORMULATEXT(C2)");
+    for row in 1..=2 {
+        memory.formula(
+            &format!("B{row}"),
+            "A1*2+$A$1",
+            FormulaKind::Shared { master: at("B1") },
+        );
+    }
+    memory.formula(
+        "C1",
+        "A1:A2",
+        FormulaKind::Array {
+            range: crate::memory::area("C1:C2"),
+        },
+    );
+    let (_, outcome) = memory.calculate();
+    assert_eq!(show(&memory.get("D1")), "\"=A1*2+$A$1\"");
+    assert_eq!(show(&memory.get("D2")), "\"=A2*2+$A$1\"");
+    // An array formula's text is shown in braces by Excel: not guessed.
+    let skipped: Vec<String> = outcome.skipped.iter().map(|s| name(s.cell)).collect();
+    assert_eq!(skipped, ["D3", "D4"]);
+}

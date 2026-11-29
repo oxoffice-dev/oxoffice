@@ -10,6 +10,54 @@
 -	plain	-	ISBLANK(0)	FALSE
 -	plain	A2=5	ISBLANK(A1:A2)	TRUE
 -	dynamic	A2=5	ISBLANK(A1:A2)	{TRUE;FALSE}
+# ISERR and ISNONTEXT
+-	plain	A1=#N/A	ISERR(A1)	FALSE
+-	plain	-	ISERR(1/0)	TRUE
+-	plain	-	ISERR(5)	FALSE
+-	dynamic	A1=#N/A;A2=#REF!;A3=1	ISERR(A1:A3)	{FALSE;TRUE;FALSE}
+-	plain	A1="a"	ISNONTEXT(A1)	FALSE
+-	plain	-	ISNONTEXT(A1)	TRUE
+-	plain	-	ISNONTEXT(5)	TRUE
+-	plain	-	ISNONTEXT("")	FALSE
+-	plain	-	ISNONTEXT(#N/A)	TRUE
+-	dynamic	A1="a";A3=1	ISNONTEXT(A1:A3)	{FALSE;TRUE;TRUE}
+# ISFORMULA: whether the cell holds a formula, not what it shows; the argument must be a reference
+-	plain	A1=f:1+1	ISFORMULA(A1)	TRUE
+-	plain	A1=f:1+1	_xlfn.ISFORMULA(A1)	TRUE
+-	plain	A1=5	ISFORMULA(A1)	FALSE
+-	plain	-	ISFORMULA(A1)	FALSE
+-	plain	A1=f:5	NOT(ISFORMULA(A1))	FALSE
+-	plain	1!B2=f:1+1	ISFORMULA(Sheet2!B2)	TRUE
+-	plain	1!B2=f:1+1	ISFORMULA(B2)	FALSE
+-	plain	-	ISFORMULA(5)	#VALUE!
+-	plain	-	ISFORMULA("A1")	#VALUE!
+-	plain	-	ISFORMULA(A1+1)	#VALUE!
+-	dynamic	A1=5;A2=f:A1*2	ISFORMULA(A1:A3)	{FALSE;TRUE;FALSE}
+-	dynamic	A2=f:1	SUMPRODUCT(--ISFORMULA(A1:A5))	1
+-	plain	A1=5;A2=f:1	ISFORMULA(A1:A3)	FALSE
+-	plain	A1=5;A2=f:1	ISFORMULA(A2:A3)	#VALUE!
+# ISREF: whether the argument is a reference, not what it holds
+-	plain	-	ISREF(A1)	TRUE
+-	plain	A1=5	ISREF(A1:B2)	TRUE
+-	plain	-	ISREF(Sheet2!A1)	TRUE
+-	plain	-	ISREF(5)	FALSE
+-	plain	-	ISREF("A1")	FALSE
+-	plain	A1=5	ISREF(A1+0)	FALSE
+-	plain	-	ISREF(#REF!)	FALSE
+-	plain	-	ISREF(NA())	FALSE
+-	plain	-	ISREF(INDIRECT("A1"))	TRUE
+-	plain	-	ISREF(INDEX(A1:B2,1,1))	TRUE
+-	plain	-	ISREF(IF(TRUE,A1,B1))	TRUE
+-	plain	-	ISREF(IF(TRUE,1,B1))	FALSE
+# FORMULATEXT: the formula as Excel shows it, with its =; #N/A for a cell without one; a range is its first cell
+-	plain	A1=f:1+1	FORMULATEXT(A1)	"=1+1"
+-	plain	A1=f:_xlfn.XLOOKUP(1,B1:B2,C1:C2)	FORMULATEXT(A1)	"=XLOOKUP(1,B1:B2,C1:C2)"
+-	plain	A1=f:SUM(B1:B3)	FORMULATEXT(A1:A3)	"=SUM(B1:B3)"
+-	plain	1!B2=f:Sheet1!$A$1*2	FORMULATEXT(Sheet2!B2)	"=Sheet1!$A$1*2"
+-	plain	A1=5	FORMULATEXT(A1)	#N/A
+-	plain	-	FORMULATEXT(A1)	#N/A
+-	plain	-	FORMULATEXT(5)	#VALUE!
+-	plain	-	FORMULATEXT("A1")	#VALUE!
 # ISERROR and ISNA
 -	plain	A1=#N/A	ISERROR(A1)	TRUE
 -	plain	-	ISERROR(1/0)	TRUE

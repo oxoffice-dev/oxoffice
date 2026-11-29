@@ -1,17 +1,28 @@
 //! Information: what a value is.
 
-use oxoffice_xlsx_formula::{ErrorValue, Expr};
+use oxoffice_xlsx_formula::{ErrorValue, Expr, move_references, to_displayed};
 
-use super::{lifted, operand, row, value_of};
-use crate::eval::{Eval, Operand, Res};
+use super::{error_of, lifted, operand, row, value_of};
+use crate::SkipReason;
+use crate::eval::{Abort, Eval, Operand, Res};
 use crate::registry::{Arg, ArgKind, Body, FunctionDef, Registry};
-use crate::value::Value;
+use crate::source::{CellAddress, FormulaKind};
+use crate::value::{MAX_ARRAY, Value};
 
 pub(super) fn register(registry: &mut Registry) {
-    let rows: [(&'static str, usize, crate::registry::Eager); 7] = [
+    let rows: [(&'static str, usize, crate::registry::Eager); 9] = [
         ("ISBLANK", 1, |_, a| test(a, |v| matches!(v, Value::Empty))),
         ("ISERROR", 1, |_, a| {
             test(a, |v| matches!(v, Value::Error(_)))
+        }),
+        ("ISERR", 1, |_, a| {
+            test(
+                a,
+                |v| matches!(v, Value::Error(error) if *error != ErrorValue::Na),
+            )
+        }),
+        ("ISNONTEXT", 1, |_, a| {
+            test(a, |v| !matches!(v, Value::Text(_)))
         }),
         ("ISNA", 1, |_, a| {
             test(a, |v| matches!(v, Value::Error(ErrorValue::Na)))
@@ -37,6 +48,122 @@ pub(super) fn register(registry: &mut Registry) {
         });
     }
     row(registry, ("N", 1, 1), &[ArgKind::Any], Body::Lazy(n));
+    row(
+        registry,
+        ("ISFORMULA", 1, 1),
+        &[ArgKind::Any],
+        Body::Lazy(is_formula),
+    );
+    row(
+        registry,
+        ("ISREF", 1, 1),
+        &[ArgKind::Any],
+        Body::Lazy(is_ref),
+    );
+    row(
+        registry,
+        ("FORMULATEXT", 1, 1),
+        &[ArgKind::Any],
+        Body::Lazy(formula_text),
+    );
+}
+
+/// The cells a reference argument names, when it is one area: a value that is
+/// not a reference is `#VALUE!` (an error stays itself).
+fn one_area(operand: Operand) -> Result<(usize, crate::source::Area), ErrorValue> {
+    match operand {
+        Operand::Ref(areas) => match areas.as_slice() {
+            [(sheet, area)] => Ok((*sheet, *area)),
+            _ => Err(ErrorValue::Value),
+        },
+        Operand::Value(Value::Error(error)) => Err(error),
+        Operand::Value(_) => Err(ErrorValue::Value),
+    }
+}
+
+/// `ISFORMULA`: whether the cell holds a formula, one a spill or an array
+/// formula fills included. A range gives one answer per cell where an array
+/// is kept whole, else the cell that crosses the formula's own row or column.
+fn is_formula(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
+    let given = operand(eval, args.first())?;
+    let (sheet, area) = match one_area(given) {
+        Ok(found) => found,
+        Err(error) => return error_of(error),
+    };
+    if area.is_cell() {
+        let holds = eval.holds_formula(sheet, area.first_row, area.first_column);
+        return value_of(Value::Bool(holds));
+    }
+    if !eval.array_mode() {
+        return match eval.crossing(area) {
+            Some((row, column)) => value_of(Value::Bool(eval.holds_formula(sheet, row, column))),
+            None => error_of(ErrorValue::Value),
+        };
+    }
+    let (rows, columns) = (area.rows() as usize, area.columns() as usize);
+    if rows.saturating_mul(columns) > MAX_ARRAY {
+        return Err(Abort(SkipReason::TooLarge));
+    }
+    let mut data = Vec::with_capacity(rows * columns);
+    for row in 0..rows {
+        for column in 0..columns {
+            let (row, column) = (
+                area.first_row + row as u32,
+                area.first_column + column as u32,
+            );
+            data.push(Value::Bool(eval.holds_formula(sheet, row, column)));
+        }
+    }
+    value_of(Value::array(rows, columns, data))
+}
+
+/// `ISREF`: whether the argument is a reference (to cells, by a name, by
+/// `INDIRECT`, `OFFSET`...), not what it holds.
+fn is_ref(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
+    let given = operand(eval, args.first())?;
+    value_of(Value::Bool(matches!(given, Operand::Ref(_))))
+}
+
+/// `FORMULATEXT`: the formula of a cell as Excel displays it, with its `=`;
+/// `#N/A` for a cell with none. A range gives its first cell. What this does
+/// not know how to write (the formula an array or a data table holds, the
+/// part of a table's row `[@Col]`) keeps the old value.
+fn formula_text(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
+    let given = operand(eval, args.first())?;
+    let (sheet, area) = match one_area(given) {
+        Ok(found) => found,
+        Err(error) => return error_of(error),
+    };
+    let at = CellAddress::new(sheet, area.first_row, area.first_column);
+    let unknown = |what: &str| Err(Abort(SkipReason::Unsupported(what.to_owned())));
+    let Some(formula) = eval.run.source.formula(at) else {
+        return if eval.holds_formula(sheet, at.row, at.column) {
+            unknown("FORMULATEXT of a cell an array fills")
+        } else {
+            error_of(ErrorValue::Na)
+        };
+    };
+    let text = match &formula.kind {
+        FormulaKind::Plain | FormulaKind::Dynamic { .. } => formula.text.to_string(),
+        FormulaKind::Shared { master } => {
+            let moved = move_references(
+                &formula.text,
+                i64::from(at.row) - i64::from(master.row),
+                i64::from(at.column) - i64::from(master.column),
+            );
+            match moved {
+                Ok(text) => text,
+                Err(_) => return unknown("FORMULATEXT of a formula it cannot read"),
+            }
+        }
+        FormulaKind::Array { .. } | FormulaKind::DataTable => {
+            return unknown("FORMULATEXT of an array formula");
+        }
+    };
+    if text.contains("[#This Row]") {
+        return unknown("FORMULATEXT of a formula with a table's row");
+    }
+    value_of(Value::Text(format!("={}", to_displayed(&text))))
 }
 
 /// `N`: a number is itself, `TRUE` is 1, text and an empty cell are 0, an
