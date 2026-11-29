@@ -10,6 +10,7 @@ from . import CellError
 _Path = str | os.PathLike[str]
 _Value = float | str | bool | CellError | None
 _CellAddress = str | tuple[int, int]
+_RunParts = dict[str, bool | float | str]
 _Input = (
     float
     | int
@@ -496,6 +497,22 @@ class Worksheet:
         hold; ``TypeError`` for another type. A refusal changes nothing.
         """
 
+    def set_rich_text(self, cell: _CellAddress, runs: Iterable[RichRun | str | tuple[str, _RunParts]]) -> None:
+        """Writes rich text into ``cell``, keeping its style.
+
+        ``runs`` lists the runs: a ``RichRun`` (what ``Cell.runs`` gives, with its colour source, ``family``, ``charset``
+        and ``scheme``, so ``ws.set_rich_text(c, cell.runs)`` copies rich text), a ``str`` (shown in the cell's font),
+        or a ``(text, parts)`` pair, ``parts`` a dict of ``bold``, ``italic``, ``strike``, ``underline`` (``True``, or
+        ``"double"``...), ``vertical_align`` (``"superscript"`` or ``"subscript"``), ``font_name``, ``font_size`` (1 to
+        409), ``font_color`` (``"RRGGBB"``), ``family`` (0 to 14), ``charset`` (0 to 255) and ``scheme`` (``"major"``,
+        ``"minor"``, ``"none"``): ``ws.set_rich_text("A1", ["plain ", ("bold red", {"bold": True, "font_color": "C00000"})])``.
+        A part a run leaves out is not set. The text goes to the shared strings as one item with runs, reused when
+        identical; a run without text is dropped, and no text at all clears the cell as ``""`` does. The phonetic
+        runs of the string the cell held stay when the text is the same. ``set_value`` over a rich cell writes plain
+        text. A font Excel would not write raises ``ValueError`` (``TypeError`` for an unknown part or another type); a
+        cell ``set_value`` refuses raises ``XlsxError``. A refusal changes nothing.
+        """
+
     def set_formula(
         self, cell: _CellAddress, formula: str, *, stored: bool = False, spill: bool | str = False
     ) -> None:
@@ -920,6 +937,49 @@ class Cell:
     @property
     def duration(self) -> datetime.timedelta | None:
         """The number as a duration when its format shows one (``[h]:mm``, ``[mm]:ss``); ``None`` when negative."""
+
+    @property
+    def runs(self) -> list[RichRun]:
+        """The runs of a rich text cell (a shared string or an inline string with runs), each with the font parts it
+        names; ``[]`` for any other cell. ``value`` holds their text joined."""
+
+class RichRun:
+    """A run of rich text: its text and the font parts it names; a part it leaves out is not set (``False``,
+    ``None``), and the cell's font shows."""
+
+    def __init__(
+        self,
+        text: str,
+        *,
+        bold: bool = ...,
+        italic: bool = ...,
+        strike: bool = ...,
+        underline: bool | str = ...,
+        vertical_align: Literal["superscript", "subscript"] = ...,
+        font_name: str = ...,
+        font_size: float = ...,
+        font_color: str = ...,
+        family: int = ...,
+        charset: int = ...,
+        scheme: Literal["major", "minor", "none"] = ...,
+    ) -> None: ...
+    @property
+    def text(self) -> str: ...
+    @property
+    def font(self) -> Font:
+        """The font parts the run names; ``color`` is as the file says it (``source`` ``"rgb"``, ``"theme"``..)."""
+
+    @property
+    def family(self) -> int | None:
+        """The font family (``2`` for a sans serif font such as Calibri), or ``None``."""
+
+    @property
+    def charset(self) -> int | None:
+        """The character set (``1`` for the default one), or ``None``."""
+
+    @property
+    def scheme(self) -> Literal["major", "minor", "none"] | None:
+        """The theme font the run follows (``"minor"`` the body font), or ``None``."""
 
 class Recalculation:
     """What a calculation did."""

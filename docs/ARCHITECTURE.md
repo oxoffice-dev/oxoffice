@@ -141,7 +141,11 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   dissolves the shared formula groups it writes into (reading their rows
   once), and appends to the shared strings, the styles (records compared on
   what they say, an identical one reused, format.rs) and metadata.xml, each
-  created when the workbook lacks it, the reads seeing what it wrote; a
+  created when the workbook lacks it, the reads seeing what it wrote; rich
+  text (rich_text.rs) is read from a shared or inline string's `r` elements
+  into `RichRun`s (the font model of a style, through the styles) and
+  written as one `si` with runs, reused when its bytes are identical,
+  keeping the phonetics of the item the cell held when the text is the same; a
   save copies every part no edit changed, splices the staged rows and
   children into the sheet's source bytes, writes the workbook part with its
   new records and the parts edits appended to and, when the workbook holds

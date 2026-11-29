@@ -4,6 +4,7 @@
 
 mod comment;
 mod json;
+mod rich_text;
 
 mod edit;
 mod filter;
@@ -392,7 +393,12 @@ enum Command {
     /// null (the content cleared); {"cell": "D2", "formula": "B2*C2"} a
     /// formula, with "stored": true for the stored form and "spill": true for
     /// a spilling one; {"cell": "E2", "date": "2026-01-05"} a date, a date and
-    /// time or a time; {"range": "A1:F1", "style": {"bold": true, "fill":
+    /// time or a time; {"cell": "B3", "rich_text": ["plain ", {"text": "bold
+    /// red", "bold": true, "font_color": "C00000"}]} rich text, each run a
+    /// string or its text with the parts of a run's font (bold, italic,
+    /// underline, strike, vertical_align, font_name, font_size, font_color,
+    /// family, charset, scheme);
+    /// {"range": "A1:F1", "style": {"bold": true, "fill":
     /// "FFFF00"}} changes parts of the style (bold, italic, underline,
     /// strike, font_name, font_size, font_color, fill, border, border_color,
     /// horizontal, vertical, wrap_text, number_format); {"range": "C2:C8",
@@ -1763,7 +1769,10 @@ fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool) -> Result<
             "sheet": sheet.position() + 1,
             "name": sheet.name(),
             "range": reference,
-            "cells": cells.iter().map(json::full_cell).collect::<Vec<_>>(),
+            "cells": cells
+                .iter()
+                .map(|cell| rich_text::with_runs(cell, json::full_cell(cell)))
+                .collect::<Vec<_>>(),
             "merged": merged,
         }))?;
         writeln!(out, "{}", serde_json::to_string_pretty(&record)?)?;

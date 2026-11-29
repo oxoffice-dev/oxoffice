@@ -541,6 +541,7 @@ impl<'a> SheetReader<'a> {
             text: self.displayed(&value, format),
             datetime: self.datetime(&value, format),
             duration: duration(&value, format),
+            runs: self.runs(cell)?,
             formula: stored.as_deref().map(oxoffice_xlsx_formula::to_displayed),
             stored_formula: stored,
             formula_kind: kind,

@@ -27,19 +27,20 @@ impl CT_Rst {
         Element::parse(xml).map(CT_Rst)
     }
 
-    /// The text, runs joined, phonetic runs left out, escapes read.
+    /// The text, runs joined, phonetic runs left out, the escapes of each
+    /// `t` read on their own (an escape does not span two of them).
     pub fn plain_text(&self) -> String {
-        let mut stored = String::new();
+        let mut text = String::new();
         for child in self.0.elements() {
             if child.tag.is("t") {
-                stored.push_str(&child.text());
+                text.push_str(&xstring::decode(&child.text()));
             } else if child.tag.is("r") {
-                for text in child.elements_named("t") {
-                    stored.push_str(&text.text());
+                for part in child.elements_named("t") {
+                    text.push_str(&xstring::decode(&part.text()));
                 }
             }
         }
-        xstring::decode(&stored).into_owned()
+        text
     }
 
     /// Whether the text is in runs (`r`): rich text.
@@ -49,6 +50,14 @@ impl CT_Rst {
 
     /// An item holding `text` in one `t`, its elements under `prefix`.
     pub fn plain(prefix: &str, local: &str, text: &str) -> Self {
+        let mut item = Element::new(&qualified(prefix, local));
+        item.children
+            .push(Node::Element(Self::text_element(prefix, text)));
+        CT_Rst(item)
+    }
+
+    /// A `t` holding `text`, escapes written, its edge spaces kept.
+    pub fn text_element(prefix: &str, text: &str) -> Element {
         let stored = xstring::encode(text);
         let mut t = Element::new(&qualified(prefix, "t"));
         let edge = |c: Option<char>| c.is_some_and(|c| matches!(c, ' ' | '\t' | '\n'));
@@ -58,9 +67,7 @@ impl CT_Rst {
         if !stored.is_empty() {
             t.children.push(Node::Text(stored.into_owned()));
         }
-        let mut item = Element::new(&qualified(prefix, local));
-        item.children.push(Node::Element(t));
-        CT_Rst(item)
+        t
     }
 }
 
@@ -184,9 +191,20 @@ impl SharedStrings {
         }
     }
 
+    /// The prefix the part's elements are written under.
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
     /// Appends an item holding `text` and gives its index.
     pub fn push_plain(&mut self, text: &str) -> usize {
-        self.added.push(CT_Rst::plain(&self.prefix, "si", text));
+        self.push_item(CT_Rst::plain(&self.prefix, "si", text))
+    }
+
+    /// Appends `item`, an `si` under [`SharedStrings::prefix`], and gives
+    /// its index.
+    pub fn push_item(&mut self, item: CT_Rst) -> usize {
+        self.added.push(item);
         self.len() - 1
     }
 
@@ -246,15 +264,18 @@ impl SharedStrings {
     }
 }
 
-/// Reads an `si` to its end: its plain text and whether it has runs.
+/// Reads an `si` to its end: its plain text, the escapes of each `t` read on
+/// their own, and whether it has runs.
 fn read_item(reader: &mut XmlSource<'_>, item: &Opened<'_>) -> Result<(String, bool)> {
-    let (mut stored, mut rich) = (String::new(), false);
+    let (mut text, mut rich) = (String::new(), false);
     if item.empty {
-        return Ok((stored, rich));
+        return Ok((text, rich));
     }
     loop {
         match reader.next_child()? {
-            Child::Element(text) if text.is("t") => stored.push_str(&reader.text(&text)?),
+            Child::Element(part) if part.is("t") => {
+                text.push_str(&xstring::decode(&reader.text(&part)?));
+            }
             Child::Element(run) if run.is("r") => {
                 rich = true;
                 if run.empty {
@@ -262,8 +283,8 @@ fn read_item(reader: &mut XmlSource<'_>, item: &Opened<'_>) -> Result<(String, b
                 }
                 loop {
                     match reader.next_child()? {
-                        Child::Element(text) if text.is("t") => {
-                            stored.push_str(&reader.text(&text)?);
+                        Child::Element(part) if part.is("t") => {
+                            text.push_str(&xstring::decode(&reader.text(&part)?));
                         }
                         Child::Element(other) => {
                             reader.finish(&other)?;
@@ -277,7 +298,7 @@ fn read_item(reader: &mut XmlSource<'_>, item: &Opened<'_>) -> Result<(String, b
                 reader.finish(&other)?;
             }
             Child::Raw(_) => {}
-            Child::End(_) => return Ok((xstring::decode(&stored).into_owned(), rich)),
+            Child::End(_) => return Ok((text, rich)),
         }
     }
 }

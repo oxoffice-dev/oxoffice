@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 
 use oxoffice_xlsx::{Cell, Comment, Value};
 
+use crate::rich_text::PyRichRun;
 use crate::style::PyStyle;
 
 /// What turns cell values into Python objects: `float`, `str`, `bool`,
@@ -168,6 +169,13 @@ impl PyCell {
             .getattr("timedelta")?
             .call((), Some(&kwargs))
             .map(Some)
+    }
+
+    /// The runs of a rich text cell, each with the font parts it names;
+    /// empty for any other cell.
+    #[getter]
+    fn runs(&self) -> Vec<PyRichRun> {
+        self.inner.runs.iter().map(PyRichRun::from).collect()
     }
 
     fn __repr__(&self) -> String {
