@@ -440,6 +440,8 @@ pub(crate) enum StyleChange {
     Remove,
     /// The patch of the call.
     Patch,
+    /// This cell format record, which the workbook already has.
+    Set(u32),
 }
 
 /// What a write does to one cell.
@@ -2178,6 +2180,8 @@ impl WorksheetMut<'_> {
         enum Change<'c> {
             Default,
             Same,
+            /// A record the workbook has.
+            Exact(u32),
             Patched(Option<&'c str>),
         }
         let mut changes = Vec::with_capacity(writes.len());
@@ -2185,6 +2189,7 @@ impl WorksheetMut<'_> {
             changes.push(match (write.style, write.date_code) {
                 (StyleChange::Remove, _) => Change::Default,
                 (StyleChange::Patch, _) => Change::Patched(None),
+                (StyleChange::Set(s), _) => Change::Exact(s),
                 (StyleChange::Keep, Some(code))
                     if self.workbook.style_table()?.get(old).style.number_format == "General" =>
                 {
@@ -2210,6 +2215,10 @@ impl WorksheetMut<'_> {
                 }
                 Change::Same => {
                     styles.push(Some(old));
+                    continue;
+                }
+                Change::Exact(s) => {
+                    styles.push(Some(s));
                     continue;
                 }
                 Change::Patched(code) => code,

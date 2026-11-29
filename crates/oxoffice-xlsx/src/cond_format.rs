@@ -593,6 +593,17 @@ impl Workbook {
                 "a conditional format changes font effects and colour, fill, the sides of the border and number format: not the font, its size, the alignment or a diagonal border".to_owned(),
             ));
         }
+        if patch.font_vertical_align.is_some()
+            || patch.locked.is_some()
+            || patch.hidden.is_some()
+            || !patch.reset.is_empty()
+            || patch.fill.as_deref() == Some("none")
+            || patch.font_color.as_deref() == Some("auto")
+        {
+            return Err(Error::Refused(
+                "a conditional format writes colours, not \"none\" or \"auto\", nor a font vertical alignment, the protection of a cell or a reset".to_owned(),
+            ));
+        }
         self.styles_xml()?.ok_or_else(|| {
             Error::Refused("the workbook has no styles part, where a format is written".to_owned())
         })?;

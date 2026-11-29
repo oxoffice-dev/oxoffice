@@ -22,7 +22,7 @@ use pyo3::types::{PyBytes, PyList, PyTuple};
 
 use oxoffice_xlsx::{
     Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, Orientation, PageSetupPatch, SaveOptions,
-    StylePatch, Target,
+    StylePart, StylePatch, Target,
 };
 
 use crate::cell::{PyCell, PyComment, Values};
@@ -100,6 +100,26 @@ fn datetime_argument(
         second: part("second").unwrap_or(0),
         millisecond: part("microsecond").unwrap_or(0) / 1000,
     }))
+}
+
+/// The parts a `reset` names: a list of their names, not one string.
+fn style_parts(value: &Bound<'_, PyAny>) -> PyResult<Vec<StylePart>> {
+    let names = StylePart::ALL.map(StylePart::as_str).join(", ");
+    if value.is_instance_of::<pyo3::types::PyString>() {
+        return Err(PyValueError::new_err(format!(
+            "reset is a list of the parts to put back ({names}), not one string"
+        )));
+    }
+    let list = value.extract::<Vec<String>>().map_err(|_| {
+        PyTypeError::new_err(format!("reset is a list of the parts to put back: {names}"))
+    })?;
+    list.iter()
+        .map(|name| {
+            StylePart::parse(name).ok_or_else(|| {
+                PyValueError::new_err(format!("reset names {name:?} but a part is one of {names}"))
+            })
+        })
+        .collect()
 }
 
 /// The A1 text of a cell given as text or as a 0-based `(row, column)`.
@@ -1457,7 +1477,8 @@ impl PyWorksheet {
         border_bottom_color = None, border_diagonal_color = None,
         border_diagonal_up = None, border_diagonal_down = None,
         horizontal = None, vertical = None, wrap_text = None, shrink_to_fit = None,
-        indent = None, text_rotation = None, reading_order = None, number_format = None
+        indent = None, text_rotation = None, reading_order = None, number_format = None,
+        font_vertical_align = None, locked = None, hidden = None, reset = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn set_style(
@@ -1494,7 +1515,12 @@ impl PyWorksheet {
         text_rotation: Option<i64>,
         reading_order: Option<i64>,
         number_format: Option<String>,
+        font_vertical_align: Option<String>,
+        locked: Option<bool>,
+        hidden: Option<bool>,
+        reset: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let reset = reset.map(style_parts).transpose()?.unwrap_or_default();
         let font_size = font_size
             .map(|size| number_argument(size, "font_size", "points"))
             .transpose()?;
@@ -1546,8 +1572,25 @@ impl PyWorksheet {
             text_rotation,
             reading_order,
             number_format,
+            font_vertical_align,
+            locked,
+            hidden,
+            reset,
         };
         self.edit(py, |sheet| sheet.set_style(range, &patch))
+    }
+
+    /// Gives every cell of `to_range` the whole style of the cell `from_cell`
+    /// (`"A1"`, or `"Template!A1"` and `"'My Sheet'!A1"` for another sheet of
+    /// this workbook).
+    fn copy_style(
+        &self,
+        py: Python<'_>,
+        from_cell: &Bound<'_, PyAny>,
+        to_range: &str,
+    ) -> PyResult<()> {
+        let from = cell_argument(from_cell)?;
+        self.edit(py, |sheet| sheet.copy_style(&from, to_range))
     }
 
     /// Writes a CSV from the cell `at` (`"B3"` or a 0-based `(row,

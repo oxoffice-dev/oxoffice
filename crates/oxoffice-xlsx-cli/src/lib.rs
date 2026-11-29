@@ -14,6 +14,7 @@ mod objects;
 mod render;
 mod sheet_setup;
 mod sort;
+mod style_copy;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -413,9 +414,17 @@ enum Command {
     /// border_left, border_right, border_top, border_bottom, border_diagonal
     /// (each with _color; border_diagonal_up, border_diagonal_down),
     /// horizontal, vertical, wrap_text, shrink_to_fit, indent, text_rotation,
-    /// reading_order, number_format); {"range": "C2:C8",
+    /// reading_order, number_format, font_vertical_align (superscript,
+    /// subscript, baseline), locked, hidden; "fill": "none" takes the fill
+    /// away, "font_color": "auto" puts the automatic colour back, and "reset":
+    /// ["alignment", "border"] puts whole parts back to their default before
+    /// the other keys are written: font, fill, border, alignment, protection,
+    /// number_format); {"range": "C2:C8",
     /// "number_format": "0.00"} sets the number format; {"range": "A20:B30",
-    /// "clear": "contents"} clears contents, formats or all. A style of a
+    /// "clear": "contents"} clears contents, formats or all; {"copy_style":
+    /// "Template!A1", "to": "B2:B10"} gives the cells of "to" the whole style of
+    /// a cell of this workbook (a sheet other than the entry's with its name
+    /// before "!"), the same record, no value touched. A style of a
     /// range of cells writes at most 1,000,000 of them, of whole rows at most
     /// 100,000 rows; a clear of formats writes at most 1,000,000 cells under a
     /// styled row or column.

@@ -107,6 +107,44 @@ def test_set_style_takes_the_keywords_of_one_border_side_and_the_alignment_parts
         ws.set_style("A1", border_top_color="FF0000")
 
 
+def test_set_style_puts_parts_back_and_copy_style_gives_a_cell_style_to_a_range():
+    wb = oxlsx.Workbook(sheets=["Data", "Template sheet"])
+    data, template = wb.sheets
+    template.set_value("A1", 1.5)
+    template.set_style(
+        "A1", bold=True, fill="FFFF00", font_color="C00000", font_vertical_align="superscript",
+        locked=False, hidden=True, number_format="0.00",
+    )
+    style = template.cell("A1").style
+    assert (style.font.vertical_align, style.protection.locked, style.protection.hidden) == ("superscript", False, True)
+    template.set_style("A1", fill="none", font_color="auto", font_vertical_align="baseline", locked=True)
+    style = template.cell("A1").style
+    assert (style.fill.pattern, style.font.color.source, style.font.vertical_align) == ("none", "auto", None)
+    assert (style.font.bold, style.protection.locked, style.protection.hidden) == (True, True, True)
+    template.set_style("A1", reset=["font", "protection"], italic=True)
+    style = template.cell("A1").style
+    assert (style.font.bold, style.font.italic, style.protection.hidden, style.number_format) == (False, True, False, "0.00")
+
+    data.set_value("B2", 7)
+    data.set_style("B2", underline=True)
+    data.copy_style("'Template sheet'!A1", "B2:B3")
+    assert data.cell("B2").style == template.cell("A1").style == data.cell("B3").style
+    assert data.cell("B2").value == 7
+    data.copy_style((0, 0), "C:C")
+    assert data.cell("C5").style == data.cell("A1").style
+
+    with pytest.raises(ValueError, match='reset names "colour" but a part is one of font, fill'):
+        data.set_style("A1", reset=["colour"])
+    with pytest.raises(ValueError, match="reset is a list of the parts to put back"):
+        data.set_style("A1", reset="fill")
+    with pytest.raises(ValueError, match="is not a font vertical alignment"):
+        data.set_style("A1", font_vertical_align="up")
+    with pytest.raises(oxlsx.XlsxError, match="names another workbook"):
+        data.copy_style("[Other.xlsx]Data!A1", "B1")
+    with pytest.raises(ValueError, match="no sheet is named"):
+        data.copy_style("Nope!A1", "B1")
+
+
 def test_import_csv_takes_a_str_bytes_or_a_path(tmp_path):
     wb = oxlsx.Workbook()
     ws = wb.sheets[0]
