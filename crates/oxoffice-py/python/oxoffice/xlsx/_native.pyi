@@ -2,7 +2,7 @@
 
 import datetime
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Literal, overload
 
 from . import CellError
@@ -256,6 +256,18 @@ class Workbook:
 
     def to_encrypted_bytes(self, password: str, *, drop_cached_values: bool = False) -> bytes:
         """The bytes of the workbook protected by ``password``."""
+
+    @property
+    def core_properties(self) -> CoreProperties:
+        """The document properties: title, subject, author, keywords, comments and the dates."""
+
+    @property
+    def app_properties(self) -> AppProperties:
+        """The application properties: the producer, the manager and the company."""
+
+    @property
+    def custom_properties(self) -> CustomProperties:
+        """The custom properties, by name."""
 
 class Worksheet:
     """A sheet of a workbook, valid through every edit of the workbook."""
@@ -1754,3 +1766,131 @@ class ConditionalFormat:
     @property
     def style(self) -> dict[str, bool | str]:
         """What the rule changes: only the parts it sets."""
+
+class CoreProperties:
+    """The core properties of a workbook (``docProps/core.xml``), as those of a presentation.
+
+    A text reads as ``""`` when unset and is removed when set to ``None`` or ``""``; one holds at most
+    255 characters. A date is an aware UTC ``datetime`` (a naive one is taken as UTC). A save never changes
+    ``modified`` or ``last_modified_by``: set them. A workbook without the part gets it on the first set.
+    """
+
+    @property
+    def author(self) -> str: ...
+    @author.setter
+    def author(self, value: str | None) -> None: ...
+    @property
+    def category(self) -> str: ...
+    @category.setter
+    def category(self, value: str | None) -> None: ...
+    @property
+    def comments(self) -> str: ...
+    @comments.setter
+    def comments(self, value: str | None) -> None: ...
+    @property
+    def content_status(self) -> str: ...
+    @content_status.setter
+    def content_status(self, value: str | None) -> None: ...
+    @property
+    def created(self) -> datetime.datetime | None: ...
+    @created.setter
+    def created(self, value: datetime.datetime | None) -> None: ...
+    @property
+    def identifier(self) -> str: ...
+    @identifier.setter
+    def identifier(self, value: str | None) -> None: ...
+    @property
+    def keywords(self) -> str: ...
+    @keywords.setter
+    def keywords(self, value: str | None) -> None: ...
+    @property
+    def language(self) -> str: ...
+    @language.setter
+    def language(self, value: str | None) -> None: ...
+    @property
+    def last_modified_by(self) -> str: ...
+    @last_modified_by.setter
+    def last_modified_by(self, value: str | None) -> None: ...
+    @property
+    def last_printed(self) -> datetime.datetime | None: ...
+    @last_printed.setter
+    def last_printed(self, value: datetime.datetime | None) -> None: ...
+    @property
+    def modified(self) -> datetime.datetime | None: ...
+    @modified.setter
+    def modified(self, value: datetime.datetime | None) -> None: ...
+    @property
+    def revision(self) -> int: ...
+    @revision.setter
+    def revision(self, value: int | None) -> None: ...
+    @property
+    def subject(self) -> str: ...
+    @subject.setter
+    def subject(self, value: str | None) -> None: ...
+    @property
+    def title(self) -> str: ...
+    @title.setter
+    def title(self, value: str | None) -> None: ...
+    @property
+    def version(self) -> str: ...
+    @version.setter
+    def version(self, value: str | None) -> None: ...
+
+class AppProperties:
+    """The application properties of a workbook (``docProps/app.xml``).
+
+    What the producer wrote is read; the manager and the company are set (``None`` or ``""`` removes
+    them). The custom properties of a Strict Open XML workbook read as none and are not edited
+    (``XlsxError``).
+    """
+
+    @property
+    def template(self) -> str | None: ...
+    @property
+    def application(self) -> str | None: ...
+    @property
+    def application_version(self) -> str | None: ...
+    @property
+    def manager(self) -> str | None: ...
+    @manager.setter
+    def manager(self, value: str | None) -> None: ...
+    @property
+    def company(self) -> str | None: ...
+    @company.setter
+    def company(self, value: str | None) -> None: ...
+
+class CustomFileTime:
+    """A date held by a custom property: an RFC 3339 text with its zone, such as ``2026-12-01T00:00:00Z``."""
+
+    def __init__(self, value: str) -> None: ...
+    @property
+    def value(self) -> str: ...
+
+class CustomProperty:
+    """One custom property. ``kind`` is ``lpstr``, ``lpwstr``, ``i4``, ``r8``, ``bool``, ``filetime``, ``empty`` or ``raw``."""
+
+    @property
+    def name(self) -> str | None: ...
+    @property
+    def pid(self) -> int: ...
+    @property
+    def fmtid(self) -> str: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def value(self) -> str | int | float | bool | CustomFileTime | bytes | None: ...
+
+class CustomProperties:
+    """The custom properties of a workbook (``docProps/custom.xml``), by name.
+
+    A value is a string, an ``int`` of 32 bits, a finite ``float``, a ``bool``, a ``CustomFileTime`` or a
+    ``datetime`` (a date; a naive one is taken as UTC), or ``None``. A property that exists keeps its place and
+    its identity; a new one is appended, and a workbook without the part gets it.
+    """
+
+    def __len__(self) -> int: ...
+    def __iter__(self) -> Iterator[CustomProperty]: ...
+    def get(self, name: str) -> CustomProperty | None: ...
+    def set(self, name: str, value: str | int | float | bool | datetime.datetime | CustomFileTime | None) -> None: ...
+    def delete(self, name: str) -> None:
+        """Removes ``name``; one the workbook lacks is nothing to remove."""

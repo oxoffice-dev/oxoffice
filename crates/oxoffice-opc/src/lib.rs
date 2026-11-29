@@ -9,6 +9,8 @@
 //!   signature graph around it
 //! - Telling what a compound file holds, so that a facade refuses a legacy
 //!   or password-protected file by name
+//! - Editing the core, application and custom property parts in place
+//!   ([`properties`])
 
 pub mod compound;
 pub mod content_types;
@@ -17,6 +19,7 @@ pub mod embedded;
 mod encryption;
 mod error;
 mod package;
+pub mod properties;
 pub mod relationship;
 #[cfg(feature = "digital-signatures")]
 mod signature;

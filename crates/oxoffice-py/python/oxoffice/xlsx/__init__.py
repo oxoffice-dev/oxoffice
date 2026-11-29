@@ -47,6 +47,14 @@ and the frozen panes::
     data.freeze_panes("A2")
     wb.save("new.xlsx")
 
+Set the document properties, as on a presentation::
+
+    wb.core_properties.title = "Q3 budget"
+    wb.core_properties.author = "Ada"
+    wb.app_properties.company = "Acme"
+    wb.custom_properties.set("Project", "Falcon")      # a str, an int, a float, a bool or a date
+    wb.custom_properties.delete("Old")
+
 Cells are snapshots read by address. Positions are 0-based, like every index
 of the oxoffice packages; A1 references are the spreadsheet's own, from 1.
 """
@@ -87,6 +95,7 @@ from typing import Any as _Any  # noqa: E402
 
 from ._native import (  # noqa: E402
     Alignment,
+    AppProperties,
     AutoFilter,
     Border,
     BorderSide,
@@ -96,6 +105,10 @@ from ._native import (  # noqa: E402
     ColumnFilter,
     Comment,
     ConditionalFormat,
+    CoreProperties,
+    CustomFileTime,
+    CustomProperties,
+    CustomProperty,
     DefinedName,
     Fill,
     FilterOutcome,
@@ -129,6 +142,7 @@ from ._native import diff_json as _diff_json  # noqa: E402
 
 __all__ = [
     "Alignment",
+    "AppProperties",
     "AutoFilter",
     "Blanks",
     "Border",
@@ -143,6 +157,10 @@ __all__ = [
     "Comment",
     "CommentChange",
     "ConditionalFormat",
+    "CoreProperties",
+    "CustomFileTime",
+    "CustomProperties",
+    "CustomProperty",
     "DefinedName",
     "Diff",
     "DiffSummary",

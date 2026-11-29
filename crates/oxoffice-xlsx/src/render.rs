@@ -262,16 +262,6 @@ impl Workbook {
         Ok((printed, diagnostics))
     }
 
-    fn core_properties(&self) -> Option<oxoffice_core::core_properties::CoreProperties> {
-        let relationship = self
-            .package
-            .package_rels
-            .get_by_type(oxoffice_opc::relationship::rel_types::CORE_PROPERTIES)?;
-        let part = oxoffice_opc::OpcPackage::resolve_rel_target("/", &relationship.target);
-        let xml = self.package.get_part(&part)?;
-        oxoffice_core::core_properties::CoreProperties::from_xml(xml).ok()
-    }
-
     /// The workbook's theme, for its charts.
     fn render_theme(&self) -> Option<Arc<oxoffice_drawing::theme::CT_OfficeStyleSheet>> {
         let part = self.related_part(oxoffice_opc::relationship::rel_types::THEME)?;
@@ -307,10 +297,10 @@ impl Workbook {
     /// reads the system clock, as `calculate()` does), and `RAND` has a fixed
     /// seed.
     fn render_calc_options(&self, options: &RenderOptions) -> CalcOptions {
-        let date = options
-            .date
-            .clone()
-            .or_else(|| self.core_properties().and_then(|core| core.modified));
+        let date = options.date.clone().or_else(|| {
+            self.core_properties()
+                .and_then(|core| core.modified.clone())
+        });
         let now = date
             .as_deref()
             .and_then(oxoffice_xlsx_layout::parse_date)
@@ -470,7 +460,7 @@ impl Workbook {
             date: options
                 .date
                 .clone()
-                .or_else(|| core.and_then(|core| core.modified)),
+                .or_else(|| core.and_then(|core| core.modified.clone())),
             file_name,
             file_folder,
             theme: self.render_theme(),

@@ -309,7 +309,7 @@ impl Presentation {
             // go: no XML reader takes it written out.
             let held = source.and_then(|source| CoreProperties::from_xml(source).ok());
             let patched = source.zip(held.as_ref()).and_then(|(source, old)| {
-                crate::properties::patch_core_properties(source, old, properties).ok()
+                oxoffice_opc::properties::patch_core_properties(source, old, properties).ok()
             });
             let xml = match patched {
                 Some(xml) => xml,

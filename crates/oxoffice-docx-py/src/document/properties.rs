@@ -2,7 +2,7 @@
 
 use super::*;
 use oxoffice_py_support::core_properties::{
-    CORE_TEXT_LIMIT, datetime_to_w3cdtf, w3cdtf_to_datetime,
+    CORE_TEXT_LIMIT, datetime_to_w3cdtf, valid_custom_filetime, w3cdtf_to_datetime,
 };
 
 /// One text field of the native core-properties model.
@@ -11,72 +11,6 @@ use oxoffice_py_support::core_properties::{
 #[derive(Clone)]
 pub struct PyCustomFileTime {
     value: String,
-}
-
-fn valid_custom_filetime(value: &str) -> bool {
-    let b = value.as_bytes();
-    if b.len() < 20
-        || !b.is_ascii()
-        || b[4] != b'-'
-        || b[7] != b'-'
-        || b[10] != b'T'
-        || b[13] != b':'
-        || b[16] != b':'
-    {
-        return false;
-    }
-    let number = |start: usize, end: usize| -> Option<u32> {
-        b[start..end]
-            .iter()
-            .all(u8::is_ascii_digit)
-            .then(|| value[start..end].parse().ok())
-            .flatten()
-    };
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        number(0, 4),
-        number(5, 7),
-        number(8, 10),
-        number(11, 13),
-        number(14, 16),
-        number(17, 19),
-    ) else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if leap {
-                29
-            } else {
-                28
-            }
-        }
-        _ => return false,
-    };
-    if year == 0 || day == 0 || day > days || hour > 23 || minute > 59 || second > 59 {
-        return false;
-    }
-    let mut at = 19;
-    if b.get(at) == Some(&b'.') {
-        at += 1;
-        let start = at;
-        while b.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
-        }
-        if at == start {
-            return false;
-        }
-    }
-    if b.get(at) == Some(&b'Z') {
-        return at + 1 == b.len();
-    }
-    if !matches!(b.get(at), Some(b'+') | Some(b'-')) || at + 6 != b.len() || b[at + 3] != b':' {
-        return false;
-    }
-    number(at + 1, at + 3).is_some_and(|n| n <= 23)
-        && number(at + 4, at + 6).is_some_and(|n| n <= 59)
 }
 
 #[pymethods]

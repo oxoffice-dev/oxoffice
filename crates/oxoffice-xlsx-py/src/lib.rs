@@ -8,6 +8,7 @@ mod hyperlink;
 mod layout;
 mod objects;
 mod page_setup;
+mod properties;
 mod render;
 mod rich_text;
 mod sort;
@@ -924,6 +925,30 @@ impl PyWorkbook {
             })
             .map_err(|error| xlsx_to_pyerr(py, error))?;
         Ok(PyBytes::new(py, &bytes))
+    }
+
+    /// The core properties: title, subject, author, keywords, comments, dates.
+    #[getter]
+    fn core_properties(
+        slf: Py<Self>,
+        py: Python<'_>,
+    ) -> PyResult<Py<properties::PyCoreProperties>> {
+        properties::core(slf, py)
+    }
+
+    /// The application properties: the producer, the manager and the company.
+    #[getter]
+    fn app_properties(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<properties::PyAppProperties>> {
+        properties::app(slf, py)
+    }
+
+    /// The custom properties, by name.
+    #[getter]
+    fn custom_properties(
+        slf: Py<Self>,
+        py: Python<'_>,
+    ) -> PyResult<Py<properties::PyCustomProperties>> {
+        properties::custom(slf, py)
     }
 
     fn __repr__(&self) -> String {
@@ -2561,5 +2586,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     sort::register(module)?;
     objects::register(module)?;
     hyperlink::register(module)?;
+    properties::register(module)?;
     Ok(())
 }

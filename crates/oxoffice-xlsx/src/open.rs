@@ -111,6 +111,7 @@ impl Workbook {
             read: Default::default(),
             edit: Default::default(),
             calc: crate::recalc::CalcState::opened(asks_to_calculate, marked_current),
+            properties: Default::default(),
         })
     }
 }

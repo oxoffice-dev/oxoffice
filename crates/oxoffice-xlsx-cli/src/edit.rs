@@ -108,6 +108,8 @@ enum Operation {
         cell: String,
         operation: crate::comment::CommentOp,
     },
+    /// A document property of the workbook: core, application or custom.
+    Properties(crate::properties::PropertyOp),
     /// A name, a table, a validation or a conditional format.
     Object(crate::objects::ObjectOp),
     /// A hyperlink set or removed.
@@ -196,6 +198,17 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
         },
         Some(_) => Err("sheet is a name, or a number from 1".to_owned()),
     };
+    if let Some(operation) = crate::properties::parse(entry)? {
+        if entry.contains_key("sheet") {
+            return Err(
+                "sheet does not go with a document property: they are the workbook's".to_owned(),
+            );
+        }
+        return Ok(Edit {
+            sheet: None,
+            operation: Operation::Properties(operation),
+        });
+    }
     if let Some((cell, runs)) = crate::rich_text::parse(entry)? {
         return Ok(Edit {
             sheet: entry_sheet()?,
@@ -885,6 +898,11 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                 let name = named(workbook, sheet).map_err(refused)?;
                 workbook
                     .set_active_sheet(&name)
+                    .map_err(|e| refused(e.to_string()))?;
+            }
+            Operation::Properties(properties) => {
+                properties
+                    .apply(workbook)
                     .map_err(|e| refused(e.to_string()))?;
             }
             Operation::Object(object) if !object.on_sheet() => {
