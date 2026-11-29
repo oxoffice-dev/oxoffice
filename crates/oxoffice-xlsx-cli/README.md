@@ -7,7 +7,8 @@ built by the `oxoffice-cli` crate.
 
 - `oxoffice xlsx inspect FILE [--json]`: the sheets of a workbook (position,
   name, state, kind, used range), its date system and class; the JSON adds
-  each sheet's page setup. A file that is not a workbook is refused with a
+  each sheet's page setup and `used_range_including_styled`, the used range
+  with the cells that carry a style and no value. A file that is not a workbook is refused with a
   plain message naming the way out.
 - `oxoffice xlsx new -o FILE [--sheet NAME]... [--force] [--json]`: a new
   workbook, Calibri 11 under the Office 2013-2022 theme, the same bytes every

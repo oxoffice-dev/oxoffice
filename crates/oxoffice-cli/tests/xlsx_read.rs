@@ -334,6 +334,7 @@ fn cells_lists_the_styled_cells_with_no_value_only_with_styled() {
         json!([
             {"cell": "A1", "value": "Name"},
             {"range": "A2:B3", "style": {"border": "thin", "fill": "F2F2F2"}},
+            {"merge": "A2:B3"},
         ])
         .to_string(),
     )
@@ -359,6 +360,14 @@ fn cells_lists_the_styled_cells_with_no_value_only_with_styled() {
             &cells[0]["style"]["border"]["left"]["style"]
         ),
         (2, &json!("B2"), &json!("thin"))
+    );
+    // The merge over the empty body meets the rectangle that holds it, not
+    // the one clipped to the values.
+    let plain: Value =
+        serde_json::from_str(&stdout(&["xlsx", "cells", "--json", &table, "B:B"])).unwrap();
+    assert_eq!(
+        (&record["merged"], &plain["merged"]),
+        (&json!(["A2:B3"]), &json!([]))
     );
     let record: Value =
         serde_json::from_str(&stdout(&["xlsx", "inspect", "--json", &table])).unwrap();
