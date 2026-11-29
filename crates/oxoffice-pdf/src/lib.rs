@@ -31,10 +31,12 @@ pub fn render_to_pdf(layout: &LayoutResult) -> Vec<u8> {
 
 /// Render PDF bytes after preparing every contributing font exactly once.
 ///
-/// A missing or unembeddable selected instance returns an error before output.
-/// This normal PDF operation does not impose archival action or paint rules.
+/// A missing or unembeddable selected instance returns an error before output,
+/// except a face without outlines (a colour bitmap face): it is left out and
+/// the runs set in it draw nothing. This normal PDF operation does not impose
+/// archival action or paint rules.
 pub fn render_to_pdf_checked(layout: &LayoutResult) -> Result<Vec<u8>, PdfError> {
-    let prepared_fonts = font::prepare_fonts(layout)?;
+    let prepared_fonts = font::prepare_fonts(layout, false)?;
     Ok(writer::write_pdf_impl(layout, None, prepared_fonts))
 }
 

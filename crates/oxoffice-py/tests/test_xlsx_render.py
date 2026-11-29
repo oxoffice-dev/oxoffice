@@ -48,6 +48,18 @@ def test_the_images_are_drawn_from_the_fonts_the_caller_passed_like_the_pdf():
     assert wb.to_pdf(fonts=mono) != wb.to_pdf()
 
 
+def test_an_emoji_only_a_colour_bitmap_face_has_is_a_named_missing_glyph_not_a_refused_pdf():
+    # A face with pictures and no outlines (Noto Color Emoji) cannot be embedded: the PDF is written all the same.
+    fixtures = Path(__file__).resolve().parents[2] / "oxoffice-layout" / "tests" / "fixtures"
+    colour = [("Oxoffice Colour Emoji Test", (fixtures / "OxofficeColourEmojiTest.ttf").read_bytes())]
+    wb = oxlsx.Workbook(sheets=["Main"])
+    wb.sheets[0].set_value("A1", "\U0001F4DD memo")
+    pdf, messages = wb.to_pdf_with_diagnostics(fonts=colour, bundled_fonts_only=True)
+    assert pdf.startswith(b"%PDF-")
+    (message,) = [message for message in messages if "\U0001F4DD" in message]
+    assert message.startswith("Symbol and other text has no glyph in the fonts used and is drawn as empty boxes")
+
+
 def _with_header(date_code="&amp;D &amp;T"):
     """`review` with a header that prints the date, written into its first sheet."""
     import io

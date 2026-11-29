@@ -697,6 +697,16 @@ pub struct FontData {
     pub synthetic_italic: bool,
 }
 
+impl FontData {
+    /// Whether the face has outline glyphs (`glyf`, `CFF ` or `CFF2`), the
+    /// programs a PDF subsets and embeds: a colour bitmap face (`CBDT`) has
+    /// none and cannot be embedded.
+    pub fn draws_outlines(&self) -> bool {
+        ttf_parser::Face::parse(&self.data, self.face_index)
+            .is_ok_and(|face| crate::outline::has_outline_tables(&face))
+    }
+}
+
 /// Document metadata to pass through to PDF output.
 #[derive(Debug, Clone, Default)]
 pub struct DocumentMetadata {

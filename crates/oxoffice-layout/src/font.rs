@@ -692,10 +692,19 @@ fn host_family_coverage() -> std::sync::MutexGuard<'static, HostCoverage> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The Unicode codepoints a face maps, as sorted inclusive ranges.
+/// The Unicode codepoints a face maps and draws as outlines (see
+/// [`crate::outline`]), as sorted inclusive ranges: none for a face without
+/// outlines.
 fn coverage_ranges(face: &ttf_parser::Face<'_>) -> Arc<[(u32, u32)]> {
     let mut codepoints = Vec::new();
-    if let Some(cmap) = face.tables().cmap {
+    // Only a face with a bitmap strike beside its outlines needs a look at
+    // each glyph.
+    let every_glyph_drawn = crate::outline::maps_only_outlines(face);
+    if let Some(cmap) = face
+        .tables()
+        .cmap
+        .filter(|_| crate::outline::has_outline_tables(face))
+    {
         for subtable in cmap.subtables {
             if subtable.is_unicode() {
                 // A codepoint mapped to glyph 0 is missing, and a broken
@@ -705,6 +714,9 @@ fn coverage_ranges(face: &ttf_parser::Face<'_>) -> Arc<[(u32, u32)]> {
                         && subtable
                             .glyph_index(codepoint)
                             .is_some_and(|glyph| glyph.0 != 0)
+                        && (every_glyph_drawn
+                            || char::from_u32(codepoint)
+                                .is_some_and(|ch| crate::outline::face_draws_char(face, ch)))
                     {
                         codepoints.push(codepoint);
                     }
@@ -2451,7 +2463,9 @@ impl FontManager {
     /// The characters in `text` that the font at `idx` cannot draw.
     ///
     /// Whitespace and control characters are skipped: a font without a glyph
-    /// for a space is not a reason to go looking for another one.
+    /// for a space is not a reason to go looking for another one. A colour
+    /// bitmap face draws none of its characters as outlines, so all of them
+    /// are listed.
     fn uncovered(&self, idx: usize, text: &str) -> Vec<char> {
         let font = &self.fonts[idx];
         let Ok(face) = ttf_parser::Face::parse(&font.data, font.face_index) else {
@@ -2460,16 +2474,17 @@ impl FontManager {
         let mut seen = HashSet::new();
         text.chars()
             .filter(|&ch| !ch.is_whitespace() && !ch.is_control())
-            .filter(|&ch| face.glyph_index(ch).is_none())
+            .filter(|&ch| !crate::outline::face_draws_char(&face, ch))
             .filter(|&ch| seen.insert(ch))
             .collect()
     }
 
-    /// Whether the font at `idx` has a glyph for `ch`.
+    /// Whether the font at `idx` has a glyph for `ch` that it draws as an
+    /// outline: a colour bitmap face does not cover what its cmap maps.
     fn covers(&self, idx: usize, ch: char) -> bool {
         let font = &self.fonts[idx];
         ttf_parser::Face::parse(&font.data, font.face_index)
-            .map(|face| face.glyph_index(ch).is_some())
+            .map(|face| crate::outline::face_draws_char(&face, ch))
             .unwrap_or(false)
     }
 

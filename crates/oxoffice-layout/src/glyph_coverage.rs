@@ -101,7 +101,8 @@ fn sample_of(characters: &BTreeSet<char>) -> String {
 }
 
 /// One diagnostic per script whose characters a drawn run's font has no
-/// glyph for, so that they are drawn as empty boxes.
+/// glyph for, so that they are drawn as empty boxes (or, for a face without
+/// outlines, not drawn).
 ///
 /// The bundled fonts cover Latin, Greek, Cyrillic, Arabic, Hebrew,
 /// Devanagari and Thai, and only a few characters of Chinese, Japanese and
@@ -124,9 +125,6 @@ pub fn missing_glyph_diagnostics(
                 }
                 _ => return,
             };
-            if !glyphs.contains(&0) {
-                return;
-            }
             let Some(face) = parsed
                 .entry(font_id)
                 .or_insert_with(|| {
@@ -138,8 +136,15 @@ pub fn missing_glyph_diagnostics(
             else {
                 return;
             };
+            // A face without outlines (a colour bitmap face) draws none of
+            // its glyphs, however its cmap maps them, and one with a bitmap
+            // strike beside its outlines only those with an outline.
+            let only_outlines = crate::outline::maps_only_outlines(face);
+            if only_outlines && !glyphs.contains(&0) {
+                return;
+            }
             for character in text.chars().filter(|character| draws_a_glyph(*character)) {
-                if face.glyph_index(character).is_none() {
+                if !crate::outline::face_draws_char(face, character) {
                     missing
                         .entry(script_name(character))
                         .or_default()

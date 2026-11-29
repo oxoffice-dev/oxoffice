@@ -15,6 +15,10 @@ use oxoffice_layout::{
 
 const FALLBACK_TEST: &[u8] = include_bytes!("fixtures/OxofficeFallbackTest.otf");
 const NAMED_TEST: &[u8] = include_bytes!("fixtures/OxofficeNamedTest.otf");
+/// Outlines and an `sbix` strike: an outline for 猫, an empty glyph for 犬.
+const STRIKE_TEST: &[u8] = include_bytes!("fixtures/OxofficeStrikeTest.otf");
+/// A colour bitmap face (no outlines) mapping U+1F4DD and U+732B.
+const COLOUR_EMOJI_TEST: &[u8] = include_bytes!("fixtures/OxofficeColourEmojiTest.ttf");
 
 fn fallback_fonts(order: &[(&str, &[u8])]) -> Vec<FontFile> {
     order
@@ -445,4 +449,99 @@ fn the_bundled_only_diagnostic_names_the_switch_to_system_fonts() {
             && message.contains("WAY OUT"),
         "{message}"
     );
+}
+
+// A colour bitmap face (Noto Color Emoji) maps characters it has no outline
+// for: a renderer cannot fill it and a PDF cannot embed it, so it never
+// takes text, in the system tier or as a caller font, and a face with
+// outlines that has the character takes it instead.
+#[test]
+fn a_colour_bitmap_face_never_takes_a_character_an_outline_face_has() {
+    let tiers: [(&str, Vec<FontFile>, Vec<FontFile>); 2] = [
+        (
+            "system tier",
+            fallback_fonts(&[
+                ("Oxoffice Colour Emoji Test", COLOUR_EMOJI_TEST),
+                ("Oxoffice Fallback Test", FALLBACK_TEST),
+            ]),
+            Vec::new(),
+        ),
+        (
+            "caller font",
+            fallback_fonts(&[("Oxoffice Fallback Test", FALLBACK_TEST)]),
+            fallback_fonts(&[("Oxoffice Colour Emoji Test", COLOUR_EMOJI_TEST)]),
+        ),
+    ];
+    for (name, system, caller) in tiers {
+        let mut fonts = FontManager::new_with_fallback_fonts(&system).unwrap();
+        fonts.load_additional_fonts(&caller);
+
+        let cat = fonts
+            .resolve_font_for_text(Some("Calibri"), false, false, "猫")
+            .unwrap();
+        assert_eq!(family(&fonts, cat), "Oxoffice Fallback Test", "{name}");
+
+        // Asked for by name, the face stands aside for a face that draws the text.
+        let named = fonts
+            .resolve_font_for_text(Some("Oxoffice Colour Emoji Test"), false, false, "猫")
+            .unwrap();
+        assert_eq!(family(&fonts, named), "Oxoffice Fallback Test", "{name}");
+    }
+}
+
+// A character only a colour bitmap face maps is drawn as a missing glyph, and
+// a diagnostic names it.
+#[test]
+fn a_character_only_a_colour_bitmap_face_maps_is_a_missing_glyph_with_a_diagnostic() {
+    let mut fonts = FontManager::new_with_fallback_fonts(&fallback_fonts(&[(
+        "Oxoffice Colour Emoji Test",
+        COLOUR_EMOJI_TEST,
+    )]))
+    .unwrap();
+
+    let memo = fonts
+        .resolve_font_for_text(Some("Calibri"), false, false, "\u{1F4DD}")
+        .unwrap();
+    assert!(!fonts.is_system_fallback_font(memo));
+    assert_eq!(family(&fonts, memo), "Carlito");
+    assert_eq!(
+        fonts.shape_text(memo, "\u{1F4DD}", 12.0).unwrap().glyph_ids,
+        [0]
+    );
+
+    let page = page_with(&mut fonts, "\u{1F4DD}");
+    let diagnostics = glyph_coverage_diagnostics(&[page], &fonts, "WAY OUT");
+    let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("drawn as empty boxes")
+            && messages[0].contains("1 distinct character, such as \"\u{1F4DD}\"")
+            && messages[0].contains("WAY OUT"),
+        "{messages:?}"
+    );
+}
+
+// A face with outlines and a bitmap strike draws a character only when its
+// glyph has an outline: scanned before a plain outline face, it takes 猫 (an
+// outline) and leaves 犬 (a picture in the strike only) to the plain face.
+// Each row starts a manager, so that the system tier is scanned afresh.
+#[test]
+fn a_face_with_outlines_and_a_strike_takes_only_the_characters_it_draws_as_outlines() {
+    for (text, expected) in [
+        ("猫", "Oxoffice Strike Test"),
+        ("犬", "Oxoffice Fallback Test"),
+    ] {
+        let mut fonts = FontManager::new_with_fallback_fonts(&fallback_fonts(&[
+            ("Oxoffice Strike Test", STRIKE_TEST),
+            ("Oxoffice Fallback Test", FALLBACK_TEST),
+        ]))
+        .unwrap();
+
+        let id = fonts
+            .resolve_font_for_text(Some("Calibri"), false, false, text)
+            .unwrap();
+
+        assert_eq!(family(&fonts, id), expected, "{text}");
+        assert!(fonts.is_system_fallback_font(id), "{text}");
+    }
 }

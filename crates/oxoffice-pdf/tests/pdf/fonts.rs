@@ -1,5 +1,5 @@
 //! Embedded fonts: a font program is declared as the kind of outlines it
-//! holds, TrueType or CFF.
+//! holds, TrueType or CFF; a face without outlines is left out.
 
 use std::sync::Arc;
 
@@ -7,6 +7,7 @@ use lopdf::Dictionary;
 use oxoffice_layout::{
     Color, FontData, FontId, GlyphRun, LayoutResult, PageFrame, Point, PositionedElement,
 };
+use oxoffice_pdf::{PdfConformance, PdfError, PdfOptions};
 
 use crate::support::{PAGE_HEIGHT, PAGE_WIDTH, Pdf, layout, run};
 
@@ -166,4 +167,68 @@ fn top_dict(cff: &[u8]) -> &[u8] {
     let (_, _, names_end) = index(header);
     let (start, end, _) = index(names_end);
     &cff[start..end]
+}
+
+/// A colour bitmap face (`CBDT`/`CBLC`, no outlines), test data of the
+/// system fallback: it has a picture for U+1F4DD and nothing to embed.
+const BITMAP_FONT: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../oxoffice-layout/tests/fixtures/OxofficeColourEmojiTest.ttf"
+));
+
+/// A page drawing a run in Liberation Sans and the memo emoji in the bitmap face.
+fn bitmap_face_layout() -> LayoutResult {
+    let base = layout(vec![Vec::new()]);
+    let mut fonts = base.fonts.clone();
+    let bitmap = FontId(3);
+    fonts.push(FontData {
+        id: bitmap,
+        family: "Oxoffice Colour Emoji Test".to_owned(),
+        data: Arc::from(BITMAP_FONT),
+        face_index: 0,
+        bold: false,
+        italic: false,
+        variations: Vec::new(),
+        synthetic_bold: false,
+        synthetic_italic: false,
+    });
+    let face = ttf_parser::Face::parse(BITMAP_FONT, 0).unwrap();
+    let emoji = PositionedElement::Text(GlyphRun {
+        font_id: bitmap,
+        glyph_ids: vec![face.glyph_index('\u{1F4DD}').unwrap().0],
+        advances: vec![12.0],
+        text: "\u{1F4DD}".to_owned(),
+        ..match run("x", Point { x: 130.0, y: 100.0 }, 12.0) {
+            PositionedElement::Text(run) => run,
+            _ => unreachable!(),
+        }
+    });
+    let page = PageFrame::new(
+        1,
+        PAGE_WIDTH,
+        PAGE_HEIGHT,
+        vec![run("Liberation", Point { x: 72.0, y: 100.0 }, 12.0), emoji],
+    );
+    LayoutResult::new(vec![Arc::new(page)], fonts, None, Vec::new())
+}
+
+#[test]
+fn a_colour_bitmap_face_is_left_out_of_a_pdf_and_refused_by_an_archival_one() {
+    let layout = bitmap_face_layout();
+
+    for bytes in [
+        oxoffice_pdf::render_to_pdf(&layout),
+        oxoffice_pdf::render_to_pdf_checked(&layout).expect("the PDF is written"),
+    ] {
+        let read = Pdf::read(&bytes);
+        let fonts = cid_fonts(&read);
+        assert_eq!(fonts.len(), 1, "only the face with outlines is embedded");
+        assert!(fonts[0].0.contains("LiberationSans"), "{}", fonts[0].0);
+        assert_eq!(read.drawn_text(&read.page_content(0)), "Liberation");
+    }
+
+    assert_eq!(
+        oxoffice_pdf::render_to_pdf_with_options(&layout, PdfOptions::new(PdfConformance::PdfA2b)),
+        Err(PdfError::MissingEmbeddedFont { font_id: 3 })
+    );
 }
