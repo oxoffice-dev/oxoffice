@@ -243,7 +243,10 @@ enum Command {
     /// Normal font on Windows (7 pixels for Calibri 11 or Arial 10, 9 for
     /// Arial 12): exact for a file Windows Excel or oxoffice wrote, about 0.2
     /// character off for one Excel for Mac wrote; stored_width is the file's
-    /// value. Nothing is measured: the rendered size is not computed.
+    /// value. The digit of a Normal font other than Calibri, Cambria, Arial,
+    /// Times New Roman or Courier New (whose metrics are bundled) is the
+    /// fallback face's, an estimate. Nothing is measured: the rendered size
+    /// is not computed.
     Grid {
         file: PathBuf,
         /// A sheet, by name or number from 1 (repeatable; every worksheet by default)

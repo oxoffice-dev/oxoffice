@@ -3,10 +3,11 @@
 //! and a filter's hidden rows are told from the ones hidden by hand.
 
 use oxoffice_xlsx::{
-    ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat, Workbook, WorksheetMut,
+    ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat, StylePatch, Workbook,
+    WorksheetMut,
 };
 
-use crate::support::{corpus_bytes, package_parts, workbook_with_sheet, zip_of};
+use crate::support::{corpus_bytes, package_parts, part_text, workbook_with_sheet, zip_of};
 
 const MAIN: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
 
@@ -443,6 +444,60 @@ fn a_width_is_stored_on_the_digit_of_the_normal_font_so_every_pixel_width_can_be
             stored,
             Some(stored_on_seven_pixels(characters)),
             "{characters}"
+        );
+    }
+}
+
+#[test]
+fn a_column_the_sheet_does_not_write_is_given_the_default_width_of_the_normal_font() {
+    // Each Normal font, the stored width of a column no `col` names (8 characters and the
+    // padding up to a multiple of 8 pixels: 64 px of 7, 80 px of 9), and the cell a split 100
+    // points from the left puts first in the right pane: a column is 60 pt of 9 pixels and 48
+    // of 7, and the hidden column C is none (A and B are 96 pt of 7, so D starts it).
+    let table = [
+        ("Calibri", 11.0, 9.140625, "D1"),
+        ("Arial", 12.0, 8.88671875, "B1"),
+    ];
+    for (name, size, default, top_left) in table {
+        let font = format!("{name} {size}");
+        let mut workbook = workbook_with_normal_font(name, size);
+        let mut sheet = workbook.sheet_at_mut(0).unwrap();
+        // Hiding, grouping and styling a whole column write it at the default width.
+        sheet.hide_columns("C").unwrap();
+        sheet.group_columns("E").unwrap();
+        let bold = StylePatch {
+            bold: Some(true),
+            ..StylePatch::default()
+        };
+        sheet.set_style("G:G", &bold).unwrap();
+        // A width taken back leaves the column at the default.
+        sheet.set_column_width("I", 5.0).unwrap();
+        sheet.reset_column_width("I").unwrap();
+        sheet.split_panes(100.0, 0.0).unwrap();
+        let sheet = workbook.sheet_at(0).unwrap();
+        for (column, hidden, level, styled) in [
+            ("C", true, 0, false),
+            ("E", false, 1, false),
+            ("G", false, 0, true),
+        ] {
+            let run = sheet.column_dimension(column).unwrap();
+            assert_eq!(run.stored_width, Some(default), "{font}: {column}");
+            assert_eq!(
+                (run.hidden, run.outline_level, run.style != 0),
+                (hidden, level, styled),
+                "{font}: {column}"
+            );
+        }
+        let reset = sheet.column_dimension("I").unwrap();
+        assert_eq!(
+            (reset.stored_width, reset.custom_width),
+            (None, false),
+            "{font}"
+        );
+        let xml = part_text(&workbook.to_bytes().unwrap(), "xl/worksheets/sheet1.xml");
+        assert!(
+            xml.contains(&format!(r#"topLeftCell="{top_left}""#)),
+            "{font}: {xml}"
         );
     }
 }

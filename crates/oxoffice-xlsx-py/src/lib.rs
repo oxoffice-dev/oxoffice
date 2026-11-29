@@ -1003,6 +1003,9 @@ impl PyWorksheet {
     }
 
     /// Sets the width of columns, in characters of the Normal font's digit: `"B"`, or `"A:C"` for several.
+    /// The digit is exact for Calibri, Cambria, Arial, Times New Roman and
+    /// Courier New (their metrics are bundled); another Normal font takes the
+    /// digit of the fallback face, an estimate.
     fn set_column_width(
         &self,
         py: Python<'_>,

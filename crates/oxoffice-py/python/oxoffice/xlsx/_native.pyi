@@ -286,7 +286,10 @@ class Worksheet:
 
         The width is what Excel's Column Width box shows for the workbook's
         Normal font (counted on its digit at 96 dpi: 7 pixels for Calibri 11,
-        9 for Arial 12), above 0 and at most 255. A ``Length`` or a ``bool`` raises
+        9 for Arial 12), above 0 and at most 255. The digit is exact for
+        Calibri, Cambria, Arial, Times New Roman and Courier New, whose metrics
+        are bundled; any other Normal font takes the digit of the fallback face,
+        an estimate. A ``Length`` or a ``bool`` raises
         ``TypeError``, a width out of range or a span that is not columns
         ``ValueError``, a sheet that holds no cells ``XlsxError``.
         """

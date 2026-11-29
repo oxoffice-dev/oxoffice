@@ -102,7 +102,11 @@ impl WorksheetMut<'_> {
     /// Arial 12 9), from just above 0 to 255. The file stores it on whole
     /// pixels of that digit with the padding Excel adds (`20` is written
     /// `20.7109375` for a 7-pixel digit) and `customWidth`, so every pixel
-    /// width can be written; the `col` spans the
+    /// width can be written. The digit is measured on the bundled twin of
+    /// the Normal font that has the font's metrics (Calibri, Cambria, Arial,
+    /// Times New Roman and Courier New have one); any other Normal font takes
+    /// the digit of the fallback face, an estimate, and a build without the
+    /// `render` feature counts every font as 7 pixels. The `col` spans the
     /// columns cross are cut and keep their style and what else they say,
     /// except `bestFit`, which a width set by hand ends. A width of 0 hides
     /// a column, which is not written yet, and is refused.
