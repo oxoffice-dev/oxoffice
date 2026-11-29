@@ -19,6 +19,8 @@ pub struct Memory {
     /// The rows (sheet, 0-based row) hidden by hand, and those a filter hides.
     pub hidden_rows: Vec<(usize, u32)>,
     pub filtered_rows: Vec<(usize, u32)>,
+    /// The protected sheets.
+    pub protected_sheets: Vec<usize>,
 }
 
 pub fn at(reference: &str) -> CellAddress {
@@ -211,6 +213,10 @@ impl Source for Memory {
         self.merges
             .iter()
             .any(|(s, m)| *s == sheet && m.intersects(&area))
+    }
+
+    fn protected(&self, sheet: usize) -> bool {
+        self.protected_sheets.contains(&sheet)
     }
 }
 

@@ -124,10 +124,20 @@ fn is_ref(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     value_of(Value::Bool(matches!(given, Operand::Ref(_))))
 }
 
-/// `FORMULATEXT`: the formula of a cell as Excel displays it, with its `=`;
-/// `#N/A` for a cell with none. A range gives its first cell. What this does
-/// not know how to write (the formula an array or a data table holds, the
-/// part of a table's row `[@Col]`) keeps the old value.
+/// The most characters (UTF-16 units) of a formula `FORMULATEXT` shows: a
+/// longer one is `#N/A`.
+const MAX_SHOWN: usize = 8192;
+
+/// `FORMULATEXT`: the formula of a cell with its `=`, as the file stores it
+/// less the `_xlfn.` of future functions (a producer that does not write
+/// functions and references in capitals shows its own spelling: the formula
+/// crate has no printer of the canonical form); `#N/A` for a cell with none
+/// and for one over 8,192 characters. A range gives its first cell. What this
+/// does not know how to write keeps the old value: the formula an array or a
+/// data table holds, the part of a table's row `[@Col]`, and every formula of
+/// a protected sheet (Excel shows `#N/A` for a formula the cell's protection
+/// hides, and the source keeps no cell's protection: the old value is Excel's
+/// own, and never a formula it hides).
 fn formula_text(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
     let given = operand(eval, args.first())?;
     let (sheet, area) = match one_area(given) {
@@ -143,6 +153,9 @@ fn formula_text(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> 
             error_of(ErrorValue::Na)
         };
     };
+    if eval.run.source.protected(sheet) {
+        return unknown("FORMULATEXT on a protected sheet");
+    }
     let text = match &formula.kind {
         FormulaKind::Plain | FormulaKind::Dynamic { .. } => formula.text.to_string(),
         FormulaKind::Shared { master } => {
@@ -163,7 +176,11 @@ fn formula_text(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> 
     if text.contains("[#This Row]") {
         return unknown("FORMULATEXT of a formula with a table's row");
     }
-    value_of(Value::Text(format!("={}", to_displayed(&text))))
+    let shown = to_displayed(&text);
+    if shown.encode_utf16().count() > MAX_SHOWN {
+        return error_of(ErrorValue::Na);
+    }
+    value_of(Value::Text(format!("={shown}")))
 }
 
 /// `N`: a number is itself, `TRUE` is 1, text and an empty cell are 0, an

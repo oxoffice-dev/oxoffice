@@ -743,10 +743,12 @@ fn isformula_follows_the_formulas_an_edit_adds_and_removes() {
     }
 }
 
+// Proposed, Q45 is not answered yet: the cells a spill or an array formula
+// fills hold a formula (ISFORMULA TRUE), and FORMULATEXT of one is left out.
 #[test]
 fn isformula_is_true_in_the_cells_a_spill_and_an_array_formula_fill() {
-    let mut memory = Memory::new(&["Sheet1"]);
-    memory.set("A1=1;A2=2;A3=3");
+    let mut memory = Memory::new(&["Sheet1", "Sheet2"]);
+    memory.set("A1=1;A2=2;A3=3;A4=4;A5=5");
     memory.formula("C1", "A1:A3*10", FormulaKind::Dynamic { range: None });
     memory.formula(
         "E1",
@@ -755,11 +757,14 @@ fn isformula_is_true_in_the_cells_a_spill_and_an_array_formula_fill() {
             range: crate::memory::area("E1:E3"),
         },
     );
+    // A spill on the first sheet: its cells are not the second sheet's.
+    memory.formula("M1", "A1:A5*10", FormulaKind::Dynamic { range: None });
     for row in 1..=4 {
         memory.set(&format!(
             "G{row}=f:ISFORMULA(C{row});H{row}=f:ISFORMULA(E{row})"
         ));
     }
+    memory.set("1!K1=f:ISFORMULA(Sheet1!M4);1!K2=f:ISFORMULA(M4)");
     let (mut calc, _) = memory.calculate();
     let shown = |memory: &Memory, column: &str| -> Vec<String> {
         (1..=4)
@@ -768,6 +773,8 @@ fn isformula_is_true_in_the_cells_a_spill_and_an_array_formula_fill() {
     };
     assert_eq!(shown(&memory, "G"), ["TRUE", "TRUE", "TRUE", "FALSE"]);
     assert_eq!(shown(&memory, "H"), ["TRUE", "TRUE", "TRUE", "FALSE"]);
+    assert_eq!(show(&memory.get("1!K1")), "TRUE");
+    assert_eq!(show(&memory.get("1!K2")), "FALSE");
     // The cells a spill leaves are not its any more.
     let shorter = crate::FormulaSource {
         text: "A1:A2*10".into(),
@@ -784,25 +791,71 @@ fn isformula_is_true_in_the_cells_a_spill_and_an_array_formula_fill() {
 #[test]
 fn formulatext_moves_the_formula_of_a_shared_group_member_and_skips_what_it_cannot_write() {
     let mut memory = Memory::new(&["Sheet1"]);
-    memory.set("A1=1;A2=2;D1=f:FORMULATEXT(B1);D2=f:FORMULATEXT(B2);D3=f:FORMULATEXT(C1);D4=f:FORMULATEXT(C2)");
-    for row in 1..=2 {
+    memory.set("A1=1;A2=2");
+    // A shared group over two columns and two rows, master B1.
+    for cell in ["B1", "B2", "C1", "C2"] {
         memory.formula(
-            &format!("B{row}"),
-            "A1*2+$A$1",
+            cell,
+            "A1*2+$A$1+A$1",
             FormulaKind::Shared { master: at("B1") },
         );
     }
     memory.formula(
-        "C1",
+        "E1",
         "A1:A2",
         FormulaKind::Array {
-            range: crate::memory::area("C1:C2"),
+            range: crate::memory::area("E1:E2"),
         },
     );
+    for (row, cell) in ["B1", "B2", "C1", "C2", "E1", "E2"].iter().enumerate() {
+        memory.set(&format!("G{}=f:FORMULATEXT({cell})", row + 1));
+    }
     let (_, outcome) = memory.calculate();
-    assert_eq!(show(&memory.get("D1")), "\"=A1*2+$A$1\"");
-    assert_eq!(show(&memory.get("D2")), "\"=A2*2+$A$1\"");
-    // An array formula's text is shown in braces by Excel: not guessed.
+    let shown: Vec<String> = (1..=4)
+        .map(|row| show(&memory.get(&format!("G{row}"))))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "\"=A1*2+$A$1+A$1\"",
+            "\"=A2*2+$A$1+A$1\"",
+            "\"=B1*2+$A$1+B$1\"",
+            "\"=B2*2+$A$1+B$1\"",
+        ]
+    );
+    // An array formula's text is shown in braces by Excel: not guessed
+    // (proposed, Q45 is not answered yet).
     let skipped: Vec<String> = outcome.skipped.iter().map(|s| name(s.cell)).collect();
-    assert_eq!(skipped, ["D3", "D4"]);
+    assert_eq!(skipped, ["G5", "G6"]);
+}
+
+#[test]
+fn formulatext_is_n_a_for_a_formula_over_8192_characters_and_shows_one_at_the_limit() {
+    let mut memory = Memory::new(&["Sheet1", "Sheet2"]);
+    // `1+1+...+11` of 8,192 characters, and one more.
+    let at_limit = format!("{}11", "1+".repeat(4095));
+    let over = format!("{}111", "1+".repeat(4095));
+    assert_eq!((at_limit.len(), over.len()), (8192, 8193));
+    memory.formula("A1", &at_limit, FormulaKind::Plain);
+    memory.formula("A2", &over, FormulaKind::Plain);
+    memory.set("C1=f:FORMULATEXT(A1);C2=f:FORMULATEXT(A2)");
+    memory.calculate();
+    // (not assert_eq: a failure would print the whole text)
+    assert!(show(&memory.get("C1")) == format!("\"={at_limit}\""));
+    assert_eq!(show(&memory.get("C2")), "#N/A");
+}
+
+#[test]
+fn formulatext_on_a_protected_sheet_keeps_its_old_value() {
+    let mut memory = Memory::new(&["Sheet1", "Sheet2"]);
+    memory.set(
+        "A1=f:1+1;1!A1=f:1+1;C1=f:FORMULATEXT(A1);C2=f:FORMULATEXT(Sheet2!A1);C3=f:FORMULATEXT(B1)",
+    );
+    memory.protected_sheets.push(1);
+    let (_, outcome) = memory.calculate();
+    assert_eq!(show(&memory.get("C1")), "\"=1+1\"");
+    // A cell without a formula is #N/A there too.
+    assert_eq!(show(&memory.get("C3")), "#N/A");
+    let skipped: Vec<String> = outcome.skipped.iter().map(|s| name(s.cell)).collect();
+    assert_eq!(skipped, ["C2"]);
 }

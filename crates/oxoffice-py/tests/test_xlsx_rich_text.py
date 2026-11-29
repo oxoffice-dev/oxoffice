@@ -37,10 +37,24 @@ def workbook_with_strings(cells: str, items: str) -> Workbook:
 
 def test_a_font_and_a_run_print_the_parts_they_set():
     ws = Workbook(sheets=["Main"]).sheets[0]
-    ws.set_rich_text("A1", ["plain ", ("bold", {"bold": True, "font_color": "C00000"})])
-    plain, bold = ws.cell("A1").runs
+    every = {
+        "bold": True,
+        "italic": True,
+        "strike": True,
+        "underline": "double",
+        "vertical_align": "superscript",
+        "font_name": "Arial",
+        "font_size": 12,
+        "font_color": "C00000",
+    }
+    ws.set_rich_text("A1", ["plain ", ("bold", {"bold": True, "font_color": "C00000"}), ("every", every)])
+    plain, bold, full = ws.cell("A1").runs
     assert [repr(plain.font), repr(bold.font)] == ["<Font>", "<Font bold color=C00000>"]
     assert [repr(plain), repr(bold)] == ['<RichRun "plain ">', '<RichRun "bold" bold color=C00000>']
+    parts = 'name="Arial" size=12 bold italic strike underline=double vertical_align=superscript color=C00000'
+    assert (repr(full.font), repr(full)) == (f"<Font {parts}>", f'<RichRun "every" {parts}>')
+    # A cell's resolved font always has its name and size.
+    assert repr(ws.cell("B1").style.font) == '<Font name="Calibri" size=11 color=000000>'
 
 
 def test_runs_are_written_read_back_and_a_set_value_turns_the_cell_plain():
