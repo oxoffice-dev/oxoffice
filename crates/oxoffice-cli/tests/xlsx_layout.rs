@@ -111,4 +111,14 @@ fn rows_autofit_gives_a_wrapped_row_its_height() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // The same fit as an entry of `edit`, which was built and never applied.
+    fs::write(&map, r#"[{"rows": "1:2", "autofit": true}]"#).unwrap();
+    let output = run(&["edit", &start, "--map", &map, "-o", &fitted, "--force"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let grid: Value = serde_json::from_slice(&run(&["grid", "--json", &fitted]).stdout).unwrap();
+    assert_eq!(grid["sheets"][0]["rows"][0]["height"], 47.25);
 }
