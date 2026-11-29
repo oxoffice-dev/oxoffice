@@ -10,6 +10,7 @@ mod filter;
 mod layout;
 mod objects;
 mod render;
+mod sheet_setup;
 mod sort;
 
 use std::io::{self, Write};
@@ -452,6 +453,13 @@ enum Command {
     /// {"reply": "B2", "text": "...", "author": "Bob"}, {"edit_comment": "B2",
     /// "text": "..."}, {"resolve": "B2", "resolved": false}, {"remove_comment":
     /// "B2"} and {"remove_reply": "B2", "index": 0}.
+    /// The sheet's look: {"show_gridlines": false} hides the grid lines;
+    /// {"tab_color": "1F77B4"} colours the tab ({"tab_color": null} removes
+    /// it); {"page_setup": {"paper_size": 9, "orientation": "landscape",
+    /// "scale": 80}} sets the paper (an id: 1 Letter, 9 A4), the
+    /// orientation and the scale in percent, or {"page_setup": {"fit_to_width":
+    /// 1, "fit_to_height": 0}} fits the sheet to that many pages across and
+    /// down (0 for as many as it takes); a sheet is scaled or fitted, not both.
     /// Sort: {"sort": "A1:F20", "by": [{"column": "C", "descending": true},
     /// {"header": "Name"}], "header": true, "case_sensitive": false}, or
     /// {"sort": true, "table": "Expenses", ...} and {"sort": true, "filter":
@@ -1059,6 +1067,8 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
                 "state": sheet.state().as_str(),
                 "kind": sheet.kind().as_str(),
                 "used_range": used_range.map(|range| range.to_string()),
+                "show_gridlines": if worksheet { json!(sheet.show_gridlines()?) } else { serde_json::Value::Null },
+                "tab_color": if worksheet { json!(sheet.tab_color()?) } else { serde_json::Value::Null },
                 "page_setup": page_setup,
                 "objects": if worksheet { objects::sheet_objects(&sheet) } else { serde_json::Value::Null },
             }));

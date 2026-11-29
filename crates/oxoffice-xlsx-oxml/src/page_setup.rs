@@ -39,6 +39,16 @@ impl Orientation {
             Orientation::Landscape => "landscape",
         }
     }
+
+    /// The orientation [`as_str`](Self::as_str) names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "default" => Some(Orientation::Default),
+            "portrait" => Some(Orientation::Portrait),
+            "landscape" => Some(Orientation::Landscape),
+            _ => None,
+        }
+    }
 }
 
 impl PageOrder {

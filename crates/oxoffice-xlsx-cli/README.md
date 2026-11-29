@@ -22,7 +22,10 @@ built by the `oxoffice-cli` crate.
   "fill": "FFFF00"}}`, `{"range": "C2:C8", "number_format": "0.00"}`,
   `{"range": "A20:B30", "clear": "contents"}`, `{"add_sheet": "Summary"}`,
   `{"columns": "A:C", "width": 20}` (characters), `{"rows": "2:5", "height":
-  30}` (points), `{"freeze": "B2"}` or `{"freeze": null}`. An entry names its
+  30}` (points), `{"freeze": "B2"}` or `{"freeze": null}`,
+  `{"show_gridlines": false}`, `{"tab_color": "1F77B4"}` (or `null`) and
+  `{"page_setup": {"paper_size": 9, "orientation": "landscape", "fit_to_width":
+  1, "fit_to_height": 0}}` (or `"scale": 80`; `inspect --json` reads them back). An entry names its
   sheet with `"sheet"` (a name, or a number from 1) and otherwise takes the
   sheet of the entry before it.
 - `oxoffice xlsx set FILE CELL VALUE [--sheet S] [--text | --formula

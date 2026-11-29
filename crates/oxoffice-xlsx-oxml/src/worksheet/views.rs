@@ -1,4 +1,5 @@
-//! The `sheetViews` element of a worksheet: the frozen panes.
+//! The `sheetViews` element of a worksheet: the frozen panes and the grid
+//! lines.
 //!
 //! A frozen view is a `pane` and the `selection` of each pane the split
 //! makes, as Excel writes them: the split counts the rows and columns that
@@ -27,13 +28,7 @@ pub fn set_frozen_panes(
     let mut views = match (views, at) {
         (Some(views), _) => views,
         (None, None) => return None,
-        (None, Some(_)) => {
-            let mut views = Element::new(&qualified(prefix, "sheetViews"));
-            let mut view = Element::new(&qualified(prefix, "sheetView"));
-            view.tag.set("workbookViewId", Some("0"));
-            views.children.push(Node::Element(view));
-            views
-        }
+        (None, Some(_)) => new_views(prefix),
     };
     for child in &mut views.children {
         if let Node::Element(view) = child
@@ -46,6 +41,46 @@ pub fn set_frozen_panes(
         }
     }
     Some(views)
+}
+
+/// A `sheetViews` with the one `sheetView` of the first window.
+fn new_views(prefix: &str) -> Element {
+    let mut views = Element::new(&qualified(prefix, "sheetViews"));
+    let mut view = Element::new(&qualified(prefix, "sheetView"));
+    view.tag.set("workbookViewId", Some("0"));
+    views.children.push(Node::Element(view));
+    views
+}
+
+/// `sheetViews` with the grid lines shown or hidden on every `sheetView`.
+/// `showGridLines` is true when absent, so showing removes it and hiding
+/// writes `0`; a view that already says so is left as written. A missing
+/// `sheetViews` is made to hide them and stays missing to show them. What a
+/// view says otherwise stays.
+pub fn set_show_gridlines(views: Option<Element>, prefix: &str, show: bool) -> Option<Element> {
+    let mut views = match (views, show) {
+        (Some(views), _) => views,
+        (None, true) => return None,
+        (None, false) => new_views(prefix),
+    };
+    for child in &mut views.children {
+        if let Node::Element(view) = child
+            && view.tag.is("sheetView")
+            && view.tag.bool("showGridLines").unwrap_or(true) != show
+        {
+            view.tag.set("showGridLines", (!show).then_some("0"));
+        }
+    }
+    Some(views)
+}
+
+/// Whether the first `sheetView` shows the grid lines: true unless it says
+/// otherwise.
+pub fn read_show_gridlines(views: &Element) -> bool {
+    views
+        .child("sheetView")
+        .and_then(|view| view.tag.bool("showGridLines"))
+        .unwrap_or(true)
 }
 
 fn named(node: &Node, local: &str) -> bool {
@@ -159,13 +194,7 @@ fn unfreeze(view: &mut Element) {
 /// first cell of the bottom-right pane. Every `sheetView` takes it, a frozen
 /// pane or a split it had replaced; a missing `sheetViews` is made.
 pub fn split_panes(views: Option<Element>, prefix: &str, x: u32, y: u32, at: CellRef) -> Element {
-    let mut views = views.unwrap_or_else(|| {
-        let mut views = Element::new(&qualified(prefix, "sheetViews"));
-        let mut view = Element::new(&qualified(prefix, "sheetView"));
-        view.tag.set("workbookViewId", Some("0"));
-        views.children.push(Node::Element(view));
-        views
-    });
+    let mut views = views.unwrap_or_else(|| new_views(prefix));
     for child in &mut views.children {
         if let Node::Element(view) = child
             && view.tag.is("sheetView")
@@ -378,5 +407,81 @@ mod tests {
         ] {
             assert_eq!(frozen(before, None).as_deref(), expected, "{case}");
         }
+    }
+
+    #[test]
+    fn grid_lines_are_written_as_excel_writes_them_on_every_view() {
+        let two = r#"<sheetViews><sheetView workbookViewId="0"/><sheetView showGridLines="0" workbookViewId="1"/></sheetViews>"#;
+        let cases: [(&str, &str, bool, Option<&str>); 8] = [
+            (
+                "hidden in a missing sheetViews",
+                "",
+                false,
+                Some(
+                    r#"<sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>"#,
+                ),
+            ),
+            ("shown in a missing sheetViews", "", true, None),
+            (
+                "hidden, the view's attributes kept",
+                VIEW,
+                false,
+                Some(
+                    r#"<sheetViews><sheetView tabSelected="1" workbookViewId="0" showGridLines="0"/></sheetViews>"#,
+                ),
+            ),
+            (
+                "shown again, the attribute goes",
+                r#"<sheetViews><sheetView showGridLines="0" workbookViewId="0"><selection activeCell="B2" sqref="B2"/></sheetView></sheetViews>"#,
+                true,
+                Some(
+                    r#"<sheetViews><sheetView workbookViewId="0"><selection activeCell="B2" sqref="B2"/></sheetView></sheetViews>"#,
+                ),
+            ),
+            (
+                "LibreOffice's spelling is left as written when it already says so",
+                r#"<sheetViews><sheetView showGridLines="false" workbookViewId="0"/></sheetViews>"#,
+                false,
+                Some(
+                    r#"<sheetViews><sheetView showGridLines="false" workbookViewId="0"/></sheetViews>"#,
+                ),
+            ),
+            (
+                "LibreOffice's false goes when shown",
+                r#"<sheetViews><sheetView showGridLines="false" workbookViewId="0"/></sheetViews>"#,
+                true,
+                Some(r#"<sheetViews><sheetView workbookViewId="0"/></sheetViews>"#),
+            ),
+            (
+                "every view takes it",
+                two,
+                false,
+                Some(
+                    r#"<sheetViews><sheetView workbookViewId="0" showGridLines="0"/><sheetView showGridLines="0" workbookViewId="1"/></sheetViews>"#,
+                ),
+            ),
+            (
+                "a view that shows them stays as it is",
+                VIEW,
+                true,
+                Some(VIEW),
+            ),
+        ];
+        for (case, before, show, expected) in cases {
+            let views = (!before.is_empty()).then(|| Element::parse(before.as_bytes()).unwrap());
+            let after = set_show_gridlines(views, "", show)
+                .map(|views| String::from_utf8(views.to_xml()).unwrap());
+            assert_eq!(after.as_deref(), expected, "{case}");
+        }
+        let read = |xml: &str| read_show_gridlines(&Element::parse(xml.as_bytes()).unwrap());
+        assert!(read(VIEW));
+        assert!(!read(
+            two.replace(
+                r#"<sheetView workbookViewId="0"/>"#,
+                r#"<sheetView showGridLines="false" workbookViewId="0"/>"#
+            )
+            .as_str()
+        ));
+        assert!(read(r#"<sheetViews/>"#));
     }
 }

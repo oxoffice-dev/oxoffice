@@ -1,0 +1,75 @@
+//! `oxoffice xlsx edit` gives a sheet its grid lines, its tab colour and its page setup, and `inspect --json` reads
+//! them back.
+
+use std::fs;
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+
+fn oxoffice(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .arg("xlsx")
+        .args(args)
+        .output()
+        .expect("oxoffice runs")
+}
+
+#[test]
+fn edit_sets_the_view_and_the_page_setup_and_inspect_reads_them_back() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-setup-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let (source, map, out) = (path("source.xlsx"), path("map.json"), path("out.xlsx"));
+    assert!(oxoffice(&["new", "-o", &source]).status.success());
+    let edit = |edits: Value| {
+        fs::write(&map, edits.to_string()).unwrap();
+        oxoffice(&["edit", &source, "--map", &map, "-o", &out, "--force"])
+    };
+
+    let page =
+        json!({"paper_size": 9, "orientation": "landscape", "fit_to_width": 1, "fit_to_height": 0});
+    let output =
+        edit(json!([{"show_gridlines": false}, {"tab_color": "#1F77B4"}, {"page_setup": page}]));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let record: Value =
+        serde_json::from_slice(&oxoffice(&["inspect", "--json", &out]).stdout).unwrap();
+    let sheet = &record["sheets"][0];
+    let setup = &sheet["page_setup"];
+    assert_eq!(
+        (&sheet["show_gridlines"], &sheet["tab_color"]),
+        (&json!(false), &json!("1F77B4"))
+    );
+    assert_eq!(
+        (
+            &setup["paper_size"],
+            &setup["orientation"],
+            &setup["fit_to_page"],
+            &setup["fit_to_width"],
+            &setup["fit_to_height"]
+        ),
+        (
+            &json!(9),
+            &json!("landscape"),
+            &json!(true),
+            &json!(1),
+            &json!(0)
+        )
+    );
+
+    // A refusal names the entry, counted from 0, and writes nothing.
+    fs::remove_file(&out).unwrap();
+    let output = edit(json!([{"show_gridlines": true}, {"page_setup": {"scale": 5}}]));
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("entry 1: scale is a percent from 10 to 400"),
+        "{error}"
+    );
+    assert!(!dir.join("out.xlsx").exists());
+    let _ = fs::remove_dir_all(&dir);
+}

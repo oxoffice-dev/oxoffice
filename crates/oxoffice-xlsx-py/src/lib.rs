@@ -19,7 +19,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
 use oxoffice_xlsx::{
-    Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, SaveOptions, StylePatch, Target,
+    Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, Orientation, PageSetupPatch, SaveOptions,
+    StylePatch, Target,
 };
 
 use crate::cell::{PyCell, PyComment, Values};
@@ -1051,6 +1052,68 @@ impl PyWorksheet {
             .map(cell_argument)
             .transpose()?;
         self.edit(py, |sheet| sheet.freeze_panes(cell.as_deref()))
+    }
+
+    /// Whether the first view shows the grid lines.
+    #[getter]
+    fn show_gridlines(&self, py: Python<'_>) -> PyResult<bool> {
+        self.read(py, |sheet| sheet.show_gridlines())
+    }
+
+    #[setter]
+    fn set_show_gridlines(&self, py: Python<'_>, show: bool) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.set_show_gridlines(show))
+    }
+
+    /// The colour of the tab as it shows, `"RRGGBB"`, or `None`.
+    #[getter]
+    fn tab_color(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        self.read(py, |sheet| sheet.tab_color())
+    }
+
+    #[setter]
+    fn set_tab_color(&self, py: Python<'_>, color: Option<String>) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.set_tab_color(color.as_deref()))
+    }
+
+    /// Sets the paper, orientation, scale or pages a sheet is fitted to; what
+    /// is not given stays as the sheet has it.
+    #[pyo3(signature = (*, paper_size = None, orientation = None, scale = None, fit_to_width = None, fit_to_height = None))]
+    fn set_page_setup(
+        &self,
+        py: Python<'_>,
+        paper_size: Option<i64>,
+        orientation: Option<&str>,
+        scale: Option<i64>,
+        fit_to_width: Option<i64>,
+        fit_to_height: Option<i64>,
+    ) -> PyResult<()> {
+        let whole = |value: Option<i64>, name: &str| -> PyResult<Option<u32>> {
+            value
+                .map(|value| {
+                    u32::try_from(value).map_err(|_| {
+                        PyValueError::new_err(format!("{name} is a whole number, not {value}"))
+                    })
+                })
+                .transpose()
+        };
+        let orientation = orientation
+            .map(|name| {
+                Orientation::from_name(name).ok_or_else(|| {
+                    PyValueError::new_err(format!(
+                        "orientation is \"portrait\", \"landscape\" or \"default\", not {name:?}"
+                    ))
+                })
+            })
+            .transpose()?;
+        let patch = PageSetupPatch {
+            paper_size: whole(paper_size, "paper_size")?,
+            orientation,
+            scale: whole(scale, "scale")?,
+            fit_to_width: whole(fit_to_width, "fit_to_width")?,
+            fit_to_height: whole(fit_to_height, "fit_to_height")?,
+        };
+        self.edit(py, |sheet| sheet.set_page_setup(&patch))
     }
 
     /// Merges the cells of `range`: the top-left cell keeps its content, the

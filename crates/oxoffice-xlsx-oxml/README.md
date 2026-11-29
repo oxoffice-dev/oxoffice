@@ -17,9 +17,11 @@ is kept as written.
   array ranges; a row becomes typed when read or edited, and an edited sheet
   is written as its source bytes with the edited rows and children spliced in.
 - Column widths (the `cols` spans, cut and merged as Excel writes them) and
-  frozen panes (`sheetViews`), written at their place in the sheet.
+  frozen panes and grid lines (`sheetViews`), the tab colour and the fit to
+  pages (`sheetPr`), written at their place in the sheet.
 - The sheet lists of `docProps/app.xml`, dropped when the sheet list changes.
-- Page setup elements, typed and written as read.
+- Page setup elements, typed and written as read (the facade sets `pageSetup`
+  attributes itself).
 - `metadata.xml`: the block that marks a dynamic array formula, found or
   appended, the part made when the workbook has none.
 - Comments, read only: notes, threaded comments and the persons who wrote

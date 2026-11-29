@@ -109,7 +109,6 @@ impl StyleTable {
     }
 
     /// A `CT_Color` element, resolved.
-    #[cfg_attr(not(feature = "render"), allow(dead_code))]
     pub(crate) fn color(&self, element: Option<&Element>) -> Option<Color> {
         self.palette.as_ref()?.color(element)
     }

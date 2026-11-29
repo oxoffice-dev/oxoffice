@@ -448,6 +448,40 @@ class Worksheet:
         which has nothing above or left of it, raises ``ValueError``.
         """
 
+    @property
+    def show_gridlines(self) -> bool:
+        """Whether the first view shows the grid lines (``True`` unless the sheet says otherwise).
+
+        Assigning shows or hides them on every view of the sheet, as Excel's View > Gridlines does."""
+
+    @show_gridlines.setter
+    def show_gridlines(self, show: bool) -> None: ...
+    @property
+    def tab_color(self) -> str | None:
+        """The colour of the sheet's tab as it shows, ``"RRGGBB"`` (a theme colour resolved), or ``None``.
+
+        Assign ``"RRGGBB"`` (a leading ``#`` is fine) to colour the tab, ``None`` to remove the colour; a worksheet only."""
+
+    @tab_color.setter
+    def tab_color(self, color: str | None) -> None: ...
+    def set_page_setup(
+        self,
+        *,
+        paper_size: int | None = None,
+        orientation: Literal["portrait", "landscape", "default"] | None = None,
+        scale: int | None = None,
+        fit_to_width: int | None = None,
+        fit_to_height: int | None = None,
+    ) -> None:
+        """Sets the paper, orientation, scale or pages the sheet is fitted to; ``None`` leaves a part as it is.
+
+        ``paper_size`` is the paper's id, 1 to 118 (``1`` Letter, ``5`` Legal, ``8`` A3, ``9`` A4, ``11`` A5).
+        ``scale`` is a percent from 10 to 400 and turns off fit to pages. ``fit_to_width`` and ``fit_to_height``
+        are the pages across and down (0 for as many as it takes) and turn fit to pages on; a side not given stays
+        as the sheet has it, 1 when it says nothing, so ``fit_to_width=1, fit_to_height=0`` is one page wide and as
+        many tall as it takes. A sheet is scaled or fitted, not both (``ValueError``). Margins, headers and footers,
+        breaks and the print area are not changed; read them back with ``page_setup``."""
+
     def set_value(self, cell: _CellAddress, value: _Input) -> None:
         """Writes ``value`` into ``cell``, keeping its style.
 
