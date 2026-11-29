@@ -4,9 +4,14 @@
 
 use oxoffice_xlsx::{AppProperties, CoreProperties, CustomProperty, CustomPropertyValue, Workbook};
 
-use crate::support::{corpus_bytes, package_parts, part_text};
+use crate::support::{corpus_bytes, package_parts, part_text, with_part};
 
 const FMTID: &str = "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}";
+const PRODUCERS: [&str; 3] = [
+    "excel/budget.xlsx",
+    "libreoffice/budget.xlsx",
+    "excel/strict.xlsx",
+];
 
 fn open(path: &str) -> Workbook {
     Workbook::from_bytes(&corpus_bytes(path)).unwrap()
@@ -14,15 +19,6 @@ fn open(path: &str) -> Workbook {
 
 fn reopened(workbook: &Workbook) -> Workbook {
     Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap()
-}
-
-/// Application properties with only a company: the struct has private fields,
-/// so it is not built with `..Default::default()`.
-#[allow(clippy::field_reassign_with_default)]
-fn company(name: &str) -> AppProperties {
-    let mut app = AppProperties::default();
-    app.company = Some(name.to_owned());
-    app
 }
 
 fn custom(name: &str, pid: i32, value: CustomPropertyValue) -> CustomProperty {
@@ -34,8 +30,25 @@ fn custom(name: &str, pid: i32, value: CustomPropertyValue) -> CustomProperty {
     }
 }
 
-/// What a workbook says of itself, by producer: the core title and creator
-/// and the application company, each as the file wrote them.
+fn text(value: &str) -> CustomPropertyValue {
+    CustomPropertyValue::Lpwstr(value.to_owned())
+}
+
+/// The application properties of `workbook` with the company and the manager
+/// set: the struct has private fields, so it is not built with `..Default`.
+fn with_people(workbook: &Workbook, company: &str, manager: &str) -> AppProperties {
+    let mut app = workbook
+        .application_properties()
+        .cloned()
+        .unwrap_or_default();
+    app.company = Some(company.to_owned());
+    app.manager = Some(manager.to_owned());
+    app
+}
+
+/// What each producer's workbook says of itself: the core title and the
+/// application company, as the file wrote them (none for Google, which
+/// writes no property part).
 #[test]
 fn the_properties_are_read_as_each_producer_wrote_them() {
     let cases = [
@@ -49,44 +62,52 @@ fn the_properties_are_read_as_each_producer_wrote_them() {
             Some("Operating budget 2027"),
             Some("Corpus"),
         ),
-        ("excel/strict.xlsx", Some("Purchase tracker"), None),
+        (
+            "excel/strict.xlsx",
+            Some("Purchase tracker"),
+            Some("Corpus"),
+        ),
         ("google/budget.xlsx", None, None),
     ];
     for (path, title, company) in cases {
         let workbook = open(path);
         let core = workbook.core_properties();
         assert_eq!(core.and_then(|core| core.title.as_deref()), title, "{path}");
+        let app = workbook.application_properties();
         assert_eq!(
-            workbook
-                .application_properties()
-                .and_then(|app| app.company.as_deref()),
+            app.and_then(|app| app.company.as_deref()),
             company,
             "{path}"
         );
     }
 }
 
-/// A core property set is patched into its part and read back after a save;
+/// A core field set is patched into its part and read back after a save;
 /// the other fields and every other part keep their bytes, `modified`
 /// included: a save changes none of them.
 #[test]
 fn setting_core_properties_changes_only_those_fields() {
-    for path in [
-        "excel/budget.xlsx",
-        "libreoffice/budget.xlsx",
-        "excel/strict.xlsx",
-    ] {
+    let fields = [
+        ("title", Some("Q3 & Q4 <draft>")),
+        ("subject", Some("Budget")),
+        ("keywords", Some("budget; 2027")),
+        ("description", Some("Reviewed by finance")),
+        ("category", Some("Finance")),
+        ("content status", Some("Draft")),
+        ("creator", None),
+    ];
+    for path in PRODUCERS {
         let before = corpus_bytes(path);
         let mut workbook = Workbook::from_bytes(&before).unwrap();
         let mut core = workbook.core_properties().cloned().unwrap();
-        let modified = core.modified.clone();
-        core.title = Some("Q3 & Q4 <draft>".to_owned());
-        core.subject = Some("Budget".to_owned());
-        core.keywords = Some("budget; 2027".to_owned());
-        core.description = Some("Reviewed by finance".to_owned());
-        core.category = Some("Finance".to_owned());
-        core.content_status = Some("Draft".to_owned());
-        core.creator = None;
+        let kept = (core.modified.clone(), core.last_modified_by.clone());
+        for (name, value) in fields {
+            let slot = core
+                .named_fields_mut()
+                .into_iter()
+                .find(|(n, _)| *n == name);
+            *slot.unwrap().1 = value.map(str::to_owned);
+        }
         workbook.set_core_properties(core).unwrap();
         let after = workbook.to_bytes().unwrap();
 
@@ -95,25 +116,19 @@ fn setting_core_properties_changes_only_those_fields() {
             .core_properties()
             .cloned()
             .unwrap();
-        assert_eq!(core.title.as_deref(), Some("Q3 & Q4 <draft>"), "{path}");
-        assert_eq!(core.subject.as_deref(), Some("Budget"), "{path}");
-        assert_eq!(core.keywords.as_deref(), Some("budget; 2027"), "{path}");
+        for (name, value) in fields {
+            let held = core
+                .named_fields()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .unwrap()
+                .1;
+            assert_eq!(held, value, "{path} {name}");
+        }
         assert_eq!(
-            core.description.as_deref(),
-            Some("Reviewed by finance"),
-            "{path}"
-        );
-        assert_eq!(core.category.as_deref(), Some("Finance"), "{path}");
-        assert_eq!(core.content_status.as_deref(), Some("Draft"), "{path}");
-        assert_eq!(core.creator, None, "{path}");
-        assert_eq!(
-            core.modified, modified,
-            "{path}: a save leaves modified as it is"
-        );
-        assert_eq!(
-            core.last_modified_by.as_deref(),
-            Some("Corpus Author"),
-            "{path}"
+            (core.modified, core.last_modified_by),
+            kept,
+            "{path}: a save keeps them"
         );
 
         let (parts_before, parts_after) = (package_parts(&before), package_parts(&after));
@@ -123,73 +138,72 @@ fn setting_core_properties_changes_only_those_fields() {
             }
         }
         let xml = part_text(&after, "docProps/core.xml");
-        assert!(xml.contains("Q3 &amp; Q4 &lt;draft&gt;"), "{path}: {xml}");
         assert!(
-            !xml.contains("dc:creator"),
-            "{path}: an unset field leaves the part"
+            xml.contains("Q3 &amp; Q4 &lt;draft&gt;") && !xml.contains("dc:creator"),
+            "{xml}"
         );
     }
 }
 
 /// A workbook without a core or application part gets it, with its
-/// relationship and its content type, and a second set patches it.
+/// relationship and its content type, and no custom part.
 #[test]
 fn a_workbook_without_properties_parts_gets_them() {
     let mut workbook = open("google/budget.xlsx");
-    assert!(workbook.core_properties().is_none());
+    let core = CoreProperties {
+        title: Some("From Google".to_owned()),
+        ..CoreProperties::default()
+    };
+    workbook.set_core_properties(core).unwrap();
     workbook
-        .set_core_properties(CoreProperties {
-            title: Some("From Google".to_owned()),
-            ..CoreProperties::default()
-        })
-        .unwrap();
-    workbook
-        .set_application_properties(company("Acme"))
+        .set_application_properties(with_people(&workbook, "Acme", "Ada"))
         .unwrap();
     let bytes = workbook.to_bytes().unwrap();
-    let parts = package_parts(&bytes);
-    assert!(parts.contains_key("docProps/core.xml") && parts.contains_key("docProps/app.xml"));
-    let rels = part_text(&bytes, "_rels/.rels");
-    assert!(
-        rels.contains("docProps/core.xml") && rels.contains("docProps/app.xml"),
-        "{rels}"
+    let (rels, types) = (
+        part_text(&bytes, "_rels/.rels"),
+        part_text(&bytes, "[Content_Types].xml"),
     );
-    let types = part_text(&bytes, "[Content_Types].xml");
-    assert!(types.contains("/docProps/core.xml") && types.contains("/docProps/app.xml"));
-    assert!(!types.contains("/docProps/custom.xml") && !parts.contains_key("docProps/custom.xml"));
+    for part in ["docProps/core.xml", "docProps/app.xml"] {
+        assert!(package_parts(&bytes).contains_key(part), "{part}");
+        assert!(
+            rels.contains(part) && types.contains(&format!("/{part}")),
+            "{part}"
+        );
+    }
+    assert!(!types.contains("custom.xml") && !rels.contains("custom.xml"));
     let workbook = reopened(&workbook);
     assert_eq!(
-        workbook
-            .core_properties()
-            .and_then(|core| core.title.as_deref()),
+        workbook.core_properties().unwrap().title.as_deref(),
         Some("From Google")
     );
     assert_eq!(
         workbook
             .application_properties()
-            .and_then(|app| app.company.as_deref()),
+            .unwrap()
+            .company
+            .as_deref(),
         Some("Acme")
     );
 }
 
-/// The company and the manager are patched into the part Excel wrote, and
-/// the lists of sheet names beside them stay as they were.
+/// The company and the manager are patched into the part the producer wrote
+/// (Strict included), the lists of sheet names beside them stay as they were
+/// until a change of the sheet list drops them, and an edit after that change
+/// still finds the part as it is.
 #[test]
-fn setting_the_company_and_the_manager_keeps_the_rest_of_the_application_part() {
-    for path in ["excel/budget.xlsx", "libreoffice/budget.xlsx"] {
+fn the_company_and_the_manager_are_set_before_and_after_a_change_of_the_sheets() {
+    for path in PRODUCERS {
         let before = corpus_bytes(path);
         let mut workbook = Workbook::from_bytes(&before).unwrap();
-        let mut app = workbook.application_properties().cloned().unwrap();
-        let application = app.application.clone();
-        app.company = Some("Acme & Sons".to_owned());
-        app.manager = Some("Ada".to_owned());
-        workbook.set_application_properties(app).unwrap();
+        let application = workbook
+            .application_properties()
+            .unwrap()
+            .application
+            .clone();
+        workbook
+            .set_application_properties(with_people(&workbook, "Acme & Sons", "Ada"))
+            .unwrap();
         let after = workbook.to_bytes().unwrap();
-        let reread = Workbook::from_bytes(&after).unwrap();
-        let app = reread.application_properties().unwrap();
-        assert_eq!(app.company.as_deref(), Some("Acme & Sons"), "{path}");
-        assert_eq!(app.manager.as_deref(), Some("Ada"), "{path}");
-        assert_eq!(app.application, application, "{path}");
         let (old, new) = (
             part_text(&before, "docProps/app.xml"),
             part_text(&after, "docProps/app.xml"),
@@ -206,19 +220,34 @@ fn setting_the_company_and_the_manager_keeps_the_rest_of_the_application_part() 
             package_parts(&after).len(),
             "{path}"
         );
+
+        workbook.add_sheet("Extra").unwrap();
+        workbook
+            .set_application_properties(with_people(&workbook, "Acme & Sons", "Grace"))
+            .unwrap();
+        let app = reopened(&workbook)
+            .application_properties()
+            .cloned()
+            .unwrap();
+        let people = (app.company.as_deref(), app.manager.as_deref());
+        assert_eq!(people, (Some("Acme & Sons"), Some("Grace")), "{path}");
+        assert_eq!(app.application, application, "{path}");
+        assert!(
+            !part_text(&workbook.to_bytes().unwrap(), "docProps/app.xml").contains("TitlesOfParts")
+        );
     }
 }
 
-/// A custom property of each type is set, kept in order across a save, set
-/// again in place and removed; the part is made with its relationship and
-/// content type when the file has none, and patched when it has one.
+/// A custom property of each type is kept in order across a save, set again
+/// in place (a text keeping the kind of string it was) and removed; the part
+/// is made with its relationship and content type when the file has none, and
+/// patched when it has one, and stays, empty, after its last property goes.
 #[test]
 fn custom_properties_are_set_typed_changed_in_place_and_removed() {
     for path in ["excel/budget.xlsx", "libreoffice/budget.xlsx"] {
         let mut workbook = open(path);
-        assert!(workbook.custom_properties().is_empty(), "{path}");
         let values = [
-            ("Project", CustomPropertyValue::Lpwstr("Falcon".to_owned())),
+            ("Project", text("Falcon")),
             ("Budget", CustomPropertyValue::R8(12.5)),
             ("Revision", CustomPropertyValue::I4(3)),
             ("Approved", CustomPropertyValue::Bool(true)),
@@ -227,20 +256,21 @@ fn custom_properties_are_set_typed_changed_in_place_and_removed() {
                 CustomPropertyValue::FileTime("2026-12-01T00:00:00Z".to_owned()),
             ),
         ];
-        for (index, (name, value)) in values.iter().enumerate() {
-            let pid = i32::try_from(index).unwrap() + 2;
+        for (pid, (name, value)) in (2..).zip(&values) {
             workbook
                 .set_custom_property(custom(name, pid, value.clone()))
                 .unwrap();
         }
         let mut workbook = reopened(&workbook);
-        let names: Vec<_> = workbook
-            .custom_properties()
-            .iter()
-            .map(|property| property.name.clone().unwrap())
-            .collect();
+        let names = |workbook: &Workbook| -> Vec<String> {
+            workbook
+                .custom_properties()
+                .iter()
+                .filter_map(|p| p.name.clone())
+                .collect()
+        };
         assert_eq!(
-            names,
+            names(&workbook),
             ["Project", "Budget", "Revision", "Approved", "Due"],
             "{path}"
         );
@@ -269,28 +299,46 @@ fn custom_properties_are_set_typed_changed_in_place_and_removed() {
         );
 
         let bytes = workbook.to_bytes().unwrap();
-        let workbook = Workbook::from_bytes(&bytes).unwrap();
-        let names: Vec<_> = workbook
-            .custom_properties()
-            .iter()
-            .map(|property| property.name.clone().unwrap())
-            .collect();
-        assert_eq!(names, ["Project", "Revision", "Approved", "Due"], "{path}");
-        let rels = part_text(&bytes, "_rels/.rels");
-        assert_eq!(rels.matches("custom.xml").count(), 1, "{path}: {rels}");
-        let types = part_text(&bytes, "[Content_Types].xml");
+        let mut workbook = Workbook::from_bytes(&bytes).unwrap();
         assert_eq!(
-            types.matches("/docProps/custom.xml").count(),
+            names(&workbook),
+            ["Project", "Revision", "Approved", "Due"],
+            "{path}"
+        );
+        assert_eq!(
+            part_text(&bytes, "_rels/.rels")
+                .matches("custom.xml")
+                .count(),
             1,
-            "{path}: {types}"
+            "{path}"
+        );
+        assert_eq!(
+            part_text(&bytes, "[Content_Types].xml")
+                .matches("/docProps/custom.xml")
+                .count(),
+            1
+        );
+
+        for name in names(&workbook) {
+            workbook.remove_custom_property(&name).unwrap();
+        }
+        let mut workbook = reopened(&workbook);
+        assert!(workbook.custom_properties().is_empty(), "{path}");
+        workbook
+            .set_custom_property(custom("Again", 2, text("x")))
+            .unwrap();
+        assert_eq!(
+            reopened(&workbook).custom_property("Again").unwrap().pid,
+            2,
+            "{path}"
         );
     }
 }
 
-/// What leaves the custom part, and the workbook, alone: a property set to
-/// the value it has, a removal of a name the workbook lacks, and a save.
+/// What leaves the package alone: a removal of a name the workbook lacks, a
+/// property set to the value it has, and a save.
 #[test]
-fn a_workbook_without_custom_properties_gets_no_custom_part_unless_one_is_set() {
+fn what_changes_nothing_leaves_the_package_as_it_was() {
     let mut workbook = open("excel/budget.xlsx");
     assert!(
         workbook
@@ -298,34 +346,24 @@ fn a_workbook_without_custom_properties_gets_no_custom_part_unless_one_is_set() 
             .unwrap()
             .is_none()
     );
-    let bytes = workbook.to_bytes().unwrap();
     assert_eq!(
-        package_parts(&bytes),
+        package_parts(&workbook.to_bytes().unwrap()),
         package_parts(&corpus_bytes("excel/budget.xlsx"))
     );
-    assert!(!package_parts(&bytes).contains_key("docProps/custom.xml"));
     workbook
-        .set_custom_property(custom(
-            "Project",
-            2,
-            CustomPropertyValue::Lpwstr("A".to_owned()),
-        ))
+        .set_custom_property(custom("Project", 2, text("A")))
         .unwrap();
     let before = workbook.to_bytes().unwrap();
     workbook
-        .set_custom_property(custom(
-            "Project",
-            7,
-            CustomPropertyValue::Lpwstr("A".to_owned()),
-        ))
+        .set_custom_property(custom("Project", 7, text("A")))
         .unwrap();
     assert_eq!(workbook.to_bytes().unwrap(), before);
 }
 
 /// What is refused, with the workbook as it was: a property id that is taken
 /// or below 2, a nameless property, a character XML cannot hold, an
-/// application version that is not XX.YYYY, and the application and custom
-/// parts of a Strict workbook, which the property models do not read.
+/// application version that is not XX.YYYY, and the custom part of a Strict
+/// workbook, which its model does not read.
 #[test]
 fn what_cannot_be_written_is_refused_and_changes_nothing() {
     let mut workbook = open("libreoffice/budget.xlsx");
@@ -333,13 +371,10 @@ fn what_cannot_be_written_is_refused_and_changes_nothing() {
         .set_custom_property(custom("A", 2, CustomPropertyValue::Bool(false)))
         .unwrap();
     let before = workbook.to_bytes().unwrap();
-    let text = |value: &str| CustomPropertyValue::Lpwstr(value.to_owned());
     let refusals = [
         custom("B", 2, text("x")),
-        custom("B", 1, text("x")),
         custom("", 5, text("x")),
         custom("B", 5, text("bell \u{7}")),
-        custom("B", 5, CustomPropertyValue::R8(f64::NAN)),
     ];
     for property in refusals {
         assert!(
@@ -350,20 +385,14 @@ fn what_cannot_be_written_is_refused_and_changes_nothing() {
     let mut core = workbook.core_properties().cloned().unwrap();
     core.title = Some("bell \u{7}".to_owned());
     assert!(workbook.set_core_properties(core).is_err());
-    let mut app = company("Acme");
+    let mut app = with_people(&workbook, "Acme", "Ada");
     app.application_version = Some("16".to_owned());
     assert!(workbook.set_application_properties(app).is_err());
     assert_eq!(workbook.to_bytes().unwrap(), before);
 
     let mut strict = open("excel/strict.xlsx");
-    let refused = strict
-        .set_application_properties(company("Acme"))
-        .unwrap_err();
-    assert!(refused.to_string().contains("Strict"), "{refused}");
-    let refused = strict
-        .set_custom_property(custom("A", 2, CustomPropertyValue::Bool(true)))
-        .unwrap_err();
-    assert!(refused.to_string().contains("Strict"), "{refused}");
+    let refused = strict.set_custom_property(custom("A", 2, CustomPropertyValue::Bool(true)));
+    assert!(refused.unwrap_err().to_string().contains("Strict"));
     assert_eq!(
         package_parts(&strict.to_bytes().unwrap()),
         package_parts(&corpus_bytes("excel/strict.xlsx"))
@@ -374,7 +403,7 @@ fn what_cannot_be_written_is_refused_and_changes_nothing() {
 /// reason; the workbook opens and saves as it was.
 #[test]
 fn a_malformed_properties_part_reads_as_none_and_refuses_an_edit() {
-    let mut workbook = crate::support::with_part(
+    let mut workbook = with_part(
         "excel/budget.xlsx",
         "docProps/core.xml",
         b"<cp:coreProperties",

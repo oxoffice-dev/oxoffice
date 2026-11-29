@@ -308,8 +308,53 @@ pub fn custom(properties: &[CustomProperty]) -> Value {
                     CustomPropertyValue::Empty => ("empty", Value::Null),
                     CustomPropertyValue::Raw(_) => ("other", Value::Null),
                 };
-                json!({"name": property.name, "type": kind, "value": value})
+                json!({"name": property.name, "type": kind, "value": value, "pid": property.pid})
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(workbook: &mut Workbook, name: &str, value: CustomPropertyValue) {
+        let op = PropertyOp::Custom {
+            name: name.to_owned(),
+            value,
+        };
+        op.apply(workbook).unwrap();
+    }
+
+    #[test]
+    fn a_text_set_on_an_ansi_text_property_keeps_its_kind_and_a_new_one_takes_the_first_free_pid() {
+        let mut workbook = Workbook::new();
+        let old = CustomProperty {
+            fmtid: "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}".to_owned(),
+            pid: 3,
+            name: Some("Old".to_owned()),
+            value: CustomPropertyValue::Lpstr("a".to_owned()),
+        };
+        workbook.set_custom_property(old).unwrap();
+        set(
+            &mut workbook,
+            "Old",
+            CustomPropertyValue::Lpwstr("b".to_owned()),
+        );
+        set(
+            &mut workbook,
+            "New",
+            CustomPropertyValue::Lpwstr("c".to_owned()),
+        );
+        let held = |name: &str| workbook.custom_property(name).unwrap().clone();
+        assert_eq!(
+            held("Old").value,
+            CustomPropertyValue::Lpstr("b".to_owned())
+        );
+        assert_eq!((held("Old").pid, held("New").pid), (3, 2));
+        assert_eq!(
+            held("New").value,
+            CustomPropertyValue::Lpwstr("c".to_owned())
+        );
+    }
 }

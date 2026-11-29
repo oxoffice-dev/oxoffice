@@ -1840,8 +1840,8 @@ class AppProperties:
     """The application properties of a workbook (``docProps/app.xml``).
 
     What the producer wrote is read; the manager and the company are set (``None`` or ``""`` removes
-    them). The application and custom properties of a Strict Open XML workbook read as none and are not
-    edited (``XlsxError``).
+    them). The custom properties of a Strict Open XML workbook read as none and are not edited
+    (``XlsxError``).
     """
 
     @property

@@ -99,6 +99,35 @@ fn xml_is(namespace: &XmlResolveResult<'_>, expected: &str) -> bool {
 pub const EXTENDED_PROPERTIES_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
 
+/// The namespace of `docProps/app.xml` in a Strict Open XML package, and the
+/// type of the relationship to it.
+const STRICT_EXTENDED_PROPERTIES_NS: &str =
+    "http://purl.oclc.org/ooxml/officeDocument/extendedProperties";
+const STRICT_EXTENDED_PROPERTIES: &str =
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/extendedProperties";
+
+/// The namespace the root of an `app.xml` is in: the Strict one, else the
+/// Transitional one.
+fn extended_properties_namespace(source: &[u8]) -> &'static str {
+    let mut reader = NsReader::from_reader(source);
+    let mut buffer = Vec::new();
+    while let Ok((namespace, event)) = reader.read_resolved_event_into(&mut buffer) {
+        match event {
+            XmlEvent::Start(_) | XmlEvent::Empty(_) => {
+                return if xml_is(&namespace, STRICT_EXTENDED_PROPERTIES_NS) {
+                    STRICT_EXTENDED_PROPERTIES_NS
+                } else {
+                    EXTENDED_PROPERTIES_NS
+                };
+            }
+            XmlEvent::Eof => break,
+            _ => {}
+        }
+        buffer.clear();
+    }
+    EXTENDED_PROPERTIES_NS
+}
+
 fn expanded_property_root(source: &[u8], namespace: &str, root: &str) -> Result<Vec<u8>> {
     let mut reader = NsReader::from_reader(source);
     let mut buffer = Vec::new();
@@ -237,7 +266,7 @@ pub fn patch_application_properties(
     old: &AppProperties,
     new: &AppProperties,
 ) -> Result<Vec<u8>> {
-    const NS: &str = EXTENDED_PROPERTIES_NS;
+    let ns = extended_properties_namespace(source);
     let fields = [
         ("Template", old.template.clone(), new.template.clone()),
         ("Manager", old.manager.clone(), new.manager.clone()),
@@ -333,9 +362,9 @@ pub fn patch_application_properties(
             new.application_version.clone(),
         ),
     ];
-    let expanded = expanded_property_root(source, NS, "Properties")?;
+    let expanded = expanded_property_root(source, ns, "Properties")?;
     let source = expanded.as_slice();
-    let (children, insertion) = property_child_ranges(source, NS, "Properties")?;
+    let (children, insertion) = property_child_ranges(source, ns, "Properties")?;
     let mut edits = Vec::new();
     let mut append = Vec::new();
     for (name, before, after) in fields {
@@ -348,12 +377,12 @@ pub fn patch_application_properties(
         }
         let matches = children
             .iter()
-            .filter(|(uri, local, _, _)| uri.as_deref() == Some(NS) && local == name)
+            .filter(|(uri, local, _, _)| uri.as_deref() == Some(ns) && local == name)
             .collect::<Vec<_>>();
         if matches.len() > 1
             || children
                 .iter()
-                .any(|(uri, local, _, _)| local == name && uri.as_deref() != Some(NS))
+                .any(|(uri, local, _, _)| local == name && uri.as_deref() != Some(ns))
         {
             return Err(invalid_shape_mutation(
                 "application properties",
@@ -371,7 +400,7 @@ pub fn patch_application_properties(
         } else if let Some(value) = after {
             append.extend(
                 format!(
-                    "<ap:{name} xmlns:ap=\"{NS}\">{}</ap:{name}>",
+                    "<ap:{name} xmlns:ap=\"{ns}\">{}</ap:{name}>",
                     oxoffice_core::xml::escape_text(&value)
                 )
                 .into_bytes(),
@@ -622,13 +651,21 @@ fn patch_custom_property(
 }
 
 /// The part the package's single relationship of `rel_type` names, when it
-/// has one of content type `content_type`.
+/// has one of content type `content_type`. The relationship to `app.xml` may
+/// be the one of a Strict Open XML package.
 pub fn property_part(
     package: &OpcPackage,
     rel_type: &str,
     content_type: &str,
 ) -> Result<Option<String>> {
-    let matches = package.package_rels.get_all_by_type(rel_type);
+    let mut matches = package.package_rels.get_all_by_type(rel_type);
+    if rel_type == rel_types::EXTENDED_PROPERTIES {
+        matches.extend(
+            package
+                .package_rels
+                .get_all_by_type(STRICT_EXTENDED_PROPERTIES),
+        );
+    }
     if matches.len() > 1 {
         return Err(invalid_shape_mutation(
             "properties",
@@ -657,9 +694,9 @@ pub fn publish_property_part(
     default: &str,
     bytes: Vec<u8>,
 ) -> Result<()> {
-    let name =
-        property_part(package, rel_type, content_type)?.unwrap_or_else(|| default.to_owned());
-    if package.package_rels.get_by_type(rel_type).is_none() {
+    let held = property_part(package, rel_type, content_type)?;
+    let name = held.clone().unwrap_or_else(|| default.to_owned());
+    if held.is_none() {
         if package.contains_part(&name) {
             return Err(invalid_shape_mutation(
                 "properties",

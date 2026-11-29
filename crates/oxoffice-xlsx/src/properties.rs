@@ -9,9 +9,9 @@
 //! `modified` and `lastModifiedBy` are the caller's to set, as in a
 //! presentation. A part that does not read (its XML is malformed, its
 //! relationship names a missing part) reads as no properties, and refuses an
-//! edit with the reason. The application and custom properties of a Strict
-//! Open XML workbook are in namespaces the models do not read: they read as
-//! none and are not edited.
+//! edit with the reason. The custom properties of a Strict Open XML workbook
+//! are in namespaces the model does not read: they read as none and are not
+//! edited.
 
 use std::sync::OnceLock;
 
@@ -53,6 +53,14 @@ pub(crate) struct PropertyParts {
     core: Lazy<Option<CoreProperties>>,
     app: Lazy<Option<AppProperties>>,
     custom: Lazy<Option<CustomProperties>>,
+}
+
+impl PropertyParts {
+    /// Forgets the application properties read: a change of the sheet list
+    /// wrote `app.xml` again, and the next read comes from the package.
+    pub(crate) fn forget_application(&mut self) {
+        self.app = Lazy::new();
+    }
 }
 
 /// The core properties part the package names, when it names one.
@@ -140,7 +148,6 @@ impl Workbook {
     /// [`Workbook::set_core_properties`] does. An application version that is
     /// not `XX.YYYY` is refused. A workbook without the part gets it.
     pub fn set_application_properties(&mut self, properties: AppProperties) -> Result<()> {
-        self.refuse_strict("application")?;
         prepare_application_properties(&properties)?;
         let held = self.app_state()?.cloned();
         if held.as_ref() == Some(&properties) {
@@ -172,7 +179,7 @@ impl Workbook {
     /// `property`, unique and at least 2. A workbook without the part gets
     /// `docProps/custom.xml`, with its relationship and content type.
     pub fn set_custom_property(&mut self, property: CustomProperty) -> Result<()> {
-        self.refuse_strict("custom")?;
+        self.refuse_strict_custom()?;
         let mut held = self.custom_state()?.cloned();
         if set_custom_property(&mut self.package, &mut held, property)? {
             self.properties.custom = OnceLock::from(Ok(held));
@@ -232,15 +239,14 @@ impl Workbook {
             .map_err(|message| self.unreadable(message))
     }
 
-    /// Refuses an edit of the `kind` (`application` or `custom`) properties of
-    /// a Strict Open XML workbook: its parts are in Strict namespaces the
-    /// property models do not read, and a Transitional part beside them would
-    /// double what they hold. The core properties are the same in both.
-    fn refuse_strict(&self, kind: &str) -> Result<()> {
+    /// Refuses an edit of the custom properties of a Strict Open XML
+    /// workbook: its part is in Strict namespaces the model does not read, and
+    /// a Transitional part beside it would double what it holds.
+    fn refuse_strict_custom(&self) -> Result<()> {
         if self.workbook.is_strict() {
-            return Err(Error::Refused(format!(
-                "the {kind} properties of a Strict Open XML workbook are not edited: save the workbook as a Transitional one first"
-            )));
+            return Err(Error::Refused(
+                "the custom properties of a Strict Open XML workbook are not edited: save the workbook as a Transitional one first".to_owned(),
+            ));
         }
         Ok(())
     }

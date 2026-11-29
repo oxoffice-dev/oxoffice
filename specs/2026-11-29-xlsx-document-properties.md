@@ -36,8 +36,14 @@ Rules:
   bits, `r8` for a float), bool, date (`filetime`, a UTC RFC 3339 text). A property that exists keeps its place and its
   identity; a new one gets the first free identifier from 2. Setting the value a property holds changes nothing;
   removing a name the workbook lacks is nothing to remove.
-- **Strict Open XML.** The application and custom parts of a Strict workbook are in namespaces the models do not read:
-  they read as none and an edit of them is refused, naming the way out. The core properties are the same in both.
+- **Strict Open XML.** The core and application properties of a Strict workbook read and are edited as in a
+  Transitional one (the relationship to `app.xml` is the Strict twin, its root is in the Strict namespace, kept). The
+  custom part is in Strict namespaces its model does not read, and a Strict workbook that holds one is not known: the
+  custom properties of a Strict workbook read as none and an edit of them is refused, naming the way out (save it as
+  Transitional). Supporting them means the Strict namespaces and relationship type in `oxoffice-core` and
+  `oxoffice_opc::properties`; it waits for a real file.
+- **A change of the sheet list** (add, rename, remove, move) writes `app.xml` again without its lists of sheet names; the
+  application properties read afterwards come from the package.
 - **A part that does not read** (malformed XML, a relationship to a part that is missing) reads as no properties, and
   refuses an edit with the reason; the workbook opens and saves as it was.
 

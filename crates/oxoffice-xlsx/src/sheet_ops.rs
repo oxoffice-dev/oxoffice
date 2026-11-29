@@ -613,6 +613,7 @@ impl Workbook {
         }
         if let Some((part, bytes)) = app {
             self.package.set_part(&part, bytes);
+            self.properties.forget_application();
         }
         if let Some(sheets) = plan.sheets {
             self.workbook.replace_sheets(sheets);

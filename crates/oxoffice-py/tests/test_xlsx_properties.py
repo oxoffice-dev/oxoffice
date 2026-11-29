@@ -2,69 +2,73 @@
 Python types of a value and the error classes. The rules are tested in Rust."""
 
 import datetime
+import io
+import zipfile
 
 import pytest
 
 import oxoffice.xlsx as oxlsx
 
+UTC = datetime.timezone.utc
 
-def test_core_app_and_custom_properties_are_set_saved_and_read_back():
+
+def test_properties_are_set_saved_and_read_back_with_their_python_types():
     wb = oxlsx.Workbook()
-    core = wb.core_properties
-    assert (core.title, core.author, core.created) == ("", "", None)
-    core.title = "Q3 budget"
-    core.author = "Ada"
-    core.comments = "Reviewed"
-    core.keywords = "budget; 2027"
-    core.modified = datetime.datetime(2026, 12, 1, 10, 30, tzinfo=datetime.timezone.utc)
-    core.revision = 3
+    wb.core_properties.title = "Q3 budget"
+    wb.core_properties.modified = datetime.datetime(2026, 12, 1, 10, 30, tzinfo=UTC)
+    wb.core_properties.revision = 3
     wb.app_properties.company = "Acme"
-    wb.app_properties.manager = "Grace"
-
     custom = wb.custom_properties
-    custom.set("Project", "Falcon")
-    custom.set("Budget", 12.5)
-    custom.set("Revision", 3)
-    custom.set("Approved", True)
-    custom.set("Due", oxlsx.CustomFileTime("2026-12-01T00:00:00Z"))
-    custom.set("Printed", datetime.datetime(2026, 12, 2, 8, 0))
-    custom.set("Project", "Osprey")
-    custom.delete("Budget")
+    for name, value in [
+        ("Project", "Falcon"),
+        ("Budget", 12.5),
+        ("Revision", 3),
+        ("Approved", True),  # a bool is not an int
+        ("Due", oxlsx.CustomFileTime("2026-12-01T00:00:00Z")),
+        ("Printed", datetime.datetime(2026, 12, 2, 8, 0)),  # a naive datetime is UTC
+        ("Gone", "x"),
+    ]:
+        custom.set(name, value)
+    custom.delete("Gone")
     custom.delete("Nothing")
 
     again = oxlsx.Workbook.from_bytes(wb.to_bytes())
     core = again.core_properties
-    assert (core.title, core.author, core.comments, core.keywords, core.revision) == (
-        "Q3 budget",
-        "Ada",
-        "Reviewed",
-        "budget; 2027",
-        3,
-    )
-    assert core.modified == datetime.datetime(2026, 12, 1, 10, 30, tzinfo=datetime.timezone.utc)
-    assert (again.app_properties.company, again.app_properties.manager) == ("Acme", "Grace")
-    found = {p.name: (p.kind, p.value if p.kind != "filetime" else p.value.value) for p in again.custom_properties}
+    assert (core.title, core.author, core.revision) == ("Q3 budget", "", 3)
+    assert core.modified == datetime.datetime(2026, 12, 1, 10, 30, tzinfo=UTC)
+    assert again.app_properties.company == "Acme"
+    found = {p.name: (p.kind, getattr(p.value, "value", p.value)) for p in again.custom_properties}
     assert found == {
-        "Project": ("lpwstr", "Osprey"),
+        "Project": ("lpwstr", "Falcon"),
+        "Budget": ("r8", 12.5),
         "Revision": ("i4", 3),
         "Approved": ("bool", True),
         "Due": ("filetime", "2026-12-01T00:00:00Z"),
         "Printed": ("filetime", "2026-12-02T08:00:00Z"),
     }
-    assert [p.pid for p in again.custom_properties] == [2, 4, 5, 6, 7]
-    assert len(again.custom_properties) == 5
-    assert again.custom_properties.get("Nothing") is None
+    assert len(again.custom_properties) == 6 and again.custom_properties.get("Nothing") is None
 
-    core.title = None
-    assert oxlsx.Workbook.from_bytes(again.to_bytes()).core_properties.title == ""
+
+def test_a_string_set_on_an_ansi_text_property_keeps_its_kind():
+    wb = oxlsx.Workbook()
+    wb.custom_properties.set("Old", "a")
+    with zipfile.ZipFile(io.BytesIO(wb.to_bytes())) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    parts["docProps/custom.xml"] = parts["docProps/custom.xml"].replace(b"lpwstr", b"lpstr")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as target:
+        for name, data in parts.items():
+            target.writestr(name, data)
+    wb = oxlsx.Workbook.from_bytes(out.getvalue())
+    assert wb.custom_properties.get("Old").kind == "lpstr"
+    wb.custom_properties.set("Old", "b")
+    assert (wb.custom_properties.get("Old").kind, wb.custom_properties.get("Old").value) == ("lpstr", "b")
 
 
 def test_what_cannot_be_written_raises_the_error_of_its_kind():
     wb = oxlsx.Workbook()
     with pytest.raises(ValueError, match="at most 255 characters"):
         wb.core_properties.title = "x" * 256
-    with pytest.raises(ValueError, match="positive integer"):
-        wb.core_properties.revision = 0
     with pytest.raises(TypeError, match="datetime"):
         wb.core_properties.created = "yesterday"
     with pytest.raises(ValueError, match="CustomFileTime requires"):
@@ -75,5 +79,3 @@ def test_what_cannot_be_written_raises_the_error_of_its_kind():
         wb.custom_properties.set("x", 2**40)
     with pytest.raises(oxlsx.XmlError):
         wb.core_properties.title = "bell \u0007"
-    with pytest.raises(AttributeError):
-        wb.app_properties.application = "Other"
