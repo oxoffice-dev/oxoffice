@@ -82,6 +82,8 @@ pub struct StylePatch {
     /// `top`, `center`, `bottom`, `justify` or `distributed`.
     pub vertical: Option<String>,
     pub wrap_text: Option<bool>,
+    /// Excel takes one of `wrap_text` and `shrink_to_fit`: writing one on takes
+    /// the other off, and both on in one edit is refused.
     pub shrink_to_fit: Option<bool>,
     /// Steps of indentation, 0 to 250; a step is the width of three spaces. It
     /// applies to a left, right or distributed alignment: written on a general
@@ -214,6 +216,11 @@ impl StylePatch {
                 "{vertical:?} is not a vertical alignment: write one of {}",
                 VERTICAL.join(", ")
             ));
+        }
+        if self.wrap_text == Some(true) && self.shrink_to_fit == Some(true) {
+            return invalid(
+                "wrap_text and shrink_to_fit are exclusive in Excel: write one of them".to_owned(),
+            );
         }
         for (what, value, largest, allowed) in [
             ("indent", self.indent, 250, "from 0 to 250"),
@@ -670,11 +677,19 @@ impl StyleEditor<'_> {
             if let Some(vertical) = &patch.vertical {
                 alignment.tag.set("vertical", Some(vertical));
             }
+            // Excel's dialog makes the two exclusive: one written on takes
+            // the other off.
             if let Some(wrap) = patch.wrap_text {
                 alignment.tag.set("wrapText", wrap.then_some("1"));
+                if wrap {
+                    alignment.tag.set("shrinkToFit", None);
+                }
             }
             if let Some(shrink) = patch.shrink_to_fit {
                 alignment.tag.set("shrinkToFit", shrink.then_some("1"));
+                if shrink {
+                    alignment.tag.set("wrapText", None);
+                }
             }
             // A part at its default is not written, as Excel does not.
             for (name, set) in [
@@ -818,12 +833,17 @@ impl StyleEditor<'_> {
             }
             place_child(border, side, &BORDER_ORDER);
         }
+        // A cleared diagonal keeps no direction, which a later diagonal would
+        // draw again; a direction the same call names is written.
+        let cleared = patch.border_diagonal.as_deref() == Some("none");
         for (name, set) in [
             ("diagonalUp", patch.border_diagonal_up),
             ("diagonalDown", patch.border_diagonal_down),
         ] {
-            if let Some(on) = set {
-                border.tag.set(name, on.then_some("1"));
+            match set {
+                Some(on) => border.tag.set(name, on.then_some("1")),
+                None if cleared => border.tag.set(name, None),
+                None => {}
             }
         }
     }

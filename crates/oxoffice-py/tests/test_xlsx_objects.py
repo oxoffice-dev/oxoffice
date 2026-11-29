@@ -2,6 +2,8 @@
 snapshots and each refusal's error class. The rules are tested in Rust."""
 
 import datetime
+import io
+import zipfile
 
 import pytest
 
@@ -24,7 +26,9 @@ def test_names_tables_validations_and_formats_are_written_and_read_back():
     ws.rename_table_column("Sales", "Qty", "Quantity")
     ws.set_validation("D2:D9", "whole", between=(0, 500), error_title="Range")
     ws.set_validation("E2:E9", "date", between=(datetime.date(2026, 1, 1), "=TODAY()"))
-    ws.add_conditional_format("B2:B3", "cellIs", operator="lessThan", value=0, bold=True, fill="FFC7CE")
+    ws.add_conditional_format(
+        "B2:B3", "cellIs", operator="lessThan", value=0, bold=True, fill="FFC7CE", border_bottom="thin", border_bottom_color="C00000"
+    )
 
     again = oxlsx.Workbook.from_bytes(wb.to_bytes())
     sheet = again.sheet("Data")
@@ -36,6 +40,8 @@ def test_names_tables_validations_and_formats_are_written_and_read_back():
     rules = {v.range: v for v in sheet.validations}
     assert (rules["D2:D9"].type, rules["D2:D9"].value, rules["D2:D9"].value2) == ("whole", "0", "500")
     assert rules["E2:E9"].value == "46023" and rules["E2:E9"].value2 == "=TODAY()"
+    styles = zipfile.ZipFile(io.BytesIO(wb.to_bytes())).read("xl/styles.xml").decode()
+    assert '<border><bottom style="thin"><color rgb="FFC00000"/></bottom></border>' in styles
     cf = sheet.conditional_formats[0]
     assert (cf.range, cf.rule, cf.operator, cf.value, cf.priority) == ("B2:B3", "cellIs", "lessThan", "0", 1)
     assert cf.style == {"bold": True, "fill": "FFC7CE"}

@@ -174,10 +174,18 @@ fn style(entry: &Entry) -> std::result::Result<StylePatch, String> {
             "fill" => patch.fill = Some(text(parts, key)?),
             "border" => patch.border = Some(text(parts, key)?),
             "border_color" => patch.border_color = Some(text(parts, key)?),
+            "border_left" => patch.border_left = Some(text(parts, key)?),
+            "border_right" => patch.border_right = Some(text(parts, key)?),
+            "border_top" => patch.border_top = Some(text(parts, key)?),
+            "border_bottom" => patch.border_bottom = Some(text(parts, key)?),
+            "border_left_color" => patch.border_left_color = Some(text(parts, key)?),
+            "border_right_color" => patch.border_right_color = Some(text(parts, key)?),
+            "border_top_color" => patch.border_top_color = Some(text(parts, key)?),
+            "border_bottom_color" => patch.border_bottom_color = Some(text(parts, key)?),
             "number_format" => patch.number_format = Some(text(parts, key)?),
             other => {
                 return Err(format!(
-                    "{other} is not a part of a conditional format's style: bold, italic, underline, strike, font_color, fill, border, border_color, number_format"
+                    "{other} is not a part of a conditional format's style: bold, italic, underline, strike, font_color, fill, border, border_color, border_left, border_right, border_top, border_bottom (each with _color), number_format"
                 ));
             }
         }

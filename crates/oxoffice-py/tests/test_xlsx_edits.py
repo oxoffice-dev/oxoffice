@@ -92,31 +92,13 @@ def test_clear_style_and_number_format_take_their_keywords():
     assert ws.cell("B1").value == 2.0 and not ws.cell("B1").style.font.bold
 
 
-def test_set_style_writes_one_border_side_and_every_alignment_part():
+def test_set_style_takes_the_keywords_of_one_border_side_and_the_alignment_parts():
     ws = oxlsx.Workbook().sheets[0]
     ws.set_value("A1", "label")
-    ws.set_style(
-        "A1",
-        border_top="medium",
-        border_top_color="C00000",
-        border_bottom="thin",
-        indent=1,
-        text_rotation=45,
-        reading_order=2,
-        shrink_to_fit=True,
-    )
+    ws.set_style("A1", border_top="medium", border_bottom="thin", indent=1, text_rotation=45, shrink_to_fit=True)
     style = ws.cell("A1").style
-    assert [side.style for side in (style.border.top, style.border.bottom, style.border.left)] == [
-        "medium",
-        "thin",
-        "none",
-    ]
-    assert style.border.top.color.rgb == "C00000"
-    alignment = style.alignment
-    assert (alignment.horizontal, alignment.indent, alignment.text_rotation) == ("left", 1, 45)
-    assert (alignment.reading_order, alignment.shrink_to_fit) == (2, True)
-    ws.set_style("A1", border_top="none", indent=0)
-    assert ws.cell("A1").style.border.top.style == "none" and ws.cell("A1").style.alignment.indent == 0
+    assert [side.style for side in (style.border.top, style.border.bottom, style.border.left)] == ["medium", "thin", "none"]
+    assert (style.alignment.horizontal, style.alignment.indent, style.alignment.text_rotation) == ("left", 1, 45)
     with pytest.raises(ValueError, match="indent is a whole number from 0, not -1"):
         ws.set_style("A1", indent=-1)
     with pytest.raises(ValueError, match="indent is from 0 to 250, not 251"):

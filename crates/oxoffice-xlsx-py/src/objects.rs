@@ -530,6 +530,20 @@ impl RuleArgs {
     }
 }
 
+/// The sides of a border a conditional format writes: its style and its
+/// colour each, left, right, top, bottom.
+#[derive(Default)]
+pub struct BorderSides {
+    pub left: Option<String>,
+    pub right: Option<String>,
+    pub top: Option<String>,
+    pub bottom: Option<String>,
+    pub left_color: Option<String>,
+    pub right_color: Option<String>,
+    pub top_color: Option<String>,
+    pub bottom_color: Option<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn style_patch(
     bold: Option<bool>,
@@ -540,6 +554,7 @@ pub fn style_patch(
     fill: Option<String>,
     border: Option<String>,
     border_color: Option<String>,
+    sides: BorderSides,
     number_format: Option<String>,
 ) -> StylePatch {
     StylePatch {
@@ -551,6 +566,14 @@ pub fn style_patch(
         fill,
         border,
         border_color,
+        border_left: sides.left,
+        border_right: sides.right,
+        border_top: sides.top,
+        border_bottom: sides.bottom,
+        border_left_color: sides.left_color,
+        border_right_color: sides.right_color,
+        border_top_color: sides.top_color,
+        border_bottom_color: sides.bottom_color,
         number_format,
         ..StylePatch::default()
     }

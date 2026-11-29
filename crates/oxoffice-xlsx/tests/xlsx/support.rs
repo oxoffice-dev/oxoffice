@@ -473,3 +473,10 @@ pub fn holds_formula(parts: &BTreeMap<String, Vec<u8>>) -> bool {
                 .any(|start| text.contains(start))
         })
 }
+
+/// A style patch with `set` applied to an empty one.
+pub fn patch(set: impl FnOnce(&mut oxoffice_xlsx::StylePatch)) -> oxoffice_xlsx::StylePatch {
+    let mut patch = oxoffice_xlsx::StylePatch::default();
+    set(&mut patch);
+    patch
+}

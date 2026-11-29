@@ -2182,7 +2182,10 @@ impl PyWorksheet {
         equal = false, colors = None, color = None, icons = None, thresholds = None,
         threshold_type = "percent".to_owned(), reverse = false, show_value = true, bold = None, italic = None,
         underline = None, strike = None, font_color = None, fill = None,
-        border = None, border_color = None, number_format = None
+        border = None, border_color = None, border_left = None, border_right = None,
+        border_top = None, border_bottom = None, border_left_color = None,
+        border_right_color = None, border_top_color = None, border_bottom_color = None,
+        number_format = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn add_conditional_format(
@@ -2215,6 +2218,14 @@ impl PyWorksheet {
         fill: Option<String>,
         border: Option<String>,
         border_color: Option<String>,
+        border_left: Option<String>,
+        border_right: Option<String>,
+        border_top: Option<String>,
+        border_bottom: Option<String>,
+        border_left_color: Option<String>,
+        border_right_color: Option<String>,
+        border_top_color: Option<String>,
+        border_bottom_color: Option<String>,
         number_format: Option<String>,
     ) -> PyResult<()> {
         let rule = objects::RuleArgs {
@@ -2253,6 +2264,16 @@ impl PyWorksheet {
             fill,
             border,
             border_color,
+            objects::BorderSides {
+                left: border_left,
+                right: border_right,
+                top: border_top,
+                bottom: border_bottom,
+                left_color: border_left_color,
+                right_color: border_right_color,
+                top_color: border_top_color,
+                bottom_color: border_bottom_color,
+            },
             number_format,
         );
         self.edit(py, |sheet| sheet.add_conditional_format(range, rule, style))

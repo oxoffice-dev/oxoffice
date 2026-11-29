@@ -34,16 +34,21 @@ Rules:
   key given next to `border` wins for that side. `border_color` is the colour of every side the call writes that has no
   colour of its own; a side written with no colour is automatic. A colour without a style for its side (its own or
   `border`) is refused.
+- **The diagonal.** `border_diagonal="none"` takes its directions away too (a direction the same call names stays), so
+  a later diagonal draws only the direction it names and the cell shares the border of a cell that never had one.
 - **Records.** Sides are written in schema order (left, right, top, bottom, diagonal) beside the sides already there;
   a border without a `diagonal` element gets it after `bottom`. Border and cell format records are reused when one says
   the same, else appended.
 - **Indent.** Excel shows an indent with a left, right or distributed alignment. An indent above 0 written on a
   general alignment (and no `horizontal` in the same call) makes it left, as Excel's Increase Indent does. A part at its
   default (indent, rotation, reading order 0, shrink off) is not written, and an alignment left with nothing is dropped.
+- **Wrap and shrink.** Excel's dialog makes `wrap_text` and `shrink_to_fit` exclusive: written on, one takes the other
+  off; both on in one call is refused.
 - **Refused, nothing changed.** An unknown border style, a bad colour, a colour without its style, a diagonal without
-  a direction, an indent over 250, a rotation outside 0 to 180 and 255, a reading order over 2; Python and the edit
+  a direction, wrap and shrink both on, an indent over 250, a rotation outside 0 to 180 and 255, a reading order over 2; Python and the edit
   map also refuse a negative number.
-- **Conditional formats** take the sides of a border (a `dxf` holds any of them) but not the diagonal, nor any
+- **Conditional formats** take the sides of a border (a `dxf` holds any of them; the CLI's `style` object and
+  `add_conditional_format` take `border_left` ... `border_bottom` and their colours) but not the diagonal, nor any
   alignment part, as before.
 
 ## Plan
