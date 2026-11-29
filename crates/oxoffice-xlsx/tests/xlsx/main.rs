@@ -24,6 +24,7 @@ mod render;
 mod rows_columns;
 mod saving;
 mod sheet_ops;
+mod sheet_view_print;
 mod signatures;
 mod sort;
 mod styles;

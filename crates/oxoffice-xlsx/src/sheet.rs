@@ -337,14 +337,17 @@ impl<'a> Worksheet<'a> {
 
     /// The page setup: margins, paper, scale, header and footer, breaks,
     /// print area and titles, schema defaults for what the sheet leaves
-    /// out.
+    /// out; as an edit left it.
     pub fn page_setup(&self) -> Result<PageSetup> {
-        let (xml, index) = self.index()?;
-        let elements =
-            PageSetupElements::read(xml, index).map_err(|error| Error::MalformedPart {
-                part: self.entry().part.clone(),
-                message: error.to_string(),
-            })?;
+        let elements = PageSetupElements {
+            sheet_pr: self.root_child("sheetPr")?,
+            print_options: self.root_child("printOptions")?,
+            page_margins: self.root_child("pageMargins")?,
+            page_setup: self.root_child("pageSetup")?,
+            header_footer: self.root_child("headerFooter")?,
+            row_breaks: self.root_child("rowBreaks")?,
+            col_breaks: self.root_child("colBreaks")?,
+        };
         Ok(crate::page_setup::resolve(
             &elements,
             &self.workbook.workbook,

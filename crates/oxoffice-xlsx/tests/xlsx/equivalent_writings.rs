@@ -3,7 +3,7 @@
 //! style), merges and comments, a save, and every typed part written again by
 //! its writers (`specs/2026-11-25-equivalent-xml-writings.md`).
 
-use oxoffice_xlsx::Workbook;
+use oxoffice_xlsx::{Orientation, PageSetupPatch, Workbook};
 use oxoffice_xml_test::harness::{Input, Outcome, attempt, check_writings};
 
 use crate::support::{corpus_root, corpus_workbooks, package_through_writers};
@@ -34,7 +34,8 @@ fn save(bytes: &[u8]) -> Result<Vec<u8>, String> {
     open(bytes)?.to_bytes().map_err(|error| error.to_string())
 }
 
-/// A sheet added, and the widths, heights and panes of the first sheet set.
+/// A sheet added, and the widths, heights, panes, grid lines, tab colour and
+/// page setup of the first sheet set.
 fn edited(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut workbook = open(bytes)?;
     let error = |error: oxoffice_xlsx::Error| error.to_string();
@@ -45,6 +46,17 @@ fn edited(bytes: &[u8]) -> Result<Vec<u8>, String> {
     }
     sheet.set_row_height("2:3", 30.0).map_err(error)?;
     sheet.freeze_panes(Some("B2")).map_err(error)?;
+    sheet.set_show_gridlines(false).map_err(error)?;
+    sheet.set_tab_color(Some("1F77B4")).map_err(error)?;
+    sheet
+        .set_page_setup(&PageSetupPatch {
+            paper_size: Some(9),
+            orientation: Some(Orientation::Landscape),
+            fit_to_width: Some(1),
+            fit_to_height: Some(0),
+            ..PageSetupPatch::default()
+        })
+        .map_err(error)?;
     workbook.to_bytes().map_err(error)
 }
 

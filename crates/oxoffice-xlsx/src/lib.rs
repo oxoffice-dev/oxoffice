@@ -93,6 +93,7 @@ mod render_input;
 mod save;
 mod sheet;
 mod sheet_ops;
+mod sheet_view;
 mod signature;
 mod sort;
 mod style;
@@ -139,6 +140,7 @@ pub use oxoffice_xlsx_oxml::resolved_style::{
     ResolvedStyle,
 };
 pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
+pub use page_setup::PageSetupPatch;
 pub use read::MAX_BULK_CELLS;
 pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
 #[cfg(feature = "render")]

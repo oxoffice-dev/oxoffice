@@ -165,7 +165,7 @@ comments, tables and the render.
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Workbooks | ✅ | ⚠️ | ⚠️ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup, column widths and row heights, hidden rows; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added at a position, renamed, removed, moved, hidden or shown, with every reference to it following (formulas, names, conditional formats, validations, charts, links; `#REF!` for a removed sheet), column widths, row heights and frozen panes |
+| Workbooks | ✅ | ⚠️ | ⚠️ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup, column widths and row heights, hidden rows; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added at a position, renamed, removed, moved, hidden or shown, with every reference to it following (formulas, names, conditional formats, validations, charts, links; `#REF!` for a removed sheet), column widths, row heights, frozen panes, grid lines, the tab colour and the paper, orientation, scale or fit to pages |
 | Cells, formulas and styles | ✅ | ⚠️ | ✅ | values, formulas as Excel displays them (shared ones moved to each cell) and as stored, cached values marked stale when the file asks for a recalculation or after an edit, the text Excel displays, dates, merges, the resolved style; the whole workbook as Markdown, a sheet as CSV. Values, dates, formulas (checked, stored as Excel stores them, spilling ones included), clears, bulk writes, CSV imports, styles and number formats, the records reused; a write into a shared formula's range keeps the other cells' formulas; what Excel would repair is refused. A spilling formula is written over its result's range, or the most the data can fill (`UNIQUE`, `FILTER`), so Google Sheets spills it too; when nothing in the formula gives that size (`SEQUENCE(B1)`, `GROUPBY`, a table reference), Google Sheets shows one value until the range is given. No evaluator yet: an edited workbook asks Excel and Google Sheets to calculate it on open, and `drop_cached_values` lets LibreOffice do it too (a function it lacks, such as `LAMBDA`, then shows an error) |
 | Comments | ✅ | ❌ | ❌ | notes and threads with their replies, authors and resolution |
 | Encryption | ✅ | — | ✅ | open and save with a password, from Rust and Python |
@@ -192,7 +192,7 @@ oxoffice xlsx sheet review.xlsx rename Orders "Q1 orders" -o edited.xlsx   # eve
 oxoffice xlsx sheet review.xlsx add Notes --at 1 -o edited.xlsx             # also remove, move --to N, hide [--very], show
 oxoffice xlsx insert-rows review.xlsx 5:6 --sheet Orders -o edited.xlsx      # also delete-rows, insert-columns C:D, delete-columns
 oxoffice xlsx diff old.xlsx new.xlsx                                         # rows inserted between the versions are one change (--align none: off)
-oxoffice xlsx edit book.xlsx --map grid.json -o formatted.xlsx   # [{"columns": "A:C", "width": 20}, {"rows": "1", "height": 30}, {"freeze": "A2"}]
+oxoffice xlsx edit book.xlsx --map grid.json -o formatted.xlsx   # [{"columns": "A:C", "width": 20}, {"rows": "1", "height": 30}, {"freeze": "A2"}, {"tab_color": "1F77B4"}, {"page_setup": {"paper_size": 9, "orientation": "landscape", "fit_to_width": 1, "fit_to_height": 0}}]
 oxoffice xlsx merge book.xlsx A1:D1 -o merged.xlsx                     # the cells that lost a value are listed; also unmerge, --across
 oxoffice xlsx rows book.xlsx 3:8 group -o grouped.xlsx                  # also hide, show, collapse, expand, ungroup, level N, reset, height H; columns the same
 oxoffice xlsx panes book.xlsx split 120 40 -o split.xlsx                # also freeze B2, remove; outline --summary-below false
@@ -235,6 +235,8 @@ data = wb.add_sheet("Data")
 data.set_column_width("A:C", 20)     # characters, as Excel's Column Width box
 data.set_row_height("1", 30)         # points
 data.freeze_panes("A2")              # the header row stays in view
+data.tab_color = "1F77B4"            # also show_gridlines = False
+data.set_page_setup(paper_size=9, orientation="landscape", fit_to_width=1, fit_to_height=0)   # A4, one page wide
 wb.save("book.xlsx")
 
 wb.rename_sheet("Data", "Q1 data")   # formulas, names, charts and links that read it follow

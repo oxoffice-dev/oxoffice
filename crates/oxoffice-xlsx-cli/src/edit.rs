@@ -112,6 +112,8 @@ enum Operation {
     Filter(crate::filter::FilterOp),
     /// The rows of a range, a table or the filter, sorted.
     Sort(crate::sort::SortOp),
+    /// The grid lines, the tab colour or the page setup of a sheet.
+    Setup(crate::sheet_setup::SetupOp),
 }
 
 /// What an entry does to the rows or columns it names.
@@ -209,6 +211,12 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
         return Ok(Edit {
             sheet: entry_sheet()?,
             operation: Operation::Filter(operation),
+        });
+    }
+    if let Some(operation) = crate::sheet_setup::parse(entry)? {
+        return Ok(Edit {
+            sheet: entry_sheet()?,
+            operation: Operation::Setup(operation),
         });
     }
     let named: Vec<&str> = OPERATIONS
@@ -862,6 +870,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Object(object) => object.apply_to_sheet(&mut sheet),
                     Operation::Filter(filter) => filter.apply(&mut sheet),
                     Operation::Sort(sort) => sort.apply(&mut sheet),
+                    Operation::Setup(setup) => setup.apply(&mut sheet),
                     _ => unreachable!("a sheet's own operations are made above"),
                 }
                 .map_err(|e| refused(e.to_string()))?;
