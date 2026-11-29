@@ -130,6 +130,46 @@ fn a_chart_without_caches_is_drawn_from_the_cells_its_references_name() {
 }
 
 #[test]
+fn a_chart_is_titled_as_excel_titles_it() {
+    // `budget` has one series named `Total by quarter` and a title that says
+    // `Spending by quarter`.
+    const TITLE: &str = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US"/><a:t>Spending by quarter</a:t></a:r></a:p></c:rich></c:tx><c:layout/></c:title>"#;
+    const PLOT: &str = "<c:plotArea>";
+    // (what the file holds, edits, the title drawn)
+    let cases: [(&str, Vec<Edit>, Option<&str>); 4] = [
+        ("a title with text", vec![], Some("Spending by quarter")),
+        (
+            "no title: the name of the one series",
+            vec![(CHART, TITLE, "")],
+            Some("Total by quarter"),
+        ),
+        (
+            "no title, and the title deleted",
+            vec![
+                (CHART, TITLE, ""),
+                (CHART, PLOT, r#"<c:autoTitleDeleted val="1"/><c:plotArea>"#),
+            ],
+            None,
+        ),
+        (
+            "an empty title: the name of the one series",
+            vec![(CHART, TITLE, "<c:title><c:layout/></c:title>")],
+            Some("Total by quarter"),
+        ),
+    ];
+    for (what, edits, title) in cases {
+        let (text, _) = rendered(&budget_without_caches(&edits));
+        for label in ["Spending by quarter", "Total by quarter"] {
+            assert_eq!(
+                count(&text, label),
+                usize::from(title == Some(label)),
+                "{what}: {label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_chart_whose_cells_cannot_be_read_is_a_placeholder_naming_the_reference() {
     for (what, formula) in [
         ("a sheet that is not in the workbook", "Gone!$B$3:$E$3"),
