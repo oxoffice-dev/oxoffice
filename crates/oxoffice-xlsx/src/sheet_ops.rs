@@ -25,7 +25,7 @@ use oxoffice_xlsx_oxml::namespaces::{
     content_types, rel_types, strict, transitional_relationship_type,
 };
 use oxoffice_xlsx_oxml::table::Table;
-use oxoffice_xlsx_oxml::texts::{Edit, Target, rewrite_values};
+use oxoffice_xlsx_oxml::texts::{Edit, Target, rewrite_values, rewrite_values_unless};
 use oxoffice_xlsx_oxml::worksheet::splice;
 use oxoffice_xlsx_oxml::{Element, Node, OxmlError, xstring};
 
@@ -274,6 +274,7 @@ impl SheetEntry {
         self.index = Default::default();
         self.edits = Default::default();
         self.ranges = Default::default();
+        self.hyperlinks = Default::default();
         self.array_edits.clear();
         self.used = Default::default();
         self.guards = Default::default();
@@ -410,9 +411,13 @@ impl Workbook {
                     attribute: holder.attribute.as_deref(),
                 })
                 .collect();
-            let rewritten = rewrite_values::<Stop>(&bytes, &targets, |index, value| {
-                ctx.edit(part, home, holders[index], value)
-            })
+            // A link to another file keeps its `location`: it is a place there.
+            let rewritten = rewrite_values_unless::<Stop>(
+                &bytes,
+                &targets,
+                |local, tag| local == "hyperlink" && crate::hyperlinks::leads_outside(tag),
+                |index, value| ctx.edit(part, home, holders[index], value),
+            )
             .map_err(|stop| stop.into_error(part))?;
             if let Some(rewritten) = rewritten {
                 plan.parts.insert(part.clone(), rewritten);

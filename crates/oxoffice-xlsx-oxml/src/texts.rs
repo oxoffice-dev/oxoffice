@@ -36,6 +36,18 @@ pub enum Edit {
 pub fn rewrite_values<E: From<OxmlError>>(
     xml: &[u8],
     targets: &[Target<'_>],
+    rewrite: impl FnMut(usize, Option<&str>) -> Result<Edit, E>,
+) -> Result<Option<Vec<u8>>, E> {
+    rewrite_values_unless(xml, targets, |_, _| false, rewrite)
+}
+
+/// As [`rewrite_values`], leaving alone the attributes of an element that
+/// `skip` names, given its local name and its start tag: a hyperlink whose
+/// `location` is a place of another file.
+pub fn rewrite_values_unless<E: From<OxmlError>>(
+    xml: &[u8],
+    targets: &[Target<'_>],
+    mut skip: impl FnMut(&str, &Tag) -> bool,
     mut rewrite: impl FnMut(usize, Option<&str>) -> Result<Edit, E>,
 ) -> Result<Option<Vec<u8>>, E> {
     let mut source = XmlSource::new(xml);
@@ -46,6 +58,7 @@ pub fn rewrite_values<E: From<OxmlError>>(
         &mut source,
         &root,
         targets,
+        &mut skip,
         &mut rewrite,
         &mut splice,
         &mut changed,
@@ -57,6 +70,7 @@ fn walk<E: From<OxmlError>>(
     source: &mut XmlSource<'_>,
     opened: &crate::xml::Opened<'_>,
     targets: &[Target<'_>],
+    skip: &mut impl FnMut(&str, &Tag) -> bool,
     rewrite: &mut impl FnMut(usize, Option<&str>) -> Result<Edit, E>,
     splice: &mut Splice,
     changed: &mut bool,
@@ -65,6 +79,7 @@ fn walk<E: From<OxmlError>>(
     let mut tag: Option<Tag> = None;
     let mut modified = false;
     let mut text_target = None;
+    let mut skipped = None;
     for (index, target) in targets.iter().enumerate() {
         if target.element != local {
             continue;
@@ -72,6 +87,9 @@ fn walk<E: From<OxmlError>>(
         match target.attribute {
             Some(attribute) => {
                 let current = tag.get_or_insert_with(|| Tag::read(&opened.start));
+                if *skipped.get_or_insert_with(|| skip(&local, current)) {
+                    continue;
+                }
                 let value = current.get(attribute);
                 match rewrite(index, value.as_deref())? {
                     Edit::Keep => {}
@@ -114,7 +132,7 @@ fn walk<E: From<OxmlError>>(
         match source.next_node()? {
             crate::xml::Content::Element(child) => {
                 plain = false;
-                walk::<E>(source, &child, targets, rewrite, splice, changed)?;
+                walk::<E>(source, &child, targets, skip, rewrite, splice, changed)?;
             }
             crate::xml::Content::Text(more) => text.push_str(&more),
             crate::xml::Content::Raw(_) => plain = false,

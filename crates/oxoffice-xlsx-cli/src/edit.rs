@@ -108,6 +108,8 @@ enum Operation {
     },
     /// A name, a table, a validation or a conditional format.
     Object(crate::objects::ObjectOp),
+    /// A hyperlink set or removed.
+    Hyperlink(crate::hyperlink::HyperlinkOp),
     /// An autofilter, or the criterion of one of its columns.
     Filter(crate::filter::FilterOp),
     /// The rows of a range, a table or the filter, sorted.
@@ -199,6 +201,12 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
         return Ok(Edit {
             sheet: entry_sheet()?,
             operation: Operation::Object(operation),
+        });
+    }
+    if let Some(operation) = crate::hyperlink::parse(entry)? {
+        return Ok(Edit {
+            sheet: entry_sheet()?,
+            operation: Operation::Hyperlink(operation),
         });
     }
     if let Some(operation) = crate::sort::parse(entry)? {
@@ -868,6 +876,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Clear { range, what } => sheet.clear(range, *what),
                     Operation::Comment { cell, operation } => operation.apply(cell, &mut sheet),
                     Operation::Object(object) => object.apply_to_sheet(&mut sheet),
+                    Operation::Hyperlink(link) => link.apply(&mut sheet),
                     Operation::Filter(filter) => filter.apply(&mut sheet),
                     Operation::Sort(sort) => sort.apply(&mut sheet),
                     Operation::Setup(setup) => setup.apply(&mut sheet),

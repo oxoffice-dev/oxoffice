@@ -97,6 +97,9 @@ pub(crate) struct SheetEntry {
     /// index and the edits the first time a cell needs them, then kept up to
     /// date by the edits that add or remove one.
     pub(crate) ranges: std::sync::OnceLock<crate::ranges::RangeLookup>,
+    /// The hyperlinks, found by the cell; read the first time a cell is
+    /// read, forgotten by an edit of the links.
+    pub(crate) hyperlinks: std::sync::OnceLock<crate::hyperlinks::HyperlinkLookup>,
     /// The array formulas edits added (`Some`) or removed (`None`), by the
     /// cell that holds them: what the index, read from the part as it was,
     /// no longer says.
@@ -122,6 +125,7 @@ impl SheetEntry {
             index: Lazy::new(),
             edits: SheetEdits::default(),
             ranges: Default::default(),
+            hyperlinks: Default::default(),
             array_edits: BTreeMap::new(),
             used: Lazy::new(),
             guards: Lazy::new(),
@@ -176,6 +180,7 @@ impl SheetEntry {
                 index: Lazy::new(),
                 edits: SheetEdits::default(),
                 ranges: Default::default(),
+                hyperlinks: Default::default(),
                 array_edits: BTreeMap::new(),
                 used: Lazy::new(),
                 guards: Lazy::new(),

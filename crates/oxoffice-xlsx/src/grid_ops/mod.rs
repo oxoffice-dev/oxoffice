@@ -377,8 +377,11 @@ impl WorksheetMut<'_> {
     /// follows, a reference to a deleted row becoming `#REF!`.
     pub fn delete_rows(&mut self, rows: &str) -> Result<()> {
         let (first, last) = parse_span(rows, true)?;
+        let linked = self.linked_relationships();
         self.workbook
-            .change_grid(self.position, Axis::Rows, false, first, last - first + 1)
+            .change_grid(self.position, Axis::Rows, false, first, last - first + 1)?;
+        self.release_relationships(linked);
+        Ok(())
     }
 
     /// Inserts `columns` (`C:D`) before the columns they name: see
@@ -393,8 +396,11 @@ impl WorksheetMut<'_> {
     /// Deletes `columns` (`C:D`): see [`WorksheetMut::delete_rows`].
     pub fn delete_columns(&mut self, columns: &str) -> Result<()> {
         let (first, last) = parse_span(columns, false)?;
+        let linked = self.linked_relationships();
         self.workbook
-            .change_grid(self.position, Axis::Columns, false, first, last - first + 1)
+            .change_grid(self.position, Axis::Columns, false, first, last - first + 1)?;
+        self.release_relationships(linked);
+        Ok(())
     }
 }
 

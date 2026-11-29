@@ -65,11 +65,14 @@ pub mod rel_types {
     /// A pivot table of a sheet.
     pub const PIVOT_TABLE: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable";
+    /// A hyperlink of a sheet's cells (`TargetMode="External"`).
+    pub const HYPERLINK: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 }
 
 /// The Strict namespaces and relationship types, each beside its
 /// Transitional twin.
-const STRICT_TWINS: [(&str, &str); 16] = [
+const STRICT_TWINS: [(&str, &str); 17] = [
     (STRICT_MAIN, MAIN),
     (
         "http://purl.oclc.org/ooxml/officeDocument/relationships",
@@ -126,6 +129,10 @@ const STRICT_TWINS: [(&str, &str); 16] = [
     (
         "http://purl.oclc.org/ooxml/officeDocument/relationships/pivotTable",
         rel_types::PIVOT_TABLE,
+    ),
+    (
+        "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink",
+        rel_types::HYPERLINK,
     ),
     (
         "http://purl.oclc.org/ooxml/officeDocument/relationships/extendedProperties",

@@ -4,6 +4,7 @@
 mod cell;
 mod dimensions;
 mod filter;
+mod hyperlink;
 mod layout;
 mod objects;
 mod page_setup;
@@ -2050,6 +2051,46 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.remove_validation(range))
     }
 
+    /// The hyperlinks of the sheet, in the order of the file.
+    #[getter]
+    fn hyperlinks(&self, py: Python<'_>) -> PyResult<Vec<hyperlink::PyHyperlink>> {
+        self.read(py, |sheet| {
+            sheet
+                .hyperlinks()
+                .map(|links| links.iter().map(Into::into).collect())
+        })
+    }
+
+    /// Makes a hyperlink over the cells of `range` (a cell or a rectangle):
+    /// `target` is an address outside the workbook (a web address, a
+    /// `mailto:`, a file), `location` a place of the workbook (`"Sheet2!A1"`)
+    /// or, with a target, of the other file. The text and the look of the
+    /// cells stay as they are.
+    #[pyo3(signature = (range, target = None, *, location = None, tooltip = None, display = None))]
+    fn set_hyperlink(
+        &self,
+        py: Python<'_>,
+        range: &str,
+        target: Option<String>,
+        location: Option<String>,
+        tooltip: Option<String>,
+        display: Option<String>,
+    ) -> PyResult<()> {
+        let link = oxoffice_xlsx::Hyperlink {
+            range: String::new(),
+            target,
+            location,
+            tooltip,
+            display,
+        };
+        self.edit(py, |sheet| sheet.set_hyperlink(range, link))
+    }
+
+    /// Removes the hyperlinks within the cells of `range`.
+    fn remove_hyperlink(&self, py: Python<'_>, range: &str) -> PyResult<()> {
+        self.edit(py, |sheet| sheet.remove_hyperlink(range))
+    }
+
     /// The conditional formats of the sheet, one per rule.
     #[getter]
     fn conditional_formats(&self, py: Python<'_>) -> PyResult<Vec<objects::PyConditionalFormat>> {
@@ -2240,5 +2281,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     filter::register(module)?;
     sort::register(module)?;
     objects::register(module)?;
+    hyperlink::register(module)?;
     Ok(())
 }

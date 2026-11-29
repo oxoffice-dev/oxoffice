@@ -156,6 +156,9 @@ pub struct Cell {
     /// for a negative number, which Excel shows as `####`.
     pub duration: Option<std::time::Duration>,
     pub style: Arc<ResolvedStyle>,
+    /// The hyperlink over the cell, when the sheet has one (of a link over
+    /// several cells, the same link for each).
+    pub hyperlink: Option<Arc<crate::Hyperlink>>,
 }
 
 impl Cell {
