@@ -43,8 +43,10 @@ built by the `oxoffice-cli` crate.
 - `oxoffice xlsx calc FILE [--all] [--now T] [--exit-code] [--json] [-o OUT]`:
   recalculates every formula and lists those whose cached value differs
   (volatile ones with `--all`), the formulas skipped and the circular
-  references; `--exit-code` ends with status 1 when a value differs; with `-o`
-  the workbook is written with the computed values.
+  references; a number is the same when the computed one, rounded to the
+  digits the cache is written with (10 at least), is the cache; `--exit-code`
+  ends with status 1 when a value differs; with `-o` the workbook is written
+  with the computed values.
 - `oxoffice xlsx text FILE [--json | --markdown] [--sheet S]...`: the cells of
   each worksheet as Excel displays them, as tab-separated rows, one Markdown
   table per sheet headed by the column letters, or a schema-1 record with

@@ -770,52 +770,62 @@ enum Step {
 
 impl Scheduler {
     /// Calculates `root` and what it needs, on an explicit stack.
+    ///
+    /// The stack is the chain of formulas each waiting for the next, so a
+    /// cell found on it again is a cycle. What a formula still has to wait
+    /// for is not on the stack: it is visited one cell at a time, from
+    /// `todo`, so a cell the formula reads twice, or a cell another one it
+    /// reads depends on, is never taken for an ancestor.
     fn drive(&mut self, run: &mut Run<'_>, root: CellAddress) {
-        let mut stack = vec![root];
+        // The chain, each cell with where its own needs start in `todo`.
+        let mut stack: Vec<(CellAddress, usize)> = vec![(root, 0)];
         let mut on_stack: HashMap<CellAddress, usize> = HashMap::from([(root, 0)]);
-        while let Some(&top) = stack.last() {
+        // The needs not visited yet, the next one last.
+        let mut todo: Vec<CellAddress> = Vec::new();
+        while let Some(&(top, base)) = stack.last() {
             if !run.pending.contains(top) {
                 stack.pop();
                 on_stack.remove(&top);
+                todo.truncate(base);
+                continue;
+            }
+            if todo.len() > base {
+                let Some(need) = todo.pop() else { continue };
+                if let Some(&from) = on_stack.get(&need) {
+                    let members: Vec<CellAddress> = stack[from..].iter().map(|f| f.0).collect();
+                    for member in &members {
+                        on_stack.remove(member);
+                        self.finish(run, *member);
+                        run.skip(*member, SkipReason::Cycle);
+                        run.changed.insert(*member);
+                    }
+                    todo.truncate(stack[from].1);
+                    stack.truncate(from);
+                    self.cycles.push(members);
+                } else if run.pending.contains(need) {
+                    on_stack.insert(need, stack.len());
+                    stack.push((need, todo.len()));
+                }
                 continue;
             }
             if !self.forced.contains(&top) && self.unaffected(run, top) {
                 self.finish(run, top);
                 continue;
             }
-            match self.step(run, top) {
-                Step::Done => {}
-                Step::Needs(needs) => {
-                    let mut pushed = false;
-                    for need in needs.into_iter().rev() {
-                        if let Some(&from) = on_stack.get(&need) {
-                            let members: Vec<CellAddress> = stack[from..].to_vec();
-                            for member in &members {
-                                on_stack.remove(member);
-                                self.finish(run, *member);
-                                run.skip(*member, SkipReason::Cycle);
-                                run.changed.insert(*member);
-                            }
-                            stack.truncate(from);
-                            self.cycles.push(members);
-                            pushed = true;
-                            break;
-                        }
-                        if run.pending.contains(need) && !on_stack.contains_key(&need) {
-                            on_stack.insert(need, stack.len());
-                            stack.push(need);
-                            pushed = true;
-                        }
-                    }
-                    if !pushed {
-                        // A need that is not pending cannot be waited for.
-                        self.finish(run, top);
-                        run.skip(
-                            top,
-                            SkipReason::Unsupported("a dependency it cannot wait for".to_owned()),
-                        );
-                        run.changed.insert(top);
-                    }
+            if let Step::Needs(needs) = self.step(run, top) {
+                if needs
+                    .iter()
+                    .any(|need| on_stack.contains_key(need) || run.pending.contains(*need))
+                {
+                    todo.extend(needs.into_iter().rev());
+                } else {
+                    // A need that is not pending cannot be waited for.
+                    self.finish(run, top);
+                    run.skip(
+                        top,
+                        SkipReason::Unsupported("a dependency it cannot wait for".to_owned()),
+                    );
+                    run.changed.insert(top);
                 }
             }
         }

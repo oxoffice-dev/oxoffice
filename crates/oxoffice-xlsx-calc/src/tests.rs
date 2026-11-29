@@ -110,6 +110,71 @@ fn a_cycle_is_never_given_a_value_and_what_reads_it_is_skipped() {
 }
 
 #[test]
+fn a_formula_that_reads_a_pending_cell_twice_waits_for_it_once_and_is_no_cycle() {
+    // (cells, the cell checked, its value): the reader comes before what it
+    // reads in the order of the sheet (left on the row, or above), or after.
+    let cases: [(&str, &str, &str); 10] = [
+        ("P1=f:1+0;A1=f:IF(P1=1,1,IF(P1=2,2,3))", "A1", "1"),
+        ("P1=f:2+0;B2=f:IF(P1=1,1,IF(P1=2,2,3))", "B2", "2"),
+        ("P5=f:1+0;A1=f:IF(P5=1,1,IF(P5=2,2,3))", "A1", "1"),
+        ("P1=f:1+0;R1=f:IF(P1=1,1,IF(P1=2,2,3))", "R1", "1"),
+        ("B1=f:2+0;A1=f:B1*B1", "A1", "4"),
+        ("B1=f:2+0;B2=3;A1=f:SUM(B1:B2)+B1", "A1", "7"),
+        ("C1=f:1+0;B1=f:C1+1;A1=f:B1+C1+B1+C1", "A1", "6"),
+        ("B1=f:2+0;A1=f:IF(B1>1,B1,B1)+SUM(B1,B1)", "A1", "6"),
+        ("C1=f:1+0;B1=f:C1+1;A1=f:B1+C1", "A1", "3"),
+        ("C1=f:1+0;B1=f:C1+1;A1=f:C1+B1", "A1", "3"),
+    ];
+    let mut failures = Vec::new();
+    for (cells, cell, expected) in cases {
+        let mut memory = Memory::new(&["Sheet1"]);
+        memory.set(cells);
+        let (_, outcome) = memory.calculate();
+        let got = show(&memory.get(cell));
+        if !outcome.cycles.is_empty() || !outcome.skipped.is_empty() || got != expected {
+            failures.push(format!(
+                "{cells}: {cell} is {got}, cycles {:?}, skipped {}",
+                outcome
+                    .cycles
+                    .iter()
+                    .map(|c| c.iter().map(|a| name(*a)).collect::<Vec<_>>())
+                    .collect::<Vec<_>>(),
+                outcome.skipped.len()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn a_cycle_met_through_a_formula_that_reads_two_cells_skips_that_cycle_only() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=f:B1+C1;B1=f:C1+1;C1=f:B1+1;D1=f:2+0;E1=f:D1+D1");
+    let (_, outcome) = memory.calculate();
+    let mut cycles: Vec<Vec<String>> = outcome
+        .cycles
+        .iter()
+        .map(|c| c.iter().map(|cell| name(*cell)).collect())
+        .collect();
+    cycles.iter_mut().for_each(|c| c.sort());
+    assert_eq!(cycles, [vec!["B1", "C1"]]);
+    let skipped: Vec<_> = outcome
+        .skipped
+        .iter()
+        .map(|s| (name(s.cell), s.reason.clone()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("A1".to_owned(), SkipReason::DependsOnSkipped),
+            ("B1".to_owned(), SkipReason::Cycle),
+            ("C1".to_owned(), SkipReason::Cycle),
+        ]
+    );
+    assert_eq!(shown(&memory, &["D1", "E1"]), ["2", "4"]);
+}
+
+#[test]
 fn what_reads_a_skipped_formula_keeps_its_old_value() {
     let mut memory = Memory::new(&["Sheet1"]);
     memory.set("A1=5;B1=f:A1+1;C1=f:B1+1");
