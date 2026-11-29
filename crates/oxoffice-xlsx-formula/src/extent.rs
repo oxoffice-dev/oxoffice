@@ -243,7 +243,9 @@ enum Rule {
     /// One value whatever the arguments.
     One,
     /// Applied to each element of the arguments the pattern marks `v`, the
-    /// arguments marked `a` taken whole; the letters after `|` repeat.
+    /// arguments marked `a` taken whole, those marked `r` as a reference is
+    /// taken by `N` (a reference is its first cell, one value, an array is
+    /// applied to each element); the letters after `|` repeat.
     Each(&'static str),
     /// The extent of the first argument: `SORT`, `SORTBY`.
     First,
@@ -300,6 +302,8 @@ fn rule(name: &str) -> Option<Rule> {
         | "TRIM" | "TRUNC" | "UNICHAR" | "UNICODE" | "UPPER" | "VALUE" | "WEEKDAY" | "YEAR" => {
             Rule::Each("|v")
         }
+        // A reference is its first cell, an array is applied to each element.
+        "N" => Rule::Each("r"),
         // A range taken whole, the values it is searched for applied to each
         // element.
         "COUNTIF" | "LARGE" | "SMALL" => Rule::Each("av"),
@@ -570,6 +574,41 @@ impl Inference<'_, '_> {
         }
     }
 
+    /// The extent of an argument taken as a reference is: one value for a
+    /// reference or a name, the argument's own extent for an array; unknown
+    /// for a call that may give a reference (`INDEX`, `OFFSET`, `IF`...).
+    fn first_cell(&mut self, args: &[Option<Node>], index: usize) -> Option<Extent> {
+        let Some(Some(node)) = args.get(index) else {
+            return Some(Extent::exact(Shape::ONE));
+        };
+        let mut node = node;
+        while let Node::Paren { inner, .. } = node {
+            node = inner;
+        }
+        match node {
+            Node::Leaf(leaf) => self.leaf(*leaf).map(|_| Extent::exact(Shape::ONE)),
+            Node::Call { name, .. }
+                if function(self.parsed.token(*name)).is_none_or(|function| {
+                    matches!(
+                        function.name,
+                        "CHOOSE"
+                            | "IF"
+                            | "IFS"
+                            | "INDEX"
+                            | "INDIRECT"
+                            | "LET"
+                            | "OFFSET"
+                            | "SWITCH"
+                            | "XLOOKUP"
+                    )
+                }) =>
+            {
+                None
+            }
+            node => self.extent(node),
+        }
+    }
+
     /// The integer a constant holds: `5`, `-2`, or `ROWS` or `COLUMNS` of an
     /// exact extent; `None` for anything else (a reference, a calculation,
     /// a fraction).
@@ -646,6 +685,8 @@ impl Inference<'_, '_> {
                     };
                     if letter == b'v' {
                         extent = broadcast(extent, self.value(args, index)?);
+                    } else if letter == b'r' {
+                        extent = broadcast(extent, self.first_cell(args, index)?);
                     }
                 }
                 Some(extent)

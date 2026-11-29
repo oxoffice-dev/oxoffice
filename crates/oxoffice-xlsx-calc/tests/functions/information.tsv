@@ -1,4 +1,4 @@
-# What a formula gives: oracle question (Q16 to Q19: waits for Excel's answer, `-`: ECMA-376, Microsoft's function documentation or the code), mode (plain, array, dynamic), cells, formula, value.
+# What a formula gives: oracle question (Q16 to Q19 and Q44: wait for Excel's answer, `-`: ECMA-376, Microsoft's function documentation or the code), mode (plain, array, dynamic), cells, formula, value.
 # Cells as in semantics.tsv. The formula is in Z1 (array and dynamic: the spill is shown as an array).
 # ISBLANK
 -	plain	-	ISBLANK(A1)	TRUE
@@ -67,10 +67,10 @@
 -	plain	A1=#N/A	N(A1)+1	#N/A
 -	plain	A1=5;A2="text";A3=f:N(A1)*2;A4=f:N(A2)	SUM(A3:A4)	10
 -	plain	A1=f:N(B1);B1=f:2+3	N(A1)	5
--	dynamic	-	N({1,"a",TRUE,#N/A})	{1,0,1,#N/A}
--	dynamic	A1=1;A2="x";A3=TRUE	N(A1:A3=1)	{1;0;0}
-# N of several cells: the first one, wherever the formula stands (proposed: Excel's answer is not asked yet)
-open:Q-N-range	plain	A2=7;A3=9	N(A2:A3)	7
-open:Q-N-range	plain	A2="x";A3=9	N(A2:A3)	0
+open:Q44	dynamic	-	N({1,"a",TRUE,#N/A})	{1,0,1,#N/A}
+open:Q44	dynamic	A1=1;A2="x";A3=TRUE	N(A1:A3=1)	{1;0;0}
+# N of an array and of several cells: each element, the first cell (proposed: Q44 is not answered yet)
+open:Q44	plain	A2=7;A3=9	N(A2:A3)	7
+open:Q44	plain	A2="x";A3=9	N(A2:A3)	0
 # real formulas of the corpus
 -	plain	-	NA()	#N/A

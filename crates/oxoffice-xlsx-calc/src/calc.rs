@@ -768,6 +768,62 @@ enum Step {
     Needs(Vec<CellAddress>),
 }
 
+// The most entries `Scheduler::drive` held to visit on this thread (the
+// tests bound what waiting formulas keep).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PEAK_TO_VISIT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Cells still to visit: consecutive rows of one column, the next first.
+struct Visit {
+    sheet: u32,
+    column: u32,
+    next: u32,
+    last: u32,
+}
+
+impl Visit {
+    /// Puts `needs` on `todo` so that the first is visited first, the
+    /// consecutive rows of a column as one entry.
+    fn push_all(todo: &mut Vec<Visit>, needs: &[CellAddress]) {
+        let start = todo.len();
+        for need in needs {
+            match todo[start..].last_mut() {
+                Some(last)
+                    if last.sheet == need.sheet
+                        && last.column == need.column
+                        && last.last.checked_add(1) == Some(need.row) =>
+                {
+                    last.last = need.row;
+                }
+                _ => todo.push(Visit {
+                    sheet: need.sheet,
+                    column: need.column,
+                    next: need.row,
+                    last: need.row,
+                }),
+            }
+        }
+        todo[start..].reverse();
+    }
+
+    /// The next cell to visit; the entry is then `is_done` or one row on.
+    fn next(&mut self) -> CellAddress {
+        let cell = CellAddress {
+            sheet: self.sheet,
+            row: self.next,
+            column: self.column,
+        };
+        self.next = self.next.saturating_add(1);
+        cell
+    }
+
+    fn is_done(&self) -> bool {
+        self.next > self.last
+    }
+}
+
 impl Scheduler {
     /// Calculates `root` and what it needs, on an explicit stack.
     ///
@@ -775,13 +831,15 @@ impl Scheduler {
     /// cell found on it again is a cycle. What a formula still has to wait
     /// for is not on the stack: it is visited one cell at a time, from
     /// `todo`, so a cell the formula reads twice, or a cell another one it
-    /// reads depends on, is never taken for an ancestor.
+    /// reads depends on, is never taken for an ancestor. `todo` keeps the
+    /// cells as runs of rows, so a formula that waits for a whole range
+    /// holds one entry, however many formulas wait for the same cells.
     fn drive(&mut self, run: &mut Run<'_>, root: CellAddress) {
         // The chain, each cell with where its own needs start in `todo`.
         let mut stack: Vec<(CellAddress, usize)> = vec![(root, 0)];
         let mut on_stack: HashMap<CellAddress, usize> = HashMap::from([(root, 0)]);
-        // The needs not visited yet, the next one last.
-        let mut todo: Vec<CellAddress> = Vec::new();
+        // The needs not visited yet, the next one in the last run.
+        let mut todo: Vec<Visit> = Vec::new();
         while let Some(&(top, base)) = stack.last() {
             if !run.pending.contains(top) {
                 stack.pop();
@@ -790,7 +848,13 @@ impl Scheduler {
                 continue;
             }
             if todo.len() > base {
-                let Some(need) = todo.pop() else { continue };
+                let Some(visit) = todo.last_mut() else {
+                    continue;
+                };
+                let need = visit.next();
+                if visit.is_done() {
+                    todo.pop();
+                }
                 if let Some(&from) = on_stack.get(&need) {
                     let members: Vec<CellAddress> = stack[from..].iter().map(|f| f.0).collect();
                     for member in &members {
@@ -817,7 +881,9 @@ impl Scheduler {
                     .iter()
                     .any(|need| on_stack.contains_key(need) || run.pending.contains(*need))
                 {
-                    todo.extend(needs.into_iter().rev());
+                    Visit::push_all(&mut todo, &needs);
+                    #[cfg(test)]
+                    PEAK_TO_VISIT.with(|peak| peak.set(peak.get().max(todo.len())));
                 } else {
                     // A need that is not pending cannot be waited for.
                     self.finish(run, top);
