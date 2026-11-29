@@ -3,7 +3,7 @@
 //! identical, phonetics kept for the same text), and refused when a font is
 //! not one Excel writes.
 
-use oxoffice_xlsx::{Color, Error, Font, RichRun, Value, Workbook};
+use oxoffice_xlsx::{Color, ColorSource, Error, Font, RichRun, Value, Workbook};
 
 use crate::support::{package_parts, part_text, workbook_with_sheet, zip_of};
 
@@ -83,6 +83,15 @@ fn describe(run: &RichRun) -> String {
     if let Some(name) = &font.name {
         parts.push(format!("name={name}"));
     }
+    if let Some(family) = run.family {
+        parts.push(format!("family={family}"));
+    }
+    if let Some(charset) = run.charset {
+        parts.push(format!("charset={charset}"));
+    }
+    if let Some(scheme) = &run.scheme {
+        parts.push(format!("scheme={scheme}"));
+    }
     parts.join(" ")
 }
 
@@ -117,7 +126,7 @@ fn the_runs_of_a_shared_or_an_inline_string_are_read_with_the_font_parts_they_na
             r#"<c r="C1" t="s"><v>1</v></c><c r="D1" t="inlineStr"><is><t>plain</t></is></c><c r="E1"><v>5</v></c>"#,
         ),
         concat!(
-            r#"<si><r><rPr><b/><sz val="12"/><color rgb="FFC00000"/><rFont val="Arial"/></rPr><t xml:space="preserve">bold </t></r><r><t>plain</t></r><rPh sb="0" eb="1"><t>x</t></rPh></si>"#,
+            r#"<si><r><rPr><b/><sz val="12"/><color rgb="FFC00000"/><rFont val="Arial"/><family val="2"/><charset val="1"/><scheme val="minor"/></rPr><t xml:space="preserve">bold </t></r><r><t>plain</t></r><rPh sb="0" eb="1"><t>x</t></rPh></si>"#,
             "<si><t>plain</t></si>",
         ),
     );
@@ -125,7 +134,7 @@ fn the_runs_of_a_shared_or_an_inline_string_are_read_with_the_font_parts_they_na
         (
             "A1",
             &[
-                r#""bold " bold sz=12 color=rgb C00000 name=Arial"#,
+                r#""bold " bold sz=12 color=rgb C00000 name=Arial family=2 charset=1 scheme=minor"#,
                 r#""plain""#,
             ],
             "bold plain",
@@ -275,4 +284,129 @@ fn a_font_excel_would_not_write_is_refused_and_no_text_clears_the_cell() {
         workbook.sheet_at(0).unwrap().cell("A1").unwrap().value,
         Value::Empty
     );
+}
+
+fn colored(source: ColorSource, tint: f64) -> Font {
+    Font {
+        color: Some(Color {
+            rgb: None,
+            source,
+            tint,
+        }),
+        ..Font::default()
+    }
+}
+
+#[test]
+fn each_font_part_of_a_run_is_written_as_excel_writes_it_and_reads_back_whole() {
+    let mut sans = RichRun::new("c");
+    (sans.family, sans.charset, sans.scheme) = (Some(2), Some(1), Some("minor".to_owned()));
+    sans.font.name = Some("Calibri".to_owned());
+    let single = Font {
+        underline: Some("single".to_owned()),
+        ..Font::default()
+    };
+    let rows: Vec<(RichRun, &str)> = vec![
+        (run("a", single), "<rPr><u/></rPr>"),
+        (
+            run("b", colored(ColorSource::Theme(4), 0.4)),
+            r#"<rPr><color theme="4" tint="0.4"/></rPr>"#,
+        ),
+        (
+            run("d", colored(ColorSource::Indexed(10), -0.25)),
+            r#"<rPr><color indexed="10" tint="-0.25"/></rPr>"#,
+        ),
+        (
+            run("e", colored(ColorSource::Auto, 0.0)),
+            r#"<rPr><color auto="1"/></rPr>"#,
+        ),
+        (
+            sans,
+            r#"<rPr><rFont val="Calibri"/><family val="2"/><charset val="1"/><scheme val="minor"/></rPr>"#,
+        ),
+    ];
+    let mut workbook = workbook_with_sheet(&format!("<worksheet {MAIN}><sheetData/></worksheet>"));
+    let mut sheet = workbook.sheet_at_mut(0).unwrap();
+    for (position, (written, _)) in rows.iter().enumerate() {
+        let cell = format!("A{}", position + 1);
+        sheet.set_rich_text(&cell, vec![written.clone()]).unwrap();
+    }
+    let saved = workbook.to_bytes().unwrap();
+    let strings = part_text(&saved, "xl/sharedStrings.xml");
+    let mut reread = Workbook::from_bytes(&saved).unwrap();
+    for (position, (written, properties)) in rows.iter().enumerate() {
+        let item = format!("<si><r>{properties}<t>{}</t></r></si>", written.text);
+        assert!(strings.contains(&item), "{item} in {strings}");
+        let cell = format!("A{}", position + 1);
+        let read = reread.sheet_at(0).unwrap().cell(&cell).unwrap();
+        let [back] = read.runs.as_slice() else {
+            panic!("one run in {cell}");
+        };
+        let source = |run: &RichRun| run.font.color.as_ref().map(|c| (c.source, c.tint));
+        assert_eq!(source(written), source(back), "{cell}");
+        assert_eq!(
+            (
+                &written.font.underline,
+                written.family,
+                written.charset,
+                &written.scheme
+            ),
+            (
+                &back.font.underline,
+                back.family,
+                back.charset,
+                &back.scheme
+            ),
+            "{cell}"
+        );
+        // What was read writes back as it was, the same item reused.
+        let copy = format!("C{}", position + 1);
+        let mut sheet = reread.sheet_at_mut(0).unwrap();
+        sheet.set_rich_text(&copy, read.runs.clone()).unwrap();
+        assert_eq!(
+            reread.sheet_at(0).unwrap().cell(&copy).unwrap().runs,
+            read.runs,
+            "{copy}"
+        );
+    }
+    let copied = part_text(&reread.to_bytes().unwrap(), "xl/sharedStrings.xml");
+    assert_eq!(copied.matches("<si>").count(), rows.len(), "{copied}");
+}
+
+#[test]
+fn an_escape_is_read_in_its_own_text_so_the_value_and_the_runs_agree() {
+    let mut workbook = workbook_with_sheet(&format!("<worksheet {MAIN}><sheetData/></worksheet>"));
+    let mut sheet = workbook.sheet_at_mut(0).unwrap();
+    let bold = Font {
+        bold: true,
+        ..Font::default()
+    };
+    // An escape split over two runs is not one; one inside a run is written
+    // escaped, as a plain text is.
+    let split = vec![RichRun::new("_x00"), run("41_", bold.clone())];
+    sheet.set_rich_text("A1", split).unwrap();
+    let whole = vec![RichRun::new("a _x0041_"), run("b", bold)];
+    sheet.set_rich_text("A2", whole).unwrap();
+    let saved = workbook.to_bytes().unwrap();
+    let strings = part_text(&saved, "xl/sharedStrings.xml");
+    assert!(
+        strings.contains("<t>_x00</t>") && strings.contains("a _x005F_x0041_</t>"),
+        "{strings}"
+    );
+    let reread = Workbook::from_bytes(&saved).unwrap();
+    for (cell, value, read) in [
+        ("A1", "_x0041_", [r#""_x00""#, r#""41_" bold"#]),
+        ("A2", "a _x0041_b", [r#""a _x0041_""#, r#""b" bold"#]),
+    ] {
+        let at = reread.sheet_at(0).unwrap().cell(cell).unwrap();
+        assert_eq!(at.value, Value::Text(value.to_owned()), "{cell}");
+        assert_eq!(runs(&reread, cell), read, "{cell}");
+    }
+    // An inline string reads the same way.
+    let inline = workbook_with_strings(
+        r#"<c r="A1" t="inlineStr"><is><r><t>_x00</t></r><r><t>41_</t></r></is></c>"#,
+        "<si><t>x</t></si>",
+    );
+    let at = inline.sheet_at(0).unwrap().cell("A1").unwrap();
+    assert_eq!(at.value, Value::Text("_x0041_".to_owned()));
 }

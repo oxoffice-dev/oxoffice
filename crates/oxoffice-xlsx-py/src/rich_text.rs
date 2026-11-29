@@ -4,7 +4,7 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString, PyTuple};
 
-use oxoffice_xlsx::{Color, Font, RichRun};
+use oxoffice_xlsx::{Color, RichRun};
 
 use crate::style::PyFont;
 
@@ -34,16 +34,26 @@ impl From<&RichRun> for PyRichRun {
     }
 }
 
-/// The font the keys of `parts` name: `bold`, `italic`, `strike`,
-/// `underline`, `vertical_align`, `font_name`, `font_size`, `font_color`.
-fn font_of(parts: &Bound<'_, PyDict>) -> PyResult<Font> {
-    let mut font = Font::default();
+/// The run of `text` the keys of `parts` describe: `bold`, `italic`,
+/// `strike`, `underline`, `vertical_align`, `font_name`, `font_size`,
+/// `font_color`, `family`, `charset`, `scheme`.
+fn run_of(text: String, parts: Option<&Bound<'_, PyDict>>) -> PyResult<RichRun> {
+    let mut run = RichRun::new(text);
+    let Some(parts) = parts else {
+        return Ok(run);
+    };
+    let font = &mut run.font;
     for (key, value) in parts.iter() {
         let key: String = key.extract()?;
         let text = |value: &Bound<'_, PyAny>| -> PyResult<String> {
             value
                 .extract()
                 .map_err(|_| PyTypeError::new_err(format!("{key} is a string")))
+        };
+        let whole = |value: &Bound<'_, PyAny>| -> PyResult<u32> {
+            value
+                .extract()
+                .map_err(|_| PyTypeError::new_err(format!("{key} is a whole number")))
         };
         let flag = |value: &Bound<'_, PyAny>| -> PyResult<bool> {
             value
@@ -65,14 +75,17 @@ fn font_of(parts: &Bound<'_, PyDict>) -> PyResult<Font> {
             "font_name" => font.name = Some(text(&value)?),
             "font_size" => font.size = Some(crate::number_argument(&value, "font_size", "points")?),
             "font_color" => font.color = Some(Color::from_hex(&text(&value)?)),
+            "family" => run.family = Some(whole(&value)?),
+            "charset" => run.charset = Some(whole(&value)?),
+            "scheme" => run.scheme = Some(text(&value)?),
             other => {
                 return Err(PyTypeError::new_err(format!(
-                    "{other} is not a part of a run: bold, italic, underline, strike, vertical_align, font_name, font_size or font_color"
+                    "{other} is not a part of a run: bold, italic, underline, strike, vertical_align, font_name, font_size, font_color, family, charset or scheme"
                 )));
             }
         }
     }
-    Ok(font)
+    Ok(run)
 }
 
 #[pymethods]
@@ -80,9 +93,8 @@ impl PyRichRun {
     #[new]
     #[pyo3(signature = (text, **parts))]
     fn new(text: String, parts: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let font = parts.map(font_of).transpose()?.unwrap_or_default();
         Ok(PyRichRun {
-            inner: RichRun::new(text).with_font(font),
+            inner: run_of(text, parts)?,
         })
     }
 
@@ -96,6 +108,25 @@ impl PyRichRun {
     #[getter]
     fn font(&self) -> PyFont {
         PyFont::from(&self.inner.font)
+    }
+
+    /// The font family of the run (`family`), or `None`.
+    #[getter]
+    fn family(&self) -> Option<u32> {
+        self.inner.family
+    }
+
+    /// The character set of the run (`charset`), or `None`.
+    #[getter]
+    fn charset(&self) -> Option<u32> {
+        self.inner.charset
+    }
+
+    /// `"major"`, `"minor"` or `"none"`: the theme font the run follows, or
+    /// `None`.
+    #[getter]
+    fn scheme(&self) -> Option<String> {
+        self.inner.scheme.clone()
     }
 
     fn __repr__(&self) -> String {
@@ -131,7 +162,7 @@ pub fn runs_argument(value: &Bound<'_, PyAny>) -> PyResult<Vec<RichRun>> {
             }
             let parts = pair.get_item(1)?;
             let parts = parts.cast::<PyDict>().map_err(|_| wrong())?;
-            Ok(RichRun::new(pair.get_item(0)?.extract::<String>()?).with_font(font_of(parts)?))
+            run_of(pair.get_item(0)?.extract::<String>()?, Some(parts))
         })
         .collect()
 }

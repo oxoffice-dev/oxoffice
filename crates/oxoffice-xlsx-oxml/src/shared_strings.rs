@@ -27,19 +27,20 @@ impl CT_Rst {
         Element::parse(xml).map(CT_Rst)
     }
 
-    /// The text, runs joined, phonetic runs left out, escapes read.
+    /// The text, runs joined, phonetic runs left out, the escapes of each
+    /// `t` read on their own (an escape does not span two of them).
     pub fn plain_text(&self) -> String {
-        let mut stored = String::new();
+        let mut text = String::new();
         for child in self.0.elements() {
             if child.tag.is("t") {
-                stored.push_str(&child.text());
+                text.push_str(&xstring::decode(&child.text()));
             } else if child.tag.is("r") {
-                for text in child.elements_named("t") {
-                    stored.push_str(&text.text());
+                for part in child.elements_named("t") {
+                    text.push_str(&xstring::decode(&part.text()));
                 }
             }
         }
-        xstring::decode(&stored).into_owned()
+        text
     }
 
     /// Whether the text is in runs (`r`): rich text.
@@ -263,15 +264,18 @@ impl SharedStrings {
     }
 }
 
-/// Reads an `si` to its end: its plain text and whether it has runs.
+/// Reads an `si` to its end: its plain text, the escapes of each `t` read on
+/// their own, and whether it has runs.
 fn read_item(reader: &mut XmlSource<'_>, item: &Opened<'_>) -> Result<(String, bool)> {
-    let (mut stored, mut rich) = (String::new(), false);
+    let (mut text, mut rich) = (String::new(), false);
     if item.empty {
-        return Ok((stored, rich));
+        return Ok((text, rich));
     }
     loop {
         match reader.next_child()? {
-            Child::Element(text) if text.is("t") => stored.push_str(&reader.text(&text)?),
+            Child::Element(part) if part.is("t") => {
+                text.push_str(&xstring::decode(&reader.text(&part)?));
+            }
             Child::Element(run) if run.is("r") => {
                 rich = true;
                 if run.empty {
@@ -279,8 +283,8 @@ fn read_item(reader: &mut XmlSource<'_>, item: &Opened<'_>) -> Result<(String, b
                 }
                 loop {
                     match reader.next_child()? {
-                        Child::Element(text) if text.is("t") => {
-                            stored.push_str(&reader.text(&text)?);
+                        Child::Element(part) if part.is("t") => {
+                            text.push_str(&xstring::decode(&reader.text(&part)?));
                         }
                         Child::Element(other) => {
                             reader.finish(&other)?;
@@ -294,7 +298,7 @@ fn read_item(reader: &mut XmlSource<'_>, item: &Opened<'_>) -> Result<(String, b
                 reader.finish(&other)?;
             }
             Child::Raw(_) => {}
-            Child::End(_) => return Ok((xstring::decode(&stored).into_owned(), rich)),
+            Child::End(_) => return Ok((text, rich)),
         }
     }
 }

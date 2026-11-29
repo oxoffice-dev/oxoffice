@@ -37,7 +37,7 @@ fn rich_text_is_written_by_the_edit_map_and_read_as_runs_on_a_rich_cell_only() {
     fs::write(
         &map,
         r#"[
-          {"cell": "A1", "rich_text": ["plain ", {"text": "bold red", "bold": true, "font_color": "C00000", "underline": "double", "font_size": 12}]},
+          {"cell": "A1", "rich_text": ["plain ", {"text": "bold red", "bold": true, "font_color": "C00000", "underline": "double", "font_size": 12, "family": 2, "scheme": "minor"}]},
           {"cell": "A2", "value": "plain"}
         ]"#,
     )
@@ -59,6 +59,11 @@ fn rich_text_is_written_by_the_edit_map_and_read_as_runs_on_a_rich_cell_only() {
     assert_eq!(runs[1]["font"]["underline"], "double");
     assert_eq!(runs[1]["font"]["size"], 12.0);
     assert_eq!(runs[1]["font"]["color"]["rgb"], "C00000");
+    assert_eq!(
+        (&runs[1]["family"], &runs[1]["scheme"]),
+        (&Value::from(2), &Value::from("minor"))
+    );
+    assert!(runs[1]["charset"].is_null());
     assert!(cells["cells"][1].get("runs").is_none());
 
     // A run that is not one is refused, naming the entry, and nothing is written.

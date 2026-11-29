@@ -18,6 +18,9 @@ const UNDERLINES: [&str; 4] = ["single", "double", "singleAccounting", "doubleAc
 /// The alignments of a run (`baseline` is none).
 const VERTICAL_ALIGNS: [&str; 2] = ["superscript", "subscript"];
 
+/// The schemes a run's font follows (`major` and `minor` the theme's fonts).
+const SCHEMES: [&str; 3] = ["major", "minor", "none"];
+
 /// A run of a rich text cell: its text and the font parts its `rPr` names.
 /// A part the run leaves out is not set (`false`, `None`): the cell's own
 /// font shows.
@@ -25,6 +28,14 @@ const VERTICAL_ALIGNS: [&str; 2] = ["superscript", "subscript"];
 pub struct RichRun {
     pub text: String,
     pub font: Font,
+    /// The font family (`family`), 0 to 14: 2 for a sans serif font such as
+    /// Calibri.
+    pub family: Option<u32>,
+    /// The character set (`charset`), 0 to 255: 1 for the default one.
+    pub charset: Option<u32>,
+    /// `major`, `minor` or `none` (`scheme`): the run follows the theme's
+    /// heading or body font, whatever its name says.
+    pub scheme: Option<String>,
 }
 
 impl RichRun {
@@ -33,6 +44,9 @@ impl RichRun {
         RichRun {
             text: text.into(),
             font: Font::default(),
+            family: None,
+            charset: None,
+            scheme: None,
         }
     }
 
@@ -49,13 +63,22 @@ fn runs_of(item: &CT_Rst, table: &crate::style::StyleTable) -> Vec<RichRun> {
     item.0
         .elements_named("r")
         .map(|run| {
-            let text: String = run.elements_named("t").map(Element::text).collect();
+            // The escapes of each `t` are read on their own, as Excel does.
+            let text: String = run
+                .elements_named("t")
+                .map(|part| xstring::decode(&part.text()).into_owned())
+                .collect();
+            let properties = run.child("rPr");
+            let value = |name: &str| properties?.child(name)?.tag.get("val");
             RichRun {
-                text: xstring::decode(&text).into_owned(),
-                font: match run.child("rPr") {
+                text,
+                font: match properties {
                     Some(properties) => table.run_font(properties, &Font::default()),
                     None => Font::default(),
                 },
+                family: value("family").and_then(|family| family.trim().parse().ok()),
+                charset: value("charset").and_then(|charset| charset.trim().parse().ok()),
+                scheme: value("scheme"),
             }
         })
         .collect()
@@ -102,8 +125,27 @@ impl SheetReader<'_> {
 }
 
 /// Refuses a font Excel would not write.
-fn check_font(font: &Font) -> Result<()> {
+fn check_font(run: &RichRun) -> Result<()> {
+    let font = &run.font;
     let invalid = |message: String| Err(Error::InvalidArgument(message));
+    if let Some(family) = run.family
+        && family > 14
+    {
+        return invalid(format!("a font family is from 0 to 14, not {family}"));
+    }
+    if let Some(charset) = run.charset
+        && charset > 255
+    {
+        return invalid(format!("a character set is from 0 to 255, not {charset}"));
+    }
+    if let Some(scheme) = &run.scheme
+        && !SCHEMES.contains(&scheme.as_str())
+    {
+        return invalid(format!(
+            "{scheme:?} is not a font scheme: write one of {}",
+            SCHEMES.join(", ")
+        ));
+    }
     if let Some(size) = font.size
         && !(size.is_finite() && (1.0..=409.0).contains(&size))
     {
@@ -155,7 +197,7 @@ fn check_font(font: &Font) -> Result<()> {
 pub(crate) fn checked_runs(runs: Vec<RichRun>, max_length: usize) -> Result<Vec<RichRun>> {
     let mut length = 0;
     for run in &runs {
-        check_font(&run.font)?;
+        check_font(run)?;
         length += run.text.encode_utf16().count();
     }
     if length > max_length {
@@ -176,7 +218,8 @@ pub(crate) fn joined(runs: &[RichRun]) -> String {
 
 /// The `rPr` of a font, its children in the order Excel writes them; none
 /// for a font that sets nothing.
-fn properties(prefix: &str, font: &Font) -> Option<Element> {
+fn properties(prefix: &str, run: &RichRun) -> Option<Element> {
+    let font = &run.font;
     let leaf = |name: &str, attributes: &[(&str, String)]| {
         let mut element = Element::new(&qualified(prefix, name));
         for (key, value) in attributes {
@@ -210,6 +253,15 @@ fn properties(prefix: &str, font: &Font) -> Option<Element> {
     }
     if let Some(name) = &font.name {
         children.push(leaf("rFont", &[("val", name.clone())]));
+    }
+    if let Some(family) = run.family {
+        children.push(leaf("family", &[("val", family.to_string())]));
+    }
+    if let Some(charset) = run.charset {
+        children.push(leaf("charset", &[("val", charset.to_string())]));
+    }
+    if let Some(scheme) = &run.scheme {
+        children.push(leaf("scheme", &[("val", scheme.clone())]));
     }
     if children.is_empty() {
         return None;
@@ -251,7 +303,7 @@ fn item(prefix: &str, runs: &[RichRun], phonetic: &[Element]) -> CT_Rst {
     let mut item = Element::new(&qualified(prefix, "si"));
     for run in runs {
         let mut written = Element::new(&qualified(prefix, "r"));
-        if let Some(properties) = properties(prefix, &run.font) {
+        if let Some(properties) = properties(prefix, run) {
             written.children.push(Node::Element(properties));
         }
         written
