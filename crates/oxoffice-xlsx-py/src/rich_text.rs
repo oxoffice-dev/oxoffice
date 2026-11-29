@@ -130,7 +130,8 @@ impl PyRichRun {
     }
 
     fn __repr__(&self) -> String {
-        format!("<RichRun {:?}>", self.inner.text)
+        let parts = PyFont::from(&self.inner.font).parts();
+        format!("<RichRun {:?}{}>", self.inner.text, parts.concat())
     }
 }
 

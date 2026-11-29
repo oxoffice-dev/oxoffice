@@ -35,6 +35,14 @@ def workbook_with_strings(cells: str, items: str) -> Workbook:
     return Workbook.from_bytes(saved.getvalue())
 
 
+def test_a_font_and_a_run_print_the_parts_they_set():
+    ws = Workbook(sheets=["Main"]).sheets[0]
+    ws.set_rich_text("A1", ["plain ", ("bold", {"bold": True, "font_color": "C00000"})])
+    plain, bold = ws.cell("A1").runs
+    assert [repr(plain.font), repr(bold.font)] == ["<Font>", "<Font bold color=C00000>"]
+    assert [repr(plain), repr(bold)] == ['<RichRun "plain ">', '<RichRun "bold" bold color=C00000>']
+
+
 def test_runs_are_written_read_back_and_a_set_value_turns_the_cell_plain():
     wb = Workbook(sheets=["Main"])
     ws = wb.sheets[0]
