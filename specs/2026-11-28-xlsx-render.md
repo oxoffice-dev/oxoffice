@@ -148,9 +148,10 @@ shape docx and pptx already have:
 
 | | Rust (`oxoffice-xlsx`, feature `render`) | CLI | Python (`Workbook`) |
 | --- | --- | --- | --- |
-| PDF | `Workbook::to_pdf_with_diagnostics(fonts, &options) -> (bytes, diagnostics)`, `to_pdf` | `oxoffice xlsx convert FILE -t pdf [-o OUT] [--force]` | `to_pdf(*, sheets, fonts, font_dir, font_dirs, bundled_fonts_only, system_fonts, date)`, `to_pdf_with_diagnostics` |
+| PDF | `Workbook::to_pdf_with_diagnostics(fonts, &options) -> (bytes, diagnostics)`, `to_pdf` | `oxoffice xlsx convert FILE -t pdf [-o OUT] [--force]` | `to_pdf(*, sheets, fonts, font_dir, font_dirs, bundled_fonts_only, system_fonts, date, excel)`, `to_pdf_with_diagnostics` |
 | Images | `Workbook::render_page_to_png`, `render_all_pages`, `render_pages` | `convert -t png\|jpeg\|tiff` (all pages, one file each) and `render FILE -o DIR [--pages 1,3-5] [--dpi 150] [--format png\|jpeg\|tiff]` | `render_page_to_png(page, dpi)`, `render_all_pages(dpi)`, `render_pages(pages, dpi)`, `*_with_diagnostics`, `page_count` |
 | Selection | `RenderOptions::sheets` (names or numbers) | `--sheet S` (repeatable, a name or a number from 1, as `text`) | `sheets=[...]` |
+| Excel | `RenderOptions::with_excel(PageModel::Windows \| Mac)`, Windows by default | `--excel windows\|mac` | `excel="windows"\|"mac"` |
 | Fonts | `RenderOptions` as docx (`with_bundled_fonts_only`, `with_system_fonts`) | `--font-dir`, `--bundled-fonts-only`, `--system-fonts` | `fonts`, `font_dir`, `font_dirs`, `bundled_fonts_only`, `system_fonts` |
 | Clock and name (piece 4) | `RenderOptions::date`, `file_name` | `--date ISO` (the file name is the input's) | `date=` |
 | Output (`--json`: piece 7) | diagnostics as a list | `--json` writes the files written, schema 1, as docx | `*_with_diagnostics` |
@@ -251,8 +252,8 @@ of F1.
 | Rule | Source |
 | --- | --- |
 | **The Normal font** is the font of the cell style `Normal` (`cellStyles` builtin id 0, its `xfId` record's font), else font 0; absent: Calibri 11 | ECMA 18.8.7, 18.8.8 |
-| **The digit width** `MDW` is a whole number of pixels: the table holds only the (font, size) pairs a workbook of the corpus or a Q2 probe measured (Calibri 11, Arial 10, Aptos Narrow 11 and the Q2 probes), every other pair takes the advance of the widest digit of the bundled face at the size, rounded, with a diagnostic naming the font and size; Calibri 11 is 6 | F1, Q2 |
-| **A column's pixels** from its stored `width` w: `trunc(((256*w + trunc(128/MDW))/256)*MDW)`; points = pixels (F1) | ECMA 18.3.1.13, F1 |
+| **The digit width** `MDW` is a whole number of pixels (the Mac's rows of this table; Windows has the face's at 96 dpi, [the Windows page model](2026-11-29-xlsx-render-windows-page-model.md)): the table holds only the (font, size) pairs a workbook of the corpus or a Q2 probe measured (Calibri 11, Arial 10, Aptos Narrow 11 and the Q2 probes), every other pair takes the advance of the widest digit of the bundled face at the size, rounded, with a diagnostic naming the font and size; Calibri 11 is 6 | F1, Q2 |
+| **A column's pixels** from its stored `width` w: `trunc(((256*w + trunc(128/MDW))/256)*MDW)`; points = pixels (F1) on the Mac, 0.75 point a pixel on Windows | ECMA 18.3.1.13, F1 |
 | **Which width**: the `col` span that holds the column, else `defaultColWidth`, else `baseColWidth` (8 when absent) characters with the padding; `grid.rs`'s `default_column_width` (which assumes 7) is replaced by the MDW rule; a width of 0 or `hidden="1"` is no column | ECMA 18.3.1.13, 18.3.1.81; Q1 for the unstated default |
 | **A row's height**: `ht` when the row has one; else the **measured line height of the largest font among its cells (and the row's own style)**, not `defaultRowHeight` (F4): table by font and size for the pairs measured (the same rule as the digit width), else the font's ascent + descent rounded as the measured pairs fit, with a diagnostic; `customHeight` only changes whether a later edit autofits. An `ht` smaller than the text is kept and the text clipped; 409.5 is the maximum (F10). `zeroHeight="1"` hides the rows the file does not list; `hidden="1"` is no row | F4, F10, ECMA 18.3.1.73, 18.3.1.81; Q3 (stored `ht` without `customHeight` that is smaller than needed; line height by font) |
 | **Merges**: the fill is the first cell's over the whole range; the other cells draw no content; borders: proposed, oracle Q6 (the edge cells' own borders per side, or the first cell's); overlapping merges keep the first (Excel repairs the file) with a diagnostic | ECMA 18.3.1.55; Q6 |
@@ -433,7 +434,7 @@ read by a script, no one reads a dialog.
 
 | | Decision here | Alternative |
 | --- | --- | --- |
-| D1 | **The geometry is the Mac's** (accepted) (F1: 1 pixel = 1 point, the digit width of the Normal font at 72 dpi). It is the one model the oracle can check. A file paginates differently in Excel for Windows (7-pixel digit, 96 dpi, 0.75 pt a pixel): the same 22.66-wide column is 136 pt here and 122 pt there. No second model ships unverified (the rule is not to guess Excel) | A `PixelModel` option with a Windows value, unchecked; or Windows as the default and the Mac as the oracle's exception, which makes the oracle checks need a conversion |
+| D1 | **Superseded by [the Windows page model](2026-11-29-xlsx-render-windows-page-model.md): Windows is the default, the Mac an option (`excel`).** The geometry was the Mac's (accepted) (F1: 1 pixel = 1 point, the digit width of the Normal font at 72 dpi). It is the one model the oracle can check. A file paginates differently in Excel for Windows (7-pixel digit, 96 dpi, 0.75 pt a pixel): the same 22.66-wide column is 136 pt here and 122 pt there. No second model ships unverified (the rule is not to guess Excel) | A `PixelModel` option with a Windows value, unchecked; or Windows as the default and the Mac as the oracle's exception, which makes the oracle checks need a conversion |
 | D2 | The surface lands with piece 2 (Surfaces) | At the end, as the issue says; pieces 2 to 6 then have no CLI or Python |
 | D3 | `convert -t` and `render` as docx and pptx, not `render --pdf` | The issue's words |
 | D4 | Table styles are in piece 6 | Out of the series, each table drawn as its cells with a diagnostic and a limitation (rule 8 argues against: `budget` has one) |

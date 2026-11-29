@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use oxoffice_cli_support::ensure_output_paths_allowed;
-use oxoffice_xlsx::{AutofitOptions, CellRef, Workbook, WorksheetMut};
+use oxoffice_xlsx::{AutofitOptions, CellRef, PageModel, Workbook, WorksheetMut};
 use serde_json::json;
 
 use crate::{Output, OutputArgs, Result, sheet_or_first};
@@ -53,6 +53,9 @@ pub(crate) enum LayoutCommand {
         /// The number `level` and `height` take
         #[arg(allow_negative_numbers = true)]
         value: Option<f64>,
+        /// autofit: whose Excel measures the rows, windows (the default) or mac
+        #[arg(long, default_value = "windows", value_parser = ["windows", "mac"])]
+        excel: String,
         #[arg(long)]
         sheet: Option<String>,
         #[command(flatten)]
@@ -62,8 +65,9 @@ pub(crate) enum LayoutCommand {
     ///
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
     /// width back to the default), `level N` (0 to 7), `width W` (characters)
-    /// or autofit (the width the cells need: `--min`, `--max`, `--rows`; the
-    /// widths printed count the Mac's 6-pixel digit, `grid` reads the 7-pixel one).
+    /// or autofit (the width the cells need: `--min`, `--max`, `--rows`,
+    /// `--excel`; the widths printed count the digit of that Excel, 7 pixels
+    /// on Windows, the default, 6 on the Mac; `grid` reads the 7-pixel one).
     Columns {
         file: PathBuf,
         /// The columns, such as B or B:D
@@ -80,6 +84,9 @@ pub(crate) enum LayoutCommand {
         /// autofit: the rows to read, such as 2:100 (all by default)
         #[arg(long)]
         rows: Option<String>,
+        /// autofit: whose Excel measures the columns, windows (the default) or mac
+        #[arg(long, default_value = "windows", value_parser = ["windows", "mac"])]
+        excel: String,
         #[arg(long)]
         sheet: Option<String>,
         #[command(flatten)]
@@ -188,13 +195,14 @@ pub(crate) fn run(command: LayoutCommand) -> Result<()> {
             rows,
             action,
             value,
+            excel,
             sheet,
             output,
         } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
             let mut detail = json!({"action": action, "rows": rows});
             match action.as_str() {
                 "autofit" => {
-                    let fit = sheet.autofit_rows(&rows)?;
+                    let fit = sheet.autofit_rows(&rows, excel.parse::<PageModel>()?)?;
                     let heights: Vec<String> = fit
                         .heights
                         .iter()
@@ -242,13 +250,23 @@ pub(crate) fn run(command: LayoutCommand) -> Result<()> {
             min,
             max,
             rows,
+            excel,
             sheet,
             output,
         } => edit_sheet(&file, sheet.as_deref(), output, |sheet, _, _| {
             let mut detail = json!({"action": action, "columns": columns});
             match action.as_str() {
                 "autofit" => {
-                    let fit = sheet.autofit_columns(&columns, AutofitOptions { min, max, rows })?;
+                    let excel = excel.parse::<PageModel>()?;
+                    let fit = sheet.autofit_columns(
+                        &columns,
+                        AutofitOptions {
+                            min,
+                            max,
+                            rows,
+                            excel,
+                        },
+                    )?;
                     let widths: Vec<String> = fit
                         .widths
                         .iter()

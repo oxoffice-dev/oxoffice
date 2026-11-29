@@ -1071,7 +1071,7 @@ mod tests {
         let normal = crate::tests::blank_style();
         let view = SheetView::new(&input, &geometry, &merges, &normal, &[]);
         let mut fonts = FontManager::new_deterministic().unwrap();
-        let mut metrics = Metrics::new(&mut fonts);
+        let mut metrics = Metrics::new(&mut fonts).with_model(crate::PageModel::Mac);
         let mut diagnostics = Diagnostics::default();
         let mut services = Services {
             metrics: &mut metrics,

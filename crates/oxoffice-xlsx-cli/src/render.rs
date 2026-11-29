@@ -8,7 +8,7 @@ use oxoffice_cli_support::{
 };
 use oxoffice_layout::FontFile;
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
-use oxoffice_xlsx::{RenderOptions, SheetSelector, Workbook, check_raster};
+use oxoffice_xlsx::{PageModel, RenderOptions, SheetSelector, Workbook, check_raster};
 
 use crate::Result;
 
@@ -20,6 +20,8 @@ pub struct Render<'a> {
     pub system_fonts: bool,
     /// ISO 8601: what `&D` and `&T` print.
     pub date: Option<&'a str>,
+    /// Whose Excel the pages are laid out as: `windows` or `mac`.
+    pub excel: &'a str,
     /// Write the files made as JSON instead of "Written to" lines.
     pub json: bool,
 }
@@ -42,8 +44,9 @@ fn selector(workbook: &Workbook, spec: &str) -> SheetSelector {
     }
 }
 
-fn options(workbook: &Workbook, render: &Render<'_>) -> RenderOptions {
+fn options(workbook: &Workbook, render: &Render<'_>) -> Result<RenderOptions> {
     let options = RenderOptions::default()
+        .with_excel(render.excel.parse::<PageModel>()?)
         .with_sheets(
             render
                 .sheets
@@ -53,10 +56,10 @@ fn options(workbook: &Workbook, render: &Render<'_>) -> RenderOptions {
         )
         .with_bundled_fonts_only(render.bundled_fonts_only)
         .with_system_fonts(render.system_fonts);
-    match render.date {
+    Ok(match render.date {
         Some(date) => options.with_date(date),
         None => options,
-    }
+    })
 }
 
 fn write_diagnostics(diagnostics: &[oxoffice_layout::Diagnostic]) -> Result<()> {
@@ -104,7 +107,7 @@ fn layout(file: &Path, render: &Render<'_>) -> Result<(Workbook, oxoffice_layout
         .iter()
         .map(|font| (font.family.as_str(), font.data.as_slice()))
         .collect();
-    let layout = workbook.render_layout(&refs, &options(&workbook, render))?;
+    let layout = workbook.render_layout(&refs, &options(&workbook, render)?)?;
     Ok((workbook, layout))
 }
 

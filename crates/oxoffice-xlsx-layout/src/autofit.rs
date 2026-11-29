@@ -46,7 +46,8 @@ pub struct ColumnFit {
     /// For each column that holds something to measure: the width of its
     /// widest cell in points, padding and indent included.
     pub widths: Vec<(u32, f64)>,
-    /// The width of a digit of the Normal font, in points.
+    /// The width of a digit of the Normal font, in points (7 pixels of
+    /// 0.75 point for Calibri 11 on Windows, 6 on the Mac).
     pub digit_width: f64,
     /// The fonts whose family the metrics do not hold: their widths are the
     /// bundled face's, an estimate.
@@ -63,7 +64,9 @@ pub fn fit_columns(
     let normal = &*workbook.normal;
     let normal_name = normal.font.name.as_deref().unwrap_or("Calibri");
     let normal_size = normal.font.size.unwrap_or(11.0);
-    let mut metrics = Metrics::new(fonts).with_normal(normal_name, normal_size);
+    let mut metrics = Metrics::new(fonts)
+        .with_normal(normal_name, normal_size)
+        .with_model(workbook.model);
     let digit = metrics.digit_width(normal_name, normal_size);
     let (merges, _) = kept_merges(&sheet.merges);
     let hidden_rows: BTreeSet<u32> = sheet
@@ -176,7 +179,7 @@ pub fn fit_columns(
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowFit {
     /// Each visible row of the range and the height its cells need, in the
-    /// points the render draws (the Mac's).
+    /// points the render draws (the page model's).
     pub heights: Vec<(u32, f64)>,
     /// The height of a row with nothing taller than the Normal font.
     pub default: f64,
@@ -196,7 +199,9 @@ pub fn fit_rows(
     let normal = &*workbook.normal;
     let normal_name = normal.font.name.as_deref().unwrap_or("Calibri");
     let normal_size = normal.font.size.unwrap_or(11.0);
-    let mut metrics = Metrics::new(fonts).with_normal(normal_name, normal_size);
+    let mut metrics = Metrics::new(fonts)
+        .with_normal(normal_name, normal_size)
+        .with_model(workbook.model);
     let digit = metrics.digit_width(normal_name, normal_size);
     sheet.format.default_row_height = None;
     sheet.format.custom_height = false;
@@ -205,7 +210,7 @@ pub fn fit_rows(
         record.custom_height = false;
     }
     let (merges, _) = kept_merges(&sheet.merges);
-    let columns = SheetGeometry::columns(&sheet, digit);
+    let columns = SheetGeometry::columns(&sheet, digit, workbook.model);
     let mut fitters: Vec<Box<dyn RowFitter>> = vec![Box::new(TextFitter)];
     let fitted = SheetGeometry::rows(
         &sheet,
@@ -257,7 +262,7 @@ mod tests {
         };
         let workbook = WorkbookInput {
             normal: Arc::new(crate::tests::blank_style()),
-            ..WorkbookInput::default()
+            ..crate::tests::mac_workbook()
         };
         let mut fonts = FontManager::new_deterministic().unwrap();
         let request = FitRequest::default();
@@ -397,7 +402,7 @@ mod tests {
         };
         let workbook = WorkbookInput {
             normal: Arc::new(crate::tests::blank_style()),
-            ..WorkbookInput::default()
+            ..crate::tests::mac_workbook()
         };
         let mut fonts = FontManager::new_deterministic().unwrap();
         let fit = fit_rows(&workbook, sheet, (0, 4), &mut fonts);

@@ -1,7 +1,8 @@
 //! Shaping and breaking the text of a cell: runs of one font each, shaped with
-//! whole-point advances (Excel's glyphs advance by the face's advance at the
-//! size, rounded, no kerning), cut into lines where the Unicode line-break
-//! rules allow when the cell wraps.
+//! whole-pixel advances of the page model (Excel's glyphs advance by the
+//! face's advance at the size, rounded, no kerning: whole points on the Mac,
+//! whole 96 dpi pixels on Windows), cut into lines where the Unicode
+//! line-break rules allow when the cell wraps.
 
 use oxoffice_layout::{Color, FontId, FontManager};
 use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
@@ -169,6 +170,7 @@ pub(crate) fn shape(
         line_of(metrics, normal, font),
         metrics.baseline_rise(family, base_size, font.bold, font.italic),
     );
+    let model = metrics.model();
     let fonts: &mut FontManager = metrics.fonts();
     let Ok(font_id) = fonts.resolve_font_for_text(Some(family), font.bold, font.italic, text)
     else {
@@ -184,7 +186,7 @@ pub(crate) fn shape(
             advances = shaped
                 .advances
                 .iter()
-                .map(|advance| advance.round())
+                .map(|advance| model.glyph_advance(*advance))
                 .collect();
         }
         _ => {
@@ -196,7 +198,7 @@ pub(crate) fn shape(
                     return None;
                 };
                 glyphs.push(one.glyph_ids.first().copied().unwrap_or(0));
-                advances.push(one.advances.first().copied().unwrap_or(0.0).round());
+                advances.push(model.glyph_advance(one.advances.first().copied().unwrap_or(0.0)));
             }
         }
     }
@@ -383,7 +385,7 @@ mod tests {
 
     fn lines_of(text: &str, width: f64, wrap: bool) -> Vec<String> {
         let mut fonts = FontManager::new_deterministic().unwrap();
-        let mut metrics = Metrics::new(&mut fonts);
+        let mut metrics = Metrics::new(&mut fonts).with_model(crate::PageModel::Mac);
         let style = crate::tests::blank_style();
         let piece = shape(
             &mut metrics,

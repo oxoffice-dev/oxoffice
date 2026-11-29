@@ -1,4 +1,5 @@
-//! Cell text as Excel for Mac draws it: alignment (with indent and the
+//! Cell text as Excel draws it (read from Excel for Mac's export; the insets
+//! are the same in both page models): alignment (with indent and the
 //! centring of `centerContinuous`), wrapped lines, text that overflows into
 //! empty neighbours, rotation, shrink to fit, `#` for a number too wide,
 //! General shortened to the column, number format colours, rich text and
@@ -1223,7 +1224,7 @@ mod tests {
                 ..SheetInput::default()
             }],
             normal: Arc::new(crate::tests::blank_style()),
-            ..WorkbookInput::default()
+            ..crate::tests::mac_workbook()
         };
         let mut fonts = FontManager::new_deterministic().unwrap();
         let result = layout(&input, &mut fonts).unwrap();
@@ -1395,7 +1396,7 @@ mod tests {
                 })
                 .collect(),
             normal: Arc::new(crate::tests::blank_style()),
-            ..WorkbookInput::default()
+            ..crate::tests::mac_workbook()
         };
         let mut fonts = FontManager::new_deterministic().unwrap();
         let result = layout(&input, &mut fonts).unwrap();

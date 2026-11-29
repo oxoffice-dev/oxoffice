@@ -14,7 +14,7 @@ use oxoffice_layout::{Diagnostic, FontFile, FontManager, LayoutResult};
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
 use oxoffice_xlsx_calc::CalcOptions;
 use oxoffice_xlsx_layout::{
-    MAX_PAGES, Metrics, SheetInput, SheetKind as LayoutKind, WorkbookInput, page_box,
+    MAX_PAGES, Metrics, PageModel, SheetInput, SheetKind as LayoutKind, WorkbookInput, page_box,
     page_estimate, printed_ranges,
 };
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
@@ -77,9 +77,20 @@ pub struct RenderOptions {
     /// when it was opened from bytes.
     pub file_name: Option<String>,
     pub file_folder: Option<String>,
+    /// Whose Excel the pages are laid out as: Windows by default (columns by
+    /// the format's formula at the 96 dpi digit, a pixel is 0.75 point, a row
+    /// as stored), or the Mac (a pixel is a point, a row at 0.7 of its
+    /// pixels), the model the Excel-for-Mac PDFs of the tests are read in.
+    pub excel: PageModel,
 }
 
 impl RenderOptions {
+    /// These options with `excel` set.
+    pub const fn with_excel(mut self, excel: PageModel) -> Self {
+        self.excel = excel;
+        self
+    }
+
     /// These options with `date` set.
     pub fn with_date(mut self, date: impl Into<String>) -> Self {
         self.date = Some(date.into());
@@ -348,7 +359,7 @@ impl Workbook {
             normal.font.size.unwrap_or(11.0),
         );
         let (digit, line) = {
-            let mut metrics = Metrics::new(&mut manager);
+            let mut metrics = Metrics::new(&mut manager).with_model(options.excel);
             (
                 metrics.digit_width(&normal_name, normal_size),
                 metrics.line_height(&normal_name, normal_size, false, false),
@@ -380,7 +391,7 @@ impl Workbook {
             if !ranges.is_empty() {
                 let mut ignored = oxoffice_xlsx_layout::Diagnostics::default();
                 let page = page_box(&input.page_setup, &input.name, &mut ignored);
-                estimate += page_estimate(&input, &ranges, &page, digit, line);
+                estimate += page_estimate(&input, &ranges, &page, digit, line, options.excel);
                 if estimate > MAX_PAGES {
                     return Err(refused(format!(
                         "more than {MAX_PAGES} pages to print: render fewer sheets (--sheet) or set a smaller print area"
@@ -450,6 +461,7 @@ impl Workbook {
             date_1904: self.date_system() == DateSystem::Date1904,
             indexed_colors: self.style_table()?.indexed_colors(),
             table_styles,
+            model: options.excel,
         };
         let mut result = oxoffice_xlsx_layout::layout(&input, &mut manager)
             .map_err(|error| refused(error.message))?;

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use oxoffice_xlsx::{RenderOptions, SheetSelector};
+use oxoffice_xlsx::{PageModel, RenderOptions, SheetSelector};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
@@ -32,6 +32,11 @@ fn selectors(sheets: Option<Vec<Bound<'_, PyAny>>>) -> PyResult<Vec<SheetSelecto
         .collect()
 }
 
+/// `excel=`: `"windows"` or `"mac"`, case apart.
+pub(crate) fn page_model(excel: &str) -> PyResult<PageModel> {
+    excel.parse().map_err(PyValueError::new_err)
+}
+
 pub(crate) struct Prepared {
     pub(crate) options: RenderOptions,
     fonts: Vec<oxoffice_layout::FontFile>,
@@ -48,6 +53,7 @@ impl Prepared {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<Self> {
         let files = oxoffice_py_support::fonts::collect_caller_fonts(
             py,
@@ -58,6 +64,7 @@ impl Prepared {
         )?
         .unwrap_or_default();
         let mut options = RenderOptions::default()
+            .with_excel(page_model(excel)?)
             .with_sheets(selectors(sheets)?)
             .with_bundled_fonts_only(bundled_fonts_only)
             .with_system_fonts(system_fonts);

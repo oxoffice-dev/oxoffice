@@ -50,7 +50,9 @@ def test_autofit_columns_returns_the_widths_it_wrote():
     wb = oxlsx.Workbook()
     ws = wb.sheets[0]
     ws.set_value("A1", "0" * 20)
-    assert ws.autofit_columns("A:B", min=5) == {"A": 20.0}
+    # A digit of Calibri 11 is 7 pixels on Windows (the default), 6 on the Mac.
+    assert ws.autofit_columns("A:B", min=5) == {"A": 20.29}
+    assert ws.autofit_columns("A", excel="mac") == {"A": 20.0}
     assert ws.column_dimension("A").width > 20.0
     with pytest.raises(ValueError, match="above max"):
         ws.autofit_columns("A", min=9, max=3)
@@ -61,4 +63,5 @@ def test_autofit_rows_returns_the_heights_it_wrote():
     ws = wb.sheets[0]
     ws.set_value("A1", "a\nb\nc")
     ws.set_style("A1", wrap_text=True)
-    assert ws.autofit_rows("1:3") == {1: 47.25}
+    assert ws.autofit_rows("1:3") == {1: 45.0}
+    assert ws.autofit_rows("1:3", excel="mac") == {1: 47.25}

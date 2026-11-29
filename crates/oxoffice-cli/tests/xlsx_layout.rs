@@ -82,7 +82,7 @@ fn columns_autofit_writes_the_width_the_cells_need_and_says_it() {
     run(&["new", "-o", &start]);
     run(&["set", &start, "A1", "00000000000000000000", "-o", &set]);
     let output = run(&[
-        "columns", &set, "A:B", "autofit", "--min", "5", "-o", &fitted,
+        "columns", &set, "A:B", "autofit", "--min", "5", "--excel", "mac", "-o", &fitted,
     ]);
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("A 20"),
@@ -105,10 +105,33 @@ fn rows_autofit_gives_a_wrapped_row_its_height() {
     let map = path("map.json");
     fs::write(&map, r#"[{"range": "A1", "style": {"wrap_text": true}}]"#).unwrap();
     run(&["edit", &set, "--map", &map, "-o", &start, "--force"]);
+    // Excel for Windows' rows by default (15 points a line), the Mac's on request (47.25 for three).
     let output = run(&["rows", &start, "1:2", "autofit", "-o", &fitted]);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("1 45"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = run(&[
+        "rows", &start, "1:2", "autofit", "--excel", "mac", "-o", &fitted, "--force",
+    ]);
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("1 47.25"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // The same fit as an entry of `edit` (it reached an `unreachable!` before).
+    fs::write(
+        &map,
+        r#"[{"rows": "1:2", "autofit": true, "excel": "mac"}]"#,
+    )
+    .unwrap();
+    let output = run(&["edit", &start, "--map", &map, "-o", &fitted, "--force"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let grid: Value = serde_json::from_slice(&run(&["grid", "--json", &fitted]).stdout).unwrap();
+    assert_eq!(grid["sheets"][0]["rows"][0]["height"], 47.25);
 }

@@ -9,6 +9,8 @@ use oxoffice_xlsx_oxml::drawing::Anchor;
 use oxoffice_xlsx_oxml::page_setup::PageSetup;
 use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
 
+use crate::model::PageModel;
+
 /// What kind of sheet is printed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SheetKind {
@@ -185,4 +187,6 @@ pub struct WorkbookInput {
     pub indexed_colors: Vec<String>,
     /// The table styles the workbook defines.
     pub table_styles: Vec<TableStyleDef>,
+    /// Whose Excel the pages are laid out as (Windows by default).
+    pub model: PageModel,
 }

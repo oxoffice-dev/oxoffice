@@ -187,7 +187,7 @@ class Workbook:
         evaluator does not compute yet keeps its old value, as does every formula that reads it; the save asks
         Excel to calculate them on open.
         """
-    def to_pdf(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None) -> bytes:
+    def to_pdf(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, excel: Literal["windows", "mac"] = "windows") -> bytes:
         """The workbook as PDF: every visible sheet, or the ``sheets`` named (by name or number from 1), on
         its own paper, one after the other, as Excel's own export. Fonts are the caller's over the bundled
         ones; a system font draws only what they lack unless ``bundled_fonts_only`` (never one) or
@@ -195,21 +195,21 @@ class Workbook:
         print) raises ``XlsxError`` or ``ValueError``. ``date`` (ISO 8601, ``2026-11-28`` or ``2026-11-28T15:27``) is what ``&D`` and
         ``&T`` of a header or footer print: the workbook's last-modified date by default, never the clock."""
 
-    def to_pdf_with_diagnostics(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None) -> tuple[bytes, tuple[str, ...]]:
+    def to_pdf_with_diagnostics(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, excel: Literal["windows", "mac"] = "windows") -> tuple[bytes, tuple[str, ...]]:
         """``to_pdf`` and the messages about what the render approximated or left out."""
 
-    def page_count(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None) -> int:
+    def page_count(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, excel: Literal["windows", "mac"] = "windows") -> int:
         """How many pages the render has."""
 
-    def render_page_to_png(self, page: int, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None) -> bytes | None:
+    def render_page_to_png(self, page: int, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, excel: Literal["windows", "mac"] = "windows") -> bytes | None:
         """The 0-based ``page`` as a PNG image, ``None`` past the last page."""
 
-    def render_pages(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None) -> list[bytes]:
+    def render_pages(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, excel: Literal["windows", "mac"] = "windows") -> list[bytes]:
         """The 0-based ``pages`` as PNG images; a page past the last raises ``ValueError``."""
 
-    def render_pages_with_diagnostics(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None) -> tuple[list[bytes], tuple[str, ...]]: ...
+    def render_pages_with_diagnostics(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, excel: Literal["windows", "mac"] = "windows") -> tuple[list[bytes], tuple[str, ...]]: ...
 
-    def render_all_pages(self, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None) -> list[bytes]:
+    def render_all_pages(self, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, excel: Literal["windows", "mac"] = "windows") -> list[bytes]:
         """Every page as a PNG image."""
 
     def to_markdown(self) -> str:
@@ -408,15 +408,17 @@ class Worksheet:
         min: float | None = None,
         max: float | None = None,
         rows: str | None = None,
+        excel: Literal["windows", "mac"] = "windows",
     ) -> dict[str, float]:
-        """Sets columns to the width their cells need, in characters; returns {letter: width} in characters of the Mac's 6-pixel digit
-        (column_dimension reads the 7-pixel one).
+        """Sets columns to the width their cells need, in characters; returns {letter: width} in characters of the
+        digit of `excel` (7 pixels for Calibri 11 on "windows", the default; 6 on "mac").
 
         `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
         not measured gives a UserWarning: its widths are an estimate."""
 
-    def autofit_rows(self, rows: str) -> dict[int, float]:
-        """Fits rows (such as "2:40") to their cells; returns {row number: ht} for the rows given a height."""
+    def autofit_rows(self, rows: str, *, excel: Literal["windows", "mac"] = "windows") -> dict[int, float]:
+        """Fits rows (such as "2:40") to their cells; returns {row number: ht} for the rows given a height.
+        `excel` says whose rows are measured."""
 
     def reset_row_height(self, rows: str) -> None:
         """Takes rows back to the height of their font; Excel measures them on open."""

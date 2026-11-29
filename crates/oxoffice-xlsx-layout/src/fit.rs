@@ -74,9 +74,9 @@ impl RowFitter for TextFitter {
             } else {
                 let all = lines(&pieces, width, wrap);
                 let sum: f64 = all.iter().map(|line| line.height).sum();
-                // Each line after the first adds a point to its height (Excel's
-                // rows: 14, 29, 44, 59 for Calibri 11).
-                sum + (all.len() - 1) as f64
+                // Each line after the first adds the model's extra to its height
+                // (the Mac's rows: 14, 29, 44, 59 for Calibri 11).
+                sum + (all.len() - 1) as f64 * metrics.model().extra_line()
             };
             tallest = Some(tallest.map_or(height, |other| other.max(height)));
         }
@@ -127,9 +127,9 @@ mod tests {
             ..SheetInput::default()
         };
         let mut fonts = FontManager::new_deterministic().unwrap();
-        let mut metrics = Metrics::new(&mut fonts);
+        let mut metrics = Metrics::new(&mut fonts).with_model(crate::PageModel::Mac);
         let normal = crate::tests::blank_style();
-        let columns = SheetGeometry::columns(&sheet, 6.0);
+        let columns = SheetGeometry::columns(&sheet, 6.0, crate::PageModel::Mac);
         assert_eq!(columns.size(0), 64.0);
         let (merges, _) = crate::kept_merges(&sheet.merges);
         let mut fitters: Vec<Box<dyn RowFitter>> = vec![Box::new(TextFitter)];

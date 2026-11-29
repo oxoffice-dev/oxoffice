@@ -137,6 +137,8 @@ pub use layout::{Autofit, AutofitOptions, AutofitRows, Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_calc::CalcOptions;
+#[cfg(feature = "render")]
+pub use oxoffice_xlsx_layout::PageModel;
 pub use oxoffice_xlsx_oxml::page_setup::{
     CellComments, HeaderFooter, Orientation, PageBreak, PageMargins, PageOrder, PageSetup,
     PrintErrors,

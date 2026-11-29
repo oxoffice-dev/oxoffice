@@ -1,16 +1,21 @@
-//! The digit width and the line height of a font, in points (a pixel is a
-//! point on the model of the spec: Excel for Mac, 72 dpi).
+//! The digit width and the line height of a font, in points, as the page
+//! model has them (`PageModel`: a pixel is 0.75 point on Windows, a point on
+//! the Mac).
 //!
-//! The table holds the (font, size) pairs the corpus and the probes
-//! measured in Excel's own export (`metrics/measured.tsv`, one line each
-//! with the PDF it was read from). Any other pair takes what the bundled
+//! The Mac's table holds the (font, size) pairs the corpus and the probes
+//! measured in Excel for Mac's own export (`metrics/measured.tsv`, one line
+//! each with the PDF it was read from). Any other pair takes what the bundled
 //! face gives at that size, rounded the way the measured pairs fit, and a
 //! diagnostic names the pair: a table, not a formula that pretends to be
-//! Excel's.
+//! Excel's. Windows has no table: its digit is the face's at 96 dpi in whole
+//! pixels and its row the line of the face with two pixels of padding, the
+//! rules of the format and of Excel's own rows.
 
 use std::collections::{BTreeSet, HashMap};
 
 use oxoffice_layout::{FontId, FontManager};
+
+use crate::model::PageModel;
 
 /// `family<TAB>size<TAB>digit width<TAB>default row<TAB>text row<TAB>source`.
 const MEASURED: &str = include_str!("../metrics/measured.tsv");
@@ -65,6 +70,7 @@ pub struct Metrics<'a> {
     normal: Option<(String, f64)>,
     by_normal: Vec<(String, f64, f64, f64)>,
     unmeasured: BTreeSet<String>,
+    model: PageModel,
 }
 
 impl<'a> Metrics<'a> {
@@ -90,7 +96,20 @@ impl<'a> Metrics<'a> {
                 })
                 .collect(),
             unmeasured: BTreeSet::new(),
+            model: PageModel::default(),
         }
+    }
+
+    /// Says whose Excel the measures are (Windows' unless told).
+    #[must_use]
+    pub fn with_model(mut self, model: PageModel) -> Self {
+        self.model = model;
+        self
+    }
+
+    /// Whose Excel the measures are.
+    pub fn model(&self) -> PageModel {
+        self.model
     }
 
     /// Says which font is the workbook's Normal font, so that a text in its
@@ -158,16 +177,19 @@ impl<'a> Metrics<'a> {
             .ok()
     }
 
-    /// The width of a digit of the Normal font, in whole points.
+    /// The width of a digit of the Normal font, in points: whole pixels of
+    /// the model, the measured one on the Mac when the table holds the pair.
     pub fn digit_width(&mut self, family: &str, size: f64) -> f64 {
-        if let Some(width) = self.measured_digit(family, size) {
+        if self.model == PageModel::Mac
+            && let Some(width) = self.measured_digit(family, size)
+        {
             return width;
         }
         let key = (family.to_ascii_lowercase(), size.to_bits());
         if let Some(width) = self.digits.get(&key) {
             return *width;
         }
-        let width = self
+        let advance = self
             .font(family, false, false)
             .map(|font| {
                 ('0'..='9')
@@ -179,11 +201,12 @@ impl<'a> Metrics<'a> {
                     })
                     .fold(0.0, f64::max)
             })
-            .unwrap_or(0.0)
-            .round()
-            .max(1.0);
+            .unwrap_or(0.0);
+        let width = self.model.digit_width(advance);
         self.digits.insert(key, width);
-        self.note("the digit width", family, size);
+        if self.model == PageModel::Mac {
+            self.note("the digit width", family, size);
+        }
         width
     }
 
@@ -191,14 +214,15 @@ impl<'a> Metrics<'a> {
     /// one, in points.
     pub fn default_row(&mut self, family: &str, size: f64) -> f64 {
         match self.measured_default_row(family, size) {
-            Some(height) => height,
-            None => self.line_height(family, size, false, false),
+            Some(height) if self.model == PageModel::Mac => height,
+            _ => self.line_height(family, size, false, false),
         }
     }
 
     /// The height of a row whose tallest text is this font, in points.
     pub fn line_height(&mut self, family: &str, size: f64, bold: bool, italic: bool) -> f64 {
-        if let Some((name, normal_size)) = &self.normal
+        if self.model == PageModel::Mac
+            && let Some((name, normal_size)) = &self.normal
             && name.eq_ignore_ascii_case(family)
             && let Some((_, _, _, row)) = self.by_normal.iter().find(|(normal, at, text, _)| {
                 normal.eq_ignore_ascii_case(name)
@@ -208,9 +232,10 @@ impl<'a> Metrics<'a> {
         {
             return *row;
         }
-        if let Some(height) = self
-            .measured_text_row(family, size)
-            .or_else(|| self.measured_default_row(family, size))
+        if self.model == PageModel::Mac
+            && let Some(height) = self
+                .measured_text_row(family, size)
+                .or_else(|| self.measured_default_row(family, size))
         {
             return height;
         }
@@ -218,18 +243,20 @@ impl<'a> Metrics<'a> {
         if let Some(height) = self.lines.get(&key) {
             return *height;
         }
-        // Excel fits a row on a 96 dpi screen (the line, two pixels of
-        // padding) and the Mac draws 0.7 of that, whole: Calibri 11 is 18 + 2
-        // pixels and 14 points, Calibri 14 is 23 + 2 and 17.
-        let height = self
+        // Excel fits a row on a 96 dpi screen: the line and two pixels of
+        // padding, which the model draws (Windows 0.75 point a pixel, the Mac
+        // 0.7 of it, whole).
+        let line = self
             .font(family, bold, italic)
             .and_then(|font| self.fonts.word_line_metrics(font, size).ok())
             .map_or(size * 1.25, |metrics| {
                 metrics.ascent + metrics.descent + metrics.line_gap
             });
-        let height = (((height * 4.0 / 3.0).round() + 2.0) * 0.7).floor();
+        let height = self.model.fitted_row_height(line);
         self.lines.insert(key, height);
-        self.note("the line height", family, size);
+        if self.model == PageModel::Mac {
+            self.note("the line height", family, size);
+        }
         height
     }
 
@@ -342,21 +369,23 @@ mod tests {
     #[test]
     fn a_row_of_the_normal_fonts_own_family_takes_the_row_measured_in_that_normal_font() {
         let mut fonts = FontManager::new_deterministic().unwrap();
-        let mut metrics = Metrics::new(&mut fonts).with_normal("Arial", 10.0);
+        let mut metrics = Metrics::new(&mut fonts)
+            .with_normal("Arial", 10.0)
+            .with_model(PageModel::Mac);
         assert_eq!(metrics.line_height("Arial", 12.0, false, false), 16.0);
         assert_eq!(metrics.line_height("Arial", 28.0, false, false), 35.0);
         assert_eq!(
             metrics.line_height("Aptos Narrow", 12.0, false, false),
             15.0
         );
-        let mut metrics = Metrics::new(&mut fonts);
+        let mut metrics = Metrics::new(&mut fonts).with_model(PageModel::Mac);
         assert_eq!(metrics.line_height("Arial", 12.0, false, false), 15.0);
     }
 
     #[test]
     fn an_unmeasured_pair_takes_the_bundled_face_and_says_so() {
         let mut fonts = FontManager::new_deterministic().unwrap();
-        let mut metrics = Metrics::new(&mut fonts);
+        let mut metrics = Metrics::new(&mut fonts).with_model(PageModel::Mac);
         assert_eq!(metrics.digit_width("Calibri", 11.0), 6.0);
         assert_eq!(metrics.default_row("Calibri", 11.0), 14.0);
         // `Q02`, row 1 of the probes (the label in the Normal font itself).
@@ -382,5 +411,24 @@ mod tests {
         assert_eq!(metrics.diagnostics().len(), 1);
         assert_eq!(metrics.digit_width("Segoe UI", 10.0), 5.0);
         assert_eq!(metrics.diagnostics().len(), 2);
+    }
+
+    /// Windows has no table: the digit is the face's at 96 dpi in whole pixels and a row
+    /// is the line and two pixels, at 0.75 point each (what Excel for Windows shows: Calibri 11
+    /// is 7 pixels and 15 points, Calibri 14 is 18.75, Arial 10 is 7 pixels and 12.75).
+    #[test]
+    fn windows_measures_a_digit_in_pixels_and_a_row_by_its_line_without_a_table() {
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let mut metrics = Metrics::new(&mut fonts).with_model(PageModel::Windows);
+        for (family, size, digit, row) in [
+            ("Calibri", 11.0, 7.0 * 0.75, 15.0),
+            ("Calibri", 14.0, 9.0 * 0.75, 18.75),
+            ("Arial", 10.0, 7.0 * 0.75, 12.75),
+        ] {
+            assert_eq!(metrics.digit_width(family, size), digit, "{family} {size}");
+            assert_eq!(metrics.default_row(family, size), row, "{family} {size}");
+            assert_eq!(metrics.line_height(family, size, false, false), row);
+        }
+        assert!(metrics.diagnostics().is_empty());
     }
 }

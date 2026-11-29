@@ -6,8 +6,9 @@
 //! ([`SheetGeometry`]), the items of the sheet layer ([`SheetItem`]) cut into
 //! pages by the paginator, one `PageFrame` for each page.
 //!
-//! The model is Excel for Mac's, which the spec decided: a pixel is a point,
-//! and the digit of Calibri 11 is 6 of them.
+//! The page model is Excel for Windows' by default (a pixel is 0.75 point, the
+//! digit of Calibri 11 is 7 of them) and Excel for Mac's on request (a pixel
+//! is a point, the digit is 6): see [`PageModel`].
 
 // The modules of the layout, one block for each piece that adds some.
 mod autofit;
@@ -22,6 +23,7 @@ mod ink;
 mod input;
 mod items;
 mod metrics;
+mod model;
 mod pages;
 mod paginate;
 mod paper;
@@ -57,6 +59,7 @@ pub use items::{
     StyleOverlay, clip_to_page,
 };
 pub use metrics::{Measured, Metrics, measured};
+pub use model::PageModel;
 pub use pages::{PageBreaks, Titles, heading_size, print_titles, scale_of};
 pub use paginate::{
     BreakRule, MAX_PAGES, PageBox, PageDecorator, PageInfo, PagePlan, PlanPart, SimpleBreaks,
@@ -251,8 +254,9 @@ pub fn page_estimate(
     page: &PageBox,
     digit_width: f64,
     default_row: f64,
+    model: PageModel,
 ) -> usize {
-    let columns = SheetGeometry::columns(sheet, digit_width);
+    let columns = SheetGeometry::columns(sheet, digit_width, model);
     let mut rows = std::collections::BTreeMap::new();
     for record in &sheet.rows {
         if record.hidden {
@@ -458,7 +462,9 @@ pub fn layout_with(
     let normal = &*input.normal;
     let normal_name = normal.font.name.as_deref().unwrap_or("Calibri").to_owned();
     let normal_size = normal.font.size.unwrap_or(11.0);
-    let mut metrics = Metrics::new(fonts).with_normal(&normal_name, normal_size);
+    let mut metrics = Metrics::new(fonts)
+        .with_normal(&normal_name, normal_size)
+        .with_model(input.model);
     let digit = metrics.digit_width(&normal_name, normal_size);
     // The paper of the first sheet, upright: the export's PDF pages.
     let mut export_paper: Option<(f64, f64)> = None;
@@ -490,7 +496,7 @@ pub fn layout_with(
                 sheet.name
             ));
         }
-        let columns = SheetGeometry::columns(sheet, digit);
+        let columns = SheetGeometry::columns(sheet, digit, input.model);
         let rows = SheetGeometry::rows(
             sheet,
             &mut metrics,
@@ -811,6 +817,15 @@ pub(crate) mod tests {
         PageSetup::default()
     }
 
+    /// A workbook of the Mac's page model, which the unit tests are
+    /// calibrated on (their widths and heights are the Mac's whole points).
+    pub(crate) fn mac_workbook() -> WorkbookInput {
+        WorkbookInput {
+            model: PageModel::Mac,
+            ..WorkbookInput::default()
+        }
+    }
+
     /// A style with a Calibri 11 font and nothing else.
     pub(crate) fn blank_style() -> ResolvedStyle {
         let mut style = ResolvedStyle::default();
@@ -958,7 +973,7 @@ pub(crate) mod tests {
                 ..SheetInput::default()
             }],
             normal: Arc::new(blank_style()),
-            ..WorkbookInput::default()
+            ..mac_workbook()
         };
         let sheets = Rc::new(Cell::new(0));
         let pipeline = Pipeline {
@@ -1072,8 +1087,8 @@ pub(crate) mod tests {
             ..SheetInput::default()
         };
         let mut fonts = FontManager::new_deterministic().unwrap();
-        let mut metrics = Metrics::new(&mut fonts);
-        let columns = SheetGeometry::columns(&sheet, 6.0);
+        let mut metrics = Metrics::new(&mut fonts).with_model(PageModel::Mac);
+        let columns = SheetGeometry::columns(&sheet, 6.0, PageModel::Mac);
         let (merges, _) = kept_merges(&sheet.merges);
         let mut fitters: Vec<Box<dyn RowFitter>> = vec![Box::new(Width)];
         let rows = SheetGeometry::rows(

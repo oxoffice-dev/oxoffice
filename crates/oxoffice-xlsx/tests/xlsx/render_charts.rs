@@ -3,7 +3,7 @@
 //! its chart reads `Budget!$B$3:$E$3` (Q1 to Q4) and `Budget!$B$12:$E$12`.
 
 use oxoffice_render_test::pdf::Pdf;
-use oxoffice_xlsx::{NameOptions, NameScope, RenderOptions, Workbook};
+use oxoffice_xlsx::{NameOptions, NameScope, PageModel, RenderOptions, Workbook};
 
 use crate::support::{corpus_bytes, package_parts, zip_of};
 
@@ -53,7 +53,11 @@ fn budget_without_caches(edits: &[Edit]) -> Workbook {
 
 /// What a render of the workbook draws, and says.
 fn rendered(workbook: &Workbook) -> (String, Vec<String>) {
-    let options = RenderOptions::default().with_bundled_fonts_only(true);
+    // The Mac's pages, the model the chart sits on: on Windows' narrower columns the chart straddles
+    // a page break and its label is drawn on both pages.
+    let options = RenderOptions::default()
+        .with_bundled_fonts_only(true)
+        .with_excel(PageModel::Mac);
     let (pdf, diagnostics) = workbook.to_pdf_with_diagnostics(&[], &options).unwrap();
     let pdf = Pdf::read(&pdf);
     let text = (0..pdf.page_count())

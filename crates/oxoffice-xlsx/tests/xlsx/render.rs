@@ -23,7 +23,7 @@ use oxoffice_render_test::checks::{
 use oxoffice_render_test::fingerprint::{Pixels, fingerprint};
 use oxoffice_render_test::pdf::{Drawn, Pdf};
 use oxoffice_render_test::reference::{compare, reference_path};
-use oxoffice_xlsx::{Error, RenderOptions, Workbook};
+use oxoffice_xlsx::{Error, PageModel, RenderOptions, Workbook};
 
 use crate::support::{CorpusFile, corpus_workbooks, map_in_parallel};
 
@@ -31,8 +31,11 @@ use crate::support::{CorpusFile, corpus_workbooks, map_in_parallel};
 /// moved rule.
 const DPI: f64 = 72.0;
 
+/// The model of the Excel-for-Mac PDFs the corpus is read against, and of its baselines.
 fn options() -> RenderOptions {
-    RenderOptions::default().with_bundled_fonts_only(true)
+    RenderOptions::default()
+        .with_bundled_fonts_only(true)
+        .with_excel(PageModel::Mac)
 }
 
 fn corpus() -> BTreeSet<String> {
@@ -641,4 +644,31 @@ fn a_sheet_is_laid_out_on_its_own_paper_and_cut_to_the_first_sheets_page() {
         .map(|page| (page.width.round() as i32, page.height.round() as i32))
         .collect();
     assert_eq!(sizes, [(842, 595), (595, 842), (595, 842), (595, 842)]);
+}
+
+/// 42 columns of 6 characters, one `x` in each: a sheet one page wide only in no model.
+fn wide_sheet() -> Workbook {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_at_mut(0).unwrap();
+    for column in 0..42 {
+        let letters = oxoffice_xlsx_oxml::reference::column_letters(column);
+        sheet.set_value(&format!("{letters}1"), "x").unwrap();
+    }
+    sheet.set_column_width("A:AP", 6.0).unwrap();
+    workbook
+}
+
+/// The render is Excel for Windows' unless the Mac is asked for: 6 characters are 47 pixels, 35.25
+/// points on Windows (14 columns a page of the 511 points of a Letter page, so 3 pages) and 40 on the
+/// Mac (12 a page, 4). LibreOffice 26.2.7.3, run once headless on this workbook (`soffice --convert-to
+/// pdf`), prints 4 pages: its columns are 0.90 point a pixel of the format's formula, 5 % above the
+/// Mac's 0.857 and 20 % above the Windows' 0.75 (measured on the borders of the four widths of #774).
+#[test]
+fn a_wide_sheet_is_cut_into_the_pages_of_the_excel_asked_and_windows_is_the_default() {
+    let workbook = wide_sheet();
+    let fonts_only = RenderOptions::default().with_bundled_fonts_only(true);
+    let pages = |options: &RenderOptions| workbook.page_count(options).unwrap();
+    assert_eq!(pages(&fonts_only), 3);
+    assert_eq!(pages(&fonts_only.clone().with_excel(PageModel::Windows)), 3);
+    assert_eq!(pages(&fonts_only.with_excel(PageModel::Mac)), 4);
 }

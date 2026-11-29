@@ -15,8 +15,8 @@
 //! names the entry, counted from 0.
 
 use oxoffice_xlsx::{
-    AutofitOptions, CellInput, CellRange, Clear, DateValue, FormulaOptions, SheetState, Spill,
-    StylePatch, Workbook,
+    AutofitOptions, CellInput, CellRange, Clear, DateValue, FormulaOptions, PageModel, SheetState,
+    Spill, StylePatch, Workbook,
 };
 use serde_json::{Map, Value};
 
@@ -56,8 +56,11 @@ enum Operation {
         columns: String,
         width: f64,
     },
-    /// The rows fitted to their cells.
-    AutofitRows(String),
+    /// The rows fitted to their cells, as Excel `excel` sizes them.
+    AutofitRows {
+        rows: String,
+        excel: PageModel,
+    },
     /// The columns fitted to their cells.
     Autofit {
         columns: String,
@@ -315,9 +318,18 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
                                 .contains_key("autofit_rows")
                                 .then(|| text(entry, "autofit_rows"))
                                 .transpose()?,
+                            excel: excel_of(entry)?,
                         },
                     },
-                    &["sheet", "columns", "autofit", "min", "max", "autofit_rows"],
+                    &[
+                        "sheet",
+                        "columns",
+                        "autofit",
+                        "min",
+                        "max",
+                        "autofit_rows",
+                        "excel",
+                    ],
                 )
             }
             "columns" if has_layout_key(entry) => (
@@ -331,8 +343,11 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
                     return Err("autofit is true".to_owned());
                 }
                 (
-                    Operation::AutofitRows(text(entry, "rows")?),
-                    &["sheet", "rows", "autofit"],
+                    Operation::AutofitRows {
+                        rows: text(entry, "rows")?,
+                        excel: excel_of(entry)?,
+                    },
+                    &["sheet", "rows", "autofit", "excel"],
                 )
             }
             "rows" if has_layout_key(entry) => (
@@ -618,6 +633,15 @@ fn lines(
     })
 }
 
+/// The `excel` an autofit asks for: `windows` (the default) or `mac`.
+fn excel_of(entry: &Map<String, Value>) -> std::result::Result<PageModel, String> {
+    entry
+        .contains_key("excel")
+        .then(|| text(entry, "excel")?.parse())
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
 fn text(entry: &Map<String, Value>, key: &str) -> std::result::Result<String, String> {
     match entry.get(key) {
         Some(Value::String(text)) => Ok(text.clone()),
@@ -828,6 +852,9 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     }
                     Operation::Autofit { columns, options } => {
                         sheet.autofit_columns(columns, options.clone()).map(|_| ())
+                    }
+                    Operation::AutofitRows { rows, excel } => {
+                        sheet.autofit_rows(rows, *excel).map(|_| ())
                     }
                     Operation::RowHeight { rows, height } => sheet.set_row_height(rows, *height),
                     Operation::Freeze(cell) => sheet.freeze_panes(cell.as_deref()),

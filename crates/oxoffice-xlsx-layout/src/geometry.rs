@@ -19,12 +19,10 @@ use crate::input::SheetInput;
 use crate::input::{ColumnRecord, RowRecord, SheetFormat};
 use crate::items::{FitContext, RowFitter};
 use crate::metrics::Metrics;
+use crate::model::PageModel;
 
 /// The tallest a row is, in points.
 pub const MAX_ROW_HEIGHT: f64 = 409.5;
-/// The padding of a column, in pixels (ECMA-376 18.3.1.13).
-const PADDING: f64 = 5.0;
-
 /// A span of units (columns or rows) of one size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Run {
@@ -163,21 +161,22 @@ impl SheetGeometry {
         SheetGeometry { columns, rows }
     }
 
-    /// The columns of `sheet`, widths measured with the digit width `digit`.
-    pub fn columns(sheet: &SheetInput, digit: f64) -> Runs {
+    /// The columns of `sheet` in points, widths measured with the digit
+    /// width `digit` (in points) of the page model.
+    pub fn columns(sheet: &SheetInput, digit: f64, model: PageModel) -> Runs {
         let default = match (
             sheet.format.default_column_width,
             sheet.format.base_column_width,
         ) {
-            (Some(width), _) => column_pixels(width, digit),
-            (None, base) => (f64::from(base.unwrap_or(8)) * digit + PADDING).trunc(),
+            (Some(width), _) => model.column_width(width, digit),
+            (None, base) => model.default_column_width(base.unwrap_or(8), digit),
         };
         let explicit: Vec<(u32, u32, f64)> = sheet
             .columns
             .iter()
             .map(|record| {
                 let width = match record.width {
-                    Some(width) if !record.hidden => column_pixels(width, digit),
+                    Some(width) if !record.hidden => model.column_width(width, digit),
                     Some(_) => 0.0,
                     None => default,
                 };
@@ -204,6 +203,7 @@ impl SheetGeometry {
     ) -> Runs {
         let normal_name = normal.font.name.as_deref().unwrap_or("Calibri");
         let normal_size = normal.font.size.unwrap_or(11.0);
+        let model = metrics.model();
         let line = |metrics: &mut Metrics<'_>, style: &ResolvedStyle| {
             let name = style.font.name.as_deref().unwrap_or(normal_name);
             let size = style.font.size.unwrap_or(normal_size);
@@ -219,7 +219,7 @@ impl SheetGeometry {
             .format
             .default_row_height
             .filter(|_| sheet.format.custom_height)
-            .map(|height| mac_row_height(height.clamp(0.0, MAX_ROW_HEIGHT)));
+            .map(|height| model.drawn_row_height(height.clamp(0.0, MAX_ROW_HEIGHT)));
         let listed = stated.unwrap_or_else(|| metrics.default_row(normal_name, normal_size));
         let default = if sheet.format.zero_height {
             0.0
@@ -274,7 +274,7 @@ impl SheetGeometry {
             BTreeMap::new()
         } else {
             // Excel stops fitting a row at 409.5 points.
-            let cap = mac_row_height(MAX_ROW_HEIGHT);
+            let cap = model.tallest_row();
             tallest
                 .into_iter()
                 .map(|(row, height)| (row, height.min(cap)))
@@ -285,12 +285,12 @@ impl SheetGeometry {
             // and fits the others to their text, whatever `ht` says
             // (`libreoffice/review` stores 16.4 for a row drawn 14 tall). A
             // stored height is in the points Excel writes for Windows: the
-            // Mac draws 0.7 of its 96 dpi pixels (`google/review` stores
-            // 15.75 for rows drawn 14).
+            // page model says what it draws (the Mac draws 0.7 of its 96 dpi
+            // pixels, `google/review` stores 15.75 for rows drawn 14).
             let stored = record.height.filter(|_| record.custom_height);
             let height = match stored {
                 _ if record.hidden => 0.0,
-                Some(height) => mac_row_height(height.clamp(0.0, MAX_ROW_HEIGHT)),
+                Some(height) => model.drawn_row_height(height.clamp(0.0, MAX_ROW_HEIGHT)),
                 None => heights.get(&record.row).copied().unwrap_or(listed),
             };
             heights.insert(record.row, height);
@@ -400,7 +400,8 @@ mod tests {
             style: None,
         };
         let widths = |format: SheetFormat, columns: Vec<ColumnRecord>| {
-            let runs = SheetGeometry::columns(&sheet(format, columns, Vec::new()), 6.0);
+            let runs =
+                SheetGeometry::columns(&sheet(format, columns, Vec::new()), 6.0, PageModel::Mac);
             (0..4).map(|index| runs.size(index)).collect::<Vec<_>>()
         };
         // No width at all: 8 characters of 6 points and the padding.
@@ -438,7 +439,7 @@ mod tests {
         };
         let rows = |format: SheetFormat, records: Vec<RowRecord>| {
             let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
-            let mut metrics = Metrics::new(&mut fonts);
+            let mut metrics = Metrics::new(&mut fonts).with_model(PageModel::Mac);
             let normal = crate::tests::blank_style();
             let runs = SheetGeometry::rows(
                 &sheet(format, Vec::new(), records),
@@ -504,7 +505,7 @@ mod tests {
                 ..Default::default()
             });
             let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
-            let mut metrics = Metrics::new(&mut fonts);
+            let mut metrics = Metrics::new(&mut fonts).with_model(PageModel::Mac);
             let runs = SheetGeometry::rows(
                 &input,
                 &mut metrics,
@@ -520,6 +521,85 @@ mod tests {
                 "{family} {size}"
             );
         }
+    }
+
+    /// Excel for Windows: 0.75 point a pixel and a digit of 7 pixels (5.25 points) for Calibri 11. The
+    /// widths of `09_render_column_widths` are 64, 145, 260 and 84 pixels, a column the sheet does not
+    /// size is the 64 pixels of a new sheet, a custom height is as written and a fitted row is the line
+    /// and two pixels (Calibri 11: 20 pixels, 15 points; Calibri 14: 25, 18.75).
+    #[test]
+    fn windows_draws_the_pixels_of_its_screen_at_three_quarters_of_a_point() {
+        let digit = 5.25;
+        let column = |first, width: f64| ColumnRecord {
+            first,
+            last: first,
+            width: Some(width),
+            hidden: false,
+            style: None,
+        };
+        let columns = SheetGeometry::columns(
+            &sheet(
+                SheetFormat::default(),
+                vec![
+                    column(0, 9.140625),
+                    column(1, 20.71),
+                    column(2, 37.14),
+                    column(3, 12.0),
+                ],
+                Vec::new(),
+            ),
+            digit,
+            PageModel::Windows,
+        );
+        let widths: Vec<f64> = (0..5).map(|index| columns.size(index)).collect();
+        assert_eq!(
+            widths,
+            [
+                64.0 * 0.75,
+                145.0 * 0.75,
+                260.0 * 0.75,
+                84.0 * 0.75,
+                64.0 * 0.75
+            ]
+        );
+
+        let cell = |row, size| {
+            let mut style = crate::tests::blank_style();
+            style.font.size = Some(size);
+            crate::input::CellInput {
+                row,
+                column: 0,
+                text: "text".to_owned(),
+                kind: crate::input::ValueKind::Text,
+                style: std::sync::Arc::new(style),
+                ..Default::default()
+            }
+        };
+        let mut input = sheet(
+            SheetFormat::default(),
+            Vec::new(),
+            vec![RowRecord {
+                row: 3,
+                height: Some(30.0),
+                custom_height: true,
+                hidden: false,
+                style: None,
+            }],
+        );
+        input.cells = vec![cell(0, 11.0), cell(1, 14.0)];
+        let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
+        let mut metrics = Metrics::new(&mut fonts).with_model(PageModel::Windows);
+        let rows = SheetGeometry::rows(
+            &input,
+            &mut metrics,
+            &crate::tests::blank_style(),
+            &[],
+            &columns,
+            digit,
+            &mut [],
+        );
+        let heights: Vec<f64> = (0..5).map(|index| rows.size(index)).collect();
+        assert_eq!(heights, [15.0, 18.75, 15.0, 30.0, 15.0]);
     }
 
     #[test]

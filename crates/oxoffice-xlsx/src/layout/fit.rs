@@ -1,9 +1,10 @@
 //! Fitting columns to their content: `autofit_columns`.
 //!
 //! The measure is the render's (`oxoffice-xlsx-layout::fit_columns`: the
-//! displayed text in its own font, the Mac's metrics), the width written is
-//! the form Excel for Mac stores: whole pixels, five of padding, the digit
-//! of the Normal font (6 points for Calibri 11).
+//! displayed text in its own font, the metrics of the page model), the width
+//! written is the form Excel stores: whole pixels, five of padding, the digit
+//! of the Normal font (7 pixels for Calibri 11 on Windows, the default model;
+//! 6 on the Mac's).
 
 use crate::{Result, WorksheetMut};
 
@@ -23,15 +24,20 @@ pub struct AutofitOptions {
     pub max: Option<f64>,
     /// The rows to read, such as `2:100`; every row when `None`.
     pub rows: Option<String>,
+    /// Whose Excel measures the text and counts the digit: Windows by
+    /// default (a 7-pixel digit for Calibri 11), or the Mac.
+    #[cfg(feature = "render")]
+    pub excel: crate::PageModel,
 }
 
 /// What `autofit_columns` wrote.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Autofit {
     /// Each column written (0-based) and its width in characters of the
-    /// Normal font's digit as Excel for Mac counts it (6 pixels for Calibri
-    /// 11). `column_dimension` reads the same file by the 7-pixel digit of
-    /// Windows, so it reports a larger number for the same column.
+    /// Normal font's digit of the model asked (7 pixels for Calibri 11 on
+    /// Windows, 6 on the Mac). `column_dimension` reads a file by the 7-pixel
+    /// digit of Windows, so it reports a larger number for a column fitted
+    /// on the Mac model.
     pub widths: Vec<(u32, f64)>,
     /// The fonts the metrics do not hold: their widths are an estimate.
     pub substituted: Vec<String>,
@@ -59,9 +65,9 @@ impl WorksheetMut<'_> {
     /// Not measured: empty cells, cells of hidden rows, cells of a merge
     /// that spans columns. A column with nothing to measure, and a hidden
     /// one, is left as it is. `min` and `max` clamp (0 to 255). The values
-    /// read are the cached ones. The widths returned are in the Mac's
-    /// characters (see [`Autofit::widths`]). Fonts the metrics do not hold are listed
-    /// in `substituted`.
+    /// read are the cached ones. The widths returned are in the characters
+    /// of the model (see [`Autofit::widths`]). Fonts the metrics do not hold
+    /// are listed in `substituted`.
     pub fn autofit_columns(&mut self, columns: &str, options: AutofitOptions) -> Result<Autofit> {
         use oxoffice_xlsx_layout::{FitRequest, WorkbookInput, fit_columns};
         use oxoffice_xlsx_oxml::reference::{parse_column_span, parse_row_span};
@@ -133,6 +139,7 @@ impl WorksheetMut<'_> {
                 normal: std::sync::Arc::clone(&workbook.style_table()?.get(0).style),
                 date_1904: workbook.date_system() == DateSystem::Date1904,
                 indexed_colors: workbook.style_table()?.indexed_colors(),
+                model: options.excel,
                 ..WorkbookInput::default()
             };
             (sheet, input, (headers, hidden_columns))
@@ -150,7 +157,9 @@ impl WorksheetMut<'_> {
             filter_headers: headers,
         };
         let fit = fit_columns(&input, &sheet, &request, &mut fonts);
-        let digit = fit.digit_width.max(1.0);
+        // The digit in whole pixels, and the pixels a width in points takes.
+        let model = options.excel;
+        let digit = (fit.digit_width / model.pixel()).round().max(1.0);
         let prefix = self.prefix()?;
         let default_width = default_column_width(self.format_element()?.as_ref());
         let mut done = Vec::new();
@@ -167,7 +176,7 @@ impl WorksheetMut<'_> {
                 digit,
             )
             .min((MAX_STORED_WIDTH * digit).trunc());
-            let pixels = points.ceil().clamp(lowest, highest.max(lowest));
+            let pixels = model.pixels_of(points).clamp(lowest, highest.max(lowest));
             let stored = (pixels / digit * 256.0).trunc() / 256.0;
             let before = self.child("cols")?;
             let write = |tag: &mut oxoffice_xlsx_oxml::Tag| {
@@ -248,9 +257,11 @@ impl WorksheetMut<'_> {
     /// alone. A row that needs more than the Normal font's height gets an
     /// `ht` without `customHeight`, so Excel keeps fitting it; a row that
     /// needs no more has its `ht` and `customHeight` removed
-    /// ([`WorksheetMut::reset_row_height`]). The heights are the render's:
-    /// the Mac's whole points, written as the pixels of a 96 dpi screen.
-    pub fn autofit_rows(&mut self, rows: &str) -> Result<AutofitRows> {
+    /// ([`WorksheetMut::reset_row_height`]). The heights are the render's,
+    /// those of the page model `excel` (Windows by default: the pixels of a
+    /// 96 dpi screen at 0.75 point; the Mac's are whole points, written as
+    /// the pixels that draw them).
+    pub fn autofit_rows(&mut self, rows: &str, excel: crate::PageModel) -> Result<AutofitRows> {
         use oxoffice_xlsx_layout::{WorkbookInput, fit_rows};
         use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, parse_row_span};
 
@@ -282,6 +293,7 @@ impl WorksheetMut<'_> {
                 normal: std::sync::Arc::clone(&workbook.style_table()?.get(0).style),
                 date_1904: workbook.date_system() == DateSystem::Date1904,
                 indexed_colors: workbook.style_table()?.indexed_colors(),
+                model: excel,
                 ..WorkbookInput::default()
             };
             (sheet, input)
@@ -290,16 +302,17 @@ impl WorksheetMut<'_> {
         let fit = fit_rows(&input, sheet, (first, last), &mut fonts);
         let existing = self.rows_in(first, last)?;
         let mut done = AutofitRows::default();
-        for (row, mac) in fit.heights {
+        for (row, drawn) in fit.heights {
             let Some(before) = existing.get(&row) else {
                 continue;
             };
-            if mac > fit.default {
+            if drawn > fit.default {
+                let stored = excel.written_row_height(drawn);
                 let mut after = before.clone();
-                after.tag.set_f64("ht", Some(stored_height(mac)));
+                after.tag.set_f64("ht", Some(stored));
                 after.tag.set("customHeight", None);
                 if self.stage_rows(vec![(row, Some(before.clone()), after)]) {
-                    done.heights.push((row, stored_height(mac)));
+                    done.heights.push((row, stored));
                 }
             } else if before.ht().is_some() || before.custom_height() {
                 self.reset_row_height(&(row + 1).to_string())?;
@@ -308,13 +321,6 @@ impl WorksheetMut<'_> {
         }
         Ok(done)
     }
-}
-
-/// The `ht` that draws as `mac` points on the Mac: the pixels of a 96 dpi
-/// screen that make it (`mac_row_height`'s inverse), at 0.75 points each.
-#[cfg(feature = "render")]
-fn stored_height(mac: f64) -> f64 {
-    ((mac / 0.7 - 1e-9).ceil()) * 0.75
 }
 
 #[cfg(all(test, not(feature = "render")))]

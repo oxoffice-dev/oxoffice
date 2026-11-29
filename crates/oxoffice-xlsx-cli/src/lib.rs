@@ -322,6 +322,10 @@ enum Command {
         /// date by default: a render never reads the clock
         #[arg(long)]
         date: Option<String>,
+        /// Whose Excel the pages are laid out as: windows (the default) or
+        /// mac (columns and rows as Excel for Mac exports them)
+        #[arg(long, default_value = "windows", value_parser = ["windows", "mac"])]
+        excel: String,
         /// Write the files made as schema-1 JSON on standard output
         #[arg(long)]
         json: bool,
@@ -361,6 +365,10 @@ enum Command {
         /// date by default: a render never reads the clock
         #[arg(long)]
         date: Option<String>,
+        /// Whose Excel the pages are laid out as: windows (the default) or
+        /// mac (columns and rows as Excel for Mac exports them)
+        #[arg(long, default_value = "windows", value_parser = ["windows", "mac"])]
+        excel: String,
         /// Write the files made as schema-1 JSON on standard output
         #[arg(long)]
         json: bool,
@@ -741,6 +749,7 @@ pub fn run(cli: Cli) {
             quality,
             transparent,
             date,
+            excel,
             json,
         } => render::convert(
             &file,
@@ -753,6 +762,7 @@ pub fn run(cli: Cli) {
                 bundled_fonts_only,
                 system_fonts,
                 date: date.as_deref(),
+                excel: &excel,
                 json,
             },
             &render::Images {
@@ -776,6 +786,7 @@ pub fn run(cli: Cli) {
             quality,
             transparent,
             date,
+            excel,
             json,
         } => render::render_pages(
             &file,
@@ -788,6 +799,7 @@ pub fn run(cli: Cli) {
                 bundled_fonts_only,
                 system_fonts,
                 date: date.as_deref(),
+                excel: &excel,
                 json,
             },
             &render::Images {

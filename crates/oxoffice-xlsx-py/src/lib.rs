@@ -515,7 +515,7 @@ impl PyWorkbook {
 
     /// The workbook as PDF bytes: every visible sheet (or the `sheets`
     /// named, by name or number from 1) on its own paper, one after the other.
-    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, excel = "windows"))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf<'py>(
         &self,
@@ -527,6 +527,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<Bound<'py, PyBytes>> {
         self.to_pdf_with_diagnostics(
             py,
@@ -537,13 +538,14 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            excel,
         )
         .map(|(bytes, _)| bytes)
     }
 
     /// `to_pdf` and what the render approximated or left out, as a tuple of
     /// messages.
-    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, excel = "windows"))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf_with_diagnostics<'py>(
         &self,
@@ -555,6 +557,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyTuple>)> {
         let prepared = render::Prepared::new(
             py,
@@ -565,6 +568,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            excel,
         )?;
         let (bytes, diagnostics) = py
             .detach(|| {
@@ -579,7 +583,7 @@ impl PyWorkbook {
     }
 
     /// How many pages the render has.
-    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, excel = "windows"))]
     #[allow(clippy::too_many_arguments)]
     fn page_count<'py>(
         &self,
@@ -591,6 +595,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<usize> {
         let prepared = render::Prepared::new(
             py,
@@ -601,6 +606,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            excel,
         )?;
         py.detach(|| {
             self.inner
@@ -612,7 +618,7 @@ impl PyWorkbook {
 
     /// The pages at the 0-based `pages` as PNG images at `dpi`, with the
     /// render's messages.
-    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, excel = "windows"))]
     #[allow(clippy::too_many_arguments)]
     fn render_pages_with_diagnostics<'py>(
         &self,
@@ -626,6 +632,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyTuple>)> {
         let pages = render::check_pages(&pages)?;
         let prepared = render::Prepared::new(
@@ -637,6 +644,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            excel,
         )?;
         let (images, diagnostics) = py
             .detach(|| {
@@ -655,7 +663,7 @@ impl PyWorkbook {
     }
 
     /// The pages at the 0-based `pages` as PNG images at `dpi`.
-    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, excel = "windows"))]
     #[allow(clippy::too_many_arguments)]
     fn render_pages<'py>(
         &self,
@@ -669,6 +677,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<Bound<'py, PyList>> {
         self.render_pages_with_diagnostics(
             py,
@@ -681,13 +690,14 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            excel,
         )
         .map(|(images, _)| images)
     }
 
     /// The page at the 0-based `page` as a PNG image, `None` past the last
     /// page.
-    #[pyo3(signature = (page, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (page, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, excel = "windows"))]
     #[allow(clippy::too_many_arguments)]
     fn render_page_to_png<'py>(
         &self,
@@ -701,6 +711,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
         let page = render::check_pages(&[page])?[0];
         let prepared = render::Prepared::new(
@@ -712,6 +723,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            excel,
         )?;
         let image = py
             .detach(|| {
@@ -729,7 +741,7 @@ impl PyWorkbook {
     }
 
     /// Every page as a PNG image at `dpi`.
-    #[pyo3(signature = (dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, excel = "windows"))]
     #[allow(clippy::too_many_arguments)]
     fn render_all_pages<'py>(
         &self,
@@ -742,6 +754,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        excel: &str,
     ) -> PyResult<Bound<'py, PyList>> {
         let prepared = render::Prepared::new(
             py,
@@ -752,6 +765,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            excel,
         )?;
         let images = py
             .detach(|| {
@@ -1221,12 +1235,12 @@ impl PyWorksheet {
     }
 
     /// Sets each column to the width its cells need, in characters, and
-    /// returns `{column letter: width}` in characters of the Mac's 6-pixel
-    /// digit (`column_dimension` reads the 7-pixel one, so a larger number).
-    /// `min` and `max` clamp; `rows` such
+    /// returns `{column letter: width}` in characters of the digit of the
+    /// Excel asked for by `excel`: 7 pixels for Calibri 11 on `"windows"`
+    /// (the default), 6 on `"mac"`. `min` and `max` clamp; `rows` such
     /// as `"2:100"` limits the cells read. A font the metrics do not hold
     /// gives a `UserWarning`: its widths are an estimate.
-    #[pyo3(signature = (columns, *, min = None, max = None, rows = None))]
+    #[pyo3(signature = (columns, *, min = None, max = None, rows = None, excel = "windows"))]
     fn autofit_columns<'py>(
         &self,
         py: Python<'py>,
@@ -1234,9 +1248,19 @@ impl PyWorksheet {
         min: Option<f64>,
         max: Option<f64>,
         rows: Option<String>,
+        excel: &str,
     ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let excel = render::page_model(excel)?;
         let fit = self.edit(py, |sheet| {
-            sheet.autofit_columns(columns, oxoffice_xlsx::AutofitOptions { min, max, rows })
+            sheet.autofit_columns(
+                columns,
+                oxoffice_xlsx::AutofitOptions {
+                    min,
+                    max,
+                    rows,
+                    excel,
+                },
+            )
         })?;
         let widths = pyo3::types::PyDict::new(py);
         for (column, width) in &fit.widths {
@@ -1264,13 +1288,17 @@ impl PyWorksheet {
     /// Fits rows (`"2:40"`) to their cells, as Excel's AutoFit does (wrapped
     /// text, fonts, rotation; merges and hidden rows are left alone), and
     /// returns `{row number: ht}` for the rows given a height. A row that
-    /// needs no more than the Normal font loses the height it had.
+    /// needs no more than the Normal font loses the height it had. `excel`
+    /// (`"windows"` by default, or `"mac"`) says whose rows are measured.
+    #[pyo3(signature = (rows, *, excel = "windows"))]
     fn autofit_rows<'py>(
         &self,
         py: Python<'py>,
         rows: &str,
+        excel: &str,
     ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
-        let fit = self.edit(py, |sheet| sheet.autofit_rows(rows))?;
+        let excel = render::page_model(excel)?;
+        let fit = self.edit(py, |sheet| sheet.autofit_rows(rows, excel))?;
         let heights = pyo3::types::PyDict::new(py);
         for (row, height) in &fit.heights {
             heights.set_item(row + 1, height)?;

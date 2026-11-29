@@ -26,3 +26,5 @@ a width set by hand is replaced and bestFit comes back	A1=hello	set_width A 30&&
 a text past 255 characters stops at 255	A1=x*400	autofit A	A=254.83	<col min="1" max="1" width="255.6640625" customWidth="1" bestFit="1"/>
 min above max is refused	A1=ab	autofit A min=20 max=10	refused: min 20 is above max 10	
 not a column is refused	A1=ab	autofit 1:2	refused: "1:2" is not a column or columns such as B or A:D	
+windows counts a seven pixel digit and 0.75 point a pixel	A1=00000000000000000000	autofit A excel=windows	A=20.29	<col min="1" max="1" width="21" customWidth="1" bestFit="1"/>
+windows advances each glyph by whole pixels	A1=Quarterly revenue report	autofit A excel=windows	A=21.71	<col min="1" max="1" width="22.42578125" customWidth="1" bestFit="1"/>

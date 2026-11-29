@@ -56,8 +56,12 @@ The order of `Pipeline::sources` is the order of ink: gridlines, fills,
 conditional fills, borders, text, drawings. A source that must sit between two
 others is registered between them.
 
-The metrics (`metrics/measured.tsv`) are the Mac's readings of its exports; the
-answers they come from (`answers-Q02.md`, `answers-Q03.md`) sit beside the table
+`PageModel` (`model.rs`, `WorkbookInput::model`, `Metrics::with_model`) is whose Excel the pages are: Windows by
+default, the Mac on request. It holds every constant that tells them apart (the pixel, the digit, a column's width, a
+row's height, the glyph advance); see `specs/2026-11-29-xlsx-render-windows-page-model.md`.
+
+The metrics (`metrics/measured.tsv`) are the Mac's readings of its exports (Windows has no table: its digit and rows
+come from the face at 96 dpi); the answers they come from (`answers-Q02.md`, `answers-Q03.md`) sit beside the table
 and a test holds one to the other.
 
 The text rules (alignment offsets, the whole-point advances, the rows wrapped
@@ -67,5 +71,5 @@ lists what still differs.
 
 `fit_columns(workbook, sheet, request, fonts)` (`autofit.rs`) measures the width each column needs: the displayed
 text of its cells in their own font, the padding, the indent and the room of a filter button. The facade's
-`autofit_columns` writes the result as the form Excel for Mac stores. Proposed until L28 is answered (kit k11 holds the
+`autofit_columns` writes the result as the form Excel stores for the model asked (`excel`, Windows by default). Proposed until L28 is answered (kit k11 holds the
 Normal-font measures); not counted: empty cells, hidden rows, merges that span columns.

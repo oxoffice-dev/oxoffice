@@ -216,6 +216,13 @@ render:
   layout output ─→ oxoffice-pdf ─→ PDF, or rasterised PNG
 ```
 
+A workbook render lays its pages out as one Excel's: `PageModel` (`oxoffice-xlsx-layout/src/model.rs`) says
+which, Windows by default (a pixel is 0.75 point, the digit of Calibri 11 is 7 pixels, columns by the formula of
+ECMA-376 18.3.1.13, a stored row height as written) or the Mac (`RenderOptions::with_excel`, CLI `--excel mac`,
+Python `excel="mac"`: a pixel is a point, the digit is 6, a row is drawn at 0.7 of its pixels, the model the
+Excel-for-Mac oracle PDFs are read in). The geometry, the metrics, the glyph advances and the autofit ask the model; no
+other module names a platform.
+
 Charts in both families go through `oxoffice-chart`. The caches of a chart
 reference are optional in ChartML (openpyxl writes none): the model keeps such
 a reference as the file has it (formula, values unknown) and writes it back

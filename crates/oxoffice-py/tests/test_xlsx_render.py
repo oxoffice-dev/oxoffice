@@ -30,8 +30,13 @@ def test_sheets_are_named_by_their_name_or_number_and_refusals_say_why():
         wb.to_pdf(sheets=["Rates"])
     with pytest.raises(ValueError, match="there is no sheet named Nope"):
         wb.to_pdf(sheets=["Nope"])
-    with pytest.raises(ValueError, match="page 99 does not exist: the render has 7 pages"):
+    # Excel for Windows' pages by default, the Mac's on request (`excel="mac"`).
+    with pytest.raises(ValueError, match="page 99 does not exist: the render has 5 pages"):
         wb.render_pages([98], 36)
+    with pytest.raises(ValueError, match="page 99 does not exist: the render has 7 pages"):
+        wb.render_pages([98], 36, excel="mac")
+    with pytest.raises(ValueError, match="is not an Excel to lay pages out as"):
+        wb.page_count(excel="linux")
     with pytest.raises(TypeError):
         wb.to_pdf(sheets=[True])
 

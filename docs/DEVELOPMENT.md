@@ -283,7 +283,8 @@ moved.
 
 **Workbook render.** The `render` module of the xlsx test binary
 (`crates/oxoffice-xlsx/tests/xlsx/render.rs`) renders the corpus the same way
-and also compares each file with the PDF Excel for Mac exported from it
+and also compares each file with the PDF Excel for Mac exported from it, so it
+renders with the Mac page model (`PageModel::Mac`; the default is Windows)
 (`tests/render/references/excel/`, listed by `tests/render/references.toml`):
 the pages and their sizes, then the grid (the distinct x and y of every rule and
 fill) of each page. Known failures are in `tests/render/known-xlsx.toml`, a

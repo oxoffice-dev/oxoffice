@@ -88,6 +88,12 @@ fn a_render_that_cannot_be_made_exits_with_one_and_says_how_to_go_on() {
         ),
         (
             vec!["convert", multi, "-t", "png", "-o", out, "--pages", "99"],
+            "page 99 does not exist: the render has 5 pages",
+        ),
+        (
+            vec![
+                "convert", multi, "-t", "png", "-o", out, "--pages", "99", "--excel", "mac",
+            ],
             "page 99 does not exist: the render has 7 pages",
         ),
         (

@@ -736,7 +736,7 @@ mod tests {
             sheets: vec![sheet],
             normal: style,
             date: date.map(str::to_owned),
-            ..WorkbookInput::default()
+            ..crate::tests::mac_workbook()
         };
         let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
         crate::layout(&input, &mut fonts).unwrap()
