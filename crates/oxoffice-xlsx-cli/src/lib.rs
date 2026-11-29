@@ -396,7 +396,8 @@ enum Command {
     /// time or a time; {"cell": "B3", "rich_text": ["plain ", {"text": "bold
     /// red", "bold": true, "font_color": "C00000"}]} rich text, each run a
     /// string or its text with the parts of a run's font (bold, italic,
-    /// underline, strike, vertical_align, font_name, font_size, font_color);
+    /// underline, strike, vertical_align, font_name, font_size, font_color,
+    /// family, charset, scheme);
     /// {"range": "A1:F1", "style": {"bold": true, "fill":
     /// "FFFF00"}} changes parts of the style (bold, italic, underline,
     /// strike, font_name, font_size, font_color, fill, border, border_color,

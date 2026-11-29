@@ -43,7 +43,7 @@ def test_runs_are_written_read_back_and_a_set_value_turns_the_cell_plain():
         [
             "plain ",
             ("bold red", {"bold": True, "font_color": "C00000", "font_size": 12, "underline": "double"}),
-            RichRun("sup", vertical_align="superscript", underline=True, scheme="minor", family=2),
+            RichRun("sup", vertical_align="superscript", underline=True, scheme="minor", family=2, charset=134),
         ],
     )
     ws.set_value("A2", "plain")
@@ -56,7 +56,7 @@ def test_runs_are_written_read_back_and_a_set_value_turns_the_cell_plain():
     assert (red.bold, red.size, red.underline, red.color.rgb) == (True, 12.0, "double", "C00000")
     sup = cell.runs[2]
     assert (sup.font.vertical_align, sup.font.underline) == ("superscript", "single")
-    assert (sup.family, sup.charset, sup.scheme) == (2, None, "minor")
+    assert (sup.family, sup.charset, sup.scheme) == (2, 134, "minor")
     assert reread.cell("A2").runs == []
 
     # What was read writes back as it was, and set_value makes the cell plain.
@@ -65,7 +65,15 @@ def test_runs_are_written_read_back_and_a_set_value_turns_the_cell_plain():
     ws.set_value("A1", "plain now")
     assert ws.cell("A1").runs == []
 
-    for bad in ([("x", {"font_size": 0})], [("x", {"shiny": True})], [("x", {"scheme": "huge"})], [3]):
+    refused = [
+        [("x", {"font_size": 0})],
+        [("x", {"shiny": True})],
+        [("x", {"scheme": "huge"})],
+        [("x", {"charset": 256})],
+        [("x", {"family": 15})],
+        [3],
+    ]
+    for bad in refused:
         with pytest.raises((XlsxError, ValueError, TypeError)):
             ws.set_rich_text("C1", bad)
 

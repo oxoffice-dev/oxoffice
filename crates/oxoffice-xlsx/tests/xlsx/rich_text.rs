@@ -251,6 +251,11 @@ fn a_font_excel_would_not_write_is_refused_and_no_text_clears_the_cell() {
         change(&mut font);
         vec![run("x", font)]
     };
+    let part = |change: fn(&mut RichRun)| {
+        let mut run = RichRun::new("x");
+        change(&mut run);
+        vec![run]
+    };
     let refused = [
         font(|f| f.size = Some(0.5)),
         font(|f| f.size = Some(f64::NAN)),
@@ -258,6 +263,9 @@ fn a_font_excel_would_not_write_is_refused_and_no_text_clears_the_cell() {
         font(|f| f.underline = Some("wavy".to_owned())),
         font(|f| f.vertical_align = Some("middle".to_owned())),
         font(|f| f.color = Some(Color::from_hex("red"))),
+        part(|r| r.family = Some(15)),
+        part(|r| r.charset = Some(256)),
+        part(|r| r.scheme = Some("huge".to_owned())),
         vec![RichRun::new("x".repeat(32_768))],
     ];
     for runs in refused {
