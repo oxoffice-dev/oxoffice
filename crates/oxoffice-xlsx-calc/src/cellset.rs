@@ -45,17 +45,34 @@ impl CellSet {
             .is_some_and(|rows| rows.contains(&at.row))
     }
 
-    /// The cells in `area` of `sheet`.
-    pub(crate) fn in_area(&self, sheet: u32, area: Area) -> Vec<CellAddress> {
-        let mut found = Vec::new();
-        if let Some(columns) = self.sheets.get(&sheet) {
-            for (&column, rows) in columns.range(area.first_column..=area.last_column) {
-                for &row in rows.range(area.first_row..=area.last_row) {
-                    found.push(CellAddress { sheet, row, column });
-                }
+    /// The first cell in `area` of `sheet` from (`column`, `row`) on, taking
+    /// the columns in order and the rows of each in order.
+    pub(crate) fn first_in_area_from(
+        &self,
+        sheet: u32,
+        area: Area,
+        column: u32,
+        row: u32,
+    ) -> Option<CellAddress> {
+        let columns = self.sheets.get(&sheet)?;
+        for (&at, rows) in columns.range(column.max(area.first_column)..=area.last_column) {
+            let first = if at == column {
+                row.max(area.first_row)
+            } else {
+                area.first_row
+            };
+            if first > area.last_row {
+                continue;
+            }
+            if let Some(&row) = rows.range(first..=area.last_row).next() {
+                return Some(CellAddress {
+                    sheet,
+                    row,
+                    column: at,
+                });
             }
         }
-        found
+        None
     }
 
     pub(crate) fn any_in_area(&self, sheet: u32, area: Area) -> bool {

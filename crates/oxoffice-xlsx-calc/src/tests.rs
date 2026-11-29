@@ -110,6 +110,132 @@ fn a_cycle_is_never_given_a_value_and_what_reads_it_is_skipped() {
 }
 
 #[test]
+fn a_formula_that_reads_a_pending_cell_twice_waits_for_it_once_and_is_no_cycle() {
+    // (cells, the cell checked, its value): the reader comes before what it
+    // reads in the order of the sheet (left on the row, or above), or after.
+    let cases: [(&str, &str, &str); 10] = [
+        ("P1=f:1+0;A1=f:IF(P1=1,1,IF(P1=2,2,3))", "A1", "1"),
+        ("P1=f:2+0;B2=f:IF(P1=1,1,IF(P1=2,2,3))", "B2", "2"),
+        ("P5=f:1+0;A1=f:IF(P5=1,1,IF(P5=2,2,3))", "A1", "1"),
+        ("P1=f:1+0;R1=f:IF(P1=1,1,IF(P1=2,2,3))", "R1", "1"),
+        ("B1=f:2+0;A1=f:B1*B1", "A1", "4"),
+        ("B1=f:2+0;B2=3;A1=f:SUM(B1:B2)+B1", "A1", "7"),
+        ("C1=f:1+0;B1=f:C1+1;A1=f:B1+C1+B1+C1", "A1", "6"),
+        ("B1=f:2+0;A1=f:IF(B1>1,B1,B1)+SUM(B1,B1)", "A1", "6"),
+        ("C1=f:1+0;B1=f:C1+1;A1=f:B1+C1", "A1", "3"),
+        ("C1=f:1+0;B1=f:C1+1;A1=f:C1+B1", "A1", "3"),
+    ];
+    let mut failures = Vec::new();
+    for (cells, cell, expected) in cases {
+        let mut memory = Memory::new(&["Sheet1"]);
+        memory.set(cells);
+        let (_, outcome) = memory.calculate();
+        let got = show(&memory.get(cell));
+        if !outcome.cycles.is_empty() || !outcome.skipped.is_empty() || got != expected {
+            failures.push(format!(
+                "{cells}: {cell} is {got}, cycles {:?}, skipped {}",
+                outcome
+                    .cycles
+                    .iter()
+                    .map(|c| c.iter().map(|a| name(*a)).collect::<Vec<_>>())
+                    .collect::<Vec<_>>(),
+                outcome.skipped.len()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn a_pending_choice_makes_the_formula_wait_for_the_choice_and_not_for_the_branches() {
+    // (cells, A1, A2): the placeholder of the pending B1 would take the
+    // branch that reads A2, which reads A1; B1's value takes the other.
+    let cases: [(&str, &str, &str); 7] = [
+        ("B1=f:5+0;A1=f:IF(B1=0,A2,0);A2=f:A1+1", "0", "1"),
+        ("A1=f:IF(B1=0,A2,0);A2=f:A1+1;B1=f:5+0", "0", "1"),
+        ("B1=f:5+0;A1=f:IFS(B1=0,A2,TRUE,0);A2=f:A1+1", "0", "1"),
+        ("B1=f:2+0;A1=f:CHOOSE(B1,A2,0);A2=f:A1+1", "0", "1"),
+        ("B1=f:5+0;A1=f:SWITCH(B1,0,A2,9);A2=f:A1+1", "9", "10"),
+        // the sum of two pending reads waits for the first, then the second
+        ("B1=f:2+0;C1=f:B1+1;A1=f:B1+C1+B1;A2=f:A1+1", "7", "8"),
+        // the branch that is taken does read A2: a cycle
+        ("B1=f:0+0;A1=f:IF(B1=0,A2,0);A2=f:A1+1", "empty", "empty"),
+    ];
+    let mut failures = Vec::new();
+    for (cells, a1, a2) in cases {
+        let mut memory = Memory::new(&["Sheet1"]);
+        memory.set(cells);
+        let (_, outcome) = memory.calculate();
+        let cycle = a1 == "empty";
+        if outcome.cycles.is_empty() == cycle
+            || show(&memory.get("A1")) != a1
+            || show(&memory.get("A2")) != a2
+        {
+            failures.push(format!(
+                "{cells}: A1 {}, A2 {}, {} cycles",
+                show(&memory.get("A1")),
+                show(&memory.get("A2")),
+                outcome.cycles.len()
+            ));
+        }
+    }
+    // The spill of a cell that reads it back is waited for only when the
+    // choice takes it: `reader = IF(B1=0,SUM(anchor#),0)`, `anchor` a
+    // spill sized by the reader.
+    for (reader, anchor) in [("A1", "C1"), ("C1", "A1")] {
+        let mut memory = Memory::new(&["Sheet1"]);
+        memory.set("B1=f:5+0");
+        memory.formula(
+            reader,
+            &format!("IF(B1=0,SUM({anchor}#),0)"),
+            FormulaKind::Plain,
+        );
+        memory.formula(
+            anchor,
+            &format!("SEQUENCE({reader}+2)"),
+            FormulaKind::Dynamic { range: None },
+        );
+        let (_, outcome) = memory.calculate();
+        if !outcome.cycles.is_empty() || show(&memory.get(reader)) != "0" {
+            failures.push(format!(
+                "{reader} reads the spill of {anchor}: {}, {} cycles",
+                show(&memory.get(reader)),
+                outcome.cycles.len()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn a_cycle_met_through_a_formula_that_reads_two_cells_skips_that_cycle_only() {
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=f:B1+C1;B1=f:C1+1;C1=f:B1+1;D1=f:2+0;E1=f:D1+D1");
+    let (_, outcome) = memory.calculate();
+    let mut cycles: Vec<Vec<String>> = outcome
+        .cycles
+        .iter()
+        .map(|c| c.iter().map(|cell| name(*cell)).collect())
+        .collect();
+    cycles.iter_mut().for_each(|c| c.sort());
+    assert_eq!(cycles, [vec!["B1", "C1"]]);
+    let skipped: Vec<_> = outcome
+        .skipped
+        .iter()
+        .map(|s| (name(s.cell), s.reason.clone()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("A1".to_owned(), SkipReason::DependsOnSkipped),
+            ("B1".to_owned(), SkipReason::Cycle),
+            ("C1".to_owned(), SkipReason::Cycle),
+        ]
+    );
+    assert_eq!(shown(&memory, &["D1", "E1"]), ["2", "4"]);
+}
+
+#[test]
 fn what_reads_a_skipped_formula_keeps_its_old_value() {
     let mut memory = Memory::new(&["Sheet1"]);
     memory.set("A1=5;B1=f:A1+1;C1=f:B1+1");
@@ -211,6 +337,51 @@ fn a_chain_read_from_its_far_end_neither_overflows_nor_recurses() {
 fn a_chain_of_a_million_formulas_is_calculated_in_both_directions() {
     chain(1_000_000, true);
     chain(1_000_000, false);
+}
+
+/// Rows `1..=length`, each (every `stride`th one) counting the cells below it
+/// up to a constant at the end: every formula waits for all that follow it.
+fn reverse_totals(length: u32, stride: u32) -> Memory {
+    let mut memory = Memory::new(&["Sheet1"]);
+    let mut cells: Vec<String> = (1..=length)
+        .map(|row| match row % stride == 1 % stride {
+            true => format!("A{row}=f:COUNT(A{}:A{})", row + 1, length + 1),
+            false => format!("A{row}=5"),
+        })
+        .collect();
+    cells.push(format!("A{}=7", length + 1));
+    memory.set(&cells.join(";"));
+    memory
+}
+
+#[test]
+fn a_total_that_waits_for_every_total_below_it_is_calculated_and_not_a_cycle() {
+    // (rows, a formula every n rows)
+    for (length, stride) in [(300, 1), (300, 2), (301, 3)] {
+        let mut memory = reverse_totals(length, stride);
+        let (_, outcome) = memory.calculate();
+        assert!(outcome.cycles.is_empty() && outcome.skipped.is_empty());
+        let wrong: Vec<u32> = (1..=length)
+            .filter(|row| row % stride == 1 % stride)
+            .filter(|row| show(&memory.get(&format!("A{row}"))) != (length + 1 - row).to_string())
+            .collect();
+        assert!(wrong.is_empty(), "{length} rows every {stride}: {wrong:?}");
+    }
+}
+
+#[test]
+fn what_a_thousand_totals_wait_for_is_held_once_and_not_for_each_of_them() {
+    // Each of the thousand waits for all that follow it, in a column of
+    // formulas or with data between them: the cells kept to visit were half a
+    // million (a hundred and twenty-five thousand with a formula every 2nd row).
+    for stride in [1, 2, 4] {
+        let mut memory = reverse_totals(1000, stride);
+        crate::calc::PEAK_TO_VISIT.with(|peak| peak.set(0));
+        let (_, outcome) = memory.calculate();
+        assert!(outcome.cycles.is_empty() && outcome.skipped.is_empty());
+        let peak = crate::calc::PEAK_TO_VISIT.with(std::cell::Cell::get);
+        assert!(peak <= 2000, "{peak} to visit held at once, every {stride}");
+    }
 }
 
 #[test]

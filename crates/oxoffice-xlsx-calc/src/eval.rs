@@ -120,7 +120,8 @@ pub(crate) struct Eval<'r, 'a> {
     array_mode: bool,
     /// A plain (non-array, non-dynamic) formula: legacy implicit intersection.
     plain: bool,
-    pub needs: Vec<CellAddress>,
+    /// What the first read that found cells to calculate waits for: areas.
+    pub needs: Vec<(u32, Area)>,
     /// The names `LET` binds, innermost last.
     locals: Vec<(String, Operand)>,
     /// The areas read, kept for a formula whose reads are dynamic.
@@ -243,11 +244,18 @@ impl<'r, 'a> Eval<'r, 'a> {
         if self.run.skipped_set.any_in_area(id, area) {
             return Err(Abort(SkipReason::DependsOnSkipped));
         }
-        let needed = self.run.pending.in_area(id, area);
-        self.needs.extend(needed);
-        for (anchor, old) in &self.run.pending_spills {
-            if anchor.sheet == id && old.intersects(&area) {
-                self.needs.push(*anchor);
+        // Only the first read that finds a cell to wait for: what is read
+        // after it is read with the empty value its cells give meanwhile,
+        // which may choose a branch the real value does not (`IF(B1=0,A2,0)`
+        // with `B1` pending), so it waits for the next step.
+        if self.needs.is_empty() {
+            if self.run.pending.any_in_area(id, area) {
+                self.needs.push((id, area));
+            }
+            for (anchor, old) in &self.run.pending_spills {
+                if anchor.sheet == id && old.intersects(&area) {
+                    self.needs.push((id, Area::cell(anchor.row, anchor.column)));
+                }
             }
         }
         if let Some(reads) = &mut self.reads {
@@ -576,7 +584,10 @@ impl<'r, 'a> Eval<'r, 'a> {
         };
         let anchor = CellAddress::new(*sheet, area.first_row, area.first_column);
         if self.run.pending.contains(anchor) {
-            self.needs.push(anchor);
+            if self.needs.is_empty() {
+                self.needs
+                    .push((anchor.sheet, Area::cell(anchor.row, anchor.column)));
+            }
             return Ok(Operand::Value(Value::Error(ErrorValue::GettingData)));
         }
         let extent = match self.run.spills.get(&anchor) {

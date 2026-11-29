@@ -642,7 +642,9 @@ enum Command {
     ///
     /// Without -o, every formula is calculated again and the ones whose
     /// cached value differs are listed (volatile ones, which Excel
-    /// calculates on every open, only with --all). With -o, the workbook is
+    /// calculates on every open, only with --all); a number is the same
+    /// when the computed one, rounded to the digits the cache is written
+    /// with (10 at least), is the cache. With -o, the workbook is
     /// written with the computed values. A formula the evaluator does not
     /// compute yet keeps its old value and is listed as skipped.
     Calc {
@@ -1437,9 +1439,27 @@ fn formula_values(workbook: &Workbook) -> Result<Vec<FormulaCell>> {
     Ok(found)
 }
 
+/// Whether `computed` is the number a file caches: equal to the last bits,
+/// or equal once rounded to the significant digits the cache is written with
+/// (its shortest decimal form, never fewer than 10: some producers write 10,
+/// and a short cache such as `2` is as likely an exact one, so `2.4` differs).
+fn same_number(cached: f64, computed: f64) -> bool {
+    if (cached - computed).abs() <= 1e-15 * cached.abs().max(computed.abs()) {
+        return true;
+    }
+    let shortest = format!("{cached:e}");
+    let written = shortest.split('e').next().map_or(0, |mantissa| {
+        mantissa.chars().filter(char::is_ascii_digit).count()
+    });
+    let digits = written.clamp(10, 17);
+    format!("{computed:.*e}", digits - 1)
+        .parse::<f64>()
+        .is_ok_and(|rounded| rounded == cached)
+}
+
 fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(a), Value::Number(b)) => (a - b).abs() <= 1e-15 * a.abs().max(b.abs()),
+        (Value::Number(a), Value::Number(b)) => same_number(*a, *b),
         (Value::Empty, Value::Number(n)) | (Value::Number(n), Value::Empty) => *n == 0.0,
         (a, b) => a == b,
     }
@@ -2046,4 +2066,39 @@ fn diff(old: &Path, new: &Path, specs: &[String], align: AlignArg, as_json: bool
         },
     )?;
     Ok(!changes.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cache_is_the_computed_number_at_the_digits_it_was_written_with() {
+        // (cached, computed, same)
+        let cases: [(f64, f64, bool); 12] = [
+            // 10 significant digits, as some producers write them
+            (1.666666667, 5.0 / 3.0, true),
+            (-1.666666667, -5.0 / 3.0, true),
+            (1234567890.0, 1234567890.4, true),
+            (0.0003333333333, 1.0 / 3000.0, true),
+            // 15 digits, and the full 17 of Excel
+            (0.333333333333333, 1.0 / 3.0, true),
+            (0.30000000000000004, 0.1 + 0.2, true),
+            // a real difference is kept, whatever the digits of the cache
+            (1.666666667, 1.66666667, false),
+            (1.666666667, 1.666666668, false),
+            (2.0, 2.4, false),
+            (0.0, 1e-12, false),
+            (0.30000000000000004, 0.3000000000000005, false),
+            (100.0, 100.001, false),
+        ];
+        let failures: Vec<String> = cases
+            .iter()
+            .filter(|(cached, computed, same)| {
+                same_value(&Value::Number(*cached), &Value::Number(*computed)) != *same
+            })
+            .map(|(cached, computed, same)| format!("{cached} and {computed}: same is {}", !same))
+            .collect();
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
 }
