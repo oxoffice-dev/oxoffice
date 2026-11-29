@@ -574,7 +574,12 @@ pub fn layout_with(
         if chartsheet {
             ranges = vec![CellRange::new(CellRef::new(0, 0), CellRef::new(0, 0))];
         }
-        if ranges.is_empty() {
+        // A sheet with no cell to print still prints its notes at the end:
+        // they are all it holds.
+        let notes_only = ranges.is_empty()
+            && sheet.page_setup.cell_comments == CellComments::AtEnd
+            && !sheet.notes.is_empty();
+        if ranges.is_empty() && !notes_only {
             diagnostics.push(format!("sheet {} has nothing to print", sheet.name));
             continue;
         }
@@ -606,7 +611,7 @@ pub fn layout_with(
                     .iter()
                     .filter(|note| {
                         let cell = CellRef::new(note.row, note.column);
-                        ranges.iter().any(|range| range.contains(cell))
+                        notes_only || ranges.iter().any(|range| range.contains(cell))
                     })
                     .collect();
                 notes::pages(

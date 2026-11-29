@@ -159,8 +159,12 @@ pub fn shapes(xml: &[u8]) -> Vec<Shape> {
         let mut shape = Shape {
             range: tag.start..tag.end,
             kind: None,
-            visible: attribute(tag.attributes, "style")
-                .is_some_and(|style| style.replace(' ', "").contains("visibility:visible")),
+            visible: attribute(tag.attributes, "style").is_some_and(|style| {
+                style
+                    .replace(' ', "")
+                    .to_ascii_lowercase()
+                    .contains("visibility:visible")
+            }),
             row: None,
             column: None,
             anchor: None,
@@ -191,7 +195,16 @@ pub fn shapes(xml: &[u8]) -> Vec<Shape> {
                 continue;
             }
             if kind == "Visible" {
-                shape.visible = true;
+                // `<x:Visible/>` or `True` shows the shape, `False` does not.
+                let content = if inner.self_closing {
+                    ""
+                } else {
+                    let end = text[inner.end..]
+                        .find('<')
+                        .map_or(text.len(), |at| inner.end + at);
+                    text[inner.end..end].trim()
+                };
+                shape.visible = !content.eq_ignore_ascii_case("false");
                 continue;
             }
             if !matches!(
@@ -460,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shape_is_shown_by_its_style_or_by_visible() {
+    fn a_shape_is_shown_by_its_style_or_by_visible_unless_that_says_false() {
         let cases = [
             ("<v:shape style='visibility:hidden'>", "", false),
             (
@@ -470,6 +483,13 @@ mod tests {
             ),
             ("<v:shape style='visibility:hidden'>", "<x:Visible/>", true),
             ("<v:shape>", "", false),
+            ("<v:shape style='Visibility:Visible'>", "", true),
+            ("<v:shape>", "<x:Visible>True</x:Visible>", true),
+            (
+                "<v:shape style='visibility:hidden'>",
+                "<x:Visible>False</x:Visible>",
+                false,
+            ),
         ];
         for (open, visible, expected) in cases {
             let xml = format!(
