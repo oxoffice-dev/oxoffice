@@ -486,9 +486,10 @@ mod tests {
     /// `customHeight` on `sheetFormatPr` says the default height is the
     /// sheet's own, nothing more: the rows with no height of their own are
     /// fitted to their text as on any sheet, the rows that hold nothing take
-    /// the stated default, a stored `ht` with `customHeight` is kept
-    /// (`google/multi`: Excel draws the 14 point title of a Google sheet 19
-    /// tall and its wrapped cell as tall as its text).
+    /// the stated default, a stored `ht` with `customHeight` is kept, a hidden
+    /// row stays hidden and `zeroHeight` still hides the rows the file leaves
+    /// empty (`google/multi`: Excel draws the 14 point title of a Google sheet
+    /// 19 tall and its wrapped cell as tall as its text).
     #[test]
     fn a_default_height_of_the_sheets_own_does_not_stop_the_rows_fitting_their_text() {
         /// What a wrapped cell makes of its row: three lines of 14 points.
@@ -518,11 +519,11 @@ mod tests {
                 ..Default::default()
             }
         };
-        let record = |row, height, custom_height| RowRecord {
+        let record = |row, height, custom_height, hidden| RowRecord {
             row,
             height,
             custom_height,
-            hidden: false,
+            hidden,
             style: None,
         };
         let rows = |format: SheetFormat| {
@@ -530,16 +531,19 @@ mod tests {
                 format,
                 Vec::new(),
                 vec![
-                    record(0, None, false),
-                    record(1, None, false),
-                    record(2, Some(40.0), true),
-                    record(3, None, false),
+                    record(0, None, false, false),
+                    record(1, None, false, false),
+                    record(2, Some(40.0), true, false),
+                    record(3, None, false, false),
+                    record(4, None, false, true),
                 ],
             );
             input.cells = vec![
                 cell(0, "title", 24.0),
                 cell(1, "wrapped", 11.0),
                 cell(2, "kept", 24.0),
+                cell(4, "hidden", 24.0),
+                cell(5, "unlisted", 24.0),
             ];
             let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
             let mut metrics = Metrics::new(&mut fonts);
@@ -553,10 +557,11 @@ mod tests {
                 6.0,
                 &mut fitters,
             );
-            (0..6).map(|index| runs.size(index)).collect::<Vec<_>>()
+            (0..7).map(|index| runs.size(index)).collect::<Vec<_>>()
         };
         // Title, wrapped text, a stored height (40 -> 37), a listed row with
-        // nothing in it, a row the sheet does not list.
+        // nothing in it, a hidden row with text, a row with text the sheet
+        // does not list, a row with nothing the sheet does not list.
         // Calibri 24: the line height of the 24 point title.
         const TITLE: f64 = 29.0;
         let own = |height| SheetFormat {
@@ -564,13 +569,18 @@ mod tests {
             custom_height: true,
             ..SheetFormat::default()
         };
+        let zero = |format: SheetFormat| SheetFormat {
+            zero_height: true,
+            ..format
+        };
         for (format, expected) in [
             (
                 SheetFormat::default(),
-                [TITLE, 42.0, 37.0, 14.0, 14.0, 14.0],
+                [TITLE, 42.0, 37.0, 14.0, 0.0, TITLE, 14.0],
             ),
-            (own(15.0), [TITLE, 42.0, 37.0, 14.0, 14.0, 14.0]),
-            (own(30.0), [TITLE, 42.0, 37.0, 28.0, 28.0, 28.0]),
+            (own(15.0), [TITLE, 42.0, 37.0, 14.0, 0.0, TITLE, 14.0]),
+            (own(30.0), [TITLE, 42.0, 37.0, 28.0, 0.0, TITLE, 28.0]),
+            (zero(own(30.0)), [TITLE, 42.0, 37.0, 28.0, 0.0, TITLE, 0.0]),
         ] {
             assert_eq!(rows(format.clone()), expected, "{format:?}");
         }

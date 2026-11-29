@@ -267,7 +267,7 @@ file = "google/multi.xlsx"
 check = "reference-words"
 pages = [1]
 finding = "55 words, Excel has 51; only ours [\"093 585,124\", \"132 581,152\", \"42 562,138\", \"45 571,110\", \"460 576,138\", \"60 571,124\", \"796 585,110\", \"83 567,152\"]; only in Excel [\"42,460 562,138\", \"45,796 571,110\", \"60,093 571,124\", \"83,132 567,152\"]; 0 of 47 shared words off by over a point []"
-issue = 725 # Excel recalculates the TEXT of G4:G7 and prints a comma where Google cached a thin no-break space as the group separator (F9)
+issue = 725 # Excel recalculates `TEXT(C4,"#,##0")` of G4:G7 with its locale and prints `North: 45,796` where the file caches `North: 45 796` (a thin no-break space)
 
 [[known]]
 file = "google/multi.xlsx"
