@@ -575,8 +575,9 @@ impl Inference<'_, '_> {
     }
 
     /// The extent of an argument taken as a reference is: one value for a
-    /// reference or a name, the argument's own extent for an array; unknown
-    /// for a call that may give a reference (`INDEX`, `OFFSET`, `IF`...).
+    /// reference or a constant, the argument's own extent for an array;
+    /// unknown for a name (it may hold an array), a LET variable, and a call
+    /// that may give a reference (`INDEX`, `OFFSET`, `IF`...).
     fn first_cell(&mut self, args: &[Option<Node>], index: usize) -> Option<Extent> {
         let Some(Some(node)) = args.get(index) else {
             return Some(Extent::exact(Shape::ONE));
@@ -586,6 +587,7 @@ impl Inference<'_, '_> {
             node = inner;
         }
         match node {
+            Node::Leaf(leaf) if self.parsed.kind(*leaf) == TokenKind::Name => None,
             Node::Leaf(leaf) => self.leaf(*leaf).map(|_| Extent::exact(Shape::ONE)),
             Node::Call { name, .. }
                 if function(self.parsed.token(*name)).is_none_or(|function| {

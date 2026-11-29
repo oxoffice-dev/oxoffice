@@ -179,6 +179,31 @@ fn a_pending_choice_makes_the_formula_wait_for_the_choice_and_not_for_the_branch
             ));
         }
     }
+    // The spill of a cell that reads it back is waited for only when the
+    // choice takes it: `reader = IF(B1=0,SUM(anchor#),0)`, `anchor` a
+    // spill sized by the reader.
+    for (reader, anchor) in [("A1", "C1"), ("C1", "A1")] {
+        let mut memory = Memory::new(&["Sheet1"]);
+        memory.set("B1=f:5+0");
+        memory.formula(
+            reader,
+            &format!("IF(B1=0,SUM({anchor}#),0)"),
+            FormulaKind::Plain,
+        );
+        memory.formula(
+            anchor,
+            &format!("SEQUENCE({reader}+2)"),
+            FormulaKind::Dynamic { range: None },
+        );
+        let (_, outcome) = memory.calculate();
+        if !outcome.cycles.is_empty() || show(&memory.get(reader)) != "0" {
+            failures.push(format!(
+                "{reader} reads the spill of {anchor}: {}, {} cycles",
+                show(&memory.get(reader)),
+                outcome.cycles.len()
+            ));
+        }
+    }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
@@ -346,14 +371,17 @@ fn a_total_that_waits_for_every_total_below_it_is_calculated_and_not_a_cycle() {
 
 #[test]
 fn what_a_thousand_totals_wait_for_is_held_once_and_not_for_each_of_them() {
-    // Each of the thousand waits for all that follow it: the entries kept to
-    // visit them were half a million (a million at two thousand).
-    let mut memory = reverse_totals(1000, 1);
-    crate::calc::PEAK_TO_VISIT.with(|peak| peak.set(0));
-    let (_, outcome) = memory.calculate();
-    assert!(outcome.cycles.is_empty() && outcome.skipped.is_empty());
-    let peak = crate::calc::PEAK_TO_VISIT.with(std::cell::Cell::get);
-    assert!(peak <= 2000, "{peak} cells to visit held at once");
+    // Each of the thousand waits for all that follow it, in a column of
+    // formulas or with data between them: the cells kept to visit were half a
+    // million (a hundred and twenty-five thousand with a formula every 2nd row).
+    for stride in [1, 2, 4] {
+        let mut memory = reverse_totals(1000, stride);
+        crate::calc::PEAK_TO_VISIT.with(|peak| peak.set(0));
+        let (_, outcome) = memory.calculate();
+        assert!(outcome.cycles.is_empty() && outcome.skipped.is_empty());
+        let peak = crate::calc::PEAK_TO_VISIT.with(std::cell::Cell::get);
+        assert!(peak <= 2000, "{peak} to visit held at once, every {stride}");
+    }
 }
 
 #[test]
