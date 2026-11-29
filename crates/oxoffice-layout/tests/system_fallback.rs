@@ -15,6 +15,8 @@ use oxoffice_layout::{
 
 const FALLBACK_TEST: &[u8] = include_bytes!("fixtures/OxofficeFallbackTest.otf");
 const NAMED_TEST: &[u8] = include_bytes!("fixtures/OxofficeNamedTest.otf");
+/// Outlines and an `sbix` strike: an outline for 猫, an empty glyph for 犬.
+const STRIKE_TEST: &[u8] = include_bytes!("fixtures/OxofficeStrikeTest.otf");
 /// A colour bitmap face (no outlines) mapping U+1F4DD and U+732B.
 const COLOUR_EMOJI_TEST: &[u8] = include_bytes!("fixtures/OxofficeColourEmojiTest.ttf");
 
@@ -517,4 +519,29 @@ fn a_character_only_a_colour_bitmap_face_maps_is_a_missing_glyph_with_a_diagnost
             && messages[0].contains("WAY OUT"),
         "{messages:?}"
     );
+}
+
+// A face with outlines and a bitmap strike draws a character only when its
+// glyph has an outline: scanned before a plain outline face, it takes 猫 (an
+// outline) and leaves 犬 (a picture in the strike only) to the plain face.
+// Each row starts a manager, so that the system tier is scanned afresh.
+#[test]
+fn a_face_with_outlines_and_a_strike_takes_only_the_characters_it_draws_as_outlines() {
+    for (text, expected) in [
+        ("猫", "Oxoffice Strike Test"),
+        ("犬", "Oxoffice Fallback Test"),
+    ] {
+        let mut fonts = FontManager::new_with_fallback_fonts(&fallback_fonts(&[
+            ("Oxoffice Strike Test", STRIKE_TEST),
+            ("Oxoffice Fallback Test", FALLBACK_TEST),
+        ]))
+        .unwrap();
+
+        let id = fonts
+            .resolve_font_for_text(Some("Calibri"), false, false, text)
+            .unwrap();
+
+        assert_eq!(family(&fonts, id), expected, "{text}");
+        assert!(fonts.is_system_fallback_font(id), "{text}");
+    }
 }
