@@ -1,7 +1,7 @@
 {
   "file": "word/manual.docx",
-  "reason": "cross-references are links and links land where their bookmark starts",
-  "resources": "e6040ca9773ffa0582132c0adac9cf8f1c2af65ecf2bb6bccc0a33391d4b925a",
+  "reason": "a chart draws the title it holds or the one Excel makes up (one series named, or Chart Title)",
+  "resources": "3bad1e4ac0bc9752e8c6e8d6cb56ddbe6a2ea962e2bb0981247b44f7a997dbe3",
   "outline_and_tags": "4535a71c57d9b653229892d5f73c78500e39a64c20dd5a3ebf5b9bb9d89ce156",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
@@ -11,6 +11,6 @@
     {"page": 4, "pixels": "718fb99533daec8c3c0b756b795ed882b34f154ad36be31d163eb664f75fcd55", "content": "3f5aaff018572ae79655df053faa6277f5b7a2d51261495449bd0ce1990abead", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "b2f0f1e0a4487da9bb8eb2b61f9ec7110a58558f2d8a73d3ba0ec5857b32e036"},
     {"page": 5, "pixels": "6af91336bef134acc0a3417276d6d4ca81da183aeb913ada8f0bac7b2c9c6de2", "content": "5af41efbae313220d69220dac637f8c502f58c56cd5f6270a3ca5175e2b8ac8a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3ebe3ed4d6a2c11738cd5032b9a644ed0bb168af6bc96501cb0dbf78f3615783"},
     {"page": 6, "pixels": "8712fd346e38aed85c90b2c63930051c96e965034c0c448c1c8eadf939340300", "content": "5710b300cd3426ccc8730e92e08af22c0b5871c5e3cfd2757db3ba84e01af07d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "d3f81dcf0d8e54cca31cf48bc72ea048625b9743e56b3dbd51ef5b2ffda43e20"},
-    {"page": 7, "pixels": "3563114c38a1c0a17632cc4e00e391e19676d53b0bdb67605f4c37ba83d29e08", "content": "d520e407ab874e60880e70f6b1a50f97a027b813115704458b5a0bf98cd90421", "annotations": "294402e652c97d66fe19f21db422be2ac8237b7817ba998441f4cd299f035379", "dictionary": "6d6d4ae849f7d4df2c92db48fade56b459e095cc521e4d3800decc86cfc53da3"}
+    {"page": 7, "pixels": "b11dfafde812ab63cadf44703f52471a05dd74f5c738576c784b64319d782615", "content": "5c535feb4721401f790edb49d712425fed6b4b2abb2590a944d6c1ffaa35fdac", "annotations": "294402e652c97d66fe19f21db422be2ac8237b7817ba998441f4cd299f035379", "dictionary": "6d6d4ae849f7d4df2c92db48fade56b459e095cc521e4d3800decc86cfc53da3"}
   ]
 }

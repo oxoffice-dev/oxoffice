@@ -245,7 +245,7 @@ issue = 725 # conditional format details: bar lengths and underline widths of Ex
 file = "authored/budget.xlsx"
 check = "reference-words"
 pages = [1]
-finding = "132 words, Excel has 136; only ours [\"0 718,137\", \"100000 44,383\", \"150000 44,353\", \"200000 44,324\", \"250000 44,295\", \"50000 44,412\"]; only in Excel [\"$180,000.00 44,446\", \"$185,000.00 44,426\", \"$190,000.00 44,405\", \"$195,000.00 44,385\", \"$200,000.00 44,365\", \"$205,000.00 44,344\", \"$210,000.00 44,323\", \"Spending 163,306\", \"by 226,306\", \"quarter 245,306\"]; 8 of 126 shared words off by over a point [\"0 44,441 Excel 658,137\", \"0 658,137 Excel 718,137\", \"Change 612,100 Excel 611,100\", \"Q1 108,449 Excel 130,458\", \"Q2 193,449 Excel 208,458\", \"Q3 277,449 Excel 286,458\", \"Q4 362,449 Excel 364,458\", \"on 643,100 Excel 642,100\"]"
+finding = "135 words, Excel has 136; only ours [\"0 718,137\", \"100000 44,393\", \"150000 44,369\", \"200000 44,345\", \"250000 44,321\", \"50000 44,417\"]; only in Excel [\"$180,000.00 44,446\", \"$185,000.00 44,426\", \"$190,000.00 44,405\", \"$195,000.00 44,385\", \"$200,000.00 44,365\", \"$205,000.00 44,344\", \"$210,000.00 44,323\"]; 8 of 129 shared words off by over a point [\"0 44,441 Excel 658,137\", \"0 658,137 Excel 718,137\", \"Change 612,100 Excel 611,100\", \"Q1 108,449 Excel 130,458\", \"Q2 193,449 Excel 208,458\", \"Q3 277,449 Excel 286,458\", \"Q4 362,449 Excel 364,458\", \"on 643,100 Excel 642,100\"]"
 issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
 
 [[known]]
@@ -665,7 +665,7 @@ issue = 725 # the TODAY() and RAND() cells of this workbook are recalculated by 
 file = "excel/budget.xlsx"
 check = "reference-words"
 pages = [1]
-finding = "138 words, Excel has 136; only ours [\"$ 44,441\", \"$100 44,383\", \"$150 44,353\", \"$200 44,324\", \"$250 44,295\", \"$50 44,412\", \"0.00 50,441\", \"000.00 57,412\", \"000.00 61,295\", \"000.00 61,324\", \"000.00 61,353\", \"000.00 61,383\"]; only in Excel [\"$180,000.00 44,446\", \"$185,000.00 44,426\", \"$190,000.00 44,405\", \"$195,000.00 44,385\", \"$200,000.00 44,365\", \"$205,000.00 44,344\", \"$210,000.00 44,323\", \"Spending 163,306\", \"by 226,306\", \"quarter 245,306\"]; 6 of 126 shared words off by over a point [\"Change 612,100 Excel 611,100\", \"Q1 108,449 Excel 130,458\", \"Q2 193,449 Excel 208,458\", \"Q3 277,449 Excel 286,458\", \"Q4 362,449 Excel 364,458\", \"on 643,100 Excel 642,100\"]"
+finding = "141 words, Excel has 136; only ours [\"$ 44,441\", \"$100 44,393\", \"$150 44,369\", \"$200 44,345\", \"$250 44,321\", \"$50 44,417\", \"0.00 50,441\", \"000.00 57,417\", \"000.00 61,321\", \"000.00 61,345\", \"000.00 61,369\", \"000.00 61,393\"]; only in Excel [\"$180,000.00 44,446\", \"$185,000.00 44,426\", \"$190,000.00 44,405\", \"$195,000.00 44,385\", \"$200,000.00 44,365\", \"$205,000.00 44,344\", \"$210,000.00 44,323\"]; 6 of 129 shared words off by over a point [\"Change 612,100 Excel 611,100\", \"Q1 108,449 Excel 130,458\", \"Q2 193,449 Excel 208,458\", \"Q3 277,449 Excel 286,458\", \"Q4 362,449 Excel 364,458\", \"on 643,100 Excel 642,100\"]"
 issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
 
 [[known]]
@@ -700,7 +700,7 @@ issue = 725 # a $ of a currency format starts a point from Excel's (its advance)
 file = "libreoffice/budget.xlsx"
 check = "reference-words"
 pages = [1]
-finding = "128 words, Excel has 136; only ours [\"0 718,137\", \"100000 44,383\", \"150000 44,354\", \"250000 44,295\", \"50000 44,413\"]; only in Excel [\"180000 44,446\", \"185000 44,426\", \"190000 44,405\", \"195000 44,385\", \"205000 44,344\", \"210000 44,323\", \"Q1 115,458\", \"Q2 197,458\", \"Q3 279,458\", \"Q4 362,458\", \"Spending 163,306\", \"by 226,306\"]; 5 of 123 shared words off by over a point [\"0 44,442 Excel 658,137\", \"0 658,137 Excel 718,137\", \"200000 44,324 Excel 44,365\", \"Change 612,100 Excel 611,100\", \"on 643,100 Excel 642,100\"]"
+finding = "131 words, Excel has 136; only ours [\"0 718,137\", \"100000 44,394\", \"150000 44,369\", \"250000 44,321\", \"50000 44,418\"]; only in Excel [\"180000 44,446\", \"185000 44,426\", \"190000 44,405\", \"195000 44,385\", \"205000 44,344\", \"210000 44,323\", \"Q1 115,458\", \"Q2 197,458\", \"Q3 279,458\", \"Q4 362,458\"]; 5 of 126 shared words off by over a point [\"0 44,442 Excel 658,137\", \"0 658,137 Excel 718,137\", \"200000 44,345 Excel 44,365\", \"Change 612,100 Excel 611,100\", \"on 643,100 Excel 642,100\"]"
 issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
 
 [[known]]
