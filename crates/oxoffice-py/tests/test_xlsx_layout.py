@@ -1,6 +1,9 @@
 """The oxoffice.xlsx layout binding: merge, hide, group, defaults and panes reach the facade and read back.
 The rules are tested in Rust."""
 
+import io
+import zipfile
+
 import pytest
 
 import oxoffice.xlsx as oxlsx
@@ -62,3 +65,23 @@ def test_autofit_rows_returns_the_heights_it_wrote():
     ws.set_value("A1", "a\nb\nc")
     ws.set_style("A1", wrap_text=True)
     assert ws.autofit_rows("1:3") == {1: 47.25}
+
+
+def test_set_column_width_counts_the_digit_of_the_normal_font():
+    # A new workbook whose Normal font is Arial 12 (a 9-pixel digit at 96 dpi, Calibri 11's is 7).
+    source = zipfile.ZipFile(io.BytesIO(oxlsx.Workbook().to_bytes()))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == "xl/styles.xml":
+                calibri = b'<sz val="11"/><color theme="1"/><name val="Calibri"/>'
+                data = data.replace(calibri, b'<sz val="12"/><color theme="1"/><name val="Arial"/>')
+            target.writestr(item, data)
+    arial = oxlsx.Workbook.from_bytes(out.getvalue()).sheets[0]
+    arial.set_column_width("A", 10)
+    column = arial.column_dimension("A")
+    assert (column.stored_width, column.width) == (10.5546875, 10.0)
+    calibri = oxlsx.Workbook().sheets[0]
+    calibri.set_column_width("A", 10)
+    assert calibri.column_dimension("A").stored_width == 10.7109375

@@ -63,7 +63,7 @@ pub(crate) enum LayoutCommand {
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
     /// width back to the default), `level N` (0 to 7), `width W` (characters)
     /// or autofit (the width the cells need: `--min`, `--max`, `--rows`; the
-    /// widths printed count the Mac's 6-pixel digit, `grid` reads the 7-pixel one).
+    /// widths printed count the Mac's 6-pixel digit, `grid` reads the Windows one: 7 pixels for Calibri 11).
     Columns {
         file: PathBuf,
         /// The columns, such as B or B:D

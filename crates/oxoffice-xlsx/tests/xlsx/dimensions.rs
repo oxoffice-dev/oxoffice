@@ -6,7 +6,7 @@ use oxoffice_xlsx::{
     ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat, Workbook, WorksheetMut,
 };
 
-use crate::support::{corpus_bytes, workbook_with_sheet};
+use crate::support::{corpus_bytes, package_parts, workbook_with_sheet, zip_of};
 
 const MAIN: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
 
@@ -295,6 +295,156 @@ fn a_width_under_another_digit_width_reads_off_by_the_documented_amount() {
         (column.width, column.stored_width),
         (Some(24.0), Some(24.6640625))
     );
+}
+
+/// A new workbook whose Normal font (the one font it holds) is `name` at `size`.
+fn workbook_with_normal_font(name: &str, size: f64) -> Workbook {
+    let mut parts = package_parts(&Workbook::new().to_bytes().unwrap());
+    let styles = String::from_utf8(parts["xl/styles.xml"].clone())
+        .unwrap()
+        .replace(
+            r#"<sz val="11"/><color theme="1"/><name val="Calibri"/>"#,
+            &format!(r#"<sz val="{size}"/><color theme="1"/><name val="{name}"/>"#),
+        );
+    parts.insert("xl/styles.xml".to_owned(), styles.into_bytes());
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    Workbook::from_bytes(&zip_of(&entries)).unwrap()
+}
+
+/// ECMA-376 18.3.1.13: the pixels a stored width draws, for a digit of `digit` pixels.
+fn pixels(stored: f64, digit: f64) -> f64 {
+    (((256.0 * stored + (128.0 / digit).trunc()) / 256.0) * digit).trunc()
+}
+
+/// What `set_column_width` stored before the Normal font counted: whole pixels of a 7-pixel digit.
+fn stored_on_seven_pixels(characters: f64) -> f64 {
+    let pixels = if characters < 1.0 {
+        (characters * 12.0 + 0.5).trunc()
+    } else {
+        (characters * 7.0 + 0.5).trunc() + 5.0
+    };
+    (pixels / 7.0 * 256.0).trunc() / 256.0
+}
+
+#[test]
+fn a_width_is_stored_on_the_digit_of_the_normal_font_so_every_pixel_width_can_be_written() {
+    /// A width in characters, the width stored for it and the characters it reads back as.
+    type Row = (f64, f64, f64);
+    // Each Normal font, its digit in pixels at 96 dpi, the widths it stores, and the default
+    // width (8 characters and the padding, up to a multiple of 8 pixels) that it reads as.
+    let table: [(&str, f64, f64, &[Row], f64); 4] = [
+        (
+            "Calibri",
+            11.0,
+            7.0,
+            &[
+                (0.5, 0.85546875, 0.5),
+                (5.0, 5.7109375, 5.0),
+                (8.43, 9.140625, 8.43),
+                (12.0, 12.7109375, 12.0),
+                (16.43, 17.140625, 16.43),
+                (20.0, 20.7109375, 20.0),
+                (255.0, 255.7109375, 255.0),
+            ],
+            8.43,
+        ),
+        (
+            "Arial",
+            12.0,
+            9.0,
+            &[
+                (0.5, 0.77734375, 0.5),
+                (5.0, 5.5546875, 5.0),
+                (8.0, 8.5546875, 8.0),
+                (12.0, 12.5546875, 12.0),
+                (16.43, 17.0, 16.44),
+                (20.0, 20.5546875, 20.0),
+                (255.0, 255.5546875, 255.0),
+            ],
+            8.33,
+        ),
+        (
+            "Calibri",
+            12.0,
+            8.0,
+            &[(5.0, 5.625, 5.0), (8.43, 9.0, 8.38), (20.0, 20.625, 20.0)],
+            8.38,
+        ),
+        (
+            "Arial",
+            8.0,
+            6.0,
+            &[(5.0, 5.83203125, 5.0), (20.0, 20.83203125, 20.0)],
+            8.5,
+        ),
+    ];
+    for (name, size, digit, widths, default) in table {
+        let font = format!("{name} {size}");
+        let mut workbook = workbook_with_normal_font(name, size);
+        let stored_of = |workbook: &Workbook, columns: &str| {
+            let sheet = workbook.sheet_at(0).unwrap();
+            let column = sheet.column_dimension(columns).unwrap();
+            (column.stored_width, column.width)
+        };
+        for (characters, stored, read) in widths {
+            workbook
+                .sheet_at_mut(0)
+                .unwrap()
+                .set_column_width("A", *characters)
+                .unwrap();
+            assert_eq!(
+                stored_of(&workbook, "A"),
+                (Some(*stored), Some(*read)),
+                "{font}: {characters}"
+            );
+        }
+        let sheet_format =
+            |workbook: &Workbook| workbook.sheet_at(0).unwrap().sheet_format().unwrap();
+        assert_eq!(
+            sheet_format(&workbook).default_column_width,
+            default,
+            "{font}"
+        );
+        workbook
+            .sheet_at_mut(0)
+            .unwrap()
+            .set_default_column_width(10.0)
+            .unwrap();
+        assert_eq!(sheet_format(&workbook).default_column_width, 10.0, "{font}");
+        // Every pixel width below 200 is the width of some number of characters.
+        let mut reached = std::collections::BTreeSet::new();
+        for twentieths in 1..=800 {
+            let characters = f64::from(twentieths) / 20.0;
+            workbook
+                .sheet_at_mut(0)
+                .unwrap()
+                .set_column_width("B", characters)
+                .unwrap();
+            reached.insert(pixels(stored_of(&workbook, "B").0.unwrap(), digit) as u32);
+        }
+        let missing: Vec<u32> = (1..200).filter(|pixel| !reached.contains(pixel)).collect();
+        assert!(missing.is_empty(), "{font}: {missing:?}");
+    }
+    // A Calibri 11 workbook stores what it always stored: the old rule, on 3000 widths.
+    let mut workbook = Workbook::new();
+    for hundredths in 1..=3000 {
+        let characters = f64::from(hundredths) / 100.0;
+        workbook
+            .sheet_at_mut(0)
+            .unwrap()
+            .set_column_width("A", characters)
+            .unwrap();
+        let sheet = workbook.sheet_at(0).unwrap();
+        let stored = sheet.column_dimension("A").unwrap().stored_width;
+        assert_eq!(
+            stored,
+            Some(stored_on_seven_pixels(characters)),
+            "{characters}"
+        );
+    }
 }
 
 #[test]

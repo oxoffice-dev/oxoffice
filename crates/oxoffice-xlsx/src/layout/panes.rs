@@ -49,11 +49,13 @@ impl Worksheet<'_> {
     }
 
     /// The cell under a point `x`, `y` points from the top-left of the grid,
-    /// as the sheet's widths (7 pixels a digit) and heights say.
+    /// as the sheet's widths (in pixels of the Normal font's digit) and
+    /// heights say.
     fn cell_at_point(&self, x: f64, y: f64) -> Result<CellRef> {
         let format = self.sheet_format()?;
-        let default_width = default_column_width(self.root_child("sheetFormatPr")?.as_ref());
-        let points = |stored: f64| (stored * 7.0).round() * 0.75;
+        let digit = self.workbook.digit_pixels();
+        let default_width = default_column_width(self.root_child("sheetFormatPr")?.as_ref(), digit);
+        let points = |stored: f64| (stored * digit).round() * 0.75;
         let runs = self.column_dimensions()?;
         let mut edge = 0.0;
         let mut column = 0;

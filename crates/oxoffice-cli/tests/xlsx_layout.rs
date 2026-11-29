@@ -122,3 +122,42 @@ fn rows_autofit_gives_a_wrapped_row_its_height() {
     let grid: Value = serde_json::from_slice(&run(&["grid", "--json", &fitted]).stdout).unwrap();
     assert_eq!(grid["sheets"][0]["rows"][0]["height"], 47.25);
 }
+
+#[test]
+fn columns_width_counts_the_digit_of_the_normal_font() {
+    use std::io::{Read, Write};
+
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-digit-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let (start, arial, sized) = (path("a.xlsx"), path("b.xlsx"), path("c.xlsx"));
+    run(&["new", "-o", &start]);
+    // The new workbook with Arial 12 as its Normal font: a 9-pixel digit, not 7.
+    let mut source = zip::ZipArchive::new(fs::File::open(&start).unwrap()).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if name == "xl/styles.xml" {
+            data = String::from_utf8(data)
+                .unwrap()
+                .replace(
+                    r#"<sz val="11"/><color theme="1"/><name val="Calibri"/>"#,
+                    r#"<sz val="12"/><color theme="1"/><name val="Arial"/>"#,
+                )
+                .into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    fs::write(&arial, out.finish().unwrap().into_inner()).unwrap();
+    run(&["columns", &arial, "A", "width", "10", "-o", &sized]);
+    let grid: Value = serde_json::from_slice(&run(&["grid", "--json", &sized]).stdout).unwrap();
+    let column = &grid["sheets"][0]["columns"][0];
+    assert_eq!(column["stored_width"], 10.5546875);
+    assert_eq!(column["width"], 10.0);
+}
