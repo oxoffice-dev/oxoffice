@@ -22,6 +22,7 @@ mod ink;
 mod input;
 mod items;
 mod metrics;
+mod notes;
 mod pages;
 mod paginate;
 mod paper;
@@ -36,7 +37,7 @@ use std::sync::Arc;
 use oxoffice_layout::{
     DocumentMetadata, FontManager, LayoutResult, OutlineEntry, PageFrame, PositionedElement,
 };
-use oxoffice_xlsx_oxml::page_setup::{Orientation, PageSetup};
+use oxoffice_xlsx_oxml::page_setup::{CellComments, Orientation, PageSetup};
 use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS, parse_column_span, parse_row_span};
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
@@ -49,8 +50,8 @@ pub use geometry::{MAX_ROW_HEIGHT, Runs, SheetGeometry, column_pixels, mac_row_h
 pub use headers::{HeaderFooterDecorator, PrintDate, parse_date};
 pub use ink::{BorderSource, FillSource};
 pub use input::{
-    CellInput, ColumnRecord, DrawingContent, DrawingInput, HyperlinkInput, LinkTarget, RowRecord,
-    SheetFormat, SheetInput, SheetKind, TextRun, ValueKind, WorkbookInput,
+    CellInput, ColumnRecord, DrawingContent, DrawingInput, HyperlinkInput, LinkTarget, NoteInput,
+    RowRecord, SheetFormat, SheetInput, SheetKind, TextRun, ValueKind, WorkbookInput,
 };
 pub use items::{
     Diagnostics, FitContext, ItemSource, PagePart, PageRegion, RowFitter, Services, SheetItem,
@@ -431,12 +432,44 @@ struct Prepared<'a> {
     geometry: SheetGeometry,
     merges: Vec<CellRange>,
     plans: Vec<PagePlan>,
+    /// The pages that list the sheet's notes after its own
+    /// (`cellComments="atEnd"`), as the elements of each.
+    notes: Vec<Vec<PositionedElement>>,
     /// The sheet's own paper: what its pages are laid out on.
     page: PageBox,
     /// The size of its PDF pages: Excel's export gives every page the paper
     /// of the first sheet printed, turned as the sheet itself is, and lays the
     /// sheet's own paper on it from the bottom-left corner.
     frame: (f64, f64),
+}
+
+/// A page's elements on the export's paper: the sheet's own paper goes on it
+/// from the bottom-left corner, cut at the edge of the frame.
+fn on_frame(
+    elements: Vec<PositionedElement>,
+    frame: (f64, f64),
+    page: &PageBox,
+) -> Vec<PositionedElement> {
+    if frame == (page.width, page.height) {
+        return elements;
+    }
+    let dy = frame.1 - page.height;
+    let window = oxoffice_layout::Rect {
+        x: 0.0,
+        y: -dy,
+        width: frame.0,
+        height: frame.1,
+    };
+    vec![PositionedElement::Group(oxoffice_layout::GroupElement {
+        transform: oxoffice_layout::Transform {
+            f: dy,
+            ..oxoffice_layout::Transform::IDENTITY
+        },
+        clip: Some(oxoffice_layout::Path::rect(window)),
+        opacity: 1.0,
+        effects: Vec::new(),
+        children: elements,
+    })]
 }
 
 /// Lays the workbook out on pages with the parts of `pipeline`.
@@ -566,7 +599,48 @@ pub fn layout_with(
                 .flat_map(|range| rule.cut(&view, range, &page))
                 .collect()
         };
-        total_pages += sheet_pages.len();
+        let notes = match sheet.page_setup.cell_comments {
+            CellComments::AtEnd if !chartsheet => {
+                let printed: Vec<&NoteInput> = sheet
+                    .notes
+                    .iter()
+                    .filter(|note| {
+                        let cell = CellRef::new(note.row, note.column);
+                        ranges.iter().any(|range| range.contains(cell))
+                    })
+                    .collect();
+                notes::pages(
+                    &printed,
+                    &page,
+                    normal,
+                    &mut metrics,
+                    &mut diagnostics,
+                    MAX_PAGES.saturating_sub(total_pages + sheet_pages.len()),
+                )
+            }
+            CellComments::AsDisplayed if !chartsheet => {
+                let shown = sheet
+                    .notes
+                    .iter()
+                    .filter(|note| {
+                        note.shown && {
+                            let cell = CellRef::new(note.row, note.column);
+                            ranges.iter().any(|range| range.contains(cell))
+                        }
+                    })
+                    .count();
+                if shown > 0 {
+                    diagnostics.push(format!(
+                        "sheet {}: the page setup prints notes as displayed and {shown} shown {} not drawn",
+                        sheet.name,
+                        if shown == 1 { "note is" } else { "notes are" }
+                    ));
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        total_pages += sheet_pages.len() + notes.len();
         if total_pages > MAX_PAGES {
             return Err(error(format!(
                 "more than {MAX_PAGES} pages to print: render fewer sheets (CLI --sheet) or set a print area"
@@ -578,6 +652,7 @@ pub fn layout_with(
             geometry,
             merges,
             plans: sheet_pages,
+            notes,
             page,
             frame,
         });
@@ -588,6 +663,7 @@ pub fn layout_with(
         geometry,
         merges,
         plans: sheet_pages,
+        notes,
         page,
         frame,
     } in &prepared
@@ -633,7 +709,7 @@ pub fn layout_with(
             page_index: pages.len(),
             y_position: 0.0,
         });
-        let pages_in_sheet = sheet_pages.len();
+        let pages_in_sheet = sheet_pages.len() + notes.len();
         for (page_in_sheet, plan) in sheet_pages.iter().enumerate() {
             let region = PageRegion {
                 parts: plan
@@ -736,20 +812,56 @@ pub fn layout_with(
             } else {
                 elements
             };
-            let elements = if frame == (page.width, page.height) {
-                elements
-            } else {
-                vec![PositionedElement::Group(oxoffice_layout::GroupElement {
-                    transform: oxoffice_layout::Transform {
-                        f: dy,
-                        ..oxoffice_layout::Transform::IDENTITY
-                    },
-                    clip: Some(oxoffice_layout::Path::rect(window)),
-                    opacity: 1.0,
-                    effects: Vec::new(),
-                    children: elements,
-                })]
+            let elements = on_frame(elements, frame, &page);
+            pages.push(Arc::new(PageFrame::new(
+                pages.len() + 1,
+                frame.0,
+                frame.1,
+                elements,
+            )));
+        }
+        // The notes after the sheet's own pages: a page with no block, the
+        // sheet's header and footer over its text, numbered on in the export.
+        for (at, notes_page) in notes.iter().enumerate() {
+            let plan = PagePlan {
+                parts: Vec::new(),
+                scale: 1.0,
             };
+            let region = PageRegion {
+                parts: Vec::new(),
+                scale: 1.0,
+            };
+            let mut services = Services {
+                metrics: &mut metrics,
+                diagnostics: &mut diagnostics,
+            };
+            let mut elements = notes_page.clone();
+            let info = PageInfo {
+                sheet: position,
+                sheet_name: &sheet.name,
+                number: pages.len() + 1,
+                page_in_sheet: sheet_pages.len() + at,
+                pages_in_sheet,
+                page,
+                plan: &plan,
+                region: &region,
+                view: &view,
+                total_pages,
+                workbook: input,
+            };
+            for decorator in &mut decorators {
+                decorator.decorate(&info, &mut services, &mut elements);
+            }
+            let window = oxoffice_layout::Rect {
+                x: 0.0,
+                y: page.height - frame.1,
+                width: frame.0,
+                height: frame.1,
+            };
+            if frame != (page.width, page.height) {
+                elements.retain(|element| !cut_off(element, window));
+            }
+            let elements = on_frame(elements, frame, &page);
             pages.push(Arc::new(PageFrame::new(
                 pages.len() + 1,
                 frame.0,

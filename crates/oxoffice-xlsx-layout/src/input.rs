@@ -71,6 +71,22 @@ pub struct HyperlinkInput {
     pub target: LinkTarget,
 }
 
+/// A note or comment thread of a sheet, as the notes pages list it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NoteInput {
+    /// The cell it is on, 0-based.
+    pub row: u32,
+    pub column: u32,
+    /// The name of whoever wrote it, `None` when the file names nobody.
+    pub author: Option<String>,
+    pub text: String,
+    /// The replies of a thread, each with its author and text.
+    pub replies: Vec<(Option<String>, String)>,
+    /// The note is shown on the sheet (a visible shape of its legacy
+    /// drawing): the notes `asDisplayed` prints.
+    pub shown: bool,
+}
+
 /// A `col` record: a span of columns (0-based, both ends included).
 #[derive(Clone, Debug, Default)]
 pub struct ColumnRecord {
@@ -158,6 +174,9 @@ pub struct SheetInput {
     pub conditional_formats: Vec<ConditionalFormat>,
     /// The tables with a style.
     pub tables: Vec<TableInput>,
+    /// The notes and comment threads, in reading order: read only when the
+    /// page setup prints comments (`cellComments`).
+    pub notes: Vec<NoteInput>,
 }
 
 /// The workbook, as far as the layout reads it.

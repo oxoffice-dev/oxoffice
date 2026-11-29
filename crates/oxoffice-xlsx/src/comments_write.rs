@@ -33,7 +33,7 @@ const COMMENTS_TYPE: &str =
 const THREADED_TYPE: &str = "application/vnd.ms-excel.threadedcomments+xml";
 const PERSON_TYPE: &str = "application/vnd.ms-excel.person+xml";
 const VML_TYPE: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
-const VML_REL: &str =
+pub(crate) const VML_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing";
 const THREADED_NAMESPACE: &str =
     "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
