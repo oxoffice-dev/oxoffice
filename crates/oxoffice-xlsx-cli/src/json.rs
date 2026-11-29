@@ -1,8 +1,8 @@
 //! The JSON records of cells, styles, comments and page setups, schema 1.
 
 use oxoffice_xlsx::{
-    Border, BorderSide, Cell, CellRef, Color, ColumnDimension, Comment, Fill, PageBreak, PageSetup,
-    ResolvedStyle, RowDimension, SheetFormat, Value,
+    Border, BorderSide, Cell, CellRef, Color, ColumnDimension, Comment, Fill, Font, PageBreak,
+    PageSetup, ResolvedStyle, RowDimension, SheetFormat, Value,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -120,22 +120,26 @@ fn fill(fill: &Fill) -> Json {
     }
 }
 
+/// The record of a font, of a style or of a run.
+pub(crate) fn font(font: &Font) -> Json {
+    json!({
+        "name": font.name,
+        "size": font.size,
+        "bold": font.bold,
+        "italic": font.italic,
+        "underline": font.underline,
+        "strike": font.strike,
+        "vertical_align": font.vertical_align,
+        "color": color(&font.color),
+    })
+}
+
 /// A resolved style.
 pub fn style(style: &ResolvedStyle) -> Json {
-    let font = &style.font;
     let alignment = &style.alignment;
     json!({
         "number_format": style.number_format,
-        "font": {
-            "name": font.name,
-            "size": font.size,
-            "bold": font.bold,
-            "italic": font.italic,
-            "underline": font.underline,
-            "strike": font.strike,
-            "vertical_align": font.vertical_align,
-            "color": color(&font.color),
-        },
+        "font": font(&style.font),
         "fill": fill(&style.fill),
         "border": border(&style.border),
         "alignment": {

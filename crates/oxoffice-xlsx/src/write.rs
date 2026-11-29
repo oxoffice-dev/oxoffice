@@ -21,6 +21,7 @@ use oxoffice_xlsx_formula::{
 use oxoffice_xlsx_oxml::metadata::MetadataXml;
 use oxoffice_xlsx_oxml::namespaces::{MAIN, STRICT_MAIN, content_types, rel_types, strict};
 use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS};
+use oxoffice_xlsx_oxml::shared_strings::CT_Rst;
 use oxoffice_xlsx_oxml::worksheet::{
     CT_Cell, CT_CellFormula, CT_Row, CellChild, RangeFormula, RangeFormulaKind, RowChild,
     TextElement,
@@ -30,6 +31,7 @@ use oxoffice_xlsx_oxml::{CellRange, CellRef, Element, Tag, format_f64, qualified
 use crate::cell::{CellError, Reference, Value};
 use crate::format::{Restyle, StyleIndex, StylePatch};
 use crate::read::{columns, holds_content, related_parts};
+use crate::rich_text::{RichRun, checked_runs, joined, phonetics};
 use crate::{DateSystem, Error, Result, Workbook, WorksheetMut};
 
 /// The most characters a cell holds.
@@ -170,6 +172,9 @@ pub enum CellInput {
     Date(DateValue),
     /// The formula text, with or without its `=`, and how it is written.
     Formula(String, FormulaOptions),
+    /// Rich text: runs, each its text in the font parts it names (see
+    /// [`WorksheetMut::set_rich_text`]).
+    RichText(Vec<RichRun>),
 }
 
 impl CellInput {
@@ -374,6 +379,8 @@ pub(crate) enum Content {
     Boolean(bool),
     /// An error value's code.
     Error(&'static str),
+    /// Runs, written as a shared string with runs.
+    Rich(Vec<RichRun>),
     /// A formula as stored, and the range a dynamic array formula spills
     /// over.
     Formula {
@@ -480,6 +487,8 @@ struct TableHeader {
 pub(crate) struct EditParts {
     /// The plain shared strings by text, the first of each.
     strings: Option<HashMap<String, usize>>,
+    /// The rich shared strings by what they say, the first of each.
+    pub(crate) rich_strings: Option<crate::rich_text::RichStrings>,
     pub(crate) styles: Option<StyleIndex>,
     pub(crate) metadata: Option<MetadataXml>,
 }
@@ -498,6 +507,17 @@ impl Content {
                 Content::Number(date.serial(system)?),
                 Some(date.number_format()),
             ),
+            CellInput::RichText(runs) => {
+                let runs = checked_runs(runs, MAX_TEXT)?;
+                (
+                    if runs.is_empty() {
+                        Content::Empty
+                    } else {
+                        Content::Rich(runs)
+                    },
+                    None,
+                )
+            }
             CellInput::Formula(text, options) => {
                 let spill = match options.spill {
                     None => None,
@@ -602,7 +622,7 @@ fn stored_formula(text: &str, options: FormulaOptions) -> Result<String> {
 }
 
 /// The cell `reference` names: `B3` or `$B$3`.
-fn checked_cell(reference: &str) -> Result<CellRef> {
+pub(crate) fn checked_cell(reference: &str) -> Result<CellRef> {
     match Reference::parse(reference)? {
         Reference::Cell(cell) => Ok(cell),
         _ => Err(Error::NotACell {
@@ -617,6 +637,8 @@ struct OldCells {
     styles: Vec<u32>,
     absent: Vec<u32>,
     strings: Vec<bool>,
+    /// The shared string item a cell given rich text held.
+    items: Vec<Option<CT_Rst>>,
 }
 
 /// The cells of a row by column: the child index of the first cell of each
@@ -1060,17 +1082,7 @@ impl Workbook {
     /// the workbook has, never a rich one, else a new one. The shared strings
     /// part is created when the workbook has none.
     fn shared_string(&mut self, text: &str) -> Result<usize> {
-        if self.shared_strings()?.is_none() {
-            let strings =
-                oxoffice_xlsx_oxml::shared_strings::SharedStrings::empty(self.main_namespace());
-            self.add_workbook_part(
-                "sharedStrings.xml",
-                rel_types::SHARED_STRINGS,
-                content_types::SHARED_STRINGS,
-                strings.to_xml(),
-            );
-            self.read.shared_strings = OnceLock::from(Ok(Some(strings)));
-        }
+        self.ensure_shared_strings()?;
         let Some(Ok(Some(strings))) = self.read.shared_strings.get_mut() else {
             unreachable!("the shared strings were just read");
         };
@@ -1089,6 +1101,22 @@ impl Workbook {
         let index = strings.push_plain(text);
         known.insert(text.to_owned(), index);
         Ok(index)
+    }
+
+    /// Creates the shared strings part when the workbook has none.
+    pub(crate) fn ensure_shared_strings(&mut self) -> Result<()> {
+        if self.shared_strings()?.is_none() {
+            let strings =
+                oxoffice_xlsx_oxml::shared_strings::SharedStrings::empty(self.main_namespace());
+            self.add_workbook_part(
+                "sharedStrings.xml",
+                rel_types::SHARED_STRINGS,
+                content_types::SHARED_STRINGS,
+                strings.to_xml(),
+            );
+            self.read.shared_strings = OnceLock::from(Ok(Some(strings)));
+        }
+        Ok(())
     }
 
     fn count_string_references(&mut self, delta: i64) {
@@ -1878,7 +1906,7 @@ impl WorksheetMut<'_> {
         }
         if writes
             .iter()
-            .any(|write| matches!(write.content, Some(Content::Text(_))))
+            .any(|write| matches!(write.content, Some(Content::Text(_) | Content::Rich(_))))
         {
             self.workbook.shared_strings()?;
         }
@@ -1897,12 +1925,13 @@ impl WorksheetMut<'_> {
             styles: old_styles,
             absent,
             strings: old_strings,
+            items: old_items,
         } = self.old_cells(&writes, &rows, &indexes)?;
 
         // The styles, each style the cells had patched once, and the contents
         // as written: texts in the shared strings, spilling formulas' metadata.
         let new_styles = self.new_styles(&writes, &old_styles, patch)?;
-        let (strings, spill_cm) = self.written_contents(&writes)?;
+        let (strings, spill_cm) = self.written_contents(&writes, &old_items)?;
 
         // The rows: the groups dissolved, then each cell written.
         let prefix = self.prefix()?;
@@ -1969,7 +1998,7 @@ impl WorksheetMut<'_> {
                     let written = match content {
                         Content::Empty => Written::Empty,
                         Content::Number(number) => Written::Number(*number),
-                        Content::Text(_) => {
+                        Content::Text(_) | Content::Rich(_) => {
                             references += 1;
                             Written::SharedString(strings[position].expect("a text's string"))
                         }
@@ -2105,6 +2134,16 @@ impl WorksheetMut<'_> {
                 .and_then(|index| index.cell(row?, write.at.column));
             old.strings
                 .push(cell.is_some_and(|cell| cell.t() == "s" && cell.value().is_some()));
+            old.items.push(match (&write.content, cell) {
+                (Some(Content::Rich(_)), Some(cell)) if cell.t() == "s" => {
+                    let index = cell.value().and_then(|v| v.trim().parse::<usize>().ok());
+                    match (self.workbook.shared_strings()?, index) {
+                        (Some(strings), Some(index)) => strings.item(index).and_then(|r| r.ok()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            });
             let absent = match row.filter(|row| row.custom_format()).and_then(CT_Row::s) {
                 Some(s) => s,
                 None => {
@@ -2204,12 +2243,20 @@ impl WorksheetMut<'_> {
     fn written_contents(
         &mut self,
         writes: &[CellWrite],
+        old_items: &[Option<CT_Rst>],
     ) -> Result<(Vec<Option<usize>>, Option<u32>)> {
         let mut strings = Vec::with_capacity(writes.len());
         let mut spill_cm = None;
-        for write in writes {
+        for (write, old) in writes.iter().zip(old_items) {
             strings.push(match &write.content {
                 Some(Content::Text(text)) => Some(self.workbook.shared_string(text)?),
+                Some(Content::Rich(runs)) => {
+                    let phonetic = old
+                        .as_ref()
+                        .map(|old| phonetics(old, &joined(runs)))
+                        .unwrap_or_default();
+                    Some(self.workbook.rich_string(runs, &phonetic)?)
+                }
                 _ => None,
             });
             if matches!(write.content, Some(Content::Formula { spill: Some(_), .. }))

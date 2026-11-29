@@ -191,6 +191,15 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
         },
         Some(_) => Err("sheet is a name, or a number from 1".to_owned()),
     };
+    if let Some((cell, runs)) = crate::rich_text::parse(entry)? {
+        return Ok(Edit {
+            sheet: entry_sheet()?,
+            operation: Operation::Write {
+                cell,
+                input: CellInput::RichText(runs),
+            },
+        });
+    }
     if let Some((cell, operation)) = crate::comment::parse(entry)? {
         return Ok(Edit {
             sheet: entry_sheet()?,
@@ -234,7 +243,7 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
     let (operation, allowed): (Operation, &[&str]) = match named.as_slice() {
         [] => {
             return Err(
-                "an entry names its operation: a cell and its value, formula or date; a range and its style, number_format or clear; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, freeze, or insert_rows, delete_rows, insert_columns, delete_columns"
+                "an entry names its operation: a cell and its value, formula, date or rich_text; a range and its style, number_format or clear; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, freeze, or insert_rows, delete_rows, insert_columns, delete_columns"
                     .to_owned(),
             );
         }

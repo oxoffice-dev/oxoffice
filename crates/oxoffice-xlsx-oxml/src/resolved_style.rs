@@ -14,6 +14,17 @@ pub struct Color {
     pub tint: f64,
 }
 
+impl Color {
+    /// The colour `hex` writes, `RRGGBB` with a leading `#` or not.
+    pub fn from_hex(hex: &str) -> Color {
+        Color {
+            rgb: Some(hex.strip_prefix('#').unwrap_or(hex).to_ascii_uppercase()),
+            source: ColorSource::Rgb,
+            tint: 0.0,
+        }
+    }
+}
+
 /// Where a colour comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorSource {

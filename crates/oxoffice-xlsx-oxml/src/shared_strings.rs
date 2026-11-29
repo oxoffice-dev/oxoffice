@@ -49,6 +49,14 @@ impl CT_Rst {
 
     /// An item holding `text` in one `t`, its elements under `prefix`.
     pub fn plain(prefix: &str, local: &str, text: &str) -> Self {
+        let mut item = Element::new(&qualified(prefix, local));
+        item.children
+            .push(Node::Element(Self::text_element(prefix, text)));
+        CT_Rst(item)
+    }
+
+    /// A `t` holding `text`, escapes written, its edge spaces kept.
+    pub fn text_element(prefix: &str, text: &str) -> Element {
         let stored = xstring::encode(text);
         let mut t = Element::new(&qualified(prefix, "t"));
         let edge = |c: Option<char>| c.is_some_and(|c| matches!(c, ' ' | '\t' | '\n'));
@@ -58,9 +66,7 @@ impl CT_Rst {
         if !stored.is_empty() {
             t.children.push(Node::Text(stored.into_owned()));
         }
-        let mut item = Element::new(&qualified(prefix, local));
-        item.children.push(Node::Element(t));
-        CT_Rst(item)
+        t
     }
 }
 
@@ -184,9 +190,20 @@ impl SharedStrings {
         }
     }
 
+    /// The prefix the part's elements are written under.
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
     /// Appends an item holding `text` and gives its index.
     pub fn push_plain(&mut self, text: &str) -> usize {
-        self.added.push(CT_Rst::plain(&self.prefix, "si", text));
+        self.push_item(CT_Rst::plain(&self.prefix, "si", text))
+    }
+
+    /// Appends `item`, an `si` under [`SharedStrings::prefix`], and gives
+    /// its index.
+    pub fn push_item(&mut self, item: CT_Rst) -> usize {
+        self.added.push(item);
         self.len() - 1
     }
 

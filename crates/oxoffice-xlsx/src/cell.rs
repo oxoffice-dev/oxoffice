@@ -8,6 +8,7 @@ use oxoffice_numfmt::DateTime;
 use oxoffice_xlsx_oxml::reference::parse_column;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
+use crate::rich_text::RichRun;
 use crate::{Error, Result};
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
@@ -155,6 +156,9 @@ pub struct Cell {
     /// `[mm]:ss`): serial days of 86,400 seconds, to the millisecond. `None`
     /// for a negative number, which Excel shows as `####`.
     pub duration: Option<std::time::Duration>,
+    /// The runs of a rich text cell, each with the font parts it names;
+    /// empty for any other cell. [`Cell::value`] holds their text joined.
+    pub runs: Vec<RichRun>,
     pub style: Arc<ResolvedStyle>,
     /// The hyperlink over the cell, when the sheet has one (of a link over
     /// several cells, the same link for each).

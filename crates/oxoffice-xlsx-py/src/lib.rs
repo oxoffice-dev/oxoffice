@@ -9,6 +9,7 @@ mod layout;
 mod objects;
 mod page_setup;
 mod render;
+mod rich_text;
 mod sort;
 mod style;
 mod write;
@@ -1355,6 +1356,21 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_value(&cell, input))
     }
 
+    /// Writes rich text into `cell`: `runs` is a list of `RichRun`, `str` (in
+    /// the cell's font) or `(text, {"bold": True, "font_color": "C00000"})`
+    /// pairs. The text goes to the shared strings with its runs; the cell
+    /// keeps its style. `set_value` over such a cell writes plain text.
+    fn set_rich_text(
+        &self,
+        py: Python<'_>,
+        cell: &Bound<'_, PyAny>,
+        runs: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let cell = cell_argument(cell)?;
+        let runs = rich_text::runs_argument(runs)?;
+        self.edit(py, |sheet| sheet.set_rich_text(&cell, runs))
+    }
+
     /// Writes a formula into `cell`, as Excel displays it (an `=` accepted),
     /// or as the file stores it with `stored`; `spill` for a dynamic array
     /// formula: `True` (over its result's range, or the most the data can
@@ -2275,6 +2291,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     cell::register(module)?;
     style::register(module)?;
     write::register(module)?;
+    rich_text::register(module)?;
     page_setup::register(module)?;
     dimensions::register(module)?;
     layout::register(module)?;

@@ -121,3 +121,4 @@ dependency bumps and documentation.
 | 2026-11-29 | [Workbooks: set the grid lines, the tab colour and the page setup](2026-11-29-xlsx-grid-lines-tab-colour-page-setup.md) | accepted |
 | 2026-11-29 | [Workbooks: read and write the hyperlinks of cells](2026-11-29-xlsx-hyperlinks.md) | accepted |
 | 2026-11-29 | [Render: values calculated first, conditional formats a formula decides](2026-11-29-xlsx-render-values.md) | accepted |
+| 2026-11-29 | [Workbooks: read and write the runs of rich text cells](2026-11-29-xlsx-rich-text-runs.md) | accepted |

@@ -95,6 +95,7 @@ mod render_formats;
 mod render_input;
 #[cfg(feature = "render")]
 mod render_rules;
+mod rich_text;
 mod save;
 mod sheet;
 mod sheet_ops;
@@ -151,6 +152,7 @@ pub use read::MAX_BULK_CELLS;
 pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
 #[cfg(feature = "render")]
 pub use render::{RenderOptions, SheetSelector, check_raster, layout_pages_to_png};
+pub use rich_text::RichRun;
 pub use save::{SaveOptions, WorkbookClass};
 pub use sheet::{SheetKind, SheetState, Worksheet};
 pub use sort::{ColumnKey, SortCondition, SortKey, SortOutcome, SortSpec, SortState};

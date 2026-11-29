@@ -24,6 +24,7 @@ mod refusals;
 mod render;
 mod render_calculated;
 mod render_charts;
+mod rich_text;
 mod rows_columns;
 mod saving;
 mod sheet_ops;
