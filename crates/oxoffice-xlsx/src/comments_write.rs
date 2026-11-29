@@ -163,16 +163,32 @@ impl NoteGrid {
         let digit = sheet.workbook.digit_pixels();
         let default_column = character_pixels(format.default_column_width, digit);
         let mut columns = vec![default_column; MAX_COLUMNS as usize];
-        // Later runs first, so that the first run naming a column wins.
-        for run in read.column_dimensions()?.iter().rev() {
+        // The runs in file order, each column taken by the first run that
+        // names it, as the readers of column widths do. `next[c]` leads to the
+        // first column from `c` no run has taken yet (path halving), so each
+        // column is written once however many runs a file repeats.
+        let size = MAX_COLUMNS as usize;
+        let mut next: Vec<usize> = (0..=size).collect();
+        let find = |next: &mut Vec<usize>, mut at: usize| {
+            while next[at] != at {
+                next[at] = next[next[at]];
+                at = next[at];
+            }
+            at
+        };
+        for run in read.column_dimensions()? {
             let pixels = if run.hidden {
                 0
             } else {
                 run.stored_width
                     .map_or(default_column, |stored| (stored * digit).round() as i64)
             };
-            for column in run.first..=run.last.min(MAX_COLUMNS - 1) {
-                columns[column as usize] = pixels;
+            let last = (run.last as usize).min(size - 1);
+            let mut column = find(&mut next, run.first as usize);
+            while column <= last {
+                columns[column] = pixels;
+                next[column] = column + 1;
+                column = find(&mut next, column + 1);
             }
         }
         // Sorted (one run per row), so that a box crossing many rows (a sheet
