@@ -178,6 +178,17 @@ fn a_title_linked_to_a_cell_with_no_cache_shows_the_cell() {
     let drawn = |edits: &[Edit]| count(&rendered(&budget_without_caches(edits)).0, "Salaries");
     assert_eq!(drawn(&[]), 1);
     assert_eq!(drawn(&[(CHART, TITLE, LINKED)]), 2);
+    // Cells the render cannot read: no title, and the diagnostic names them.
+    const GONE: &str =
+        "<c:title><c:tx><c:strRef><c:f>[1]Other!$A$1</c:f></c:strRef></c:tx><c:layout/></c:title>";
+    let (text, messages) = rendered(&budget_without_caches(&[(CHART, TITLE, GONE)]));
+    assert_eq!(count(&text, "Salaries"), 1);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("title is linked to [1]Other!$A$1")),
+        "{messages:?}"
+    );
 }
 
 #[test]
