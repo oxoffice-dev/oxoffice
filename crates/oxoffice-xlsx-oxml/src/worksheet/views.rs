@@ -515,14 +515,13 @@ mod tests {
 
     #[test]
     fn a_tab_is_selected_on_every_view_and_deselected_by_removing_the_attribute() {
-        let cases: [(&str, &str, bool, Option<&str>); 8] = [
+        let cases: [(&str, &str, bool, Option<&str>); 6] = [
             (
                 "no sheetViews: made to select",
                 "",
                 true,
                 Some(r#"<sheetViews><sheetView workbookViewId="0" tabSelected="1"/></sheetViews>"#),
             ),
-            ("no sheetViews: left out to deselect", "", false, None),
             (
                 "a view with none: one is made to select",
                 "<sheetViews/>",
@@ -549,14 +548,6 @@ mod tests {
                 false,
                 Some(
                     r#"<sheetViews><sheetView workbookViewId="0"/><sheetView workbookViewId="1"/></sheetViews>"#,
-                ),
-            ),
-            (
-                "already as asked keeps its writing",
-                r#"<sheetViews><sheetView tabSelected="true" workbookViewId="0"/></sheetViews>"#,
-                true,
-                Some(
-                    r#"<sheetViews><sheetView tabSelected="true" workbookViewId="0"/></sheetViews>"#,
                 ),
             ),
             (

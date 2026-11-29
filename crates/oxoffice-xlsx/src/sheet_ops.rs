@@ -1135,11 +1135,11 @@ impl Workbook {
         })
     }
 
-    /// The sheet the workbook opens on (`workbookView activeTab`).
-    pub fn active_sheet(&self) -> Worksheet<'_> {
+    /// The sheet the workbook opens on (`workbookView activeTab`); none for a
+    /// workbook that lists no sheet.
+    pub fn active_sheet(&self) -> Option<Worksheet<'_>> {
         let (active, _) = self.view_tabs();
         self.sheet_at(active)
-            .expect("a workbook has a sheet at the tab it opens on")
     }
 
     /// Makes the sheet `name` the one the workbook opens on: `activeTab` of

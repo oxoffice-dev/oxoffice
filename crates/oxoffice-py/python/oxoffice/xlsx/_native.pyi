@@ -92,8 +92,8 @@ class Workbook:
         """The sheets, in the order of the workbook's tabs."""
 
     @property
-    def active_sheet(self) -> Worksheet:
-        """The sheet the workbook opens on (``workbookView activeTab``).
+    def active_sheet(self) -> Worksheet | None:
+        """The sheet the workbook opens on (``workbookView activeTab``), ``None`` for a workbook that lists no sheet.
 
         Assign a sheet, its name or its 0-based tab position: the workbook then opens on it, with its tab selected
         and no other (a selection of several tabs ends), and the tab bar scrolled to it when it opened scrolled past

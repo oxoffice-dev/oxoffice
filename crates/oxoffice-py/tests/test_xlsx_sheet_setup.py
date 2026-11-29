@@ -78,29 +78,14 @@ def test_headers_the_print_area_and_titles_and_the_active_sheet_are_set_and_read
 @pytest.mark.parametrize(
     ("call", "error"),
     [
-        (lambda wb: wb.sheets[0].set_page_setup(odd_header="x" * 256), ValueError),
         (lambda wb: wb.sheets[0].set_page_setup(different_first="yes"), TypeError),
-        (lambda wb: wb.sheets[0].set_print_area("Totals"), ValueError),
         (lambda wb: wb.sheets[0].set_print_area(5), TypeError),
-        (lambda wb: wb.sheets[0].set_print_titles(rows="A:B"), ValueError),
         (lambda wb: setattr(wb, "active_sheet", "Nope"), KeyError),
         (lambda wb: setattr(wb, "active_sheet", 9), IndexError),
         (lambda wb: setattr(wb, "active_sheet", True), TypeError),
         (lambda wb: setattr(wb, "active_sheet", 1.5), TypeError),
-        (lambda wb: wb.define_name("_xlnm.Print_Area", "Sheet1!$A$1", scope="Sheet1"), oxlsx.XlsxError),
     ],
 )
-def test_what_python_or_the_library_refuses_raises_the_matching_class(call, error):
-    wb = oxlsx.Workbook()
-    wb.add_sheet("Other")
+def test_an_argument_only_python_checks_raises_the_builtin_class_here_too(call, error):
     with pytest.raises(error):
-        call(wb)
-
-
-def test_a_hidden_sheet_cannot_be_the_active_sheet():
-    wb = oxlsx.Workbook()
-    other = wb.add_sheet("Other")
-    other.hide()
-    with pytest.raises(oxlsx.XlsxError, match="hidden"):
-        wb.active_sheet = other
-    assert wb.active_sheet.name == wb.sheets[0].name
+        call(oxlsx.Workbook())

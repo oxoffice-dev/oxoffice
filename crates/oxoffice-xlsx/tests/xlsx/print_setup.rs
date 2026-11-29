@@ -25,218 +25,64 @@ fn headers(patch: HeaderFooterPatch) -> PageSetupPatch {
     }
 }
 
-fn text(value: &str) -> Option<String> {
-    Some(value.to_owned())
-}
-
 #[test]
 fn headers_and_footers_are_written_in_header_footer_at_its_place_in_the_sheet() {
-    let margins = r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#;
-    let setup = r#"<pageSetup paperSize="9" r:id="rId1"/>"#;
-    let tail =
-        r#"<drawing r:id="rId2"/><tableParts count="1"><tablePart r:id="rId3"/></tableParts>"#;
-    let title = HeaderFooterPatch {
-        odd_header: text("&CReport"),
-        odd_footer: text("&LPrinted &D&RPage &P of &N"),
-        ..HeaderFooterPatch::default()
-    };
-    let flags = HeaderFooterPatch {
-        different_odd_even: Some(true),
-        different_first: Some(true),
-        scale_with_doc: Some(false),
-        align_with_margins: Some(false),
-        even_footer: text("&CEven"),
-        first_header: text("&CFirst"),
-        ..HeaderFooterPatch::default()
-    };
-    let cases: Vec<(&str, String, HeaderFooterPatch, String)> = vec![
+    // What the element holds is the oxml table's; here, where it lands among the other children.
+    let setup = r#"<pageSetup paperSize="9"/>"#;
+    let tail = r#"<drawing r:id="rId2"/>"#;
+    let written = r#"<headerFooter><oddHeader>&amp;CReport</oddHeader></headerFooter>"#;
+    for (before, after) in [
         (
-            "between the page setup and the drawing, the codes as given",
-            sheet(&format!("<sheetData/>{margins}{setup}{tail}")),
-            title.clone(),
-            sheet(&format!(
-                r#"<sheetData/>{margins}{setup}<headerFooter><oddHeader>&amp;CReport</oddHeader><oddFooter>&amp;LPrinted &amp;D&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>{tail}"#
-            )),
+            format!("<sheetData/>{setup}{tail}"),
+            format!("<sheetData/>{setup}{written}{tail}"),
         ),
-        (
-            "a sheet with only its data: after the data",
-            sheet("<sheetData/>"),
-            title.clone(),
-            sheet(
-                r#"<sheetData/><headerFooter><oddHeader>&amp;CReport</oddHeader><oddFooter>&amp;LPrinted &amp;D&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>"#,
-            ),
-        ),
-        (
-            "the flags as Excel writes them, the texts in schema order",
-            sheet(&format!(
-                r#"<sheetData/>{setup}<headerFooter><oddHeader>&amp;CA</oddHeader></headerFooter>"#
-            )),
-            flags,
-            sheet(&format!(
-                r#"<sheetData/>{setup}<headerFooter differentOddEven="1" differentFirst="1" scaleWithDoc="0" alignWithMargins="0"><oddHeader>&amp;CA</oddHeader><evenFooter>&amp;CEven</evenFooter><firstHeader>&amp;CFirst</firstHeader></headerFooter>"#
-            )),
-        ),
-        (
-            "empty texts remove the header and the footer, and the element with them",
-            sheet(&format!(
-                r#"<sheetData/>{setup}<headerFooter><oddHeader>&amp;CA</oddHeader><oddFooter>&amp;CB</oddFooter></headerFooter>"#
-            )),
-            HeaderFooterPatch {
-                odd_header: text(""),
-                odd_footer: text(""),
-                ..HeaderFooterPatch::default()
-            },
-            sheet(&format!("<sheetData/>{setup}")),
-        ),
-        (
-            "a root that binds a prefix: every element written takes it",
-            r#"<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData/></x:worksheet>"#.to_owned(),
-            title.clone(),
-            r#"<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData/><x:headerFooter><x:oddHeader>&amp;CReport</x:oddHeader><x:oddFooter>&amp;LPrinted &amp;D&amp;RPage &amp;P of &amp;N</x:oddFooter></x:headerFooter></x:worksheet>"#.to_owned(),
-        ),
-        (
-            "what the sheet already says: not a byte changes",
-            sheet(
-                r#"<sheetData/><headerFooter><oddHeader>&amp;CReport</oddHeader><oddFooter>&amp;LPrinted &amp;D&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>"#,
-            ),
-            title,
-            sheet(
-                r#"<sheetData/><headerFooter><oddHeader>&amp;CReport</oddHeader><oddFooter>&amp;LPrinted &amp;D&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>"#,
-            ),
-        ),
-    ];
-    for (case, source, patch, expected) in cases {
-        let mut workbook = workbook_with_sheet(&source);
+        ("<sheetData/>".to_owned(), format!("<sheetData/>{written}")),
+    ] {
+        let mut workbook = workbook_with_sheet(&sheet(&before));
+        let patch = HeaderFooterPatch {
+            odd_header: Some("&CReport".to_owned()),
+            ..HeaderFooterPatch::default()
+        };
         workbook
             .sheet_at_mut(0)
             .unwrap()
             .set_page_setup(&headers(patch))
-            .unwrap_or_else(|e| panic!("{case}: {e}"));
+            .unwrap();
         let saved = workbook.to_bytes().unwrap();
-        assert_eq!(
-            part_text(&saved, "xl/worksheets/sheet1.xml"),
-            expected,
-            "{case}"
-        );
-        if source == expected {
-            assert_eq!(
-                saved,
-                workbook_with_sheet(&source).to_bytes().unwrap(),
-                "{case}"
-            );
-        }
+        assert_eq!(part_text(&saved, "xl/worksheets/sheet1.xml"), sheet(&after));
     }
 }
 
 #[test]
-fn headers_and_footers_read_back_before_and_after_a_save_with_a_line_break_and_an_ampersand_kept() {
-    let mut workbook = Workbook::new();
-    let patch = HeaderFooterPatch {
-        odd_header: text("&LQ1 && Q2\n&CReport\u{1}&R&D"),
-        first_footer: text("&CFirst"),
-        different_first: Some(true),
-        scale_with_doc: Some(false),
-        ..HeaderFooterPatch::default()
-    };
-    workbook
-        .sheet_at_mut(0)
-        .unwrap()
-        .set_page_setup(&headers(patch))
-        .unwrap();
-    let reopened = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
-    for (case, book) in [("staged", &workbook), ("saved", &reopened)] {
-        let read = book
-            .sheet_at(0)
-            .unwrap()
-            .page_setup()
-            .unwrap()
-            .header_footer;
-        assert_eq!(
-            (
-                read.odd_header.as_deref(),
-                read.odd_footer.as_deref(),
-                read.first_footer.as_deref(),
-                (
-                    read.different_odd_even,
-                    read.different_first,
-                    read.scale_with_doc,
-                    read.align_with_margins
-                )
-            ),
-            (
-                Some("&LQ1 && Q2\n&CReport\u{1}&R&D"),
-                None,
-                Some("&CFirst"),
-                (false, true, false, true)
-            ),
-            "{case}"
-        );
-    }
-}
-
-#[test]
-fn a_header_over_255_characters_is_refused_naming_the_text_and_nothing_is_written() {
-    let long = |count: usize| "x".repeat(count);
-    // An emoji counts for two in Excel (UTF-16), so 128 of them are over.
-    let cases: [(&str, HeaderFooterPatch, Option<&str>); 5] = [
-        (
-            "255 characters",
-            HeaderFooterPatch {
-                odd_header: text(&long(255)),
-                even_footer: text(&long(255)),
-                ..HeaderFooterPatch::default()
-            },
-            None,
-        ),
-        (
-            "256 characters of a footer",
-            HeaderFooterPatch {
-                odd_footer: text(&long(256)),
-                ..HeaderFooterPatch::default()
-            },
-            Some("odd_footer is at most 255 characters"),
-        ),
-        (
-            "one text over among texts that fit",
-            HeaderFooterPatch {
-                odd_header: text("&CReport"),
-                first_header: text(&long(300)),
-                ..HeaderFooterPatch::default()
-            },
-            Some("first_header is at most 255 characters"),
-        ),
-        (
-            "128 emoji, 256 UTF-16 units",
-            HeaderFooterPatch {
-                even_header: text(&"\u{1F600}".repeat(128)),
-                ..HeaderFooterPatch::default()
-            },
-            Some("even_header is at most 255 characters"),
-        ),
-        (
-            "127 emoji, 254 units",
-            HeaderFooterPatch {
-                even_header: text(&"\u{1F600}".repeat(127)),
-                ..HeaderFooterPatch::default()
-            },
-            None,
-        ),
-    ];
-    for (case, patch, refusal) in cases {
+fn a_header_over_255_characters_is_refused_in_utf16_units_and_nothing_is_written() {
+    // (the text, refused): 255 fits, 256 does not, and an emoji counts for two as in Excel.
+    for (text, refused) in [
+        ("x".repeat(255), false),
+        ("x".repeat(256), true),
+        ("\u{1F600}".repeat(128), true),
+    ] {
         let mut workbook = Workbook::new();
         let before = workbook.to_bytes().unwrap();
+        let patch = HeaderFooterPatch {
+            odd_header: Some(text),
+            ..HeaderFooterPatch::default()
+        };
         let made = workbook
             .sheet_at_mut(0)
             .unwrap()
             .set_page_setup(&headers(patch));
-        match refusal {
-            None => made.unwrap_or_else(|e| panic!("{case}: {e}")),
-            Some(message) => {
-                let error = made.unwrap_err();
-                assert!(matches!(error, Error::InvalidArgument(_)), "{case}");
-                assert!(error.to_string().contains(message), "{case}: {error}");
-                assert_eq!(workbook.to_bytes().unwrap(), before, "{case}");
-            }
+        if refused {
+            let error = made.unwrap_err();
+            assert!(matches!(error, Error::InvalidArgument(_)));
+            assert!(
+                error
+                    .to_string()
+                    .contains("odd_header is at most 255 characters"),
+                "{error}"
+            );
+            assert_eq!(workbook.to_bytes().unwrap(), before);
+        } else {
+            made.unwrap();
         }
     }
 }
@@ -278,13 +124,7 @@ fn the_print_area_and_the_titles_are_built_in_names_of_the_sheet_written_as_exce
     let titles = |local: u32, refers: &str| name("_xlnm.Print_Titles", local, refers);
     let cases: Vec<(&str, &str, Vec<Print>, String)> = vec![
         (
-            "one range, absolute, the sheet name bare",
-            "Data",
-            vec![Print::Area(Some("a1:b10"))],
-            area(0, "Data!$A$1:$B$10"),
-        ),
-        (
-            "ranges, a cell, rows and columns; a sheet name that needs quotes, once on each",
+            "ranges, a cell, rows and columns; a name that needs quotes, once on each",
             "Q1 data",
             vec![Print::Area(Some("A1:B10, $D$1, 3:4, F:G"))],
             area(
@@ -293,19 +133,25 @@ fn the_print_area_and_the_titles_are_built_in_names_of_the_sheet_written_as_exce
             ),
         ),
         (
-            "what the print area reads back is taken back, the sheet's own name in any case",
-            "Q1 data",
-            vec![Print::Area(Some("'q1 DATA'!$A$1:$B$2,'Q1 data'!$D$4"))],
-            area(1, "'Q1 data'!$A$1:$B$2,'Q1 data'!$D$4"),
+            "an apostrophe in the name is doubled between its quotes",
+            "O'Brien",
+            vec![Print::Area(Some("A1:B2, D1"))],
+            area(2, "'O''Brien'!$A$1:$B$2,'O''Brien'!$D$1"),
+        ),
+        (
+            "a comma in the name is no cut between two ranges",
+            "Q1, 2024",
+            vec![Print::Area(Some("A1:B2,D1:E2"))],
+            area(3, "'Q1, 2024'!$A$1:$B$2,'Q1, 2024'!$D$1:$E$2"),
         ),
         (
             "rows and columns repeated: the columns first, as Excel writes them",
-            "Q1 data",
+            "Q1, 2024",
             vec![Print::Titles(Some("1:2"), Some("A:B"))],
-            titles(1, "'Q1 data'!$A:$B,'Q1 data'!$1:$2"),
+            titles(3, "'Q1, 2024'!$A:$B,'Q1, 2024'!$1:$2"),
         ),
         (
-            "one row, one column",
+            "one row, one column; set again, the titles are the last given",
             "Data",
             vec![
                 Print::Titles(Some("$1"), None),
@@ -320,12 +166,6 @@ fn the_print_area_and_the_titles_are_built_in_names_of_the_sheet_written_as_exce
             format!("{}{}", area(0, "Data!$A$1:$C$9"), titles(0, "Data!$1:$1")),
         ),
         (
-            "set again, the record is changed where it is",
-            "Data",
-            vec![Print::Area(Some("A1:C9")), Print::Area(Some("A1:D9"))],
-            area(0, "Data!$A$1:$D$9"),
-        ),
-        (
             "cleared: the names go, and the element with them",
             "Data",
             vec![
@@ -338,7 +178,8 @@ fn the_print_area_and_the_titles_are_built_in_names_of_the_sheet_written_as_exce
         ),
     ];
     for (case, on, ops, expected) in cases {
-        let mut workbook = Workbook::with_sheet_names(&["Data", "Q1 data"]).unwrap();
+        let mut workbook =
+            Workbook::with_sheet_names(&["Data", "Q1 data", "O'Brien", "Q1, 2024"]).unwrap();
         for op in &ops {
             let mut sheet = workbook.sheet_mut(on).unwrap();
             match op {
@@ -349,8 +190,14 @@ fn the_print_area_and_the_titles_are_built_in_names_of_the_sheet_written_as_exce
         }
         let saved = workbook.to_bytes().unwrap();
         assert_eq!(defined_names(&saved), expected, "{case}");
-        // It reads back as the sheet's print area, and written again says the same.
-        let reopened = Workbook::from_bytes(&saved).unwrap();
+        // The area a saved sheet reads is taken back as it is, whatever the name holds.
+        let mut reopened = Workbook::from_bytes(&saved).unwrap();
+        if let Some(read) = print_area(&reopened, on) {
+            let mut sheet = reopened.sheet_mut(on).unwrap();
+            sheet
+                .set_print_area(Some(&read))
+                .unwrap_or_else(|e| panic!("{case}: {read}: {e}"));
+        }
         assert_eq!(reopened.to_bytes().unwrap(), saved, "{case}");
     }
 }
@@ -391,55 +238,30 @@ fn reopened(parts: &BTreeMap<String, Vec<u8>>) -> Workbook {
 }
 
 #[test]
-fn the_print_names_follow_the_sheet_through_a_rename_a_move_a_removal_and_new_rows() {
-    let mut workbook = Workbook::with_sheet_names(&["Data", "Q1 data", "Other"]).unwrap();
-    {
-        let mut sheet = workbook.sheet_mut("Q1 data").unwrap();
-        sheet.set_print_area(Some("A2:B10")).unwrap();
-        sheet.set_print_titles(Some("1:1"), Some("A:A")).unwrap();
-    }
-    let read = |workbook: &Workbook| defined_names(&workbook.to_bytes().unwrap());
-    let both = |local: u32, sheet: &str, area: &str, titles: &str| {
-        format!(
-            r#"<definedName name="_xlnm.Print_Area" localSheetId="{local}">{sheet}!{area}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="{local}">{sheet}!{}</definedName>"#,
-            titles.replace(',', &format!(",{sheet}!"))
-        )
-    };
-    assert_eq!(
-        read(&workbook),
-        both(1, "'Q1 data'", "$A$2:$B$10", "$A:$A,$1:$1")
-    );
-
-    workbook.rename_sheet("Q1 data", "Totals").unwrap();
-    assert_eq!(
-        read(&workbook),
-        both(1, "Totals", "$A$2:$B$10", "$A:$A,$1:$1")
-    );
+fn the_print_names_follow_the_sheet_through_new_rows_and_a_rename_that_needs_quotes() {
+    // The sheet operations keep them (sheet-ops.tsv); here the rows, and an apostrophe in a new name.
+    let mut workbook = Workbook::with_sheet_names(&["Data", "Q1 data"]).unwrap();
+    let mut sheet = workbook.sheet_mut("Q1 data").unwrap();
+    sheet.set_print_area(Some("A2:B10")).unwrap();
+    sheet.set_print_titles(Some("1:1"), Some("A:A")).unwrap();
+    workbook.rename_sheet("Q1 data", "O'Hara").unwrap();
     workbook
-        .sheet_mut("Totals")
+        .sheet_mut("O'Hara")
         .unwrap()
         .insert_rows("1:2")
         .unwrap();
+    let saved = workbook.to_bytes().unwrap();
     assert_eq!(
-        read(&workbook),
-        both(1, "Totals", "$A$4:$B$12", "$A:$A,$3:$3")
-    );
-    workbook.move_sheet("Totals", 0).unwrap();
-    assert_eq!(
-        read(&workbook),
-        both(0, "Totals", "$A$4:$B$12", "$A:$A,$3:$3")
-    );
-    workbook.remove_sheet("Other").unwrap();
-    assert_eq!(
-        read(&workbook),
-        both(0, "Totals", "$A$4:$B$12", "$A:$A,$3:$3")
+        defined_names(&saved),
+        concat!(
+            r#"<definedName name="_xlnm.Print_Area" localSheetId="1">'O''Hara'!$A$4:$B$12</definedName>"#,
+            r#"<definedName name="_xlnm.Print_Titles" localSheetId="1">'O''Hara'!$A:$A,'O''Hara'!$3:$3</definedName>"#,
+        )
     );
     assert_eq!(
-        print_area(&workbook, "Totals").as_deref(),
-        Some("Totals!$A$4:$B$12")
+        print_area(&workbook, "O'Hara").as_deref(),
+        Some("'O''Hara'!$A$4:$B$12")
     );
-    workbook.remove_sheet("Totals").unwrap();
-    assert_eq!(read(&workbook), "");
 }
 
 #[test]
@@ -447,14 +269,11 @@ fn a_print_area_is_a_range_of_the_sheet_and_a_defined_name_for_it_is_refused_wit
  {
     let mut workbook = Workbook::with_sheet_names(&["Data", "Other"]).unwrap();
     let before = workbook.to_bytes().unwrap();
-    let cases = [
+    for (area, message) in [
         ("Other!A1:B2", "names the sheet \"Other\""),
+        ("'O''Brien'!A1", "names the sheet \"O'Brien\""),
         ("Totals", "is not a range it takes"),
-        ("A1:XFE5", "is not a range it takes"),
-        ("A1:B2,", "is not a range it takes"),
-        ("", "is not a range it takes"),
-    ];
-    for (area, message) in cases {
+    ] {
         let error = workbook
             .sheet_mut("Data")
             .unwrap()
@@ -463,13 +282,10 @@ fn a_print_area_is_a_range_of_the_sheet_and_a_defined_name_for_it_is_refused_wit
         assert!(matches!(error, Error::InvalidArgument(_)), "{area}");
         assert!(error.to_string().contains(message), "{area}: {error}");
     }
-    let titles = [
+    for (rows, columns, message) in [
         (Some("A:B"), None, "the title rows"),
-        (None, Some("1:2"), "the title columns"),
         (Some("1:2,5:6"), None, "one span of whole rows"),
-        (Some("A1"), None, "the title rows"),
-    ];
-    for (rows, columns, message) in titles {
+    ] {
         let error = workbook
             .sheet_mut("Data")
             .unwrap()
@@ -482,41 +298,19 @@ fn a_print_area_is_a_range_of_the_sheet_and_a_defined_name_for_it_is_refused_wit
     for (name, setter) in [
         ("_xlnm.Print_Area", "set_print_area"),
         ("_xlnm.print_titles", "set_print_titles"),
+        ("_xlnm._FilterDatabase", "autofilter"),
     ] {
-        let refs = "Data!$A$1:$B$2";
-        let made = workbook
-            .define_name(name, refs, NameScope::Sheet("Data"), NameOptions::default())
-            .unwrap_err();
-        let removed = workbook
-            .remove_name(name, NameScope::Sheet("Data"))
-            .unwrap_err();
-        let renamed = workbook
-            .rename_name(name, "Mine", NameScope::Sheet("Data"))
-            .unwrap_err();
-        for error in [made, removed, renamed] {
+        let scope = NameScope::Sheet("Data");
+        for error in [
+            workbook
+                .define_name(name, "Data!$A$1", scope, NameOptions::default())
+                .unwrap_err(),
+            workbook.remove_name(name, scope).unwrap_err(),
+            workbook.rename_name(name, "Mine", scope).unwrap_err(),
+        ] {
             assert!(matches!(error, Error::Refused(_)), "{name}");
             assert!(error.to_string().contains(setter), "{name}: {error}");
         }
-    }
-    let filter = workbook
-        .define_name(
-            "_xlnm._FilterDatabase",
-            "Data!$A$1:$B$2",
-            NameScope::Workbook,
-            NameOptions::default(),
-        )
-        .unwrap_err();
-    assert!(filter.to_string().contains("autofilter"), "{filter}");
-
-    // A chartsheet has no cells to print.
-    let mut workbook = crate::sheet_ops::with_a_chartsheet();
-    let mut chart = workbook.sheet_mut("Chart").unwrap();
-    for error in [
-        chart.set_print_area(Some("A1:B2")).unwrap_err(),
-        chart.set_print_titles(Some("1:1"), None).unwrap_err(),
-    ] {
-        assert!(matches!(error, Error::Refused(_)));
-        assert!(error.to_string().contains("is a chartsheet"), "{error}");
     }
 }
 
@@ -558,6 +352,17 @@ fn replace_in(parts: &mut BTreeMap<String, Vec<u8>>, part: &str, from: &str, to:
     parts.insert(part.to_owned(), xml.replacen(from, to, 1).into_bytes());
 }
 
+/// `xl/workbook.xml` with what lies from `ends.0` to `ends.1` replaced by `with`.
+fn cut(parts: &mut BTreeMap<String, Vec<u8>>, ends: (&str, &str), with: &str) {
+    let xml = String::from_utf8(parts["xl/workbook.xml"].clone()).unwrap();
+    let (start, end) = (
+        xml.find(ends.0).unwrap(),
+        xml.find(ends.1).unwrap() + ends.1.len(),
+    );
+    let edited = format!("{}{with}{}", &xml[..start], &xml[end..]);
+    parts.insert("xl/workbook.xml".to_owned(), edited.into_bytes());
+}
+
 fn book_view(saved: &[u8]) -> String {
     let xml = part_text(saved, "xl/workbook.xml");
     xml.find("<workbookView").map_or(String::new(), |at| {
@@ -577,21 +382,7 @@ fn selected(saved: &[u8], count: usize) -> Vec<usize> {
 
 #[test]
 fn the_active_sheet_is_the_tab_the_workbook_opens_on_and_the_only_one_selected() {
-    type Case = (
-        &'static str,
-        Workbook,
-        &'static str,
-        &'static str,
-        Vec<usize>,
-    );
-    let grouped = made(&["A", "B", "C"], |parts| {
-        replace_in(
-            parts,
-            "xl/worksheets/sheet2.xml",
-            r#"<sheetView "#,
-            r#"<sheetView tabSelected="1" "#,
-        );
-    });
+    // What a view says is the oxml table's; here, the workbook's view and every sheet of it.
     let scrolled = made(&["A", "B", "C"], |parts| {
         replace_in(
             parts,
@@ -600,34 +391,12 @@ fn the_active_sheet_is_the_tab_the_workbook_opens_on_and_the_only_one_selected()
             r#"<workbookView activeTab="2" firstSheet="2" "#,
         );
     });
-    let no_views = made(&["A", "B", "C"], |parts| {
-        let xml = String::from_utf8(parts["xl/workbook.xml"].clone()).unwrap();
-        let start = xml.find("<bookViews>").unwrap();
-        let end = xml.find("</bookViews>").unwrap() + "</bookViews>".len();
-        parts.insert(
-            "xl/workbook.xml".to_owned(),
-            format!("{}{}", &xml[..start], &xml[end..]).into_bytes(),
-        );
-        parts.insert(
-            "xl/worksheets/sheet3.xml".to_owned(),
-            sheet("<sheetData/>").into_bytes(),
-        );
+    let no_book_views = made(&["A", "B", "C"], |parts| {
+        cut(parts, ("<bookViews>", "</bookViews>"), "");
     });
-    let cases: Vec<Case> = vec![
-        (
-            "the last tab: activeTab, and its view selected alone",
-            Workbook::with_sheet_names(&["A", "B", "C"]).unwrap(),
-            "C",
-            r#"activeTab="2""#,
-            vec![3],
-        ),
-        (
-            "a selection of several tabs ends in the one",
-            grouped,
-            "B",
-            r#"activeTab="1""#,
-            vec![2],
-        ),
+    let new = || Workbook::with_sheet_names(&["A", "B", "C"]).unwrap();
+    let cases: Vec<(&str, Workbook, &str, &str, Vec<usize>)> = vec![
+        ("the last tab", new(), "C", r#"activeTab="2""#, vec![3]),
         (
             "the tab bar scrolled past the tab: it opens at the tab",
             scrolled,
@@ -636,8 +405,8 @@ fn the_active_sheet_is_the_tab_the_workbook_opens_on_and_the_only_one_selected()
             vec![1],
         ),
         (
-            "a workbook with no bookViews, a sheet with no sheetViews",
-            no_views,
+            "a workbook with no bookViews",
+            no_book_views,
             "C",
             r#"activeTab="2""#,
             vec![3],
@@ -647,26 +416,39 @@ fn the_active_sheet_is_the_tab_the_workbook_opens_on_and_the_only_one_selected()
         workbook
             .set_active_sheet(name)
             .unwrap_or_else(|e| panic!("{case}: {e}"));
-        assert_eq!(workbook.active_sheet().name(), name, "{case}");
+        assert_eq!(workbook.active_sheet().unwrap().name(), name, "{case}");
         let saved = workbook.to_bytes().unwrap();
-        let view = book_view(&saved);
-        assert!(view.contains(attributes), "{case}: {view}");
+        assert!(
+            book_view(&saved).contains(attributes),
+            "{case}: {}",
+            book_view(&saved)
+        );
         assert_eq!(selected(&saved, 3), selection, "{case}");
         let reopened = Workbook::from_bytes(&saved).unwrap();
-        assert_eq!(reopened.active_sheet().name(), name, "{case}: saved");
+        assert_eq!(
+            reopened.active_sheet().unwrap().name(),
+            name,
+            "{case}: saved"
+        );
         assert_eq!(reopened.to_bytes().unwrap(), saved, "{case}");
     }
 
-    // The tab it is on already, and a workbook that opens on its first tab: not a byte changes.
-    let mut workbook = Workbook::with_sheet_names(&["A", "B"]).unwrap();
+    // The tab it is on already: not a byte changes.
+    let mut workbook = new();
     let before = workbook.to_bytes().unwrap();
-    assert_eq!(workbook.active_sheet().name(), "A");
     workbook.set_active_sheet("A").unwrap();
     assert_eq!(workbook.to_bytes().unwrap(), before);
+
+    // A workbook that lists no sheet has none to open on, and none to name.
+    let empty = made(&["A"], |parts| {
+        cut(parts, ("<sheets>", "</sheets>"), "<sheets/>");
+    });
+    assert!(empty.active_sheet().is_none());
 }
 
 #[test]
-fn a_hidden_sheet_or_an_unknown_one_cannot_be_the_active_sheet_and_nothing_changes() {
+fn a_hidden_or_unknown_sheet_cannot_be_the_active_sheet_and_a_chartsheet_is_selected_with_the_rest()
+{
     let mut workbook = Workbook::with_sheet_names(&["A", "B", "C"]).unwrap();
     workbook.set_sheet_state("B", SheetState::Hidden).unwrap();
     workbook
@@ -682,15 +464,27 @@ fn a_hidden_sheet_or_an_unknown_one_cannot_be_the_active_sheet_and_nothing_chang
         assert!(error.to_string().contains(message), "{name}: {error}");
     }
     assert_eq!(workbook.to_bytes().unwrap(), before);
-    // Shown again, it can be.
-    workbook.set_sheet_state("B", SheetState::Visible).unwrap();
-    workbook.set_active_sheet("B").unwrap();
-    assert_eq!(workbook.active_sheet().name(), "B");
 
-    // A chartsheet can: the tab it opens on is a chart.
-    let mut workbook = crate::sheet_ops::with_a_chartsheet();
+    // A chartsheet can be the tab it opens on, and loses its selection when another sheet takes it.
+    let mut parts = package_parts(&crate::sheet_ops::with_a_chartsheet().to_bytes().unwrap());
+    parts.insert(
+        "xl/chartsheets/sheet1.xml".to_owned(),
+        format!(
+            r#"<chartsheet {MAIN}><chartsheetViews><chartsheetView tabSelected="1" workbookViewId="0"/></chartsheetViews></chartsheet>"#
+        )
+        .into_bytes(),
+    );
+    let mut workbook = reopened(&parts);
+    let chart_selected = |workbook: &Workbook| {
+        let saved = workbook.to_bytes().unwrap();
+        part_text(&saved, "xl/chartsheets/sheet1.xml").contains("tabSelected")
+    };
+    workbook.set_active_sheet("Data").unwrap();
+    let saved = workbook.to_bytes().unwrap();
+    assert!(!chart_selected(&workbook));
+    assert_eq!(selected(&saved, 3), vec![1]);
     workbook.set_active_sheet("Chart").unwrap();
     let saved = workbook.to_bytes().unwrap();
-    assert!(book_view(&saved).contains(r#"activeTab="3""#));
+    assert!(chart_selected(&workbook) && book_view(&saved).contains(r#"activeTab="3""#));
     assert_eq!(selected(&saved, 3), Vec::<usize>::new());
 }

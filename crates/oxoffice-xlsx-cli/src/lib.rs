@@ -1126,7 +1126,7 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
             "file": file.display().to_string(),
             "class": class_name(workbook.class()),
             "date1904": date1904,
-            "active_sheet": workbook.active_sheet().name(),
+            "active_sheet": workbook.active_sheet().map(|sheet| sheet.name().to_owned()),
             "recalculation_needed": workbook.recalculation_needed(),
             "names": workbook.names().iter().map(objects::name).collect::<Vec<_>>(),
             "sheets": sheets,

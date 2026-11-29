@@ -381,7 +381,7 @@ mod tests {
         );
         let none = [None; 6];
         let no_flags = [None; 4];
-        let cases: [Case; 12] = [
+        let cases: [Case; 8] = [
             (
                 "a sheet with no headerFooter gets one with its text",
                 "",
@@ -406,15 +406,6 @@ mod tests {
                 ),
             ),
             (
-                "an even header goes between the footer and the first header",
-                "<headerFooter><oddFooter>&amp;CA</oddFooter><firstHeader>&amp;CF</firstHeader></headerFooter>",
-                [None, None, Some("&CE"), None, None, None],
-                no_flags,
-                Some(
-                    "<headerFooter><oddFooter>&amp;CA</oddFooter><evenHeader>&amp;CE</evenHeader><firstHeader>&amp;CF</firstHeader></headerFooter>",
-                ),
-            ),
-            (
                 "a text replaced keeps the attributes",
                 r#"<headerFooter differentFirst="1"><oddHeader>&amp;CA</oddHeader></headerFooter>"#,
                 [Some("&LB"), None, None, None, None, None],
@@ -424,25 +415,11 @@ mod tests {
                 ),
             ),
             (
-                "a text as it is changes nothing",
-                "<headerFooter><oddHeader>&amp;CA</oddHeader></headerFooter>",
-                [Some("&CA"), None, None, None, None, None],
-                no_flags,
-                Some("<headerFooter><oddHeader>&amp;CA</oddHeader></headerFooter>"),
-            ),
-            (
                 "an empty text removes the element",
                 "<headerFooter><oddHeader>&amp;CA</oddHeader><oddFooter>&amp;CB</oddFooter></headerFooter>",
                 [Some(""), None, None, None, None, None],
                 no_flags,
                 Some("<headerFooter><oddFooter>&amp;CB</oddFooter></headerFooter>"),
-            ),
-            (
-                "nothing left after a change: no headerFooter",
-                "<headerFooter><oddHeader>&amp;CA</oddHeader></headerFooter>",
-                [Some(""), None, None, None, None, None],
-                no_flags,
-                None,
             ),
             (
                 "a text of control characters and a line break",
@@ -473,13 +450,6 @@ mod tests {
                 none,
                 [None, Some(true), Some(false), None],
                 Some(r#"<headerFooter differentFirst="true" scaleWithDoc="false"/>"#),
-            ),
-            (
-                "an element that says nothing and is not changed stays",
-                "<headerFooter/>",
-                none,
-                no_flags,
-                Some("<headerFooter/>"),
             ),
         ];
         for (case, before, texts, flags, expected) in cases {

@@ -363,19 +363,19 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// The sheet the workbook opens on.
+    /// The sheet the workbook opens on, `None` for a workbook that lists no
+    /// sheet.
     #[getter]
-    fn active_sheet(slf: &Bound<'_, Self>) -> PyWorksheet {
+    fn active_sheet(slf: &Bound<'_, Self>) -> Option<PyWorksheet> {
         let relationship_id = slf
             .borrow()
             .inner
             .active_sheet()
-            .relationship_id()
-            .to_owned();
-        PyWorksheet {
+            .map(|sheet| sheet.relationship_id().to_owned())?;
+        Some(PyWorksheet {
             workbook: slf.clone().unbind(),
             relationship_id,
-        }
+        })
     }
 
     /// Makes a sheet the one the workbook opens on: its name, its 0-based

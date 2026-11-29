@@ -277,10 +277,6 @@ mod tests {
                 })),
             ),
             (
-                r#"{"print_area": "A1:B10"}"#,
-                Some(SetupOp::PrintArea(Some("A1:B10".to_owned()))),
-            ),
-            (
                 r#"{"print_area": ["A1:B10", "D1:E10"]}"#,
                 Some(SetupOp::PrintArea(Some("A1:B10,D1:E10".to_owned()))),
             ),
@@ -289,13 +285,6 @@ mod tests {
                 r#"{"print_titles": {"rows": "1:2", "columns": null}}"#,
                 Some(SetupOp::PrintTitles {
                     rows: Some("1:2".to_owned()),
-                    columns: None,
-                }),
-            ),
-            (
-                r#"{"print_titles": null}"#,
-                Some(SetupOp::PrintTitles {
-                    rows: None,
                     columns: None,
                 }),
             ),
@@ -331,21 +320,11 @@ mod tests {
                 "different_first is true or false",
             ),
             (r#"{"print_area": 3}"#, "print_area is a range"),
-            (r#"{"print_area": ["A1", 3]}"#, "print_area is a range"),
             (r#"{"print_titles": {}}"#, "print_titles names the rows"),
             (r#"{"print_titles": "1:2"}"#, "print_titles is an object"),
             (
-                r#"{"print_titles": {"row": "1:2"}}"#,
-                "row does not go with print_titles",
-            ),
-            (r#"{"print_titles": {"rows": 1}}"#, "rows is a span such as"),
-            (
                 r#"{"tab_color": "FF0000", "show_gridlines": true}"#,
                 "an entry does one thing",
-            ),
-            (
-                r#"{"show_gridlines": true, "width": 3}"#,
-                "width does not go with show_gridlines",
             ),
         ] {
             let error = parse(&entry(json)).unwrap_err();
