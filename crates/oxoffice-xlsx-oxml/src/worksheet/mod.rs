@@ -32,7 +32,10 @@ pub use cols::{
     set_style as set_column_style, set_width as set_column_width,
 };
 pub use lines::{filter_mode, outline_summary, patch_columns, patch_sheet_format};
-pub use page_setup::{PAGE_SETUP_CHILDREN, PageSetupElements, set_fit_to_page, set_tab_color};
+pub use page_setup::{
+    HEADER_FOOTER_FLAGS, HEADER_FOOTER_TEXTS, PAGE_SETUP_CHILDREN, PageSetupElements,
+    set_fit_to_page, set_header_footer, set_tab_color,
+};
 pub use permute::PermuteError;
 pub use row::{
     CELL_ATTRIBUTES, CT_Cell, CT_CellFormula, CT_Row, CellChild, FORMULA_ATTRIBUTES,
@@ -40,7 +43,7 @@ pub use row::{
 };
 pub use views::{
     PaneRead, read_pane, read_show_gridlines, remove_panes, set_frozen_panes, set_show_gridlines,
-    split_panes,
+    set_tab_selected, split_panes,
 };
 
 use crate::namespaces::MAIN_NAMESPACES;

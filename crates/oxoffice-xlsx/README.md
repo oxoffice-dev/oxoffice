@@ -84,7 +84,9 @@ Transitional or Strict Open XML.
   sheet after the others under Excel's naming rules, `set_column_width`,
   `set_row_height` and `freeze_panes` set the grid of a sheet,
   `set_show_gridlines`, `set_tab_color` and `set_page_setup` (paper,
-  orientation, scale or fit to pages) its look and print setup; `merge_cells`,
+  orientation, scale or fit to pages, headers and footers), `set_print_area`
+  and `set_print_titles` its look and print setup, `set_active_sheet` the tab
+  the workbook opens on; `merge_cells`,
   `hide_rows`, `group_rows`, `collapse_rows`, `reset_row_height`,
   `set_default_column_width`, `split_panes` and their column and undoing
   twins lay it out; `set_autofilter` and `set_filter` filter a sheet or a

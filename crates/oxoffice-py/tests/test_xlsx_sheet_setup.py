@@ -38,3 +38,54 @@ def test_the_view_and_the_page_setup_are_set_and_read_back_before_and_after_a_sa
 def test_an_argument_only_python_checks_raises_the_builtin_class(call, error):
     with pytest.raises(error):
         call(oxlsx.Workbook().sheets[0])
+
+
+def printing(wb):
+    ws = wb.sheets[0]
+    hf = ws.page_setup.header_footer
+    return (
+        (hf.odd_header, hf.odd_footer, hf.first_header, hf.different_first, hf.scale_with_doc),
+        (ws.page_setup.print_area, ws.page_setup.print_titles),
+        (wb.active_sheet.name, [n.name for n in wb.names]),
+    )
+
+
+def test_headers_the_print_area_and_titles_and_the_active_sheet_are_set_and_read_back():
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    wb.add_sheet("Summary")
+    ws.set_page_setup(odd_header="&CReport", odd_footer="&RPage &P of &N", first_header="&CFirst", different_first=True)
+    ws.set_print_area(["A1:B10", "D1:E10"])
+    ws.set_print_titles(rows="1:1", columns="A:A")
+    wb.active_sheet = "Summary"
+    expected = (
+        ("&CReport", "&RPage &P of &N", "&CFirst", True, True),
+        (f"{ws.name}!$A$1:$B$10,{ws.name}!$D$1:$E$10", f"{ws.name}!$A:$A,{ws.name}!$1:$1"),
+        ("Summary", ["_xlnm.Print_Area", "_xlnm.Print_Titles"]),
+    )
+    assert printing(wb) == expected
+    assert printing(oxlsx.Workbook.from_bytes(wb.to_bytes())) == expected
+
+    # What is read back is taken back; an empty text, None and nothing clear.
+    ws.set_print_area(ws.page_setup.print_area)
+    ws.set_page_setup(odd_header="", scale_with_doc=False)
+    ws.set_print_area(None)
+    ws.set_print_titles()
+    wb.active_sheet = 0
+    assert printing(wb) == ((None, "&RPage &P of &N", "&CFirst", True, False), (None, None), (ws.name, []))
+
+
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        (lambda wb: wb.sheets[0].set_page_setup(different_first="yes"), TypeError),
+        (lambda wb: wb.sheets[0].set_print_area(5), TypeError),
+        (lambda wb: setattr(wb, "active_sheet", "Nope"), KeyError),
+        (lambda wb: setattr(wb, "active_sheet", 9), IndexError),
+        (lambda wb: setattr(wb, "active_sheet", True), TypeError),
+        (lambda wb: setattr(wb, "active_sheet", 1.5), TypeError),
+    ],
+)
+def test_an_argument_only_python_checks_raises_the_builtin_class_here_too(call, error):
+    with pytest.raises(error):
+        call(oxlsx.Workbook())

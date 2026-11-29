@@ -82,6 +82,7 @@ mod names;
 mod new_workbook;
 mod open;
 mod page_setup;
+mod print_names;
 mod ranges;
 mod read;
 mod recalc;
@@ -148,7 +149,7 @@ pub use oxoffice_xlsx_oxml::resolved_style::{
     ResolvedStyle,
 };
 pub use oxoffice_xlsx_oxml::{CellRange, CellRef};
-pub use page_setup::PageSetupPatch;
+pub use page_setup::{HeaderFooterPatch, PageSetupPatch};
 pub use read::MAX_BULK_CELLS;
 pub use recalc::{Calculation, CellLocation, Recalculation, SkipReason, Skipped};
 #[cfg(feature = "render")]

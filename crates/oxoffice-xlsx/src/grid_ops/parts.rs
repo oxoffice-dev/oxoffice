@@ -559,7 +559,11 @@ impl Workbook {
         }
         self.plan_grid_links(plan, ctx)?;
         // An embedded workbook's visible range is the active sheet's.
-        if self.workbook_mentions("oleSize") && self.active_sheet() == Some(position) {
+        if self.workbook_mentions("oleSize")
+            && self
+                .active_sheet()
+                .is_some_and(|sheet| sheet.position() == position)
+        {
             return Err(Error::Refused(format!(
                 "cannot {} in {:?}: the workbook holds an `oleSize` range, which this library does not move",
                 ctx.what,
@@ -577,11 +581,6 @@ impl Workbook {
                     .windows(text.len())
                     .any(|window| window == text.as_bytes())
             })
-    }
-
-    fn active_sheet(&self) -> Option<usize> {
-        let (active, _) = self.view_tabs();
-        (active < self.sheets.len()).then_some(active)
     }
 
     /// The internal links of shapes (`#Sheet!A1` as a relationship target).

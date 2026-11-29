@@ -3,7 +3,7 @@
 //! style), merges and comments, a save, and every typed part written again by
 //! its writers (`specs/2026-11-25-equivalent-xml-writings.md`).
 
-use oxoffice_xlsx::{Orientation, PageSetupPatch, Workbook};
+use oxoffice_xlsx::{HeaderFooterPatch, Orientation, PageSetupPatch, Workbook};
 use oxoffice_xml_test::harness::{Input, Outcome, attempt, check_writings};
 
 use crate::support::{corpus_root, corpus_workbooks, package_through_writers};
@@ -34,8 +34,9 @@ fn save(bytes: &[u8]) -> Result<Vec<u8>, String> {
     open(bytes)?.to_bytes().map_err(|error| error.to_string())
 }
 
-/// A sheet added, and the widths, heights, panes, grid lines, tab colour and
-/// page setup of the first sheet set.
+/// A sheet added, and the widths, heights, panes, grid lines, tab colour, page
+/// setup, headers and footers, print area and titles of the first sheet set,
+/// the new sheet the one the workbook opens on.
 fn edited(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut workbook = open(bytes)?;
     let error = |error: oxoffice_xlsx::Error| error.to_string();
@@ -54,9 +55,20 @@ fn edited(bytes: &[u8]) -> Result<Vec<u8>, String> {
             orientation: Some(Orientation::Landscape),
             fit_to_width: Some(1),
             fit_to_height: Some(0),
+            header_footer: HeaderFooterPatch {
+                odd_header: Some("&CReport".to_owned()),
+                odd_footer: Some("&RPage &P of &N".to_owned()),
+                different_first: Some(true),
+                ..HeaderFooterPatch::default()
+            },
             ..PageSetupPatch::default()
         })
         .map_err(error)?;
+    sheet.set_print_area(Some("A1:C10")).map_err(error)?;
+    sheet
+        .set_print_titles(Some("1:1"), Some("A:A"))
+        .map_err(error)?;
+    workbook.set_active_sheet("Added").map_err(error)?;
     workbook.to_bytes().map_err(error)
 }
 

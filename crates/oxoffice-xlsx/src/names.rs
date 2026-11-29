@@ -45,6 +45,21 @@ pub struct DefinedName {
     pub comment: Option<String>,
 }
 
+/// The refusal of a built-in `_xlnm.` name, naming where it is set: the print
+/// area and the print titles have a setter of their own, the filter's name
+/// goes with the filter.
+fn built_in_refusal(name: &str, what: &str) -> Error {
+    let way = match name.to_lowercase().as_str() {
+        "_xlnm.print_area" => "set it with set_print_area (edit map: print_area)",
+        "_xlnm.print_titles" => "set it with set_print_titles (edit map: print_titles)",
+        "_xlnm._filterdatabase" => "it follows the autofilter of the sheet",
+        _ => "it is read only",
+    };
+    Error::Refused(format!(
+        "{name:?} is a built-in name Excel manages itself (print area, titles, filter) and cannot be {what} as a defined name: {way}"
+    ))
+}
+
 /// Refuses a name Excel would not take, naming the rule.
 pub(crate) fn check_name(name: &str, what: &str) -> Result<()> {
     let invalid = |why: &str| Err(Error::InvalidArgument(format!("{what} {name:?} {why}")));
@@ -116,6 +131,25 @@ fn sort_key(name: &str, local: Option<u32>) -> (String, i64) {
         plain.chars().map(base_letter).collect(),
         local.map_or(i64::MAX, i64::from),
     )
+}
+
+/// Puts `record` among `records` where Excel writes it: before the first
+/// name that sorts after it.
+fn insert_in_order(records: &mut Vec<Element>, record: Element) {
+    let key = sort_key(
+        &xstring::decode(&record.tag.get("name").unwrap_or_default()),
+        record.tag.u32("localSheetId"),
+    );
+    let at = records
+        .iter()
+        .position(|other| {
+            sort_key(
+                &xstring::decode(&other.tag.get("name").unwrap_or_default()),
+                other.tag.u32("localSheetId"),
+            ) > key
+        })
+        .unwrap_or(records.len());
+    records.insert(at, record);
 }
 
 impl Workbook {
@@ -191,9 +225,7 @@ impl Workbook {
         options: NameOptions,
     ) -> Result<()> {
         if name.to_lowercase().starts_with("_xlnm.") {
-            return Err(Error::Refused(format!(
-                "{name:?} is a built-in name Excel manages itself (print area, titles, filter): it is read only"
-            )));
+            return Err(built_in_refusal(name, "defined"));
         }
         check_name(name, "the name")?;
         self.check_free_of_tables(name)?;
@@ -244,17 +276,7 @@ impl Workbook {
                 records[at] = kept;
             }
             None => {
-                let key = sort_key(name, local);
-                let at = records
-                    .iter()
-                    .position(|other| {
-                        sort_key(
-                            &xstring::decode(&other.tag.get("name").unwrap_or_default()),
-                            other.tag.u32("localSheetId"),
-                        ) > key
-                    })
-                    .unwrap_or(records.len());
-                records.insert(at, record);
+                insert_in_order(&mut records, record);
             }
         }
         self.workbook.replace_defined_names(records);
@@ -269,9 +291,7 @@ impl Workbook {
     /// name is read only.
     pub fn remove_name(&mut self, name: &str, scope: NameScope<'_>) -> Result<()> {
         if name.to_lowercase().starts_with("_xlnm.") {
-            return Err(Error::Refused(format!(
-                "{name:?} is a built-in name Excel manages itself: it is read only"
-            )));
+            return Err(built_in_refusal(name, "removed"));
         }
         let local = self.scope_id(scope)?;
         if self.name_record(name, local).is_none() {
@@ -300,9 +320,7 @@ impl Workbook {
     pub fn rename_name(&mut self, from: &str, to: &str, scope: NameScope<'_>) -> Result<()> {
         for name in [from, to] {
             if name.to_lowercase().starts_with("_xlnm.") {
-                return Err(Error::Refused(format!(
-                    "{name:?} is a built-in name Excel manages itself: it is read only"
-                )));
+                return Err(built_in_refusal(name, "renamed"));
             }
         }
         let local = self.scope_id(scope)?;
@@ -360,17 +378,53 @@ impl Workbook {
                 absolute(range.first),
                 absolute(range.last)
             ))];
-            let key = sort_key(NAME, local);
-            let at = records
-                .iter()
-                .position(|other| {
-                    sort_key(
-                        &xstring::decode(&other.tag.get("name").unwrap_or_default()),
-                        other.tag.u32("localSheetId"),
-                    ) > key
-                })
-                .unwrap_or(records.len());
-            records.insert(at, record);
+            insert_in_order(&mut records, record);
+        }
+        if records != before {
+            self.workbook.replace_defined_names(records);
+            self.mark_edited();
+        }
+    }
+
+    /// Writes (`Some`) or removes (`None`) the built-in name `name`
+    /// (`_xlnm.Print_Area`, `_xlnm.Print_Titles`) of the sheet at `position`,
+    /// as Excel keeps it: not hidden, scoped to the sheet, referring to
+    /// `refers_to` as stored. A record the sheet has stays where it is with
+    /// its other attributes, a second record of the same name goes; a new one
+    /// takes the place Excel gives it.
+    pub(crate) fn set_sheet_built_in_name(
+        &mut self,
+        position: usize,
+        name: &str,
+        refers_to: Option<String>,
+    ) {
+        let local = Some(position as u32);
+        let mut records = self.workbook.defined_name_elements();
+        let before = records.clone();
+        let is_it = |record: &Element| {
+            same(
+                &xstring::decode(&record.tag.get("name").unwrap_or_default()),
+                name,
+            ) && record.tag.u32("localSheetId") == local
+        };
+        match (refers_to, records.iter().position(is_it)) {
+            (None, _) => records.retain(|record| !is_it(record)),
+            (Some(text), Some(at)) => {
+                records[at].children = vec![Node::Text(text)];
+                let mut seen = 0;
+                records.retain(|record| {
+                    seen += usize::from(is_it(record));
+                    !is_it(record) || seen == 1
+                });
+            }
+            (Some(text), None) => {
+                let prefix = self.workbook.prefix().to_owned();
+                let mut record = Element::new(&qualified(&prefix, "definedName"));
+                record.tag.set("name", Some(name));
+                record.tag.set("localSheetId", Some(&position.to_string()));
+                record.children = vec![Node::Text(text)];
+                insert_in_order(&mut records, record);
+            }
         }
         if records != before {
             self.workbook.replace_defined_names(records);

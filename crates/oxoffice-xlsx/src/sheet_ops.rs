@@ -26,8 +26,8 @@ use oxoffice_xlsx_oxml::namespaces::{
 };
 use oxoffice_xlsx_oxml::table::Table;
 use oxoffice_xlsx_oxml::texts::{Edit, Target, rewrite_values, rewrite_values_unless};
-use oxoffice_xlsx_oxml::worksheet::splice;
-use oxoffice_xlsx_oxml::{Element, Node, OxmlError, xstring};
+use oxoffice_xlsx_oxml::worksheet::{set_tab_selected, splice};
+use oxoffice_xlsx_oxml::{Element, Node, OxmlError, qualified, xstring};
 
 use crate::holders::{self, Action, Holder, Holds};
 use crate::new_workbook::{SHEET, check_sheet_name, sheet_template};
@@ -520,17 +520,26 @@ impl Workbook {
     }
 
     /// `bookViews` with the tabs given, when they differ from the ones read.
+    /// A workbook with no `workbookView` gets one for a tab other than the
+    /// first.
     fn plan_view_tabs(&self, plan: &mut Plan, active: usize, first: usize) {
-        let Some(views) = self.workbook.book_views() else {
-            return;
+        let mut views = match self.workbook.book_views() {
+            Some(views) => views.clone(),
+            None if active == 0 && first == 0 => return,
+            None => Element::new(&qualified(self.workbook.prefix(), "bookViews")),
         };
-        let mut views = views.clone();
         let mut changed = false;
-        for node in &mut views.children {
-            let Node::Element(view) = node else { continue };
-            if !view.tag.is("workbookView") {
-                continue;
-            }
+        let mut at = views
+            .children
+            .iter()
+            .position(|node| matches!(node, Node::Element(view) if view.tag.is("workbookView")));
+        if at.is_none() && (active != 0 || first != 0) {
+            let view = Element::new(&qualified(self.workbook.prefix(), "workbookView"));
+            views.children.push(Node::Element(view));
+            at = Some(views.children.len() - 1);
+            changed = true;
+        }
+        if let Some(Node::Element(view)) = at.and_then(|at| views.children.get_mut(at)) {
             for (attribute, value) in [("activeTab", active), ("firstSheet", first)] {
                 let before = view.tag.u32(attribute);
                 if before.map_or(0, |before| before as usize) != value {
@@ -538,7 +547,6 @@ impl Workbook {
                     changed = true;
                 }
             }
-            break;
         }
         if changed {
             plan.book_views = Some(views);
@@ -563,7 +571,7 @@ impl Workbook {
             }],
             |_, value| {
                 Ok(match (selected, value) {
-                    (true, Some("1" | "true")) | (false, None) => Edit::Keep,
+                    (true, Some("1" | "true")) | (false, None | Some("0" | "false")) => Edit::Keep,
                     (true, _) => Edit::Set("1".to_owned()),
                     (false, Some(_)) => Edit::Remove,
                 })
@@ -1125,6 +1133,63 @@ impl Workbook {
             workbook: self,
             position: at,
         })
+    }
+
+    /// The sheet the workbook opens on (`workbookView activeTab`); none for a
+    /// workbook that lists no sheet.
+    pub fn active_sheet(&self) -> Option<Worksheet<'_>> {
+        let (active, _) = self.view_tabs();
+        self.sheet_at(active)
+    }
+
+    /// Makes the sheet `name` the one the workbook opens on: `activeTab` of
+    /// the workbook view, and `tabSelected` on that sheet's view alone (a
+    /// selection of several tabs, which Excel treats as a group, ends). When
+    /// the tab bar would open scrolled past the tab (`firstSheet` after it),
+    /// it opens at the tab.
+    ///
+    /// Refused: a hidden or very hidden sheet, which Excel cannot open on.
+    pub fn set_active_sheet(&mut self, name: &str) -> Result<()> {
+        let position = self.require_sheet(name)?;
+        let entry = &self.sheets[position];
+        if entry.state != SheetState::Visible {
+            return Err(Error::Refused(format!(
+                "the sheet {:?} is {}: a workbook cannot open on a hidden sheet, show it first",
+                entry.name,
+                entry.state.as_str()
+            )));
+        }
+        let (_, first) = self.view_tabs();
+        let mut plan = Plan::default();
+        self.plan_view_tabs(&mut plan, position, first.min(position));
+        // Every sheet is read before any is changed: a sheet that cannot be
+        // read refuses the call and nothing changes.
+        let mut views = Vec::new();
+        for other in 0..self.sheets.len() {
+            let selected = other == position;
+            if self.sheets[other].kind != SheetKind::Worksheet {
+                // A chart, dialog or macro sheet: its views say it, or not.
+                self.plan_tab_selected(&mut plan, other, selected)?;
+                continue;
+            }
+            let sheet = self.sheet_at(other).expect("a sheet at its position");
+            let before = sheet.root_child("sheetViews")?;
+            let prefix = sheet.index()?.1.prefix.clone().unwrap_or_default();
+            let after = set_tab_selected(before.clone(), &prefix, selected);
+            if before != after {
+                views.push((other, before, after));
+            }
+        }
+        if views.is_empty() && plan.parts.is_empty() && plan.book_views.is_none() {
+            return Ok(());
+        }
+        for (other, before, after) in views {
+            if let Some(mut sheet) = self.sheet_at_mut(other) {
+                sheet.stage_child("sheetViews", &before, after);
+            }
+        }
+        self.commit(plan, None);
+        Ok(())
     }
 
     /// Hides or shows a sheet. Hiding the sheet the workbook opens on moves

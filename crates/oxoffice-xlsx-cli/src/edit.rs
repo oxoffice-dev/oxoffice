@@ -9,7 +9,7 @@
 //! position with `at`), `rename_sheet`, `remove_sheet`, `move_sheet` (to a
 //! position with `to`) and `sheet_state`; and the grid of a sheet:
 //! `insert_rows`, `delete_rows`, `insert_columns` and `delete_columns` (`"5:6"`,
-//! `"C:D"`). An entry names the sheet it edits with `sheet`, a
+//! `"C:D"`); and the sheet the workbook opens on, `active_sheet`. An entry names the sheet it edits with `sheet`, a
 //! name or a number from 1; without it, it edits the sheet of the entry
 //! before it, and the first entry the first visible worksheet. A refusal
 //! names the entry, counted from 0.
@@ -52,6 +52,8 @@ enum Operation {
         sheet: SheetRef,
         state: SheetState,
     },
+    /// The sheet the workbook opens on.
+    ActiveSheet(SheetRef),
     ColumnWidth {
         columns: String,
         width: f64,
@@ -141,12 +143,13 @@ pub(crate) struct Edit {
 }
 
 /// The operations of an entry, by the key that names each.
-const OPERATIONS: [&str; 21] = [
+const OPERATIONS: [&str; 22] = [
     "add_sheet",
     "rename_sheet",
     "remove_sheet",
     "move_sheet",
     "sheet_state",
+    "active_sheet",
     "columns",
     "rows",
     "freeze",
@@ -311,6 +314,10 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
                     },
                 },
                 &["sheet_state", "state"],
+            ),
+            "active_sheet" => (
+                Operation::ActiveSheet(sheet_reference(entry.get("active_sheet"), "active_sheet")?),
+                &["active_sheet"],
             ),
             "columns" if entry.contains_key("autofit") => {
                 if flag(entry, "autofit")? != Some(true) {
@@ -872,6 +879,12 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                 let name = named(workbook, sheet).map_err(refused)?;
                 workbook
                     .set_sheet_state(&name, *state)
+                    .map_err(|e| refused(e.to_string()))?;
+            }
+            Operation::ActiveSheet(sheet) => {
+                let name = named(workbook, sheet).map_err(refused)?;
+                workbook
+                    .set_active_sheet(&name)
                     .map_err(|e| refused(e.to_string()))?;
             }
             Operation::Object(object) if !object.on_sheet() => {

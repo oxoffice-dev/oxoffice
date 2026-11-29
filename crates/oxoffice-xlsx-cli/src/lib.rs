@@ -488,6 +488,16 @@ enum Command {
     /// orientation and the scale in percent, or {"page_setup": {"fit_to_width":
     /// 1, "fit_to_height": 0}} fits the sheet to that many pages across and
     /// down (0 for as many as it takes); a sheet is scaled or fitted, not both.
+    /// {"page_setup": {"odd_header": "&CReport", "odd_footer": "&RPage &P of
+    /// &N"}} writes the headers and footers (odd_header, odd_footer,
+    /// even_header, even_footer, first_header, first_footer: Excel's &L &C &R
+    /// sections and codes as given, at most 255 characters each, "" removes
+    /// one) and "different_odd_even", "different_first", "scale_with_doc" and
+    /// "align_with_margins" their flags; {"print_area": "A1:B10"} (or a list
+    /// of ranges, null clears it) and {"print_titles": {"rows": "1:2",
+    /// "columns": "A:B"}} (null clears them) set what prints and what repeats
+    /// on every page; {"active_sheet": "Summary"} (a name, or its number
+    /// from 1) is the tab the workbook opens on, a visible sheet.
     /// Hyperlinks: {"hyperlink": "B2", "target": "mailto:ann@example.org",
     /// "tooltip": "Write to Ann"} (an address outside the workbook, as the
     /// file stores it), {"hyperlink": "B2:C2", "location": "Sheet2!A1",
@@ -1116,6 +1126,7 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
             "file": file.display().to_string(),
             "class": class_name(workbook.class()),
             "date1904": date1904,
+            "active_sheet": workbook.active_sheet().map(|sheet| sheet.name().to_owned()),
             "recalculation_needed": workbook.recalculation_needed(),
             "names": workbook.names().iter().map(objects::name).collect::<Vec<_>>(),
             "sheets": sheets,

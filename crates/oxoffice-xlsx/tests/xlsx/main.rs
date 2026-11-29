@@ -19,6 +19,7 @@ mod libreoffice;
 mod new_workbook;
 mod objects;
 mod page_setup;
+mod print_setup;
 mod recalculation;
 mod refusals;
 mod render;

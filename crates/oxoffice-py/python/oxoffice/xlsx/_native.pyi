@@ -91,6 +91,17 @@ class Workbook:
     def sheets(self) -> tuple[Worksheet, ...]:
         """The sheets, in the order of the workbook's tabs."""
 
+    @property
+    def active_sheet(self) -> Worksheet | None:
+        """The sheet the workbook opens on (``workbookView activeTab``), ``None`` for a workbook that lists no sheet.
+
+        Assign a sheet, its name or its 0-based tab position: the workbook then opens on it, with its tab selected
+        and no other (a selection of several tabs ends), and the tab bar scrolled to it when it opened scrolled past
+        it. Raises ``KeyError`` or ``IndexError`` for a sheet that is not there, ``TypeError`` for another type and
+        ``XlsxError`` for a hidden or very hidden sheet, which Excel cannot open on."""
+
+    @active_sheet.setter
+    def active_sheet(self, sheet: Worksheet | str | int) -> None: ...
     def sheet(self, name: str) -> Worksheet:
         """The sheet named ``name``, the exact name first, then in any case.
 
@@ -477,15 +488,47 @@ class Worksheet:
         scale: int | None = None,
         fit_to_width: int | None = None,
         fit_to_height: int | None = None,
+        odd_header: str | None = None,
+        odd_footer: str | None = None,
+        even_header: str | None = None,
+        even_footer: str | None = None,
+        first_header: str | None = None,
+        first_footer: str | None = None,
+        different_odd_even: bool | None = None,
+        different_first: bool | None = None,
+        scale_with_doc: bool | None = None,
+        align_with_margins: bool | None = None,
     ) -> None:
-        """Sets the paper, orientation, scale or pages the sheet is fitted to; ``None`` leaves a part as it is.
+        """Sets the paper, orientation, scale, pages the sheet is fitted to, or headers and footers; ``None`` leaves a part as it is.
 
         ``paper_size`` is the paper's id, 1 to 118 (``1`` Letter, ``5`` Legal, ``8`` A3, ``9`` A4, ``11`` A5).
         ``scale`` is a percent from 10 to 400 and turns off fit to pages. ``fit_to_width`` and ``fit_to_height``
         are the pages across and down (0 for as many as it takes) and turn fit to pages on; a side not given stays
         as the sheet has it, 1 when it says nothing, so ``fit_to_width=1, fit_to_height=0`` is one page wide and as
-        many tall as it takes. A sheet is scaled or fitted, not both (``ValueError``). Margins, headers and footers,
-        breaks and the print area are not changed; read them back with ``page_setup``."""
+        many tall as it takes. A sheet is scaled or fitted, not both (``ValueError``).
+
+        The six header and footer strings are kept as given, with Excel's codes: ``&L``, ``&C`` and ``&R`` start
+        the left, centre and right sections, ``&P`` is the page number, ``&N`` the number of pages, ``&D`` the date,
+        ``&T`` the time, ``&F`` the file, ``&A`` the sheet, ``&&`` an ampersand. ``""`` removes one; more than
+        255 characters (the codes counted) raises ``ValueError``. The even and the first strings print only with
+        ``different_odd_even`` and ``different_first``; ``scale_with_doc`` and ``align_with_margins`` are on by
+        default. Margins, breaks and the printer settings are not changed; read it all back with ``page_setup``."""
+
+    def set_print_area(self, ranges: str | Sequence[str] | None) -> None:
+        """Sets the print area: a range (``"A1:B10"``), several separated by commas or in a list, whole rows
+        (``"1:3"``) or whole columns (``"A:C"``); ``None`` clears it.
+
+        What ``page_setup.print_area`` reads (``"Sheet1!$A$1:$B$10"``) is accepted back; another sheet's name is
+        not. It is written as Excel writes it, the built-in name ``_xlnm.Print_Area`` of the sheet with absolute
+        references, and follows the sheet through renames and moves and the rows inserted or deleted. Raises
+        ``ValueError`` for text that is no range and ``XlsxError`` on a chartsheet."""
+
+    def set_print_titles(self, *, rows: str | None = None, columns: str | None = None) -> None:
+        """Sets the rows (``"1:2"``) and the columns (``"A:B"``) repeated on every printed page.
+
+        What is not given is cleared, so no argument clears them. Written as the built-in name
+        ``_xlnm.Print_Titles`` of the sheet (``Sheet1!$A:$B,Sheet1!$1:$2``). Raises ``ValueError`` for text that is
+        no span of whole rows or columns."""
 
     def set_value(self, cell: _CellAddress, value: _Input) -> None:
         """Writes ``value`` into ``cell``, keeping its style.
