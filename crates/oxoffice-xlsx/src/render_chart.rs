@@ -23,11 +23,14 @@ const MAX_REFERENCE_CELLS: u64 = 100_000;
 /// A names (`Sales`) resolved this deep stops: a name that names itself.
 const MAX_NAME_DEPTH: usize = 8;
 
-/// A range of one sheet, 0-based, by the sheet's position.
+/// A range of one sheet, 0-based, by the sheet's position, and the rows and
+/// columns of it a chart that plots visible cells only leaves out.
 #[derive(Clone, Debug)]
 struct Area {
     sheet: usize,
     range: CellRange,
+    hidden_rows: BTreeSet<u32>,
+    hidden_columns: BTreeSet<u32>,
 }
 
 impl Worksheet<'_> {
@@ -40,10 +43,13 @@ impl Worksheet<'_> {
         if formulas.is_empty() {
             return;
         }
+        // `plotVisOnly`: Excel, LibreOffice and Google Sheets leave out the
+        // cells of a hidden row or column (openpyxl writes it set).
+        let visible_only = chart.chart.plot_vis_only;
         let mut areas: BTreeMap<String, Vec<Area>> = BTreeMap::new();
         let mut wanted: BTreeMap<usize, Vec<CellRange>> = BTreeMap::new();
         for formula in formulas {
-            let Some(found) = self.chart_areas(&formula) else {
+            let Some(found) = self.chart_areas(&formula, visible_only) else {
                 continue;
             };
             for area in &found {
@@ -87,7 +93,13 @@ impl Worksheet<'_> {
             let mut referenced = Vec::new();
             for area in found {
                 for row in area.range.first.row..=area.range.last.row {
+                    if area.hidden_rows.contains(&row) {
+                        continue;
+                    }
                     for column in area.range.first.column..=area.range.last.column {
+                        if area.hidden_columns.contains(&column) {
+                            continue;
+                        }
                         referenced.push(
                             cells
                                 .get(&(area.sheet, row, column))
@@ -104,7 +116,7 @@ impl Worksheet<'_> {
     /// The ranges a chart formula names, `None` when it names none the
     /// render can read: a sheet of another workbook, a sheet that is gone, a
     /// formula that computes, or more cells than a chart is drawn from.
-    fn chart_areas(&self, formula: &str) -> Option<Vec<Area>> {
+    fn chart_areas(&self, formula: &str, visible_only: bool) -> Option<Vec<Area>> {
         let parsed = Formula::parse(formula).ok()?;
         let mut areas = Vec::new();
         self.collect_areas(&parsed.root, None, 0, &mut areas)?;
@@ -114,7 +126,16 @@ impl Worksheet<'_> {
             let columns = u64::from(area.range.last.column - area.range.first.column) + 1;
             total += rows * columns;
         }
-        (total <= MAX_REFERENCE_CELLS).then_some(areas)
+        if total > MAX_REFERENCE_CELLS {
+            return None;
+        }
+        if visible_only {
+            for area in &mut areas {
+                let sheet = self.workbook.sheet_at(area.sheet)?;
+                (area.hidden_rows, area.hidden_columns) = hidden_lines(&sheet, &area.range);
+            }
+        }
+        Some(areas)
     }
 
     /// Adds the areas `expr` names to `areas`; `None` when it names something
@@ -136,10 +157,15 @@ impl Worksheet<'_> {
                     },
                     _ => return None,
                 };
-                areas.push(Area {
-                    sheet: sheet.position(),
-                    range: self.clipped(&sheet, &reference.area)?,
-                });
+                // A whole row or column past the data names no cell.
+                if let Some(range) = clipped(&sheet, &reference.area)? {
+                    areas.push(Area {
+                        sheet: sheet.position(),
+                        range,
+                        hidden_rows: BTreeSet::new(),
+                        hidden_columns: BTreeSet::new(),
+                    });
+                }
                 Some(())
             }
             Expr::Union(parts) => parts
@@ -157,7 +183,8 @@ impl Worksheet<'_> {
                     .iter()
                     .find(|defined| {
                         defined.name.eq_ignore_ascii_case(&name.name)
-                            && defined.scope.as_deref() == sheet
+                            && defined.scope.as_deref().map(str::to_lowercase)
+                                == sheet.map(str::to_lowercase)
                     })
                     .or_else(|| {
                         defined.iter().find(|defined| {
@@ -170,26 +197,70 @@ impl Worksheet<'_> {
             _ => None,
         }
     }
+}
 
-    /// The range an area names on `sheet`; a whole row or column reaches as
-    /// far as the sheet has cells.
-    fn clipped(&self, sheet: &Worksheet<'_>, area: &AreaRef) -> Option<CellRange> {
-        let rect = area.resolve(0, 0)?;
-        let mut range = CellRange::new(
-            CellRef::new(rect.first_row, rect.first_column),
-            CellRef::new(rect.last_row, rect.last_column),
-        );
-        if area.whole != Whole::No {
-            let extent = sheet.render_extent().ok()??;
-            range.last = CellRef::new(
-                range.last.row.min(extent.last.row),
-                range.last.column.min(extent.last.column),
-            );
-            range.first = CellRef::new(
-                range.first.row.min(range.last.row),
-                range.first.column.min(range.last.column),
-            );
-        }
-        Some(range)
+/// The range an area names on `sheet`: `None` when the sheet cannot say,
+/// `Some(None)` when it names no cell. A whole row or column reaches as far
+/// as the sheet has cells (its rows, and the columns its `dimension` says).
+fn clipped(sheet: &Worksheet<'_>, area: &AreaRef) -> Option<Option<CellRange>> {
+    let rect = area.resolve(0, 0)?;
+    let mut range = CellRange::new(
+        CellRef::new(rect.first_row, rect.first_column),
+        CellRef::new(rect.last_row, rect.last_column),
+    );
+    if area.whole == Whole::No {
+        return Some(Some(range));
     }
+    let Some(extent) = sheet.render_extent().ok()? else {
+        return Some(None);
+    };
+    if range.first.row > extent.last.row {
+        return Some(None);
+    }
+    range.last.row = range.last.row.min(extent.last.row);
+    let columns = sheet
+        .render_child("dimension")
+        .ok()?
+        .and_then(|dimension| dimension.tag.get("ref"))
+        .and_then(|reference| CellRange::parse(&reference))
+        .map(|used| used.last.column);
+    if let Some(last) = columns {
+        if range.first.column > last {
+            return Some(None);
+        }
+        range.last.column = range.last.column.min(last);
+    }
+    Some(Some(range))
+}
+
+/// The rows and columns of `range` that `sheet` hides, by hand, by a group
+/// or by a filter; under `zeroHeight` a row the sheet does not write too.
+fn hidden_lines(sheet: &Worksheet<'_>, range: &CellRange) -> (BTreeSet<u32>, BTreeSet<u32>) {
+    let (first, last) = (range.first.row, range.last.row);
+    let written = sheet
+        .row_dimensions_in(first, last, true)
+        .unwrap_or_default();
+    let mut rows: BTreeSet<u32> = written
+        .iter()
+        .filter(|row| row.hidden)
+        .map(|row| row.row)
+        .collect();
+    if sheet.sheet_format().is_ok_and(|format| format.zero_height) {
+        let shown: BTreeSet<u32> = written
+            .iter()
+            .filter(|row| !row.hidden)
+            .map(|row| row.row)
+            .collect();
+        rows.extend((first..=last).filter(|row| !shown.contains(row)));
+    }
+    let mut columns = BTreeSet::new();
+    for run in sheet
+        .column_dimensions()
+        .unwrap_or_default()
+        .iter()
+        .filter(|run| run.hidden)
+    {
+        columns.extend(run.first.max(range.first.column)..=run.last.min(range.last.column));
+    }
+    (rows, columns)
 }

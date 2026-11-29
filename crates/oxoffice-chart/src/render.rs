@@ -3738,6 +3738,24 @@ fn filled_and_stroked_path(path: Path, color: Color) -> PositionedElement {
     })
 }
 
+/// A chart drawn in 400 by 300 points with the deterministic fonts, for tests.
+#[cfg(test)]
+pub(super) fn render_for_test(space: &CT_ChartSpace) -> Result<GroupElement> {
+    let bounds = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 300.0,
+    };
+    render_chart(
+        space,
+        bounds,
+        &CT_OfficeStyleSheet::office_default(),
+        &ColorMap::default(),
+        &mut FontManager::new_deterministic().unwrap(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3766,21 +3784,7 @@ mod tests {
     }
 
     fn label_texts(space: &CT_ChartSpace) -> BTreeSet<String> {
-        let mut fonts = FontManager::new_deterministic().unwrap();
-        let bounds = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 400.0,
-            height: 300.0,
-        };
-        let group = render_chart(
-            space,
-            bounds,
-            &CT_OfficeStyleSheet::office_default(),
-            &ColorMap::default(),
-            &mut fonts,
-        )
-        .unwrap();
+        let group = render_for_test(space).unwrap();
         let mut texts = BTreeSet::new();
         let mut stack = vec![&group];
         while let Some(group) = stack.pop() {
@@ -3797,39 +3801,61 @@ mod tests {
         texts
     }
 
+    /// `xml` with the `c:axPos` of its `axis` element (`catAx` or `valAx`) set.
+    fn with_axis_position(xml: &str, axis: &str, position: &str) -> String {
+        let at = xml.find(&format!("<c:{axis}")).unwrap();
+        let tag = at + xml[at..].find("<c:axPos val=\"").unwrap() + "<c:axPos val=\"".len();
+        let end = tag + xml[tag..].find('"').unwrap();
+        format!("{}{position}{}", &xml[..tag], &xml[end..])
+    }
+
     #[test]
-    fn the_axes_of_a_column_chart_stay_where_its_direction_puts_them() {
-        // openpyxl writes `axPos` `l` for both axes of a column chart.
-        let drawn = |xml: &str| {
-            let mut fonts = FontManager::new_deterministic().unwrap();
-            let bounds = Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 400.0,
-                height: 300.0,
-            };
-            let space = CT_ChartSpace::from_xml(xml.as_bytes()).unwrap();
-            let chart = render_chart(
-                &space,
-                bounds,
-                &CT_OfficeStyleSheet::office_default(),
-                &ColorMap::default(),
-                &mut fonts,
-            );
-            format!("{:?}", chart.unwrap())
-        };
+    fn the_axes_of_a_bar_line_or_area_chart_follow_the_direction_of_the_plot() {
+        // (kind, horizontal bars, `axPos` of the category and value axes as
+        // written, as Excel draws them): openpyxl writes `l` for both axes of
+        // a column chart; an axis already on a side of its family stays.
+        let rows = [
+            (ChartKind::Bar, false, ("l", "l"), ("b", "l")),
+            (ChartKind::Bar, true, ("b", "l"), ("l", "b")),
+            (ChartKind::Bar, true, ("r", "t"), ("r", "t")),
+            (ChartKind::Line, false, ("l", "l"), ("b", "l")),
+            (ChartKind::Area, false, ("t", "r"), ("t", "r")),
+        ];
         let data = ChartData {
             categories: vec!["One".into(), "Two".into()],
             series: vec![("Low".into(), vec![1.0, 2.0])],
             ..ChartData::default()
         };
-        let (xml, _) = authored_chart_parts(ChartKind::Bar, &data, "rId1").unwrap();
-        let xml = String::from_utf8(xml).unwrap();
-        assert!(xml.contains("<c:axPos val=\"b\"/>"));
-        assert_eq!(
-            drawn(&xml),
-            drawn(&xml.replace("<c:axPos val=\"b\"/>", "<c:axPos val=\"l\"/>"))
-        );
+        let drawn = |xml: &str| format!("{:?}", render_for_test(&space(xml)).unwrap());
+        for (kind, horizontal, written, drawn_as) in rows {
+            let (xml, _) = authored_chart_parts(kind, &data, "rId1").unwrap();
+            let mut xml = String::from_utf8(xml).unwrap();
+            if horizontal {
+                xml = xml.replace("<c:barDir val=\"col\"/>", "<c:barDir val=\"bar\"/>");
+            }
+            let at = |(category, value): (&str, &str)| {
+                let xml = with_axis_position(&xml, "catAx", category);
+                with_axis_position(&xml, "valAx", value)
+            };
+            let what = format!("{kind:?} horizontal {horizontal}, {written:?}");
+            // Where the axes go...
+            let chart = space(&at(written));
+            let plot = &chart.chart.plot_area.plots().unwrap()[0];
+            let mut axes = chart.chart.plot_area.axes().unwrap();
+            orient_axes(plot, &mut axes);
+            let place = |kind| axes.iter().find(|axis| axis.kind == kind).unwrap().position;
+            let expected = |letter: &str| match letter {
+                "b" => AxisPosition::Bottom,
+                "l" => AxisPosition::Left,
+                "r" => AxisPosition::Right,
+                _ => AxisPosition::Top,
+            };
+            assert_eq!(place(AxisKind::Category), expected(drawn_as.0), "{what}");
+            assert_eq!(place(AxisKind::Value), expected(drawn_as.1), "{what}");
+            // ... and that the render takes them there (not `assert_eq!`: a
+            // failure would print both drawings).
+            assert!(drawn(&at(written)) == drawn(&at(drawn_as)), "{what}");
+        }
     }
 
     #[test]

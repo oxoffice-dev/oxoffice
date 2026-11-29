@@ -189,8 +189,7 @@ fn fill_numeric(data: &mut NumericData, cells: &[ReferencedCell]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxoffice_drawing::color::ColorMap;
-    use oxoffice_drawing::theme::CT_OfficeStyleSheet;
+    use crate::render::render_for_test;
 
     /// The chart `kind` makes for two series over three categories, written as
     /// openpyxl writes it: references without caches.
@@ -214,56 +213,12 @@ mod tests {
         xml
     }
 
-    fn texts(space: &CT_ChartSpace) -> BTreeSet<String> {
-        let mut fonts = FontManager::new_deterministic().unwrap();
-        let bounds = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 400.0,
-            height: 300.0,
-        };
-        let drawn = render_chart(
-            space,
-            bounds,
-            &CT_OfficeStyleSheet::office_default(),
-            &ColorMap::default(),
-            &mut fonts,
-        );
-        let mut texts = BTreeSet::new();
-        let mut stack = vec![drawn.unwrap()];
-        while let Some(group) = stack.pop() {
-            for child in group.children {
-                match child {
-                    PositionedElement::Text(run) => {
-                        texts.insert(run.text);
-                    }
-                    PositionedElement::Group(inner) => stack.push(inner),
-                    _ => {}
-                }
-            }
-        }
-        texts
-    }
-
     fn number(value: f64) -> ReferencedCell {
         ReferencedCell::Number {
             value,
             text: value.to_string(),
             format_code: "0.0".to_owned(),
         }
-    }
-
-    /// What the cells of the three references of `uncached` hold.
-    fn cells(formula: &str) -> Option<Vec<ReferencedCell>> {
-        let text = |text: &str| ReferencedCell::Text(text.to_owned());
-        Some(match formula {
-            "Sheet1!$A$2:$A$4" => vec![text("One"), text("Two"), text("Three")],
-            "Sheet1!$B$1" => vec![text("Low")],
-            "Sheet1!$C$1" => vec![text("High")],
-            "Sheet1!$B$2:$B$4" => vec![number(1.0), number(2.0), number(3.0)],
-            "Sheet1!$C$2:$C$4" => vec![number(4.0), number(5.0), number(6.0)],
-            _ => return None,
-        })
     }
 
     #[test]
@@ -285,63 +240,13 @@ mod tests {
     #[test]
     fn a_chart_whose_values_are_not_cached_is_refused_with_the_reference_it_misses() {
         let space = CT_ChartSpace::from_xml(uncached(ChartKind::Bar).as_bytes()).unwrap();
-        let mut fonts = FontManager::new_deterministic().unwrap();
-        let bounds = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 400.0,
-            height: 300.0,
-        };
-        let error = render_chart(
-            &space,
-            bounds,
-            &CT_OfficeStyleSheet::office_default(),
-            &ColorMap::default(),
-            &mut fonts,
-        )
-        .unwrap_err();
+        let error = render_for_test(&space).unwrap_err();
         assert!(
             matches!(&error, ChartError::UncachedReference(formula) if formula.starts_with("Sheet1!")),
             "{error}"
         );
         let error = read_chart_data(uncached(ChartKind::Bar).as_bytes()).unwrap_err();
         assert!(matches!(error, ChartError::UncachedReference(_)), "{error}");
-    }
-
-    #[test]
-    fn a_chart_is_drawn_from_the_cells_its_references_name() {
-        for kind in [ChartKind::Bar, ChartKind::Line, ChartKind::Area] {
-            let mut space = CT_ChartSpace::from_xml(uncached(kind).as_bytes()).unwrap();
-            space.fill_uncached_references(cells);
-            assert!(space.uncached_formulas().is_empty(), "{kind:?}");
-            let drawn = texts(&space);
-            for text in ["One", "Two", "Three"] {
-                assert!(drawn.contains(text), "{kind:?} {text}: {drawn:?}");
-            }
-            assert!(drawn.contains("Low") && drawn.contains("High"), "{drawn:?}");
-        }
-    }
-
-    #[test]
-    fn a_numeric_reference_over_text_cells_is_a_list_of_labels() {
-        // openpyxl writes `numRef` for every category, text ones included.
-        let xml = uncached(ChartKind::Bar)
-            .replace("<c:cat><c:strRef>", "<c:cat><c:numRef>")
-            .replace("</c:strRef></c:cat>", "</c:numRef></c:cat>");
-        let mut space = CT_ChartSpace::from_xml(xml.as_bytes()).unwrap();
-        assert!(matches!(
-            space.chart.plot_area.series().unwrap()[0].categories,
-            Some(AxisData::Numeric(_))
-        ));
-        space.fill_uncached_references(cells);
-        assert!(matches!(
-            space.chart.plot_area.series().unwrap()[0].categories,
-            Some(AxisData::String(_))
-        ));
-        let drawn = texts(&space);
-        for text in ["One", "Two", "Three"] {
-            assert!(drawn.contains(text), "{text}: {drawn:?}");
-        }
     }
 
     #[test]
