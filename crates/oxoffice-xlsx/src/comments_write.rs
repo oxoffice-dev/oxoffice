@@ -160,12 +160,18 @@ impl NoteGrid {
         let read = sheet.read();
         let format = read.sheet_format()?;
         let digit = sheet.workbook.digit_pixels();
+        // Sorted, so that a box crossing many rows (a sheet whose unwritten
+        // rows are hidden) looks each one up by a binary search.
+        let mut columns = read.column_dimensions()?;
+        columns.sort_by_key(|run| run.first);
+        let mut rows = read.row_dimensions()?;
+        rows.sort_by_key(|run| run.row);
         Ok(NoteGrid {
             digit,
             default_column: character_pixels(format.default_column_width, digit),
-            columns: read.column_dimensions()?,
+            columns,
             default_row: point_pixels(format.default_row_height),
-            rows: read.row_dimensions()?,
+            rows,
             zero_height: format.zero_height,
         })
     }
@@ -174,10 +180,11 @@ impl NoteGrid {
         let Ok(column) = u32::try_from(column) else {
             return 0;
         };
-        match self
-            .columns
-            .iter()
-            .find(|run| (run.first..=run.last).contains(&column))
+        let at = self.columns.partition_point(|run| run.first <= column);
+        match at
+            .checked_sub(1)
+            .map(|at| &self.columns[at])
+            .filter(|run| column <= run.last)
         {
             Some(run) if run.hidden => 0,
             Some(run) => run.stored_width.map_or(self.default_column, |stored| {
@@ -191,10 +198,11 @@ impl NoteGrid {
         let Ok(row) = u32::try_from(row) else {
             return 0;
         };
-        match self
-            .rows
-            .iter()
-            .find(|run| (run.row..=run.last).contains(&row))
+        let at = self.rows.partition_point(|run| run.row <= row);
+        match at
+            .checked_sub(1)
+            .map(|at| &self.rows[at])
+            .filter(|run| row <= run.last)
         {
             Some(run) if run.hidden => 0,
             Some(run) => run.height.map_or(self.default_row, point_pixels),
@@ -895,18 +903,46 @@ impl Operation<'_> {
         };
         let (width, height) = size;
         let mut edits = Vec::new();
-        if let Some((range, style)) = vml::shape_style(&drawing.bytes, &shape) {
-            edits.push((range, vml::sized_style(&style, width, height).into_bytes()));
+        // A shape another producer wrote without a style or an anchor gets
+        // them: Excel draws the box from the anchor, others from the style.
+        let (style_at, anchor_at) = vml::insertion_points(&drawing.bytes, &shape);
+        match vml::shape_style(&drawing.bytes, &shape) {
+            Some((range, style)) => {
+                edits.push((range, vml::sized_style(&style, width, height).into_bytes()));
+            }
+            None => {
+                let at = style_at.expect("a shape has a start tag");
+                let style = format!(" style='{}'", vml::sized_style("", width, height));
+                edits.push((at..at, style.into_bytes()));
+            }
         }
-        if let Some((range, numbers)) = &shape.anchor {
-            let pixels = |points: f64| (points * 4.0 / 3.0).round() as i64;
-            let anchor = vml::span_anchor(
-                (numbers[0], numbers[1], numbers[2], numbers[3]),
-                (pixels(width), pixels(height)),
-                |column| grid.column_pixels(column),
-                |row| grid.row_pixels(row),
-            );
-            edits.push((range.clone(), vml::write_anchor(&anchor).into_bytes()));
+        let start = shape.anchor.as_ref().map_or_else(
+            || {
+                let numbers = vml::note_anchor(cell.row, cell.column);
+                (numbers[0], numbers[1], numbers[2], numbers[3])
+            },
+            |(_, numbers)| (numbers[0], numbers[1], numbers[2], numbers[3]),
+        );
+        let pixels = |points: f64| (points * 4.0 / 3.0).round() as i64;
+        let anchor = vml::write_anchor(&vml::span_anchor(
+            start,
+            (pixels(width), pixels(height)),
+            |column| grid.column_pixels(column),
+            |row| grid.row_pixels(row),
+        ));
+        match (&shape.anchor, anchor_at) {
+            (Some((range, _)), _) => edits.push((range.clone(), anchor.into_bytes())),
+            (None, Some(at)) => {
+                edits.push((
+                    at..at,
+                    format!("<x:Anchor>{anchor}</x:Anchor>").into_bytes(),
+                ));
+            }
+            (None, None) => {
+                return Err(Error::Refused(format!(
+                    "the shape of the note on {cell} has no client data to hold its box"
+                )));
+            }
         }
         drawing.bytes = splice_ranges(&drawing.bytes, edits);
         Ok(())

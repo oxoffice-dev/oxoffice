@@ -391,6 +391,28 @@ pub fn shape_style(xml: &[u8], shape: &Shape) -> Option<(Range<usize>, String)> 
     None
 }
 
+/// Where a shape that lacks them takes a `style` attribute (just after its
+/// tag name) and an `x:Anchor` (just after the start tag of its
+/// `x:ClientData`; `None` when that element is empty or missing).
+pub fn insertion_points(xml: &[u8], shape: &Shape) -> (Option<usize>, Option<usize>) {
+    let Some(text) = std::str::from_utf8(xml)
+        .ok()
+        .and_then(|text| text.get(shape.range.clone()))
+    else {
+        return (None, None);
+    };
+    let found = tags(text);
+    let base = shape.range.start;
+    let style = found
+        .first()
+        .map(|open| base + open.start + 1 + open.name.len());
+    let anchor = found
+        .iter()
+        .find(|tag| !tag.closing && !tag.self_closing && local(tag.name) == "ClientData")
+        .map(|tag| base + tag.end);
+    (style, anchor)
+}
+
 /// `style` with its `width` and `height` set to these points, the other
 /// declarations kept in their order; added after `margin-top` (or at the
 /// end) when it writes none.
@@ -729,6 +751,15 @@ mod size_tests {
         assert_eq!(anchor, [1, 0, 0, 0, 3, 36, 0, 10]);
         let anchor = span_anchor((16_382, 0, 0, 0), (1000, 10), |_| 64, |_| 20);
         assert_eq!(anchor[4..6], [16_383, 64]);
+    }
+
+    #[test]
+    fn a_shape_without_style_or_anchor_has_places_for_them() {
+        let xml = "<xml><v:shape id=\"a\"><x:ClientData ObjectType=\"Note\"><x:Row>0</x:Row></x:ClientData></v:shape></xml>";
+        let shape = shapes(xml.as_bytes()).remove(0);
+        let (style, anchor) = insertion_points(xml.as_bytes(), &shape);
+        assert_eq!(&xml[..style.unwrap()], "<xml><v:shape");
+        assert!(xml[..anchor.unwrap()].ends_with("ObjectType=\"Note\">"));
     }
 
     #[test]

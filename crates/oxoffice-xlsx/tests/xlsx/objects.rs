@@ -794,7 +794,7 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
         s.font_color = Some("9C0006".to_owned());
         s.fill = Some("FFC7CE".to_owned());
     });
-    let cases: [(&str, &str, Rule, StylePatch, &str); 14] = [
+    let cases: [(&str, &str, Rule, StylePatch, &str); 16] = [
         (
             "a value against a bound",
             "B2:B10",
@@ -936,6 +936,32 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
             },
             StylePatch::default(),
             r#"<dataBar><cfvo type="num" val="0"/><cfvo type="max"/><color rgb="FF8EA9DB"/></dataBar>"#,
+        ),
+        (
+            "a data bar from a formula to a cell Excel writes under num",
+            "B2:B10",
+            Rule::DataBar {
+                color: "8EA9DB".to_owned(),
+                threshold_type: "formula".to_owned(),
+                thresholds: vec!["MIN($B$2:$B$10)/2".to_owned(), "max".to_owned()],
+            },
+            StylePatch::default(),
+            r#"<dataBar><cfvo type="formula" val="MIN($B$2:$B$10)/2"/><cfvo type="max"/>"#,
+        ),
+        (
+            "a colour scale whose middle is the value of a cell",
+            "B2:B10",
+            Rule::ColorScale {
+                colors: vec![
+                    "63BE7B".to_owned(),
+                    "FFFFFF".to_owned(),
+                    "F8696B".to_owned(),
+                ],
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["min".to_owned(), "=$C$1".to_owned(), "max".to_owned()],
+            },
+            StylePatch::default(),
+            r#"<colorScale><cfvo type="min"/><cfvo type="num" val="$C$1"/><cfvo type="max"/>"#,
         ),
         (
             "a data bar with Excel's default anchors",
@@ -1083,7 +1109,37 @@ fn a_conditional_format_excel_would_repair_is_refused_with_nothing_changed() {
                 thresholds: vec!["0".to_owned(), "one".to_owned()],
             },
             StylePatch::default(),
-            "a num threshold is a number",
+            "a num threshold is a finite number",
+        ),
+        (
+            "a number threshold that is not finite",
+            Rule::DataBar {
+                color: "FF0000".to_owned(),
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["NaN".to_owned(), "1e400".to_owned()],
+            },
+            StylePatch::default(),
+            "a num threshold is a finite number",
+        ),
+        (
+            "an empty formula threshold",
+            Rule::DataBar {
+                color: "FF0000".to_owned(),
+                threshold_type: "formula".to_owned(),
+                thresholds: vec!["=".to_owned(), "max".to_owned()],
+            },
+            StylePatch::default(),
+            "needs a formula",
+        ),
+        (
+            "a formula threshold Excel would not read",
+            Rule::ColorScale {
+                colors: vec!["FF0000".to_owned(), "00FF00".to_owned()],
+                threshold_type: "formula".to_owned(),
+                thresholds: vec!["=SUM(".to_owned(), "max".to_owned()],
+            },
+            StylePatch::default(),
+            "is not a formula Excel reads",
         ),
         (
             "a formula Excel would not read",
@@ -1793,6 +1849,6 @@ fn an_icon_set_threshold_that_is_no_number_is_refused() {
         data.add_conditional_format("B2:B4", rule, StylePatch::default())
             .unwrap_err()
             .to_string()
-            .contains("is a number")
+            .contains("is a finite number")
     );
 }

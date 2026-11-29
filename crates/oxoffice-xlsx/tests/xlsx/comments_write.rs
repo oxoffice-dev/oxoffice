@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use oxoffice_xlsx::{DateTime, Workbook};
 
-use crate::support::{corpus_bytes, package_parts};
+use crate::support::{corpus_bytes, package_parts, zip_of};
 
 fn at(hour: u32, minute: u32) -> Option<DateTime> {
     Some(DateTime {
@@ -583,4 +583,84 @@ fn read_sheet(workbook: &Workbook, name: &str) -> Vec<String> {
             )
         })
         .collect()
+}
+
+#[test]
+fn a_note_box_skips_hidden_columns_and_rows_and_the_rows_a_sheet_hides_by_default() {
+    let mut workbook = Workbook::new();
+    let name = workbook.sheets().next().unwrap().name().to_owned();
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.add_note("A2", "Ann", "Hidden around").unwrap();
+    ws.hide_columns("C:D").unwrap();
+    ws.hide_rows("3:4").unwrap();
+    // 150 by 45 points are 200 by 60 pixels. Across: 49 of B, C and D
+    // hidden, 64 of E, 64 of F, 23 of G. Down: 10 of row 1, 20 of row 2,
+    // rows 3 and 4 hidden, 20 of row 5, 10 of row 6.
+    ws.set_note_size("A2", 150.0, 45.0).unwrap();
+    let vml = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    assert_eq!(note_box(&vml, 1).1, "1, 15, 0, 10, 6, 23, 5, 10");
+
+    // A sheet that hides the rows it does not write (zeroHeight): only rows
+    // 1 to 3 and 5 are written, so row 4 counts 0 and the box ends in row 5.
+    let mut workbook = Workbook::new();
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.add_note("A2", "Ann", "Zero height").unwrap();
+    ws.set_row_height("1:3", 15.0).unwrap();
+    ws.set_row_height("5", 15.0).unwrap();
+    let mut parts = package_parts(&workbook.to_bytes().unwrap());
+    let sheet = String::from_utf8(parts["xl/worksheets/sheet1.xml"].clone()).unwrap();
+    let at = sheet.find("<sheetFormatPr ").unwrap() + "<sheetFormatPr ".len();
+    let sheet = format!("{}zeroHeight=\"1\" {}", &sheet[..at], &sheet[at..]);
+    parts.insert("xl/worksheets/sheet1.xml".to_owned(), sheet.into_bytes());
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    assert!(
+        workbook
+            .sheet(&name)
+            .unwrap()
+            .sheet_format()
+            .unwrap()
+            .zero_height
+    );
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.set_note_size("A2", 96.0, 45.0).unwrap();
+    let vml = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    assert_eq!(note_box(&vml, 1).1, "1, 15, 0, 10, 3, 15, 4, 10");
+}
+
+#[test]
+fn a_note_shape_without_style_or_anchor_gets_both_when_sized() {
+    let mut workbook = Workbook::new();
+    let name = workbook.sheets().next().unwrap().name().to_owned();
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.add_note("A2", "Ann", "From elsewhere").unwrap();
+    // The shape as a producer that writes neither (openpyxl writes no anchor).
+    let mut parts = package_parts(&workbook.to_bytes().unwrap());
+    let vml = String::from_utf8(parts["xl/drawings/vmlDrawing1.vml"].clone()).unwrap();
+    let style_start = vml.find(" style='").unwrap();
+    let style_end = style_start + 8 + vml[style_start + 8..].find('\'').unwrap() + 1;
+    let vml = format!("{}{}", &vml[..style_start], &vml[style_end..]);
+    let anchor_start = vml.find("<x:Anchor>").unwrap();
+    let anchor_end = vml.find("</x:Anchor>").unwrap() + "</x:Anchor>".len();
+    let vml = format!("{}{}", &vml[..anchor_start], &vml[anchor_end..]);
+    assert!(!vml.contains("style='position") && !vml.contains("x:Anchor"));
+    parts.insert("xl/drawings/vmlDrawing1.vml".to_owned(), vml.into_bytes());
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.set_note_size("A2", 300.0, 150.0).unwrap();
+    let vml = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    assert_eq!(
+        note_box(&vml, 1),
+        (
+            "width:300pt;height:150pt".to_owned(),
+            "1, 15, 0, 10, 7, 31, 10, 10".to_owned()
+        )
+    );
 }

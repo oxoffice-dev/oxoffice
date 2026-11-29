@@ -187,14 +187,55 @@ fn check_threshold_type(threshold_type: &str) -> Result<()> {
     }
 }
 
-/// A threshold of `threshold_type` is a number, unless it is a formula.
-fn check_threshold(threshold_type: &str, value: &str) -> Result<()> {
-    if threshold_type != "formula" && value.trim().parse::<f64>().is_err() {
-        return Err(Error::InvalidArgument(format!(
-            "a {threshold_type} threshold is a number, not {value:?}"
-        )));
+/// A finite number, as a threshold writes it.
+fn finite(value: &str) -> Option<&str> {
+    let value = value.trim();
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())
+        .map(|_| value)
+}
+
+/// The `val` a threshold of `threshold_type` writes: a formula as Excel
+/// stores it (refused when Excel would not read it); for a numeric type a
+/// finite number, or a reference or formula that starts with `=` (Excel
+/// writes `$B$1` under `num` when one types `=$B$1`).
+fn stored_threshold(threshold_type: &str, value: &str) -> Result<String> {
+    let formula = |text: &str| {
+        let body = text.strip_prefix('=').unwrap_or(text);
+        if body.trim().is_empty() {
+            return Err(Error::InvalidArgument(format!(
+                "a {threshold_type} threshold needs a formula, not {value:?}"
+            )));
+        }
+        stored(text)
+    };
+    if threshold_type == "formula" {
+        return formula(value);
     }
-    Ok(())
+    if let Some(number) = finite(value) {
+        return Ok(number.to_owned());
+    }
+    if value.trim_start().starts_with('=') {
+        return formula(value.trim_start());
+    }
+    Err(Error::InvalidArgument(format!(
+        "a {threshold_type} threshold is a finite number or a formula that starts with =, not {value:?}"
+    )))
+}
+
+/// A threshold as [`stored_threshold`] takes it back: a formula as
+/// displayed; under a numeric type a number as written, anything else with
+/// its `=`.
+fn displayed_threshold(threshold_type: &str, value: &str) -> String {
+    if threshold_type == "formula" {
+        to_displayed(value)
+    } else if finite(value).is_some() {
+        value.to_owned()
+    } else {
+        format!("={}", to_displayed(value))
+    }
 }
 
 /// A `cfvo` of `kind`, with its value.
@@ -252,12 +293,7 @@ fn anchors(
                 }
                 return Ok((kind, None));
             }
-            check_threshold(threshold_type, value)?;
-            let value = if threshold_type == "formula" {
-                value.strip_prefix('=').unwrap_or(value).to_owned()
-            } else {
-                value.trim().to_owned()
-            };
+            let value = stored_threshold(threshold_type, value)?;
             Ok((threshold_type.to_owned(), Some(value)))
         })
         .collect()
@@ -461,22 +497,18 @@ fn rule_element(
                     thresholds.len()
                 )));
             }
-            for value in thresholds {
-                check_threshold(threshold_type, value)?;
-            }
+            let thresholds = thresholds
+                .iter()
+                .map(|value| stored_threshold(threshold_type, value))
+                .collect::<Result<Vec<_>>>()?;
             let mut set = Element::new(&qualified(prefix, "iconSet"));
             set.tag.set("iconSet", Some(name));
             set.tag.set("showValue", (!show_value).then_some("0"));
             set.tag.set("reverse", reverse.then_some("1"));
             let first = Some(("percent", "0".to_owned()));
-            let others = thresholds.iter().map(|value| {
-                let value = if threshold_type == "formula" {
-                    value.strip_prefix('=').unwrap_or(value).to_owned()
-                } else {
-                    value.clone()
-                };
-                (threshold_type.as_str(), value)
-            });
+            let others = thresholds
+                .into_iter()
+                .map(|value| (threshold_type.as_str(), value));
             for (kind, value) in first.into_iter().chain(others) {
                 let mut cfvo = Element::new(&qualified(prefix, "cfvo"));
                 cfvo.tag.set("type", Some(kind));
@@ -642,7 +674,10 @@ fn read_rule(rule: &Element) -> Rule {
                 Rule::IconSet {
                     icons,
                     threshold_type: kind,
-                    thresholds: cfvos[1..].iter().map(|(_, value)| value.clone()).collect(),
+                    thresholds: cfvos[1..]
+                        .iter()
+                        .map(|(kind, value)| displayed_threshold(kind, value))
+                        .collect(),
                     reverse: set.tag.bool("reverse").unwrap_or(false),
                     show_value: set.tag.bool("showValue").unwrap_or(true),
                 }
@@ -696,7 +731,7 @@ fn read_anchors(
                     return None;
                 }
                 threshold_type = Some(kind.clone());
-                thresholds.push(value.unwrap_or_default());
+                thresholds.push(displayed_threshold(known, &value?));
             }
             _ => return None,
         }
@@ -1208,6 +1243,24 @@ mod tests {
         );
         let inner_max = scale(r#"<cfvo type="min"/><cfvo type="max"/><cfvo type="max"/>"#);
         assert!(matches!(inner_max, Rule::Other { .. }));
+        let no_value = scale(r#"<cfvo type="min"/><cfvo type="num"/><cfvo type="max"/>"#);
+        assert!(matches!(no_value, Rule::Other { .. }));
+    }
+
+    #[test]
+    fn a_threshold_excel_writes_as_a_reference_reads_as_a_formula_the_writer_takes() {
+        let reference =
+            scale(r#"<cfvo type="min"/><cfvo type="num" val="$B$1"/><cfvo type="max"/>"#);
+        assert_eq!(
+            anchors_of(&reference),
+            Some(("num", vec!["min", "=$B$1", "max"]))
+        );
+        assert_eq!(stored_threshold("num", "=$B$1").unwrap(), "$B$1");
+        assert_eq!(stored_threshold("num", " 0.5 ").unwrap(), "0.5");
+        assert_eq!(stored_threshold("formula", "=$B$1*2").unwrap(), "$B$1*2");
+        for bad in ["NaN", "inf", "1e400", "", "abc"] {
+            assert!(stored_threshold("num", bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

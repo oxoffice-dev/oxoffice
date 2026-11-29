@@ -27,9 +27,13 @@ Two gaps met while moving a workbook writer from openpyxl
   default `percent`, else the call is refused (a type with no values says nothing).
 - Otherwise one threshold per colour for a scale, two for a bar, all of `threshold_type` (`num`, `percent`,
   `percentile`, `formula`). The first may be `min` and the last `max` (Excel's lowest and highest value), which writes
-  the common mixed anchors (`min / num 0 / max`, a bar from `num 0` to `max`). A count that does not match, `min` or
-  `max` elsewhere, a value that is not a number for a numeric type are refused.
-- Reading fills them back: empty when the anchors are exactly the defaults, else the list with `min` / `max` at the ends.
+  the common mixed anchors (`min / num 0 / max`, a bar from `num 0` to `max`). A numeric type takes a finite number, or
+  a reference or formula that starts with `=` (Excel writes `<cfvo type="num" val="$B$1"/>` when one types `=$B$1`);
+  a `formula` threshold is checked and stored as `Rule::Expression` is. A count that does not match, `min` or `max`
+  elsewhere, `NaN` or an infinity, an empty formula or one Excel would not read are refused. Icon sets share the same
+  checks.
+- Reading fills them back: empty when the anchors are exactly the defaults, else the list with `min` / `max` at the ends
+  and a reference under a numeric type with its `=`, so that what is read writes back.
   A scale or bar whose typed anchors mix types (`num` and `percentile` in one scale) reads as `Other`, kept verbatim,
   rather than as a scale with the wrong anchors.
 - The CLI edit map takes `thresholds` and `threshold_type` on `colorScale` and `dataBar` and lists them in `inspect`;
@@ -39,7 +43,7 @@ Two gaps met while moving a workbook writer from openpyxl
 **Note size.** A new `WorksheetMut::set_note_size(cell, width, height)`, in points, resizes the box of the note on a
 cell (a note, or the note copy of a thread): it writes `width` and `height` in the shape's style and an `x:Anchor` that
 covers that size from the box's top-left corner, measured on the sheet's column widths and row heights (hidden ones
-count 0). The anchor is what Excel draws from, so dropping it (openpyxl, the issue's workaround) is not done: other
+count 0). A shape another producer wrote without a style or an anchor gets them. The anchor is what Excel draws from, so dropping it (openpyxl, the issue's workaround) is not done: other
 edits (sorting, inserted rows, tables) move notes by their anchor. A cell with no note is refused; a size not above 0
 or above 4000 points is refused.
 
