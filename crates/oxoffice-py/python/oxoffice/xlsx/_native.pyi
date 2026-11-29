@@ -582,6 +582,10 @@ class Worksheet:
         text_rotation: int | None = None,
         reading_order: int | None = None,
         number_format: str | None = None,
+        font_vertical_align: Literal["superscript", "subscript", "baseline"] | None = None,
+        locked: bool | None = None,
+        hidden: bool | None = None,
+        reset: Sequence[Literal["font", "fill", "border", "alignment", "protection", "number_format"]] | None = None,
     ) -> None:
         """Changes the parts of the style of every cell of ``range`` that are given; ``None`` leaves one as it is.
 
@@ -595,10 +599,30 @@ class Worksheet:
         it makes it left, as Excel's Increase Indent does), ``text_rotation`` 0-180 degrees (as the alignment reads
         it) or 255 for vertical text, ``reading_order`` 0, 1 or 2, ``shrink_to_fit`` a flag (Excel takes it or
         ``wrap_text``: one written on takes the other off, both on is refused). ``border_diagonal="none"`` clears
-        the directions too. Identical style records
+        the directions too. ``font_vertical_align`` is ``"superscript"``, ``"subscript"`` or ``"baseline"`` (neither);
+        ``locked`` and ``hidden`` are the protection of the cell, which counts once the sheet is protected.
+
+        Parts go back to their default: ``fill="none"`` takes the fill away, ``font_color="auto"`` puts Excel's
+        automatic colour back, and ``reset`` is a list of whole parts (``"font"``, ``"fill"``, ``"border"``,
+        ``"alignment"``, ``"protection"``, ``"number_format"``) put back to the workbook's default (its first font,
+        fill and border, no alignment, a locked cell, General) before the other keys of the call are written, so
+        ``reset=["alignment"], horizontal="center"`` replaces the alignment. The cell's named style stays. A
+        conditional format takes none of these. Identical style records
         are reused, others appended. Whole columns (``"A:C"``) or rows (``"2:5"``) take the style themselves, so a cell typed later takes
         it; a range of cells writes at most 1,000,000 of them, whole rows at most 100,000 rows (``XlsxError`` past
         either).
+        """
+
+    def copy_style(self, from_cell: _CellAddress, to_range: str) -> None:
+        """Gives every cell of ``to_range`` the whole style of the cell ``from_cell``.
+
+        ``from_cell`` is ``"A1"`` (this sheet), or ``"Template!A1"`` / ``"'My Sheet'!A1"`` for a cell of another sheet
+        of this workbook; ``to_range`` is a range, whole columns or rows as ``set_style`` takes them. The cells point
+        at the source's style record, so its number format, font, fill, border, alignment, protection, quote prefix
+        and named cell style all come along and no record is added; a source cell the sheet does not write gives
+        its row's or its column's style. Values are not touched, nor are merged ranges and conditional formats,
+        which are not part of a cell's style. A cell of another workbook (``"[Book.xlsx]Sheet1!A1"``) raises
+        ``XlsxError``: a style is copied inside one workbook.
         """
 
     def import_csv(

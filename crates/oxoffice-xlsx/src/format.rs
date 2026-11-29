@@ -35,10 +35,60 @@ pub(crate) const MAX_STYLED_CELLS: u64 = 1_000_000;
 /// The longest number format code Excel reads.
 const MAX_FORMAT_CODE: usize = 255;
 
+/// A part of a cell's style that [`StylePatch::reset`] puts back to the
+/// default of the workbook: its first font, fill and border, no alignment,
+/// no protection (a locked, shown cell), the General number format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StylePart {
+    Font,
+    Fill,
+    Border,
+    Alignment,
+    Protection,
+    NumberFormat,
+}
+
+impl StylePart {
+    /// Every part, in the order the edit map and Python list them.
+    pub const ALL: [StylePart; 6] = [
+        StylePart::Font,
+        StylePart::Fill,
+        StylePart::Border,
+        StylePart::Alignment,
+        StylePart::Protection,
+        StylePart::NumberFormat,
+    ];
+
+    /// The name of the part in `reset`: `font`, `fill`, `border`,
+    /// `alignment`, `protection` or `number_format`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StylePart::Font => "font",
+            StylePart::Fill => "fill",
+            StylePart::Border => "border",
+            StylePart::Alignment => "alignment",
+            StylePart::Protection => "protection",
+            StylePart::NumberFormat => "number_format",
+        }
+    }
+
+    /// The part a name in `reset` stands for.
+    pub fn parse(name: &str) -> Option<StylePart> {
+        StylePart::ALL
+            .into_iter()
+            .find(|part| part.as_str() == name)
+    }
+}
+
 /// The parts of a cell's style an edit changes; `None` leaves a part as it
 /// is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StylePatch {
+    /// Parts put back to their default before the other keys are written,
+    /// so that `reset: [Alignment]` with `horizontal` replaces the whole
+    /// alignment, and `reset: [Fill]` takes the fill away. The cell's named
+    /// style (`xfId`) stays.
+    pub reset: Vec<StylePart>,
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     /// A single underline, or none.
@@ -47,9 +97,13 @@ pub struct StylePatch {
     pub font_name: Option<String>,
     /// In points, 1 to 409.
     pub font_size: Option<f64>,
-    /// `RRGGBB`, with a leading `#` or not.
+    /// `RRGGBB`, with a leading `#` or not; `auto` is Excel's automatic
+    /// colour (`<color auto="1"/>`), what a font has before a colour is
+    /// chosen.
     pub font_color: Option<String>,
-    /// A solid fill of this colour, `RRGGBB`.
+    /// `superscript`, `subscript` or `baseline` (neither).
+    pub font_vertical_align: Option<String>,
+    /// A solid fill of this colour, `RRGGBB`; `none` takes the fill away.
     pub fill: Option<String>,
     /// The style of the four sides of the border: `none`, `thin`, `medium`,
     /// `thick`, `double`, `dashed`, `dotted`, `hair`...
@@ -94,6 +148,11 @@ pub struct StylePatch {
     pub text_rotation: Option<u32>,
     /// 0 from the content, 1 left to right, 2 right to left.
     pub reading_order: Option<u32>,
+    /// Whether protecting the sheet locks the cell (Excel's default).
+    pub locked: Option<bool>,
+    /// Whether protecting the sheet hides the cell's formula in the formula
+    /// bar.
+    pub hidden: Option<bool>,
     /// A number format code (`0.00`, `yyyy-mm-dd`).
     pub number_format: Option<String>,
 }
@@ -109,6 +168,7 @@ const HORIZONTAL: [&str; 8] = [
     "distributed",
 ];
 const VERTICAL: [&str; 5] = ["top", "center", "bottom", "justify", "distributed"];
+const FONT_VERTICAL_ALIGN: [&str; 3] = ["superscript", "subscript", "baseline"];
 const BORDER_STYLES: [&str; 14] = [
     "none",
     "thin",
@@ -195,10 +255,27 @@ impl StylePatch {
         {
             return invalid(format!("a font name has 1 to 31 characters, not {name:?}"));
         }
-        for (color, what) in [(&self.font_color, "font_color"), (&self.fill, "fill")] {
-            if let Some(color) = color {
-                argb(color, what)?;
+        for (color, what, back) in [
+            (&self.font_color, "font_color", "auto"),
+            (&self.fill, "fill", "none"),
+        ] {
+            if let Some(color) = color
+                && color != back
+            {
+                argb(color, what).map_err(|_| {
+                    Error::InvalidArgument(format!(
+                        "{what} is a colour of six hex digits such as \"FF0000\", or \"{back}\", not {color:?}"
+                    ))
+                })?;
             }
+        }
+        if let Some(align) = &self.font_vertical_align
+            && !FONT_VERTICAL_ALIGN.contains(&align.as_str())
+        {
+            return invalid(format!(
+                "{align:?} is not a font vertical alignment: write one of {}",
+                FONT_VERTICAL_ALIGN.join(", ")
+            ));
         }
         self.check_border()?;
         if let Some(horizontal) = &self.horizontal
@@ -377,6 +454,11 @@ impl StylePatch {
             || self.font_name.is_some()
             || self.font_size.is_some()
             || self.font_color.is_some()
+            || self.font_vertical_align.is_some()
+    }
+
+    fn touches_protection(&self) -> bool {
+        self.locked.is_some() || self.hidden.is_some()
     }
 
     fn touches_alignment(&self) -> bool {
@@ -488,6 +570,37 @@ fn meaning(element: &Element) -> Option<Element> {
             Some(_) => {}
         },
         "vertAlign" if val.as_deref() == Some("baseline") => return None,
+        // A cell format's protection says what differs from the default: a
+        // locked cell, its formula shown.
+        "xf" => {
+            element.children = std::mem::take(&mut element.children)
+                .into_iter()
+                .filter_map(|child| match child {
+                    Node::Element(mut protection) if protection.tag.is("protection") => {
+                        for (name, default) in
+                            [("locked", ["1", "true"]), ("hidden", ["0", "false"])]
+                        {
+                            if protection
+                                .tag
+                                .get(name)
+                                .is_some_and(|value| default.contains(&value.as_str()))
+                            {
+                                protection.tag.set(name, None);
+                            }
+                        }
+                        let says_something = protection.children.iter().any(
+                            |child| !matches!(child, Node::Text(text) if text.trim().is_empty()),
+                        ) || protection
+                            .tag
+                            .attributes_except(&[])
+                            .iter()
+                            .any(|(name, _)| name != "xmlns" && !name.starts_with("xmlns:"));
+                        says_something.then_some(Node::Element(protection))
+                    }
+                    other => Some(other),
+                })
+                .collect();
+        }
         "patternFill" if element.tag.get("patternType").is_none() => {
             element.tag.set("patternType", Some("none"));
         }
@@ -635,6 +748,28 @@ impl StyleEditor<'_> {
             }
             xf
         });
+        // What is reset goes back to its default before the keys of the
+        // patch are written over it.
+        for part in &patch.reset {
+            let (attribute, apply) = match part {
+                StylePart::Font => ("fontId", "applyFont"),
+                StylePart::Fill => ("fillId", "applyFill"),
+                StylePart::Border => ("borderId", "applyBorder"),
+                StylePart::NumberFormat => ("numFmtId", "applyNumberFormat"),
+                StylePart::Alignment => {
+                    remove_child(&mut xf, "alignment");
+                    xf.tag.set("applyAlignment", Some("1"));
+                    continue;
+                }
+                StylePart::Protection => {
+                    remove_child(&mut xf, "protection");
+                    xf.tag.set("applyProtection", Some("1"));
+                    continue;
+                }
+            };
+            xf.tag.set(attribute, Some("0"));
+            xf.tag.set(apply, Some("1"));
+        }
         if patch.touches_font() {
             let fonts = self.styles.list(StyleList::Fonts);
             let current = xf.tag.u32("fontId").unwrap_or(0) as usize;
@@ -649,7 +784,11 @@ impl StyleEditor<'_> {
             xf.tag.set("applyFont", Some("1"));
         }
         if let Some(color) = &patch.fill {
-            let fill = self.solid_fill(color);
+            let fill = if color == "none" {
+                self.no_fill()
+            } else {
+                self.solid_fill(color)
+            };
             let id = self.record(StyleList::Fills, fill);
             xf.tag.set("fillId", Some(&id.to_string()));
             xf.tag.set("applyFill", Some("1"));
@@ -721,6 +860,29 @@ impl StyleEditor<'_> {
             }
             xf.tag.set("applyAlignment", Some("1"));
         }
+        if patch.touches_protection() {
+            let mut protection = xf
+                .child("protection")
+                .cloned()
+                .unwrap_or_else(|| self.element("protection"));
+            // A part at its default (locked, shown) is not written.
+            for (name, set, default) in [
+                ("locked", patch.locked, true),
+                ("hidden", patch.hidden, false),
+            ] {
+                if let Some(on) = set {
+                    protection
+                        .tag
+                        .set(name, (on != default).then_some(if on { "1" } else { "0" }));
+                }
+            }
+            if protection.tag.attributes_except(&[]).is_empty() && protection.children.is_empty() {
+                remove_child(&mut xf, "protection");
+            } else {
+                place_child(&mut xf, protection, &XF_ORDER);
+            }
+            xf.tag.set("applyProtection", Some("1"));
+        }
         if let Some(code) = &patch.number_format {
             let id = self.number_format(code);
             xf.tag.set("numFmtId", Some(&id.to_string()));
@@ -743,6 +905,16 @@ impl StyleEditor<'_> {
         {
             return s;
         }
+        // What is put back to the default says what the default format says:
+        // the cell has no style of its own again.
+        if self
+            .styles
+            .list(StyleList::CellXfs)
+            .get(0)
+            .is_some_and(|default| without_apply(default) == without_apply(&xf))
+        {
+            return 0;
+        }
         self.record(StyleList::CellXfs, xf)
     }
 
@@ -764,12 +936,25 @@ impl StyleEditor<'_> {
             sz.tag.set("val", Some(&format_f64(size)));
             place_child(font, sz, &FONT_ORDER);
         }
+        if let Some(align) = &patch.font_vertical_align {
+            if align == "baseline" {
+                remove_child(font, "vertAlign");
+            } else {
+                let mut element = self.element("vertAlign");
+                element.tag.set("val", Some(align));
+                place_child(font, element, &FONT_ORDER);
+            }
+        }
         if let Some(color) = &patch.font_color {
             let mut element = self.element("color");
-            element.tag.set(
-                "rgb",
-                Some(&argb(color, "font_color").expect("a checked colour")),
-            );
+            if color == "auto" {
+                element.tag.set("auto", Some("1"));
+            } else {
+                element.tag.set(
+                    "rgb",
+                    Some(&argb(color, "font_color").expect("a checked colour")),
+                );
+            }
             place_child(font, element, &FONT_ORDER);
         }
         if let Some(name) = &patch.font_name {
@@ -782,6 +967,15 @@ impl StyleEditor<'_> {
                 remove_child(font, local);
             }
         }
+    }
+
+    /// No fill, as the first record of the fills says it.
+    fn no_fill(&self) -> Element {
+        let mut pattern = self.element("patternFill");
+        pattern.tag.set("patternType", Some("none"));
+        let mut fill = self.element("fill");
+        fill.children.push(Node::Element(pattern));
+        fill
     }
 
     /// A solid fill of `color`, as Excel writes one.
@@ -948,12 +1142,38 @@ impl Workbook {
     }
 }
 
+/// The writes that give every cell of `rectangle` a style, refused past
+/// [`MAX_STYLED_CELLS`] cells.
+pub(crate) fn style_writes(rectangle: CellRange, style: StyleChange) -> Result<Vec<CellWrite>> {
+    let count = (u64::from(rectangle.last.row - rectangle.first.row) + 1)
+        * (u64::from(rectangle.last.column - rectangle.first.column) + 1);
+    if count > MAX_STYLED_CELLS {
+        return Err(Error::Refused(format!(
+            "{rectangle} holds {count} cells, and at most {MAX_STYLED_CELLS} are styled at once"
+        )));
+    }
+    let mut writes = Vec::new();
+    for row in rectangle.first.row..=rectangle.last.row {
+        for column in rectangle.first.column..=rectangle.last.column {
+            writes.push(CellWrite {
+                at: CellRef::new(row, column),
+                content: None,
+                date_code: None,
+                style,
+            });
+        }
+    }
+    Ok(writes)
+}
+
 /// What a style edit of whole columns or rows does to each style.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Restyle<'p> {
     Patch(&'p StylePatch),
     /// The default format.
     Clear,
+    /// This cell format record, which the workbook already has.
+    Set(u32),
 }
 
 /// What a style edit of whole columns or rows writes, read before anything
@@ -989,26 +1209,9 @@ impl WorksheetMut<'_> {
         let Some(rectangle) = reference.clipped(None) else {
             return Ok(());
         };
-        let count = (u64::from(rectangle.last.row - rectangle.first.row) + 1)
-            * (u64::from(rectangle.last.column - rectangle.first.column) + 1);
-        if count > MAX_STYLED_CELLS {
-            return Err(Error::Refused(format!(
-                "{rectangle} holds {count} cells, and at most {MAX_STYLED_CELLS} are styled at once"
-            )));
-        }
+        let writes = style_writes(rectangle, StyleChange::Patch)?;
         if *patch == StylePatch::default() {
             return Ok(());
-        }
-        let mut writes = Vec::new();
-        for row in rectangle.first.row..=rectangle.last.row {
-            for column in rectangle.first.column..=rectangle.last.column {
-                writes.push(CellWrite {
-                    at: CellRef::new(row, column),
-                    content: None,
-                    date_code: None,
-                    style: StyleChange::Patch,
-                });
-            }
         }
         self.apply(writes, Region::Cells, Some(patch))
     }
@@ -1149,6 +1352,7 @@ impl WorksheetMut<'_> {
             let new = match restyle {
                 Restyle::Patch(patch) => self.workbook.styled(old, patch)?,
                 Restyle::Clear => 0,
+                Restyle::Set(s) => s,
             };
             map.insert(old, new);
         }

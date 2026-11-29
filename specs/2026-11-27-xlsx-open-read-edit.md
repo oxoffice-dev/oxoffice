@@ -383,7 +383,7 @@ without `-o`. CSV is written and read by hand in the facade (shared by CLI and P
   `family` and `charset`, which would win over it), `font_size`, `font_color`, `fill` (solid, `bgColor indexed="64"` as
   Excel writes it), `border` and `border_color` (the four sides; automatic is `indexed="64"`), `horizontal`, `vertical`,
   `wrap_text`, `number_format`; the keys of one border side and of the other alignment parts came after
-  ([spec](2026-11-29-xlsx-style-border-sides-indent.md)). A style edit of a range of cells writes every cell of it (at most 1,000,000). Whole
+  ([spec](2026-11-29-xlsx-style-border-sides-indent.md)); so did `font_vertical_align`, `locked`, `hidden`, `reset`, `fill="none"`, `font_color="auto"` and `copy_style` ([spec](2026-11-29-xlsx-style-reset-and-copy.md)). A style edit of a range of cells writes every cell of it (at most 1,000,000). Whole
   columns (`A:C`) or rows (`2:5`) take the style themselves, as Excel writes them: the `col` spans (cut as widths cut
   them, keeping width, `hidden` and outline level; a column no span names gets one of the default width,
   `defaultColWidth` or `baseColWidth` rounded up to 8 pixels) or the row (`s`, `customFormat="1"`, a row the sheet lacks

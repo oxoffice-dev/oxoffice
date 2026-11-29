@@ -16,7 +16,7 @@
 
 use oxoffice_xlsx::{
     AutofitOptions, CellInput, CellRange, Clear, DateValue, FormulaOptions, SheetState, Spill,
-    StylePatch, Workbook,
+    StylePart, StylePatch, Workbook,
 };
 use serde_json::{Map, Value};
 
@@ -116,6 +116,8 @@ enum Operation {
     Sort(crate::sort::SortOp),
     /// The grid lines, the tab colour or the page setup of a sheet.
     Setup(crate::sheet_setup::SetupOp),
+    /// The style of a cell given to other cells.
+    CopyStyle(crate::style_copy::CopyStyle),
 }
 
 /// What an entry does to the rows or columns it names.
@@ -236,6 +238,12 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
             operation: Operation::Setup(operation),
         });
     }
+    if let Some(operation) = crate::style_copy::parse(entry)? {
+        return Ok(Edit {
+            sheet: entry_sheet()?,
+            operation: Operation::CopyStyle(operation),
+        });
+    }
     let named: Vec<&str> = OPERATIONS
         .into_iter()
         .filter(|key| entry.contains_key(*key))
@@ -243,7 +251,7 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
     let (operation, allowed): (Operation, &[&str]) = match named.as_slice() {
         [] => {
             return Err(
-                "an entry names its operation: a cell and its value, formula, date or rich_text; a range and its style, number_format or clear; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, freeze, or insert_rows, delete_rows, insert_columns, delete_columns"
+                "an entry names its operation: a cell and its value, formula, date or rich_text; a range and its style, number_format or clear; copy_style and its to; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, freeze, or insert_rows, delete_rows, insert_columns, delete_columns"
                     .to_owned(),
             );
         }
@@ -675,6 +683,10 @@ fn style(value: &Value) -> std::result::Result<StylePatch, String> {
             "indent" => patch.indent = Some(whole(parts, key)?),
             "text_rotation" => patch.text_rotation = Some(whole(parts, key)?),
             "reading_order" => patch.reading_order = Some(whole(parts, key)?),
+            "locked" => patch.locked = flag(parts, key)?,
+            "hidden" => patch.hidden = flag(parts, key)?,
+            "font_vertical_align" => patch.font_vertical_align = Some(text(parts, key)?),
+            "reset" => patch.reset = reset(parts, key)?,
             "border_diagonal_up" => patch.border_diagonal_up = flag(parts, key)?,
             "border_diagonal_down" => patch.border_diagonal_down = flag(parts, key)?,
             "font_size" => patch.font_size = Some(number(parts, key)?),
@@ -698,12 +710,27 @@ fn style(value: &Value) -> std::result::Result<StylePatch, String> {
             "number_format" => patch.number_format = Some(text(parts, key)?),
             other => {
                 return Err(format!(
-                    "{other} is not a part of a style: bold, italic, underline, strike, font_name, font_size, font_color, fill, border, border_color, border_left, border_right, border_top, border_bottom, border_diagonal (each with _color; border_diagonal_up, border_diagonal_down), horizontal, vertical, wrap_text, shrink_to_fit, indent, text_rotation, reading_order or number_format"
+                    "{other} is not a part of a style: bold, italic, underline, strike, font_name, font_size, font_color, fill, border, border_color, border_left, border_right, border_top, border_bottom, border_diagonal (each with _color; border_diagonal_up, border_diagonal_down), horizontal, vertical, wrap_text, shrink_to_fit, indent, text_rotation, reading_order, number_format, font_vertical_align, locked, hidden or reset"
                 ));
             }
         }
     }
     Ok(patch)
+}
+
+/// The parts a `reset` names.
+fn reset(parts: &Map<String, Value>, key: &str) -> std::result::Result<Vec<StylePart>, String> {
+    let names = StylePart::ALL.map(StylePart::as_str).join(", ");
+    let Some(Value::Array(list)) = parts.get(key) else {
+        return Err(format!("{key} is a list of the parts to put back: {names}"));
+    };
+    list.iter()
+        .map(|name| {
+            name.as_str()
+                .and_then(StylePart::parse)
+                .ok_or_else(|| format!("{key} names {name} but a part is one of {names}"))
+        })
+        .collect()
 }
 
 /// A whole number from 0; the range of each part is the style's own message.
@@ -915,6 +942,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Filter(filter) => filter.apply(&mut sheet),
                     Operation::Sort(sort) => sort.apply(&mut sheet),
                     Operation::Setup(setup) => setup.apply(&mut sheet),
+                    Operation::CopyStyle(copy) => copy.apply(&mut sheet),
                     _ => unreachable!("a sheet's own operations are made above"),
                 }
                 .map_err(|e| refused(e.to_string()))?;
@@ -1137,6 +1165,16 @@ mod tests {
                 "a style part that is not one",
                 r#"[{"range": "A1", "style": {"colour": "FF0000"}}]"#,
                 "entry 0: colour is not a part of a style",
+            ),
+            (
+                "a reset of a part that is not one",
+                r#"[{"range": "A1", "style": {"reset": ["colour"]}}]"#,
+                "entry 0: reset names \"colour\" but a part is one of font, fill, border, alignment, protection, number_format",
+            ),
+            (
+                "a reset that is not a list",
+                r#"[{"range": "A1", "style": {"reset": "fill"}}]"#,
+                "entry 0: reset is a list of the parts to put back",
             ),
             (
                 "a clear of something else",

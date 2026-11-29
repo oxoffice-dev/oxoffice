@@ -417,6 +417,13 @@ fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
             {"range": "C2", "style": {
                 "border_bottom": "thin", "border_bottom_color": "C00000", "indent": 2,
             }},
+            {"cell": "C4", "value": 4},
+            {"range": "C4", "style": {"italic": true, "border": "thin"}},
+            {"range": "C3", "style": {
+                "font_vertical_align": "superscript", "locked": false, "fill": "none",
+                "font_color": "auto", "reset": ["border"],
+            }},
+            {"copy_style": "Data!C3", "to": "C4"},
             {"range": "A1:A2", "clear": "contents"},
         ])
         .to_string(),
@@ -432,7 +439,7 @@ fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
         &current,
         "edited.xlsx",
     );
-    let read = cells(&edited, "A1:C3");
+    let read = cells(&edited, "A1:C4");
     let c1 = read.iter().find(|cell| cell["ref"] == "C1").unwrap();
     assert_eq!(
         (c1["text"].clone(), c1["style"]["font"]["bold"].clone()),
@@ -452,6 +459,29 @@ fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
     );
     let c3 = read.iter().find(|cell| cell["ref"] == "C3").unwrap();
     assert_eq!(c3["text"], json!("2026-01-05 08:30:00"));
+    // Parts put back, and the style of C3 given to C4 (its own italic and
+    // border gone, its values kept).
+    let c4 = read.iter().find(|cell| cell["ref"] == "C4").unwrap();
+    assert_eq!(c4["value"], json!(4.0));
+    assert_eq!(c3["style"], c4["style"]);
+    assert_eq!(
+        (
+            c4["style"]["font"]["vertical_align"].clone(),
+            c4["style"]["font"]["color"]["source"].clone(),
+            c4["style"]["font"]["italic"].clone(),
+            c4["style"]["fill"]["pattern"].clone(),
+            c4["style"]["border"]["top"]["style"].clone(),
+            c4["style"]["protection"]["locked"].clone(),
+        ),
+        (
+            json!("superscript"),
+            json!("auto"),
+            json!(false),
+            json!("none"),
+            json!("none"),
+            json!(false)
+        )
+    );
     assert!(
         read.iter()
             .all(|cell| cell["ref"] != "A1" && cell["ref"] != "A2")

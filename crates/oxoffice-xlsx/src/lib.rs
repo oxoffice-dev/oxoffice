@@ -103,6 +103,7 @@ mod sheet_view;
 mod signature;
 mod sort;
 mod style;
+mod style_copy;
 #[cfg(feature = "render")]
 mod table_styles;
 mod tables;
@@ -132,7 +133,7 @@ pub use filter::{
     AutoFilter, Col, ColumnFilter, Comparison, Criterion, FilterOperator, FilterOutcome, Join,
     Target,
 };
-pub use format::StylePatch;
+pub use format::{StylePart, StylePatch};
 pub use hyperlinks::Hyperlink;
 pub use layout::{Autofit, AutofitOptions, AutofitRows, Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};
