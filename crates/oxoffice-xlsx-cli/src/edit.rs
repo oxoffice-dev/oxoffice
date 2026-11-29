@@ -829,6 +829,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Autofit { columns, options } => {
                         sheet.autofit_columns(columns, options.clone()).map(|_| ())
                     }
+                    Operation::AutofitRows(rows) => sheet.autofit_rows(rows).map(|_| ()),
                     Operation::RowHeight { rows, height } => sheet.set_row_height(rows, *height),
                     Operation::Freeze(cell) => sheet.freeze_panes(cell.as_deref()),
                     Operation::Lines { rows, span, steps } => {
