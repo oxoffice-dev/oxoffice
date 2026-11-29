@@ -1,11 +1,11 @@
 {
   "file": "excel/budget.xlsx",
-  "reason": "text, conditional formats and table styles after the rebase on the pages and drawings pieces",
+  "reason": "header sections start on whole points before the scale, plain left one point in; nudge, rise and strike scaled",
   "resources": "f63518b451b0f90f626e218a92873f74e27d808db91d8e8d2fc40352acc61fa7",
   "outline_and_tags": "0aac10e3c29fba9cb944833013f67ba83178eb84de4601d0cb00f1d1f17f1182",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "5d4ce1b09ba397f91a31d4b8743456e5fefd086304e7544c1c7fb56a07656702", "content": "8d135f75cfb7c4a8ce8f746a8f30cadcc913362477487ba9d4134ef55814305f", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"},
+    {"page": 1, "pixels": "074562d75a6e93400cced0d4ccee8cafb4349b1fe4a59477fe08bc94084c4d8f", "content": "16dd8adef85a7b2d8417d26f1459a8c6504490e4bfacba1d2f96f292423082fe", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"},
     {"page": 2, "pixels": "324dd8b53a982270a56f0d99216079a7d19c0a12969b877e06e45bf8f07248a5", "content": "55434a685f08f1a2c7eca831748551f1f8e45eacf0f01788a0232f7b343cc8ba", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3a0747d8ee591f564288dcfbaae97903e3c318c95d78117c435f87978d79cd91"},
     {"page": 3, "pixels": "077ce31ad39f3ea16cd11ec560c864c32c4d46f4019b89417e0e3925260086af", "content": "be6122895b5442704ecc68e4fd6495bc632b1489a324e71423ae3da20bba654c", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3a0747d8ee591f564288dcfbaae97903e3c318c95d78117c435f87978d79cd91"},
     {"page": 4, "pixels": "ecbf069e168da6845906ea00db8671e75adc2bdbb02488f5a0956980a52bad40", "content": "9b90306a42f206b64d2f02badfc6fb06fe482d5d40cb9e46a48f19f9f2f43a7a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3a0747d8ee591f564288dcfbaae97903e3c318c95d78117c435f87978d79cd91"}

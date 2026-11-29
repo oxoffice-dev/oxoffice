@@ -310,7 +310,12 @@ pub fn layout(input: &WorkbookInput, fonts: &mut FontManager) -> Result<LayoutRe
 
 /// The box of an element where it is easy to tell (rectangles, text, lines,
 /// images, and groups of those at a scale and offset), `None` otherwise.
-fn element_box(element: &PositionedElement) -> Option<oxoffice_layout::Rect> {
+///
+/// With `own_clip`, the box is of what shows of it: the clip of
+/// the element itself (the page part's, which `clip_to_page` puts on an item
+/// that crosses it) cuts the boxes of its children; a clip further down (a
+/// cell's, a text blocked by its neighbour) never does.
+fn box_of(element: &PositionedElement, own_clip: bool) -> Option<oxoffice_layout::Rect> {
     use oxoffice_layout::Rect;
     match element {
         PositionedElement::FilledRect { rect, .. } | PositionedElement::Image { rect, .. } => {
@@ -342,8 +347,31 @@ fn element_box(element: &PositionedElement) -> Option<oxoffice_layout::Rect> {
                 f64::NEG_INFINITY,
                 f64::NEG_INFINITY,
             );
+            let clip = group
+                .clip
+                .as_ref()
+                .and_then(oxoffice_layout::Path::bounds)
+                .filter(|_| own_clip);
             for child in &group.children {
-                let r = element_box(child)?;
+                let mut r = box_of(child, false)?;
+                // What the page part's clip hides is not on the page: a line
+                // wider than the part is judged by the piece that shows. A child
+                // the clip hides altogether keeps its own box (the text is
+                // there, in the page's content, and is left out when it crosses
+                // the edge).
+                if let Some(c) = clip {
+                    let (left, top) = (r.x.max(c.x), r.y.max(c.y));
+                    let right = (r.x + r.width).min(c.x + c.width);
+                    let bottom = (r.y + r.height).min(c.y + c.height);
+                    if left < right && top < bottom {
+                        r = Rect {
+                            x: left,
+                            y: top,
+                            width: right - left,
+                            height: bottom - top,
+                        };
+                    }
+                }
                 x0 = x0.min(r.x);
                 y0 = y0.min(r.y);
                 x1 = x1.max(r.x + r.width);
@@ -372,8 +400,11 @@ fn has_text(element: &PositionedElement) -> bool {
 /// Whether the page leaves an element out: Excel draws a rule or a fill that
 /// reaches onto the page cut at its edge, and a text only when the whole
 /// line lies on it (`render-pages`, the papers larger than the first sheet's).
+/// A text the page part's clip cuts is judged by the piece that shows: a line
+/// wider than the part is drawn, cut at the part's edge. A text cut by a clip
+/// of its own (a neighbour's cell) is judged whole.
 fn cut_off(element: &PositionedElement, window: oxoffice_layout::Rect) -> bool {
-    let Some(r) = element_box(element) else {
+    let Some(r) = box_of(element, true) else {
         return false;
     };
     let wholly_out = r.x > window.x + window.width

@@ -1348,4 +1348,121 @@ mod tests {
         // The row is taller for the big font, and the small text rides with it.
         assert!(baseline(&with, "small") > baseline(&alone, "small"));
     }
+
+    /// The texts of page `page` of a workbook of `sheets` (a paper and its cells; columns 64
+    /// points wide except those `widths` says), as the page draws them.
+    fn drawn_on(
+        sheets: Vec<(u32, Vec<CellInput>)>,
+        widths: &[(u32, f64)],
+        page: usize,
+    ) -> Vec<Shown> {
+        let input = WorkbookInput {
+            sheets: sheets
+                .into_iter()
+                .enumerate()
+                .map(|(at, (paper, cells))| {
+                    let setup = oxoffice_xlsx_oxml::page_setup::PageSetup {
+                        paper_size: paper,
+                        ..Default::default()
+                    };
+                    let width_of = |column| {
+                        widths
+                            .iter()
+                            .find(|(wide, _)| *wide == column)
+                            .map_or(10.7109375, |(_, width)| *width)
+                    };
+                    let columns = (0..16)
+                        .map(|column| ColumnRecord {
+                            first: column,
+                            last: column,
+                            width: Some(width_of(column)),
+                            ..ColumnRecord::default()
+                        })
+                        .collect();
+                    SheetInput {
+                        name: format!("S{at}"),
+                        page_setup: setup,
+                        columns,
+                        rows: vec![crate::input::RowRecord {
+                            row: 0,
+                            height: Some(120.0),
+                            custom_height: true,
+                            ..crate::input::RowRecord::default()
+                        }],
+                        cells,
+                        ..SheetInput::default()
+                    }
+                })
+                .collect(),
+            normal: Arc::new(crate::tests::blank_style()),
+            ..WorkbookInput::default()
+        };
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let result = layout(&input, &mut fonts).unwrap();
+        let mut out = Vec::new();
+        collect(&result.pages[page].elements, None, (0.0, 0.0), &mut out);
+        out
+    }
+
+    /// A line wider than the printable width of a column wider than the page is drawn, clipped
+    /// at the edge of the page part, wrapped or not.
+    #[test]
+    fn a_line_wider_than_the_page_is_drawn_and_clipped_at_the_page_edge() {
+        let plain = style(|_| {});
+        let wrapped = style(|style| style.alignment.wrap_text = true);
+        let words = "alpha beta gamma delta ".repeat(9);
+        let wrapped_text = format!("FIRSTLINE {words}ENDOFFIRST SECONDLINE short tail");
+        let title = format!("TITLE {words}{words}");
+        let text =
+            |at, value: &str, style: &Arc<ResolvedStyle>| cell(at, value, style, ValueKind::Text);
+        for (name, cells, first_word) in [
+            (
+                "a wrapped line of a column wider than the page",
+                vec![text("B1", &wrapped_text, &wrapped)],
+                "FIRSTLINE",
+            ),
+            (
+                "an unwrapped title of a column wider than the page",
+                vec![text("B2", &title, &plain)],
+                "TITLE",
+            ),
+        ] {
+            let texts = drawn_on(vec![(1, cells)], &[(1, 160.0)], 1);
+            let line = texts
+                .iter()
+                .find(|shown| shown.text.starts_with(first_word))
+                .unwrap_or_else(|| panic!("{name}: {texts:?}"));
+            let clip = line.clip.unwrap_or_else(|| panic!("{name}: not clipped"));
+            assert!(clip.x + clip.width <= 612.0, "{name}: {clip:?}");
+        }
+    }
+
+    /// An export page smaller than the sheet's paper shows a text only whole (Q27), a text
+    /// cut by the cell of a neighbour as much as one that spills: what its own clip hides
+    /// does not make it fit.
+    #[test]
+    fn a_text_across_the_edge_of_a_smaller_export_page_is_left_out() {
+        let plain = style(|_| {});
+        let text = |at, value: &str| cell(at, value, &plain, ValueKind::Text);
+        let blocked = format!("{LONG} {LONG} {LONG}");
+        let first = vec![text("A1", "x")];
+        for (name, cells, shown, drawn) in [
+            ("a text that fits", vec![text("A40", LONG)], LONG, true),
+            (
+                "a text across the edge",
+                vec![text("H40", LONG)],
+                LONG,
+                false,
+            ),
+            (
+                "a text cut by a neighbour, across the edge",
+                vec![text("F40", &blocked), text("H40", "n")],
+                &blocked,
+                false,
+            ),
+        ] {
+            let texts = drawn_on(vec![(1, first.clone()), (8, cells)], &[], 1);
+            assert_eq!(texts.iter().any(|t| t.text == shown), drawn, "{name}");
+        }
+    }
 }
