@@ -652,8 +652,8 @@ issue = 725 # a center-across text that a neighbour clips: Excel draws only the 
 file = "authored/stream.xlsx"
 check = "reference-words"
 pages = [1]
-finding = "115 words, Excel has 115; only ours [\"0.25 215,457\", \"2026-11-21 182,443\"]; only in Excel [\"0.72325309 179,457\", \"2026-11-28 182,443\"]; 0 of 113 shared words off by over a point []"
-issue = 725 # the TODAY() and RAND() cells of this workbook are recalculated by Excel at the export (volatile)
+finding = "115 words, Excel has 115; only ours [\"0.859794121 173,457\", \"2026-11-21 182,443\"]; only in Excel [\"0.72325309 179,457\", \"2026-11-28 182,443\"]; 0 of 113 shared words off by over a point []"
+issue = 725 # the TODAY() and RAND() cells of this workbook are recalculated by Excel at the export (volatile); the render calculates them too, TODAY() at the file's date and RAND() from a fixed seed
 
 [[known]]
 file = "excel/budget.xlsx"

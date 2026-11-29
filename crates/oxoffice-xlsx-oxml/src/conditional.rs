@@ -105,7 +105,8 @@ pub enum CfValue {
     Number(f64),
     Percent(f64),
     Percentile(f64),
-    /// A formula: needs the evaluator, and is left out.
+    /// A formula: the facade calculates it into a number, or the rule is
+    /// left out.
     Formula(String),
 }
 
@@ -194,9 +195,28 @@ pub enum CfKind {
     ColorScale(ColorScale),
     DataBar(Box<DataBar>),
     IconSet(IconSet),
-    /// A rule that needs the evaluator (`expression`, a formula operand, a
-    /// clock): left out, named by its type.
+    /// A rule a formula decides (`expression`, `timePeriod`, a `cellIs` with
+    /// a formula for an operand): the layout has no evaluator, so the facade
+    /// calculates it and hands the layout [`CfKind::Matched`].
+    Formula(FormulaRule),
+    /// The cells a [`CfKind::Formula`] rule marks, calculated by the facade.
+    Matched(Vec<(u32, u32)>),
+    /// A rule left out, named by its type and why: a kind the render does
+    /// not know, a rule that is cut short, or a formula that cannot be
+    /// calculated.
     NeedsFormulas(String),
+}
+
+/// What a formula rule says, as the file writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormulaRule {
+    /// The rule's `type`: `expression`, `timePeriod` or `cellIs`.
+    pub kind: String,
+    /// The `operator` of a `cellIs`.
+    pub operator: Option<String>,
+    /// The `formula` children, as stored (no `=`), relative to the top-left
+    /// cell of the rule's ranges.
+    pub formulas: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

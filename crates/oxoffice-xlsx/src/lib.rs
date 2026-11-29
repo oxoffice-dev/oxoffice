@@ -93,6 +93,8 @@ mod render_chart;
 mod render_formats;
 #[cfg(feature = "render")]
 mod render_input;
+#[cfg(feature = "render")]
+mod render_rules;
 mod save;
 mod sheet;
 mod sheet_ops;

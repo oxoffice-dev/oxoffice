@@ -120,3 +120,4 @@ dependency bumps and documentation.
 | 2026-11-28 | [Workbooks: render to PDF and PNG](2026-11-28-xlsx-render.md) | draft |
 | 2026-11-29 | [Workbooks: set the grid lines, the tab colour and the page setup](2026-11-29-xlsx-grid-lines-tab-colour-page-setup.md) | accepted |
 | 2026-11-29 | [Workbooks: read and write the hyperlinks of cells](2026-11-29-xlsx-hyperlinks.md) | accepted |
+| 2026-11-29 | [Render: values calculated first, conditional formats a formula decides](2026-11-29-xlsx-render-values.md) | accepted |

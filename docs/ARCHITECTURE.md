@@ -209,7 +209,9 @@ render:
   Word        facade ─→ docx-layout (flow, pagination) ─→ layout output
   PowerPoint  facade ─→ pptx-layout (inheritance) ─→ pptx-render ─→ layout output
   Excel       facade (feature `render`: a plain WorkbookInput of the printed
-              ranges, with its drawings) ─→ xlsx-layout (geometry, sheet layer,
+              ranges, with its drawings; a copy calculated first when the values
+              are not known current, the rules a formula decides calculated with
+              xlsx-calc) ─→ xlsx-layout (geometry, sheet layer,
               paginator, page decorators; charts through oxoffice-chart) ─→ layout output
   layout output ─→ oxoffice-pdf ─→ PDF, or rasterised PNG
 ```

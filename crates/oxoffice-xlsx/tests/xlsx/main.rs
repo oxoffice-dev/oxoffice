@@ -23,6 +23,7 @@ mod recalculation;
 mod refusals;
 mod render;
 mod render_charts;
+mod render_calculated;
 mod rows_columns;
 mod saving;
 mod sheet_ops;

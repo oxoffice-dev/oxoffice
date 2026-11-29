@@ -202,3 +202,51 @@ fn json_names_the_files_made_with_their_sizes_and_pages_as_docx_does() {
     assert_eq!(record["dpi"], 36.0);
     assert_eq!(record["outputs"][1]["pages"], serde_json::json!([2]));
 }
+
+#[test]
+fn a_workbook_that_asks_for_a_calculation_is_rendered_calculated_with_its_formula_rules() {
+    let dir = folder("calculated");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let run = |args: &[&str]| {
+        let output = oxoffice(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    run(&["new", "-o", &path("a.xlsx")]);
+    let map = path("edits.json");
+    std::fs::write(
+        &map,
+        r#"[{"cell": "A1", "value": 21}, {"cell": "B1", "formula": "A1*2"},
+            {"conditional_format": "B1", "rule": "expression", "formula": "B1>40",
+             "style": {"fill": "00B050"}}]"#,
+    )
+    .unwrap();
+    // The cached values are dropped, as openpyxl leaves them.
+    run(&[
+        "edit",
+        &path("a.xlsx"),
+        "--map",
+        &map,
+        "--drop-cached-values",
+        "-o",
+        &path("b.xlsx"),
+    ]);
+    let output = run(&[
+        "convert",
+        &path("b.xlsx"),
+        "-t",
+        "pdf",
+        "-o",
+        &path("b.pdf"),
+    ]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !said.contains("producer cached") && !said.contains("not applied"),
+        "{said}"
+    );
+    assert!(std::fs::read(path("b.pdf")).unwrap().starts_with(b"%PDF-"));
+}

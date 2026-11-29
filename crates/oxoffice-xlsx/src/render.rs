@@ -5,12 +5,14 @@
 //! on pages; `oxoffice-pdf` writes the PDF or rasterises a page. Fonts are
 //! the embedded-free set docx has: caller fonts over the bundled ones, a
 //! system font only for characters they lack, unless the options say
-//! otherwise. The values drawn are the cached ones the file holds.
+//! otherwise. The values drawn are the cached ones the file holds, unless they
+//! are not known current: the render then calculates a copy first.
 
 use std::sync::Arc;
 
 use oxoffice_layout::{Diagnostic, FontFile, FontManager, LayoutResult};
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
+use oxoffice_xlsx_calc::CalcOptions;
 use oxoffice_xlsx_layout::{
     MAX_PAGES, Metrics, SheetInput, SheetKind as LayoutKind, WorkbookInput, page_box,
     page_estimate, printed_ranges,
@@ -18,12 +20,16 @@ use oxoffice_xlsx_layout::{
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
 
 use crate::DateSystem;
+use crate::render_rules;
 use crate::sheet::{SheetKind, SheetState};
 use crate::{Error, Result, Workbook};
 
 /// The most cells the printed ranges of one render may hold.
 const MAX_PRINTED_CELLS: u64 = 10_000_000;
 const MAX_DPI: f64 = 600.0;
+/// What `RAND` is seeded with when a render calculates: a render of the same
+/// file is the same every time. The generator wants a seed with bits set.
+const RENDER_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 const MAX_RASTER_BYTES: u64 = 256 * 1024 * 1024;
 
 /// A sheet named by its name or its number from 1.
@@ -269,7 +275,40 @@ impl Workbook {
         (name, folder)
     }
 
+    /// How a render calculates: `TODAY` and `NOW` read the date the render
+    /// prints (the render never reads the clock, so the same file gives the
+    /// same PDF), and `RAND` has a fixed seed.
+    fn render_calc_options(&self, options: &RenderOptions) -> CalcOptions {
+        let date = options
+            .date
+            .clone()
+            .or_else(|| self.core_properties().and_then(|core| core.modified));
+        let now = date
+            .as_deref()
+            .and_then(oxoffice_xlsx_layout::parse_date)
+            .map(|date| oxoffice_xlsx_calc::DateTime {
+                year: date.year,
+                month: date.month,
+                day: date.day,
+                hour: date.hour,
+                minute: date.minute,
+                second: 0,
+                millisecond: 0,
+            });
+        CalcOptions {
+            now,
+            seed: Some(RENDER_SEED),
+            ..CalcOptions::default()
+        }
+    }
+
     /// Lays the selected sheets out on pages, with caller fonts.
+    ///
+    /// The values drawn are the cached ones, except when they are not known
+    /// current (the file asks for a calculation on open, or a formula holds
+    /// no cached value): the render then calculates a copy of the workbook,
+    /// and the workbook itself is left as it is. Only a formula that cannot
+    /// be calculated is drawn with its producer's value, and counted.
     pub fn render_layout(
         &self,
         fonts: &[(&str, &[u8])],
@@ -282,6 +321,20 @@ impl Workbook {
                 "the date {date:?} is not ISO 8601: write 2026-11-28 or 2026-11-28T15:27"
             )));
         }
+        if self.render_needs_calculation() {
+            let mut copy = self.clone();
+            copy.calculate_for_render(self.render_calc_options(options));
+            return copy.layout_of_values(fonts, options);
+        }
+        self.layout_of_values(fonts, options)
+    }
+
+    /// The layout of the values the workbook holds now.
+    fn layout_of_values(
+        &self,
+        fonts: &[(&str, &[u8])],
+        options: &RenderOptions,
+    ) -> Result<LayoutResult> {
         let (positions, mut told) = self.sheets_to_print(options)?;
         let mut manager = font_manager(&caller_font_files(fonts), options)?;
         let normal: Arc<ResolvedStyle> = Arc::clone(&self.style_table()?.get(0).style);
@@ -336,10 +389,31 @@ impl Workbook {
             sheets.push(input);
         }
         let mut budget = MAX_PRINTED_CELLS;
+        let mut evaluator = None;
         for input in &mut sheets {
             if input.kind == LayoutKind::Worksheet {
                 let sheet = self.sheet(&input.name).expect("a sheet of the workbook");
                 input.cells = sheet.render_cells(&input.print_ranges, &mut budget)?;
+                if !render_rules::needs_calculation(&input.conditional_formats) {
+                    continue;
+                }
+                // The rules a formula decides, calculated for the cells the
+                // sheet prints.
+                if evaluator.is_none() {
+                    evaluator = Some(self.evaluator(self.render_calc_options(options)));
+                }
+                let bounds = printed_ranges(input);
+                match evaluator.as_ref().expect("an evaluator") {
+                    Ok(evaluator) => render_rules::calculate_rules(
+                        evaluator,
+                        sheet.position(),
+                        &mut input.conditional_formats,
+                        &bounds,
+                    ),
+                    Err(error) => {
+                        render_rules::leave_out(&mut input.conditional_formats, &error.to_string())
+                    }
+                }
             }
         }
         let core = self.core_properties();

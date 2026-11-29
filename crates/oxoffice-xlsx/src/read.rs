@@ -366,6 +366,8 @@ pub(crate) struct SheetReader<'a> {
     pub(crate) hyperlinks: &'a crate::hyperlinks::HyperlinkLookup,
     options: FormatOptions,
     recalculation: bool,
+    /// The workbook is a copy calculated to be drawn.
+    rendered: bool,
 }
 
 impl<'a> SheetReader<'a> {
@@ -534,7 +536,7 @@ impl<'a> SheetReader<'a> {
             array_range,
             stale: computed
                 && (self.recalculation
-                    || volatile
+                    || (volatile && !self.rendered)
                     || self.sheet.workbook.is_skipped(self.sheet.position, address)),
             number_format: format.style.number_format.clone(),
             style: Arc::clone(&format.style),
@@ -710,6 +712,7 @@ impl<'a> Worksheet<'a> {
             hyperlinks: self.hyperlink_lookup(),
             options: self.workbook.format_options(),
             recalculation: self.workbook.recalculation_needed(),
+            rendered: self.workbook.calc.rendered,
         })
     }
 

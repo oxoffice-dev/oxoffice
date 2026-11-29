@@ -1,11 +1,11 @@
 {
   "file": "authored/stream.xlsx",
-  "reason": "text, conditional formats and table styles of the xlsx render",
-  "resources": "4523d20a468b11e889cf30acb2f0bb759ed87768fcb17e2af184d6f7118fe45e",
+  "reason": "formulas calculated before the render draws them (#773)",
+  "resources": "0c7af17a2b6f91b89c3a459e436a6f04be9a68a624a26369605751b6ffe82098",
   "outline_and_tags": "6fea94257a87293085e2c27bc4ec93f7d51b8140fc5c485b55e34c8ec130aff5",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "b0b51e698b429515e2f8f8ca1b0a8ed2cf8a701b029f1ccb15618c901b8330c8", "content": "e477f9037d6b88cda68a5c2bad9d1fb99cd0ef30aa11a782a04c0dc13879b052", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 2, "pixels": "e8cd8b2b7790776fa0b4108d2b3ea76436f56bf8e63075e5f04b596f77a14351", "content": "b4c179930b23a1cd31377893cb2ff71a1f36c5f5818574ea5a9e406fd39b31c0", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+    {"page": 1, "pixels": "3908e0be1918548398390b0519d9c3f902b7291e00432da2bf35a97cbde36d66", "content": "0bd14d097ceecb0226cb9cc0490e5c229e41df9fc39cf9dfddf5917e3ea2da43", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 2, "pixels": "e8cd8b2b7790776fa0b4108d2b3ea76436f56bf8e63075e5f04b596f77a14351", "content": "0752165523a1722984f753bbac654317baf6b8225dbd17ed968b3cec1448d41c", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
   ]
 }

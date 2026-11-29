@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use oxoffice_xlsx_oxml::conditional::{
-    BarAxis, CfKind, CfRule, CfValue, Cfvo, ColorScale, ConditionalFormat, DataBar, IconSet,
-    Operand, TableInput,
+    BarAxis, CfKind, CfRule, CfValue, Cfvo, ColorScale, ConditionalFormat, DataBar, FormulaRule,
+    IconSet, Operand, TableInput,
 };
 use oxoffice_xlsx_oxml::resolved_style::Color;
 use oxoffice_xlsx_oxml::table::Table;
@@ -154,16 +154,27 @@ fn read_rule(table: &StyleTable, rule: &Element, extension: Option<&Element>) ->
     let needs = || CfKind::NeedsFormulas(kind_name.clone());
     let kind = match kind_name.as_str() {
         "cellIs" => {
+            let operator = tag.get("operator").unwrap_or_default();
             let operands: Vec<Operand> = formulas.iter().filter_map(|f| operand(f)).collect();
             if operands.len() == formulas.len() && !operands.is_empty() {
-                CfKind::CellIs {
-                    operator: tag.get("operator").unwrap_or_default(),
-                    operands,
-                }
-            } else {
+                CfKind::CellIs { operator, operands }
+            } else if formulas.is_empty() {
                 needs()
+            } else {
+                // A reference or a calculation for an operand: the facade
+                // calculates the rule.
+                CfKind::Formula(FormulaRule {
+                    kind: kind_name.clone(),
+                    operator: Some(operator),
+                    formulas,
+                })
             }
         }
+        "expression" | "timePeriod" if !formulas.is_empty() => CfKind::Formula(FormulaRule {
+            kind: kind_name.clone(),
+            operator: None,
+            formulas,
+        }),
         "containsText" | "notContainsText" | "beginsWith" | "endsWith" => CfKind::Text {
             operator: kind_name.clone(),
             text: tag.get("text").unwrap_or_default(),
