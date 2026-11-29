@@ -300,7 +300,9 @@ fn pick(setup: &HeaderFooter, number: usize, header: bool) -> Option<&str> {
 struct Laid {
     run: Run,
     family: String,
+    /// The size drawn, and the size before the document's scale.
     size: f64,
+    base: f64,
     width: f64,
     font_id: oxoffice_layout::FontId,
     shaped: oxoffice_layout::ShapedText,
@@ -361,7 +363,13 @@ impl HeaderFooterDecorator {
                     if run.style.superscript || run.style.subscript {
                         size = (size * 0.64).round();
                     }
-                    let size = (size * scale * 100.0).round() / 100.0;
+                    // Excel puts the glyphs of a text at whole points of the size
+                    // the text has before the document's scale, and the scale
+                    // then shrinks the page (`render-headers`: Calibri 6.6 at
+                    // 60 % advances by multiples of 0.6): the advances are
+                    // rounded at that size, never at the scaled one, where a
+                    // whole point is the width of a letter or of a space.
+                    let drawn_size = (size * scale * 100.0).round() / 100.0;
                     let fonts = services.metrics.fonts();
                     let Ok(font_id) = fonts.resolve_font_for_text(
                         Some(&family),
@@ -380,13 +388,14 @@ impl HeaderFooterDecorator {
                         continue;
                     };
                     for advance in &mut shaped.advances {
-                        *advance = advance.round();
+                        *advance = advance.round() * scale;
                     }
                     shaped.width = shaped.advances.iter().sum();
                     laid.push(Laid {
                         run: run.clone(),
                         family,
-                        size,
+                        size: drawn_size,
+                        base: size,
                         width: shaped.width,
                         font_id,
                         shaped,
@@ -399,31 +408,19 @@ impl HeaderFooterDecorator {
                     .map(|l| {
                         (
                             l.family.clone(),
-                            l.size,
+                            l.base,
                             l.run.style.bold,
                             l.run.style.italic,
                         )
                     });
-                let (pitch, rise) = match tallest {
-                    Some((family, size, bold, italic)) => (
-                        services.metrics.line_height(&family, size, bold, italic),
-                        services.metrics.baseline_rise(&family, size, bold, italic) + 1.0,
-                    ),
-                    None => (
-                        services.metrics.line_height(
-                            &default_family,
-                            default_size * scale,
-                            false,
-                            false,
-                        ),
-                        services.metrics.baseline_rise(
-                            &default_family,
-                            default_size * scale,
-                            false,
-                            false,
-                        ) + 1.0,
-                    ),
-                };
+                // A line's height and the rise of its baseline are those of the
+                // size the text has before the scale, scaled with it: a size
+                // the document's scale makes (Calibri 2.2) is in no table.
+                let (family, size, bold, italic) =
+                    tallest.unwrap_or((default_family.clone(), default_size, false, false));
+                let pitch = services.metrics.line_height(&family, size, bold, italic) * scale;
+                let rise =
+                    (services.metrics.baseline_rise(&family, size, bold, italic) + 1.0) * scale;
                 laid_lines.push((laid, width, pitch, rise));
             }
             if laid_lines.iter().all(|(laid, ..)| laid.is_empty()) {
@@ -458,10 +455,14 @@ impl HeaderFooterDecorator {
                 }
             }
             for ((laid, width, _, _), baseline) in laid_lines.into_iter().zip(baselines) {
+                // Where a section starts is worked out in whole points before the
+                // scale, as the glyphs are (`render-headers`: Right at 60 % starts at
+                // 489.0 = 815 * 0.6, Centre at 297.0 = 495 * 0.6).
+                let units = (width / scale).round();
                 let start = match side {
                     'L' => left_edge,
-                    'R' => (right_edge - 1.0 - width).floor(),
-                    _ => ((left_edge + right_edge) / 2.0 - width / 2.0).round(),
+                    'R' => (right_edge / scale - 1.0 - units).floor() * scale,
+                    _ => ((left_edge + right_edge) / 2.0 / scale - units / 2.0).round() * scale,
                 };
                 let mut x = start;
                 for part in laid {
@@ -690,14 +691,23 @@ mod tests {
         margins: Option<PageMargins>,
         date: Option<&str>,
     ) -> oxoffice_layout::LayoutResult {
+        let setup = PageSetup {
+            margins,
+            ..PageSetup::default()
+        };
+        laid_on(setup, header, footer, date)
+    }
+
+    fn laid_on(
+        mut setup: PageSetup,
+        header: &str,
+        footer: &str,
+        date: Option<&str>,
+    ) -> oxoffice_layout::LayoutResult {
         let mut style = ResolvedStyle::default();
         style.font.name = Some("Calibri".into());
         style.font.size = Some(11.0);
         let style = Arc::new(style);
-        let mut setup = PageSetup {
-            margins,
-            ..PageSetup::default()
-        };
         setup.header_footer.odd_header = Some(header.to_owned());
         setup.header_footer.odd_footer = Some(footer.to_owned());
         let sheet = SheetInput {
@@ -779,5 +789,50 @@ mod tests {
         }
         let dated = laid("&L&D &T", "", None, Some("2027-03-04T08:09"));
         assert_eq!(baselines(&dated, "3/4/27 8:09").len(), 1);
+    }
+    /// A header or footer that the document's scale shrinks keeps the advances of the size
+    /// it has before the scale (whole points, then scaled: Excel's export of Calibri 6.6 at
+    /// 60 % moves by multiples of 0.6), so its spaces keep their width, and no line height
+    /// is looked up for a size the scale made.
+    #[test]
+    fn a_scaled_header_keeps_its_spaces_and_asks_for_no_line_height() {
+        for percent in [100, 60, 20, 10] {
+            let scale = f64::from(percent) / 100.0;
+            let setup = PageSetup {
+                scale: percent,
+                ..PageSetup::default()
+            };
+            let layout = laid_on(setup, "&LQuarterly budget report", "&CPage &P", None);
+            let run = layout.pages[0]
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    PositionedElement::Text(run) if run.text == "Quarterly budget report" => {
+                        Some(run)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{percent} %: the header is drawn"));
+            assert_eq!(run.font_size, (11.0 * scale * 100.0_f64).round() / 100.0);
+            for (character, advance) in run.text.chars().zip(&run.advances) {
+                let points = advance / scale;
+                assert!(
+                    (points - points.round()).abs() < 1e-6,
+                    "{percent} %: {character:?} advances {advance}"
+                );
+                assert!(
+                    character != ' ' || points >= 2.0,
+                    "{percent} %: a space advances {advance}"
+                );
+            }
+            assert!(
+                !layout
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("line height")),
+                "{percent} %: {:?}",
+                layout.diagnostics
+            );
+        }
     }
 }

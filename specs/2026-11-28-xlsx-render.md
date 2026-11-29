@@ -451,7 +451,10 @@ written and waits for the answer of the question named.
 - **One paper for the whole export (Q27).** Every page of an export has the paper of the first sheet printed, turned as
   its own sheet is; a sheet is laid out on its own paper and that paper is laid on the page from the bottom-left
   corner, what falls outside is cut (`render-pages`: A4, Legal, A3 and Tabloid sheets on Letter pages start at row 12,
-  25 and 28; `budget`: Letter sheets on A4 pages). A text cut by the edge is not drawn at all, a rule is cut.
+  25 and 28; `budget`: Letter sheets on A4 pages). A text cut by the edge is not drawn at all, a rule is cut. A text
+  that its own cell or its page part clips is judged by what shows: a line wider than a column wider than the page
+  is drawn, clipped at the printable edge (issue #773), and only a line whose visible part crosses the export page is
+  left out.
 - **Page numbers (Q27).** `&P` is the page of the export and `&N` the pages of the export; `firstPageNumber` does not
   move them. "Different first page" is the first page of the export, odd and even follow the page number of the export.
   `&P+1` and `&P-1` are arithmetic.
@@ -477,7 +480,10 @@ written and waits for the answer of the question named.
   height, with the letters and numbers centred and a one-point frame round headings and cells. They take room.
 - **Header and footer (Q29).** Left, centre and right at the margins (centre rounded, right ending one point before the
   margin); the header's first baseline is 10 points under its margin for Calibri 11, a footer's last 4 above its
-  margin, lines 14 points apart; with scale-with-document the sizes scale and the positions do not; a header taller
+  margin, lines 14 points apart; with scale-with-document the sizes scale and the positions do not (the glyphs
+  advance by whole points of the size before the scale, then scaled: Calibri 6.6 at 60 % moves by multiples of 0.6,
+  and the line height and the baseline rise are those of the size before the scale, times the scale, so no size the
+  scale makes is looked up); a header taller
   than the margin sits on the body's top edge (*proposed*). `&D` is `M/D/YY` and `&T` `H:MM` of the modified date. What
   stays open: the underline of a run after a space and the struck run sit differently in Excel (known entries), `&G`
   is not drawn (a diagnostic).

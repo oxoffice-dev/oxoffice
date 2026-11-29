@@ -1,6 +1,6 @@
 {
   "file": "authored/render-headers.xlsx",
-  "reason": "k11 rows of the Normal font (Arial 10, Aptos Narrow 11, Calibri 11)",
+  "reason": "header advances and positions in whole points before the document scale, lines clipped by their page part drawn",
   "resources": "da04ee32916428b66b14df15aa274ca1056ebf7d033c9325ca89ce5ba0a39557",
   "outline_and_tags": "2f9103076757605084f69458793af667b48844b5de603e85db5dbfecbb75b36d",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
@@ -37,6 +37,6 @@
     {"page": 30, "pixels": "ea992adf627e4ac58bae06172e12652e63c148e54f045ccd1b47f07d704a7b15", "content": "0ce8560971171241a2b0260a04882be811bccecbd4130946c8bfa2cf9b144ed2", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 31, "pixels": "96fc811be6be3f95d505988f287c67de0511826ab3117771524cd576b9dc7f82", "content": "d3d8dee853902015d50526064fe1e2cf505449a640e5a7a67faa5731fdcd11da", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 32, "pixels": "571f9855cbe8911110f32baba2e0f8b464c42e5dd09f04f6ede9602992b19012", "content": "112b5793c9b89ac5244a2dab644abdb2f68f5d494e0cb523b8de86a6414ccfd9", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 33, "pixels": "ca5b8caacecc7f0fd37b8f80483cb05f9177a16d6c680080d51ee6f6eb2f3d1b", "content": "1c38dfef8fd7ac9ed045008bfc6fca33db38bb644319be92d25e76a219319342", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
+    {"page": 33, "pixels": "49309013c675bb7924408e6f8f18b3818b2ebe20e4d2b41eee8f577db5d38697", "content": "15297693d922a2c2edb5c48dd4bd01dfaa5ea9428efaf5a3b3bc05ba469ba869", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
   ]
 }

@@ -342,8 +342,26 @@ fn element_box(element: &PositionedElement) -> Option<oxoffice_layout::Rect> {
                 f64::NEG_INFINITY,
                 f64::NEG_INFINITY,
             );
+            let clip = group.clip.as_ref().and_then(oxoffice_layout::Path::bounds);
             for child in &group.children {
-                let r = element_box(child)?;
+                let mut r = element_box(child)?;
+                // What a clip hides is not on the page: a line wider than the
+                // clip is judged by the part that shows. A child the clip
+                // hides altogether keeps its own box (the text is there, in the
+                // page's content, and is left out when it crosses the edge).
+                if let Some(c) = clip {
+                    let (left, top) = (r.x.max(c.x), r.y.max(c.y));
+                    let right = (r.x + r.width).min(c.x + c.width);
+                    let bottom = (r.y + r.height).min(c.y + c.height);
+                    if left < right && top < bottom {
+                        r = Rect {
+                            x: left,
+                            y: top,
+                            width: right - left,
+                            height: bottom - top,
+                        };
+                    }
+                }
                 x0 = x0.min(r.x);
                 y0 = y0.min(r.y);
                 x1 = x1.max(r.x + r.width);
@@ -372,6 +390,8 @@ fn has_text(element: &PositionedElement) -> bool {
 /// Whether the page leaves an element out: Excel draws a rule or a fill that
 /// reaches onto the page cut at its edge, and a text only when the whole
 /// line lies on it (`render-pages`, the papers larger than the first sheet's).
+/// A text a clip cuts is judged by the part that shows: a line wider than the
+/// page part it is clipped to is drawn, cut at that part's edge.
 fn cut_off(element: &PositionedElement, window: oxoffice_layout::Rect) -> bool {
     let Some(r) = element_box(element) else {
         return false;
