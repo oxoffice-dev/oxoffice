@@ -159,7 +159,13 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   range are planned like a sheet change (sheet_ops/objects.rs) over the same
   registry of holders, with the table and name rules of the rewrite module;
   a conditional format's style is a `dxf` of the styles part, reused when
-  identical
+  identical; hyperlinks (hyperlinks.rs) are the `hyperlinks` root child staged as
+  one block (`stage_child`, as `cols`), an address outside the workbook a
+  relationship of the sheet (`TargetMode="External"`) that a link replaced
+  with the same address keeps and a removed link takes away when no link
+  names it, a place of the workbook the `location` attribute; a cell reads
+  its link through a lookup of the sheet, read once and forgotten by an edit
+  of the links
   sheet changes (sheet_ops.rs): a change is planned before it is made: each
   part that holds a reference is found by the registry of holders
   (holders.toml: its element or attribute, what it holds, what a rename, a

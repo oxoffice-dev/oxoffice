@@ -13,6 +13,7 @@ mod equivalent_writings;
 mod filter;
 mod grid;
 mod holders;
+mod hyperlinks;
 mod layout;
 mod libreoffice;
 mod new_workbook;

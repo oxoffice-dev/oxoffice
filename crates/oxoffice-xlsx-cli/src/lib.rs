@@ -7,6 +7,7 @@ mod json;
 
 mod edit;
 mod filter;
+mod hyperlink;
 mod layout;
 mod objects;
 mod render;
@@ -460,6 +461,12 @@ enum Command {
     /// orientation and the scale in percent, or {"page_setup": {"fit_to_width":
     /// 1, "fit_to_height": 0}} fits the sheet to that many pages across and
     /// down (0 for as many as it takes); a sheet is scaled or fitted, not both.
+    /// Hyperlinks: {"hyperlink": "B2", "target": "mailto:ann@example.org",
+    /// "tooltip": "Write to Ann"} (an address outside the workbook, as the
+    /// file stores it), {"hyperlink": "B2:C2", "location": "Sheet2!A1",
+    /// "display": "Totals"} (a place of the workbook), or both for a place of
+    /// another file; {"remove_hyperlink": "B2"}. A link on exactly the same
+    /// cells is replaced; the text and the look of the cell stay as they are.
     /// Sort: {"sort": "A1:F20", "by": [{"column": "C", "descending": true},
     /// {"header": "Name"}], "header": true, "case_sensitive": false}, or
     /// {"sort": true, "table": "Expenses", ...} and {"sort": true, "filter":

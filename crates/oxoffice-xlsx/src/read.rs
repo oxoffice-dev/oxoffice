@@ -363,6 +363,7 @@ pub(crate) struct SheetReader<'a> {
     pub(crate) sheet: Worksheet<'a>,
     pub(crate) index: &'a SheetIndex,
     pub(crate) ranges: &'a RangeLookup,
+    pub(crate) hyperlinks: &'a crate::hyperlinks::HyperlinkLookup,
     options: FormatOptions,
     recalculation: bool,
 }
@@ -537,6 +538,7 @@ impl<'a> SheetReader<'a> {
                     || self.sheet.workbook.is_skipped(self.sheet.position, address)),
             number_format: format.style.number_format.clone(),
             style: Arc::clone(&format.style),
+            hyperlink: self.hyperlinks.find(address).cloned(),
             value,
         })
     }
@@ -705,6 +707,7 @@ impl<'a> Worksheet<'a> {
             sheet: *self,
             index,
             ranges: self.range_lookup()?,
+            hyperlinks: self.hyperlink_lookup(),
             options: self.workbook.format_options(),
             recalculation: self.workbook.recalculation_needed(),
         })

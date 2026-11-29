@@ -76,6 +76,7 @@ mod format;
 mod grid;
 mod grid_ops;
 pub mod holders;
+mod hyperlinks;
 mod layout;
 mod names;
 mod new_workbook;
@@ -127,6 +128,7 @@ pub use filter::{
     Target,
 };
 pub use format::StylePatch;
+pub use hyperlinks::Hyperlink;
 pub use layout::{Autofit, AutofitOptions, AutofitRows, Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};
 pub use oxoffice_numfmt::DateTime;

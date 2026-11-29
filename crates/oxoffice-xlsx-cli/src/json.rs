@@ -52,6 +52,7 @@ pub fn full_cell(cell: &Cell) -> Json {
         "stale": cell.stale,
         "number_format": cell.number_format,
         "style": style(&cell.style),
+        "hyperlink": cell.hyperlink.as_deref().map(crate::hyperlink::record),
     })
 }
 

@@ -717,6 +717,35 @@ class Worksheet:
         """Removes the validation of exactly the cells of ``range``."""
 
     @property
+    def hyperlinks(self) -> list[Hyperlink]:
+        """The hyperlinks of the sheet, in the order of the file."""
+
+    def set_hyperlink(
+        self,
+        range: str,
+        target: str | None = None,
+        *,
+        location: str | None = None,
+        tooltip: str | None = None,
+        display: str | None = None,
+    ) -> None:
+        """Makes a hyperlink over the cells of ``range`` (a cell, or a rectangle such as a merged area).
+
+        ``target`` is an address outside the workbook, written as the file stores it (``"https://..."``,
+        ``"mailto:ann@example.org"``, a file; no scheme is added), kept in a relationship of the sheet that a
+        replaced or removed link takes with it. ``location`` is a place of the workbook (``"Sheet2!A1"``,
+        ``"'My Sheet'!B2:C3"``, a defined name; a target of ``"#Sheet2!A1"`` is one too), or with a ``target`` a place
+        in the other file. ``tooltip`` is at most 255 characters. A link over exactly these cells is replaced; one
+        that shares only some of them, a location that names a sheet the workbook lacks, and a link that leads
+        nowhere raise ``XlsxError``. The cells' values and styles stay as they are: set the text and the look of a
+        link yourself.
+        """
+
+    def remove_hyperlink(self, range: str) -> None:
+        """Removes the hyperlinks that lie within the cells of ``range``; one that reaches beyond them, or none,
+        raises ``XlsxError``."""
+
+    @property
     def conditional_formats(self) -> list[ConditionalFormat]:
         """The conditional formats of the sheet, one per rule; a kind this library does not write reads as
         ``other:<type>``."""
@@ -833,6 +862,10 @@ class Cell:
     @property
     def ref(self) -> str:
         """The A1 reference, ``"B3"``."""
+
+    @property
+    def hyperlink(self) -> Hyperlink | None:
+        """The hyperlink over the cell, or ``None``."""
 
     @property
     def row(self) -> int:
@@ -1436,6 +1469,26 @@ class Table:
     def style(self) -> str | None: ...
     @property
     def columns(self) -> list[TableColumn]: ...
+
+class Hyperlink:
+    """A hyperlink: the cells it covers, where it leads, what it shows."""
+
+    @property
+    def range(self) -> str:
+        """The cells it covers, ``"B2"`` or ``"B2:C2"``."""
+
+    @property
+    def target(self) -> str | None:
+        """The address outside the workbook, as the file stores it."""
+
+    @property
+    def location(self) -> str | None:
+        """The place it leads to, ``"Sheet2!A1"``, without a leading ``#``."""
+
+    @property
+    def tooltip(self) -> str | None: ...
+    @property
+    def display(self) -> str | None: ...
 
 class Validation:
     """A data validation rule."""

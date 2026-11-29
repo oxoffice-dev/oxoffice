@@ -274,6 +274,7 @@ impl SheetEntry {
         self.index = Default::default();
         self.edits = Default::default();
         self.ranges = Default::default();
+        self.hyperlinks = Default::default();
         self.array_edits.clear();
         self.used = Default::default();
         self.guards = Default::default();

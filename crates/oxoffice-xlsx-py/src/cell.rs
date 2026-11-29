@@ -58,6 +58,15 @@ impl PyCell {
         self.inner.address.to_string()
     }
 
+    /// The hyperlink over the cell, or `None`.
+    #[getter]
+    fn hyperlink(&self) -> Option<crate::hyperlink::PyHyperlink> {
+        self.inner
+            .hyperlink
+            .as_deref()
+            .map(crate::hyperlink::PyHyperlink::from)
+    }
+
     /// The 0-based row.
     #[getter]
     fn row(&self) -> u32 {
