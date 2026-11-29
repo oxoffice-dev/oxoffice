@@ -19,6 +19,10 @@ pub struct Shape {
     pub range: Range<usize>,
     /// `ObjectType` of its `x:ClientData`: `Note`, `Button`, `Checkbox`...
     pub kind: Option<String>,
+    /// The shape is shown on the sheet (`x:Visible`, or a `visibility:visible`
+    /// style): a note is shown until the pointer leaves it only when its
+    /// author asked for it to show always.
+    pub visible: bool,
     /// The text range of `x:Row` and its value.
     pub row: Option<(Range<usize>, u32)>,
     /// The text range of `x:Column` and its value.
@@ -155,6 +159,12 @@ pub fn shapes(xml: &[u8]) -> Vec<Shape> {
         let mut shape = Shape {
             range: tag.start..tag.end,
             kind: None,
+            visible: attribute(tag.attributes, "style").is_some_and(|style| {
+                style
+                    .replace(' ', "")
+                    .to_ascii_lowercase()
+                    .contains("visibility:visible")
+            }),
             row: None,
             column: None,
             anchor: None,
@@ -182,6 +192,19 @@ pub fn shapes(xml: &[u8]) -> Vec<Shape> {
             let kind = local(inner.name);
             if kind == "ClientData" {
                 shape.kind = attribute(inner.attributes, "ObjectType");
+                continue;
+            }
+            if kind == "Visible" {
+                // `<x:Visible/>` or `True` shows the shape, `False` does not.
+                let content = if inner.self_closing {
+                    ""
+                } else {
+                    let end = text[inner.end..]
+                        .find('<')
+                        .map_or(text.len(), |at| inner.end + at);
+                    text[inner.end..end].trim()
+                };
+                shape.visible = !content.eq_ignore_ascii_case("false");
                 continue;
             }
             if !matches!(
@@ -447,6 +470,33 @@ mod tests {
         assert_eq!(control.kind.as_deref(), Some("Checkbox"));
         assert_eq!(control.formulas[0].1, "Sheet1!$A$1");
         assert_eq!(&VML[control.formulas[0].0.clone()], "Sheet1!$A$1");
+    }
+
+    #[test]
+    fn a_shape_is_shown_by_its_style_or_by_visible_unless_that_says_false() {
+        let cases = [
+            ("<v:shape style='visibility:hidden'>", "", false),
+            (
+                "<v:shape style='margin-left:1pt; visibility: visible'>",
+                "",
+                true,
+            ),
+            ("<v:shape style='visibility:hidden'>", "<x:Visible/>", true),
+            ("<v:shape>", "", false),
+            ("<v:shape style='Visibility:Visible'>", "", true),
+            ("<v:shape>", "<x:Visible>True</x:Visible>", true),
+            (
+                "<v:shape style='visibility:hidden'>",
+                "<x:Visible>False</x:Visible>",
+                false,
+            ),
+        ];
+        for (open, visible, expected) in cases {
+            let xml = format!(
+                "<xml>{open}<x:ClientData ObjectType=\"Note\">{visible}<x:Row>0</x:Row></x:ClientData></v:shape></xml>"
+            );
+            assert_eq!(shapes(xml.as_bytes())[0].visible, expected, "{xml}");
+        }
     }
 
     #[test]

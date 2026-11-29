@@ -308,6 +308,8 @@ on the 22 corpus files, none of which built it**.
 | **Header and footer**: the strings of `oddHeader`/`oddFooter`, `evenHeader`..., `firstHeader`... with `differentOddEven`, `differentFirst`, `scaleWithDoc`, `alignWithMargins`; `&L &C &R` sections, `&P` page, `&N` pages, `&D` date, `&T` time, `&F` file, `&Z` path, `&A` sheet name, `&B &I &U &E &S &X &Y` toggles, `&"Font,Style"`, `&nn` size, `&K` colour, `&&`, line feeds; `&G` (a header picture) is deferred: no corpus file has one, a diagnostic and a follow-up issue; the distance from the page edge is `header` and `footer`; sections that collide; a header taller than the margin | ECMA 18.3.1.36 for the codes; positions and the rest: Q29 |
 | **Page numbers**: `firstPageNumber` with `useFirstPageNumber`; `&P` and `&N` over one sheet or the whole export; odd/even by page number; "first page" is the sheet's | Q27 |
 | **Right to left sheets**: page order and column placement | Q19 |
+| **Notes at the end** (`cellComments="atEnd"`, #786), *proposed*, no Excel export with notes at the end was read so no oracle question: pages after the sheet's own, one block per note in reading order (row by row) of the cells the sheet prints (a note on a cell outside the printed range or the print area is left out, with no diagnostic; a sheet that prints no cell, only notes on empty cells, prints all its notes instead of "nothing to print"): `Cell: A1`, `Comment: <author>:` (`Comment:` alone without an author; a first line that is only the author's name, as Excel writes it into its notes, is not said twice) and the text, then `Reply: <author>:` and the text for each reply of a thread, a blank line between blocks. Normal font, wrapped to the printable width, from the top left of the margins, on the sheet's paper with its header and footer; the pages number on in the export and count in `&N`. A thread is listed once, from its text, not from the note Excel keeps for older versions | ECMA 18.3.1.63; #786 |
+| **Notes as displayed** (`cellComments="asDisplayed"`): nothing is drawn, a diagnostic says how many shown notes (a visible shape of the legacy drawing, by `x:Visible` or the style's `visibility`, any case, `False` meaning hidden) are left out, none when no note is shown. Drawing them where they sit (box, fill, the note's own runs, the line to its cell) is a drawing path of its own, left until a file needs it | ECMA 18.3.1.63; #786 |
 
 #### Piece 5: drawings
 
@@ -320,7 +322,7 @@ on the 22 corpus files, none of which built it**.
 | **Charts**: `graphicFrame` to its chart part, `render_chart` into the anchor's rectangle with the workbook theme, from the cached values; a reference with no cache (they are optional in ChartML, openpyxl writes none) takes the values of the cells it names, the ones the render draws, as Excel, LibreOffice and Google Sheets draw it (2026-11-29; a reference the cells cannot answer, such as a sheet of another workbook or a computed formula, is the placeholder and a diagnostic naming it). A **chartsheet** prints its chart over the printable page (the chart sheet's page setup) | oxoffice-chart; Q34 |
 | **Shapes** (`sp`, `cxnSp`, `grpSp`: text boxes, arrows, rectangles): deferred. The issue lists pictures and charts for this piece and no corpus file has a shape; they are not drawn, with a diagnostic naming each, and one follow-up issue is filed when piece 5 lands (rule 10: one issue, the class) | issue #725 |
 | **Split by a page break**: an object that crosses a break is drawn clipped on each page | Q33 |
-| **Not drawn**: shapes (above), SmartArt, OLE objects, slicers, ink, 3D models, form controls: a diagnostic naming the object and one limitation file for the class (CLAUDE.md rule 8: it can happen in a real file and cannot be fixed now); sparklines and comments are not planned (the issue) | issue #725 |
+| **Not drawn**: shapes (above), SmartArt, OLE objects, slicers, ink, 3D models, form controls: a diagnostic naming the object and one limitation file for the class (CLAUDE.md rule 8: it can happen in a real file and cannot be fixed now); sparklines are not planned (the issue); comments print as the page setup says (piece 4) | issue #725 |
 | **Order**: above the cells, in the order of the part | ECMA 20.5.2 |
 
 #### Piece 6: formats that need no formula, and table styles
@@ -502,7 +504,7 @@ written and waits for the answer of the question named.
 
 ## Not in this series
 
-Sparklines, form controls, printing comments (`cellComments`), pivot table styles, the SVG, HTML and PDF/A routes, Excel for Windows geometry (D1), the system-fonts-first
+Sparklines, form controls, pivot table styles, the notes drawn where they show (`cellComments="asDisplayed"`), the SVG, HTML and PDF/A routes, Excel for Windows geometry (D1), the system-fonts-first
 mode beyond what docx gives, and a whole-sheet image with no page breaks.
 
 ## Links

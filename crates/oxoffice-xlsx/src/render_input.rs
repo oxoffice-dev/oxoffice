@@ -4,15 +4,19 @@
 use std::sync::Arc;
 
 use oxoffice_xlsx_layout::{
-    CellInput, ColumnRecord, DrawingContent, DrawingInput, HyperlinkInput, LinkTarget, RowRecord,
-    SheetFormat, SheetInput, SheetKind, TextRun, ValueKind,
+    CellInput, ColumnRecord, DrawingContent, DrawingInput, HyperlinkInput, LinkTarget, NoteInput,
+    RowRecord, SheetFormat, SheetInput, SheetKind, TextRun, ValueKind,
 };
 use oxoffice_xlsx_oxml::drawing::{ObjectKind, parse_drawing};
+use oxoffice_xlsx_oxml::page_setup::CellComments;
 use oxoffice_xlsx_oxml::resolved_style::ResolvedStyle;
+use oxoffice_xlsx_oxml::vml;
 use oxoffice_xlsx_oxml::{CellRange, CellRef, Element};
 
 use crate::cell::Value;
-use crate::read::{MAX_BULK_CELLS, columns};
+use crate::comments::CommentKind;
+use crate::comments_write::VML_REL;
+use crate::read::{MAX_BULK_CELLS, columns, related_parts};
 use crate::{Error, Result, Worksheet};
 
 /// Rows read at a time: a sheet of a million rows is never held whole.
@@ -156,6 +160,7 @@ impl Worksheet<'_> {
     pub(crate) fn render_records(&self) -> Result<SheetInput> {
         let table = self.workbook.style_table()?;
         let setup = self.page_setup()?;
+        let notes = self.render_notes(setup.cell_comments)?;
         let print_ranges = setup
             .print_area
             .as_deref()
@@ -224,8 +229,49 @@ impl Worksheet<'_> {
             hyperlinks: self.render_hyperlinks()?,
             conditional_formats: self.render_conditional_formats()?,
             tables: self.render_tables()?,
+            notes,
             ..SheetInput::default()
         })
+    }
+
+    /// The notes and comment threads the page setup prints (`cellComments`),
+    /// by cell, row by row; none when it prints none. Which of them show on
+    /// the sheet is read from the shapes of its legacy drawing only for
+    /// `asDisplayed`, the setup that prints them where they sit.
+    fn render_notes(&self, printed: CellComments) -> Result<Vec<NoteInput>> {
+        if printed == CellComments::None {
+            return Ok(Vec::new());
+        }
+        let mut shown = std::collections::HashSet::new();
+        if printed == CellComments::AsDisplayed {
+            let package = &self.workbook.package;
+            for part in related_parts(package, &self.entry().part, VML_REL) {
+                for shape in vml::shapes(self.workbook.part_bytes(&part)?) {
+                    if let (true, true, Some((_, row)), Some((_, column))) =
+                        (shape.is_note(), shape.visible, &shape.row, &shape.column)
+                    {
+                        shown.insert((*row, *column));
+                    }
+                }
+            }
+        }
+        Ok(self
+            .comments()?
+            .into_iter()
+            .map(|comment| NoteInput {
+                row: comment.address.row,
+                column: comment.address.column,
+                shown: comment.kind == CommentKind::Note
+                    && shown.contains(&(comment.address.row, comment.address.column)),
+                author: comment.author,
+                text: comment.text,
+                replies: comment
+                    .replies
+                    .into_iter()
+                    .map(|reply| (reply.author, reply.text))
+                    .collect(),
+            })
+            .collect())
     }
 
     /// The sheet's hyperlinks: an address through the relationship that holds
