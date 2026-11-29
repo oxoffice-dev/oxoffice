@@ -21,11 +21,14 @@ calculation is automatic; the workbook holds a formula; it carries no mark that 
 calculated in this session; and either the file asks for a calculation (`recalculation_needed`: `fullCalcOnLoad`, or
 manual mode not run at the last save) or a formula holds no cached value. Every formula of the copy is calculated,
 as `sort` and `filter where` do (`calculate_for_values`, 0.10.2). The "drawn with the value their producer cached"
-count then holds only the formulas the evaluator skipped. A file that does not ask and has a value for every
-formula is drawn with its cached values, as Excel shows them; a manual workbook keeps its values and the count.
-`TODAY` and `NOW` read the date the render prints (`--date`, else the file's last-modified date: the render reads no
-clock) and `RAND` has a fixed seed. Every entry goes through `Workbook::render_layout`: Rust, the CLI (`render`,
-`convert -t pdf`) and Python (`to_pdf`, `render_*`, `*_with_diagnostics`).
+count then holds only the formulas the evaluator skipped, and an edit made in the session turns nothing off: a
+formula still without a value is calculated whoever edited. **A deliberate rule:** a file that does not ask for a
+calculation and caches every value, volatile ones (`TODAY`, `NOW`, `RAND`) included, is drawn with its caches, so a
+render of the same file is stable from day to day; the volatile cells are counted in the note, and `calc` first gives
+current values. A manual workbook keeps its values and the count. In a calculation `TODAY` and `NOW` read the date
+the render prints (`--date`, else the file's last-modified date, else the system clock, as `calculate()` reads it) and
+`RAND` has a fixed seed. Every entry goes through `Workbook::render_layout`: Rust, the CLI (`render`, `convert -t
+pdf`) and Python (`to_pdf`, `render_*`, `*_with_diagnostics`).
 
 **Rules a formula decides.** The layout crate keeps no evaluator (dependency rule). `oxoffice-xlsx` calculates, with
 `oxoffice-xlsx-calc` (`Calc::evaluate_in`), what a formula decides and hands the layout the result:
@@ -40,7 +43,8 @@ A relative reference is read from the top-left cell of the first range of the fo
 shared formula (the same anchor `add_conditional_format` writes: proposed, Q43). A formula that cannot be
 calculated leaves its rule out with one diagnostic naming the range, the kind and the reason (`the conditional format
 of A1:A4 (expression: ... is not computed yet) is not applied`). A rule of a kind the render does not know keeps the
-same diagnostic, without the reason.
+same diagnostic, without the reason, and so does a rule only the x14 extension holds (`xm:f`, as Excel writes a rule
+over another sheet): it is said, not read.
 
 ## Plan
 

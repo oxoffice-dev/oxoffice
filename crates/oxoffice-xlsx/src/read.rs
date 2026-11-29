@@ -371,6 +371,17 @@ pub(crate) struct SheetReader<'a> {
 }
 
 impl<'a> SheetReader<'a> {
+    /// This reader for a render: a workbook calculated in this session no
+    /// longer asks for a calculation, so its formulas are not drawn as stale
+    /// (the ones the calculation skipped still are).
+    #[cfg(feature = "render")]
+    pub(crate) fn for_render(mut self) -> Self {
+        if self.sheet.workbook.calculated_in_session() {
+            self.recalculation = false;
+        }
+        self
+    }
+
     fn part(&self) -> &str {
         &self.sheet.entry().part
     }

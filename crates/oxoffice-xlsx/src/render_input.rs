@@ -327,7 +327,7 @@ impl Worksheet<'_> {
         ranges: &[CellRange],
         budget: &mut u64,
     ) -> Result<Vec<CellInput>> {
-        let reader = self.reader()?;
+        let reader = self.reader()?.for_render();
         let mut cells = Vec::new();
         for chunk in self.row_numbers()?.chunks(CHUNK as usize) {
             let (first, last) = (chunk[0], chunk[chunk.len() - 1]);

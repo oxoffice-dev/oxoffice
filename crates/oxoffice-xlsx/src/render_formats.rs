@@ -2,7 +2,7 @@
 //! rules with their `dxf`s, the x14 extension of data bars, and the tables
 //! with their style.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use oxoffice_xlsx_oxml::conditional::{
     BarAxis, CfKind, CfRule, CfValue, Cfvo, ColorScale, ConditionalFormat, DataBar, FormulaRule,
@@ -58,23 +58,36 @@ impl Worksheet<'_> {
     pub(crate) fn render_conditional_formats(&self) -> Result<Vec<ConditionalFormat>> {
         let (xml, index) = self.index()?;
         let table = self.workbook.style_table()?;
-        // The x14 rules by id.
+        // The x14 rules by id, and every one with its ranges and type: a rule
+        // no main rule points to is a rule of the x14 extension alone.
         let mut x14: HashMap<String, Element> = HashMap::new();
+        let mut x14_rules: Vec<(Option<String>, Vec<CellRange>, String)> = Vec::new();
         if let Some(extensions) = index.child("extLst")
             && let Ok(list) = Element::parse(&xml[extensions.range.clone()])
         {
             for ext in list.elements_named("ext") {
                 for group in ext.elements_named("conditionalFormattings") {
                     for format in group.elements_named("conditionalFormatting") {
+                        let ranges = format
+                            .child("sqref")
+                            .map(Element::text)
+                            .unwrap_or_default()
+                            .split_whitespace()
+                            .filter_map(CellRange::parse)
+                            .collect::<Vec<_>>();
                         for rule in format.elements_named("cfRule") {
-                            if let Some(id) = rule.tag.get("id") {
-                                x14.insert(id, rule.clone());
+                            let id = rule.tag.get("id");
+                            if let Some(id) = &id {
+                                x14.insert(id.clone(), rule.clone());
                             }
+                            let kind = rule.tag.get("type").unwrap_or_default();
+                            x14_rules.push((id, ranges.clone(), kind));
                         }
                     }
                 }
             }
         }
+        let mut used: HashSet<String> = HashSet::new();
         let mut formats = Vec::new();
         for child in index
             .children
@@ -91,21 +104,38 @@ impl Worksheet<'_> {
                 .split_whitespace()
                 .filter_map(CellRange::parse)
                 .collect();
-            let rules = element
-                .elements_named("cfRule")
-                .map(|rule| {
-                    let extension = rule
-                        .child("extLst")
-                        .and_then(|list| list.child("ext"))
-                        .and_then(|ext| ext.child("id"))
-                        .map(Element::text)
-                        .and_then(|id| x14.get(&id));
-                    read_rule(table, rule, extension)
-                })
-                .collect();
+            let mut rules = Vec::new();
+            for rule in element.elements_named("cfRule") {
+                let id = rule
+                    .child("extLst")
+                    .and_then(|list| list.child("ext"))
+                    .and_then(|ext| ext.child("id"))
+                    .map(Element::text);
+                let extension = id.as_ref().and_then(|id| x14.get(id));
+                used.extend(id.filter(|_| extension.is_some()));
+                rules.push(read_rule(table, rule, extension));
+            }
             if !ranges.is_empty() {
                 formats.push(ConditionalFormat { ranges, rules });
             }
+        }
+        // A rule only the extension holds (Excel writes a rule over another
+        // sheet so) is not read: said, not dropped.
+        for (id, ranges, kind) in x14_rules {
+            if ranges.is_empty() || id.is_some_and(|id| used.contains(&id)) {
+                continue;
+            }
+            formats.push(ConditionalFormat {
+                ranges,
+                rules: vec![CfRule {
+                    kind: CfKind::NeedsFormulas(format!(
+                        "{kind}: it is only in the x14 extension, which the render does not read"
+                    )),
+                    priority: i64::from(u32::MAX),
+                    stop_if_true: false,
+                    dxf: None,
+                }],
+            });
         }
         Ok(formats)
     }

@@ -508,18 +508,27 @@ impl Workbook {
     /// draws: the values are not known current (the file asks for a
     /// calculation on open, or a formula holds no cached value), in
     /// automatic mode only, as a manual workbook asked for no calculation.
-    /// What was calculated in this session, or carries the mark, is current.
+    /// What carries the mark is current. An edit made in this session
+    /// calculated what it touched, not the formulas it never read, so a
+    /// formula still without a value asks for the calculation whoever edited.
     #[cfg(feature = "render")]
     pub(crate) fn render_needs_calculation(&self) -> bool {
-        if self.calc.mode != Calculation::Automatic || !self.holds_formula() {
+        if self.calc.mode != Calculation::Automatic
+            || !self.holds_formula()
+            || self.workbook.values_marked_current()
+        {
             return false;
         }
-        let calculated =
-            self.calc.store.is_some() && !self.calc.pending && !self.calc.first_complete;
-        if calculated || self.workbook.values_marked_current() {
-            return false;
-        }
-        self.recalculation_needed() || self.formula_without_value()
+        (!self.calculated_in_session() && self.recalculation_needed())
+            || self.formula_without_value()
+    }
+
+    /// Whether a calculation of every formula ran in this session (the
+    /// first one of a file that asks, or of a render's copy), nothing is
+    /// waiting for one, and edits since went through the graph.
+    #[cfg(feature = "render")]
+    pub(crate) fn calculated_in_session(&self) -> bool {
+        self.calc.store.is_some() && !self.calc.pending && !self.calc.first_complete
     }
 
     /// Whether a formula of a sheet holds no cached value.

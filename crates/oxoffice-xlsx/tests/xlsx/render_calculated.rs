@@ -57,6 +57,22 @@ fn notes(layout: &LayoutResult) -> Vec<&str> {
         .collect()
 }
 
+/// The package `bytes` with `edit` applied to the text of each part, opened.
+fn reopened(bytes: &[u8], edit: impl Fn(&str, String) -> String) -> Workbook {
+    let edited: Vec<(String, Vec<u8>)> = package_parts(bytes)
+        .into_iter()
+        .map(|(name, data)| {
+            let text = edit(&name, String::from_utf8_lossy(&data).into_owned());
+            (name, text.into_bytes())
+        })
+        .collect();
+    let entries: Vec<(&str, &[u8])> = edited
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    Workbook::from_bytes(&zip_of(&entries)).unwrap()
+}
+
 /// `A1` 21 and `B1` the formula `formula`, saved with what the producer
 /// leaves of its calculation: `edit` changes the parts of the package.
 fn saved_with(formula: &str, edit: impl Fn(&str, String) -> String, drop_values: bool) -> Workbook {
@@ -74,36 +90,31 @@ fn saved_with(formula: &str, edit: impl Fn(&str, String) -> String, drop_values:
             ..SaveOptions::default()
         })
         .unwrap();
-    let parts = package_parts(&bytes);
-    let edited: Vec<(String, Vec<u8>)> = parts
-        .into_iter()
-        .map(|(name, data)| {
-            let text = edit(&name, String::from_utf8_lossy(&data).into_owned());
-            (name, text.into_bytes())
-        })
-        .collect();
-    let entries: Vec<(&str, &[u8])> = edited
-        .iter()
-        .map(|(name, data)| (name.as_str(), data.as_slice()))
-        .collect();
-    Workbook::from_bytes(&zip_of(&entries)).unwrap()
+    reopened(&bytes, edit)
 }
 
-#[test]
-fn a_workbook_whose_values_are_not_known_current_is_drawn_calculated_and_left_as_it_was() {
-    // A file of another producer: oxoffice's mark that the values are fresh is
-    // not there.
-    let unmarked = |name: &str, text: String| match (name, text.find("<extLst>")) {
+/// A file of another producer: oxoffice's mark that the values are fresh is
+/// not there.
+fn unmarked(name: &str, text: String) -> String {
+    match (name, text.find("<extLst>")) {
         ("xl/workbook.xml", Some(start)) => {
             let end = text.find("</extLst>").unwrap() + "</extLst>".len();
             format!("{}{}", &text[..start], &text[end..])
         }
         _ => text,
-    };
-    let without_the_request = |name: &str, text: String| match name {
+    }
+}
+
+/// A file that does not ask Excel to calculate it on open.
+fn without_the_request(name: &str, text: String) -> String {
+    match name {
         "xl/workbook.xml" => unmarked(name, text).replace(" fullCalcOnLoad=\"1\"", ""),
         _ => text,
-    };
+    }
+}
+
+#[test]
+fn a_workbook_whose_values_are_not_known_current_is_drawn_calculated_and_left_as_it_was() {
     let stale = |name: &str, text: String| match name {
         "xl/worksheets/sheet1.xml" => text.replace("<v>42</v>", "<v>1</v>"),
         _ => unmarked(name, text),
@@ -162,6 +173,37 @@ fn a_workbook_whose_values_are_not_known_current_is_drawn_calculated_and_left_as
             workbook.sheet("Sheet1").unwrap().cell("B1").unwrap().value == Value::Empty,
             label.contains("no cached value"),
             "{label}"
+        );
+    }
+}
+
+#[test]
+fn an_edit_elsewhere_does_not_turn_the_calculation_of_the_render_off() {
+    // (what the file says, what the render draws)
+    let cases: [(&str, Workbook); 2] = [
+        (
+            "no cached value, the file does not ask",
+            saved_with("A1*2", without_the_request, true),
+        ),
+        (
+            "no cached value, the file asks (openpyxl)",
+            saved_with("A1*2", unmarked, true),
+        ),
+    ];
+    for (label, mut workbook) in cases {
+        workbook
+            .sheet_mut("Sheet1")
+            .unwrap()
+            .set_value("C1", 5.0)
+            .unwrap();
+        let layout = workbook.render_layout(&[], &options()).unwrap();
+        assert_eq!(words(&layout), ["21", "42", "5"], "{label}");
+        assert!(
+            notes(&layout)
+                .iter()
+                .all(|n| !n.contains("producer cached")),
+            "{label}: {:?}",
+            notes(&layout)
         );
     }
 }
@@ -282,6 +324,20 @@ fn a_rule_a_formula_decides_marks_the_cells_the_formula_is_true_for() {
             "A1:A4",
             vec![],
         ),
+        // A number marks the cell when it is not 0: the zebra rows of a table.
+        (
+            "expression that gives a number, not TRUE",
+            expression("MOD(ROW(),2)"),
+            "A1:A4",
+            vec![1, 3],
+        ),
+        // A range of two areas reads from the first one's top-left cell.
+        (
+            "expression over two areas",
+            expression("$B1>10"),
+            "A1:A2 C3:C4",
+            vec![2, 3],
+        ),
         (
             "cellIs against a cell",
             cell_is(Operator::GreaterThan, "$D$1", None),
@@ -382,55 +438,110 @@ fn a_rule_reads_the_values_the_render_calculated() {
 }
 
 #[test]
-fn the_render_reads_no_clock_today_is_the_date_it_prints() {
+fn today_is_the_date_the_render_prints_in_an_expression_and_a_time_period_rule() {
     // 2026-11-28 is day 46354: B1 is 5, so TODAY() - 46349 is 5 on that day.
-    for (date, rows) in [("2026-11-28", vec![1]), ("2026-11-29", vec![])] {
+    // (the rule's type, the date, the rows drawn green)
+    let cases = [
+        ("expression", "2026-11-28", vec![1]),
+        ("expression", "2026-11-29", vec![]),
+        ("timePeriod", "2026-11-28", vec![1]),
+        ("timePeriod", "2026-11-29", vec![]),
+    ];
+    for (kind, date, rows) in cases {
         let mut workbook = tracker();
         workbook
             .sheet_mut("Sheet1")
             .unwrap()
             .add_conditional_format("B1:B4", expression("$B1=TODAY()-46349"), green())
             .unwrap();
+        // Excel writes a time period rule with the formula of its period.
+        let workbook = reopened(&workbook.to_bytes().unwrap(), |name, text| match name {
+            "xl/worksheets/sheet1.xml" if kind == "timePeriod" => text.replace(
+                "type=\"expression\"",
+                "type=\"timePeriod\" timePeriod=\"today\"",
+            ),
+            _ => text,
+        });
         let layout = workbook
             .render_layout(&[], &options().with_date(date))
             .unwrap();
-        assert_eq!(filled_rows(&layout, "00B050"), rows, "{date}");
+        assert_eq!(filled_rows(&layout, "00B050"), rows, "{kind} on {date}");
     }
 }
 
 #[test]
-fn a_colour_scale_whose_values_are_formulas_is_drawn_between_what_they_calculate() {
-    let scale = |low: &str, high: &str| {
+fn the_values_of_a_scale_a_bar_and_an_icon_set_may_be_formulas() {
+    let sheet = |kind: &str, low: &str, high: &str| {
         let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        let rule = match kind {
+            "colorScale" => format!(
+                r#"<colorScale><cfvo type="formula" val="{low}"/><cfvo type="formula" val="{high}"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale>"#
+            ),
+            "dataBar" => format!(
+                r#"<dataBar><cfvo type="formula" val="{low}"/><cfvo type="formula" val="{high}"/><color rgb="FF638EC6"/></dataBar>"#
+            ),
+            _ => format!(
+                r#"<iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="formula" val="{low}"/><cfvo type="formula" val="{high}"/></iconSet>"#
+            ),
+        };
         format!(
-            r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>5</v></c><c r="D1"><v>5</v></c></row><row r="2"><c r="A2"><v>10</v></c><c r="D2"><v>15</v></c></row><row r="3"><c r="A3"><v>15</v></c></row></sheetData><conditionalFormatting sqref="A1:A3"><cfRule type="colorScale" priority="1"><colorScale><cfvo type="formula" val="{low}"/><cfvo type="formula" val="{high}"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale></cfRule></conditionalFormatting></worksheet>"#
+            r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>5</v></c><c r="D1"><v>5</v></c></row><row r="2"><c r="A2"><v>10</v></c><c r="D2"><v>15</v></c></row><row r="3"><c r="A3"><v>15</v></c></row></sheetData><conditionalFormatting sqref="A1:A3"><cfRule type="{kind}" priority="1">{rule}</cfRule></conditionalFormatting></worksheet>"#
         )
     };
-    // (the two values, the rows at the low colour, at the high colour, a note)
-    let cases = [
-        ("$D$1", "$D$2", vec![1], vec![3], None),
-        (
-            "MYFUNCTION($D$1)",
-            "$D$2",
-            vec![],
-            vec![],
-            Some("colorScale: "),
-        ),
-    ];
-    for (low, high, red, lime, note) in cases {
-        let layout = crate::support::workbook_with_sheet(&scale(low, high))
-            .render_layout(&[], &options())
-            .unwrap();
-        assert_eq!(filled_rows(&layout, "FF0000"), red, "{low}");
-        assert_eq!(filled_rows(&layout, "00FF00"), lime, "{low}");
-        let said = notes(&layout)
-            .iter()
-            .find(|n| n.contains("is not applied"))
-            .copied();
-        match (said, note) {
-            (None, None) => {}
-            (Some(said), Some(note)) => assert!(said.contains(note), "{low}: {said}"),
-            (said, note) => panic!("{low}: the note is {said:?}, expected {note:?}"),
+    for kind in ["colorScale", "dataBar", "iconSet"] {
+        let drawn = |low: &str| {
+            crate::support::workbook_with_sheet(&sheet(kind, low, "$D$2"))
+                .render_layout(&[], &options())
+                .unwrap()
+        };
+        // The values are the numbers the formulas give: drawn, nothing said.
+        let worked = drawn("$D$1");
+        assert!(
+            notes(&worked).iter().all(|n| !n.contains("not applied")),
+            "{kind}: {:?}",
+            notes(&worked)
+        );
+        // A formula that cannot be calculated leaves the rule out, with the
+        // reason, and draws nothing of it.
+        let failed = drawn("MYFUNCTION($D$1)");
+        assert!(
+            notes(&failed)
+                .iter()
+                .any(|n| n.contains(&format!("({kind}: "))
+                    && n.contains("MYFUNCTION is not computed yet")
+                    && n.ends_with("is not applied")),
+            "{kind}: {:?}",
+            notes(&failed)
+        );
+        assert!(
+            worked.pages[0].elements.len() > failed.pages[0].elements.len(),
+            "{kind}"
+        );
+        if kind == "colorScale" {
+            // The lowest value is the first colour, the highest the second.
+            assert_eq!(filled_rows(&worked, "FF0000"), [1]);
+            assert_eq!(filled_rows(&worked, "00FF00"), [3]);
         }
     }
+}
+
+#[test]
+fn a_rule_only_the_x14_extension_holds_is_said_not_dropped() {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    // Excel writes a rule over another sheet as an x14 rule with `xm:f`.
+    let xml = format!(
+        r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData><extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="expression" priority="1" id="{{00000000-0000-0000-0000-000000000001}}"><xm:f>Sheet2!$A1&gt;2</xm:f></x14:cfRule><xm:sqref>A1:A4</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#
+    );
+    let layout = crate::support::workbook_with_sheet(&xml)
+        .render_layout(&[], &options())
+        .unwrap();
+    assert!(
+        notes(&layout)
+            .iter()
+            .any(|n| n.contains("A1:A4 (expression: ")
+                && n.contains("x14 extension")
+                && n.ends_with("is not applied")),
+        "{:?}",
+        notes(&layout)
+    );
 }

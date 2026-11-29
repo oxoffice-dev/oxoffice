@@ -276,8 +276,9 @@ impl Workbook {
     }
 
     /// How a render calculates: `TODAY` and `NOW` read the date the render
-    /// prints (the render never reads the clock, so the same file gives the
-    /// same PDF), and `RAND` has a fixed seed.
+    /// prints (`date`, else the file's last-modified date; a file with neither
+    /// reads the system clock, as `calculate()` does), and `RAND` has a fixed
+    /// seed.
     fn render_calc_options(&self, options: &RenderOptions) -> CalcOptions {
         let date = options
             .date
