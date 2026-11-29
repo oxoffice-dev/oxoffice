@@ -8,7 +8,8 @@
 //! otherwise. The values drawn are the cached ones the file holds, unless they
 //! are not known current: the render then calculates a copy first.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use oxoffice_layout::{Diagnostic, FontFile, FontManager, LayoutResult};
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
@@ -143,6 +144,32 @@ pub(crate) fn font_manager(files: &[FontFile], options: &RenderOptions) -> Resul
     };
     fonts.load_additional_fonts(files);
     Ok(fonts)
+}
+
+/// The width of a digit of a font in whole pixels at 96 dpi
+/// (`Metrics::digit_pixels`): what a column width is counted in. Measured
+/// on the bundled faces, so that a width is the same on every machine, and
+/// remembered for each font and size, as a workbook sets many widths and the
+/// fonts load once. 7 (Calibri 11) for a size no font has.
+pub(crate) fn digit_pixels(family: &str, size: f64) -> f64 {
+    static DIGITS: LazyLock<Mutex<HashMap<(String, u64), f64>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    const DEFAULT: f64 = 7.0;
+    if size <= 0.0 || !size.is_finite() {
+        return DEFAULT;
+    }
+    let key = (family.to_ascii_lowercase(), size.to_bits());
+    let mut known = DIGITS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(digit) = known.get(&key) {
+        return *digit;
+    }
+    let options = RenderOptions::default().with_bundled_fonts_only(true);
+    let Ok(mut fonts) = font_manager(&[], &options) else {
+        return DEFAULT;
+    };
+    let digit = Metrics::new(&mut fonts).digit_pixels(family, size);
+    known.insert(key, digit);
+    digit
 }
 
 pub(crate) fn caller_font_files(fonts: &[(&str, &[u8])]) -> Vec<FontFile> {

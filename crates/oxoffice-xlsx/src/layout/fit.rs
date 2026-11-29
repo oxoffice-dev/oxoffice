@@ -30,8 +30,9 @@ pub struct AutofitOptions {
 pub struct Autofit {
     /// Each column written (0-based) and its width in characters of the
     /// Normal font's digit as Excel for Mac counts it (6 pixels for Calibri
-    /// 11). `column_dimension` reads the same file by the 7-pixel digit of
-    /// Windows, so it reports a larger number for the same column.
+    /// 11). `column_dimension` reads the same file by the digit of Windows
+    /// (7 pixels for Calibri 11), so it reports a larger number for the same
+    /// column.
     pub widths: Vec<(u32, f64)>,
     /// The fonts the metrics do not hold: their widths are an estimate.
     pub substituted: Vec<String>,
@@ -152,7 +153,10 @@ impl WorksheetMut<'_> {
         let fit = fit_columns(&input, &sheet, &request, &mut fonts);
         let digit = fit.digit_width.max(1.0);
         let prefix = self.prefix()?;
-        let default_width = default_column_width(self.format_element()?.as_ref());
+        let default_width = default_column_width(
+            self.format_element()?.as_ref(),
+            self.workbook.digit_pixels(),
+        );
         let mut done = Vec::new();
         for (column, points) in fit.widths {
             if hidden(column) {

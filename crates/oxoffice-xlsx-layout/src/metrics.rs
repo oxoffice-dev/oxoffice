@@ -167,8 +167,28 @@ impl<'a> Metrics<'a> {
         if let Some(width) = self.digits.get(&key) {
             return *width;
         }
-        let width = self
-            .font(family, false, false)
+        let width = self.shaped_digit(family, size).round().max(1.0);
+        self.digits.insert(key, width);
+        self.note("the digit width", family, size);
+        width
+    }
+
+    /// The width of a digit of the Normal font in whole pixels of a 96 dpi
+    /// screen: what Excel for Windows counts a column width in (Calibri 11
+    /// and Arial 10 are 7, Arial 12 is 9; ECMA-376 18.3.1.13's maximum digit
+    /// width). The table holds the Mac's points, which no scale turns into
+    /// pixels, so this takes the table's own fallback (the bundled face)
+    /// at the size a 96 dpi screen draws, rounded the same way: at 72 dpi
+    /// that fallback gives every pair of the table back.
+    pub fn digit_pixels(&mut self, family: &str, size: f64) -> f64 {
+        self.shaped_digit(family, size * 96.0 / 72.0)
+            .round()
+            .max(1.0)
+    }
+
+    /// The advance of the widest digit of the bundled face at `size` points.
+    fn shaped_digit(&mut self, family: &str, size: f64) -> f64 {
+        self.font(family, false, false)
             .map(|font| {
                 ('0'..='9')
                     .filter_map(|digit| {
@@ -180,11 +200,6 @@ impl<'a> Metrics<'a> {
                     .fold(0.0, f64::max)
             })
             .unwrap_or(0.0)
-            .round()
-            .max(1.0);
-        self.digits.insert(key, width);
-        self.note("the digit width", family, size);
-        width
     }
 
     /// The default height of a row of a workbook whose Normal font is this
@@ -382,5 +397,38 @@ mod tests {
         assert_eq!(metrics.diagnostics().len(), 1);
         assert_eq!(metrics.digit_width("Segoe UI", 10.0), 5.0);
         assert_eq!(metrics.diagnostics().len(), 2);
+    }
+
+    /// The 96 dpi digit (Excel for Windows' maximum digit width) comes from the face the table's own
+    /// fallback uses: that fallback reproduces every measured pair at 72 dpi, so the table is the
+    /// same measure at the Mac's scale.
+    #[test]
+    fn the_digit_of_a_96_dpi_screen_is_the_table_fallback_at_that_size() {
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let mut metrics = Metrics::new(&mut fonts);
+        for pair in measured().iter().filter(|pair| pair.digit_width.is_some()) {
+            assert_eq!(
+                metrics.shaped_digit(&pair.family, pair.size).round(),
+                pair.digit_width.unwrap(),
+                "{} {}",
+                pair.family,
+                pair.size
+            );
+        }
+        for (family, size, pixels) in [
+            ("Calibri", 11.0, 7.0),
+            ("Aptos Narrow", 11.0, 7.0),
+            ("Arial", 10.0, 7.0),
+            ("Arial", 12.0, 9.0),
+            ("Calibri", 12.0, 8.0),
+            ("Courier New", 10.0, 8.0),
+        ] {
+            assert_eq!(
+                metrics.digit_pixels(family, size),
+                pixels,
+                "{family} {size}"
+            );
+        }
+        assert!(metrics.diagnostics().is_empty());
     }
 }

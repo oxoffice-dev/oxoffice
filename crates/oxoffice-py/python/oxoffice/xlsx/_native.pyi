@@ -284,8 +284,12 @@ class Worksheet:
     def set_column_width(self, columns: str, width: float) -> None:
         """Sets the width of columns, in characters: ``"B"`` or ``"A:C"``.
 
-        The width is what Excel's Column Width box shows for the default
-        font, above 0 and at most 255. A ``Length`` or a ``bool`` raises
+        The width is what Excel's Column Width box shows for the workbook's
+        Normal font (counted on its digit at 96 dpi: 7 pixels for Calibri 11,
+        9 for Arial 12), above 0 and at most 255. The digit is exact for
+        Calibri, Cambria, Arial, Times New Roman and Courier New, whose metrics
+        are bundled; any other Normal font takes the digit of the fallback face,
+        an estimate. A ``Length`` or a ``bool`` raises
         ``TypeError``, a width out of range or a span that is not columns
         ``ValueError``, a sheet that holds no cells ``XlsxError``.
         """
@@ -411,7 +415,7 @@ class Worksheet:
         rows: str | None = None,
     ) -> dict[str, float]:
         """Sets columns to the width their cells need, in characters; returns {letter: width} in characters of the Mac's 6-pixel digit
-        (column_dimension reads the 7-pixel one).
+        (column_dimension reads the Windows one, 7 pixels for Calibri 11).
 
         `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
         not measured gives a UserWarning: its widths are an estimate."""
@@ -1380,9 +1384,10 @@ class ColumnDimension:
     def last(self) -> int: ...
     @property
     def width(self) -> float | None:
-        """In characters, under the rule of 5 pixels of padding on a 7-pixel digit (Calibri 11 / Arial 10, Windows):
-        exact for files written by ``set_column_width`` or by Windows Excel on those fonts, approximate (about
-        0.2) for another Normal font. ``None`` when the run writes none and the columns take the sheet's default."""
+        """In characters, under the rule of 5 pixels of padding on the digit of the Normal font at 96 dpi (7 pixels
+        for Calibri 11 / Arial 10, 9 for Arial 12): exact for files written by ``set_column_width`` or by Windows
+        Excel, approximate (about 0.2) for one Excel for Mac wrote on its own digit. ``None`` when the run writes
+        none and the columns take the sheet's default."""
     @property
     def stored_width(self) -> float | None:
         """The file's own value, with the padding, in 256ths of a digit: exact."""

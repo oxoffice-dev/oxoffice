@@ -1217,7 +1217,7 @@ impl WorksheetMut<'_> {
                     first,
                     last,
                     &new_style,
-                    default_column_width(format.as_ref()),
+                    default_column_width(format.as_ref(), self.workbook.digit_pixels()),
                 );
                 if before.is_some() || !after.children.is_empty() {
                     self.stage_child("cols", &before, Some(after));

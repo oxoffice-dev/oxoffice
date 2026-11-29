@@ -1002,7 +1002,10 @@ impl PyWorksheet {
         self.with(py, |sheet| sheet.kind().as_str())
     }
 
-    /// Sets the width of columns, in characters: `"B"`, or `"A:C"` for several.
+    /// Sets the width of columns, in characters of the Normal font's digit: `"B"`, or `"A:C"` for several.
+    /// The digit is exact for Calibri, Cambria, Arial, Times New Roman and
+    /// Courier New (their metrics are bundled); another Normal font takes the
+    /// digit of the fallback face, an estimate.
     fn set_column_width(
         &self,
         py: Python<'_>,
@@ -1223,7 +1226,8 @@ impl PyWorksheet {
 
     /// Sets each column to the width its cells need, in characters, and
     /// returns `{column letter: width}` in characters of the Mac's 6-pixel
-    /// digit (`column_dimension` reads the 7-pixel one, so a larger number).
+    /// digit (`column_dimension` reads the Windows one, 7 pixels for Calibri
+    /// 11, so a larger number).
     /// `min` and `max` clamp; `rows` such
     /// as `"2:100"` limits the cells read. A font the metrics do not hold
     /// gives a `UserWarning`: its widths are an estimate.

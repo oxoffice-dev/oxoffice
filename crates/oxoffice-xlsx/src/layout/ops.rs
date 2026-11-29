@@ -158,7 +158,8 @@ impl WorksheetMut<'_> {
                 }
             }
             Axis::Columns => {
-                let default_width = default_column_width(self.format_element()?.as_ref());
+                let digit = self.workbook.digit_pixels();
+                let default_width = default_column_width(self.format_element()?.as_ref(), digit);
                 let mut cols = self.child("cols")?;
                 let mut at = 0;
                 while at < changed.len() {
@@ -403,7 +404,8 @@ impl WorksheetMut<'_> {
     pub fn reset_column_width(&mut self, columns: &str) -> Result<()> {
         let (first, last) = self.span(Axis::Columns, columns)?;
         let prefix = self.prefix()?;
-        let default_width = default_column_width(self.format_element()?.as_ref());
+        let digit = self.workbook.digit_pixels();
+        let default_width = default_column_width(self.format_element()?.as_ref(), digit);
         let before = self.child("cols")?;
         if before.is_none() {
             return Ok(());
@@ -453,7 +455,7 @@ impl WorksheetMut<'_> {
         self.require_worksheet("columns")?;
         let prefix = self.prefix()?;
         let before = self.format_element()?;
-        let stored = stored_column_width(width);
+        let stored = stored_column_width(width, self.workbook.digit_pixels());
         let after = patch_sheet_format(before.clone(), &prefix, &|tag| {
             tag.set_f64("defaultColWidth", Some(stored));
         });

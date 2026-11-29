@@ -63,7 +63,11 @@ pub(crate) enum LayoutCommand {
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
     /// width back to the default), `level N` (0 to 7), `width W` (characters)
     /// or autofit (the width the cells need: `--min`, `--max`, `--rows`; the
-    /// widths printed count the Mac's 6-pixel digit, `grid` reads the 7-pixel one).
+    /// widths printed count the Mac's 6-pixel digit, `grid` reads the Windows one: 7 pixels for Calibri 11).
+    /// A width counts the digit of the workbook's Normal font: exact for
+    /// Calibri, Cambria, Arial, Times New Roman and Courier New, whose
+    /// metrics are bundled; any other Normal font takes the digit of the
+    /// fallback face, an estimate.
     Columns {
         file: PathBuf,
         /// The columns, such as B or B:D

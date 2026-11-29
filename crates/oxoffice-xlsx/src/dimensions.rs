@@ -27,8 +27,8 @@ pub struct SheetFormat {
     /// `defaultColWidth` when the sheet writes it, else `baseColWidth` (8 by
     /// default) with the padding Excel adds, which is the 8.43 of a new
     /// sheet. Read as [`ColumnDimension::width`] is: approximate for a file
-    /// whose Normal font is not a 7-pixel digit (a Mac default of
-    /// `8.83203125` reads `8.14`).
+    /// written on another digit (a Mac default of `8.83203125` reads
+    /// `8.14`).
     pub default_column_width: f64,
     /// The height of a row that writes no `ht`, in points
     /// (`defaultRowHeight`, 15 when absent).
@@ -57,10 +57,11 @@ pub struct ColumnDimension {
     /// The last column of the run, 0-based.
     pub last: u32,
     /// The width in characters (what `set_column_width` takes), under the
-    /// rule of five pixels of padding on a 7-pixel digit (Calibri 11 or
-    /// Arial 10 at 96 dpi): exact for a file written by `set_column_width`
-    /// or by Windows Excel on those fonts, approximate (about 0.2
-    /// character) for any other Normal font, and low by about 0.7 for a
+    /// rule of five pixels of padding on the digit of the workbook's Normal
+    /// font at 96 dpi (7 pixels for Calibri 11 and Arial 10, 9 for Arial 12):
+    /// exact for a file written by `set_column_width` or by Windows Excel,
+    /// approximate (about 0.2 character) for one Excel for Mac wrote on its
+    /// own digit (6 pixels for Calibri 11), and low by about 0.7 for a
     /// producer that stores characters without the padding. Use
     /// `stored_width` and the Normal font for anything exact. `None` when
     /// the `col` writes none and the columns take
@@ -221,6 +222,7 @@ impl Worksheet<'_> {
         } else {
             None
         };
+        let digit = self.workbook.digit_pixels();
         let tag = format.as_ref().map(|format| &format.tag);
         let outline = if self.require_cells().is_ok() {
             self.root_child("sheetPr")?
@@ -229,7 +231,10 @@ impl Worksheet<'_> {
             None
         };
         Ok(SheetFormat {
-            default_column_width: characters_of_stored_width(default_column_width(format.as_ref())),
+            default_column_width: characters_of_stored_width(
+                default_column_width(format.as_ref(), digit),
+                digit,
+            ),
             default_row_height: tag
                 .and_then(|tag| tag.f64("defaultRowHeight"))
                 .unwrap_or(DEFAULT_ROW_HEIGHT),
@@ -261,6 +266,7 @@ impl Worksheet<'_> {
         let Some(cols) = self.root_child("cols")? else {
             return Ok(Vec::new());
         };
+        let digit = self.workbook.digit_pixels();
         Ok(cols
             .elements_named("col")
             .filter_map(|col| {
@@ -272,7 +278,7 @@ impl Worksheet<'_> {
                 Some(ColumnDimension {
                     first: min - 1,
                     last: max - 1,
-                    width: stored.map(characters_of_stored_width),
+                    width: stored.map(|stored| characters_of_stored_width(stored, digit)),
                     stored_width: stored,
                     custom_width: col.tag.bool("customWidth").unwrap_or(false),
                     best_fit: col.tag.bool("bestFit").unwrap_or(false),
