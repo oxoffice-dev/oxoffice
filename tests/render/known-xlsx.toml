@@ -52,14 +52,6 @@ pages = [6]
 finding = "x 11/11 y 22/22 edges"
 issue = 725 # alignment, indent, rotation and overflow of the text sheets (Q12, Q13, Q16)
 
-
-[[known]]
-file = "google/multi.xlsx"
-check = "reference-pages"
-pages = [0]
-finding = "4 pages"
-issue = 725 # the long wrapped cell of Values takes more room in Excel (row autofit of wrapped text, Q14)
-
 [[known]]
 file = "authored/render-anchors.xlsx"
 check = "off-page"
@@ -87,7 +79,7 @@ issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the r
 [[known]]
 file = "google/multi.xlsx"
 check = "missing-glyph"
-pages = [4]
+pages = [5]
 issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
 
 [[known]]
@@ -212,13 +204,6 @@ finding = "x 24/37 y 31/54 edges"
 issue = 757 # the chart of the first page draws other rules than Excel (#757); its table style and data bars are the formats piece (Q36 to Q41) and its merged note takes its row height from wrapped text (Q14)
 
 [[known]]
-file = "google/budget.xlsx"
-check = "reference-grid"
-pages = [2]
-finding = "x 14/14 y 30/30 edges"
-issue = 725 # the table style of this page is the formats piece (#759): the entry goes when it lands
-
-[[known]]
 file = "libreoffice/budget.xlsx"
 check = "reference-grid"
 pages = [1]
@@ -276,6 +261,34 @@ check = "reference-words"
 pages = [7]
 finding = "388 words, Excel has 389; only ours [\"بالعالم، 392,674\", \"ذص 445,674\", \"عربي 462,674\", \"مرحبا 370,674\", \"هذا 432,674\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 423,674\", \"اﺬﻫ 408,674\", \"✅ 126,688\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 452,674\", \"ﺺﻧ 391,674\", \"���ﺮﻋ 376,674\"]; 6 of 380 shared words off by over a point [\", 147,221 Excel 149,221\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,688\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\"]"
 issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
+
+[[known]]
+file = "google/multi.xlsx"
+check = "reference-words"
+pages = [1]
+finding = "55 words, Excel has 51; only ours [\"093 585,124\", \"132 581,152\", \"42 562,138\", \"45 571,110\", \"460 576,138\", \"60 571,124\", \"796 585,110\", \"83 567,152\"]; only in Excel [\"42,460 562,138\", \"45,796 571,110\", \"60,093 571,124\", \"83,132 567,152\"]; 0 of 47 shared words off by over a point []"
+issue = 725 # Excel recalculates the TEXT of G4:G7 and prints a comma where Google cached a thin no-break space as the group separator (F9)
+
+[[known]]
+file = "google/multi.xlsx"
+check = "reference-words"
+pages = [3]
+finding = "40 words, Excel has 40; only ours []; only in Excel []; 1 of 40 shared words off by over a point [\"#NAME? 349,79 Excel 372,79\"]"
+issue = 725 # the SORT cell (`_xlws.SORT` stored without `_xlfn.`): Excel recalculates it into `#NAME?` and prints it 23 points from where ours draws it (F9)
+
+[[known]]
+file = "google/multi.xlsx"
+check = "reference-words"
+pages = [4]
+finding = "43 words, Excel has 43; only ours [\"#ERROR! 201,163\"]; only in Excel [\"#NULL! 394,163\"]; 11 of 42 shared words off by over a point [\"#DIV/0! 201,79 Excel 393,79\", \"#N/A 201,93 Excel 400,93\", \"#NAME? 201,135 Excel 392,135\", \"#NUM! 201,149 Excel 395,149\", \"#REF! 201,121 Excel 398,121\", \"#VALUE! 201,107 Excel 392,107\", \", 295,221 Excel 297,221\", \"and 346,221 Excel 348,221\", \"large 372,221 Excel 374,221\", \"red 323,221 Excel 325,221\", \"then 300,221 Excel 302,221\"]"
+issue = 725 # Google caches the formula errors of Values as strings (`t="str"`): Excel recalculates them into errors and centres them, and B8 prints `#NULL!` (F9); a rich text run starts 2 points later in Excel
+
+[[known]]
+file = "google/multi.xlsx"
+check = "reference-words"
+pages = [5]
+finding = "376 words, Excel has 377; only ours [\"بالعالم، 540,503\", \"ذص 593,503\", \"عربي 610,503\", \"مرحبا 518,503\", \"هذا 580,503\", \"日日日 390,489\", \"日日日日日日日日、中日日日、日日日 201,489\", \"🚀 269,517\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 571,503\", \"اﺬﻫ 556,503\", \"✅ 274,517\", \"日本語のテキスト、中文文本、 201,489\", \"텍스트 390,489\", \"한국어 355,489\", \"ﺎﺒﺣﺮﻣ 600,503\", \"ﺺﻧ 539,503\", \"���ﺮﻋ 524,503\"]; 1 of 368 shared words off by over a point [\"done 244,517 Excel 249,517\"]"
+issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19); the emoji advance is 5 points shorter than Excel's
 
 [[known]]
 file = "authored/render-anchors.xlsx"
@@ -682,13 +695,6 @@ check = "reference-words"
 pages = [3]
 finding = "129 words, Excel has 129; only ours []; only in Excel []; 1 of 129 shared words off by over a point [\"$ 496,202 Excel 497,202\"]"
 issue = 725 # a $ of a currency format starts a point from Excel's (its advance)
-
-[[known]]
-file = "google/budget.xlsx"
-check = "reference-words"
-pages = [2]
-finding = "96 words, Excel has 96; only ours []; only in Excel []; 96 of 96 shared words off by over a point [\"$0.42 449,174 Excel 449,177\", \"$1,100.00 504,216 Excel 504,219\", \"$1,197.00 504,230 Excel 504,233\", \"$1,240.00 428,146 Excel 428,149\", \"$1,240.00 504,146 Excel 504,149\", \"$1,242.00 504,188 Excel 504,191\", \"$1,780.00 504,132 Excel 504,135\", \"$1,860.45 428,244 Excel 428,247\", \"$1,860.45 504,244 Excel 504,247\", \"$10,636.25 498,272 Excel 498,275\", \"$119.00 437,258 Excel 437,261\", \"$138.00 437,188 Excel 437,191\"]"
-issue = 725 # the baseline of large text in a row of custom height is 3 points lower in Excel (Q12)
 
 [[known]]
 file = "libreoffice/budget.xlsx"

@@ -215,6 +215,8 @@ impl SheetGeometry {
         };
         // A row the sheet lists is as tall as the default; one it does not
         // list is too, unless `zeroHeight` hides the rows the file leaves out.
+        // The default is the one the sheet states when `customHeight` says it
+        // is its own; that flag decides nothing else (see below).
         let stated = sheet
             .format
             .default_row_height
@@ -268,18 +270,18 @@ impl SheetGeometry {
                 }
             }
         }
-        // A sheet whose default row height is its own (`customHeight`) does
-        // not fit its rows to their text.
-        let mut heights: BTreeMap<u32, f64> = if stated.is_some() {
-            BTreeMap::new()
-        } else {
-            // Excel stops fitting a row at 409.5 points.
-            let cap = mac_row_height(MAX_ROW_HEIGHT);
-            tallest
-                .into_iter()
-                .map(|(row, height)| (row, height.min(cap)))
-                .collect()
-        };
+        // A row with no height of its own is fitted to its text, whatever
+        // `customHeight` says of the sheet's default: Excel's export of a
+        // Google file (`google/multi`, which writes `customHeight="1"` on
+        // every sheet) draws a 14 point title 19 tall and the wrapped cell of
+        // `Values` as tall as its text, as it does the files of the other
+        // producers. A row that holds nothing keeps the default. Excel stops
+        // fitting a row at 409.5 points.
+        let cap = mac_row_height(MAX_ROW_HEIGHT);
+        let mut heights: BTreeMap<u32, f64> = tallest
+            .into_iter()
+            .map(|(row, height)| (row, height.min(cap)))
+            .collect();
         for record in &sheet.rows {
             // Excel keeps the height of a row it was told (`customHeight`)
             // and fits the others to their text, whatever `ht` says
@@ -479,6 +481,99 @@ mod tests {
             ),
             [14.0, 14.0, 0.0, 0.0, 0.0]
         );
+    }
+
+    /// `customHeight` on `sheetFormatPr` says the default height is the
+    /// sheet's own, nothing more: the rows with no height of their own are
+    /// fitted to their text as on any sheet, the rows that hold nothing take
+    /// the stated default, a stored `ht` with `customHeight` is kept
+    /// (`google/multi`: Excel draws the 14 point title of a Google sheet 19
+    /// tall and its wrapped cell as tall as its text).
+    #[test]
+    fn a_default_height_of_the_sheets_own_does_not_stop_the_rows_fitting_their_text() {
+        /// What a wrapped cell makes of its row: three lines of 14 points.
+        struct Wrapped;
+        impl RowFitter for Wrapped {
+            fn fit(
+                &mut self,
+                _: &crate::items::FitContext<'_>,
+                _: &mut Metrics<'_>,
+                cells: &[&crate::input::CellInput],
+            ) -> Option<f64> {
+                cells
+                    .iter()
+                    .any(|cell| cell.text == "wrapped")
+                    .then_some(42.0)
+            }
+        }
+        let cell = |row: u32, text: &str, size: f64| {
+            let mut style = crate::tests::blank_style();
+            style.font.size = Some(size);
+            crate::input::CellInput {
+                row,
+                column: 0,
+                text: text.to_owned(),
+                kind: crate::input::ValueKind::Text,
+                style: std::sync::Arc::new(style),
+                ..Default::default()
+            }
+        };
+        let record = |row, height, custom_height| RowRecord {
+            row,
+            height,
+            custom_height,
+            hidden: false,
+            style: None,
+        };
+        let rows = |format: SheetFormat| {
+            let mut input = sheet(
+                format,
+                Vec::new(),
+                vec![
+                    record(0, None, false),
+                    record(1, None, false),
+                    record(2, Some(40.0), true),
+                    record(3, None, false),
+                ],
+            );
+            input.cells = vec![
+                cell(0, "title", 24.0),
+                cell(1, "wrapped", 11.0),
+                cell(2, "kept", 24.0),
+            ];
+            let mut fonts = oxoffice_layout::FontManager::new_deterministic().unwrap();
+            let mut metrics = Metrics::new(&mut fonts);
+            let mut fitters: Vec<Box<dyn RowFitter>> = vec![Box::new(Wrapped)];
+            let runs = SheetGeometry::rows(
+                &input,
+                &mut metrics,
+                &crate::tests::blank_style(),
+                &[],
+                &Runs::new(MAX_COLUMNS, 64.0, &[]),
+                6.0,
+                &mut fitters,
+            );
+            (0..6).map(|index| runs.size(index)).collect::<Vec<_>>()
+        };
+        // Title, wrapped text, a stored height (40 -> 37), a listed row with
+        // nothing in it, a row the sheet does not list.
+        // Calibri 24: the line height of the 24 point title.
+        const TITLE: f64 = 29.0;
+        let own = |height| SheetFormat {
+            default_row_height: Some(height),
+            custom_height: true,
+            ..SheetFormat::default()
+        };
+        for (format, expected) in [
+            (
+                SheetFormat::default(),
+                [TITLE, 42.0, 37.0, 14.0, 14.0, 14.0],
+            ),
+            (own(15.0), [TITLE, 42.0, 37.0, 14.0, 14.0, 14.0]),
+            (own(30.0), [TITLE, 42.0, 37.0, 28.0, 28.0, 28.0]),
+        ] {
+            assert_eq!(rows(format.clone()), expected, "{format:?}");
+        }
     }
 
     /// `Q02`: in a workbook whose Normal font is Arial 10 a row of text in Arial
