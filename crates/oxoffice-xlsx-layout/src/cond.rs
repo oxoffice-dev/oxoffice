@@ -1,8 +1,9 @@
-//! Conditional formats that need no formula: the rules that give a cell a
-//! `dxf` (cell value, text, blanks, errors, duplicates, top and bottom,
-//! average), colour scales, data bars and icon sets. The rules are evaluated
-//! once for a sheet by [`evaluate`]; the style overlay hands the cells their
-//! formats and the source draws the bars and icons.
+//! Conditional formats: the rules that give a cell a `dxf` (cell value, text,
+//! blanks, errors, duplicates, top and bottom, average, and the cells a
+//! formula rule marks, which the facade calculated), colour scales, data bars
+//! and icon sets. The rules are evaluated once for a sheet by [`evaluate`];
+//! the style overlay hands the cells their formats and the source draws the
+//! bars and icons. The layout has no formula evaluator.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -10,7 +11,7 @@ use std::rc::Rc;
 
 use oxoffice_layout::{Color, PathElement, PositionedElement, Rect};
 use oxoffice_xlsx_oxml::conditional::{
-    BarAxis, CfKind, CfRule, CfValue, Cfvo, ColorScale, DataBar, Dxf, IconSet, Operand,
+    BarAxis, CfKind, CfRule, CfValue, Cfvo, ColorScale, DataBar, Dxf, FormulaRule, IconSet, Operand,
 };
 use oxoffice_xlsx_oxml::resolved_style::{Color as StyleColor, ColorSource, Fill, ResolvedStyle};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
@@ -362,14 +363,22 @@ pub(crate) fn evaluate(input: &SheetInput, bounds: &[CellRange]) -> Evaluated {
             CfKind::ColorScale(scale) => colour_scale(scale, &cells, &stopped, &mut out),
             CfKind::DataBar(bar) => data_bar(bar.as_ref(), &cells, ranges, &mut out),
             CfKind::IconSet(set) => icon_set(set, &cells, &mut out),
-            CfKind::NeedsFormulas(kind) => {
+            // Calculated by the facade, which has the evaluator.
+            CfKind::Matched(cells) => {
+                matched.extend(cells.iter().copied().filter(|(row, column)| {
+                    ranges
+                        .iter()
+                        .any(|range| range.contains(CellRef::new(*row, *column)))
+                }))
+            }
+            CfKind::Formula(FormulaRule { kind, .. }) | CfKind::NeedsFormulas(kind) => {
                 let at = ranges
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(" ");
                 out.notes.push(format!(
-                    "the conditional format of {at} ({kind}) needs a formula and is not applied"
+                    "the conditional format of {at} ({kind}) is not applied"
                 ));
             }
         }
@@ -947,6 +956,12 @@ mod tests {
                 values(&[5.0, 25.0, 20.0, 30.0]),
                 cell_is("greaterThan", &[20.0]),
                 vec![1, 3],
+            ),
+            (
+                "cells a formula rule matched, calculated by the facade",
+                Vec::new(),
+                CfKind::Matched(vec![(0, 0), (4, 0)]),
+                vec![0, 4],
             ),
             (
                 "between, ends included",

@@ -113,6 +113,9 @@ pub(crate) struct CalcState {
     pub first_complete: bool,
     /// Edits noted in manual mode and not calculated.
     pub pending: bool,
+    /// This copy was calculated to be drawn, volatile formulas included: they
+    /// are not out of date.
+    pub rendered: bool,
     /// Why the cells could not be read for a calculation.
     broken: Option<String>,
     /// Whether Excel keeps the values a calculation wrote when it opens the
@@ -248,6 +251,41 @@ impl Data {
         if cells.is_empty() {
             rows.remove(&row);
         }
+    }
+}
+
+/// Evaluates a formula in a list of cells of a sheet, as the rules of a
+/// conditional format are: see [`Calc::evaluate_in`].
+#[cfg(feature = "render")]
+pub(crate) struct Evaluator<'a> {
+    workbook: &'a Workbook,
+    /// The store built for this evaluation, when the workbook holds none.
+    owned: Option<Store>,
+    options: CalcOptions,
+}
+
+#[cfg(feature = "render")]
+impl Evaluator<'_> {
+    pub(crate) fn formula_in(
+        &self,
+        sheet: usize,
+        formula: &str,
+        base: CellRef,
+        cells: &[CellRef],
+    ) -> Vec<std::result::Result<calc::Value, calc::SkipReason>> {
+        let store = self
+            .owned
+            .as_ref()
+            .or(self.workbook.calc.store.as_ref())
+            .expect("a store");
+        let view = View {
+            workbook: self.workbook,
+            data: &store.data,
+        };
+        let cells: Vec<CellAddress> = cells.iter().map(|cell| address(sheet, *cell)).collect();
+        store
+            .calc
+            .evaluate_in(&view, &self.options, formula, address(sheet, base), &cells)
     }
 }
 
@@ -464,6 +502,69 @@ impl Workbook {
             ..CalcOptions::default()
         };
         let _ = self.calculate(true, options);
+    }
+
+    /// Whether a render must calculate a copy of the workbook before it
+    /// draws: the values are not known current (the file asks for a
+    /// calculation on open, or a formula holds no cached value), in
+    /// automatic mode only, as a manual workbook asked for no calculation.
+    /// What carries the mark is current. An edit made in this session
+    /// calculated what it touched, not the formulas it never read, so a
+    /// formula still without a value asks for the calculation whoever edited.
+    #[cfg(feature = "render")]
+    pub(crate) fn render_needs_calculation(&self) -> bool {
+        if self.calc.mode != Calculation::Automatic
+            || !self.holds_formula()
+            || self.workbook.values_marked_current()
+        {
+            return false;
+        }
+        (!self.calculated_in_session() && self.recalculation_needed())
+            || self.formula_without_value()
+    }
+
+    /// Whether a calculation of every formula ran in this session (the
+    /// first one of a file that asks, or of a render's copy), nothing is
+    /// waiting for one, and edits since went through the graph.
+    #[cfg(feature = "render")]
+    pub(crate) fn calculated_in_session(&self) -> bool {
+        self.calc.store.is_some() && !self.calc.pending && !self.calc.first_complete
+    }
+
+    /// Whether a formula of a sheet holds no cached value.
+    #[cfg(feature = "render")]
+    fn formula_without_value(&self) -> bool {
+        self.sheets().any(|sheet| {
+            sheet.kind() == SheetKind::Worksheet
+                && sheet.holds_formula_without_value().unwrap_or(false)
+        })
+    }
+
+    /// Calculates every formula of this copy, to draw it: the values are then
+    /// current, and the render counts only the formulas it could not
+    /// calculate. A calculation that cannot be made leaves the cached values.
+    #[cfg(feature = "render")]
+    pub(crate) fn calculate_for_render(&mut self, mut options: CalcOptions) {
+        options.everything = true;
+        if self.calculate(true, options).is_ok() {
+            self.workbook.mark_values_current(true);
+            self.calc.rendered = true;
+        }
+    }
+
+    /// What evaluates the formulas of a render's rules over the values the
+    /// workbook holds now.
+    #[cfg(feature = "render")]
+    pub(crate) fn evaluator(&self, options: CalcOptions) -> Result<Evaluator<'_>> {
+        let owned = match self.calc.store {
+            Some(_) => None,
+            None => Some(self.build_store()?),
+        };
+        Ok(Evaluator {
+            workbook: self,
+            owned,
+            options,
+        })
     }
 
     /// Whether a formula keeps an old value the last calculation could not

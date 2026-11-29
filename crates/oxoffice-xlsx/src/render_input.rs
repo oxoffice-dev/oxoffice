@@ -123,6 +123,24 @@ impl Worksheet<'_> {
             .collect())
     }
 
+    /// Whether a formula of the sheet holds no cached value: one a producer
+    /// wrote empty (openpyxl) or left out.
+    pub(crate) fn holds_formula_without_value(&self) -> Result<bool> {
+        let reader = self.reader()?;
+        for chunk in self.row_numbers()?.chunks(CHUNK as usize) {
+            for (number, row) in reader.rows(chunk[0], chunk[chunk.len() - 1])? {
+                for (column, cell) in columns(&row) {
+                    if cell.formula().is_some()
+                        && self.cached_value(cell, CellRef::new(number, column))? == Value::Empty
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// The numbers of the rows the sheet holds, ascending.
     fn row_numbers(&self) -> Result<Vec<u32>> {
         let (_, index) = self.index()?;
@@ -309,7 +327,7 @@ impl Worksheet<'_> {
         ranges: &[CellRange],
         budget: &mut u64,
     ) -> Result<Vec<CellInput>> {
-        let reader = self.reader()?;
+        let reader = self.reader()?.for_render();
         let mut cells = Vec::new();
         for chunk in self.row_numbers()?.chunks(CHUNK as usize) {
             let (first, last) = (chunk[0], chunk[chunk.len() - 1]);

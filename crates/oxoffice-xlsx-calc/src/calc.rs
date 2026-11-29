@@ -229,18 +229,63 @@ impl Calc {
     }
 
     fn add_tree(&mut self, text: &str, data_table: bool) -> usize {
-        let formula = Formula::parse(text).map_err(|error| error.to_string());
-        let (mut volatile, mut dynamic) = (false, false);
-        if let Ok(formula) = &formula {
-            analyse(&formula.root, &self.registry, &mut volatile, &mut dynamic);
-        }
-        self.trees.push(Tree {
-            formula,
-            volatile,
-            dynamic,
-            data_table,
-        });
+        let tree = parse_tree(&self.registry, text, data_table);
+        self.trees.push(tree);
         self.trees.len() - 1
+    }
+
+    /// Evaluates `formula`, written as a conditional format or a validation
+    /// writes one (no `=`, relative references read from `base`), in each of
+    /// `cells`: a reference moves by the distance from `base` to the cell, as
+    /// in a shared formula. Nothing is calculated but the formula itself, from
+    /// the values `source` stores; a cell this graph skipped is skipped for
+    /// the formula that reads it. The graph is not changed.
+    pub fn evaluate_in(
+        &self,
+        source: &dyn Source,
+        options: &CalcOptions,
+        formula: &str,
+        base: CellAddress,
+        cells: &[CellAddress],
+    ) -> Vec<Result<Value, SkipReason>> {
+        let tree = parse_tree(&self.registry, formula, false);
+        let mut run = Run::new(source, self, environment(source, options));
+        run.skipped = self.skipped.clone();
+        run.skipped_set = self.skipped_set.clone();
+        cells
+            .iter()
+            .map(|&at| {
+                let entry = Entry {
+                    tree: 0,
+                    offset: (
+                        i64::from(at.row) - i64::from(base.row),
+                        i64::from(at.column) - i64::from(base.column),
+                    ),
+                    kind: EntryKind::Plain,
+                    spill: None,
+                    generation: 0,
+                    dynamic_generation: 0,
+                    dynamic_reads: Vec::new(),
+                };
+                let mut eval = Eval::new(&mut run, at, &entry, &tree);
+                let result = match &tree.formula {
+                    Ok(formula) => eval
+                        .eval_root(&formula.root)
+                        .and_then(|operand| result_value(&mut eval, operand)),
+                    Err(message) => Err(Abort(SkipReason::Unsupported(format!(
+                        "a formula that cannot be read ({message})"
+                    )))),
+                };
+                match result {
+                    Err(Abort(reason)) => Err(reason),
+                    // Nothing is pending: a need cannot be waited for.
+                    Ok(_) if !eval.needs.is_empty() => Err(SkipReason::Unsupported(
+                        "a dependency it cannot wait for".to_owned(),
+                    )),
+                    Ok(value) => Ok(value),
+                }
+            })
+            .collect()
     }
 
     /// Puts the precedents of the formulas added since in the index.
@@ -569,6 +614,21 @@ fn cells_of(area: Area, sheet: u32) -> impl Iterator<Item = CellAddress> {
     (area.first_row..=area.last_row).flat_map(move |row| {
         (area.first_column..=area.last_column).map(move |column| CellAddress { sheet, row, column })
     })
+}
+
+/// A formula read, with what its text says about how it is calculated.
+fn parse_tree(registry: &Registry, text: &str, data_table: bool) -> Tree {
+    let formula = Formula::parse(text).map_err(|error| error.to_string());
+    let (mut volatile, mut dynamic) = (false, false);
+    if let Ok(formula) = &formula {
+        analyse(&formula.root, registry, &mut volatile, &mut dynamic);
+    }
+    Tree {
+        formula,
+        volatile,
+        dynamic,
+        data_table,
+    }
 }
 
 /// Whether a formula is volatile, and whether it reads cells it does not

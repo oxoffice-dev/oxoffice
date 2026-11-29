@@ -77,3 +77,22 @@ def test_the_date_of_a_header_is_the_one_given_and_a_bad_date_raises():
     )
     with pytest.raises(ValueError, match="is not ISO 8601"):
         wb.to_pdf(date="4 March 2027")
+
+
+def test_a_workbook_that_asks_for_a_calculation_is_rendered_calculated_with_its_formula_rules():
+    wb = oxlsx.Workbook(sheets=["Main"])
+    ws = wb.sheets[0]
+    ws.write("A1", [[21], [3]])
+    ws.set_formula("B1", "A1*2")
+    ws.set_formula("B2", "A2*2")
+    plain = oxlsx.Workbook.from_bytes(wb.to_bytes(drop_cached_values=True))
+    ws.add_conditional_format("B1:B2", "expression", formula="B1>40", fill="00B050")
+    # openpyxl leaves no cached value and asks for the calculation on open.
+    asking = oxlsx.Workbook.from_bytes(wb.to_bytes(drop_cached_values=True))
+    assert asking.recalculation_needed and asking.sheets[0].cell("B1").value is None
+    pages, messages = asking.render_pages_with_diagnostics([0], 36)
+    assert not [m for m in messages if "producer cached" in m or "not applied" in m]
+    # The green cell is drawn, and the workbook itself is not calculated.
+    assert pages[0] != plain.render_page_to_png(0, 36)
+    assert asking.recalculation_needed and asking.sheets[0].cell("B1").value is None
+    assert asking.to_pdf().startswith(b"%PDF-")
