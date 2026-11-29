@@ -54,10 +54,12 @@ pub fn render_chart(
         .first()
         .ok_or_else(|| ChartError::MissingElement("c:plot".to_owned()))?;
     plot.validate()?;
+    require_cached_series(plot)?;
     let legend_layout = layout_legend(chart, plot, bounds, fonts)?;
     let plot_bounds = legend_layout.plot;
     let series_colours = resolve_series_colours(plot, theme, color_map)?;
-    let axes = chart.plot_area.axes()?;
+    let mut axes = chart.plot_area.axes()?;
+    orient_axes(plot, &mut axes);
     let options = geometry_options(plot, &axes, chart.disp_blanks_as)?;
     let plot_children = render_plot_geometry(
         plot,
@@ -171,6 +173,7 @@ pub fn render_geometry(
         .first()
         .ok_or_else(|| ChartError::MissingElement("c:plot".to_owned()))?;
     plot.validate()?;
+    require_cached_series(plot)?;
     let series_colours = resolve_series_colours(plot, theme, color_map)?;
     let children = render_plot_geometry(
         plot,
@@ -1123,6 +1126,36 @@ fn plot_series(plot: &Plot) -> &[Series] {
         | Plot::Scatter { series, .. }
         | Plot::Radar { series, .. } => series,
     }
+}
+
+/// Puts the axes of a bar, line or area plot where its direction says: Excel
+/// draws the category axis along the bottom of a column chart and down the
+/// side of a bar chart whatever `c:axPos` holds, and openpyxl writes `l` for
+/// the category axis of every chart.
+fn orient_axes(plot: &Plot, axes: &mut [Axis]) {
+    let categories_horizontal = match plot {
+        Plot::Bar { direction, .. } => *direction == BarDirection::Column,
+        Plot::Line { .. } | Plot::Area { .. } => true,
+        _ => return,
+    };
+    for axis in axes {
+        let horizontal = (axis.kind == AxisKind::Value) != categories_horizontal;
+        let is_horizontal = matches!(axis.position, AxisPosition::Bottom | AxisPosition::Top);
+        if horizontal != is_horizontal {
+            axis.position = if horizontal {
+                AxisPosition::Bottom
+            } else {
+                AxisPosition::Left
+            };
+        }
+    }
+}
+
+/// Refuses a plot whose series have values the chart part does not carry.
+fn require_cached_series(plot: &Plot) -> Result<()> {
+    plot_series(plot)
+        .iter()
+        .try_for_each(Series::require_caches)
 }
 
 fn plot_data_labels(plot: &Plot) -> Option<&CT_DLbls> {
@@ -3762,6 +3795,41 @@ mod tests {
             }
         }
         texts
+    }
+
+    #[test]
+    fn the_axes_of_a_column_chart_stay_where_its_direction_puts_them() {
+        // openpyxl writes `axPos` `l` for both axes of a column chart.
+        let drawn = |xml: &str| {
+            let mut fonts = FontManager::new_deterministic().unwrap();
+            let bounds = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+            };
+            let space = CT_ChartSpace::from_xml(xml.as_bytes()).unwrap();
+            let chart = render_chart(
+                &space,
+                bounds,
+                &CT_OfficeStyleSheet::office_default(),
+                &ColorMap::default(),
+                &mut fonts,
+            );
+            format!("{:?}", chart.unwrap())
+        };
+        let data = ChartData {
+            categories: vec!["One".into(), "Two".into()],
+            series: vec![("Low".into(), vec![1.0, 2.0])],
+            ..ChartData::default()
+        };
+        let (xml, _) = authored_chart_parts(ChartKind::Bar, &data, "rId1").unwrap();
+        let xml = String::from_utf8(xml).unwrap();
+        assert!(xml.contains("<c:axPos val=\"b\"/>"));
+        assert_eq!(
+            drawn(&xml),
+            drawn(&xml.replace("<c:axPos val=\"b\"/>", "<c:axPos val=\"l\"/>"))
+        );
     }
 
     #[test]

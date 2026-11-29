@@ -21,6 +21,7 @@ mod page_setup;
 mod recalculation;
 mod refusals;
 mod render;
+mod render_charts;
 mod rows_columns;
 mod saving;
 mod sheet_ops;

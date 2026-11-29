@@ -73,7 +73,8 @@ Transitional or Strict Open XML.
   scale or fit to pages, manual breaks, print titles, print areas, page order,
   centring, gridlines and headings, headers and footers (`&P`, `&N`, `&D`,
   `&T`, `&F`, `&Z`, `&A`, fonts, sizes, colours), and its pictures and charts
-  placed by their anchors. `RenderOptions` names the sheets, the fonts and the
+  placed by their anchors (a chart whose references carry no cache, as
+  openpyxl writes it, is drawn from the cells they name). `RenderOptions` names the sheets, the fonts and the
   `date` the header codes `&D` and `&T` print (the workbook's modified date by
   default: a render never reads the clock). CLI: `oxoffice xlsx convert` and
   `render` (`--sheet`, `--pages`, `--date`, `--json`); Python: `to_pdf(date=)`.
