@@ -6,7 +6,7 @@ use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -68,7 +68,11 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
           {"conditional_format": "B2:B3", "rule": "cellIs", "operator": "lessThan",
            "value": "0", "style": {"bold": true, "fill": "FFC7CE",
                                    "border_bottom": "thin", "border_bottom_color": "C00000"}},
-          {"conditional_format": "B2:B3", "rule": "iconSet", "icons": "3Arrows", "thresholds": [40, 70]}
+          {"conditional_format": "B2:B3", "rule": "iconSet", "icons": "3Arrows", "thresholds": [40, 70]},
+          {"conditional_format": "B2:B3", "rule": "colorScale", "colors": ["63BE7B", "FFFFFF", "F8696B"],
+           "thresholds": ["min", 0, 3], "threshold_type": "num"},
+          {"conditional_format": "B2:B3", "rule": "dataBar", "color": "8EA9DB", "thresholds": [0, 1],
+           "threshold_type": "num"}
         ]"#,
     )
     .unwrap();
@@ -104,6 +108,15 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
     assert_eq!(objects["conditional_formats"][1]["icons"], "3Arrows");
     assert_eq!(objects["conditional_formats"][1]["thresholds"][1], "70");
     assert_eq!(objects["conditional_formats"][0]["style"]["fill"], "FFC7CE");
+    let scale = &objects["conditional_formats"][2];
+    assert_eq!(
+        (&scale["threshold_type"], &scale["thresholds"]),
+        (&json!("num"), &json!(["min", "0", "3"]))
+    );
+    assert_eq!(
+        objects["conditional_formats"][3]["thresholds"],
+        json!(["0", "1"])
+    );
     // One side of the border, as a cell's style takes it.
     assert!(
         styles_of(&edited)

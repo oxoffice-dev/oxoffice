@@ -123,6 +123,21 @@ fn style_parts(value: &Bound<'_, PyAny>) -> PyResult<Vec<StylePart>> {
         .collect()
 }
 
+/// The size of a note's box: a width and a height in points, or neither.
+fn note_size(width: Option<f64>, height: Option<f64>) -> PyResult<Option<(f64, f64)>> {
+    match (width, height) {
+        (Some(width), Some(height)) => {
+            oxoffice_xlsx::check_note_size(width, height)
+                .map_err(|error| PyValueError::new_err(error.to_string()))?;
+            Ok(Some((width, height)))
+        }
+        (None, None) => Ok(None),
+        _ => Err(PyValueError::new_err(
+            "a note's box takes a width and a height, both in points",
+        )),
+    }
+}
+
 /// The A1 text of a cell given as text or as a 0-based `(row, column)`.
 fn cell_argument(value: &Bound<'_, PyAny>) -> PyResult<String> {
     if let Ok(text) = value.extract::<String>() {
@@ -2190,21 +2205,33 @@ impl PyWorksheet {
     }
 
     /// Puts a note on `cell`, written by `author`; a cell that holds a note has its text
-    /// replaced, one that holds a thread is refused.
+    /// replaced, one that holds a thread is refused. `width` and `height` (points, both or
+    /// neither) size its box.
+    #[pyo3(signature = (cell, author, text, *, width = None, height = None))]
     fn add_note(
         &self,
         py: Python<'_>,
         cell: &Bound<'_, PyAny>,
         author: &str,
         text: &str,
+        width: Option<f64>,
+        height: Option<f64>,
     ) -> PyResult<()> {
         let cell = cell_argument(cell)?;
-        self.edit(py, |sheet| sheet.add_note(&cell, author, text))
+        let size = note_size(width, height)?;
+        self.edit(py, |sheet| {
+            sheet.add_note(&cell, author, text)?;
+            size.map_or(Ok(()), |(width, height)| {
+                sheet.set_note_size(&cell, width, height)
+            })
+        })
     }
 
     /// Starts a comment thread on `cell`, at `at` (a `datetime`; the clock when `None`: only a call
-    /// that passes `at` writes the same bytes twice).
-    #[pyo3(signature = (cell, author, text, at = None))]
+    /// that passes `at` writes the same bytes twice). `width` and `height` size the box of its
+    /// note copy, as for `add_note`.
+    #[pyo3(signature = (cell, author, text, at = None, *, width = None, height = None))]
+    #[allow(clippy::too_many_arguments)]
     fn add_thread(
         &self,
         py: Python<'_>,
@@ -2212,9 +2239,30 @@ impl PyWorksheet {
         author: &str,
         text: &str,
         at: Option<&Bound<'_, PyAny>>,
+        width: Option<f64>,
+        height: Option<f64>,
     ) -> PyResult<()> {
         let (cell, at) = (cell_argument(cell)?, datetime_argument(at)?);
-        self.edit(py, |sheet| sheet.add_thread(&cell, author, text, at))
+        let size = note_size(width, height)?;
+        self.edit(py, |sheet| {
+            sheet.add_thread(&cell, author, text, at)?;
+            size.map_or(Ok(()), |(width, height)| {
+                sheet.set_note_size(&cell, width, height)
+            })
+        })
+    }
+
+    /// Sizes the box of the note on `cell` (a note, or a thread's note copy): `width` and
+    /// `height` in points, from above 0 to 4000; its top-left corner stays.
+    fn set_note_size(
+        &self,
+        py: Python<'_>,
+        cell: &Bound<'_, PyAny>,
+        width: f64,
+        height: f64,
+    ) -> PyResult<()> {
+        let cell = cell_argument(cell)?;
+        self.edit(py, |sheet| sheet.set_note_size(&cell, width, height))
     }
 
     /// Adds a reply to the thread on `cell`; `at` as in `add_thread`.
@@ -2385,8 +2433,9 @@ impl PyWorksheet {
     /// (`operator`, `value`, `value2`), `expression` (`formula`),
     /// `containsText`, `notContainsText`, `beginsWith`, `endsWith` (`text`),
     /// `duplicateValues`, `uniqueValues`, `top10` (`rank`, `percent`,
-    /// `bottom`), `aboveAverage` (`below`, `equal`), `colorScale` (`colors`)
-    /// `dataBar` (`color`) or `iconSet` (`icons`, `thresholds`,
+    /// `bottom`), `aboveAverage` (`below`, `equal`), `colorScale` (`colors`,
+    /// `thresholds`, `threshold_type`), `dataBar` (`color`, `thresholds`,
+    /// `threshold_type`) or `iconSet` (`icons`, `thresholds`,
     /// `threshold_type`, `reverse`, `show_value`); the style parts say what it changes.
     #[pyo3(signature = (
         range, rule, *, operator = None, value = None, value2 = None, formula = None,

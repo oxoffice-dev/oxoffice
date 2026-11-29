@@ -475,3 +475,112 @@ fn two_sheets_get_their_own_parts_and_blocks_of_shape_ids() {
     assert!(parts["xl/drawings/vmlDrawing2.vml"].contains("_x0000_s2049"));
     assert!(parts.contains_key("xl/comments1.xml") && parts.contains_key("xl/comments2.xml"));
 }
+
+/// The style size and the anchor of the note shape on row `row` of a drawing.
+fn note_box(vml: &str, row: u32) -> (String, String) {
+    let at = vml.find(&format!("<x:Row>{row}</x:Row>")).unwrap();
+    let shape = &vml[vml[..at].rfind("<v:shape ").unwrap()..at];
+    let style = shape
+        .split("style='")
+        .nth(1)
+        .unwrap()
+        .split('\'')
+        .next()
+        .unwrap();
+    let size: Vec<&str> = style
+        .split(';')
+        .map(str::trim)
+        .filter(|part| part.starts_with("width:") || part.starts_with("height:"))
+        .collect();
+    let anchor = shape
+        .split("<x:Anchor>")
+        .nth(1)
+        .unwrap()
+        .split('<')
+        .next()
+        .unwrap();
+    (
+        size.join(";"),
+        anchor.split_whitespace().collect::<Vec<_>>().join(" "),
+    )
+}
+
+#[test]
+fn a_note_box_is_sized_in_its_style_and_its_anchor_on_the_columns_it_crosses() {
+    let mut workbook = Workbook::new();
+    let name = workbook.sheets().next().unwrap().name().to_owned();
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.add_note("A2", "Ann", "A long definition").unwrap();
+    ws.add_thread("A4", "Ann", "Thread", at(8, 0)).unwrap();
+    let vml = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    assert_eq!(
+        note_box(&vml, 1),
+        (
+            "width:108pt;height:59.25pt".to_owned(),
+            "1, 15, 0, 10, 3, 15, 4, 4".to_owned()
+        )
+    );
+    // 300 by 150 points are 400 by 200 pixels: from 15 pixels into column B
+    // (64 pixels each), 49 + 64 * 5 leaves 31 pixels of column H; from 10
+    // pixels into row 1 (20 pixels each), 10 + 20 * 9 leaves 10 of row 11.
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.set_note_size("A2", 300.0, 150.0).unwrap();
+    let vml = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    assert_eq!(
+        note_box(&vml, 1),
+        (
+            "width:300pt;height:150pt".to_owned(),
+            "1, 15, 0, 10, 7, 31, 10, 10".to_owned()
+        )
+    );
+    // The thread's note copy is sized too, on the widths the sheet gives:
+    // column B 20 characters is 145 pixels, which the box ends in.
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    ws.set_column_width("B", 20.0).unwrap();
+    ws.set_note_size("A4", 96.0, 45.0).unwrap();
+    let vml = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    assert_eq!(
+        note_box(&vml, 3),
+        (
+            "width:96pt;height:45pt".to_owned(),
+            "1, 15, 2, 10, 1, 143, 5, 10".to_owned()
+        )
+    );
+    // The note's text and the other shape stay as they were.
+    assert_eq!(note_box(&vml, 1).0, "width:300pt;height:150pt");
+    assert_eq!(
+        read_sheet(&workbook, &name),
+        ["A2 note Ann: A long definition", "A4 thread Ann: Thread"]
+    );
+    // Refused, with nothing changed: no note, a size out of range.
+    let mut ws = workbook.sheet_mut(&name).unwrap();
+    let no_note = ws.set_note_size("C3", 100.0, 50.0).unwrap_err().to_string();
+    assert!(no_note.contains("C3 holds no note"), "{no_note}");
+    for (width, height) in [(0.0, 50.0), (100.0, -1.0), (5000.0, 50.0), (f64::NAN, 50.0)] {
+        let error = ws
+            .set_note_size("A2", width, height)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("from above 0 to 4000 points"), "{error}");
+    }
+    assert_eq!(parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"], vml);
+}
+
+fn read_sheet(workbook: &Workbook, name: &str) -> Vec<String> {
+    workbook
+        .sheet(name)
+        .unwrap()
+        .comments()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            format!(
+                "{} {} {}: {}",
+                c.address,
+                c.kind.as_str(),
+                c.author.as_deref().unwrap_or("-"),
+                c.text
+            )
+        })
+        .collect()
+}

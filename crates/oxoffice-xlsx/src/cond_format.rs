@@ -83,13 +83,25 @@ pub enum Rule {
         below: bool,
         equal: bool,
     },
-    /// A gradient of two or three colours (`RRGGBB`), lowest value first.
+    /// A gradient of two or three colours (`RRGGBB`), lowest value first,
+    /// anchored on `thresholds`: one per colour, all of the kind
+    /// `threshold_type` (`num`, `percent`, `percentile` or `formula`), the
+    /// first possibly `min` and the last `max` (the lowest and highest
+    /// value). Empty for Excel's default anchors (`min`, the 50th
+    /// percentile for three colours, `max`), with the default type
+    /// `percent`.
     ColorScale {
         colors: Vec<String>,
+        threshold_type: String,
+        thresholds: Vec<String>,
     },
-    /// A bar of this colour (`RRGGBB`) in the cell.
+    /// A bar of this colour (`RRGGBB`) in the cell, from the first of the
+    /// two `thresholds` to the second, as for a colour scale; empty for
+    /// `min` to `max`.
     DataBar {
         color: String,
+        threshold_type: String,
+        thresholds: Vec<String>,
     },
     /// An icon in the cell by value: `icons` is one of the sets of
     /// ECMA-376 (`3Arrows`, `3TrafficLights1`, `4Rating`, `5Quarters`...),
@@ -161,6 +173,95 @@ const ICON_SETS: [(&str, usize); 17] = [
     ("5Rating", 5),
     ("5Quarters", 5),
 ];
+
+/// The kinds of threshold a rule anchors on.
+const THRESHOLD_TYPES: [&str; 4] = ["percent", "num", "percentile", "formula"];
+
+fn check_threshold_type(threshold_type: &str) -> Result<()> {
+    if THRESHOLD_TYPES.contains(&threshold_type) {
+        Ok(())
+    } else {
+        Err(Error::InvalidArgument(format!(
+            "a threshold is percent, num, percentile or formula, not {threshold_type:?}"
+        )))
+    }
+}
+
+/// A threshold of `threshold_type` is a number, unless it is a formula.
+fn check_threshold(threshold_type: &str, value: &str) -> Result<()> {
+    if threshold_type != "formula" && value.trim().parse::<f64>().is_err() {
+        return Err(Error::InvalidArgument(format!(
+            "a {threshold_type} threshold is a number, not {value:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// A `cfvo` of `kind`, with its value.
+fn cfvo(prefix: &str, kind: &str, value: Option<&str>) -> Element {
+    let mut cfvo = Element::new(&qualified(prefix, "cfvo"));
+    cfvo.tag.set("type", Some(kind));
+    cfvo.tag.set("val", value);
+    cfvo
+}
+
+/// The anchors (`cfvo` kind and value) of a colour scale or a data bar:
+/// `defaults` when `thresholds` is empty, else one per default, each of
+/// `threshold_type`, the first possibly `min` and the last `max`.
+fn anchors(
+    what: &str,
+    threshold_type: &str,
+    thresholds: &[String],
+    defaults: &[(&str, Option<&str>)],
+) -> Result<Vec<(String, Option<String>)>> {
+    check_threshold_type(threshold_type)?;
+    if thresholds.is_empty() {
+        if threshold_type != "percent" {
+            return Err(Error::InvalidArgument(format!(
+                "{what} anchored on {threshold_type} values needs {} thresholds",
+                defaults.len()
+            )));
+        }
+        return Ok(defaults
+            .iter()
+            .map(|(kind, value)| ((*kind).to_owned(), value.map(str::to_owned)))
+            .collect());
+    }
+    if thresholds.len() != defaults.len() {
+        return Err(Error::InvalidArgument(format!(
+            "{what} takes {} thresholds, not {}",
+            defaults.len(),
+            thresholds.len()
+        )));
+    }
+    let last = thresholds.len() - 1;
+    thresholds
+        .iter()
+        .enumerate()
+        .map(|(at, value)| {
+            let bound = value.trim();
+            if bound.eq_ignore_ascii_case("min") || bound.eq_ignore_ascii_case("max") {
+                let kind = bound.to_ascii_lowercase();
+                let wanted = if kind == "min" { 0 } else { last };
+                if at != wanted {
+                    return Err(Error::InvalidArgument(format!(
+                        "{kind} is the {} threshold of {what}, not threshold {}",
+                        if kind == "min" { "first" } else { "last" },
+                        at + 1
+                    )));
+                }
+                return Ok((kind, None));
+            }
+            check_threshold(threshold_type, value)?;
+            let value = if threshold_type == "formula" {
+                value.strip_prefix('=').unwrap_or(value).to_owned()
+            } else {
+                value.trim().to_owned()
+            };
+            Ok((threshold_type.to_owned(), Some(value)))
+        })
+        .collect()
+}
 
 /// The `cfRule` of `rule` over `areas`, with its `dxfId`, `priority`.
 fn rule_element(
@@ -271,7 +372,11 @@ fn rule_element(
             }
             ("aboveAverage", extra)
         }
-        Rule::ColorScale { colors } => {
+        Rule::ColorScale {
+            colors,
+            threshold_type,
+            thresholds,
+        } => {
             if !(2..=3).contains(&colors.len()) {
                 return Err(Error::InvalidArgument(format!(
                     "a colour scale has two or three colours, not {}",
@@ -279,16 +384,16 @@ fn rule_element(
                 )));
             }
             let mut scale = Element::new(&qualified(prefix, "colorScale"));
-            let kinds: &[(&str, Option<&str>)] = if colors.len() == 2 {
+            let defaults: &[(&str, Option<&str>)] = if colors.len() == 2 {
                 &[("min", None), ("max", None)]
             } else {
                 &[("min", None), ("percentile", Some("50")), ("max", None)]
             };
-            for (kind, value) in kinds {
-                let mut cfvo = Element::new(&qualified(prefix, "cfvo"));
-                cfvo.tag.set("type", Some(kind));
-                cfvo.tag.set("val", *value);
-                scale.children.push(Node::Element(cfvo));
+            let what = format!("a colour scale of {} colours", colors.len());
+            for (kind, value) in anchors(&what, threshold_type, thresholds, defaults)? {
+                scale
+                    .children
+                    .push(Node::Element(cfvo(prefix, &kind, value.as_deref())));
             }
             for color in colors {
                 let mut element = Element::new(&qualified(prefix, "color"));
@@ -298,12 +403,16 @@ fn rule_element(
             element.children.push(Node::Element(scale));
             ("colorScale", Vec::new())
         }
-        Rule::DataBar { color } => {
+        Rule::DataBar {
+            color,
+            threshold_type,
+            thresholds,
+        } => {
             let mut bar = Element::new(&qualified(prefix, "dataBar"));
-            for kind in ["min", "max"] {
-                let mut cfvo = Element::new(&qualified(prefix, "cfvo"));
-                cfvo.tag.set("type", Some(kind));
-                bar.children.push(Node::Element(cfvo));
+            let defaults: &[(&str, Option<&str>)] = &[("min", None), ("max", None)];
+            for (kind, value) in anchors("a data bar", threshold_type, thresholds, defaults)? {
+                bar.children
+                    .push(Node::Element(cfvo(prefix, &kind, value.as_deref())));
             }
             let mut element_color = Element::new(&qualified(prefix, "color"));
             element_color
@@ -329,11 +438,7 @@ fn rule_element(
                     ICON_SETS.map(|(name, _)| name).join(", ")
                 )));
             };
-            if !["percent", "num", "percentile", "formula"].contains(&threshold_type.as_str()) {
-                return Err(Error::InvalidArgument(format!(
-                    "a threshold is percent, num, percentile or formula, not {threshold_type:?}"
-                )));
-            }
+            check_threshold_type(threshold_type)?;
             let defaults: Vec<String>;
             let thresholds = if thresholds.is_empty() {
                 if threshold_type != "percent" {
@@ -356,14 +461,8 @@ fn rule_element(
                     thresholds.len()
                 )));
             }
-            if threshold_type != "formula" {
-                for value in thresholds {
-                    if value.trim().parse::<f64>().is_err() {
-                        return Err(Error::InvalidArgument(format!(
-                            "a {threshold_type} threshold is a number, not {value:?}"
-                        )));
-                    }
-                }
+            for value in thresholds {
+                check_threshold(threshold_type, value)?;
             }
             let mut set = Element::new(&qualified(prefix, "iconSet"));
             set.tag.set("iconSet", Some(name));
@@ -458,29 +557,48 @@ fn read_rule(rule: &Element) -> Rule {
             equal: tag.bool("equalAverage").unwrap_or(false),
         },
         "colorScale" => {
-            let colors: Vec<String> = rule
-                .child("colorScale")
-                .into_iter()
-                .flat_map(|scale| scale.elements_named("color"))
+            let Some(scale) = rule.child("colorScale") else {
+                return other();
+            };
+            let colors: Vec<String> = scale
+                .elements_named("color")
                 .filter_map(|color| color.tag.get("rgb"))
                 .map(|rgb| rgb.get(2..).unwrap_or(&rgb).to_owned())
                 .collect();
-            let wanted = rule
-                .child("colorScale")
-                .map_or(0, |scale| scale.elements_named("color").count());
-            if (2..=3).contains(&colors.len()) && colors.len() == wanted {
-                Rule::ColorScale { colors }
+            let wanted = scale.elements_named("color").count();
+            if !(2..=3).contains(&colors.len()) || colors.len() != wanted {
+                return other();
+            }
+            let defaults: &[(&str, Option<&str>)] = if colors.len() == 2 {
+                &[("min", None), ("max", None)]
             } else {
-                other()
+                &[("min", None), ("percentile", Some("50")), ("max", None)]
+            };
+            match read_anchors(scale, defaults) {
+                Some((threshold_type, thresholds)) => Rule::ColorScale {
+                    colors,
+                    threshold_type,
+                    thresholds,
+                },
+                None => other(),
             }
         }
-        "dataBar" => rule
-            .child("dataBar")
-            .and_then(|bar| bar.child("color"))
-            .and_then(|color| color.tag.get("rgb"))
-            .map_or_else(other, |rgb| Rule::DataBar {
-                color: rgb.get(2..).unwrap_or(&rgb).to_owned(),
-            }),
+        "dataBar" => {
+            let Some(bar) = rule.child("dataBar") else {
+                return other();
+            };
+            let Some(rgb) = bar.child("color").and_then(|color| color.tag.get("rgb")) else {
+                return other();
+            };
+            match read_anchors(bar, &[("min", None), ("max", None)]) {
+                Some((threshold_type, thresholds)) => Rule::DataBar {
+                    color: rgb.get(2..).unwrap_or(&rgb).to_owned(),
+                    threshold_type,
+                    thresholds,
+                },
+                None => other(),
+            }
+        }
         "iconSet" => {
             let Some(set) = rule.child("iconSet") else {
                 return other();
@@ -534,6 +652,59 @@ fn read_rule(rule: &Element) -> Rule {
         }
         _ => other(),
     }
+}
+
+/// The threshold type and thresholds of the `cfvo` of a colour scale or a
+/// data bar, as [`anchors`] takes them: none (type `percent`) when they are
+/// exactly `defaults`; `None` when they are not what `anchors` writes (a
+/// count that does not match, `min` or `max` inside, typed anchors of two
+/// kinds, a kind it does not know).
+fn read_anchors(
+    parent: &Element,
+    defaults: &[(&str, Option<&str>)],
+) -> Option<(String, Vec<String>)> {
+    let found: Vec<(String, Option<String>)> = parent
+        .elements_named("cfvo")
+        .map(|cfvo| {
+            (
+                cfvo.tag.get("type").unwrap_or_default(),
+                cfvo.tag.get("val"),
+            )
+        })
+        .collect();
+    if found.len() != defaults.len() {
+        return None;
+    }
+    let is_default = found
+        .iter()
+        .zip(defaults)
+        .all(|((kind, value), (want, val))| {
+            kind == want && (*want == "min" || *want == "max" || value.as_deref() == *val)
+        });
+    if is_default {
+        return Some(("percent".to_owned(), Vec::new()));
+    }
+    let last = found.len() - 1;
+    let mut threshold_type: Option<String> = None;
+    let mut thresholds = Vec::new();
+    for (at, (kind, value)) in found.into_iter().enumerate() {
+        match kind.as_str() {
+            "min" if at == 0 => thresholds.push("min".to_owned()),
+            "max" if at == last => thresholds.push("max".to_owned()),
+            known if THRESHOLD_TYPES.contains(&known) => {
+                if threshold_type.as_deref().is_some_and(|seen| seen != known) {
+                    return None;
+                }
+                threshold_type = Some(kind.clone());
+                thresholds.push(value.unwrap_or_default());
+            }
+            _ => return None,
+        }
+    }
+    Some((
+        threshold_type.unwrap_or_else(|| "percent".to_owned()),
+        thresholds,
+    ))
 }
 
 /// The colour a `dxf` colour element names, `RRGGBB`.
@@ -966,5 +1137,93 @@ impl WorksheetMut<'_> {
             });
         }
         self.write_groups(&bytes, &index, groups)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(xml: &str) -> Rule {
+        read_rule(&Element::parse(xml.as_bytes()).unwrap())
+    }
+
+    fn scale(cfvos: &str) -> Rule {
+        rule(&format!(
+            r#"<cfRule type="colorScale" priority="1"><colorScale>{cfvos}<color rgb="FFF8696B"/><color rgb="FFFFFFFF"/><color rgb="FF63BE7B"/></colorScale></cfRule>"#
+        ))
+    }
+
+    fn anchors_of(rule: &Rule) -> Option<(&str, Vec<&str>)> {
+        match rule {
+            Rule::ColorScale {
+                threshold_type,
+                thresholds,
+                ..
+            }
+            | Rule::DataBar {
+                threshold_type,
+                thresholds,
+                ..
+            } => Some((
+                threshold_type.as_str(),
+                thresholds.iter().map(String::as_str).collect(),
+            )),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_colour_scale_reads_its_anchors_and_none_for_excel_defaults() {
+        let defaults =
+            scale(r#"<cfvo type="min"/><cfvo type="percentile" val="50"/><cfvo type="max"/>"#);
+        assert_eq!(anchors_of(&defaults), Some(("percent", vec![])));
+        let numbers = scale(
+            r#"<cfvo type="num" val="-3"/><cfvo type="num" val="0"/><cfvo type="num" val="3"/>"#,
+        );
+        assert_eq!(anchors_of(&numbers), Some(("num", vec!["-3", "0", "3"])));
+        let mixed = scale(
+            r#"<cfvo type="min" val="0"/><cfvo type="num" val="0"/><cfvo type="max" val="0"/>"#,
+        );
+        assert_eq!(anchors_of(&mixed), Some(("num", vec!["min", "0", "max"])));
+        // The 40th percentile is not the default 50th.
+        let percentile =
+            scale(r#"<cfvo type="min"/><cfvo type="percentile" val="40"/><cfvo type="max"/>"#);
+        assert_eq!(
+            anchors_of(&percentile),
+            Some(("percentile", vec!["min", "40", "max"]))
+        );
+    }
+
+    #[test]
+    fn a_colour_scale_whose_anchors_mix_types_reads_as_another_rule() {
+        let mixed = scale(
+            r#"<cfvo type="num" val="0"/><cfvo type="percentile" val="50"/><cfvo type="max"/>"#,
+        );
+        assert_eq!(
+            mixed,
+            Rule::Other {
+                kind: "colorScale".to_owned()
+            }
+        );
+        let inner_max = scale(r#"<cfvo type="min"/><cfvo type="max"/><cfvo type="max"/>"#);
+        assert!(matches!(inner_max, Rule::Other { .. }));
+    }
+
+    #[test]
+    fn a_data_bar_reads_its_anchors() {
+        let bar = |cfvos: &str| {
+            rule(&format!(
+                r#"<cfRule type="dataBar" priority="1"><dataBar>{cfvos}<color rgb="FF638EC6"/></dataBar></cfRule>"#
+            ))
+        };
+        assert_eq!(
+            anchors_of(&bar(r#"<cfvo type="min"/><cfvo type="max"/>"#)),
+            Some(("percent", vec![]))
+        );
+        assert_eq!(
+            anchors_of(&bar(r#"<cfvo type="num" val="0"/><cfvo type="max"/>"#)),
+            Some(("num", vec!["0", "max"]))
+        );
     }
 }

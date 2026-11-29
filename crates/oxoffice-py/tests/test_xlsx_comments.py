@@ -24,3 +24,34 @@ def test_a_note_and_a_thread_are_written_edited_and_removed():
     assert [(c.ref, len(c.replies)) for c in ws.comments] == [("C3", 0)]
     with pytest.raises(oxlsx.XlsxError):
         ws.add_note("C3", "Ann", "no")
+
+
+def test_a_note_box_takes_a_width_and_a_height():
+    import io
+    import re
+    import zipfile
+
+    wb = oxlsx.Workbook(sheets=["Data"])
+    ws = wb.sheet("Data")
+    ws.add_note("A1", "author", "A long definition. " * 20, width=300, height=150)
+    ws.add_thread("C3", "author", "Why?", datetime.datetime(2026, 11, 24, 9, 0), width=96, height=45)
+    ws.add_note("E5", "author", "Short")
+    ws.set_note_size("E5", 120.5, 60)
+
+    def boxes():
+        archive = zipfile.ZipFile(io.BytesIO(wb.to_bytes()))
+        vml = next(n for n in archive.namelist() if n.endswith(".vml"))
+        return re.findall(r"width:[^;]+;height:[^;]+", archive.read(vml).decode())
+
+    assert boxes() == ["width:300pt;height:150pt", "width:96pt;height:45pt", "width:120.5pt;height:60pt"]
+    before = (boxes(), [c.text for c in ws.comments])
+    # A refused size writes nothing: no note on a new cell, no text replaced.
+    with pytest.raises(ValueError, match="a width and a height"):
+        ws.add_note("A1", "author", "text", width=300)
+    with pytest.raises(ValueError, match="from above 0 to 4000 points"):
+        ws.add_note("G7", "author", "text", width=5000, height=50)
+    with pytest.raises(ValueError, match="from above 0 to 4000 points"):
+        ws.add_note("A1", "author", "replaced", width=0, height=50)
+    with pytest.raises(oxlsx.XlsxError, match="holds no note"):
+        ws.set_note_size("G7", 100, 50)
+    assert (boxes(), [c.text for c in ws.comments]) == before

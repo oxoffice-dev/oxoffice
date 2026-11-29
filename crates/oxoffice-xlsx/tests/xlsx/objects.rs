@@ -794,7 +794,7 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
         s.font_color = Some("9C0006".to_owned());
         s.fill = Some("FFC7CE".to_owned());
     });
-    let cases: [(&str, &str, Rule, StylePatch, &str); 9] = [
+    let cases: [(&str, &str, Rule, StylePatch, &str); 14] = [
         (
             "a value against a bound",
             "B2:B10",
@@ -879,9 +879,74 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
             "B2:B10",
             Rule::ColorScale {
                 colors: vec!["F8696B".to_owned(), "63BE7B".to_owned()],
+                threshold_type: "percent".to_owned(),
+                thresholds: Vec::new(),
             },
             StylePatch::default(),
             r#"<cfRule type="colorScale" priority="4"><colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFF8696B"/><color rgb="FF63BE7B"/></colorScale></cfRule>"#,
+        ),
+        (
+            "a three colour scale anchored on numbers",
+            "B2:B10",
+            Rule::ColorScale {
+                colors: vec![
+                    "63BE7B".to_owned(),
+                    "FFFFFF".to_owned(),
+                    "F8696B".to_owned(),
+                ],
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["-3".to_owned(), "0".to_owned(), "3".to_owned()],
+            },
+            StylePatch::default(),
+            r#"<colorScale><cfvo type="num" val="-3"/><cfvo type="num" val="0"/><cfvo type="num" val="3"/><color rgb="FF63BE7B"/>"#,
+        ),
+        (
+            "a colour scale white at 0 between the lowest and highest values",
+            "B2:B10",
+            Rule::ColorScale {
+                colors: vec![
+                    "63BE7B".to_owned(),
+                    "FFFFFF".to_owned(),
+                    "F8696B".to_owned(),
+                ],
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["min".to_owned(), "0".to_owned(), "max".to_owned()],
+            },
+            StylePatch::default(),
+            r#"<colorScale><cfvo type="min"/><cfvo type="num" val="0"/><cfvo type="max"/>"#,
+        ),
+        (
+            "a data bar from 0 to 1",
+            "B2:B10",
+            Rule::DataBar {
+                color: "8EA9DB".to_owned(),
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["0".to_owned(), "1".to_owned()],
+            },
+            StylePatch::default(),
+            r#"<dataBar><cfvo type="num" val="0"/><cfvo type="num" val="1"/><color rgb="FF8EA9DB"/></dataBar>"#,
+        ),
+        (
+            "a data bar from 0 to the highest value",
+            "B2:B10",
+            Rule::DataBar {
+                color: "8EA9DB".to_owned(),
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["0".to_owned(), "max".to_owned()],
+            },
+            StylePatch::default(),
+            r#"<dataBar><cfvo type="num" val="0"/><cfvo type="max"/><color rgb="FF8EA9DB"/></dataBar>"#,
+        ),
+        (
+            "a data bar with Excel's default anchors",
+            "B2:B10",
+            Rule::DataBar {
+                color: "8EA9DB".to_owned(),
+                threshold_type: "percent".to_owned(),
+                thresholds: Vec::new(),
+            },
+            StylePatch::default(),
+            r#"<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF8EA9DB"/></dataBar>"#,
         ),
     ];
     for (label, range, rule, style, expected) in cases {
@@ -960,6 +1025,8 @@ fn a_conditional_format_excel_would_repair_is_refused_with_nothing_changed() {
             "a style on a colour scale",
             Rule::ColorScale {
                 colors: vec!["FF0000".to_owned(), "00FF00".to_owned()],
+                threshold_type: "percent".to_owned(),
+                thresholds: Vec::new(),
             },
             bold.clone(),
             "take no style",
@@ -968,9 +1035,55 @@ fn a_conditional_format_excel_would_repair_is_refused_with_nothing_changed() {
             "one colour",
             Rule::ColorScale {
                 colors: vec!["FF0000".to_owned()],
+                threshold_type: "percent".to_owned(),
+                thresholds: Vec::new(),
             },
             StylePatch::default(),
             "two or three colours",
+        ),
+        (
+            "two thresholds for three colours",
+            Rule::ColorScale {
+                colors: vec![
+                    "FF0000".to_owned(),
+                    "FFFFFF".to_owned(),
+                    "00FF00".to_owned(),
+                ],
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["0".to_owned(), "1".to_owned()],
+            },
+            StylePatch::default(),
+            "takes 3 thresholds, not 2",
+        ),
+        (
+            "a threshold type with no thresholds",
+            Rule::DataBar {
+                color: "FF0000".to_owned(),
+                threshold_type: "num".to_owned(),
+                thresholds: Vec::new(),
+            },
+            StylePatch::default(),
+            "needs 2 thresholds",
+        ),
+        (
+            "max before the last threshold",
+            Rule::DataBar {
+                color: "FF0000".to_owned(),
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["max".to_owned(), "1".to_owned()],
+            },
+            StylePatch::default(),
+            "max is the last threshold",
+        ),
+        (
+            "a number threshold that is text",
+            Rule::DataBar {
+                color: "FF0000".to_owned(),
+                threshold_type: "num".to_owned(),
+                thresholds: vec!["0".to_owned(), "one".to_owned()],
+            },
+            StylePatch::default(),
+            "a num threshold is a number",
         ),
         (
             "a formula Excel would not read",

@@ -789,16 +789,39 @@ class Worksheet:
         ``"count"``, ``"countNums"``, ``"max"``, ``"min"``, ``"stdDev"``, ``"var"`` (the ``SUBTOTAL`` Excel writes),
         or a formula that starts with ``=``. The table needs its totals row; the column's label is replaced."""
 
-    def add_note(self, cell: str | tuple[int, int], author: str, text: str) -> None:
+    def add_note(
+        self,
+        cell: str | tuple[int, int],
+        author: str,
+        text: str,
+        *,
+        width: float | None = None,
+        height: float | None = None,
+    ) -> None:
         """Puts a note on ``cell`` (text only, in the font Excel gives notes, hidden until hovered). A cell that holds
-        a note has its text replaced; one that holds a thread is refused. An empty text, one over 32,767 characters
-        and a thread on the cell raise ``XlsxError``."""
+        a note has its text replaced; one that holds a thread is refused. ``width`` and ``height`` (points, both or
+        neither) size its box, as ``set_note_size`` does; Excel's default box is 108 by 59.25 points. An empty text,
+        one over 32,767 characters and a thread on the cell raise ``XlsxError``."""
 
     def add_thread(
-        self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | None = None
+        self,
+        cell: str | tuple[int, int],
+        author: str,
+        text: str,
+        at: datetime.datetime | None = None,
+        *,
+        width: float | None = None,
+        height: float | None = None,
     ) -> None:
         """Starts a comment thread (with the note copy older Excel reads, and a person for ``author``). ``at`` dates
-        it; without it the clock is read, so only a call that passes ``at`` writes the same bytes twice."""
+        it; without it the clock is read, so only a call that passes ``at`` writes the same bytes twice. ``width``
+        and ``height`` size the box of the note copy, as for ``add_note``."""
+
+    def set_note_size(self, cell: str | tuple[int, int], width: float, height: float) -> None:
+        """Sizes the box of the note on ``cell`` (a note, or a thread's note copy): ``width`` and ``height`` in
+        points, from above 0 to 4000. The box keeps its top-left corner; its anchor, which Excel draws it from, is
+        measured on the sheet's column widths and row heights. A size out of range raises ``ValueError``, a cell with
+        no note ``XlsxError``."""
 
     def reply(
         self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | None = None
@@ -949,9 +972,13 @@ class Worksheet:
 
         Its priority is the largest of the sheet plus one. ``expression`` is a formula relative to the top-left
         cell of the range; a colour scale takes two or three colours (``RRGGBB``, lowest first) and a data bar a
-        colour, neither a style. An icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...
+        colour, neither a style. Both are anchored on ``thresholds`` of ``threshold_type``: one per colour for a
+        scale, two for a bar, the first possibly ``"min"`` and the last ``"max"`` (``[-3, 0, 3]`` with ``"num"``,
+        ``["min", 0, "max"]``, a bar ``[0, 1]``); left out, Excel's defaults (lowest, 50th percentile, highest). An
+        icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...
         the 17 sets of ECMA-376) takes one threshold fewer than its icons (``thresholds``, of ``threshold_type``;
-        even percents when left out), ``reverse`` and ``show_value``, no style. A border style takes one side alone
+        even percents when left out), ``reverse`` and ``show_value``, no style. Another rule raises ``ValueError``
+        for ``thresholds``. A border style takes one side alone
         (``border_bottom`` with ``border_bottom_color``, as ``set_style`` does), not the diagonal. Raises ``XlsxError`` for a style with a font name, size or alignment.
         """
 

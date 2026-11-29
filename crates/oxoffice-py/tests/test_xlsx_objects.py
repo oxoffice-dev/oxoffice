@@ -80,3 +80,29 @@ def test_a_totals_function_an_icon_set_and_a_header_rename_reach_python():
     assert (icon.rule, icon.icons, icon.thresholds, icon.reverse) == ("iconSet", "3Arrows", ["40", "70"], True)
     with pytest.raises(ValueError):
         ws.set_table_total("Sales", "Quantity", "median")
+
+
+def test_a_colour_scale_and_a_data_bar_are_anchored_on_their_thresholds():
+    wb = oxlsx.Workbook(sheets=["Data"])
+    ws = wb.sheet("Data")
+    ws.write("A1", [["x"], [-2.0], [0.5], [3.0]])
+    ws.add_conditional_format(
+        "A2:A4", "colorScale", colors=["63BE7B", "FFFFFF", "F8696B"], thresholds=[-3, 0, 3], threshold_type="num"
+    )
+    ws.add_conditional_format("A2:A4", "dataBar", color="8EA9DB", thresholds=[0, "max"], threshold_type="num")
+    ws.add_conditional_format("A2:A4", "colorScale", colors=["FFFFFF", "F8696B"])
+    sheet = zipfile.ZipFile(io.BytesIO(wb.to_bytes())).read("xl/worksheets/sheet1.xml").decode()
+    assert sheet.count("<cfvo") == 7
+    assert '<cfvo type="num" val="-3"/><cfvo type="num" val="0"/><cfvo type="num" val="3"/>' in sheet
+    assert '<dataBar><cfvo type="num" val="0"/><cfvo type="max"/>' in sheet
+    assert '<colorScale><cfvo type="min"/><cfvo type="max"/>' in sheet
+    scale, bar, plain = ws.conditional_formats
+    assert (scale.threshold_type, scale.thresholds) == ("num", ["-3", "0", "3"])
+    assert (bar.threshold_type, bar.thresholds) == ("num", ["0", "max"])
+    assert (plain.threshold_type, plain.thresholds) == ("percent", [])
+    # A count that does not match, and thresholds on a rule that takes none, are refused.
+    with pytest.raises(ValueError, match="takes 2 thresholds"):
+        ws.add_conditional_format("A2:A4", "dataBar", color="8EA9DB", thresholds=[0, 1, 2], threshold_type="num")
+    with pytest.raises(ValueError, match="takes no thresholds"):
+        ws.add_conditional_format("A2:A4", "duplicateValues", thresholds=[1], fill="FFC7CE")
+    assert len(ws.conditional_formats) == 3

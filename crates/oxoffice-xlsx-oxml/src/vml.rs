@@ -358,6 +358,140 @@ pub fn note_anchor(row: u32, column: u32) -> [i64; 8] {
     ]
 }
 
+/// The range of the value of the `style` attribute of the opening tag of
+/// `shape`, and that value; `None` when the tag writes no style.
+pub fn shape_style(xml: &[u8], shape: &Shape) -> Option<(Range<usize>, String)> {
+    let text = std::str::from_utf8(xml).ok()?;
+    let open = tags(text.get(shape.range.clone())?).into_iter().next()?;
+    let tag_text = &text[shape.range.start + open.start..shape.range.start + open.end];
+    let mut from = 0;
+    while let Some(found) = tag_text[from..].find("style") {
+        let at = from + found;
+        from = at + "style".len();
+        if at > 0 && !tag_text.as_bytes()[at - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let rest = tag_text[from..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let quote = rest.chars().next()?;
+        if quote != '"' && quote != '\'' {
+            return None;
+        }
+        let value_start = tag_text.len() - rest.len() + 1;
+        let value_end = value_start + tag_text[value_start..].find(quote)?;
+        let base = shape.range.start + open.start;
+        return Some((
+            base + value_start..base + value_end,
+            tag_text[value_start..value_end].to_owned(),
+        ));
+    }
+    None
+}
+
+/// `style` with its `width` and `height` set to these points, the other
+/// declarations kept in their order; added after `margin-top` (or at the
+/// end) when it writes none.
+pub fn sized_style(style: &str, width: f64, height: f64) -> String {
+    let width = format!("width:{}pt", points(width));
+    let height = format!("height:{}pt", points(height));
+    let mut parts: Vec<String> = Vec::new();
+    let (mut wrote_width, mut wrote_height) = (false, false);
+    for part in style.split(';') {
+        let name = part.split(':').next().unwrap_or("").trim();
+        let lead: String = part.chars().take_while(|c| c.is_whitespace()).collect();
+        if name.eq_ignore_ascii_case("width") {
+            parts.push(format!("{lead}{width}"));
+            wrote_width = true;
+        } else if name.eq_ignore_ascii_case("height") {
+            parts.push(format!("{lead}{height}"));
+            wrote_height = true;
+        } else {
+            parts.push(part.to_owned());
+        }
+    }
+    let mut missing = Vec::new();
+    if !wrote_width {
+        missing.push(width);
+    }
+    if !wrote_height {
+        missing.push(height);
+    }
+    if !missing.is_empty() {
+        let at = parts
+            .iter()
+            .position(|part| {
+                part.split(':')
+                    .next()
+                    .is_some_and(|name| name.trim().eq_ignore_ascii_case("margin-top"))
+            })
+            .map_or(parts.len(), |at| at + 1);
+        let at = if at == parts.len() && parts.last().is_some_and(|last| last.trim().is_empty()) {
+            at - 1
+        } else {
+            at
+        };
+        for (offset, part) in missing.into_iter().enumerate() {
+            parts.insert(at + offset, part);
+        }
+    }
+    parts.join(";")
+}
+
+/// A number of points as a style writes it: at most two decimals, no
+/// trailing zeros.
+fn points(value: f64) -> String {
+    let text = format!("{:.2}", (value * 100.0).round() / 100.0);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// The `x:Anchor` of a box whose top-left corner is in column `column` at
+/// `dx` pixels and row `row` at `dy` pixels, `width` by `height` pixels
+/// wide, on columns and rows of the pixel sizes `column_pixels` and
+/// `row_pixels` give (0 for a hidden one). The box ends at the last column
+/// and row of the grid when it would go past.
+pub fn span_anchor(
+    (column, dx, row, dy): (i64, i64, i64, i64),
+    (width, height): (i64, i64),
+    column_pixels: impl Fn(i64) -> i64,
+    row_pixels: impl Fn(i64) -> i64,
+) -> [i64; 8] {
+    let span = |start: i64, offset: i64, mut length: i64, size: &dyn Fn(i64) -> i64, last: i64| {
+        let mut at = start;
+        let mut room = (size(at) - offset).max(0);
+        let mut used = offset;
+        while length > room && at < last {
+            length -= room;
+            at += 1;
+            room = size(at);
+            used = 0;
+        }
+        // Past the last column or row, the box stops at its far edge.
+        (
+            at,
+            if length > room {
+                size(at)
+            } else {
+                used + length
+            },
+        )
+    };
+    let (right, right_offset) = span(column, dx, width, &column_pixels, 16_383);
+    let (bottom, bottom_offset) = span(row, dy, height, &row_pixels, 1_048_575);
+    [
+        column,
+        dx,
+        row,
+        dy,
+        right,
+        right_offset,
+        bottom,
+        bottom_offset,
+    ]
+}
+
 const SHAPE_TYPE: &str = concat!(
     "<v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\"\n",
     "  path=\"m,l,21600r21600,l21600,xe\">\n",
@@ -550,5 +684,62 @@ mod tests {
         let bytes = append_shape(&bytes, &note_shape(number, 2, 1, 0)).unwrap();
         assert_eq!(allocate_shape_number(&bytes, &used).unwrap().1, 3074);
         assert!(allocate_shape_number(b"<xml/>", &used).is_none());
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn a_style_gets_its_size_replaced_or_added_after_the_margin() {
+        assert_eq!(
+            sized_style(
+                "position:absolute;\n  margin-left:59pt;margin-top:1.5pt;width:108pt;height:59.25pt;z-index:1",
+                300.0,
+                12.345
+            ),
+            "position:absolute;\n  margin-left:59pt;margin-top:1.5pt;width:300pt;height:12.35pt;z-index:1"
+        );
+        assert_eq!(
+            sized_style(
+                "position:absolute;margin-top:2pt;visibility:hidden",
+                100.0,
+                50.0
+            ),
+            "position:absolute;margin-top:2pt;width:100pt;height:50pt;visibility:hidden"
+        );
+        assert_eq!(
+            sized_style("z-index:1;", 10.0, 20.0),
+            "z-index:1;width:10pt;height:20pt;"
+        );
+    }
+
+    #[test]
+    fn an_anchor_spans_the_pixels_of_the_columns_and_stops_at_the_grid_edge() {
+        let anchor = span_anchor((1, 15, 0, 10), (400, 200), |_| 64, |_| 20);
+        assert_eq!(anchor, [1, 15, 0, 10, 7, 31, 10, 10]);
+        // A hidden column takes no pixels.
+        let anchor = span_anchor(
+            (1, 0, 0, 0),
+            (100, 10),
+            |c| if c == 2 { 0 } else { 64 },
+            |_| 20,
+        );
+        assert_eq!(anchor, [1, 0, 0, 0, 3, 36, 0, 10]);
+        let anchor = span_anchor((16_382, 0, 0, 0), (1000, 10), |_| 64, |_| 20);
+        assert_eq!(anchor[4..6], [16_383, 64]);
+    }
+
+    #[test]
+    fn the_style_of_a_shape_is_found_in_its_opening_tag() {
+        let xml = concat!(
+            "<xml><v:shape id=\"a\" type=\"#t\" style='position:absolute;width:1pt'>",
+            "<x:ClientData ObjectType=\"Note\"><x:Row>0</x:Row></x:ClientData></v:shape></xml>"
+        );
+        let shape = shapes(xml.as_bytes()).remove(0);
+        let (range, style) = shape_style(xml.as_bytes(), &shape).unwrap();
+        assert_eq!(style, "position:absolute;width:1pt");
+        assert_eq!(&xml[range], style);
     }
 }
