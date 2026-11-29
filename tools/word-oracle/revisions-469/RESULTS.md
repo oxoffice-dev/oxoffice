@@ -6,9 +6,9 @@
 
 Word for Mac 16.115.2 (French UI), driven by AppleScript (`osascript`) on 2026-11-27, 18:46-18:58 CET (UTC+1).
 Word 2016+ for Mac has no `do Visual Basic`; every action below is a call of Word's AppleScript dictionary, which
-maps to the VBA object model (named in each section). Scripts: `scripts/`. Each `wNN-*` folder holds the probe
+maps to the VBA object model (named in each section). Scripts: `scripts/`. Each `wNN-*` folder held the probe
 `.docx` files and, under `xml/<file>/`, the `document.xml`, `comments*.xml`, `people.xml` (and `numbering.xml` for
-W5) that Word saved, byte for byte.
+W5) that Word saved, byte for byte (not committed here).
 
 ## Read this first
 
@@ -22,7 +22,7 @@ W5) that Word saved, byte for byte.
   The true UTC time is in `w16du:dateUtc` (revisions) and `w16cex:dateUtc` (comments). `w:moveFromRangeStart` /
   `w:moveToRangeStart` carry `w:author`, `w:date` and `w:name` but no `w16du:dateUtc`.
 - **Redaction.** `people.xml` held the account's Microsoft (Windows Live) CID as `w15:userId`; it is replaced by
-  `0000000000000000` (same length) in every file here. Nothing else was changed.
+  `0000000000000000` (same length) in every file of the probe branch. Nothing else was changed.
 - French UI: Word writes French style ids (`Titre1`, `Paragraphedeliste`, `TM1`, `Commentaire`,
   `Marquedecommentaire`).
 
