@@ -249,6 +249,48 @@ impl<'a> Worksheet<'a> {
     }
 }
 
+/// The prefix `container`, a `hyperlinks` element under a root that declares
+/// `root` namespaces, binds to the relationships namespace; one is bound on
+/// the element, a prefix neither declares, when it has none.
+fn relationships_prefix(
+    root: &[(String, String)],
+    container: &mut Element,
+    strict_workbook: bool,
+) -> String {
+    let own = container.tag.namespace_declarations();
+    let bound = own
+        .iter()
+        .chain(root)
+        .find(|(prefix, uri)| !prefix.is_empty() && is_relationships_namespace(uri));
+    if let Some((prefix, _)) = bound {
+        return prefix.clone();
+    }
+    let prefix = std::iter::once("r".to_owned())
+        .chain((1..).map(|number| format!("r{number}")))
+        .find(|prefix| {
+            !own.iter()
+                .chain(root)
+                .any(|(declared, _)| declared == prefix)
+        })
+        .expect("a prefix is free");
+    let namespace = if strict_workbook {
+        strict(RELATIONSHIPS)
+    } else {
+        RELATIONSHIPS
+    };
+    container
+        .tag
+        .set(&format!("xmlns:{prefix}"), Some(namespace));
+    prefix
+}
+
+/// Whether a `hyperlink` element leads outside the workbook through a
+/// relationship: its `location` is then a place of the other file, and no
+/// change of this workbook's sheets or grid is a reason to rewrite it.
+pub(crate) fn leads_outside(link: &oxoffice_xlsx_oxml::Tag) -> bool {
+    link.get_prefixed("id").is_some()
+}
+
 /// The cells a hyperlink is set on: one cell or a rectangle.
 fn link_range(text: &str) -> Result<CellRange> {
     match Reference::parse(text)? {
@@ -302,15 +344,12 @@ impl WorksheetMut<'_> {
             )));
         }
         let before = self.child("hyperlinks")?;
-        let (prefix, declared) = {
+        let (prefix, root_namespaces) = {
             let (_, index) = self.read().index()?;
-            let declared = index
-                .root_tag
-                .namespace_declarations()
-                .into_iter()
-                .find(|(_, uri)| is_relationships_namespace(uri))
-                .map(|(declared, _)| declared);
-            (index.prefix.clone().unwrap_or_default(), declared)
+            (
+                index.prefix.clone().unwrap_or_default(),
+                index.root_tag.namespace_declarations(),
+            )
         };
         let mut container = before
             .clone()
@@ -365,24 +404,15 @@ impl WorksheetMut<'_> {
             }
         };
 
-        let r = declared.clone().unwrap_or_else(|| "r".to_owned());
         let mut element = Element::new(&qualified(&prefix, "hyperlink"));
         element.tag.set("ref", Some(&at.to_string()));
         if let Some(id) = &id {
+            let r = relationships_prefix(
+                &root_namespaces,
+                &mut container,
+                self.workbook.workbook.is_strict(),
+            );
             element.tag.set(&format!("{r}:id"), Some(id));
-            let inherited = container
-                .tag
-                .namespace_declarations()
-                .iter()
-                .any(|(_, uri)| is_relationships_namespace(uri));
-            if declared.is_none() && !inherited {
-                let namespace = if self.workbook.workbook.is_strict() {
-                    strict(RELATIONSHIPS)
-                } else {
-                    RELATIONSHIPS
-                };
-                container.tag.set("xmlns:r", Some(namespace));
-            }
         }
         if let Some(location) = &location {
             element.tag.set("location", Some(location));

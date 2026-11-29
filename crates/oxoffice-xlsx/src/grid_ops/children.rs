@@ -569,7 +569,10 @@ impl<'a> Kids<'a> {
             if self.target && !self.area_of(link, "ref", AreaRule::Plain) {
                 return false;
             }
-            if let Some(location) = link.tag.get("location") {
+            // A link to another file keeps its `location`: it is a place there.
+            if !crate::hyperlinks::leads_outside(&link.tag)
+                && let Some(location) = link.tag.get("location")
+            {
                 match self.ctx.formula(self.home, &location) {
                     Ok(Some(new)) => link.tag.set("location", Some(&new)),
                     Ok(None) => {}

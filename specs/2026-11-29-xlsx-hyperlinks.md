@@ -28,7 +28,8 @@ Rules:
   relationship of the sheet, type hyperlink (the Strict twin in a Strict workbook), `TargetMode="External"`, named by the
   link's `r:id`. `location` is a place of the workbook (`Sheet2!A1`, `'My Sheet'!B2:C3`, a defined name); with a
   `target` it is a place in the other file. A `target` that starts with `#`, and a relationship that names a place, read
-  and write as a `location`; a leading `#` of a `location` is dropped.
+  and write as a `location`; a leading `#` of a `location` is dropped. A link that has a `target` keeps its `location` through every
+  change of this workbook (inserted or deleted rows, a sheet renamed): it is a place of the other file.
 - **The element.** `hyperlinks` goes at its schema position (after `dataValidations`, before `printOptions` and
   `pageMargins`), staged as one block like `cols`. The links this library does not replace stay as read, attributes
   such as `xr:uid` included; a root that binds no prefix to the relationships namespace gets `xmlns:r` on the element.
@@ -45,8 +46,8 @@ Rules:
 
 ## Plan
 
-One pull request: facade, CLI, Python, with the Rust table test, one CLI and one Python smoke test, and a check that
-openpyxl reads what is written.
+One pull request: facade, CLI, Python, with the Rust table tests and one CLI and one Python smoke test. That openpyxl
+reads what is written was checked by hand once; openpyxl is not a test dependency.
 
 ## Links
 

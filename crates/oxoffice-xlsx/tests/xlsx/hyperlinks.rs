@@ -8,7 +8,7 @@ use std::io::Cursor;
 use oxoffice_opc::OpcPackage;
 use oxoffice_xlsx::{Hyperlink, Workbook, WorksheetMut};
 
-use crate::support::{package_parts, workbook_with_sheets, zip_of};
+use crate::support::{corpus_bytes, package_parts, workbook_with_sheets, zip_of};
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -37,8 +37,12 @@ fn saved_links(workbook: &Workbook) -> String {
     before_margins.to_owned()
 }
 
-/// A relationship of the first sheet as saved: id, target, mode.
-type Rel = (String, String, Option<String>);
+const HYPERLINK: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+const STRICT_R: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+
+/// A relationship of the first sheet as saved: id, type, target, mode.
+type Rel = (String, String, String, Option<String>);
 
 /// The relationships of the first sheet as saved.
 fn saved_relationships(workbook: &Workbook) -> Vec<Rel> {
@@ -49,14 +53,40 @@ fn saved_relationships(workbook: &Workbook) -> Vec<Rel> {
             relationships
                 .items
                 .iter()
-                .map(|r| (r.id.clone(), r.target.clone(), r.target_mode.clone()))
+                .map(|r| {
+                    (
+                        r.id.clone(),
+                        r.rel_type.clone(),
+                        r.target.clone(),
+                        r.target_mode.clone(),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
 
 fn external(id: &str, target: &str) -> Rel {
-    (id.into(), target.into(), Some("External".into()))
+    (
+        id.into(),
+        HYPERLINK.into(),
+        target.into(),
+        Some("External".into()),
+    )
+}
+
+/// Where the link over `cell` leads, read from the workbook as it stands.
+fn leads(workbook: &Workbook, cell: &str) -> Option<(Option<String>, Option<String>)> {
+    let cell = workbook.sheet("Sheet1").unwrap().cell(cell).unwrap();
+    cell.hyperlink
+        .map(|link| (link.target.clone(), link.location.clone()))
+}
+
+fn leads_to(
+    target: Option<&str>,
+    location: Option<&str>,
+) -> Option<(Option<String>, Option<String>)> {
+    Some((target.map(Into::into), location.map(Into::into)))
 }
 
 fn link(target: Option<&str>, location: Option<&str>) -> Hyperlink {
@@ -160,6 +190,8 @@ fn a_link_is_written_where_the_schema_puts_it_with_its_relationship() {
 #[test]
 fn a_replaced_or_removed_link_takes_its_relationship_with_it_when_nothing_else_uses_it() {
     let mut workbook = workbook();
+    // The cells are read before and after each edit of this same workbook.
+    assert_eq!(leads(&workbook, "B2"), None);
     {
         let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
         sheet
@@ -180,11 +212,23 @@ fn a_replaced_or_removed_link_takes_its_relationship_with_it_when_nothing_else_u
         "the same address keeps its relationship and the link its place"
     );
     assert_eq!(saved_relationships(&workbook).len(), 2);
+    assert_eq!(
+        leads(&workbook, "B2"),
+        leads_to(Some("https://a.example"), None)
+    );
+    assert_eq!(
+        leads(&workbook, "A1"),
+        leads_to(Some("https://c.example"), None)
+    );
 
     let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
     sheet
         .set_hyperlink("B2", link(Some("https://b.example"), None))
         .unwrap();
+    assert_eq!(
+        leads(&workbook, "B2"),
+        leads_to(Some("https://b.example"), None)
+    );
     assert_eq!(
         saved_relationships(&workbook),
         vec![
@@ -203,9 +247,12 @@ fn a_replaced_or_removed_link_takes_its_relationship_with_it_when_nothing_else_u
         vec![external("rId2", "https://c.example")],
         "a place of the workbook in its stead: nothing left of the address"
     );
+    assert_eq!(leads(&workbook, "B2"), leads_to(None, Some("Sheet2!A1")));
 
     let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
     sheet.remove_hyperlink("A1:B2").unwrap();
+    assert_eq!(leads(&workbook, "B2"), None);
+    assert_eq!(leads(&workbook, "A1"), None);
     assert_eq!(
         saved_links(&workbook),
         "",
@@ -305,6 +352,27 @@ fn a_sheet_that_binds_no_prefix_for_ids_gets_one_on_the_element() {
     let reopened = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
     let links = reopened.sheet("Sheet2").unwrap().hyperlinks().unwrap();
     assert_eq!(links[0].target.as_deref(), Some("https://a.example"));
+
+    // A `hyperlinks` element that binds the namespace under a prefix of its
+    // own: the new link takes that prefix, and nothing is bound twice.
+    let bound = sheet_xml("").replace(
+        "</dataValidations>",
+        &format!(
+            r#"</dataValidations><hyperlinks xmlns:rel="{R}"><hyperlink ref="A1" location="Sheet1!B2"/><hyperlink ref="A2" rel:id="rId9"/></hyperlinks>"#
+        ),
+    );
+    let mut workbook = workbook_with_sheets(&[&bound, &sheet_xml("")], false);
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_hyperlink("B2", link(Some("https://a.example"), None))
+        .unwrap();
+    assert_eq!(
+        saved_links(&workbook),
+        format!(
+            r#"<hyperlinks xmlns:rel="{R}"><hyperlink ref="A1" location="Sheet1!B2"/><hyperlink ref="A2" rel:id="rId9"/><hyperlink ref="B2" rel:id="rId1"/></hyperlinks>"#
+        )
+    );
 }
 
 #[test]
@@ -337,6 +405,134 @@ fn a_relationship_target_that_names_a_place_reads_as_a_location() {
         (link.target.clone(), link.location.clone()),
         (None, Some("Sheet2!A1".into()))
     );
+}
+
+#[test]
+fn a_strict_workbook_gets_the_strict_relationship_type_and_namespace() {
+    // The Strict corpus workbook, its sheet replaced by one that binds no
+    // prefix to the relationships namespace.
+    let corpus = corpus_bytes("excel/strict.xlsx");
+    let parts = package_parts(&corpus);
+    let sheet = r#"<worksheet xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>"#;
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, data)| {
+            let bytes: &[u8] = if name == "xl/worksheets/sheet1.xml" {
+                sheet.as_bytes()
+            } else {
+                data
+            };
+            (name.as_str(), bytes)
+        })
+        .collect();
+    let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    let name = workbook.sheets().next().unwrap().name().to_owned();
+    workbook
+        .sheet_mut(&name)
+        .unwrap()
+        .set_hyperlink("A1", link(Some("https://a.example"), None))
+        .unwrap();
+
+    let saved = workbook.to_bytes().unwrap();
+    let xml = String::from_utf8(package_parts(&saved)["xl/worksheets/sheet1.xml"].clone()).unwrap();
+    assert!(
+        xml.contains(&format!(
+            r#"<hyperlinks xmlns:r="{STRICT_R}"><hyperlink ref="A1" r:id="rId5"/></hyperlinks><pageMargins"#
+        )),
+        "{xml}"
+    );
+    let package = OpcPackage::from_reader(Cursor::new(saved.clone())).unwrap();
+    let made = package
+        .get_part_rels(SHEET_PART)
+        .and_then(|relationships| relationships.get_by_id("rId5"))
+        .unwrap();
+    assert_eq!(
+        (
+            made.rel_type.as_str(),
+            made.target.as_str(),
+            made.target_mode.as_deref()
+        ),
+        (
+            "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink",
+            "https://a.example",
+            Some("External")
+        )
+    );
+    // Read back, and taken away again: the Strict type is one it knows.
+    let mut reopened = Workbook::from_bytes(&saved).unwrap();
+    let cell = reopened.sheet(&name).unwrap().cell("A1").unwrap();
+    assert_eq!(
+        cell.hyperlink.unwrap().target.as_deref(),
+        Some("https://a.example")
+    );
+    reopened
+        .sheet_mut(&name)
+        .unwrap()
+        .remove_hyperlink("A1")
+        .unwrap();
+    let package = OpcPackage::from_reader(Cursor::new(reopened.to_bytes().unwrap())).unwrap();
+    assert!(
+        package
+            .get_part_rels(SHEET_PART)
+            .is_some_and(|relationships| relationships.get_by_id("rId5").is_none())
+    );
+}
+
+#[test]
+fn a_link_to_another_file_keeps_its_location_through_rows_and_renames() {
+    let mut workbook = workbook();
+    {
+        let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+        for (cell, target, location) in [
+            ("A1", None, "Sheet1!B5"),
+            ("A2", Some("budget.xlsx"), "Sheet1!B5"),
+            ("B1", None, "Sheet2!B5"),
+            ("B2", Some("budget.xlsx"), "Sheet2!B5"),
+        ] {
+            sheet
+                .set_hyperlink(cell, link(target, Some(location)))
+                .unwrap();
+        }
+    }
+    let places = |workbook: &Workbook| -> Vec<String> {
+        let links = workbook.sheet("Sheet1").unwrap().hyperlinks().unwrap();
+        links
+            .iter()
+            .map(|link| format!("{}={}", link.range, link.location.as_deref().unwrap()))
+            .collect()
+    };
+    // The place of a link inside this workbook follows; the place of a link
+    // to another file is a place there, whatever this workbook's sheets do.
+    assert_eq!(
+        places(&workbook),
+        [
+            "A1=Sheet1!B5",
+            "A2=Sheet1!B5",
+            "B1=Sheet2!B5",
+            "B2=Sheet2!B5"
+        ]
+    );
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .insert_rows("1:1")
+        .unwrap();
+    assert_eq!(
+        places(&workbook),
+        [
+            "A2=Sheet1!B6",
+            "A3=Sheet1!B5",
+            "B2=Sheet2!B5",
+            "B3=Sheet2!B5"
+        ]
+    );
+    workbook.rename_sheet("Sheet2", "Data").unwrap();
+    assert_eq!(
+        places(&workbook),
+        ["A2=Sheet1!B6", "A3=Sheet1!B5", "B2=Data!B5", "B3=Sheet2!B5"]
+    );
+    let reopened = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+    assert_eq!(places(&reopened), places(&workbook));
 }
 
 type Attempt = fn(&mut WorksheetMut<'_>) -> oxoffice_xlsx::Result<()>;
