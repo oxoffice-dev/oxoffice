@@ -28,6 +28,7 @@ fn sheet(data: &str) -> String {
 }
 
 /// What a table row does to a sheet.
+#[allow(clippy::large_enum_variant)]
 enum Op {
     Value(&'static str, CellInput),
     Formula(&'static str, &'static str, FormulaOptions),
@@ -1011,6 +1012,84 @@ fn what_excel_would_repair_or_this_version_does_not_write_is_refused_and_changes
                 },
             ),
             "\"middle\" is not a horizontal alignment",
+        ),
+        (
+            "a border side style",
+            Op::Style(
+                "B5",
+                StylePatch {
+                    border_top: Some("wavy".to_owned()),
+                    ..StylePatch::default()
+                },
+            ),
+            "\"wavy\" is not a border style (border_top)",
+        ),
+        (
+            "a border side colour",
+            Op::Style(
+                "B5",
+                StylePatch {
+                    border_top: Some("thin".to_owned()),
+                    border_left_color: Some("red".to_owned()),
+                    ..StylePatch::default()
+                },
+            ),
+            "border_left_color is a colour of six hex digits",
+        ),
+        (
+            "a border side colour without its style",
+            Op::Style(
+                "B5",
+                StylePatch {
+                    border_top_color: Some("FF0000".to_owned()),
+                    ..StylePatch::default()
+                },
+            ),
+            "border_top_color goes with border_top",
+        ),
+        (
+            "a diagonal without a direction",
+            Op::Style(
+                "B5",
+                StylePatch {
+                    border_diagonal: Some("thin".to_owned()),
+                    ..StylePatch::default()
+                },
+            ),
+            "a diagonal border goes with a direction",
+        ),
+        (
+            "an indent",
+            Op::Style(
+                "B5",
+                StylePatch {
+                    indent: Some(251),
+                    ..StylePatch::default()
+                },
+            ),
+            "indent is from 0 to 250, not 251",
+        ),
+        (
+            "a text rotation",
+            Op::Style(
+                "B5",
+                StylePatch {
+                    text_rotation: Some(181),
+                    ..StylePatch::default()
+                },
+            ),
+            "text_rotation is from 0 to 180 degrees, or 255 for vertical text, not 181",
+        ),
+        (
+            "a reading order",
+            Op::Style(
+                "B5",
+                StylePatch {
+                    reading_order: Some(3),
+                    ..StylePatch::default()
+                },
+            ),
+            "reading_order is 0 (from the content), 1 (left to right) or 2 (right to left), not 3",
         ),
         (
             "a format code",

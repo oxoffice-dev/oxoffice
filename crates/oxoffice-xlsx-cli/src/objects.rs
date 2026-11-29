@@ -91,7 +91,7 @@ pub(crate) enum ObjectOp {
     AddConditionalFormat {
         range: String,
         rule: Rule,
-        style: StylePatch,
+        style: Box<StylePatch>,
     },
     RemoveConditionalFormat {
         range: String,
@@ -454,7 +454,7 @@ pub(crate) fn parse(
         "conditional_format" => ObjectOp::AddConditionalFormat {
             range: text(entry, "conditional_format")?,
             rule: conditional_rule(entry)?,
-            style: style(entry)?,
+            style: Box::new(style(entry)?),
         },
         _ => ObjectOp::RemoveConditionalFormat {
             range: text(entry, "remove_conditional_format")?,
@@ -532,7 +532,7 @@ impl ObjectOp {
             ObjectOp::SetValidation { range, rule } => sheet.set_validation(range, rule.clone()),
             ObjectOp::RemoveValidation(range) => sheet.remove_validation(range),
             ObjectOp::AddConditionalFormat { range, rule, style } => {
-                sheet.add_conditional_format(range, rule.clone(), style.clone())
+                sheet.add_conditional_format(range, rule.clone(), (**style).clone())
             }
             ObjectOp::RemoveConditionalFormat { range, priority } => {
                 sheet.remove_conditional_format(range, *priority)

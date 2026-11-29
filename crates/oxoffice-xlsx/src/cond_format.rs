@@ -581,9 +581,16 @@ impl Workbook {
             || patch.horizontal.is_some()
             || patch.vertical.is_some()
             || patch.wrap_text.is_some()
+            || patch.shrink_to_fit.is_some()
+            || patch.indent.is_some()
+            || patch.text_rotation.is_some()
+            || patch.reading_order.is_some()
+            || patch.border_diagonal.is_some()
+            || patch.border_diagonal_up.is_some()
+            || patch.border_diagonal_down.is_some()
         {
             return Err(Error::Refused(
-                "a conditional format changes font effects and colour, fill, border and number format: not the font, its size or the alignment".to_owned(),
+                "a conditional format changes font effects and colour, fill, the sides of the border and number format: not the font, its size, the alignment or a diagonal border".to_owned(),
             ));
         }
         self.styles_xml()?.ok_or_else(|| {
@@ -675,14 +682,20 @@ impl Workbook {
             fill.children.push(Node::Element(pattern));
             dxf.children.push(Node::Element(fill));
         }
-        if let Some(style) = &patch.border {
+        if patch.touches_border() {
             let mut border = element("border");
-            for local in ["left", "right", "top", "bottom"] {
+            for (local, written) in ["left", "right", "top", "bottom"]
+                .into_iter()
+                .zip(patch.border_sides())
+            {
+                let Some((style, rgb)) = written else {
+                    continue;
+                };
                 let mut side = element(local);
                 if style != "none" {
                     side.tag.set("style", Some(style));
                     let mut color = element("color");
-                    match &patch.border_color {
+                    match rgb {
                         Some(rgb) => color.tag.set("rgb", Some(&argb(rgb, "border_color")?)),
                         None => color.tag.set("auto", Some("1")),
                     }
