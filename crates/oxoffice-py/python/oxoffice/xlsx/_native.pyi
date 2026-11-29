@@ -604,8 +604,9 @@ class Worksheet:
 
         Parts go back to their default: ``fill="none"`` takes the fill away, ``font_color="auto"`` puts Excel's
         automatic colour back, and ``reset`` is a list of whole parts (``"font"``, ``"fill"``, ``"border"``,
-        ``"alignment"``, ``"protection"``, ``"number_format"``) put back to the workbook's default (its first font,
-        fill and border, no alignment, a locked cell, General) before the other keys of the call are written, so
+        ``"alignment"``, ``"protection"``, ``"number_format"``) put back to what the workbook's first cell format says (the
+        default of a cell without style, which ``clear(formats=True)`` gives back) before the other keys of the call
+        are written, so
         ``reset=["alignment"], horizontal="center"`` replaces the alignment. The cell's named style stays. A
         conditional format takes none of these. Identical style records
         are reused, others appended. Whole columns (``"A:C"``) or rows (``"2:5"``) take the style themselves, so a cell typed later takes

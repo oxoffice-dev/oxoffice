@@ -36,14 +36,17 @@ loses the parts `set_style` cannot write.
 Rules:
 
 - **One shape for a whole part: `reset`.** It is a list of part names, in the Rust struct (`Vec<StylePart>`), the edit
-  map (`"reset": ["alignment", "border"]`) and Python (`reset=["alignment", "border"]`). The parts go back to the
-  default of the workbook (the first font, fill and border, no alignment, no protection, the General number format)
-  **before** the other keys of the same call are written over them, so `reset=["alignment"]` with `horizontal="center"`
-  replaces the whole alignment and `reset=["fill"]` is `fill="none"`. A part the call does not name is kept. The named
+  map (`"reset": ["alignment", "border"]`) and Python (`reset=["alignment", "border"]`). The parts go back to what the
+  **first cell format** of the workbook says (the record a cell without style has, which `clear(formats=True)` gives
+  back: its font, fill, border and number format ids, its `alignment` and `protection`), not to constants, since
+  LibreOffice and Google Sheets write a first record that is not blank. They go back **before** the other keys of the
+  same call are written over them, so `reset=["alignment"]` with `horizontal="center"`
+  replaces the whole alignment and `reset=["fill"]` takes the fill away. A part the call does not name is kept. The named
   cell style of the cell (`xfId`) is not a part and stays. A list of anything but these names is refused; a bare string
   is refused in Python.
 - **Defaults are not written.** A protection at its default (locked, shown) writes no `protection` element and one
-  that says only the default is not told from none, so a record that spells `locked="1"` is reused. A `baseline`
+  that says only the default is not told from none, so a record that spells `locked="1"` is reused. A cell whose
+  parts all come to say what the first cell format says is that record again (`s` gone), as after a clear. A `baseline`
   writes no `vertAlign`. `fill="none"` reuses the first fill.
 - **Records.** The `vertAlign` goes in schema order of the font (before `sz`), the `protection` after the `alignment`
   of the cell format; font, fill, border and cell format records are reused when one says the same, else appended, as

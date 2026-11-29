@@ -9,20 +9,36 @@ use oxoffice_xlsx::{
     ColorSource, Fill, ResolvedStyle, Rule, StylePart, StylePatch, Value, Workbook,
 };
 
-use crate::support::{package_parts, patch, workbook_with_sheets};
+use crate::support::{package_parts, patch, workbook_with_sheets, zip_of};
 
 fn some(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// A workbook of three sheets, `Sheet1`, `Sheet2` and `O'Brien`, whose styles
-/// hold a named cell style `Note` (cell format 1, which also says
-/// `quotePrefix`) that `Sheet2!A1` has.
-fn workbook() -> Workbook {
-    let empty = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#;
-    let note = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1" t="inlineStr"><is><t>note</t></is></c></row></sheetData></worksheet>"#;
-    let mut workbook = workbook_with_sheets(&[empty, note, empty], false);
+/// The first cell format of a workbook that says nothing.
+const BLANK_FIRST: &str = r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#;
+
+/// A workbook of four sheets, `Sheet1`, `Sheet2`, `O'Brien` and `Chart` (a
+/// chartsheet), whose styles hold a named cell style `Note` (cell format 1,
+/// which also says `quotePrefix`) that `Sheet2!A1` and the row 7 of `Sheet2`
+/// have, and whose first cell format is `first` (with the `numFmt` it needs
+/// in `numfmts`). `O'Brien!A1` has a cell format the styles do not hold.
+fn workbook_with(first: &str, numfmts: &str) -> Workbook {
+    let sheet = |data: &str| {
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{data}</sheetData></worksheet>"#
+        )
+    };
+    let (empty, note, missing) = (
+        sheet(""),
+        sheet(
+            r#"<row r="1"><c r="A1" s="1" t="inlineStr"><is><t>note</t></is></c></row><row r="7" s="1" customFormat="1"><c r="A7"/></row>"#,
+        ),
+        sheet(r#"<row r="1"><c r="A1" s="99" t="inlineStr"><is><t>?</t></is></c></row>"#),
+    );
+    let mut workbook = workbook_with_sheets(&[&empty, &note, &missing, &empty], false);
     workbook.rename_sheet("Sheet3", "O'Brien").unwrap();
+    workbook.rename_sheet("Sheet4", "Chart").unwrap();
     let bytes = workbook.to_bytes().unwrap();
     let mut package = oxoffice_opc::OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
     let styles = String::from_utf8(package.get_part("/xl/styles.xml").unwrap().to_vec()).unwrap();
@@ -33,17 +49,42 @@ fn workbook() -> Workbook {
         )
         .replace(
             r#"<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#,
-            r#"<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="1" quotePrefix="1"/>"#,
+            &format!(
+                r#"<cellXfs count="2">{first}<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="1" quotePrefix="1"/>"#
+            ),
         )
         .replace(
             r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/>"#,
             r#"<cellStyles count="2"><cellStyle name="Normal" xfId="0" builtinId="0"/><cellStyle name="Note" xfId="1"/>"#,
-        );
+        )
+        .replace("<fonts ", &format!("{numfmts}<fonts "));
     assert!(styles.contains(r#"quotePrefix="1""#) && styles.contains(r#"name="Note""#));
     package.set_part("/xl/styles.xml", styles.into_bytes());
     let mut bytes = Cursor::new(Vec::new());
     package.write_to(&mut bytes).unwrap();
-    Workbook::from_bytes(bytes.get_ref()).unwrap()
+    // The fourth sheet is a chartsheet.
+    let mut parts = package_parts(bytes.get_ref());
+    let rels = String::from_utf8(parts["xl/_rels/workbook.xml.rels"].clone()).unwrap();
+    let rels: Vec<String> = rels
+        .split("<Relationship ")
+        .map(|part| match part.contains("worksheets/sheet4.xml") {
+            true => part.replace("relationships/worksheet", "relationships/chartsheet"),
+            false => part.to_owned(),
+        })
+        .collect();
+    parts.insert(
+        "xl/_rels/workbook.xml.rels".to_owned(),
+        rels.join("<Relationship ").into_bytes(),
+    );
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    Workbook::from_bytes(&zip_of(&entries)).unwrap()
+}
+
+fn workbook() -> Workbook {
+    workbook_with(BLANK_FIRST, "")
 }
 
 fn styles_of(workbook: &Workbook) -> String {
@@ -194,9 +235,9 @@ fn a_fill_a_font_colour_a_vertical_align_and_the_protection_go_back_to_their_def
     }
 }
 
-#[test]
-fn a_reset_puts_whole_parts_back_before_the_keys_of_the_call_are_written() {
-    let busy = patch(|p| {
+/// A style that writes a part of each kind.
+fn busy() -> StylePatch {
+    patch(|p| {
         p.bold = Some(true);
         p.italic = Some(true);
         p.font_size = Some(20.0);
@@ -207,7 +248,12 @@ fn a_reset_puts_whole_parts_back_before_the_keys_of_the_call_are_written() {
         p.indent = Some(2);
         p.number_format = some("0.00");
         p.locked = Some(false);
-    });
+    })
+}
+
+#[test]
+fn a_reset_puts_whole_parts_back_before_the_keys_of_the_call_are_written() {
+    let busy = busy();
     let reset = |parts: &[StylePart], set: fn(&mut StylePatch)| {
         patch(|p| {
             p.reset = parts.to_vec();
@@ -290,20 +336,6 @@ fn a_reset_puts_whole_parts_back_before_the_keys_of_the_call_are_written() {
         );
         assert_eq!(read, expected, "{case}");
     }
-    // Every part reset on a plain cell is the default record again: the cell
-    // says nothing, and is no longer written.
-    {
-        let mut workbook = workbook();
-        let mut sheet = workbook.sheet_at_mut(0).unwrap();
-        sheet.set_style("A1", &busy).unwrap();
-        sheet
-            .set_style("A1", &reset(&StylePart::ALL, |_| {}))
-            .unwrap();
-        let saved = workbook.to_bytes().unwrap();
-        let sheet_xml =
-            String::from_utf8(package_parts(&saved)["xl/worksheets/sheet1.xml"].clone()).unwrap();
-        assert!(!sheet_xml.contains(r#"r="A1""#), "{sheet_xml}");
-    }
     // A reset leaves the named cell style of the cell as it is.
     let mut workbook = workbook();
     let mut sheet = workbook.sheet_mut("Sheet2").unwrap();
@@ -314,6 +346,77 @@ fn a_reset_puts_whole_parts_back_before_the_keys_of_the_call_are_written() {
     let style = style_at(&workbook, "Sheet2", "A1");
     assert_eq!(style.style_name.as_deref(), Some("Note"));
     assert_eq!(look(&style), DEFAULT);
+}
+
+#[test]
+fn a_reset_goes_back_to_what_the_first_cell_format_says_and_a_full_reset_is_no_style() {
+    // The first cell format as some producers write it: Google Sheets' (an
+    // alignment), LibreOffice's (a General number format of its own, an
+    // alignment and a protection spelled out), and one that is not a no-op.
+    let cases = [
+        ("a blank one", BLANK_FIRST, "", "general"),
+        (
+            "Google Sheets'",
+            r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="bottom"/></xf>"#,
+            "",
+            "general",
+        ),
+        (
+            "LibreOffice's",
+            r#"<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1" applyProtection="1"><alignment horizontal="general" vertical="bottom" wrapText="false"/><protection locked="true" hidden="false"/></xf>"#,
+            r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="General"/></numFmts>"#,
+            "general",
+        ),
+        (
+            "one that is 0.00, centered and unlocked",
+            r#"<xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1" applyProtection="1"><alignment horizontal="center"/><protection locked="0"/></xf>"#,
+            "",
+            "center",
+        ),
+    ];
+    for (case, first, numfmts, horizontal) in cases {
+        let mut workbook = workbook_with(first, numfmts);
+        let untouched = style_at(&workbook, "Sheet1", "D1");
+        let formats_before = formats(&workbook);
+        let mut sheet = workbook.sheet_at_mut(0).unwrap();
+        sheet.set_style("A1", &busy()).unwrap();
+        sheet
+            .set_style("A1", &patch(|p| p.reset = StylePart::ALL.to_vec()))
+            .unwrap();
+        // One part alone, and the keys of the call written over the first
+        // cell format's own.
+        sheet.set_style("B1", &busy()).unwrap();
+        sheet
+            .set_style(
+                "B1",
+                &patch(|p| {
+                    p.reset = vec![StylePart::Alignment];
+                    p.vertical = some("top");
+                }),
+            )
+            .unwrap();
+        let saved = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+        // A full reset reads as a cell that never had a style, adds no record
+        // (the one `busy` appended is the only one) and is no longer written.
+        assert_eq!(style_at(&saved, "Sheet1", "A1"), untouched, "{case}");
+        assert_eq!(formats(&saved), formats_before + 2, "{case}");
+        let sheet_xml = String::from_utf8(
+            package_parts(&workbook.to_bytes().unwrap())["xl/worksheets/sheet1.xml"].clone(),
+        )
+        .unwrap();
+        assert!(!sheet_xml.contains(r#"r="A1""#), "{case}: {sheet_xml}");
+        let alignment = &style_at(&saved, "Sheet1", "B1").alignment;
+        assert_eq!(
+            (
+                alignment.horizontal.as_str(),
+                alignment.vertical.as_str(),
+                alignment.wrap_text,
+                alignment.indent
+            ),
+            (horizontal, "top", false, 0),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -524,6 +627,22 @@ fn the_whole_style_of_a_cell_is_given_to_other_cells_without_a_new_record() {
             "fill=none color=theme1 align=- bold=true italic=false size=11 locked=true hidden=false",
         ),
         (
+            "a cell the sheet does not write takes its row's style",
+            "Sheet2!B7",
+            ("Sheet2", "B7"),
+            "E8",
+            vec!["E8"],
+            DEFAULT,
+        ),
+        (
+            "a cell whose style record the workbook does not hold gives the default one",
+            "'O''Brien'!A1",
+            ("O'Brien", "A1"),
+            "E9:E10",
+            vec!["E9", "E10"],
+            DEFAULT,
+        ),
+        (
             "whole columns",
             "Sheet2!A1",
             ("Sheet2", "A1"),
@@ -552,9 +671,15 @@ fn the_whole_style_of_a_cell_is_given_to_other_cells_without_a_new_record() {
             .set_style("B2", &patch(|p| p.italic = Some(true)))
             .unwrap();
         sheet.copy_style(from, to).unwrap();
-        let workbook = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+        let workbook_bytes = workbook.to_bytes().unwrap();
+        let workbook = Workbook::from_bytes(&workbook_bytes).unwrap();
         let source = style_at(&workbook, source_sheet, source_cell);
         assert_eq!(look(&source), expected, "{case}");
+        // No cell is written with a record the styles do not have.
+        let sheet_xml =
+            String::from_utf8(package_parts(&workbook_bytes)["xl/worksheets/sheet1.xml"].clone())
+                .unwrap();
+        assert!(!sheet_xml.contains(r#"s="99""#), "{case}: {sheet_xml}");
         for cell in read {
             assert_eq!(
                 style_at(&workbook, "Sheet1", cell),
@@ -615,6 +740,12 @@ fn a_style_is_copied_from_one_cell_of_this_workbook_and_the_rest_is_refused() {
             "Nope!A1",
             "B1",
             "no sheet is named \"Nope\"",
+        ),
+        (
+            "a sheet that holds no cells",
+            "Chart!A1",
+            "B1",
+            "sheet Chart is a chartsheet: it holds no cells",
         ),
         (
             "a range as the source",

@@ -36,8 +36,9 @@ pub(crate) const MAX_STYLED_CELLS: u64 = 1_000_000;
 const MAX_FORMAT_CODE: usize = 255;
 
 /// A part of a cell's style that [`StylePatch::reset`] puts back to the
-/// default of the workbook: its first font, fill and border, no alignment,
-/// no protection (a locked, shown cell), the General number format.
+/// default of the workbook: what its first cell format (the one a cell
+/// without style has) says of its font, fill, border, alignment, protection
+/// and number format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StylePart {
     Font,
@@ -748,26 +749,35 @@ impl StyleEditor<'_> {
             }
             xf
         });
-        // What is reset goes back to its default before the keys of the
-        // patch are written over it.
+        // What is reset goes back to what the first cell format of the
+        // workbook (the one a cell without style has) says, before the keys
+        // of the patch are written over it.
+        let first_format = self.styles.list(StyleList::CellXfs).get(0).cloned();
         for part in &patch.reset {
             let (attribute, apply) = match part {
                 StylePart::Font => ("fontId", "applyFont"),
                 StylePart::Fill => ("fillId", "applyFill"),
                 StylePart::Border => ("borderId", "applyBorder"),
                 StylePart::NumberFormat => ("numFmtId", "applyNumberFormat"),
-                StylePart::Alignment => {
-                    remove_child(&mut xf, "alignment");
-                    xf.tag.set("applyAlignment", Some("1"));
-                    continue;
-                }
-                StylePart::Protection => {
-                    remove_child(&mut xf, "protection");
-                    xf.tag.set("applyProtection", Some("1"));
+                StylePart::Alignment | StylePart::Protection => {
+                    let (local, apply) = if *part == StylePart::Alignment {
+                        ("alignment", "applyAlignment")
+                    } else {
+                        ("protection", "applyProtection")
+                    };
+                    remove_child(&mut xf, local);
+                    if let Some(child) = first_format.as_ref().and_then(|first| first.child(local))
+                    {
+                        place_child(&mut xf, child.clone(), &XF_ORDER);
+                    }
+                    xf.tag.set(apply, Some("1"));
                     continue;
                 }
             };
-            xf.tag.set(attribute, Some("0"));
+            let value = first_format
+                .as_ref()
+                .and_then(|first| first.tag.get(attribute));
+            xf.tag.set(attribute, Some(value.as_deref().unwrap_or("0")));
             xf.tag.set(apply, Some("1"));
         }
         if patch.touches_font() {
@@ -907,11 +917,9 @@ impl StyleEditor<'_> {
         }
         // What is put back to the default says what the default format says:
         // the cell has no style of its own again.
-        if self
-            .styles
-            .list(StyleList::CellXfs)
-            .get(0)
-            .is_some_and(|default| without_apply(default) == without_apply(&xf))
+        if first_format
+            .as_ref()
+            .is_some_and(|first| without_apply(first) == without_apply(&xf))
         {
             return 0;
         }
