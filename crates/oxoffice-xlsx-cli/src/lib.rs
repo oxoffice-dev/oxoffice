@@ -238,6 +238,12 @@ enum Command {
         /// When a thread or reply was written: YYYY-MM-DD HH:MM[:SS]
         #[arg(long)]
         at: Option<String>,
+        /// The width of the note's box, in points, with --height (add and thread)
+        #[arg(long)]
+        width: Option<f64>,
+        /// The height of the note's box, in points, with --width (add and thread)
+        #[arg(long)]
+        height: Option<f64>,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -468,8 +474,10 @@ enum Command {
     /// {"bold": true, "fill": "FFC7CE"}}; "rule" is cellIs, expression
     /// ("formula"), containsText, notContainsText, beginsWith, endsWith
     /// ("text"), duplicateValues, uniqueValues, top10 ("rank", "percent",
-    /// "bottom"), aboveAverage ("below"), colorScale ("colors"), dataBar
-    /// ("color") or iconSet ("icons": "3Arrows", "thresholds": [33, 67],
+    /// "bottom"), aboveAverage ("below"), colorScale ("colors", and
+    /// "thresholds": ["min", 0, "max"] one per colour with "threshold_type":
+    /// "num"), dataBar ("color", two "thresholds" as for a colour scale) or
+    /// iconSet ("icons": "3Arrows", "thresholds": [33, 67],
     /// "threshold_type": "percent", "reverse", "show_value"); {"remove_conditional_format": "F4:F11", "priority": 2}.
     /// Filters: {"autofilter": "A1:F20"}; {"filter": "C", "values": ["a",
     /// "b"], "blanks": false}, {"filter": "C", "gt": 100, "and_lt": 500}
@@ -478,7 +486,8 @@ enum Command {
     /// "blanks_only": true} or "non_blanks"; {"filter": "C", "clear": true};
     /// {"filter": null} removes the filter; each with "table" for a table's.
     /// Comments: {"comment": "B2", "text": "Check", "author": "Ann"} writes a
-    /// note, with "thread": true (and "at": "2026-11-23 09:10") a thread;
+    /// note, with "thread": true (and "at": "2026-11-23 09:10") a thread,
+    /// with "width" and "height" (points) the size of its box;
     /// {"reply": "B2", "text": "...", "author": "Bob"}, {"edit_comment": "B2",
     /// "text": "..."}, {"resolve": "B2", "resolved": false}, {"remove_comment":
     /// "B2"} and {"remove_reply": "B2", "index": 0}.
@@ -881,6 +890,8 @@ pub fn run(cli: Cli) {
             author,
             sheet,
             at,
+            width,
+            height,
             output,
         } => comment::run(
             file,
@@ -890,6 +901,7 @@ pub fn run(cli: Cli) {
             &author,
             sheet.as_deref(),
             at.as_deref(),
+            (width, height),
             output,
         ),
         Command::Sort(args) => sort::run(args),

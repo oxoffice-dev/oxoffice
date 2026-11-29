@@ -126,3 +126,4 @@ dependency bumps and documentation.
 | 2026-11-29 | [Workbooks: write one side of a border and every alignment part](2026-11-29-xlsx-style-border-sides-indent.md) | accepted |
 | 2026-11-29 | [Workbooks: list the cells that carry a style and no value](2026-11-29-xlsx-styled-empty-cells.md) | accepted |
 | 2026-11-29 | [Workbooks: put style parts back to their default, and copy a cell's style](2026-11-29-xlsx-style-reset-and-copy.md) | accepted |
+| 2026-11-29 | [Workbooks: anchor colour scales and data bars on values, and size a note](2026-11-29-xlsx-scale-thresholds-note-size.md) | accepted |

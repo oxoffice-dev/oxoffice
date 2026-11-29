@@ -20,6 +20,7 @@ use std::collections::HashSet;
 
 use oxoffice_opc::OpcPackage;
 use oxoffice_xlsx_oxml::namespaces::{rel_types, strict};
+use oxoffice_xlsx_oxml::reference::MAX_COLUMNS;
 use oxoffice_xlsx_oxml::vml;
 use oxoffice_xlsx_oxml::worksheet::{SheetIndex, replace_children, splice_ranges};
 use oxoffice_xlsx_oxml::{CellRef, Element, Node, qualified, xstring};
@@ -127,6 +128,119 @@ struct Parts {
     threads: Option<Xml>,
     persons: Option<Xml>,
     drawing: Option<Drawing>,
+}
+
+/// Refuses a note box size [`WorksheetMut::set_note_size`] would refuse:
+/// a width or a height, in points, not above 0 or above 4000. A caller
+/// that writes a note and then sizes it checks first, so that a refused
+/// size leaves nothing written.
+pub fn check_note_size(width: f64, height: f64) -> Result<()> {
+    for (name, value) in [("width", width), ("height", height)] {
+        if !(value > 0.0 && value <= 4000.0) {
+            return Err(Error::InvalidArgument(format!(
+                "a note's {name} is from above 0 to 4000 points, not {value}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The pixel sizes of the columns and rows of a sheet, at 96 dpi, that a
+/// note's box is measured on.
+struct NoteGrid {
+    /// The pixels of each column of the grid, as the first `col` run that
+    /// names it says (the readers of column widths take the first too).
+    columns: Vec<i64>,
+    rows: Vec<crate::RowDimension>,
+    default_row: i64,
+    zero_height: bool,
+}
+
+impl NoteGrid {
+    fn of(sheet: &WorksheetMut<'_>) -> Result<Self> {
+        let read = sheet.read();
+        let format = read.sheet_format()?;
+        let digit = sheet.workbook.digit_pixels();
+        let default_column = character_pixels(format.default_column_width, digit);
+        let mut columns = vec![default_column; MAX_COLUMNS as usize];
+        // The runs in file order, each column taken by the first run that
+        // names it, as the readers of column widths do. `next[c]` leads to the
+        // first column from `c` no run has taken yet (path halving), so each
+        // column is written once however many runs a file repeats.
+        let size = MAX_COLUMNS as usize;
+        let mut next: Vec<usize> = (0..=size).collect();
+        let find = |next: &mut Vec<usize>, mut at: usize| {
+            while next[at] != at {
+                next[at] = next[next[at]];
+                at = next[at];
+            }
+            at
+        };
+        for run in read.column_dimensions()? {
+            let pixels = if run.hidden {
+                0
+            } else {
+                run.stored_width
+                    .map_or(default_column, |stored| (stored * digit).round() as i64)
+            };
+            let last = (run.last as usize).min(size - 1);
+            let mut column = find(&mut next, run.first as usize);
+            while column <= last {
+                columns[column] = pixels;
+                next[column] = column + 1;
+                column = find(&mut next, column + 1);
+            }
+        }
+        // Sorted (one run per row), so that a box crossing many rows (a sheet
+        // whose unwritten rows are hidden) looks each one up by a binary search.
+        let mut rows = read.row_dimensions()?;
+        rows.sort_by_key(|run| run.row);
+        Ok(NoteGrid {
+            columns,
+            default_row: point_pixels(format.default_row_height),
+            rows,
+            zero_height: format.zero_height,
+        })
+    }
+
+    fn column_pixels(&self, column: i64) -> i64 {
+        usize::try_from(column)
+            .ok()
+            .and_then(|column| self.columns.get(column))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn row_pixels(&self, row: i64) -> i64 {
+        let Ok(row) = u32::try_from(row) else {
+            return 0;
+        };
+        let at = self.rows.partition_point(|run| run.row <= row);
+        match at
+            .checked_sub(1)
+            .map(|at| &self.rows[at])
+            .filter(|run| row <= run.last)
+        {
+            Some(run) if run.hidden => 0,
+            Some(run) => run.height.map_or(self.default_row, point_pixels),
+            None if self.zero_height => 0,
+            None => self.default_row,
+        }
+    }
+}
+
+/// The pixels of a column `characters` wide, with Excel's five of padding.
+fn character_pixels(characters: f64, digit: f64) -> i64 {
+    if characters < 1.0 {
+        (characters * (digit + 5.0)).round() as i64
+    } else {
+        (characters * digit).round() as i64 + 5
+    }
+}
+
+/// The pixels of `points` at 96 dpi.
+fn point_pixels(points: f64) -> i64 {
+    (points * 4.0 / 3.0).round() as i64
 }
 
 struct Operation<'a> {
@@ -788,6 +902,71 @@ impl Operation<'_> {
         Ok(())
     }
 
+    /// Gives the box of the note on `cell` (a note or a thread's copy) this
+    /// size: `width` and `height` in points in its style, and an anchor
+    /// from its top-left corner that covers as many pixels of the grid.
+    fn resize_note(&mut self, cell: CellRef, size: (f64, f64), grid: &NoteGrid) -> Result<()> {
+        if self.note_at(cell).is_none() {
+            return Err(Error::Refused(format!("{cell} holds no note")));
+        }
+        self.add_shape(cell)?;
+        let drawing = self.parts.drawing.as_mut().expect("a drawing just made");
+        let Some(shape) = vml::shapes(&drawing.bytes).into_iter().find(|shape| {
+            shape.is_note()
+                && shape.row.as_ref().map(|(_, row)| *row) == Some(cell.row)
+                && shape.column.as_ref().map(|(_, column)| *column) == Some(cell.column)
+        }) else {
+            unreachable!("the shape was just drawn");
+        };
+        let (width, height) = size;
+        let mut edits = Vec::new();
+        // A shape another producer wrote without a style or an anchor gets
+        // them: Excel draws the box from the anchor, others from the style.
+        let (style_at, anchor_at) = vml::insertion_points(&drawing.bytes, &shape);
+        match vml::shape_style(&drawing.bytes, &shape) {
+            Some((range, style)) => {
+                edits.push((range, vml::sized_style(&style, width, height).into_bytes()));
+            }
+            None => {
+                let at = style_at.expect("a shape has a start tag");
+                let style = format!(" style='{}'", vml::sized_style("", width, height));
+                edits.push((at..at, style.into_bytes()));
+            }
+        }
+        let start = shape.anchor.as_ref().map_or_else(
+            || {
+                let numbers = vml::note_anchor(cell.row, cell.column);
+                (numbers[0], numbers[1], numbers[2], numbers[3])
+            },
+            |(_, numbers)| (numbers[0], numbers[1], numbers[2], numbers[3]),
+        );
+        let pixels = |points: f64| (points * 4.0 / 3.0).round() as i64;
+        let anchor = vml::write_anchor(&vml::span_anchor(
+            start,
+            (pixels(width), pixels(height)),
+            |column| grid.column_pixels(column),
+            |row| grid.row_pixels(row),
+        ));
+        match (&shape.anchor, anchor_at) {
+            (Some((range, _)), _) => edits.push((range.clone(), anchor.into_bytes())),
+            (None, Some((at, prefix))) => {
+                let name = if prefix.is_empty() {
+                    "Anchor".to_owned()
+                } else {
+                    format!("{prefix}:Anchor")
+                };
+                edits.push((at..at, format!("<{name}>{anchor}</{name}>").into_bytes()));
+            }
+            (None, None) => {
+                return Err(Error::Refused(format!(
+                    "the shape of the note on {cell} has an anchor that is not eight numbers, or no client data to hold one"
+                )));
+            }
+        }
+        drawing.bytes = splice_ranges(&drawing.bytes, edits);
+        Ok(())
+    }
+
     // The operations ---------------------------------------------------------
 
     fn add_note(&mut self, cell: CellRef, author: &str, text: &str) -> Result<()> {
@@ -1119,6 +1298,21 @@ impl WorksheetMut<'_> {
     pub fn add_note(&mut self, cell: &str, author: &str, text: &str) -> Result<()> {
         self.comments_operation(cell, |operation, cell| {
             operation.add_note(cell, author, text)
+        })
+    }
+
+    /// Sizes the box of the note on `cell` (a note, or the note copy of a
+    /// thread): `width` and `height` in points, from above 0 to 4000. The
+    /// box keeps its top-left corner; its shape's style and its anchor (what
+    /// Excel draws it from) are measured on the sheet's column widths and
+    /// row heights, so a later change of those changes the box as in Excel.
+    /// A cell with no note is refused.
+    pub fn set_note_size(&mut self, cell: &str, width: f64, height: f64) -> Result<()> {
+        check_note_size(width, height)?;
+        self.require_worksheet("comments")?;
+        let grid = NoteGrid::of(self)?;
+        self.comments_operation(cell, |operation, cell| {
+            operation.resize_note(cell, (width, height), &grid)
         })
     }
 

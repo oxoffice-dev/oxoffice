@@ -73,6 +73,7 @@ mod areas;
 mod cell;
 mod comments;
 mod comments_write;
+pub use comments_write::check_note_size;
 mod cond_format;
 mod csv_import;
 mod diff;

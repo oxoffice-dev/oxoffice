@@ -273,24 +273,20 @@ fn conditional_rule(entry: &Entry) -> std::result::Result<Rule, String> {
                     .iter()
                     .map(|color| value_text(color, "colors"))
                     .collect::<std::result::Result<_, _>>()?,
+                threshold_type: threshold_type(entry)?,
+                thresholds: thresholds(entry)?,
             },
             _ => return Err("colorScale needs colors: [\"F8696B\", \"63BE7B\"]".to_owned()),
         },
         "dataBar" => Rule::DataBar {
             color: text(entry, "color")?,
+            threshold_type: threshold_type(entry)?,
+            thresholds: thresholds(entry)?,
         },
         "iconSet" => Rule::IconSet {
             icons: text(entry, "icons")?,
-            threshold_type: optional_text(entry, "threshold_type")?
-                .unwrap_or_else(|| "percent".to_owned()),
-            thresholds: match entry.get("thresholds") {
-                None => Vec::new(),
-                Some(Value::Array(values)) => values
-                    .iter()
-                    .map(|value| value_text(value, "thresholds"))
-                    .collect::<std::result::Result<_, _>>()?,
-                Some(_) => return Err("thresholds is a list: [33, 67]".to_owned()),
-            },
+            threshold_type: threshold_type(entry)?,
+            thresholds: thresholds(entry)?,
             reverse: flag(entry, "reverse", false)?,
             show_value: flag(entry, "show_value", true)?,
         },
@@ -300,6 +296,25 @@ fn conditional_rule(entry: &Entry) -> std::result::Result<Rule, String> {
             ));
         }
     })
+}
+
+/// The `threshold_type` of a colour scale, a data bar or an icon set,
+/// `percent` when the entry gives none.
+fn threshold_type(entry: &Map<String, Value>) -> std::result::Result<String, String> {
+    Ok(optional_text(entry, "threshold_type")?.unwrap_or_else(|| "percent".to_owned()))
+}
+
+/// The `thresholds` of a colour scale, a data bar or an icon set, none when
+/// the entry gives none.
+fn thresholds(entry: &Map<String, Value>) -> std::result::Result<Vec<String>, String> {
+    match entry.get("thresholds") {
+        None => Ok(Vec::new()),
+        Some(Value::Array(values)) => values
+            .iter()
+            .map(|value| value_text(value, "thresholds"))
+            .collect(),
+        Some(_) => Err("thresholds is a list: [33, 67]".to_owned()),
+    }
 }
 
 /// The keys an entry may carry besides its operation key.
@@ -351,8 +366,8 @@ fn allowed(operation: &str, rule: Option<&str>) -> Vec<&'static str> {
                 }
                 Some("top10") => &["rank", "percent", "bottom"][..],
                 Some("aboveAverage") => &["below", "equal"][..],
-                Some("colorScale") => &["colors"][..],
-                Some("dataBar") => &["color"][..],
+                Some("colorScale") => &["colors", "thresholds", "threshold_type"][..],
+                Some("dataBar") => &["color", "thresholds", "threshold_type"][..],
                 Some("iconSet") => &[
                     "icons",
                     "thresholds",
@@ -616,8 +631,22 @@ fn rule_record(rule: &Rule) -> Value {
         Rule::Average { below, equal } => {
             json!({"rule": "aboveAverage", "below": below, "equal": equal})
         }
-        Rule::ColorScale { colors } => json!({"rule": "colorScale", "colors": colors}),
-        Rule::DataBar { color } => json!({"rule": "dataBar", "color": color}),
+        Rule::ColorScale {
+            colors,
+            threshold_type,
+            thresholds,
+        } => json!({
+            "rule": "colorScale", "colors": colors, "threshold_type": threshold_type,
+            "thresholds": thresholds
+        }),
+        Rule::DataBar {
+            color,
+            threshold_type,
+            thresholds,
+        } => json!({
+            "rule": "dataBar", "color": color, "threshold_type": threshold_type,
+            "thresholds": thresholds
+        }),
         Rule::IconSet {
             icons,
             threshold_type,

@@ -308,13 +308,25 @@ impl From<&ConditionalFormat> for PyConditionalFormat {
                 out.below = Some(*below);
                 out.equal = Some(*equal);
             }
-            Rule::ColorScale { colors } => {
+            Rule::ColorScale {
+                colors,
+                threshold_type,
+                thresholds,
+            } => {
                 out.rule = "colorScale".to_owned();
                 out.colors = Some(colors.clone());
+                out.threshold_type = Some(threshold_type.clone());
+                out.thresholds = Some(thresholds.clone());
             }
-            Rule::DataBar { color } => {
+            Rule::DataBar {
+                color,
+                threshold_type,
+                thresholds,
+            } => {
                 out.rule = "dataBar".to_owned();
                 out.color = Some(color.clone());
+                out.threshold_type = Some(threshold_type.clone());
+                out.thresholds = Some(thresholds.clone());
             }
             Rule::IconSet {
                 icons,
@@ -480,6 +492,13 @@ pub struct RuleArgs {
 impl RuleArgs {
     pub fn build(self) -> PyResult<Rule> {
         let missing = |what: &str| PyValueError::new_err(format!("{} needs {what}", self.rule));
+        let anchored = matches!(self.rule.as_str(), "colorScale" | "dataBar" | "iconSet");
+        if !anchored && (!self.thresholds.is_empty() || self.threshold_type != "percent") {
+            return Err(PyValueError::new_err(format!(
+                "{} takes no thresholds: they anchor a colorScale, a dataBar or an iconSet",
+                self.rule
+            )));
+        }
         Ok(match self.rule.as_str() {
             "cellIs" => Rule::CellIs {
                 operator: operator(
@@ -510,9 +529,13 @@ impl RuleArgs {
             },
             "colorScale" => Rule::ColorScale {
                 colors: self.colors.clone().ok_or_else(|| missing("colors"))?,
+                threshold_type: self.threshold_type.clone(),
+                thresholds: self.thresholds.clone(),
             },
             "dataBar" => Rule::DataBar {
                 color: self.color.clone().ok_or_else(|| missing("color"))?,
+                threshold_type: self.threshold_type.clone(),
+                thresholds: self.thresholds.clone(),
             },
             "iconSet" => Rule::IconSet {
                 icons: self.icons.clone().ok_or_else(|| missing("icons"))?,

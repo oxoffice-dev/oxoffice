@@ -49,6 +49,10 @@ fn a_note_and_a_thread_are_written_by_the_command_and_by_the_edit_map() {
         "Check",
         "--author",
         "Ann",
+        "--width",
+        "300",
+        "--height",
+        "150",
         "-o",
         &path("1.xlsx"),
     ]);
@@ -69,7 +73,8 @@ fn a_note_and_a_thread_are_written_by_the_command_and_by_the_edit_map() {
         path("map.json"),
         r#"[{"reply": "C3", "text": "Because", "author": "Bob", "at": "2026-11-24 09:20"},
             {"resolve": "C3"}, {"edit_comment": "B2", "text": "Checked"},
-            {"comment": "D4", "text": "More", "thread": true, "at": "2026-11-24T10:00:00"}]"#,
+            {"comment": "D4", "text": "More", "thread": true, "at": "2026-11-24T10:00:00",
+             "width": 96, "height": 45.5}]"#,
     )
     .unwrap();
     run(&[
@@ -94,6 +99,32 @@ fn a_note_and_a_thread_are_written_by_the_command_and_by_the_edit_map() {
         ]
     );
     assert_eq!(found[1]["replies"][0]["text"], "Because");
+    // The boxes of the note and of the thread's copy have their size.
+    let mut zip =
+        zip::ZipArchive::new(std::io::Cursor::new(fs::read(path("3.xlsx")).unwrap())).unwrap();
+    let mut vml = String::new();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("xl/drawings/vmlDrawing1.vml").unwrap(),
+        &mut vml,
+    )
+    .unwrap();
+    assert!(vml.contains("width:300pt;height:150pt"), "{vml}");
+    assert!(vml.contains("width:96pt;height:45.5pt"), "{vml}");
+    // A box takes a width and a height, on add and thread only.
+    let half = oxoffice(&[
+        "comment",
+        &path("0.xlsx"),
+        "add",
+        "B2",
+        "Check",
+        "--width",
+        "300",
+        "-o",
+        &path("6.xlsx"),
+    ]);
+    assert!(!half.status.success());
+    assert!(String::from_utf8_lossy(&half.stderr).contains("a width and a height"));
+    assert!(!dir.join("6.xlsx").exists());
     // A comment on a cell that has none is refused, nothing written.
     let refused = oxoffice(&[
         "comment",

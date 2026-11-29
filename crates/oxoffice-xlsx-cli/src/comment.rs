@@ -15,14 +15,17 @@ pub(crate) const DEFAULT_AUTHOR: &str = "oxoffice";
 /// What a comment command or map entry does to a cell.
 #[derive(Debug, PartialEq)]
 pub(crate) enum CommentOp {
+    /// A note, its box `size` (width, height in points) when given.
     Note {
         author: String,
         text: String,
+        size: Option<(f64, f64)>,
     },
     Thread {
         author: String,
         text: String,
         at: Option<DateTime>,
+        size: Option<(f64, f64)>,
     },
     Reply {
         author: String,
@@ -61,8 +64,23 @@ impl CommentOp {
         sheet: &mut WorksheetMut<'_>,
     ) -> oxoffice_xlsx::Result<()> {
         match self {
-            CommentOp::Note { author, text } => sheet.add_note(cell, author, text),
-            CommentOp::Thread { author, text, at } => sheet.add_thread(cell, author, text, *at),
+            CommentOp::Note { author, text, size } => {
+                sheet.add_note(cell, author, text)?;
+                size.map_or(Ok(()), |(width, height)| {
+                    sheet.set_note_size(cell, width, height)
+                })
+            }
+            CommentOp::Thread {
+                author,
+                text,
+                at,
+                size,
+            } => {
+                sheet.add_thread(cell, author, text, *at)?;
+                size.map_or(Ok(()), |(width, height)| {
+                    sheet.set_note_size(cell, width, height)
+                })
+            }
             CommentOp::Reply { author, text, at } => sheet.reply(cell, author, text, *at),
             CommentOp::Edit(text) => sheet.edit_comment(cell, text),
             CommentOp::Resolve(resolved) => sheet.resolve(cell, *resolved),
@@ -108,7 +126,7 @@ pub(crate) fn parse(
         }
     };
     let allowed: &[&str] = match key {
-        "comment" => &["text", "author", "thread", "at"],
+        "comment" => &["text", "author", "thread", "at", "width", "height"],
         "reply" => &["text", "author", "at"],
         "edit_comment" => &["text"],
         "resolve" => &["resolved"],
@@ -139,16 +157,25 @@ pub(crate) fn parse(
                 Some(_) => return Err("thread is true or false".to_owned()),
             };
             let (author, text) = (author()?, text(entry, "text")?);
+            let number = |key: &str| match entry.get(key) {
+                None => Ok(None),
+                Some(value) => value
+                    .as_f64()
+                    .map(Some)
+                    .ok_or_else(|| format!("{key} is a number of points")),
+            };
+            let size = note_size(number("width")?, number("height")?)?;
             if thread {
                 CommentOp::Thread {
                     author,
                     text,
                     at: at()?,
+                    size,
                 }
             } else if entry.contains_key("at") {
                 return Err("at goes with a thread: a note has no date".to_owned());
             } else {
-                CommentOp::Note { author, text }
+                CommentOp::Note { author, text, size }
             }
         }
         "reply" => CommentOp::Reply {
@@ -173,6 +200,21 @@ pub(crate) fn parse(
     Ok(Some((text(entry, key)?, operation)))
 }
 
+/// The size of a note's box: a width and a height, or neither.
+pub(crate) fn note_size(
+    width: Option<f64>,
+    height: Option<f64>,
+) -> std::result::Result<Option<(f64, f64)>, String> {
+    match (width, height) {
+        (Some(width), Some(height)) => {
+            oxoffice_xlsx::check_note_size(width, height).map_err(|error| error.to_string())?;
+            Ok(Some((width, height)))
+        }
+        (None, None) => Ok(None),
+        _ => Err("a note's box takes a width and a height, both in points".to_owned()),
+    }
+}
+
 /// `comment FILE ACTION CELL [TEXT]`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
@@ -183,10 +225,15 @@ pub(crate) fn run(
     author: &str,
     sheet: Option<&str>,
     at: Option<&str>,
+    size: (Option<f64>, Option<f64>),
     output: OutputArgs,
 ) -> Result<()> {
     if at.is_some() && !matches!(action, "thread" | "reply") {
         return Err(format!("--at goes with thread and reply, not {action}").into());
+    }
+    let size = note_size(size.0, size.1)?;
+    if size.is_some() && !matches!(action, "add" | "thread") {
+        return Err(format!("--width and --height go with add and thread, not {action}").into());
     }
     if text.is_some() && matches!(action, "resolve" | "reopen" | "remove") {
         return Err(format!("{action} takes no text").into());
@@ -200,11 +247,13 @@ pub(crate) fn run(
         "add" => CommentOp::Note {
             author: author.to_owned(),
             text: need("add")?,
+            size,
         },
         "thread" => CommentOp::Thread {
             author: author.to_owned(),
             text: need("thread")?,
             at,
+            size,
         },
         "reply" => CommentOp::Reply {
             author: author.to_owned(),
