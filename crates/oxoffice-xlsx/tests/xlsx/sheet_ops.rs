@@ -1000,7 +1000,7 @@ fn a_slicer_of_a_table_of_the_removed_sheet_refuses_the_removal() {
 }
 
 /// A workbook with a chartsheet after `Data`, `Jan` and `Dec`, and a 3D sum.
-fn with_a_chartsheet() -> Workbook {
+pub(crate) fn with_a_chartsheet() -> Workbook {
     let mut workbook = made(&["Data", "Jan", "Dec"], |parts| {
         add_part(
             parts,
