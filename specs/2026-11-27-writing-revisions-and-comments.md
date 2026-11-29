@@ -12,7 +12,7 @@ scope: docx
 insertions, deletions, property changes and moves, with an author and a date the caller sets. Second, complete
 comments with replies, resolution and modern comment metadata. Third, comparison output as real revisions. Related
 closed issues: #443, #448 (part A'), #460. Surveyed on main 211ba592: the facade, the CLI, the binding, and probes with
-the CLI on hand-made files and corpus files (probe scripts not committed).
+the CLI on hand-made files and corpus files (probe scripts not committed). Word for Mac's answers for #469 are in `tools/word-oracle/revisions-469/`.
 
 ### What exists, what is missing
 
