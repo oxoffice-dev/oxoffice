@@ -1,7 +1,8 @@
 //! The page setup of a sheet, resolved: what the sheet writes, the schema
 //! defaults (ECMA-376 Part 1, 18.3.1) for what it leaves out, and the part of
-//! it a sheet can be given: paper, orientation, scale and fit to pages. The
-//! other page setup elements are written back as read.
+//! it a sheet can be given: paper, orientation, scale, fit to pages and the
+//! headers and footers. The other page setup elements are written back as
+//! read.
 
 use oxoffice_xlsx_oxml::Element;
 use oxoffice_xlsx_oxml::page_setup::{
@@ -10,7 +11,7 @@ use oxoffice_xlsx_oxml::page_setup::{
 };
 use oxoffice_xlsx_oxml::qualified;
 use oxoffice_xlsx_oxml::workbook::WorkbookXml;
-use oxoffice_xlsx_oxml::worksheet::{PageSetupElements, set_fit_to_page};
+use oxoffice_xlsx_oxml::worksheet::{PageSetupElements, set_fit_to_page, set_header_footer};
 use oxoffice_xlsx_oxml::xstring;
 
 use crate::{Error, Result, WorksheetMut};
@@ -21,6 +22,61 @@ const MAX_PAPER_SIZE: u32 = 118;
 const SCALES: std::ops::RangeInclusive<u32> = 10..=400;
 /// The most pages across or down Excel's Page Setup box takes.
 const MAX_FIT_PAGES: u32 = 32_767;
+/// The longest header or footer Excel takes, in characters (UTF-16 units),
+/// its `&` codes counted.
+const MAX_HEADER_FOOTER: usize = 255;
+
+/// The headers, footers and flags of `headerFooter` an edit changes; `None`
+/// leaves one as the sheet has it.
+///
+/// A text is kept as given, Excel's codes included: `&L`, `&C` and `&R` start
+/// the left, centre and right sections, `&P` the page number, `&N` the number
+/// of pages, `&D` the date, `&T` the time, `&F` the file, `&A` the sheet, `&&`
+/// an ampersand. An empty text removes the header or footer. The even and the
+/// first texts print only when `different_odd_even` and `different_first` are
+/// on; they are kept as the sheet has them, whatever the flag says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeaderFooterPatch {
+    pub odd_header: Option<String>,
+    pub odd_footer: Option<String>,
+    pub even_header: Option<String>,
+    pub even_footer: Option<String>,
+    pub first_header: Option<String>,
+    pub first_footer: Option<String>,
+    /// Different headers and footers on the even pages.
+    pub different_odd_even: Option<bool>,
+    /// A different header and footer on the first page.
+    pub different_first: Option<bool>,
+    /// Header and footer sizes follow the sheet's print scale (on by default).
+    pub scale_with_doc: Option<bool>,
+    /// Header and footer margins follow the page margins (on by default).
+    pub align_with_margins: Option<bool>,
+}
+
+impl HeaderFooterPatch {
+    fn texts(&self) -> [(&'static str, Option<&str>); 6] {
+        [
+            ("odd_header", self.odd_header.as_deref()),
+            ("odd_footer", self.odd_footer.as_deref()),
+            ("even_header", self.even_header.as_deref()),
+            ("even_footer", self.even_footer.as_deref()),
+            ("first_header", self.first_header.as_deref()),
+            ("first_footer", self.first_footer.as_deref()),
+        ]
+    }
+
+    fn check(&self) -> Result<()> {
+        for (name, text) in self.texts() {
+            let length = text.map_or(0, |text| text.encode_utf16().count());
+            if length > MAX_HEADER_FOOTER {
+                return Err(Error::InvalidArgument(format!(
+                    "{name} is at most {MAX_HEADER_FOOTER} characters in Excel, its & codes counted, not {length}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// The parts of a sheet's page setup an edit changes; `None` leaves a part as
 /// the sheet has it.
@@ -42,11 +98,14 @@ pub struct PageSetupPatch {
     pub fit_to_width: Option<u32>,
     /// The same, down the sheet.
     pub fit_to_height: Option<u32>,
+    /// The headers and footers.
+    pub header_footer: HeaderFooterPatch,
 }
 
 impl PageSetupPatch {
     fn check(&self) -> Result<()> {
         let invalid = |message: String| Err(Error::InvalidArgument(message));
+        self.header_footer.check()?;
         if let Some(paper) = self.paper_size
             && !(1..=MAX_PAPER_SIZE).contains(&paper)
         {
@@ -99,14 +158,17 @@ impl PageSetupPatch {
 
 impl WorksheetMut<'_> {
     /// Changes the parts of the page setup `patch` names: the paper, the
-    /// orientation, the scale, or the pages the sheet is fitted to.
+    /// orientation, the scale, the pages the sheet is fitted to, or its
+    /// headers and footers.
     ///
     /// Written as Excel writes them, each in its own element: the paper, the
-    /// orientation, the scale and the pages in `pageSetup`, and, for a fit
-    /// to pages, `pageSetUpPr fitToPage` in `sheetPr` (a scale removes it).
-    /// What the sheet says otherwise (margins, headers and footers, breaks,
-    /// the printer settings) stays as written. A paper given by its id
-    /// replaces one given by its width and height.
+    /// orientation, the scale and the pages in `pageSetup`, for a fit to
+    /// pages `pageSetUpPr fitToPage` in `sheetPr` (a scale removes it), and
+    /// the six texts and the four flags in `headerFooter`. What the sheet
+    /// says otherwise (margins, breaks, the printer settings) stays as
+    /// written. A paper given by its id replaces one given by its width and
+    /// height. A header or footer over 255 characters is refused, as Excel
+    /// would not open it.
     pub fn set_page_setup(&mut self, patch: &PageSetupPatch) -> Result<()> {
         patch.check()?;
         self.require_worksheet("page setup")?;
@@ -144,6 +206,19 @@ impl WorksheetMut<'_> {
             let before = self.child("sheetPr")?;
             let after = set_fit_to_page(before.clone(), &prefix, fit);
             self.stage_child("sheetPr", &before, after);
+        }
+        let header_footer = &patch.header_footer;
+        if *header_footer != HeaderFooterPatch::default() {
+            let before = self.child("headerFooter")?;
+            let texts = header_footer.texts().map(|(_, text)| text);
+            let flags = [
+                header_footer.different_odd_even,
+                header_footer.different_first,
+                header_footer.scale_with_doc,
+                header_footer.align_with_margins,
+            ];
+            let after = set_header_footer(before.clone(), &prefix, texts, flags);
+            self.stage_child("headerFooter", &before, after);
         }
         Ok(())
     }

@@ -153,6 +153,95 @@ pub fn set_fit_to_page(sheet_pr: Option<Element>, prefix: &str, fit: bool) -> Op
     Some(pr)
 }
 
+/// The texts of `headerFooter`, in the order of the schema.
+pub const HEADER_FOOTER_TEXTS: [&str; 6] = [
+    "oddHeader",
+    "oddFooter",
+    "evenHeader",
+    "evenFooter",
+    "firstHeader",
+    "firstFooter",
+];
+
+/// The flags of `headerFooter` with what each is when the attribute is
+/// absent, in the order [`set_header_footer`] takes them.
+pub const HEADER_FOOTER_FLAGS: [(&str, bool); 4] = [
+    ("differentOddEven", false),
+    ("differentFirst", false),
+    ("scaleWithDoc", true),
+    ("alignWithMargins", true),
+];
+
+/// `headerFooter` with the texts and flags an edit gives, the rest as it was.
+///
+/// `texts` follows [`HEADER_FOOTER_TEXTS`] and `flags` [`HEADER_FOOTER_FLAGS`];
+/// `None` leaves one as it is. A text is stored as given (the `&L`, `&C` and
+/// `&R` codes are the caller's) and an empty one removes the element, as Excel
+/// writes no empty header. A flag is written as Excel writes it: `1` for one
+/// that is off by default, `0` for one that is on by default, and no attribute
+/// for the default; a flag already as asked keeps its writing. The texts keep
+/// the schema order, and the result is `None` when the element says nothing
+/// after a change (a sheet with no `headerFooter` has no header).
+pub fn set_header_footer(
+    element: Option<Element>,
+    prefix: &str,
+    texts: [Option<&str>; 6],
+    flags: [Option<bool>; 4],
+) -> Option<Element> {
+    let before = element.clone();
+    let mut element = element.unwrap_or_else(|| Element::new(&qualified(prefix, "headerFooter")));
+    let prefix = prefix_of_name(&element.tag.name()).to_owned();
+    for (local, text) in HEADER_FOOTER_TEXTS.iter().zip(texts) {
+        let Some(text) = text else { continue };
+        let at = element.children.iter().position(|node| named(node, local));
+        let stored = crate::xstring::encode(text).into_owned();
+        match (at, text.is_empty()) {
+            (Some(at), true) => {
+                element.children.remove(at);
+            }
+            (None, true) => {}
+            (Some(at), false) => {
+                if let Node::Element(child) = &mut element.children[at]
+                    && child.text() != stored
+                {
+                    child.children = vec![Node::Text(stored)];
+                }
+            }
+            (None, false) => {
+                let mut child = Element::new(&qualified(&prefix, local));
+                child.children = vec![Node::Text(stored)];
+                let rank = |name: &str| HEADER_FOOTER_TEXTS.iter().position(|text| *text == name);
+                let mine = rank(local);
+                let after = element.children.iter().position(|node| match node {
+                    Node::Element(other) => rank(&other.tag.local_name()) > mine,
+                    _ => false,
+                });
+                match after {
+                    Some(at) => element.children.insert(at, Node::Element(child)),
+                    None => element.children.push(Node::Element(child)),
+                }
+            }
+        }
+    }
+    for ((attribute, default), flag) in HEADER_FOOTER_FLAGS.iter().zip(flags) {
+        let Some(flag) = flag else { continue };
+        if element.tag.bool(attribute).unwrap_or(*default) == flag {
+            continue;
+        }
+        let written = match (flag == *default, flag) {
+            (true, _) => None,
+            (false, true) => Some("1"),
+            (false, false) => Some("0"),
+        };
+        element.tag.set(attribute, written);
+    }
+    if before.as_ref() == Some(&element) {
+        return before;
+    }
+    let empty = element.children.is_empty() && element.tag.attributes_except(&[]).is_empty();
+    (!empty).then_some(element)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +369,132 @@ mod tests {
             let after = written(set_fit_to_page(parsed(before), "", fit));
             assert_eq!(after.as_deref(), expected, "{case}");
         }
+    }
+    #[test]
+    fn header_and_footer_texts_keep_the_schema_order_and_flags_are_written_as_excel_writes_them() {
+        type Case<'a> = (
+            &'a str,
+            &'a str,
+            [Option<&'a str>; 6],
+            [Option<bool>; 4],
+            Option<&'a str>,
+        );
+        let none = [None; 6];
+        let no_flags = [None; 4];
+        let cases: [Case; 12] = [
+            (
+                "a sheet with no headerFooter gets one with its text",
+                "",
+                [Some("&CReport"), None, None, None, None, None],
+                no_flags,
+                Some("<headerFooter><oddHeader>&amp;CReport</oddHeader></headerFooter>"),
+            ),
+            (
+                "a footer after the header it did not have, a first header before the first footer",
+                "<headerFooter><oddHeader>&amp;CA</oddHeader><firstFooter>&amp;CF</firstFooter></headerFooter>",
+                [
+                    None,
+                    Some("&RPage &P of &N"),
+                    None,
+                    None,
+                    Some("&CFirst"),
+                    None,
+                ],
+                no_flags,
+                Some(
+                    "<headerFooter><oddHeader>&amp;CA</oddHeader><oddFooter>&amp;RPage &amp;P of &amp;N</oddFooter><firstHeader>&amp;CFirst</firstHeader><firstFooter>&amp;CF</firstFooter></headerFooter>",
+                ),
+            ),
+            (
+                "an even header goes between the footer and the first header",
+                "<headerFooter><oddFooter>&amp;CA</oddFooter><firstHeader>&amp;CF</firstHeader></headerFooter>",
+                [None, None, Some("&CE"), None, None, None],
+                no_flags,
+                Some(
+                    "<headerFooter><oddFooter>&amp;CA</oddFooter><evenHeader>&amp;CE</evenHeader><firstHeader>&amp;CF</firstHeader></headerFooter>",
+                ),
+            ),
+            (
+                "a text replaced keeps the attributes",
+                r#"<headerFooter differentFirst="1"><oddHeader>&amp;CA</oddHeader></headerFooter>"#,
+                [Some("&LB"), None, None, None, None, None],
+                no_flags,
+                Some(
+                    r#"<headerFooter differentFirst="1"><oddHeader>&amp;LB</oddHeader></headerFooter>"#,
+                ),
+            ),
+            (
+                "a text as it is changes nothing",
+                "<headerFooter><oddHeader>&amp;CA</oddHeader></headerFooter>",
+                [Some("&CA"), None, None, None, None, None],
+                no_flags,
+                Some("<headerFooter><oddHeader>&amp;CA</oddHeader></headerFooter>"),
+            ),
+            (
+                "an empty text removes the element",
+                "<headerFooter><oddHeader>&amp;CA</oddHeader><oddFooter>&amp;CB</oddFooter></headerFooter>",
+                [Some(""), None, None, None, None, None],
+                no_flags,
+                Some("<headerFooter><oddFooter>&amp;CB</oddFooter></headerFooter>"),
+            ),
+            (
+                "nothing left after a change: no headerFooter",
+                "<headerFooter><oddHeader>&amp;CA</oddHeader></headerFooter>",
+                [Some(""), None, None, None, None, None],
+                no_flags,
+                None,
+            ),
+            (
+                "a text of control characters and a line break",
+                "",
+                [Some("&CTitle\nsub\u{1}"), None, None, None, None, None],
+                no_flags,
+                Some("<headerFooter><oddHeader>&amp;CTitle\nsub_x0001_</oddHeader></headerFooter>"),
+            ),
+            (
+                "flags off by default are written 1, on by default 0",
+                "",
+                none,
+                [Some(true), Some(true), Some(false), Some(false)],
+                Some(
+                    r#"<headerFooter differentOddEven="1" differentFirst="1" scaleWithDoc="0" alignWithMargins="0"/>"#,
+                ),
+            ),
+            (
+                "a flag back to its default loses the attribute, and the element when it says nothing",
+                r#"<headerFooter differentOddEven="1" scaleWithDoc="0"/>"#,
+                none,
+                [Some(false), None, Some(true), None],
+                None,
+            ),
+            (
+                "a flag already as asked keeps its writing",
+                r#"<headerFooter differentFirst="true" scaleWithDoc="false"/>"#,
+                none,
+                [None, Some(true), Some(false), None],
+                Some(r#"<headerFooter differentFirst="true" scaleWithDoc="false"/>"#),
+            ),
+            (
+                "an element that says nothing and is not changed stays",
+                "<headerFooter/>",
+                none,
+                no_flags,
+                Some("<headerFooter/>"),
+            ),
+        ];
+        for (case, before, texts, flags, expected) in cases {
+            let after = written(set_header_footer(parsed(before), "", texts, flags));
+            assert_eq!(after.as_deref(), expected, "{case}");
+        }
+        let prefixed = set_header_footer(
+            None,
+            "x",
+            [Some("&CA"), None, None, None, None, None],
+            [None; 4],
+        );
+        assert_eq!(
+            written(prefixed).as_deref(),
+            Some("<x:headerFooter><x:oddHeader>&amp;CA</x:oddHeader></x:headerFooter>")
+        );
     }
 }

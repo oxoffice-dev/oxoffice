@@ -26,7 +26,13 @@ built by the `oxoffice-cli` crate.
   30}` (points), `{"freeze": "B2"}` or `{"freeze": null}`,
   `{"show_gridlines": false}`, `{"tab_color": "1F77B4"}` (or `null`) and
   `{"page_setup": {"paper_size": 9, "orientation": "landscape", "fit_to_width":
-  1, "fit_to_height": 0}}` (or `"scale": 80`; `inspect --json` reads them back). An entry names its
+  1, "fit_to_height": 0}}` (or `"scale": 80`; `inspect --json` reads them back),
+  headers and footers in the same object (`"odd_header": "&CReport"`, and
+  `odd_footer`, `even_header`, `even_footer`, `first_header`, `first_footer`,
+  `different_odd_even`, `different_first`, `scale_with_doc`,
+  `align_with_margins`), `{"print_area": "A1:B10"}` (a list of ranges, or
+  `null`), `{"print_titles": {"rows": "1:2", "columns": "A:B"}}` (or `null`) and
+  `{"active_sheet": "Summary"}` (the tab the workbook opens on). An entry names its
   sheet with `"sheet"` (a name, or a number from 1) and otherwise takes the
   sheet of the entry before it.
 - `oxoffice xlsx set FILE CELL VALUE [--sheet S] [--text | --formula

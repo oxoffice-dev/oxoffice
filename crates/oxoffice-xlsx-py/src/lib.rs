@@ -21,8 +21,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
 use oxoffice_xlsx::{
-    Clear, CsvImport, CsvOptions, Error, MAX_BULK_CELLS, Orientation, PageSetupPatch, SaveOptions,
-    StylePart, StylePatch, Target,
+    Clear, CsvImport, CsvOptions, Error, HeaderFooterPatch, MAX_BULK_CELLS, Orientation,
+    PageSetupPatch, SaveOptions, StylePart, StylePatch, Target,
 };
 
 use crate::cell::{PyCell, PyComment, Values};
@@ -360,6 +360,60 @@ impl PyWorkbook {
         self.require_sheet(name)?;
         self.inner
             .move_sheet(name, to)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// The sheet the workbook opens on.
+    #[getter]
+    fn active_sheet(slf: &Bound<'_, Self>) -> PyWorksheet {
+        let relationship_id = slf
+            .borrow()
+            .inner
+            .active_sheet()
+            .relationship_id()
+            .to_owned();
+        PyWorksheet {
+            workbook: slf.clone().unbind(),
+            relationship_id,
+        }
+    }
+
+    /// Makes a sheet the one the workbook opens on: its name, its 0-based
+    /// tab position or the sheet itself. Raises `KeyError` or `IndexError`
+    /// for a sheet that is not there, `TypeError` for anything else and
+    /// `XlsxError` for a hidden sheet.
+    #[setter]
+    fn set_active_sheet(&mut self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<()> {
+        let name = if let Ok(worksheet) = sheet.extract::<PyRef<'_, PyWorksheet>>() {
+            self.inner
+                .sheets()
+                .find(|other| other.relationship_id() == worksheet.relationship_id)
+                .map(|other| other.name().to_owned())
+                .ok_or_else(|| PyKeyError::new_err("the sheet is not in this workbook"))?
+        } else if sheet.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(PyTypeError::new_err(
+                "the active sheet is a sheet, its name or its position, not a bool",
+            ));
+        } else if let Ok(position) = sheet.extract::<usize>() {
+            self.inner
+                .sheet_at(position)
+                .map(|other| other.name().to_owned())
+                .ok_or_else(|| {
+                    PyIndexError::new_err(format!(
+                        "no sheet at position {position}: the workbook has {} sheets, numbered from 0",
+                        self.inner.sheets().len()
+                    ))
+                })?
+        } else if let Ok(name) = sheet.extract::<String>() {
+            self.require_sheet(&name)?;
+            name
+        } else {
+            return Err(PyTypeError::new_err(
+                "the active sheet is a sheet, its name or its 0-based position",
+            ));
+        };
+        self.inner
+            .set_active_sheet(&name)
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
@@ -1101,9 +1155,12 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_tab_color(color.as_deref()))
     }
 
-    /// Sets the paper, orientation, scale or pages a sheet is fitted to; what
-    /// is not given stays as the sheet has it.
-    #[pyo3(signature = (*, paper_size = None, orientation = None, scale = None, fit_to_width = None, fit_to_height = None))]
+    /// Sets the paper, orientation, scale or pages a sheet is fitted to, or
+    /// its headers and footers; what is not given stays as the sheet has it.
+    /// A header or footer is kept as given with Excel's `&L`, `&C` and `&R`
+    /// codes, at most 255 characters, and `""` removes it.
+    #[pyo3(signature = (*, paper_size = None, orientation = None, scale = None, fit_to_width = None, fit_to_height = None, odd_header = None, odd_footer = None, even_header = None, even_footer = None, first_header = None, first_footer = None, different_odd_even = None, different_first = None, scale_with_doc = None, align_with_margins = None))]
+    #[allow(clippy::too_many_arguments)]
     fn set_page_setup(
         &self,
         py: Python<'_>,
@@ -1112,6 +1169,16 @@ impl PyWorksheet {
         scale: Option<i64>,
         fit_to_width: Option<i64>,
         fit_to_height: Option<i64>,
+        odd_header: Option<String>,
+        odd_footer: Option<String>,
+        even_header: Option<String>,
+        even_footer: Option<String>,
+        first_header: Option<String>,
+        first_footer: Option<String>,
+        different_odd_even: Option<bool>,
+        different_first: Option<bool>,
+        scale_with_doc: Option<bool>,
+        align_with_margins: Option<bool>,
     ) -> PyResult<()> {
         let whole = |value: Option<i64>, name: &str| -> PyResult<Option<u32>> {
             value
@@ -1137,8 +1204,59 @@ impl PyWorksheet {
             scale: whole(scale, "scale")?,
             fit_to_width: whole(fit_to_width, "fit_to_width")?,
             fit_to_height: whole(fit_to_height, "fit_to_height")?,
+            header_footer: HeaderFooterPatch {
+                odd_header,
+                odd_footer,
+                even_header,
+                even_footer,
+                first_header,
+                first_footer,
+                different_odd_even,
+                different_first,
+                scale_with_doc,
+                align_with_margins,
+            },
         };
         self.edit(py, |sheet| sheet.set_page_setup(&patch))
+    }
+
+    /// Sets the print area: a range (`"A1:B10"`), several separated by commas
+    /// or in a list, whole rows (`"1:3"`) or columns (`"A:C"`); `None` clears
+    /// it. The sheet's own name before a `!` is fine (what `page_setup.print_area`
+    /// reads). Written as Excel does, the built-in name `_xlnm.Print_Area` of
+    /// the sheet, which follows the sheet through renames, moves and
+    /// inserted rows. Raises `ValueError` for text that is no range.
+    #[pyo3(signature = (ranges))]
+    fn set_print_area(&self, py: Python<'_>, ranges: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let ranges = match ranges.filter(|ranges| !ranges.is_none()) {
+            None => None,
+            Some(ranges) => Some(match ranges.extract::<String>() {
+                Ok(text) => text,
+                Err(_) => ranges
+                    .extract::<Vec<String>>()
+                    .map_err(|_| {
+                        PyTypeError::new_err("the print area is a range, a list of ranges or None")
+                    })?
+                    .join(","),
+            }),
+        };
+        self.edit(py, |sheet| sheet.set_print_area(ranges.as_deref()))
+    }
+
+    /// Sets the rows (`"1:2"`) and the columns (`"A:B"`) repeated on every
+    /// printed page; what is not given is cleared, so no argument clears
+    /// them. Raises `ValueError` for text that is no span of whole rows or
+    /// columns.
+    #[pyo3(signature = (*, rows = None, columns = None))]
+    fn set_print_titles(
+        &self,
+        py: Python<'_>,
+        rows: Option<String>,
+        columns: Option<String>,
+    ) -> PyResult<()> {
+        self.edit(py, |sheet| {
+            sheet.set_print_titles(rows.as_deref(), columns.as_deref())
+        })
     }
 
     /// Merges the cells of `range`: the top-left cell keeps its content, the

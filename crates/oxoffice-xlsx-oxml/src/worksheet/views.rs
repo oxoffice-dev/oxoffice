@@ -74,6 +74,34 @@ pub fn set_show_gridlines(views: Option<Element>, prefix: &str, show: bool) -> O
     Some(views)
 }
 
+/// `sheetViews` with the tab selected or not on every `sheetView`.
+/// `tabSelected` is false when absent, so deselecting removes it and
+/// selecting writes `1`; a view that already says so keeps its writing. A
+/// missing `sheetViews`, or one with no view, is made to select the tab and
+/// stays as it is to deselect it.
+pub fn set_tab_selected(views: Option<Element>, prefix: &str, selected: bool) -> Option<Element> {
+    let mut views = match (views, selected) {
+        (Some(views), _) => views,
+        (None, false) => return None,
+        (None, true) => new_views(prefix),
+    };
+    if selected && !views.children.iter().any(|node| named(node, "sheetView")) {
+        let prefix = prefix_of_name(&views.tag.name()).to_owned();
+        let mut view = Element::new(&qualified(&prefix, "sheetView"));
+        view.tag.set("workbookViewId", Some("0"));
+        views.children.push(Node::Element(view));
+    }
+    for child in &mut views.children {
+        if let Node::Element(view) = child
+            && view.tag.is("sheetView")
+            && view.tag.bool("tabSelected").unwrap_or(false) != selected
+        {
+            view.tag.set("tabSelected", selected.then_some("1"));
+        }
+    }
+    Some(views)
+}
+
 /// Whether the first `sheetView` shows the grid lines: true unless it says
 /// otherwise.
 pub fn read_show_gridlines(views: &Element) -> bool {
@@ -483,5 +511,68 @@ mod tests {
             .as_str()
         ));
         assert!(read(r#"<sheetViews/>"#));
+    }
+
+    #[test]
+    fn a_tab_is_selected_on_every_view_and_deselected_by_removing_the_attribute() {
+        let cases: [(&str, &str, bool, Option<&str>); 8] = [
+            (
+                "no sheetViews: made to select",
+                "",
+                true,
+                Some(r#"<sheetViews><sheetView workbookViewId="0" tabSelected="1"/></sheetViews>"#),
+            ),
+            ("no sheetViews: left out to deselect", "", false, None),
+            (
+                "a view with none: one is made to select",
+                "<sheetViews/>",
+                true,
+                Some(r#"<sheetViews><sheetView workbookViewId="0" tabSelected="1"/></sheetViews>"#),
+            ),
+            (
+                "selected, the rest of the view stays",
+                r#"<sheetViews><sheetView showGridLines="0" workbookViewId="0"><selection activeCell="B2"/></sheetView></sheetViews>"#,
+                true,
+                Some(
+                    r#"<sheetViews><sheetView showGridLines="0" workbookViewId="0" tabSelected="1"><selection activeCell="B2"/></sheetView></sheetViews>"#,
+                ),
+            ),
+            (
+                "deselected: the attribute goes",
+                r#"<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>"#,
+                false,
+                Some(r#"<sheetViews><sheetView workbookViewId="0"/></sheetViews>"#),
+            ),
+            (
+                "every view of a sheet",
+                r#"<sheetViews><sheetView tabSelected="true" workbookViewId="0"/><sheetView tabSelected="1" workbookViewId="1"/></sheetViews>"#,
+                false,
+                Some(
+                    r#"<sheetViews><sheetView workbookViewId="0"/><sheetView workbookViewId="1"/></sheetViews>"#,
+                ),
+            ),
+            (
+                "already as asked keeps its writing",
+                r#"<sheetViews><sheetView tabSelected="true" workbookViewId="0"/></sheetViews>"#,
+                true,
+                Some(
+                    r#"<sheetViews><sheetView tabSelected="true" workbookViewId="0"/></sheetViews>"#,
+                ),
+            ),
+            (
+                "a false written out is as unselected as none",
+                r#"<sheetViews><sheetView tabSelected="false" workbookViewId="0"/></sheetViews>"#,
+                false,
+                Some(
+                    r#"<sheetViews><sheetView tabSelected="false" workbookViewId="0"/></sheetViews>"#,
+                ),
+            ),
+        ];
+        for (case, before, selected, expected) in cases {
+            let views = (!before.is_empty()).then(|| Element::parse(before.as_bytes()).unwrap());
+            let after = set_tab_selected(views, "", selected)
+                .map(|views| String::from_utf8(views.to_xml()).unwrap());
+            assert_eq!(after.as_deref(), expected, "{case}");
+        }
     }
 }
