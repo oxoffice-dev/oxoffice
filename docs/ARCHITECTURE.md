@@ -228,8 +228,10 @@ reference names, the values it draws for them (hidden rows and columns left
 out when the chart plots visible cells only), into the copy of the chart it
 lays out; a Word or PowerPoint render, whose chart data lives in an embedded
 workbook it does not read, draws the placeholder and says why. A chart draws
-the title it holds (the text of `c:tx`, in the size and weight it sets, else
-18 pt bold) or the one Excel makes up: no `c:title`, one series named and no
+the title it holds (the text of `c:tx`, each run in the size, weight, colour
+and font it sets, theme colours resolved, else 18 pt bold; centred, or where an
+edge-mode `c:manualLayout` puts it; a turned title is drawn horizontal and a
+diagnostic says so) or the one Excel makes up: no `c:title`, one series named and no
 `c:autoTitleDeleted` gives the name of the series; an empty `c:title` gives
 that name, or "Chart Title" over several series; `c:autoTitleDeleted` stops
 both. Every chart element is read by namespace and local name, whatever prefix

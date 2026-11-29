@@ -8,6 +8,8 @@ use oxoffice_xlsx::{NameOptions, NameScope, RenderOptions, Workbook};
 use crate::support::{corpus_bytes, package_parts, zip_of};
 
 const CHART: &str = "xl/charts/chart1.xml";
+/// The title of `budget`'s chart, which says `Spending by quarter`.
+const TITLE: &str = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US"/><a:t>Spending by quarter</a:t></a:r></a:p></c:rich></c:tx><c:layout/></c:title>"#;
 const SHEET: &str = "xl/worksheets/sheet1.xml";
 const QUARTERS: &str = "Budget!$B$3:$E$3";
 const TOTALS: &str = "Budget!$B$12:$E$12";
@@ -133,7 +135,6 @@ fn a_chart_without_caches_is_drawn_from_the_cells_its_references_name() {
 fn a_chart_is_titled_as_excel_titles_it() {
     // `budget` has one series named `Total by quarter` and a title that says
     // `Spending by quarter`.
-    const TITLE: &str = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US"/><a:t>Spending by quarter</a:t></a:r></a:p></c:rich></c:tx><c:layout/></c:title>"#;
     const PLOT: &str = "<c:plotArea>";
     // (what the file holds, edits, the title drawn)
     let cases: [(&str, Vec<Edit>, Option<&str>); 4] = [
@@ -167,6 +168,32 @@ fn a_chart_is_titled_as_excel_titles_it() {
             );
         }
     }
+}
+
+#[test]
+fn a_title_linked_to_a_cell_with_no_cache_shows_the_cell() {
+    // `Budget!$A$4` says `Salaries`, which the sheet shows once.
+    const LINKED: &str =
+        "<c:title><c:tx><c:strRef><c:f>Budget!$A$4</c:f></c:strRef></c:tx><c:layout/></c:title>";
+    let drawn = |edits: &[Edit]| count(&rendered(&budget_without_caches(edits)).0, "Salaries");
+    assert_eq!(drawn(&[]), 1);
+    assert_eq!(drawn(&[(CHART, TITLE, LINKED)]), 2);
+}
+
+#[test]
+fn a_title_drawn_otherwise_than_the_file_says_is_reported() {
+    let (text, messages) = rendered(&budget_without_caches(&[(
+        CHART,
+        "<a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>Spending",
+        "<a:bodyPr rot=\"-5400000\"/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>Spending",
+    )]));
+    assert_eq!(count(&text, "Spending by quarter"), 1);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("chart") && m.contains("title is turned")),
+        "{messages:?}"
+    );
 }
 
 #[test]

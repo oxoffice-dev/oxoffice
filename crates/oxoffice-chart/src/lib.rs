@@ -8,7 +8,7 @@ use oxoffice_core::OxmlError;
 use oxoffice_core::raw_xml::{
     capture_element, capture_empty, capture_event, emit_raw, push_attributes,
 };
-use oxoffice_core::xml::{escape_attribute_value, escape_text, local_name, matches_local_name};
+use oxoffice_core::xml::{escape_text, local_name, matches_local_name};
 use oxoffice_core::xml_reader::Reader;
 use oxoffice_core::xml_text::resolve_entity;
 use oxoffice_drawing::color::{
@@ -43,7 +43,7 @@ use authoring::{
     legend_settings_at,
 };
 pub use render::{
-    ChartGeometry, render_chart, render_chart_placeholder, render_geometry,
+    ChartGeometry, render_chart, render_chart_noted, render_chart_placeholder, render_geometry,
     unsupported_number_formats,
 };
 
@@ -61,7 +61,7 @@ mod references;
 mod scalars;
 mod series;
 mod title;
-use title::TitleRunProperties;
+use title::{TitleDisplay, TitleParagraph, TitlePlacement, TitleRunProperties};
 mod xml;
 
 pub use axis::{

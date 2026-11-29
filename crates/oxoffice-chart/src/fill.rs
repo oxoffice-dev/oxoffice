@@ -23,7 +23,8 @@ pub enum ReferencedCell {
 
 impl CT_ChartSpace {
     /// The formulas of the references whose values the part does not carry,
-    /// each once, in the order of the series.
+    /// each once, in the order of the series, then the cells a title is
+    /// linked to.
     pub fn uncached_formulas(&self) -> Vec<String> {
         let mut formulas = Vec::new();
         if let Ok(plots) = self.chart.plot_area.plots() {
@@ -37,6 +38,15 @@ impl CT_ChartSpace {
                 }
             }
         }
+        if let Some(formula) = self
+            .chart
+            .title
+            .as_ref()
+            .and_then(CT_Title::uncached_formula)
+            && !formulas.iter().any(|known| known == formula)
+        {
+            formulas.push(formula.to_owned());
+        }
         formulas
     }
 
@@ -47,6 +57,16 @@ impl CT_ChartSpace {
     where
         F: FnMut(&str) -> Option<Vec<ReferencedCell>>,
     {
+        if let Some(title) = self.chart.title.as_mut()
+            && let Some(formula) = title.uncached_formula().map(str::to_owned)
+            && let Some(read) = cells(&formula)
+            && let Some(text) = read.iter().find_map(|cell| match cell {
+                ReferencedCell::Number { text, .. } | ReferencedCell::Text(text) => Some(text),
+                ReferencedCell::Blank => None,
+            })
+        {
+            title.fill_text(text);
+        }
         let Ok(plots) = self.chart.plot_area.plots_mut() else {
             return;
         };

@@ -90,7 +90,7 @@ pub(super) fn render_word_chart(
         height,
     };
     let rendered = match input.charts.get(relationship_id) {
-        Some(Ok(chart)) => oxoffice_chart::render_chart(
+        Some(Ok(chart)) => oxoffice_chart::render_chart_noted(
             chart,
             bounds,
             &input.chart_theme,
@@ -102,7 +102,13 @@ pub(super) fn render_word_chart(
         None => Err("relationship was not resolved from the document part".to_owned()),
     };
     match rendered {
-        Ok(group) => {
+        Ok((group, notes)) => {
+            for note in notes {
+                push_unique_diagnostic(
+                    diagnostics,
+                    format!("Word chart relationship {relationship_id}: {note}"),
+                );
+            }
             if let Some(Ok(chart)) = input.charts.get(relationship_id) {
                 for code in oxoffice_chart::unsupported_number_formats(&chart.chart)
                     .map_err(|error| LayoutError::Layout(error.to_string()))?
