@@ -39,10 +39,11 @@ pub use authoring::{
     read_chart_data, read_chart_type, replace_chart_data, set_chart_legend,
 };
 use authoring::{
-    chart_child_node, chart_source_nodes, invalid_authoring_value, legend_settings_at,
+    chart_child_node, chart_literal_name, chart_source_nodes, invalid_authoring_value,
+    legend_settings_at,
 };
 pub use render::{
-    ChartGeometry, render_chart, render_chart_placeholder, render_geometry,
+    ChartGeometry, render_chart, render_chart_noted, render_chart_placeholder, render_geometry,
     unsupported_number_formats,
 };
 
@@ -60,6 +61,7 @@ mod references;
 mod scalars;
 mod series;
 mod title;
+use title::{TitleDisplay, TitleParagraph, TitlePlacement, TitleRunProperties};
 mod xml;
 
 pub use axis::{

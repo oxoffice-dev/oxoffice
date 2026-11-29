@@ -47,6 +47,19 @@ pub fn render_chart(
     color_map: &ColorMap,
     fonts: &mut FontManager,
 ) -> Result<GroupElement> {
+    render_chart_noted(chart_space, bounds, theme, color_map, fonts).map(|(group, _)| group)
+}
+
+/// [`render_chart`], and what the file holds that the drawing leaves out, in
+/// plain words each fit to follow "the chart: ".
+pub fn render_chart_noted(
+    chart_space: &CT_ChartSpace,
+    bounds: Rect,
+    theme: &CT_OfficeStyleSheet,
+    color_map: &ColorMap,
+    fonts: &mut FontManager,
+) -> Result<(GroupElement, Vec<String>)> {
+    let mut notes = Vec::new();
     let chart = &chart_space.chart;
     let numbers = FormatOptions::default().with_date_system(chart_space.date_system()?);
     let plots = chart.plot_area.plots()?;
@@ -55,7 +68,17 @@ pub fn render_chart(
         .ok_or_else(|| ChartError::MissingElement("c:plot".to_owned()))?;
     plot.validate()?;
     require_cached_series(plot)?;
-    let legend_layout = layout_legend(chart, plot, bounds, fonts)?;
+    let title = layout_title(
+        chart_space,
+        plots,
+        bounds,
+        theme,
+        color_map,
+        fonts,
+        &mut notes,
+    )?;
+    let below_title = title.as_ref().map_or(bounds, |title| title.below(bounds));
+    let legend_layout = layout_legend(chart, plot, below_title, fonts)?;
     let plot_bounds = legend_layout.plot;
     let series_colours = resolve_series_colours(plot, theme, color_map)?;
     let mut axes = chart.plot_area.axes()?;
@@ -99,6 +122,11 @@ pub fn render_chart(
         &mut annotations,
         &mut chart_annotations.labels,
     );
+    if let Some(title) = title {
+        chart_annotations
+            .labels
+            .extend(title.runs.into_iter().map(PositionedElement::Text));
+    }
 
     validate_geometry_coordinates(&chart_annotations.gridlines)?;
     validate_geometry_coordinates(&plot_children)?;
@@ -117,13 +145,14 @@ pub fn render_chart(
     children.extend(chart_annotations.ticks);
     children.extend(annotations);
     children.extend(chart_annotations.labels);
-    Ok(GroupElement {
+    let group = GroupElement {
         transform: Transform::IDENTITY,
         clip: None,
         opacity: 1.0,
         effects: Vec::new(),
         children,
-    })
+    };
+    Ok((group, notes))
 }
 
 /// Shapes the stable label used inside a visible unsupported-chart fallback.
@@ -1066,6 +1095,18 @@ fn shape_label_with_properties(
     let italic = properties
         .and_then(|properties| properties.italic)
         .unwrap_or(false);
+    shape_run(fonts, text, origin, family, size, bold, italic)
+}
+
+fn shape_run(
+    fonts: &mut FontManager,
+    text: &str,
+    origin: Point,
+    family: &str,
+    size: f64,
+    bold: bool,
+    italic: bool,
+) -> Result<GlyphRun> {
     let font_id = fonts
         .resolve_font_for_text(Some(family), bold, italic, text)
         .map_err(|error| ChartError::InvalidValue {
@@ -1219,13 +1260,24 @@ fn series_categories(
     }
 }
 
-fn series_name(series: &Series, index: usize) -> String {
+/// The name the file gives the series: the cached text of a reference, else
+/// the literal Excel writes when a name is typed (`c:tx` holding `c:v`).
+fn series_label(series: &Series) -> Option<String> {
     series
         .name
         .as_ref()
         .and_then(|name| name.values.first())
         .cloned()
-        .unwrap_or_else(|| format!("Series {}", index + 1))
+        .or_else(|| {
+            series
+                .opaque_name
+                .then(|| chart_literal_name(series).ok())
+                .flatten()
+        })
+}
+
+fn series_name(series: &Series, index: usize) -> String {
+    series_label(series).unwrap_or_else(|| format!("Series {}", index + 1))
 }
 
 fn render_data_labels(
@@ -2072,6 +2124,398 @@ fn resolved_layout_colour(colour: ResolvedColor) -> Color {
         b: f64::from(colour.blue) / 255.0,
         a: f64::from(colour.alpha) / 255.0,
     }
+}
+
+/// The size of a title that sets none: 18 points, bold, as Excel draws it (its
+/// PDF of a chart that sets no sizes shows 15.48 pt at an 86 % print scale,
+/// over 8.6 pt labels), or 1.2 times the size the chart sets for its text, as
+/// LibreOffice reads the title of a PowerPoint chart.
+const TITLE_SIZE: f64 = 18.0;
+const TITLE_SIZE_OVER_CHART_TEXT: f64 = 1.2;
+/// Where Excel puts a title, in sizes of the title text: the first baseline
+/// below the top of the chart, the line height, the room under the last
+/// baseline, and the top of the plot area below the first baseline (read from
+/// its PDF of a chart with a title).
+const TITLE_FIRST_BASELINE: f64 = 1.57;
+const TITLE_LINE_HEIGHT: f64 = 1.22;
+const TITLE_DESCENT: f64 = 0.27;
+const TITLE_PLOT_TOP: f64 = 2.34;
+/// The inset of the text in the box of a title, DrawingML's default: a title
+/// the file places by hand has its box there, the text this far inside.
+const TITLE_INSET_X: f64 = 7.2;
+const TITLE_INSET_Y: f64 = 3.6;
+/// The plot area gives way to a title down to this height, then the title
+/// covers it.
+const TITLE_MIN_PLOT_HEIGHT: f64 = 24.0;
+
+struct TitleLayout {
+    runs: Vec<GlyphRun>,
+    /// How far the title pushes the top of the plot area down; 0 for a title
+    /// drawn over the plot.
+    shift: f64,
+}
+
+impl TitleLayout {
+    /// The part of `bounds` left to the plot and the legend: the plot area
+    /// shrinks under a title as it does under Excel's.
+    fn below(&self, bounds: Rect) -> Rect {
+        Rect {
+            y: bounds.y + self.shift,
+            height: bounds.height - self.shift,
+            ..bounds
+        }
+    }
+}
+
+/// What a chart's title says and how it is set.
+struct TitleContent {
+    paragraphs: Vec<TitleParagraph>,
+    text_properties: TitleRunProperties,
+    overlay: bool,
+    placement: TitlePlacement,
+    rotated: bool,
+}
+
+/// The title of `chart`: the one it holds, or the one Excel makes up. A chart
+/// with no `c:title` and one named series is titled with the name of the
+/// series, unless `c:autoTitleDeleted` says the title was removed; an empty
+/// `c:title` shows that name, or "Chart Title" over several series, and is
+/// not shown once `c:autoTitleDeleted` is set.
+fn title_content(chart: &CT_Chart, plots: &[Plot]) -> Option<TitleContent> {
+    let series: Vec<&Series> = plots.iter().flat_map(plot_series).collect();
+    let named = |series: &Series| series_label(series).filter(|name| !name.trim().is_empty());
+    let made_up = |text: Option<String>, display: &TitleDisplay| {
+        (!chart.auto_title_deleted)
+            .then_some(text)
+            .flatten()
+            .map(|text| TitleContent {
+                paragraphs: vec![TitleParagraph::plain(&text)],
+                text_properties: display.text_properties.clone(),
+                overlay: display.overlay,
+                placement: display.placement,
+                rotated: display.rotated,
+            })
+    };
+    let Some(title) = &chart.title else {
+        return match series.as_slice() {
+            [only] => made_up(named(only), &TitleDisplay::default()),
+            _ => None,
+        };
+    };
+    let display = title.display();
+    if !display.paragraphs.is_empty() {
+        Some(TitleContent {
+            paragraphs: display.paragraphs.clone(),
+            text_properties: display.text_properties.clone(),
+            overlay: display.overlay,
+            placement: display.placement,
+            rotated: display.rotated,
+        })
+    } else if display.has_text_element {
+        // Text the title does not carry, such as a link to a cell that was
+        // not read.
+        None
+    } else {
+        let text = match series.as_slice() {
+            [only] => named(only).unwrap_or_else(|| series_name(only, 0)),
+            _ => "Chart Title".to_owned(),
+        };
+        made_up(Some(text), display)
+    }
+}
+
+/// How a run of a title is set once its properties are read: those of the
+/// run, else its paragraph's, else the title's own, else Excel's.
+#[derive(Clone, Debug, PartialEq)]
+struct TitleFace {
+    family: String,
+    size: f64,
+    bold: bool,
+    italic: bool,
+    colour: Color,
+}
+
+fn title_face(
+    properties: &TitleRunProperties,
+    chart_text_size: Option<f64>,
+    theme: &CT_OfficeStyleSheet,
+    color_map: &ColorMap,
+) -> TitleFace {
+    let size = properties
+        .size
+        .map(|size| f64::from(size) / 100.0)
+        .or(chart_text_size.map(|size| size * TITLE_SIZE_OVER_CHART_TEXT))
+        .unwrap_or(TITLE_SIZE)
+        .clamp(1.0, 400.0);
+    let family = properties
+        .typeface
+        .as_deref()
+        .filter(|typeface| !typeface.starts_with('+') && !typeface.is_empty())
+        .unwrap_or("Carlito")
+        .to_owned();
+    let colour = properties
+        .colour
+        .as_ref()
+        .and_then(|choice| {
+            resolve_direct_chart_colour(
+                choice,
+                theme,
+                color_map,
+                &theme_colour_lookup(theme),
+                || "chart title".to_owned(),
+            )
+            .ok()
+        })
+        .unwrap_or(Color::BLACK);
+    TitleFace {
+        family,
+        size,
+        bold: properties.bold.unwrap_or(true),
+        italic: properties.italic.unwrap_or(false),
+        colour,
+    }
+}
+
+fn intern_face(faces: &mut Vec<TitleFace>, face: TitleFace) -> usize {
+    faces
+        .iter()
+        .position(|known| *known == face)
+        .unwrap_or_else(|| {
+            faces.push(face);
+            faces.len() - 1
+        })
+}
+
+/// Adds `text` set in `face` to `parts`, to the last one when it has that face.
+fn push_part(parts: &mut Vec<(String, usize)>, text: &str, face: usize) {
+    match parts.last_mut() {
+        Some((last, known)) if *known == face => last.push_str(text),
+        _ => parts.push((text.to_owned(), face)),
+    }
+}
+
+fn title_run(fonts: &mut FontManager, text: &str, face: &TitleFace) -> Result<GlyphRun> {
+    let mut run = shape_run(
+        fonts,
+        text,
+        Point { x: 0.0, y: 0.0 },
+        &face.family,
+        face.size,
+        face.bold,
+        face.italic,
+    )?;
+    run.color = face.colour;
+    Ok(run)
+}
+
+fn advance(run: &GlyphRun) -> f64 {
+    run.advances.iter().sum()
+}
+
+/// Lays out the title of the chart: its lines centred at the top, or where
+/// its manual layout puts them, each run in the size, weight, colour and
+/// font it sets, else Excel's default. What it leaves undrawn goes into
+/// `notes`.
+fn layout_title(
+    chart_space: &CT_ChartSpace,
+    plots: &[Plot],
+    bounds: Rect,
+    theme: &CT_OfficeStyleSheet,
+    color_map: &ColorMap,
+    fonts: &mut FontManager,
+    notes: &mut Vec<String>,
+) -> Result<Option<TitleLayout>> {
+    if let Some(formula) = chart_space
+        .chart
+        .title
+        .as_ref()
+        .and_then(CT_Title::uncached_formula)
+    {
+        notes.push(format!(
+            "its title is linked to {formula}, which cannot be read, and is not drawn"
+        ));
+    }
+    let Some(content) = title_content(&chart_space.chart, plots) else {
+        return Ok(None);
+    };
+    if content.rotated {
+        notes.push("its title is turned in the file and is drawn horizontal".to_owned());
+    }
+    if content.placement.offset {
+        notes.push(
+            "the title is moved from its place in the file and is drawn at the top".to_owned(),
+        );
+    }
+    let chart_text_size = chart_space
+        .tx_pr
+        .as_ref()
+        .and_then(chart_text_properties)
+        .and_then(|properties| properties.font_size)
+        .map(|size| f64::from(size) / 100.0);
+    let capacity = bounds.width - 12.0;
+    // The lines of the title: segments of one face each. A line breaks at
+    // the spaces of a paragraph, across its runs, so a word split over two
+    // runs stays whole. An empty paragraph and a second break make a blank
+    // line, of the size of the line before.
+    let mut faces: Vec<TitleFace> = Vec::new();
+    let mut lines: Vec<Vec<(String, usize)>> = Vec::new();
+    let mut last_face: Option<usize> = None;
+    for paragraph in &content.paragraphs {
+        let paragraph_face = title_face(
+            &paragraph.properties.or(&content.text_properties),
+            chart_text_size,
+            theme,
+            color_map,
+        );
+        // Each word (its parts, one for each face it is set in), or a break.
+        let mut words: Vec<Option<Vec<(String, usize)>>> = Vec::new();
+        let mut word: Vec<(String, usize)> = Vec::new();
+        for run in &paragraph.runs {
+            if run.is_break() {
+                if !word.is_empty() {
+                    words.push(Some(std::mem::take(&mut word)));
+                }
+                words.push(None);
+                continue;
+            }
+            let properties = run
+                .properties
+                .or(&paragraph.properties)
+                .or(&content.text_properties);
+            let index = intern_face(
+                &mut faces,
+                title_face(&properties, chart_text_size, theme, color_map),
+            );
+            for chunk in run.text.split_inclusive(' ') {
+                push_part(&mut word, chunk, index);
+                if chunk.ends_with(' ') {
+                    words.push(Some(std::mem::take(&mut word)));
+                }
+            }
+        }
+        if !word.is_empty() {
+            words.push(Some(word));
+        }
+        let mut line: Vec<(String, usize)> = Vec::new();
+        let mut width = 0.0;
+        let mut started = false;
+        for word in words {
+            let Some(word) = word else {
+                let blank = intern_face(&mut faces, paragraph_face.clone());
+                let face = last_face.unwrap_or(blank);
+                lines.push(if line.is_empty() {
+                    vec![(String::new(), face)]
+                } else {
+                    std::mem::take(&mut line)
+                });
+                width = 0.0;
+                started = true;
+                continue;
+            };
+            let (mut full, mut kept) = (0.0, 0.0);
+            for (position, (text, face)) in word.iter().enumerate() {
+                let part = advance(&title_run(fonts, text, &faces[*face])?);
+                full += part;
+                kept += if position + 1 == word.len() && text.ends_with(' ') {
+                    match text.trim_end() {
+                        "" => 0.0,
+                        trimmed => advance(&title_run(fonts, trimmed, &faces[*face])?),
+                    }
+                } else {
+                    part
+                };
+            }
+            if !line.is_empty() && width + kept > capacity {
+                lines.push(std::mem::take(&mut line));
+                width = 0.0;
+                started = true;
+            }
+            width += full;
+            for (text, face) in word {
+                last_face = Some(face);
+                push_part(&mut line, &text, face);
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        } else if !started {
+            let blank = intern_face(&mut faces, paragraph_face);
+            lines.push(vec![(String::new(), last_face.unwrap_or(blank))]);
+        }
+    }
+    // The runs of each line, on one baseline, centred in the box of the title.
+    let mut built: Vec<(Vec<GlyphRun>, f64, f64)> = Vec::new();
+    for segments in &lines {
+        let mut runs = Vec::new();
+        let mut size: f64 = 0.0;
+        for (position, (text, face)) in segments.iter().enumerate() {
+            let text = if position + 1 == segments.len() {
+                text.trim_end()
+            } else {
+                text.as_str()
+            };
+            size = size.max(faces[*face].size);
+            if !text.is_empty() {
+                runs.push(title_run(fonts, text, &faces[*face])?);
+            }
+        }
+        let width = runs.iter().map(advance).sum();
+        built.push((runs, width, size));
+    }
+    let Some(first_size) = built.first().map(|(_, _, size)| *size) else {
+        return Ok(None);
+    };
+    let (placed_x, placed_y) = (content.placement.x, content.placement.y);
+    // By hand, the box starts at the edge-mode place and the text sits inside
+    // it; else the first baseline is where Excel puts it under no gap of ours.
+    let first_baseline = match placed_y {
+        Some(y) => {
+            y as f64 / 1_000_000.0 * bounds.height
+                + TITLE_INSET_Y
+                + first_size * (TITLE_LINE_HEIGHT - TITLE_DESCENT)
+        }
+        None => first_size * TITLE_FIRST_BASELINE,
+    };
+    if first_baseline + first_size * TITLE_DESCENT > bounds.height {
+        notes.push("the chart is too small for its title, which is not drawn".to_owned());
+        return Ok(None);
+    }
+    let box_width = built.iter().map(|(_, width, _)| *width).fold(0.0, f64::max);
+    let left = placed_x.map_or((bounds.width - box_width) / 2.0, |x| {
+        x as f64 / 1_000_000.0 * bounds.width + TITLE_INSET_X
+    });
+    let mut baseline = first_baseline;
+    let mut below = first_size * TITLE_PLOT_TOP;
+    let mut runs = Vec::new();
+    for (index, (line, width, size)) in built.into_iter().enumerate() {
+        if index > 0 {
+            baseline += size * TITLE_LINE_HEIGHT;
+            below += size * TITLE_LINE_HEIGHT;
+        }
+        let mut x = bounds.x + (left + (box_width - width) / 2.0).max(0.0);
+        for mut run in line {
+            let run_width = advance(&run);
+            run.origin = Point {
+                x,
+                y: bounds.y + baseline,
+            };
+            x += run_width;
+            runs.push(run);
+        }
+    }
+    // The plot stays where it was under a title the file places by hand, as
+    // it does in Excel.
+    let wanted = if content.overlay || placed_x.is_some() || placed_y.is_some() {
+        0.0
+    } else {
+        (below - PLOT_MARGIN_TOP).max(0.0)
+    };
+    let room =
+        (bounds.height - PLOT_MARGIN_TOP - PLOT_MARGIN_BOTTOM - TITLE_MIN_PLOT_HEIGHT).max(0.0);
+    Ok(Some(TitleLayout {
+        runs,
+        shift: wanted.min(room),
+    }))
 }
 
 struct LegendLayout {
@@ -3906,5 +4350,507 @@ mod tests {
             unsupported_number_formats(&reported.chart).unwrap(),
             vec!["[$-40D]mmmm".to_owned()]
         );
+    }
+
+    /// A column chart of `series` series (named `Name0`, `Name1`, ... when
+    /// `named`) with `title` and `auto_title_deleted` written as given.
+    fn titled_chart(series: usize, named: bool, title: &str, auto_title_deleted: &str) -> String {
+        let series: String = (0..series)
+            .map(|index| {
+                let name = if named {
+                    format!(
+                        "<c:tx><c:strRef><c:f>S!$B$1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>Name{index}</c:v></c:pt></c:strCache></c:strRef></c:tx>"
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "<c:ser><c:idx val=\"{index}\"/><c:order val=\"{index}\"/>{name}\
+                     <c:cat><c:strRef><c:f>S!$A$2:$A$3</c:f><c:strCache><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>One</c:v></c:pt><c:pt idx=\"1\"><c:v>Two</c:v></c:pt></c:strCache></c:strRef></c:cat>\
+                     <c:val><c:numRef><c:f>S!$B$2:$B$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>1</c:v></c:pt><c:pt idx=\"1\"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"
+                )
+            })
+            .collect();
+        format!(
+            "<c:chartSpace xmlns:c=\"{C_NS}\" xmlns:a=\"{A_NS}\" xmlns:r=\"{R_NS}\"><c:chart>{title}{auto_title_deleted}\
+             <c:plotArea><c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>{series}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+             <c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+             <c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>\
+             </c:plotArea></c:chart></c:chartSpace>"
+        )
+    }
+
+    const EMPTY_TITLE: &str = "<c:title><c:overlay val=\"0\"/></c:title>";
+
+    fn rich_title(properties: &str, text: &str) -> String {
+        format!(
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\"{properties}/><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:title>"
+        )
+    }
+
+    /// The same document with the chart namespace as its default one.
+    fn without_prefix(xml: &str) -> String {
+        xml.replace("xmlns:c=", "xmlns=")
+            .replace("<c:", "<")
+            .replace("</c:", "</")
+    }
+
+    /// `xml` drawn in a chart `width` by `height` points: the drawing, and
+    /// what it leaves out.
+    fn render_in(xml: &str, width: f64, height: f64) -> Result<(GroupElement, Vec<String>)> {
+        render_with(xml, width, height, &CT_OfficeStyleSheet::office_default())
+    }
+
+    fn render_with(
+        xml: &str,
+        width: f64,
+        height: f64,
+        theme: &CT_OfficeStyleSheet,
+    ) -> Result<(GroupElement, Vec<String>)> {
+        let bounds = Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        render_chart_noted(
+            &space(xml),
+            bounds,
+            theme,
+            &ColorMap::default(),
+            &mut FontManager::new_deterministic().unwrap(),
+        )
+    }
+
+    /// The text runs larger than the 9 point labels of a chart, in drawing
+    /// order: its title.
+    fn title_runs_of(group: &GroupElement) -> Vec<GlyphRun> {
+        let mut runs = Vec::new();
+        let mut stack = vec![group];
+        while let Some(group) = stack.pop() {
+            for child in &group.children {
+                match child {
+                    PositionedElement::Text(run) if run.font_size > 9.5 => runs.push(run.clone()),
+                    PositionedElement::Group(inner) => stack.push(inner),
+                    _ => {}
+                }
+            }
+        }
+        runs
+    }
+
+    fn title_runs(xml: &str) -> Vec<GlyphRun> {
+        title_runs_of(&render_in(xml, 400.0, 300.0).unwrap().0)
+    }
+
+    fn title_text(xml: &str) -> Option<String> {
+        let runs = title_runs(xml);
+        (!runs.is_empty()).then(|| {
+            runs.iter()
+                .map(|run| run.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    }
+
+    /// What the drawing of `xml` leaves out, in a chart of 400 by 300 points.
+    fn notes(xml: &str) -> Vec<String> {
+        render_in(xml, 400.0, 300.0).unwrap().1
+    }
+
+    /// The top and the bottom of the plot area: where the clipped group of
+    /// the marks starts and ends.
+    fn plot_span(group: &GroupElement) -> (f64, f64) {
+        let clip = group
+            .children
+            .iter()
+            .find_map(|child| match child {
+                PositionedElement::Group(inner) => inner.clip.as_ref(),
+                _ => None,
+            })
+            .unwrap();
+        let heights: Vec<f64> = clip
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                PathCommand::MoveTo(point) | PathCommand::LineTo(point) => Some(point.y),
+                _ => None,
+            })
+            .collect();
+        (
+            heights.iter().copied().fold(f64::MAX, f64::min),
+            heights.iter().copied().fold(f64::MIN, f64::max),
+        )
+    }
+
+    /// The top of the plot area of `xml` in a chart of 400 by 300 points.
+    fn plot_top(xml: &str) -> f64 {
+        plot_span(&render_in(xml, 400.0, 300.0).unwrap().0).0
+    }
+
+    #[test]
+    fn a_chart_is_titled_as_excel_titles_it() {
+        let sales = rich_title("", "Sales");
+        let linked = "<c:title><c:tx><c:strRef><c:f>S!$A$1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>Linked</c:v></c:pt></c:strCache></c:strRef></c:tx></c:title>";
+        let deleted = "<c:autoTitleDeleted val=\"1\"/>";
+        let kept = "<c:autoTitleDeleted val=\"0\"/>";
+        // (series, named, c:title, c:autoTitleDeleted, title drawn)
+        // openpyxl's shape of a title: no run properties, a space before `/>`.
+        let openpyxl = "<c:title><c:tx><c:rich><a:bodyPr /><a:p><a:pPr><a:defRPr /></a:pPr><a:r><a:t>CHARTTITLE of the chart</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+        let rows: [(usize, bool, &str, &str, Option<&str>); 19] = [
+            // No title: one named series gives its name, unless the title was deleted.
+            (1, true, "", "", Some("Name0")),
+            (1, true, "", kept, Some("Name0")),
+            (1, true, "", deleted, None),
+            (1, false, "", "", None), // Excel for Mac draws none over a series with no name
+            (2, true, "", "", None),
+            (2, true, "", kept, None),
+            // An empty title: the name of the one series, else "Chart Title".
+            (1, true, EMPTY_TITLE, "", Some("Name0")),
+            (1, true, EMPTY_TITLE, kept, Some("Name0")),
+            (1, true, EMPTY_TITLE, deleted, None),
+            (1, false, EMPTY_TITLE, "", Some("Series 1")), // as the legend names it
+            (2, true, EMPTY_TITLE, "", Some("Chart Title")),
+            (3, true, EMPTY_TITLE, kept, Some("Chart Title")),
+            (2, true, EMPTY_TITLE, deleted, None),
+            // A title with text is drawn, deleted flag or not.
+            (1, true, &sales, "", Some("Sales")),
+            (2, true, &sales, kept, Some("Sales")),
+            (2, true, &sales, deleted, Some("Sales")),
+            (2, true, linked, "", Some("Linked")),
+            (3, true, openpyxl, "", Some("CHARTTITLE of the chart")),
+            (
+                2,
+                true,
+                "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t></a:t></a:r></a:p></c:rich></c:tx></c:title>",
+                "",
+                None,
+            ),
+        ];
+        for (series, named, title, auto_title_deleted, drawn) in rows {
+            let xml = titled_chart(series, named, title, auto_title_deleted);
+            let label = format!("{series} series, named {named}, {title}, {auto_title_deleted}");
+            // Whichever prefix the file spells for the chart namespace.
+            for xml in [xml.clone(), without_prefix(&xml)] {
+                assert_eq!(title_text(&xml).as_deref(), drawn, "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_title_is_set_as_it_says_and_the_plot_gives_it_room() {
+        let chart_text = "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"1800\"/></a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>";
+        let by_paragraph = "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz=\"2000\" b=\"0\"/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+        let over_the_plot = "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"1\"/></c:title>";
+        let without_value = "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx><c:overlay/></c:title>";
+        let text_properties = "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"1400\" b=\"0\"/></a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>";
+        let empty_set_by_text_properties =
+            format!("<c:title><c:overlay val=\"0\"/>{text_properties}</c:title>");
+        let linked_set_by_text_properties = format!(
+            "<c:title><c:tx><c:strRef><c:f>S!$A$1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>Linked</c:v></c:pt></c:strCache></c:strRef></c:tx>{text_properties}</c:title>"
+        );
+        let coloured = "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val=\"757575\"/></a:solidFill><a:latin typeface=\"Arial\"/></a:rPr><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+        // (c:title, text of the chart space, size, bold, room taken from the plot)
+        let rows = [
+            // Excel's default: 18 points, bold.
+            (rich_title("", "Sales"), "", 18.0, true, true),
+            (
+                rich_title(" sz=\"2400\" b=\"0\"", "Sales"),
+                "",
+                24.0,
+                false,
+                true,
+            ),
+            (by_paragraph.to_owned(), "", 20.0, false, true),
+            // 1.2 times the size the chart sets for its text.
+            (rich_title("", "Sales"), chart_text, 21.6, true, true),
+            // A title over the plot leaves the plot its size, also when
+            // `c:overlay` has no value (true).
+            (over_the_plot.to_owned(), "", 18.0, true, false),
+            (without_value.to_owned(), "", 18.0, true, false),
+            // A title with no text of its own is set by its `c:txPr`, as
+            // Excel sets an empty or a linked one.
+            (empty_set_by_text_properties.clone(), "", 14.0, false, true),
+            (linked_set_by_text_properties.clone(), "", 14.0, false, true),
+        ];
+        let untitled = plot_top(&titled_chart(2, true, "", ""));
+        for (title, text, size, bold, takes_room) in rows {
+            let xml = titled_chart(2, true, &title, "")
+                .replace("</c:chart>", &format!("</c:chart>{text}"));
+            let runs = title_runs(&xml);
+            assert_eq!(runs.len(), 1, "{title}");
+            assert!(
+                (runs[0].font_size - size).abs() < 1e-9,
+                "{title}: {}",
+                runs[0].font_size
+            );
+            assert_eq!(runs[0].bold, bold, "{title}");
+            // Centred on the chart, 400 points wide.
+            let width: f64 = runs[0].advances.iter().sum();
+            assert!(
+                (runs[0].origin.x + width / 2.0 - 200.0).abs() < 1e-6,
+                "{title}"
+            );
+            let top = plot_top(&xml);
+            if takes_room {
+                assert!(
+                    top > untitled + 10.0 && top > runs[0].origin.y,
+                    "{title}: {top}"
+                );
+            } else {
+                assert_eq!(top, untitled, "{title}");
+            }
+        }
+        let runs = title_runs(&titled_chart(2, true, coloured, ""));
+        assert_eq!(
+            runs[0].color,
+            Color {
+                r: 117.0 / 255.0,
+                g: 117.0 / 255.0,
+                b: 117.0 / 255.0,
+                a: 1.0
+            }
+        );
+    }
+
+    #[test]
+    fn a_title_wider_than_the_chart_breaks_at_its_spaces() {
+        let long =
+            "A title of many words that cannot fit on one line of a chart four hundred points wide";
+        let runs = title_runs(&titled_chart(2, true, &rich_title("", long), ""));
+        assert!(runs.len() > 1);
+        for run in &runs {
+            assert!(
+                run.advances.iter().sum::<f64>() <= 400.0 - 12.0,
+                "{}",
+                run.text
+            );
+            assert!(run.origin.x >= 0.0);
+        }
+        let words: Vec<&str> = runs.iter().flat_map(|run| run.text.split(' ')).collect();
+        assert_eq!(words.join(" "), long);
+        // The plot gives room to every line.
+        assert!(
+            plot_top(&titled_chart(2, true, &rich_title("", long), ""))
+                > runs[runs.len() - 1].origin.y
+        );
+    }
+
+    #[test]
+    fn a_series_name_in_a_chart_reads_alike_whichever_prefix_the_file_spells() {
+        // `c:tx` holding a literal `c:v`: the chart space declares the prefix,
+        // so the series kept no binding for it.
+        let literal = "<c:tx><c:v>Total by quarter</c:v></c:tx>";
+        let xml =
+            titled_chart(1, false, "", "").replacen("<c:cat>", &format!("{literal}<c:cat>"), 1);
+        let read = |xml: &str| read_chart_data(xml.as_bytes()).unwrap().1.series;
+        assert_eq!(read(&xml)[0].0, "Total by quarter");
+        assert_eq!(read(&xml), read(&without_prefix(&xml)));
+        // The title and the legend name the series by it too.
+        let listed = xml.replace("</c:chart>", "<c:legend/></c:chart>");
+        for xml in [listed.clone(), without_prefix(&listed)] {
+            assert_eq!(title_text(&xml).as_deref(), Some("Total by quarter"));
+            assert!(label_texts(&space(&xml)).contains("Total by quarter"));
+            assert!(!label_texts(&space(&xml)).contains("Series 1"));
+        }
+    }
+
+    #[test]
+    fn each_run_of_a_title_is_set_as_the_file_sets_it() {
+        // Excel writes every title in `tx1` at 65 % (595959).
+        let grey = "<a:solidFill><a:schemeClr val=\"tx1\"><a:lumMod val=\"65000\"/><a:lumOff val=\"35000\"/></a:schemeClr></a:solidFill>";
+        let title = format!(
+            "<c:title><c:tx><c:rich><a:bodyPr/>\
+             <a:p><a:r><a:rPr sz=\"2800\" b=\"1\"/><a:t>Big </a:t></a:r><a:r><a:rPr sz=\"1000\" b=\"0\">{grey}</a:rPr><a:t>small</a:t></a:r></a:p>\
+             <a:p><a:r><a:rPr sz=\"1000\" i=\"1\" b=\"0\"/><a:t>Second</a:t></a:r></a:p>\
+             </c:rich></c:tx></c:title>"
+        );
+        let xml = titled_chart(2, true, &title, "");
+        let runs = title_runs(&xml);
+        let drawn: Vec<_> = runs
+            .iter()
+            .map(|run| (run.text.trim(), run.font_size, run.bold, run.italic))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                ("Big", 28.0, true, false),
+                ("small", 10.0, false, false),
+                ("Second", 10.0, false, true)
+            ]
+        );
+        // The first two share a baseline and follow each other; the second
+        // paragraph is the next line, of its own size.
+        assert_eq!(runs[0].origin.y, runs[1].origin.y);
+        let advance: f64 = runs[0].advances.iter().sum();
+        assert!((runs[1].origin.x - runs[0].origin.x - advance).abs() < 1e-9);
+        assert!((runs[2].origin.y - runs[0].origin.y - 1.22 * 10.0).abs() < 1e-9);
+        let grey = 0x59 as f64 / 255.0;
+        assert!((runs[1].color.r - grey).abs() < 0.01 && runs[0].color == Color::BLACK);
+        // The plot gives room to a line of each size.
+        let room = 2.34 * 28.0 + 1.22 * 10.0;
+        assert!((plot_top(&xml) - room).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_title_sits_where_its_manual_layout_puts_it_and_what_is_not_drawn_is_said() {
+        let sales = |layout: &str, body: &str| {
+            format!(
+                "<c:title><c:tx><c:rich>{body}<a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx>{layout}</c:title>"
+            )
+        };
+        let manual = |modes: &str| {
+            format!(
+                "<c:layout><c:manualLayout>{modes}<c:x val=\"0.05\"/><c:y val=\"0.6\"/></c:manualLayout></c:layout>"
+            )
+        };
+        let edge = manual("<c:xMode val=\"edge\"/><c:yMode val=\"edge\"/>");
+        let xml = titled_chart(2, true, &sales(&edge, "<a:bodyPr/>"), "");
+        let runs = title_runs(&xml);
+        // The left and the top of the box, as parts of the 400 by 300 chart,
+        // the text inside it, and the plot where it was without a title.
+        assert!((runs[0].origin.x - (20.0 + 7.2)).abs() < 1e-9);
+        assert!((runs[0].origin.y - (180.0 + 3.6 + 0.95 * 18.0)).abs() < 1e-9);
+        assert_eq!(plot_top(&xml), plot_top(&titled_chart(2, true, "", "")));
+        assert!(notes(&xml).is_empty());
+        // A layout that moves the title from its place, and a turned title,
+        // are drawn at the top, horizontal, and said.
+        let moved = titled_chart(2, true, &sales(&manual(""), "<a:bodyPr/>"), "");
+        let turned = titled_chart(2, true, &sales("", "<a:bodyPr rot=\"-5400000\"/>"), "");
+        for (xml, said) in [(&moved, "moved"), (&turned, "turned")] {
+            let runs = title_runs(xml);
+            assert!(
+                (runs[0].origin.x + runs[0].advances.iter().sum::<f64>() / 2.0 - 200.0).abs()
+                    < 1e-6
+            );
+            assert!(notes(xml).iter().any(|note| note.contains(said)), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_small_chart_keeps_its_title_while_a_line_of_it_fits() {
+        // 80 points: the plot gives way down to its least height.
+        let xml = titled_chart(2, true, &rich_title("", "Sales"), "");
+        let (group, notes) = render_in(&xml, 400.0, 80.0).unwrap();
+        assert_eq!(title_runs_of(&group).len(), 1);
+        let (top, bottom) = plot_span(&group);
+        assert!((bottom - top - TITLE_MIN_PLOT_HEIGHT).abs() < 1e-9);
+        assert!(notes.is_empty());
+        // A title of which not one line fits is not drawn, and the chart says so.
+        let huge = titled_chart(2, true, &rich_title(" sz=\"6000\"", "Sales"), "");
+        let (group, notes) = render_in(&huge, 400.0, 100.0).unwrap();
+        assert!(title_runs_of(&group).is_empty());
+        assert!(
+            notes.iter().any(|note| note.contains("too small")),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn a_title_linked_to_cells_without_a_cache_takes_their_text() {
+        let linked = "<c:title><c:tx><c:strRef><c:f>S!$A$1</c:f></c:strRef></c:tx></c:title>";
+        let xml = titled_chart(2, true, linked, "");
+        let mut chart = space(&xml);
+        assert_eq!(chart.uncached_formulas(), ["S!$A$1"]);
+        // No cell to read: no title, and the chart says which cells.
+        let (before, said) = render_in(&xml, 400.0, 300.0).unwrap();
+        assert!(title_runs_of(&before).is_empty());
+        assert!(said.iter().any(|note| note.contains("S!$A$1")), "{said:?}");
+        chart.fill_uncached_references(|formula| {
+            (formula == "S!$A$1").then(|| vec![ReferencedCell::Text("Linked cell".to_owned())])
+        });
+        assert_eq!(
+            title_runs_of(&render_for_test(&chart).unwrap())[0].text,
+            "Linked cell"
+        );
+        assert!(
+            render_chart_noted(
+                &chart,
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 400.0,
+                    height: 300.0
+                },
+                &CT_OfficeStyleSheet::office_default(),
+                &ColorMap::default(),
+                &mut FontManager::new_deterministic().unwrap(),
+            )
+            .unwrap()
+            .1
+            .is_empty()
+        );
+        // The part keeps the file's title.
+        assert_eq!(chart.uncached_formulas(), Vec::<String>::new());
+        assert_eq!(chart.to_xml().unwrap(), space(&xml).to_xml().unwrap());
+    }
+
+    #[test]
+    fn the_lines_of_a_title_are_centred_in_its_box_and_a_blank_one_is_a_line() {
+        let paragraphs = |body: &str| {
+            titled_chart(
+                2,
+                true,
+                &format!("<c:title><c:tx><c:rich><a:bodyPr/>{body}</c:rich></c:tx></c:title>"),
+                "",
+            )
+        };
+        let line = |text: &str| format!("<a:p><a:r><a:t>{text}</a:t></a:r></a:p>");
+        // Two lines of unequal width share their centre, the chart's.
+        let xml = paragraphs(&format!(
+            "{}{}",
+            line("Short"),
+            line("A much longer second line")
+        ));
+        let runs = title_runs(&xml);
+        assert_eq!(runs.len(), 2);
+        let centres: Vec<f64> = runs
+            .iter()
+            .map(|run| run.origin.x + run.advances.iter().sum::<f64>() / 2.0)
+            .collect();
+        assert!(
+            centres.iter().all(|centre| (centre - 200.0).abs() < 1e-6),
+            "{centres:?}"
+        );
+        // An empty paragraph, and a second break, are a line of their own.
+        let blank = paragraphs(&format!("{}<a:p/>{}", line("First"), line("Third")));
+        let broken = paragraphs(
+            "<a:p><a:r><a:t>First</a:t></a:r><a:br/><a:br/><a:r><a:t>Third</a:t></a:r></a:p>",
+        );
+        for xml in [blank, broken] {
+            let runs = title_runs(&xml);
+            assert_eq!(runs.len(), 2, "{xml}");
+            assert!((runs[1].origin.y - runs[0].origin.y - 2.0 * 1.22 * 18.0).abs() < 1e-9);
+            assert!((plot_top(&xml) - (2.34 * 18.0 + 2.0 * 1.22 * 18.0)).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_word_split_over_two_runs_is_not_broken_between_them() {
+        let words = "a ".repeat(8);
+        let tail = "X".repeat(30);
+        let title = format!(
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>{words}Rev</a:t></a:r><a:r><a:t>enue{tail} by</a:t></a:r></a:p></c:rich></c:tx></c:title>"
+        );
+        let runs = title_runs(&titled_chart(2, true, &title, ""));
+        let texts: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert_eq!(texts[1], format!("Revenue{tail} by"));
+    }
+
+    #[test]
+    fn a_title_takes_its_colour_through_the_theme_of_the_document() {
+        let accent = "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:schemeClr val=\"accent2\"/></a:solidFill></a:rPr><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+        let xml = titled_chart(2, true, accent, "");
+        let mut theme = CT_OfficeStyleSheet::office_default();
+        theme.theme_elements.color_scheme.accent2 = ColorChoice::srgb(RgbColor::new(0, 170, 17));
+        let (group, _) = render_with(&xml, 400.0, 300.0, &theme).unwrap();
+        let colour = title_runs_of(&group)[0].color;
+        assert_eq!(
+            (colour.r, colour.g, colour.b),
+            (0.0, 170.0 / 255.0, 17.0 / 255.0)
+        );
+        let (group, _) = render_in(&xml, 400.0, 300.0).unwrap();
+        assert_ne!(title_runs_of(&group)[0].color, colour);
     }
 }

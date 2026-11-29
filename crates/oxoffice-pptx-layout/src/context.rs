@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 
-use oxoffice_chart::{render_chart, render_chart_placeholder};
+use oxoffice_chart::{render_chart_noted, render_chart_placeholder};
 use oxoffice_drawing::color::{ColorChoice, ColorMap, ColorMapSlot, RgbColor, resolve_color};
 use oxoffice_drawing::effect::CT_OuterShadowEffect;
 use oxoffice_drawing::fill::{
@@ -1307,14 +1307,23 @@ impl<'a> ResolveCtx<'a> {
                     width: bounds.width,
                     height: bounds.height,
                 };
-                match render_chart(
+                match render_chart_noted(
                     chart_space,
                     local_bounds,
                     self.theme,
                     &self.color_map,
                     fonts,
                 ) {
-                    Ok(group) => {
+                    Ok((group, notes)) => {
+                        for note in notes {
+                            let message = format!("chart: {note}");
+                            if !diagnostics
+                                .iter()
+                                .any(|diagnostic| diagnostic.message == message)
+                            {
+                                diagnostics.push(Diagnostic { message });
+                            }
+                        }
                         for code in oxoffice_chart::unsupported_number_formats(&chart_space.chart)
                             .map_err(|error| ResolveError::ConcreteValue {
                             kind: "chart number format",

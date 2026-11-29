@@ -208,7 +208,11 @@ impl ChartParseState {
     ) -> Result<()> {
         match name {
             b"title" => {
-                set_once(&mut self.title, CT_Title::from_xml(&raw)?, "c:title")?;
+                set_once(
+                    &mut self.title,
+                    CT_Title::from_xml_with_namespaces(&raw, namespaces)?,
+                    "c:title",
+                )?;
                 self.boundary = self.boundary.max(1);
             }
             b"autoTitleDeleted" => {

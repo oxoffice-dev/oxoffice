@@ -331,7 +331,7 @@ impl ItemSource for DrawingSource {
                         width: placed.rect.width,
                         height: placed.rect.height,
                     };
-                    let rendered = oxoffice_chart::render_chart(
+                    let rendered = oxoffice_chart::render_chart_noted(
                         chart,
                         bounds,
                         theme,
@@ -339,7 +339,15 @@ impl ItemSource for DrawingSource {
                         services.metrics.fonts(),
                     );
                     let chart_group = match rendered {
-                        Ok(drawn) => drawn,
+                        Ok((drawn, notes)) => {
+                            for note in notes {
+                                services.diagnostics.push(format!(
+                                    "sheet {}: chart {}: {note}",
+                                    sheet.input.name, anchor.name
+                                ));
+                            }
+                            drawn
+                        }
                         Err(error) => {
                             services.diagnostics.push(format!(
                                 "sheet {}: chart {} cannot be drawn ({error}), a placeholder is drawn",
@@ -432,22 +440,29 @@ pub fn chartsheet_elements(
         width: page.printable_width,
         height: page.printable_height,
     };
-    match oxoffice_chart::render_chart(
+    match oxoffice_chart::render_chart_noted(
         chart,
         bounds,
         theme,
         &oxoffice_drawing::color::ColorMap::default(),
         services.metrics.fonts(),
     ) {
-        Ok(drawn) => vec![group(
-            Transform {
-                e: page.left,
-                f: page.top,
-                ..Transform::IDENTITY
-            },
-            None,
-            PositionedElement::Group(drawn),
-        )],
+        Ok((drawn, notes)) => {
+            for note in notes {
+                services
+                    .diagnostics
+                    .push(format!("sheet {}: the chart: {note}", sheet.name));
+            }
+            vec![group(
+                Transform {
+                    e: page.left,
+                    f: page.top,
+                    ..Transform::IDENTITY
+                },
+                None,
+                PositionedElement::Group(drawn),
+            )]
+        }
         Err(error) => {
             services.diagnostics.push(format!(
                 "sheet {}: the chart cannot be drawn ({error})",

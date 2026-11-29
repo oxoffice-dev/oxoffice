@@ -517,7 +517,7 @@ fn chart_category_labels(series: &Series) -> Result<Vec<String>> {
     Ok(values)
 }
 
-fn chart_literal_name(series: &Series) -> Result<String> {
+pub(super) fn chart_literal_name(series: &Series) -> Result<String> {
     for raw in series.raw_children.at(2) {
         let inherited = series
             .namespace_declarations
@@ -533,7 +533,12 @@ fn chart_literal_name(series: &Series) -> Result<String> {
             .collect::<NamespaceBindings>();
         let mut reader = Reader::from_reader(raw);
         let mut buffer = Vec::new();
-        let mut namespaces = inherited;
+        // The prefixes the chart space declares (`c`, `a`, `r`) are not kept
+        // on the series; whichever prefix, or none, the file spells decides.
+        let mut namespaces = chart_namespace_defaults();
+        for (prefix, namespace) in inherited {
+            upsert_namespace_binding(&mut namespaces, prefix, namespace);
+        }
         let mut depth = 0usize;
         loop {
             match reader
