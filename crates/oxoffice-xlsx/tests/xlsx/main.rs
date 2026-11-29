@@ -33,5 +33,6 @@ mod sheet_view_print;
 mod signatures;
 mod sort;
 mod style_sides;
+mod styled_cells;
 mod styles;
 mod support;

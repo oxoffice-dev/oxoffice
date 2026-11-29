@@ -198,6 +198,11 @@ enum Command {
         /// Output schema-1 JSON, each cell with its stored formula and resolved style
         #[arg(long)]
         json: bool,
+        /// List the cells the sheet writes with a style and no value too (a bordered empty
+        /// table body); whole rows and columns are clipped to the used range with them.
+        /// A styled row or column is not a cell: `grid` lists it
+        #[arg(long)]
+        styled: bool,
     },
     /// Print the notes and comment threads of each sheet
     Comments {
@@ -1005,7 +1010,8 @@ pub fn run(cli: Cli) {
             range,
             sheet,
             json,
-        } => cells(&file, &range, sheet.as_deref(), json),
+            styled,
+        } => cells(&file, &range, sheet.as_deref(), json, styled),
         Command::Comments { file, sheet, json } => comments(&file, &sheet, json),
         Command::Grid { file, sheet, json } => grid(&file, &sheet, json),
         Command::Names { file, json } => objects::names_command(&file, json),
@@ -1079,12 +1085,14 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
                 serde_json::Value::Null
             };
             let used_range = sheet.used_range()?;
+            let used_range_including_styled = sheet.used_range_including_styled()?;
             sheets.push(json!({
                 "sheet": sheet.position() + 1,
                 "name": sheet.name(),
                 "state": sheet.state().as_str(),
                 "kind": sheet.kind().as_str(),
                 "used_range": used_range.map(|range| range.to_string()),
+                "used_range_including_styled": used_range_including_styled.map(|range| range.to_string()),
                 "show_gridlines": if worksheet { json!(sheet.show_gridlines()?) } else { serde_json::Value::Null },
                 "tab_color": if worksheet { json!(sheet.tab_color()?) } else { serde_json::Value::Null },
                 "page_setup": page_setup,
@@ -1746,7 +1754,7 @@ fn split_sheet(range: &str) -> (Option<String>, &str) {
     (Some(name), reference)
 }
 
-fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool) -> Result<()> {
+fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool, styled: bool) -> Result<()> {
     let workbook = Workbook::open(file)?;
     let (prefix, reference) = split_sheet(range);
     let sheet = match (prefix, spec) {
@@ -1758,10 +1766,16 @@ fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool) -> Result<
             .ok_or_else(|| format!("no sheet is named {name}"))?,
         (None, spec) => sheet_or_first(&workbook, spec)?,
     };
-    let cells = sheet.cells(reference)?;
+    let (cells, rectangle) = if styled {
+        (
+            sheet.cells_including_styled(reference)?,
+            sheet.range_including_styled(reference)?,
+        )
+    } else {
+        (sheet.cells(reference)?, sheet.range(reference)?)
+    };
     let mut out = io::stdout().lock();
     if as_json {
-        let rectangle = sheet.range(reference)?;
         let merged: Vec<String> = sheet
             .merged_ranges()?
             .iter()

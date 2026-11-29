@@ -1595,6 +1595,19 @@ impl PyWorksheet {
         })
     }
 
+    /// The smallest range holding every cell with a value, a formula or a
+    /// style of its own (`"A1:F16"`), a bordered empty table body included;
+    /// `used_range` stays the range of the values. `None` for a sheet
+    /// without one.
+    #[getter]
+    fn used_range_including_styled(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        self.read(py, |sheet| {
+            sheet
+                .used_range_including_styled()
+                .map(|range| range.map(|range| range.to_string()))
+        })
+    }
+
     /// The cell at `cell`: an A1 reference (`"B3"`) or a 0-based `(row,
     /// column)`.
     fn cell(&self, py: Python<'_>, cell: &Bound<'_, PyAny>) -> PyResult<PyCell> {
@@ -1642,12 +1655,21 @@ impl PyWorksheet {
         Ok(list)
     }
 
-    /// The cells of `range` that hold a value or a formula, row by row.
-    fn cells(&self, py: Python<'_>, range: &str) -> PyResult<Vec<PyCell>> {
+    /// The cells of `range` that hold a value or a formula, row by row. With
+    /// `include_styled`, the cells the sheet writes with a style of its own
+    /// and no value too (a bordered empty table body), and whole columns or
+    /// rows are clipped to `used_range_including_styled`. The style of a
+    /// whole row or column is not a cell's: see `row_dimensions` and
+    /// `column_dimensions`.
+    #[pyo3(signature = (range, include_styled = false))]
+    fn cells(&self, py: Python<'_>, range: &str, include_styled: bool) -> PyResult<Vec<PyCell>> {
         self.read(py, |sheet| {
-            sheet
-                .cells(range)
-                .map(|cells| cells.into_iter().map(PyCell::from).collect())
+            let cells = if include_styled {
+                sheet.cells_including_styled(range)
+            } else {
+                sheet.cells(range)
+            };
+            cells.map(|cells| cells.into_iter().map(PyCell::from).collect())
         })
     }
 

@@ -619,6 +619,15 @@ class Worksheet:
         (``cell``, ``values``, ``cells``, ``to_csv``) raises ``XlsxError``.
         """
 
+    @property
+    def used_range_including_styled(self) -> str | None:
+        """The smallest range holding every cell with a value, a formula or a style of its own (``"A1:F16"``).
+
+        As Excel's ``UsedRange`` and openpyxl's ``dimensions`` read a sheet: a bordered empty table body is in it.
+        ``used_range`` stays the range of the values. ``None`` for a sheet without such a cell. Not stored: read at
+        each call.
+        """
+
     def cell(self, cell: _CellAddress) -> Cell:
         """The cell at an A1 reference (``"B3"``) or a 0-based ``(row, column)``.
 
@@ -635,8 +644,14 @@ class Worksheet:
         With ``text``, the displayed texts, ``""`` for an empty cell.
         """
 
-    def cells(self, range: str) -> list[Cell]:
-        """The cells of ``range`` that hold a value or a formula, row by row."""
+    def cells(self, range: str, include_styled: bool = False) -> list[Cell]:
+        """The cells of ``range`` that hold a value or a formula, row by row.
+
+        With ``include_styled``, the cells the sheet writes with a style of its own and no value too (a bordered
+        empty table body), and whole columns or rows are clipped to ``used_range_including_styled``. A cell the
+        sheet does not write is never listed, even under a styled row or column: the style of a whole row or column
+        is in ``row_dimensions`` and ``column_dimensions``.
+        """
 
     @property
     def tables(self) -> list[Table]:

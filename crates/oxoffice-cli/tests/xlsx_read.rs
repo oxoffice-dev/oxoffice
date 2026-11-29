@@ -321,3 +321,60 @@ fn grid_prints_widths_heights_and_the_rows_a_filter_hides() {
         "{text}"
     );
 }
+
+#[test]
+fn cells_lists_the_styled_cells_with_no_value_only_with_styled() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-styled-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let map = path("edits.json");
+    std::fs::write(
+        &map,
+        json!([
+            {"cell": "A1", "value": "Name"},
+            {"range": "A2:B3", "style": {"border": "thin", "fill": "F2F2F2"}},
+            {"merge": "A2:B3"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let (blank, table) = (path("blank.xlsx"), path("table.xlsx"));
+    oxoffice(&["xlsx", "new", "-o", &blank]);
+    oxoffice(&["xlsx", "edit", &blank, "--map", &map, "-o", &table]);
+    assert_eq!(stdout(&["xlsx", "cells", &table, "A1:Z50"]), "A1\tName\n");
+    assert_eq!(
+        stdout(&["xlsx", "cells", "--styled", &table, "A1:Z50"]),
+        "A1\tName\nA2\t\nB2\t\nA3\t\nB3\t\n"
+    );
+    // Whole columns are clipped to the used range that holds them.
+    let record: Value = serde_json::from_str(&stdout(&[
+        "xlsx", "cells", "--styled", "--json", &table, "B:B",
+    ]))
+    .unwrap();
+    let cells = record["cells"].as_array().unwrap();
+    assert_eq!(
+        (
+            cells.len(),
+            &cells[0]["ref"],
+            &cells[0]["style"]["border"]["left"]["style"]
+        ),
+        (2, &json!("B2"), &json!("thin"))
+    );
+    // The merge over the empty body meets the rectangle that holds it, not
+    // the one clipped to the values.
+    let plain: Value =
+        serde_json::from_str(&stdout(&["xlsx", "cells", "--json", &table, "B:B"])).unwrap();
+    assert_eq!(
+        (&record["merged"], &plain["merged"]),
+        (&json!(["A2:B3"]), &json!([]))
+    );
+    let record: Value =
+        serde_json::from_str(&stdout(&["xlsx", "inspect", "--json", &table])).unwrap();
+    let sheet = &record["sheets"][0];
+    assert_eq!(
+        (&sheet["used_range"], &sheet["used_range_including_styled"]),
+        (&json!("A1"), &json!("A1:B3"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

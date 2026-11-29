@@ -7,7 +7,8 @@ built by the `oxoffice-cli` crate.
 
 - `oxoffice xlsx inspect FILE [--json]`: the sheets of a workbook (position,
   name, state, kind, used range), its date system and class; the JSON adds
-  each sheet's page setup. A file that is not a workbook is refused with a
+  each sheet's page setup and `used_range_including_styled`, the used range
+  with the cells that carry a style and no value. A file that is not a workbook is refused with a
   plain message naming the way out.
 - `oxoffice xlsx new -o FILE [--sheet NAME]... [--force] [--json]`: a new
   workbook, Calibri 11 under the Office 2013-2022 theme, the same bytes every
@@ -56,10 +57,11 @@ built by the `oxoffice-cli` crate.
   values, formulas, merges and comments.
 - `oxoffice xlsx csv FILE [--sheet S] [--raw] [--delimiter C] [--bom] [-o OUT]`:
   one sheet as CSV, displayed texts or stored values.
-- `oxoffice xlsx cells FILE RANGE [--sheet S] [--json]`: the cells of a range
+- `oxoffice xlsx cells FILE RANGE [--sheet S] [--styled] [--json]`: the cells of a range
   (`B3`, `A1:C10`, `A:C`, `2:5`, `'Q1 data'!B3`) with their formulas; the JSON
   adds the stored formula, its kind and range, the number format and the
-  resolved style.
+  resolved style. `--styled` lists the cells that carry a style and no value
+  too (a bordered empty table body); a styled row or column is in `grid`.
 - `oxoffice xlsx comments FILE [--sheet S]... [--json]`: notes and comment
   threads with their replies.
 - `oxoffice xlsx grid FILE [--sheet S]... [--json]`: the column widths (in

@@ -123,3 +123,4 @@ dependency bumps and documentation.
 | 2026-11-29 | [Render: values calculated first, conditional formats a formula decides](2026-11-29-xlsx-render-values.md) | accepted |
 | 2026-11-29 | [Workbooks: read and write the runs of rich text cells](2026-11-29-xlsx-rich-text-runs.md) | accepted |
 | 2026-11-29 | [Workbooks: write one side of a border and every alignment part](2026-11-29-xlsx-style-border-sides-indent.md) | accepted |
+| 2026-11-29 | [Workbooks: list the cells that carry a style and no value](2026-11-29-xlsx-styled-empty-cells.md) | accepted |

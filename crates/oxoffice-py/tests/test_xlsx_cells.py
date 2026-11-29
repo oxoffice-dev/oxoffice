@@ -125,3 +125,23 @@ def test_column_widths_row_heights_and_hidden_rows_read_as_the_facade_reads_them
     assert sheet.column_dimension("A").width == 20.0
     assert [(r.row, r.height) for r in sheet.row_dimensions] == [(1, 12.75), (2, 12.75)]
     assert (sheet.row_dimension("2:3").row, sheet.row_dimension("2:3").last) == (1, 2)
+
+
+def test_styled_cells_with_no_value_are_listed_only_with_include_styled():
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    ws.write("A1", [["Name", "Qty"]])
+    ws.set_style("A1:B1", bold=True)
+    ws.set_style("A2:B4", border="thin", fill="F2F2F2")
+    ws.set_style("Z50", fill="FFFF00")
+    assert [c.ref for c in ws.cells("A1:Z50")] == ["A1", "B1"]
+    styled = ws.cells("A1:Z50", include_styled=True)
+    assert [c.ref for c in styled] == ["A1", "B1", "A2", "B2", "A3", "B3", "A4", "B4", "Z50"]
+    assert styled[2].value is None and styled[2].style.border.left.style == "thin"
+    # Whole columns are clipped to the used range that holds the styled cells.
+    assert [c.ref for c in ws.cells("B:B", include_styled=True)][:2] == ["B1", "B2"]
+    assert (ws.used_range, ws.used_range_including_styled) == ("A1:B1", "A1:Z50")
+    # A styled column is not a cell: it shows in the column dimensions.
+    ws.set_style("AB:AB", fill="FFFF00")
+    assert [c.ref for c in ws.cells("AB:AB", include_styled=True)] == []
+    assert [(d.first, d.style != 0) for d in ws.column_dimensions] == [(27, True)]
