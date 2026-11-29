@@ -214,7 +214,14 @@ render:
   layout output ─→ oxoffice-pdf ─→ PDF, or rasterised PNG
 ```
 
-Charts in both families go through `oxoffice-chart`. A Word render resolves
+Charts in both families go through `oxoffice-chart`. The caches of a chart
+reference are optional in ChartML (openpyxl writes none): the model keeps such
+a reference as the file has it (formula, values unknown) and writes it back
+without a cache. A spreadsheet render reads the values from the cells the
+reference names, the values it draws for them (hidden rows and columns left
+out when the chart plots visible cells only), into the copy of the chart it
+lays out; a Word or PowerPoint render, whose chart data lives in an embedded
+workbook it does not read, draws the placeholder and says why. A Word render resolves
 every font family in the embedded, caller and bundled fonts, so a document
 they cover is the same on every machine. With the default `system-fonts` feature, a
 character none of them can draw, such as most Chinese, Japanese or Korean

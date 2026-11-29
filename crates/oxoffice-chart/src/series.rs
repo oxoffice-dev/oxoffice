@@ -36,6 +36,13 @@ impl StringRef {
         Ok(writer.into_inner())
     }
 
+    /// Whether the values are known: false for a reference the file wrote
+    /// without a `c:strCache` (the cells it names hold them), which is
+    /// written back without one while `values` stays empty.
+    pub fn has_cache(&self) -> bool {
+        !(self.markup.cache_absent && self.values.is_empty())
+    }
+
     fn validate(&self) -> Result<()> {
         validate_formula(&self.formula, "c:strRef/c:f")?;
         for value in &self.values {
@@ -57,7 +64,9 @@ impl StringRef {
         emit_raw(writer, self.markup.raw_children.at(0))?;
         write_text(writer, "c:f", &self.formula, &self.markup.formula)?;
         emit_raw(writer, self.markup.raw_children.at(1))?;
-        write_string_cache(writer, &self.values, &self.markup)?;
+        if self.has_cache() {
+            write_string_cache(writer, &self.values, &self.markup)?;
+        }
         emit_raw(writer, self.markup.raw_children.at(2))?;
         writer
             .write_event(Event::End(BytesEnd::new("c:strRef")))
@@ -118,6 +127,13 @@ impl NumericData {
         Ok(writer.into_inner())
     }
 
+    /// Whether the values are known: false for a reference the file wrote
+    /// without a `c:numCache` (the cells it names hold them), which is
+    /// written back without one while `values` stays empty.
+    pub fn has_cache(&self) -> bool {
+        !(self.markup.cache_absent && self.values.is_empty())
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         validate_formula(&self.formula, "c:numRef/c:f")?;
         validate_format_code(&self.format_code)?;
@@ -138,7 +154,9 @@ impl NumericData {
         emit_raw(writer, self.markup.raw_children.at(0))?;
         write_text(writer, "c:f", &self.formula, &self.markup.formula)?;
         emit_raw(writer, self.markup.raw_children.at(1))?;
-        write_numeric_cache(writer, self, &self.markup)?;
+        if self.has_cache() {
+            write_numeric_cache(writer, self, &self.markup)?;
+        }
         emit_raw(writer, self.markup.raw_children.at(2))?;
         writer
             .write_event(Event::End(BytesEnd::new("c:numRef")))
@@ -168,6 +186,37 @@ impl DataPoint {
 }
 
 impl Series {
+    /// The formulas of the references that carry no cache (their values are
+    /// unknown): the series name, the categories, the values and the bubble
+    /// sizes, in that order.
+    pub fn uncached_formulas(&self) -> impl Iterator<Item = &str> {
+        let name = self
+            .name
+            .iter()
+            .filter(|r| !r.has_cache())
+            .map(|r| &*r.formula);
+        let categories = self.categories.iter().filter_map(|data| match data {
+            AxisData::String(r) => (!r.has_cache()).then_some(&*r.formula),
+            AxisData::Numeric(r) => (!r.has_cache()).then_some(&*r.formula),
+        });
+        let values = (!self.values.has_cache()).then_some(&*self.values.formula);
+        let sizes = self
+            .bubble_size
+            .iter()
+            .filter(|r| !r.has_cache())
+            .map(|r| &*r.formula);
+        name.chain(categories).chain(values).chain(sizes)
+    }
+
+    /// Refuses a series whose values the chart part does not carry, naming
+    /// the first reference.
+    pub(super) fn require_caches(&self) -> Result<()> {
+        match self.uncached_formulas().next() {
+            Some(formula) => Err(ChartError::UncachedReference(formula.to_owned())),
+            None => Ok(()),
+        }
+    }
+
     pub fn new(index: u32, order: u32, values: NumericData) -> Self {
         Self {
             index,

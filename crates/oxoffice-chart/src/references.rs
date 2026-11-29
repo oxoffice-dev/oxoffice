@@ -90,12 +90,12 @@ pub(super) fn parse_reference(
                             let (formula, formula_markup) = formula
                                 .ok_or_else(|| ChartError::MissingElement("c:f".to_owned()))?;
                             validate_formula(&formula, "c:f")?;
-                            let (format_code, values, cache_markup) = cache.ok_or_else(|| {
-                                ChartError::MissingElement(format!(
-                                    "c:{}",
-                                    String::from_utf8_lossy(cache_local)
-                                ))
-                            })?;
+                            // The cache is optional: without it the values are
+                            // unknown, and the reference writes back without one.
+                            let cache_absent = cache.is_none();
+                            let (format_code, values, cache_markup) = cache.unwrap_or_else(|| {
+                                (None, Vec::new(), CacheMarkup::absent(numeric))
+                            });
                             let markup = ReferenceMarkup {
                                 raw_attributes,
                                 raw_children: raw_children_in_schema_order(&raw_children, 2),
@@ -108,6 +108,7 @@ pub(super) fn parse_reference(
                                 declared_point_count: cache_markup.declared_point_count,
                                 point_indexes: cache_markup.point_indexes,
                                 points: cache_markup.points,
+                                cache_absent,
                             };
                             return Ok(ParsedReference {
                                 formula,
@@ -156,6 +157,22 @@ struct CacheMarkup {
     declared_point_count: Option<u32>,
     point_indexes: Vec<u32>,
     points: Vec<PointMarkup>,
+}
+
+impl CacheMarkup {
+    /// What a reference without a cache element has of one.
+    fn absent(numeric: bool) -> Self {
+        Self {
+            raw_attributes: XmlAttributes::default(),
+            raw_children: OrderedRawChildren::default(),
+            format_code: None,
+            format_code_omitted: numeric,
+            point_count: ScalarMarkup::default(),
+            declared_point_count: None,
+            point_indexes: Vec::new(),
+            points: Vec::new(),
+        }
+    }
 }
 
 fn parse_cache(

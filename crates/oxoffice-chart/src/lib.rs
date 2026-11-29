@@ -49,6 +49,7 @@ pub use render::{
 mod axis;
 mod chart;
 mod data_labels;
+mod fill;
 mod legend;
 mod number_format;
 mod plot;
@@ -68,6 +69,7 @@ pub use axis::{
 use axis::{AxisIdMarkup, default_axis_id_markup, parse_axis_id_scalar, write_axis_id};
 pub use chart::{CT_Chart, CT_ChartSpace, DispBlanksAs};
 pub use data_labels::DataLabelPosition;
+pub use fill::ReferencedCell;
 pub use legend::{LegendPosition, LegendSettings};
 pub use number_format::NumberFormat;
 pub use oxoffice_numfmt::{DateSystem, FormatOptions};
@@ -131,6 +133,10 @@ pub enum ChartError {
         element: String,
         value: String,
     },
+    /// A series reads cells whose values the chart part does not carry (the
+    /// reference has no `c:strCache` or `c:numCache`), so it cannot be drawn
+    /// from the part alone.
+    UncachedReference(String),
 }
 
 impl fmt::Display for ChartError {
@@ -159,6 +165,10 @@ impl fmt::Display for ChartError {
             Self::InvalidValue { element, value } => {
                 write!(formatter, "ChartML {element} has invalid value: {value}")
             }
+            Self::UncachedReference(formula) => write!(
+                formatter,
+                "the chart has no cached values for {formula} and its cells cannot be read here"
+            ),
         }
     }
 }
@@ -253,6 +263,9 @@ struct ReferenceMarkup {
     declared_point_count: Option<u32>,
     point_indexes: Vec<u32>,
     points: Vec<PointMarkup>,
+    /// The file has no cache element: the values are unknown, and the
+    /// reference is written back without one while it holds no value.
+    cache_absent: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

@@ -266,6 +266,7 @@ pub fn read_chart_data(chart_xml: &[u8]) -> Result<(ChartKind, ChartData)> {
     let categories = chart_category_labels(first)?;
     let mut projected = Vec::with_capacity(series.len());
     for item in series {
+        item.require_caches()?;
         if chart_category_labels(item)? != categories {
             return Err(invalid_authoring_value(
                 "chart series use different category or X vectors",
@@ -752,6 +753,7 @@ fn replaced_string_reference(
     let mut result = original.clone();
     result.formula = formula;
     result.values = values;
+    result.markup.cache_absent = false;
     result.markup.declared_point_count = None;
     result.markup.point_indexes.clear();
     result

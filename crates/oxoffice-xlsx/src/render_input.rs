@@ -108,7 +108,11 @@ impl Worksheet<'_> {
                                 .get_part(&target)
                                 .ok_or_else(|| format!("{target} is not in the package"))?;
                             oxoffice_chart::CT_ChartSpace::from_xml(xml)
-                                .map(|chart| DrawingContent::Chart(Arc::new(chart)))
+                                .map(|mut chart| {
+                                    // The caches are optional: the cells hold the values.
+                                    self.fill_chart_values(&mut chart);
+                                    DrawingContent::Chart(Arc::new(chart))
+                                })
                                 .map_err(|error| error.to_string())
                         })
                         .unwrap_or_else(DrawingContent::Unavailable),

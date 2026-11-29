@@ -88,6 +88,8 @@ mod recalc;
 #[cfg(feature = "render")]
 mod render;
 #[cfg(feature = "render")]
+mod render_chart;
+#[cfg(feature = "render")]
 mod render_formats;
 #[cfg(feature = "render")]
 mod render_input;

@@ -54,10 +54,12 @@ pub fn render_chart(
         .first()
         .ok_or_else(|| ChartError::MissingElement("c:plot".to_owned()))?;
     plot.validate()?;
+    require_cached_series(plot)?;
     let legend_layout = layout_legend(chart, plot, bounds, fonts)?;
     let plot_bounds = legend_layout.plot;
     let series_colours = resolve_series_colours(plot, theme, color_map)?;
-    let axes = chart.plot_area.axes()?;
+    let mut axes = chart.plot_area.axes()?;
+    orient_axes(plot, &mut axes);
     let options = geometry_options(plot, &axes, chart.disp_blanks_as)?;
     let plot_children = render_plot_geometry(
         plot,
@@ -171,6 +173,7 @@ pub fn render_geometry(
         .first()
         .ok_or_else(|| ChartError::MissingElement("c:plot".to_owned()))?;
     plot.validate()?;
+    require_cached_series(plot)?;
     let series_colours = resolve_series_colours(plot, theme, color_map)?;
     let children = render_plot_geometry(
         plot,
@@ -1123,6 +1126,36 @@ fn plot_series(plot: &Plot) -> &[Series] {
         | Plot::Scatter { series, .. }
         | Plot::Radar { series, .. } => series,
     }
+}
+
+/// Puts the axes of a bar, line or area plot where its direction says: Excel
+/// draws the category axis along the bottom of a column chart and down the
+/// side of a bar chart whatever `c:axPos` holds, and openpyxl writes `l` for
+/// the category axis of every chart.
+fn orient_axes(plot: &Plot, axes: &mut [Axis]) {
+    let categories_horizontal = match plot {
+        Plot::Bar { direction, .. } => *direction == BarDirection::Column,
+        Plot::Line { .. } | Plot::Area { .. } => true,
+        _ => return,
+    };
+    for axis in axes {
+        let horizontal = (axis.kind == AxisKind::Value) != categories_horizontal;
+        let is_horizontal = matches!(axis.position, AxisPosition::Bottom | AxisPosition::Top);
+        if horizontal != is_horizontal {
+            axis.position = if horizontal {
+                AxisPosition::Bottom
+            } else {
+                AxisPosition::Left
+            };
+        }
+    }
+}
+
+/// Refuses a plot whose series have values the chart part does not carry.
+fn require_cached_series(plot: &Plot) -> Result<()> {
+    plot_series(plot)
+        .iter()
+        .try_for_each(Series::require_caches)
 }
 
 fn plot_data_labels(plot: &Plot) -> Option<&CT_DLbls> {
@@ -3705,6 +3738,24 @@ fn filled_and_stroked_path(path: Path, color: Color) -> PositionedElement {
     })
 }
 
+/// A chart drawn in 400 by 300 points with the deterministic fonts, for tests.
+#[cfg(test)]
+pub(super) fn render_for_test(space: &CT_ChartSpace) -> Result<GroupElement> {
+    let bounds = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 300.0,
+    };
+    render_chart(
+        space,
+        bounds,
+        &CT_OfficeStyleSheet::office_default(),
+        &ColorMap::default(),
+        &mut FontManager::new_deterministic().unwrap(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3733,21 +3784,7 @@ mod tests {
     }
 
     fn label_texts(space: &CT_ChartSpace) -> BTreeSet<String> {
-        let mut fonts = FontManager::new_deterministic().unwrap();
-        let bounds = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 400.0,
-            height: 300.0,
-        };
-        let group = render_chart(
-            space,
-            bounds,
-            &CT_OfficeStyleSheet::office_default(),
-            &ColorMap::default(),
-            &mut fonts,
-        )
-        .unwrap();
+        let group = render_for_test(space).unwrap();
         let mut texts = BTreeSet::new();
         let mut stack = vec![&group];
         while let Some(group) = stack.pop() {
@@ -3762,6 +3799,63 @@ mod tests {
             }
         }
         texts
+    }
+
+    /// `xml` with the `c:axPos` of its `axis` element (`catAx` or `valAx`) set.
+    fn with_axis_position(xml: &str, axis: &str, position: &str) -> String {
+        let at = xml.find(&format!("<c:{axis}")).unwrap();
+        let tag = at + xml[at..].find("<c:axPos val=\"").unwrap() + "<c:axPos val=\"".len();
+        let end = tag + xml[tag..].find('"').unwrap();
+        format!("{}{position}{}", &xml[..tag], &xml[end..])
+    }
+
+    #[test]
+    fn the_axes_of_a_bar_line_or_area_chart_follow_the_direction_of_the_plot() {
+        // (kind, horizontal bars, `axPos` of the category and value axes as
+        // written, as Excel draws them): openpyxl writes `l` for both axes of
+        // a column chart; an axis already on a side of its family stays.
+        let rows = [
+            (ChartKind::Bar, false, ("l", "l"), ("b", "l")),
+            (ChartKind::Bar, true, ("b", "l"), ("l", "b")),
+            (ChartKind::Bar, true, ("r", "t"), ("r", "t")),
+            (ChartKind::Line, false, ("l", "l"), ("b", "l")),
+            (ChartKind::Area, false, ("t", "r"), ("t", "r")),
+        ];
+        let data = ChartData {
+            categories: vec!["One".into(), "Two".into()],
+            series: vec![("Low".into(), vec![1.0, 2.0])],
+            ..ChartData::default()
+        };
+        let drawn = |xml: &str| format!("{:?}", render_for_test(&space(xml)).unwrap());
+        for (kind, horizontal, written, drawn_as) in rows {
+            let (xml, _) = authored_chart_parts(kind, &data, "rId1").unwrap();
+            let mut xml = String::from_utf8(xml).unwrap();
+            if horizontal {
+                xml = xml.replace("<c:barDir val=\"col\"/>", "<c:barDir val=\"bar\"/>");
+            }
+            let at = |(category, value): (&str, &str)| {
+                let xml = with_axis_position(&xml, "catAx", category);
+                with_axis_position(&xml, "valAx", value)
+            };
+            let what = format!("{kind:?} horizontal {horizontal}, {written:?}");
+            // Where the axes go...
+            let chart = space(&at(written));
+            let plot = &chart.chart.plot_area.plots().unwrap()[0];
+            let mut axes = chart.chart.plot_area.axes().unwrap();
+            orient_axes(plot, &mut axes);
+            let place = |kind| axes.iter().find(|axis| axis.kind == kind).unwrap().position;
+            let expected = |letter: &str| match letter {
+                "b" => AxisPosition::Bottom,
+                "l" => AxisPosition::Left,
+                "r" => AxisPosition::Right,
+                _ => AxisPosition::Top,
+            };
+            assert_eq!(place(AxisKind::Category), expected(drawn_as.0), "{what}");
+            assert_eq!(place(AxisKind::Value), expected(drawn_as.1), "{what}");
+            // ... and that the render takes them there (not `assert_eq!`: a
+            // failure would print both drawings).
+            assert!(drawn(&at(written)) == drawn(&at(drawn_as)), "{what}");
+        }
     }
 
     #[test]
