@@ -11,6 +11,7 @@ mod filter;
 mod hyperlink;
 mod layout;
 mod objects;
+mod properties;
 mod render;
 mod sheet_setup;
 mod sort;
@@ -508,6 +509,16 @@ enum Command {
     /// {"header": "Name"}], "header": true, "case_sensitive": false}, or
     /// {"sort": true, "table": "Expenses", ...} and {"sort": true, "filter":
     /// true, ...} in place of the range.
+    /// Document properties, the workbook's own (no "sheet"): {"core_properties":
+    /// {"title": "Q3", "author": "Ada", "keywords": null}} sets the fields it
+    /// names and removes one set to null (title, creator or author, subject,
+    /// description, keywords, last_modified_by, category, content_status,
+    /// identifier, language, revision, version, and the dates created,
+    /// modified and last_printed in UTC); {"app_properties": {"company":
+    /// "Acme", "manager": "Ada"}}; {"custom_property": "Project", "value":
+    /// "Falcon"} (a string, a number or true or false) or {"custom_property":
+    /// "Due", "date": "2026-12-01"}; {"remove_custom_property": "Project"}.
+    /// A save never changes modified or last_modified_by.
     /// An entry names its sheet with "sheet" (a name, or a number
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
@@ -1128,6 +1139,9 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
             "date1904": date1904,
             "active_sheet": workbook.active_sheet().map(|sheet| sheet.name().to_owned()),
             "recalculation_needed": workbook.recalculation_needed(),
+            "metadata": properties::metadata(workbook.core_properties()),
+            "app_properties": properties::application(workbook.application_properties()),
+            "custom_properties": properties::custom(workbook.custom_properties()),
             "names": workbook.names().iter().map(objects::name).collect::<Vec<_>>(),
             "sheets": sheets,
         }))?;

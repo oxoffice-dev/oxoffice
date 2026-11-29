@@ -202,7 +202,8 @@ pub use package::PresentationPackageClass;
 
 mod properties;
 
-use properties::{MetadataEdit, property_child_ranges, property_part};
+use oxoffice_opc::properties::{property_child_ranges, property_part};
+use properties::MetadataEdit;
 
 mod masters;
 mod themes;

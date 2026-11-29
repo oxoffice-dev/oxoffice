@@ -38,6 +38,14 @@
 //! ([`ConditionalFormat`]) read and write; a rename follows into every
 //! formula that uses the name, the table or the column.
 //!
+//! The document properties read and write field by field, as a presentation's
+//! do: the core ones (title, subject, creator, keywords, description, dates:
+//! [`Workbook::core_properties`], [`Workbook::set_core_properties`]), the
+//! application ones (company and manager, [`Workbook::set_application_properties`])
+//! and the custom ones, typed and by name ([`Workbook::set_custom_property`],
+//! [`Workbook::remove_custom_property`]). The rest of each part stays as it
+//! was, and a save does not touch `modified`.
+//!
 //! ```no_run
 //! use oxoffice_xlsx::Workbook;
 //!
@@ -83,6 +91,7 @@ mod new_workbook;
 mod open;
 mod page_setup;
 mod print_names;
+mod properties;
 mod ranges;
 mod read;
 mod recalc;
@@ -138,6 +147,9 @@ pub use format::{StylePart, StylePatch};
 pub use hyperlinks::Hyperlink;
 pub use layout::{Autofit, AutofitOptions, AutofitRows, Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};
+pub use oxoffice_core::app_properties::AppProperties;
+pub use oxoffice_core::core_properties::CoreProperties;
+pub use oxoffice_core::custom_properties::{CustomProperties, CustomProperty, CustomPropertyValue};
 pub use oxoffice_numfmt::DateTime;
 pub use oxoffice_xlsx_calc::CalcOptions;
 pub use oxoffice_xlsx_oxml::page_setup::{
@@ -314,6 +326,8 @@ pub struct Workbook {
     edit: write::EditParts,
     /// What calculates the formulas.
     calc: recalc::CalcState,
+    /// The core, application and custom properties, each read at its first use.
+    properties: properties::PropertyParts,
 }
 
 impl Workbook {
