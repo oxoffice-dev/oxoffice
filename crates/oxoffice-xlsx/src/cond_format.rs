@@ -655,7 +655,7 @@ fn read_rule(rule: &Element) -> Rule {
                 .is_some_and(|(kind, value)| kind == "percent" && value == "0")
                 && set
                     .elements_named("cfvo")
-                    .all(|cfvo| cfvo.tag.get("gte").is_none());
+                    .all(|cfvo| cfvo.tag.get("gte").is_none() && cfvo.tag.get("val").is_some());
             let known = plain
                 && ICON_SETS
                     .iter()
@@ -1261,6 +1261,47 @@ mod tests {
         for bad in ["NaN", "inf", "1e400", "", "abc"] {
             assert!(stored_threshold("num", bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_icon_set_and_a_formula_threshold_read_back_as_the_writer_takes_them() {
+        let set = rule(concat!(
+            r#"<cfRule type="iconSet" priority="1"><iconSet iconSet="3Arrows">"#,
+            r#"<cfvo type="percent" val="0"/><cfvo type="num" val="$B$1"/><cfvo type="num" val="5"/>"#,
+            "</iconSet></cfRule>"
+        ));
+        let Rule::IconSet {
+            threshold_type,
+            thresholds,
+            ..
+        } = &set
+        else {
+            panic!("{set:?}");
+        };
+        assert_eq!(
+            (threshold_type.as_str(), thresholds.as_slice()),
+            ("num", &["=$B$1".to_owned(), "5".to_owned()][..])
+        );
+        for value in thresholds {
+            stored_threshold(threshold_type, value).unwrap();
+        }
+        // A future function is stored with its prefix and read without it.
+        let stored = stored_threshold("formula", "=XLOOKUP(1,$A$1:$A$9,$B$1:$B$9)").unwrap();
+        assert!(stored.starts_with("_xlfn.XLOOKUP("), "{stored}");
+        let bar = rule(&format!(
+            r#"<cfRule type="dataBar" priority="1"><dataBar><cfvo type="formula" val="{stored}"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule>"#
+        ));
+        assert_eq!(
+            anchors_of(&bar),
+            Some(("formula", vec!["XLOOKUP(1,$A$1:$A$9,$B$1:$B$9)", "max"]))
+        );
+        // A typed threshold without its value is kept as another rule.
+        let no_value = rule(concat!(
+            r#"<cfRule type="iconSet" priority="1"><iconSet iconSet="3Arrows">"#,
+            r#"<cfvo type="percent" val="0"/><cfvo type="num"/><cfvo type="num" val="5"/>"#,
+            "</iconSet></cfRule>"
+        ));
+        assert!(matches!(no_value, Rule::Other { .. }), "{no_value:?}");
     }
 
     #[test]

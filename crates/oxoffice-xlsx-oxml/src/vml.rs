@@ -393,8 +393,9 @@ pub fn shape_style(xml: &[u8], shape: &Shape) -> Option<(Range<usize>, String)> 
 
 /// Where a shape that lacks them takes a `style` attribute (just after its
 /// tag name) and an `x:Anchor` (just after the start tag of its
-/// `x:ClientData`; `None` when that element is empty or missing).
-pub fn insertion_points(xml: &[u8], shape: &Shape) -> (Option<usize>, Option<usize>) {
+/// `x:ClientData`, with that element's prefix; `None` when that element is
+/// empty or missing, or already holds an `x:Anchor`, read or not).
+pub fn insertion_points(xml: &[u8], shape: &Shape) -> (Option<usize>, Option<(usize, String)>) {
     let Some(text) = std::str::from_utf8(xml)
         .ok()
         .and_then(|text| text.get(shape.range.clone()))
@@ -406,10 +407,15 @@ pub fn insertion_points(xml: &[u8], shape: &Shape) -> (Option<usize>, Option<usi
     let style = found
         .first()
         .map(|open| base + open.start + 1 + open.name.len());
+    let has_anchor = found.iter().any(|tag| local(tag.name) == "Anchor");
     let anchor = found
         .iter()
         .find(|tag| !tag.closing && !tag.self_closing && local(tag.name) == "ClientData")
-        .map(|tag| base + tag.end);
+        .filter(|_| !has_anchor)
+        .map(|tag| {
+            let prefix = tag.name.rsplit_once(':').map_or("", |(prefix, _)| prefix);
+            (base + tag.end, prefix.to_owned())
+        });
     (style, anchor)
 }
 
@@ -759,7 +765,14 @@ mod size_tests {
         let shape = shapes(xml.as_bytes()).remove(0);
         let (style, anchor) = insertion_points(xml.as_bytes(), &shape);
         assert_eq!(&xml[..style.unwrap()], "<xml><v:shape");
-        assert!(xml[..anchor.unwrap()].ends_with("ObjectType=\"Note\">"));
+        let (at, prefix) = anchor.unwrap();
+        assert!(xml[..at].ends_with("ObjectType=\"Note\">"));
+        assert_eq!(prefix, "x");
+        // An anchor that does not read is not doubled.
+        let xml = "<xml><v:shape id=\"a\"><x:ClientData ObjectType=\"Note\"><x:Anchor/><x:Row>0</x:Row></x:ClientData></v:shape></xml>";
+        let shape = shapes(xml.as_bytes()).remove(0);
+        assert!(shape.anchor.is_none());
+        assert_eq!(insertion_points(xml.as_bytes(), &shape).1, None);
     }
 
     #[test]

@@ -20,6 +20,7 @@ use std::collections::HashSet;
 
 use oxoffice_opc::OpcPackage;
 use oxoffice_xlsx_oxml::namespaces::{rel_types, strict};
+use oxoffice_xlsx_oxml::reference::MAX_COLUMNS;
 use oxoffice_xlsx_oxml::vml;
 use oxoffice_xlsx_oxml::worksheet::{SheetIndex, replace_children, splice_ranges};
 use oxoffice_xlsx_oxml::{CellRef, Element, Node, qualified, xstring};
@@ -147,9 +148,9 @@ pub fn check_note_size(width: f64, height: f64) -> Result<()> {
 /// The pixel sizes of the columns and rows of a sheet, at 96 dpi, that a
 /// note's box is measured on.
 struct NoteGrid {
-    digit: f64,
-    columns: Vec<crate::ColumnDimension>,
-    default_column: i64,
+    /// The pixels of each column of the grid, as the first `col` run that
+    /// names it says (the readers of column widths take the first too).
+    columns: Vec<i64>,
     rows: Vec<crate::RowDimension>,
     default_row: i64,
     zero_height: bool,
@@ -160,15 +161,25 @@ impl NoteGrid {
         let read = sheet.read();
         let format = read.sheet_format()?;
         let digit = sheet.workbook.digit_pixels();
-        // Sorted, so that a box crossing many rows (a sheet whose unwritten
-        // rows are hidden) looks each one up by a binary search.
-        let mut columns = read.column_dimensions()?;
-        columns.sort_by_key(|run| run.first);
+        let default_column = character_pixels(format.default_column_width, digit);
+        let mut columns = vec![default_column; MAX_COLUMNS as usize];
+        // Later runs first, so that the first run naming a column wins.
+        for run in read.column_dimensions()?.iter().rev() {
+            let pixels = if run.hidden {
+                0
+            } else {
+                run.stored_width
+                    .map_or(default_column, |stored| (stored * digit).round() as i64)
+            };
+            for column in run.first..=run.last.min(MAX_COLUMNS - 1) {
+                columns[column as usize] = pixels;
+            }
+        }
+        // Sorted (one run per row), so that a box crossing many rows (a sheet
+        // whose unwritten rows are hidden) looks each one up by a binary search.
         let mut rows = read.row_dimensions()?;
         rows.sort_by_key(|run| run.row);
         Ok(NoteGrid {
-            digit,
-            default_column: character_pixels(format.default_column_width, digit),
             columns,
             default_row: point_pixels(format.default_row_height),
             rows,
@@ -177,21 +188,11 @@ impl NoteGrid {
     }
 
     fn column_pixels(&self, column: i64) -> i64 {
-        let Ok(column) = u32::try_from(column) else {
-            return 0;
-        };
-        let at = self.columns.partition_point(|run| run.first <= column);
-        match at
-            .checked_sub(1)
-            .map(|at| &self.columns[at])
-            .filter(|run| column <= run.last)
-        {
-            Some(run) if run.hidden => 0,
-            Some(run) => run.stored_width.map_or(self.default_column, |stored| {
-                (stored * self.digit).round() as i64
-            }),
-            None => self.default_column,
-        }
+        usize::try_from(column)
+            .ok()
+            .and_then(|column| self.columns.get(column))
+            .copied()
+            .unwrap_or(0)
     }
 
     fn row_pixels(&self, row: i64) -> i64 {
@@ -932,15 +933,17 @@ impl Operation<'_> {
         ));
         match (&shape.anchor, anchor_at) {
             (Some((range, _)), _) => edits.push((range.clone(), anchor.into_bytes())),
-            (None, Some(at)) => {
-                edits.push((
-                    at..at,
-                    format!("<x:Anchor>{anchor}</x:Anchor>").into_bytes(),
-                ));
+            (None, Some((at, prefix))) => {
+                let name = if prefix.is_empty() {
+                    "Anchor".to_owned()
+                } else {
+                    format!("{prefix}:Anchor")
+                };
+                edits.push((at..at, format!("<{name}>{anchor}</{name}>").into_bytes()));
             }
             (None, None) => {
                 return Err(Error::Refused(format!(
-                    "the shape of the note on {cell} has no client data to hold its box"
+                    "the shape of the note on {cell} has an anchor that is not eight numbers, or no client data to hold one"
                 )));
             }
         }

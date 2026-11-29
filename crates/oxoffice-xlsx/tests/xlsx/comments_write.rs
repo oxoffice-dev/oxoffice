@@ -664,3 +664,68 @@ fn a_note_shape_without_style_or_anchor_gets_both_when_sized() {
         )
     );
 }
+
+/// `workbook` saved, with `part` changed by `edit`, and opened again.
+fn reopened_with(workbook: &Workbook, part: &str, edit: impl FnOnce(String) -> String) -> Workbook {
+    let mut parts = package_parts(&workbook.to_bytes().unwrap());
+    let text = String::from_utf8(parts[part].clone()).unwrap();
+    parts.insert(part.to_owned(), edit(text).into_bytes());
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    Workbook::from_bytes(&zip_of(&entries)).unwrap()
+}
+
+#[test]
+fn a_note_box_takes_each_column_from_the_first_run_that_names_it() {
+    let mut workbook = Workbook::new();
+    let name = workbook.sheets().next().unwrap().name().to_owned();
+    workbook
+        .sheet_mut(&name)
+        .unwrap()
+        .add_note("A2", "Ann", "Runs out of order")
+        .unwrap();
+    // Out of order and overlapping, as a producer may write them: column E
+    // is 20 characters (145 pixels) from the first run, B to J hidden by the
+    // second.
+    let mut workbook = reopened_with(&workbook, "xl/worksheets/sheet1.xml", |sheet| {
+        sheet.replacen(
+            "<sheetData",
+            r#"<cols><col min="5" max="5" width="20.7109375" customWidth="1"/><col min="1" max="10" hidden="1"/></cols><sheetData"#,
+            1,
+        )
+    });
+    workbook
+        .sheet_mut(&name)
+        .unwrap()
+        .set_note_size("A2", 96.0, 45.0)
+        .unwrap();
+    let vml = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    assert_eq!(note_box(&vml, 1).1, "1, 15, 0, 10, 4, 128, 3, 10");
+}
+
+#[test]
+fn a_note_shape_whose_anchor_does_not_read_is_refused_and_left_as_it_was() {
+    let mut workbook = Workbook::new();
+    let name = workbook.sheets().next().unwrap().name().to_owned();
+    workbook
+        .sheet_mut(&name)
+        .unwrap()
+        .add_note("A2", "Ann", "Broken anchor")
+        .unwrap();
+    let mut workbook = reopened_with(&workbook, "xl/drawings/vmlDrawing1.vml", |vml| {
+        let start = vml.find("<x:Anchor>").unwrap() + "<x:Anchor>".len();
+        let end = vml.find("</x:Anchor>").unwrap();
+        format!("{}{}", &vml[..start], &vml[end..])
+    });
+    let before = parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"].clone();
+    let error = workbook
+        .sheet_mut(&name)
+        .unwrap()
+        .set_note_size("A2", 300.0, 150.0)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not eight numbers"), "{error}");
+    assert_eq!(parts_of(&workbook)["xl/drawings/vmlDrawing1.vml"], before);
+}
