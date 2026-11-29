@@ -407,8 +407,15 @@ pub(crate) fn instanced_face(font: &FontData) -> Option<ttf_parser::Face<'_>> {
 
 /// Prepare every contributing font before any PDF output is allocated.
 /// Loaded but unused faces are deliberately excluded from this operation.
+///
+/// A face without outlines (a colour bitmap face such as Noto Color Emoji)
+/// has nothing to subset and embed. An archival profile (`strict`) refuses
+/// it; a normal PDF leaves it out, so the runs it was chosen for draw
+/// nothing, as in a raster render, and the layout's glyph-coverage
+/// diagnostics name their characters.
 pub(crate) fn prepare_fonts(
     layout: &LayoutResult,
+    strict: bool,
 ) -> Result<BTreeMap<FontId, PreparedFont>, crate::PdfError> {
     let mut usage = collect_glyph_usage(layout)
         .into_iter()
@@ -423,8 +430,12 @@ pub(crate) fn prepare_fonts(
         let source = fonts
             .get(id)
             .ok_or(crate::PdfError::MissingEmbeddedFont { font_id: id.0 })?;
-        let font = prepare_font(source, usage)
-            .ok_or(crate::PdfError::MissingEmbeddedFont { font_id: id.0 })?;
+        let Some(font) = prepare_font(source, usage) else {
+            if !strict && !source.draws_outlines() {
+                continue;
+            }
+            return Err(crate::PdfError::MissingEmbeddedFont { font_id: id.0 });
+        };
         prepared.insert(*id, font);
     }
     Ok(prepared)

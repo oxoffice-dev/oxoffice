@@ -57,3 +57,52 @@ def make(out, family, text):
 make("OxofficeFallbackTest.otf", "Oxoffice Fallback Test", "猫犬山川")
 make("OxofficeNamedTest.otf", "Oxoffice Named Test", "猫犬山川你好こABCabc")
 ```
+
+## Colour bitmap emoji test font
+
+`OxofficeColourEmojiTest.ttf`, family `Oxoffice Colour Emoji Test`: a
+colour bitmap face (`CBDT`/`CBLC` tables, no outlines) like Noto Color Emoji,
+holding one picture that its cmap maps for `\U0001F4DD` (the memo emoji) and
+for `猫`. It stands in for the colour emoji face a host may have, which a
+renderer cannot fill and a PDF cannot embed, so the fallback must pass it by:
+`猫` is drawn by `OxofficeFallbackTest.otf` and never by this face, and
+`\U0001F4DD` is drawn as a missing glyph. Test data only, never bundled.
+Licence: SIL Open Font License 1.1 (`LICENSE-NotoColorEmoji`).
+
+Source: `NotoColorEmoji.ttf` 2.051 (`noto-emoji:20250818`, Debian's
+`fonts-noto-color-emoji`). Reproduce with FontTools:
+
+```python
+from fontTools import subset
+from fontTools.ttLib import TTFont
+
+font = TTFont("NotoColorEmoji.ttf")
+options = subset.Options()
+options.name_IDs = ["*"]
+options.name_languages = ["*"]
+options.notdef_outline = True
+options.layout_features = []
+options.drop_tables += ["GSUB"]
+options.hinting = False
+subsetter = subset.Subsetter(options)
+subsetter.populate(unicodes=[0x1F4DD])
+subsetter.subset(font)
+
+glyph = font.getBestCmap()[0x1F4DD]
+for table in font["cmap"].tables:
+    if table.isUnicode():
+        table.cmap[0x732B] = glyph
+
+family = "Oxoffice Colour Emoji Test"
+postscript = family.replace(" ", "")
+for record in font["name"].names:
+    if record.nameID in (1, 4, 16):
+        record.string = family
+    elif record.nameID == 6:
+        record.string = postscript
+    elif record.nameID == 3:
+        record.string = postscript + ";oxoffice-test"
+    elif record.nameID == 5:
+        record.string = "Version 1.0 (test subset)"
+font.save("OxofficeColourEmojiTest.ttf")
+```

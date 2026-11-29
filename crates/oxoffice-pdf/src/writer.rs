@@ -467,7 +467,7 @@ fn accessibility_xmp(title: &str) -> Vec<u8> {
 
 /// Write a complete PDF document from layout results.
 pub(crate) fn write_pdf(layout: &LayoutResult) -> Vec<u8> {
-    let Ok(prepared_fonts) = font::prepare_fonts(layout) else {
+    let Ok(prepared_fonts) = font::prepare_fonts(layout, false) else {
         return Vec::new();
     };
     write_pdf_impl(layout, None, prepared_fonts)

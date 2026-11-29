@@ -250,7 +250,14 @@ grapheme; `PptxRenderOptions::with_bundled_fonts_only` (CLI
 `--bundled-fonts-only`, Python `bundled_fonts_only=True`) never takes one, a
 deck has no system-fonts-first mode, and its fit checks and `*_deterministic`
 helpers use the bundled fonts only. Text no font in use can draw is drawn as
-empty boxes and named by a diagnostic with the way out of its family.
+empty boxes and named by a diagnostic with the way out of its family. A colour
+bitmap face (Noto Color Emoji, Apple Color Emoji: pictures, no outlines) draws
+nothing a renderer can fill or a PDF can embed, so it never counts as a face
+that has a character: one only it maps (most emoji outside the BMP, when no
+outline face has them) is such an empty box, whatever face the text is set in,
+and the PDF is written all the same. A normal PDF leaves out a face without
+outlines that a family name or a caller font still selected, and its text draws
+nothing; a PDF/A profile refuses it.
 
 The Rust facades are the reference. The CLI crates and the Python crates are
 thin layers over them: a feature lands in the facade first, then reaches the

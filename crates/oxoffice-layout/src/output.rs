@@ -697,6 +697,16 @@ pub struct FontData {
     pub synthetic_italic: bool,
 }
 
+impl FontData {
+    /// Whether the face draws its glyphs as outlines (`glyf`, `CFF ` or
+    /// `CFF2`): a colour bitmap face (`CBDT`, `sbix`) has none, draws nothing a
+    /// renderer can fill and cannot be embedded in a PDF.
+    pub fn draws_outlines(&self) -> bool {
+        ttf_parser::Face::parse(&self.data, self.face_index)
+            .is_ok_and(|face| crate::font::face_draws_outlines(&face))
+    }
+}
+
 /// Document metadata to pass through to PDF output.
 #[derive(Debug, Clone, Default)]
 pub struct DocumentMetadata {

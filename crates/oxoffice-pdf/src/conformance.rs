@@ -87,7 +87,7 @@ pub(crate) fn preflight(
         return Err(PdfError::InvalidStructure);
     }
 
-    let prepared_fonts = font::prepare_fonts(layout)?;
+    let prepared_fonts = font::prepare_fonts(layout, true)?;
 
     for page in &layout.pages {
         if let Some(background) = &page.background {
