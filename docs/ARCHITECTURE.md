@@ -253,9 +253,10 @@ helpers use the bundled fonts only. Text no font in use can draw is drawn as
 empty boxes and named by a diagnostic with the way out of its family. A colour
 bitmap face (Noto Color Emoji, Apple Color Emoji: pictures, no outlines) draws
 nothing a renderer can fill or a PDF can embed, so it never counts as a face
-that has a character: one only it maps (most emoji outside the BMP, when no
-outline face has them) is such an empty box, whatever face the text is set in,
-and the PDF is written all the same. A normal PDF leaves out a face without
+that has a character, unless the glyph of that character has an outline (a
+text face with an emoji strike keeps its text): one only it maps (most emoji
+outside the BMP, when no outline face has them) is such an empty box, whatever
+face the text is set in, and the PDF is written all the same. A normal PDF leaves out a face without
 outlines that a family name or a caller font still selected, and its text draws
 nothing; a PDF/A profile refuses it.
 

@@ -698,12 +698,12 @@ pub struct FontData {
 }
 
 impl FontData {
-    /// Whether the face draws its glyphs as outlines (`glyf`, `CFF ` or
-    /// `CFF2`): a colour bitmap face (`CBDT`, `sbix`) has none, draws nothing a
-    /// renderer can fill and cannot be embedded in a PDF.
+    /// Whether the face has outline glyphs (`glyf`, `CFF ` or `CFF2`), the
+    /// programs a PDF subsets and embeds: a colour bitmap face (`CBDT`) has
+    /// none and cannot be embedded.
     pub fn draws_outlines(&self) -> bool {
         ttf_parser::Face::parse(&self.data, self.face_index)
-            .is_ok_and(|face| crate::font::face_draws_outlines(&face))
+            .is_ok_and(|face| crate::outline::has_outline_tables(&face))
     }
 }
 

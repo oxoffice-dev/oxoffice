@@ -692,23 +692,19 @@ fn host_family_coverage() -> std::sync::MutexGuard<'static, HostCoverage> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Whether a face draws its glyphs as outlines (`glyf`, `CFF ` or `CFF2`
-/// glyphs), so that a renderer can fill them and a PDF can embed and subset
-/// them. A colour bitmap face (`CBDT`/`CBLC`, `sbix`: Noto Color Emoji, Apple
-/// Color Emoji) holds pictures instead: it has no outline for the characters
-/// its cmap maps, so it never takes text in the glyph-coverage fallback.
-pub(crate) fn face_draws_outlines(face: &ttf_parser::Face<'_>) -> bool {
-    let table = |tag: &[u8; 4]| face.raw_face().table(ttf_parser::Tag::from_bytes(tag));
-    (table(b"glyf").is_some() || table(b"CFF ").is_some() || table(b"CFF2").is_some())
-        && table(b"CBDT").is_none()
-        && table(b"sbix").is_none()
-}
-
-/// The Unicode codepoints a face maps and draws as outlines, as sorted
-/// inclusive ranges: none for a face without outlines.
+/// The Unicode codepoints a face maps and draws as outlines (see
+/// [`crate::outline`]), as sorted inclusive ranges: none for a face without
+/// outlines.
 fn coverage_ranges(face: &ttf_parser::Face<'_>) -> Arc<[(u32, u32)]> {
     let mut codepoints = Vec::new();
-    if let Some(cmap) = face.tables().cmap.filter(|_| face_draws_outlines(face)) {
+    // Only a face with a bitmap strike beside its outlines needs a look at
+    // each glyph.
+    let every_glyph_drawn = crate::outline::maps_only_outlines(face);
+    if let Some(cmap) = face
+        .tables()
+        .cmap
+        .filter(|_| crate::outline::has_outline_tables(face))
+    {
         for subtable in cmap.subtables {
             if subtable.is_unicode() {
                 // A codepoint mapped to glyph 0 is missing, and a broken
@@ -718,6 +714,9 @@ fn coverage_ranges(face: &ttf_parser::Face<'_>) -> Arc<[(u32, u32)]> {
                         && subtable
                             .glyph_index(codepoint)
                             .is_some_and(|glyph| glyph.0 != 0)
+                        && (every_glyph_drawn
+                            || char::from_u32(codepoint)
+                                .is_some_and(|ch| crate::outline::face_draws_char(face, ch)))
                     {
                         codepoints.push(codepoint);
                     }
@@ -2472,11 +2471,10 @@ impl FontManager {
         let Ok(face) = ttf_parser::Face::parse(&font.data, font.face_index) else {
             return Vec::new();
         };
-        let outlines = face_draws_outlines(&face);
         let mut seen = HashSet::new();
         text.chars()
             .filter(|&ch| !ch.is_whitespace() && !ch.is_control())
-            .filter(|&ch| !outlines || face.glyph_index(ch).is_none())
+            .filter(|&ch| !crate::outline::face_draws_char(&face, ch))
             .filter(|&ch| seen.insert(ch))
             .collect()
     }
@@ -2486,7 +2484,7 @@ impl FontManager {
     fn covers(&self, idx: usize, ch: char) -> bool {
         let font = &self.fonts[idx];
         ttf_parser::Face::parse(&font.data, font.face_index)
-            .map(|face| face.glyph_index(ch).is_some() && face_draws_outlines(&face))
+            .map(|face| crate::outline::face_draws_char(&face, ch))
             .unwrap_or(false)
     }
 

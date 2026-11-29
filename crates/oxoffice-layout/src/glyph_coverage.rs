@@ -137,13 +137,14 @@ pub fn missing_glyph_diagnostics(
                 return;
             };
             // A face without outlines (a colour bitmap face) draws none of
-            // its glyphs, however its cmap maps them.
-            let outlines = crate::font::face_draws_outlines(face);
-            if outlines && !glyphs.contains(&0) {
+            // its glyphs, however its cmap maps them, and one with a bitmap
+            // strike beside its outlines only those with an outline.
+            let only_outlines = crate::outline::maps_only_outlines(face);
+            if only_outlines && !glyphs.contains(&0) {
                 return;
             }
             for character in text.chars().filter(|character| draws_a_glyph(*character)) {
-                if !outlines || face.glyph_index(character).is_none() {
+                if !crate::outline::face_draws_char(face, character) {
                     missing
                         .entry(script_name(character))
                         .or_default()
