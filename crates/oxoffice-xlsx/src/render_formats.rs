@@ -27,14 +27,29 @@ fn cfvo(element: &Element) -> Cfvo {
     let value = match element.tag.get("type").unwrap_or_default().as_str() {
         "min" | "autoMin" => CfValue::Min,
         "max" | "autoMax" => CfValue::Max,
-        "percent" => CfValue::Percent(number().unwrap_or(0.0)),
-        "percentile" => CfValue::Percentile(number().unwrap_or(0.0)),
+        // A percent with no value is 0; one that is not a number is a formula.
+        "percent" => number().map_or_else(
+            || percent(&text, CfValue::Percent, CfValue::PercentFormula),
+            CfValue::Percent,
+        ),
+        "percentile" => number().map_or_else(
+            || percent(&text, CfValue::Percentile, CfValue::PercentileFormula),
+            CfValue::Percentile,
+        ),
         "formula" => number().map_or_else(|| CfValue::Formula(text.clone()), CfValue::Number),
         _ => number().map_or_else(|| CfValue::Formula(text.clone()), CfValue::Number),
     };
     Cfvo {
         value,
         gte: element.tag.bool("gte").unwrap_or(true),
+    }
+}
+
+fn percent(text: &str, number: fn(f64) -> CfValue, formula: fn(String) -> CfValue) -> CfValue {
+    if text.trim().is_empty() {
+        number(0.0)
+    } else {
+        formula(text.to_owned())
     }
 }
 
@@ -199,17 +214,6 @@ fn read_x14_rule(table: &StyleTable, rule: &Element) -> CfRule {
                 "dataBar: it is only in the x14 extension, which holds no fill colour".to_owned(),
             );
         }
-        ("iconSet", CfKind::IconSet(_))
-            if rule
-                .child("iconSet")
-                .and_then(|set| set.tag.bool("custom"))
-                .unwrap_or(false) =>
-        {
-            read.kind = CfKind::NeedsFormulas(
-                "iconSet: its icons are chosen one by one, which the render does not draw"
-                    .to_owned(),
-            );
-        }
         _ => {}
     }
     read
@@ -292,27 +296,7 @@ fn read_rule(table: &StyleTable, rule: &Element, extension: Option<&Element>) ->
             None => needs(),
         },
         "iconSet" => match rule.child("iconSet") {
-            Some(set) => {
-                let mut values: Vec<Cfvo> = set.elements_named("cfvo").map(cfvo).collect();
-                // The thresholds the extension holds (a cell of another sheet
-                // is one) are the ones Excel applies, when they are as many.
-                let x_values: Vec<Cfvo> = extension
-                    .and_then(|rule| rule.child("iconSet"))
-                    .map(|x| x.elements_named("cfvo").map(cfvo).collect())
-                    .unwrap_or_default();
-                if !x_values.is_empty() && x_values.len() == values.len() {
-                    values = x_values;
-                }
-                CfKind::IconSet(IconSet {
-                    name: set
-                        .tag
-                        .get("iconSet")
-                        .unwrap_or_else(|| "3TrafficLights1".to_owned()),
-                    values,
-                    reverse: set.tag.bool("reverse").unwrap_or(false),
-                    show_value: set.tag.bool("showValue").unwrap_or(true),
-                })
-            }
+            Some(set) => icon_set(set, extension.and_then(|rule| rule.child("iconSet"))),
             None => needs(),
         },
         _ => needs(),
@@ -328,6 +312,39 @@ fn read_rule(table: &StyleTable, rule: &Element, extension: Option<&Element>) ->
             .cloned()
             .or_else(|| rule.child("dxf").and_then(|dxf| table.dxf_of(dxf))),
     }
+}
+
+/// An icon set, with the thresholds of its x14 pair when it has one.
+fn icon_set(set: &Element, pair: Option<&Element>) -> CfKind {
+    // Icons chosen one by one (`custom`, in the rule or in its x14 pair, which
+    // is where Excel writes them) are not drawn: said.
+    if [Some(set), pair]
+        .into_iter()
+        .flatten()
+        .any(|set| set.tag.bool("custom").unwrap_or(false))
+    {
+        return CfKind::NeedsFormulas(
+            "iconSet: its icons are chosen one by one, which the render does not draw".to_owned(),
+        );
+    }
+    let mut values: Vec<Cfvo> = set.elements_named("cfvo").map(cfvo).collect();
+    // The thresholds the extension holds (a cell of another sheet is one) are
+    // the ones Excel applies, when they are as many.
+    let pair_values: Vec<Cfvo> = pair
+        .map(|pair| pair.elements_named("cfvo").map(cfvo).collect())
+        .unwrap_or_default();
+    if !pair_values.is_empty() && pair_values.len() == values.len() {
+        values = pair_values;
+    }
+    CfKind::IconSet(IconSet {
+        name: set
+            .tag
+            .get("iconSet")
+            .unwrap_or_else(|| "3TrafficLights1".to_owned()),
+        values,
+        reverse: set.tag.bool("reverse").unwrap_or(false),
+        show_value: set.tag.bool("showValue").unwrap_or(true),
+    })
 }
 
 fn read_bar(table: &StyleTable, bar: &Element, extension: Option<&Element>) -> CfKind {

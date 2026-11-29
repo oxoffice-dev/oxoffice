@@ -108,6 +108,12 @@ pub enum CfValue {
     /// A formula: the facade calculates it into a number, or the rule is
     /// left out.
     Formula(String),
+    /// A percent that is a formula (a cell of another sheet): calculated
+    /// into a [`CfValue::Percent`].
+    PercentFormula(String),
+    /// A percentile that is a formula: calculated into a
+    /// [`CfValue::Percentile`].
+    PercentileFormula(String),
 }
 
 /// A `cfvo`: a value of a scale, a bar or an icon set.

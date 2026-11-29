@@ -37,7 +37,7 @@ pdf`) and Python (`to_pdf`, `render_*`, `*_with_diagnostics`).
 | --- | --- |
 | `expression`, `timePeriod` (its stored formula) | the formula in each cell of the rule's ranges that the sheet prints; TRUE or a number other than 0 marks the cell (`CfKind::Matched`) |
 | `cellIs` with a formula operand | the comparison as a formula: `A1>(operand)`, `AND(A1>=(a),A1<=(b))` for `between`; a cell holding text or an error is compared as a formula compares it |
-| `cfvo` of type `formula` (colour scale, data bar, icon set) | the formula once, in the top-left cell, as a number |
+| `cfvo` of type `formula`, or `percent` or `percentile` with a formula for its value (colour scale, data bar, icon set) | the formula once, in the top-left cell, as a number, a percent or a percentile |
 
 A relative reference is read from the top-left cell of the first range of the format and moves with the cell, as in a
 shared formula (the same anchor `add_conditional_format` writes: proposed, Q43). A formula that cannot be
@@ -54,7 +54,8 @@ a stop ends both. A `containsText`, `beginsWith`, blanks or errors rule is appli
 in `xm:f`. A main data bar or icon set that points at an x14 rule is drawn once: its x14 settings are read (bar
 colours, axis, direction; the thresholds of an icon set, when as many as the main rule's, which is where a cell of
 another sheet is). Two kinds keep the diagnostic: a data bar only the extension holds (the fill colour is in the main
-rule only) and an icon set with `custom="1"` (icons picked one by one).
+rule only) and an icon set with `custom="1"`, whether the rule is the extension's alone or a main rule whose pair is
+custom (icons picked one by one).
 
 ## Plan
 

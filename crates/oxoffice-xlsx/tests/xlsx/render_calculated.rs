@@ -589,6 +589,59 @@ fn two_sheets(extensions: &str) -> Workbook {
     crate::support::workbook_with_sheets(&[&first, &second], false)
 }
 
+/// What the first page of `two_sheets(extensions)` draws.
+fn drawn(extensions: &str) -> Vec<PositionedElement> {
+    two_sheets(extensions)
+        .render_layout(&[], &options())
+        .unwrap()
+        .pages[0]
+        .elements
+        .clone()
+}
+
+/// The thresholds of an icon set: `(type, value)`.
+type Thresholds<'a> = [(&'a str, &'a str); 3];
+const PERCENTS: Thresholds = [("percent", "0"), ("percent", "33"), ("percent", "67")];
+const PAIR_ID: &str = "{00000000-0000-0000-0000-000000000002}";
+
+/// The `x14:iconSet` of the set `name`, with `icons` (`x14:cfIcon`) after its thresholds.
+fn x14_icon_set(name: &str, attributes: &str, thresholds: &Thresholds, icons: &str) -> String {
+    let values: String = thresholds
+        .iter()
+        .map(|(kind, formula)| {
+            format!(r#"<x14:cfvo type="{kind}"><xm:f>{formula}</xm:f></x14:cfvo>"#)
+        })
+        .collect();
+    format!(r#"<x14:iconSet iconSet="{name}"{attributes}>{values}{icons}</x14:iconSet>"#)
+}
+
+/// An icon set over `A1:A4` that only the x14 extension holds.
+fn x14_only_icons(name: &str, thresholds: &Thresholds) -> String {
+    x14_list(&x14_format(
+        &format!(r#"type="iconSet" priority="1" id="{PAIR_ID}""#),
+        &x14_icon_set(name, "", thresholds, ""),
+        "A1:A4",
+    ))
+}
+
+/// An icon set of a main rule over `A1:A4`; `pair` is what points it at its x14 rule.
+fn main_icons(name: &str, thresholds: &Thresholds, pair: &str) -> String {
+    let values: String = thresholds
+        .iter()
+        .map(|(kind, value)| format!(r#"<cfvo type="{kind}" val="{value}"/>"#))
+        .collect();
+    format!(
+        r#"<conditionalFormatting sqref="A1:A4"><cfRule type="iconSet" priority="1"><iconSet iconSet="{name}">{values}</iconSet>{pair}</cfRule></conditionalFormatting>"#
+    )
+}
+
+/// The `extLst` of a main rule that points at the x14 rule `PAIR_ID`.
+fn pointer() -> String {
+    format!(
+        r#"<extLst><ext uri="{{B025F937-C7B1-47D3-B67F-A62EFF666E3E}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:id>{PAIR_ID}</x14:id></ext></extLst>"#
+    )
+}
+
 #[test]
 fn a_rule_only_the_x14_extension_holds_is_drawn_as_a_main_rule_is() {
     let fill = x14_dxf(Some("00B050"), false);
@@ -600,15 +653,6 @@ fn a_rule_only_the_x14_extension_holds_is_drawn_as_a_main_rule_is() {
         (
             format!(r#"type="{kind}" priority="1" id="{{00000000-0000-0000-0000-000000000001}}""#),
             body,
-        )
-    };
-    let icons = |attributes: &str| {
-        let cfvo = |at: u32| format!(r#"<x14:cfvo type="percent"><xm:f>{at}</xm:f></x14:cfvo>"#);
-        format!(
-            r#"<x14:iconSet iconSet="3Triangles"{attributes}>{}{}{}</x14:iconSet>"#,
-            cfvo(0),
-            cfvo(33),
-            cfvo(67)
         )
     };
     // (what the rule is, its attributes, what is in it, its range, what the render shows)
@@ -654,7 +698,7 @@ fn a_rule_only_the_x14_extension_holds_is_drawn_as_a_main_rule_is() {
         (
             "icons chosen one by one",
             r#"type="iconSet" priority="1" id="{00000000-0000-0000-0000-000000000001}""#.to_owned(),
-            icons(r#" custom="1""#),
+            x14_icon_set("3Triangles", r#" custom="1""#, &PERCENTS, ""),
             "A1:A4",
             Err("its icons are chosen one by one"),
         ),
@@ -685,28 +729,6 @@ fn a_rule_only_the_x14_extension_holds_is_drawn_as_a_main_rule_is() {
             }
         }
     }
-    // An icon set only the extension holds is drawn as the same set of a main rule is.
-    let drawn = |sheet: String| {
-        crate::support::workbook_with_sheet(&sheet)
-            .render_layout(&[], &options())
-            .unwrap()
-            .pages[0]
-            .elements
-            .len()
-    };
-    let cells = r#"<sheetData><row r="1"><c r="A1"><v>3</v></c></row><row r="2"><c r="A2"><v>6</v></c></row><row r="3"><c r="A3"><v>9</v></c></row></sheetData>"#;
-    let sheet = |after: String| format!(r#"<worksheet xmlns="{MAIN}">{cells}{after}</worksheet>"#);
-    let x14 = drawn(sheet(x14_list(&x14_format(
-        r#"type="iconSet" priority="1" id="{00000000-0000-0000-0000-000000000001}""#,
-        &icons(""),
-        "A1:A3",
-    ))));
-    let main = drawn(sheet(
-        r#"<conditionalFormatting sqref="A1:A3"><cfRule type="iconSet" priority="1"><iconSet iconSet="3Triangles"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></iconSet></cfRule></conditionalFormatting>"#.to_owned(),
-    ));
-    let plain = drawn(sheet(String::new()));
-    assert!(main > plain, "the main icon set draws icons");
-    assert_eq!(x14, main, "the x14 icon set draws the same icons");
 }
 
 #[test]
@@ -868,37 +890,84 @@ fn the_x14_extension_is_kept_whole_when_a_workbook_with_x14_rules_is_rendered_an
 }
 
 #[test]
-fn a_main_icon_set_with_an_x14_pair_is_drawn_once_with_the_thresholds_of_the_pair() {
-    let cells = r#"<sheetData><row r="1"><c r="A1"><v>3</v></c></row><row r="2"><c r="A2"><v>6</v></c></row><row r="3"><c r="A3"><v>9</v></c></row></sheetData>"#;
-    let main_rule = |thresholds: [(&str, &str); 3], pair: &str| {
-        let cfvo: String = thresholds
-            .iter()
-            .map(|(kind, value)| format!(r#"<cfvo type="{kind}" val="{value}"/>"#))
-            .collect();
-        format!(
-            r#"<conditionalFormatting sqref="A1:A3"><cfRule type="iconSet" priority="1"><iconSet iconSet="3Arrows">{cfvo}</iconSet>{pair}</cfRule></conditionalFormatting>"#
-        )
-    };
-    let pointer = r#"<extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:id>{00000000-0000-0000-0000-000000000002}</x14:id></ext></extLst>"#;
-    let numbers = [("num", "0"), ("num", "100"), ("num", "200")];
-    let percents = [("percent", "0"), ("percent", "33"), ("percent", "67")];
-    let x14 = x14_list(&x14_format(
-        r#"type="iconSet" priority="1" id="{00000000-0000-0000-0000-000000000002}""#,
-        r#"<x14:iconSet iconSet="3Arrows"><x14:cfvo type="num"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="num"><xm:f>100</xm:f></x14:cfvo><x14:cfvo type="num"><xm:f>200</xm:f></x14:cfvo></x14:iconSet>"#,
-        "A1:A3",
-    ));
-    let drawn = |after: String| {
-        crate::support::workbook_with_sheet(&format!(
-            r#"<worksheet xmlns="{MAIN}">{cells}{after}</worksheet>"#
+fn an_icon_set_the_extension_holds_or_completes_is_drawn_as_a_main_one_is() {
+    let plain = drawn("");
+    let numbers: Thresholds = [("num", "0"), ("num", "100"), ("num", "200")];
+    // Sheet2 holds 5, 1, 9, 2 in A: A4 is 2 and A1 is 5.
+    let cells: Thresholds = [
+        ("percent", "0"),
+        ("percent", "Sheet2!$A$4"),
+        ("percent", "Sheet2!$A$1"),
+    ];
+    let literal: Thresholds = [("percent", "0"), ("percent", "2"), ("percent", "5")];
+    let zeros: Thresholds = [("percent", "0"), ("percent", "0"), ("percent", "0")];
+    let pair = format!(
+        "{}{}",
+        main_icons("3Arrows", &PERCENTS, &pointer()),
+        x14_list(&x14_format(
+            &format!(r#"type="iconSet" priority="1" id="{PAIR_ID}""#),
+            &x14_icon_set("3Arrows", "", &numbers, ""),
+            "A1:A4",
         ))
-        .render_layout(&[], &options())
-        .unwrap()
-        .pages[0]
-            .elements
-            .clone()
-    };
-    let pair = drawn(format!("{}{x14}", main_rule(percents, pointer)));
-    // The icons of the pair's thresholds, not those of the main rule, and once.
-    assert_eq!(pair, drawn(main_rule(numbers, "")));
-    assert_ne!(pair, drawn(main_rule(percents, "")));
+    );
+    // (what the file holds, the main rule that draws the same, a main rule it must not draw)
+    let cases = [
+        (
+            "an icon set only the extension holds",
+            x14_only_icons("3Triangles", &PERCENTS),
+            main_icons("3Triangles", &PERCENTS, ""),
+            None,
+        ),
+        // The thresholds are the numbers of the cells, not 0.
+        (
+            "percents that are cells of another sheet, in the extension",
+            x14_only_icons("3Triangles", &cells),
+            main_icons("3Triangles", &literal, ""),
+            Some(main_icons("3Triangles", &zeros, "")),
+        ),
+        (
+            "percents that are cells of another sheet, in a main rule",
+            main_icons("3Arrows", &cells, ""),
+            main_icons("3Arrows", &literal, ""),
+            Some(main_icons("3Arrows", &zeros, "")),
+        ),
+        // Once, with the thresholds of the pair.
+        (
+            "a main icon set with its x14 pair",
+            pair,
+            main_icons("3Arrows", &numbers, ""),
+            Some(main_icons("3Arrows", &PERCENTS, "")),
+        ),
+    ];
+    for (label, file, same, other) in cases {
+        let icons = drawn(&file);
+        assert_ne!(icons, plain, "{label}: icons are drawn");
+        assert_eq!(icons, drawn(&same), "{label}: the icons of the main rule");
+        if let Some(other) = other {
+            assert_ne!(icons, drawn(&other), "{label}: not the other thresholds");
+        }
+    }
+}
+
+#[test]
+fn a_main_icon_set_whose_x14_pair_chooses_the_icons_one_by_one_is_said_not_drawn_plain() {
+    let flags = r#"<x14:cfIcon iconSet="3Flags" iconId="0"/><x14:cfIcon iconSet="3Flags" iconId="1"/><x14:cfIcon iconSet="3Flags" iconId="2"/>"#;
+    let file = format!(
+        "{}{}",
+        main_icons("3Arrows", &PERCENTS, &pointer()),
+        x14_list(&x14_format(
+            &format!(r#"type="iconSet" priority="1" id="{PAIR_ID}""#),
+            &x14_icon_set("3Arrows", r#" custom="1""#, &PERCENTS, flags),
+            "A1:A4",
+        ))
+    );
+    let layout = two_sheets(&file).render_layout(&[], &options()).unwrap();
+    assert!(
+        notes(&layout).iter().any(|n| n
+            .contains("A1:A4 (iconSet: its icons are chosen one by one")
+            && n.ends_with("is not applied")),
+        "{:?}",
+        notes(&layout)
+    );
+    assert_eq!(layout.pages[0].elements, drawn(""));
 }
