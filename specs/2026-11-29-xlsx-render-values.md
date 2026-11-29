@@ -43,8 +43,18 @@ A relative reference is read from the top-left cell of the first range of the fo
 shared formula (the same anchor `add_conditional_format` writes: proposed, Q43). A formula that cannot be
 calculated leaves its rule out with one diagnostic naming the range, the kind and the reason (`the conditional format
 of A1:A4 (expression: ... is not computed yet) is not applied`). A rule of a kind the render does not know keeps the
-same diagnostic, without the reason, and so does a rule only the x14 extension holds (`xm:f`, as Excel writes a rule
-over another sheet): it is said, not read.
+same diagnostic, without the reason.
+
+**Rules only the x14 extension holds.** Excel writes a rule that reads another sheet, and some icon sets, in the
+`extLst` of the sheet (`x14:conditionalFormatting/x14:cfRule`: formulas in `xm:f`, range in `xm:sqref`, format in
+place as `x14:dxf`). The render reads such a rule (one no main rule points to by `x14:id`) like a main rule: same
+kinds, the format of its `x14:dxf` (or `dxfId`), its own `priority` and `stopIfTrue`. The numbering is shared with the
+main rules, so the layout orders both together (lowest number first; at the same number the main rule goes first) and
+a stop ends both. A `containsText`, `beginsWith`, blanks or errors rule is applied as the formula Excel stores for it
+in `xm:f`. A main data bar or icon set that points at an x14 rule is drawn once: its x14 settings are read (bar
+colours, axis, direction; the thresholds of an icon set, when as many as the main rule's, which is where a cell of
+another sheet is). Two kinds keep the diagnostic: a data bar only the extension holds (the fill colour is in the main
+rule only) and an icon set with `custom="1"` (icons picked one by one).
 
 ## Plan
 
