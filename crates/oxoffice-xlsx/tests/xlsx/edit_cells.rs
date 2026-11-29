@@ -17,7 +17,7 @@ use oxoffice_xlsx_oxml::styles::{StyleList, StylesXml};
 
 use crate::support::{
     corpus_bytes, corpus_workbooks, holds_formula, kept_bytes, map_in_parallel, package_parts,
-    part_text, parts_diff, workbook_with_sheet, workbook_with_sheets,
+    part_text, parts_diff, patch, workbook_with_sheet, workbook_with_sheets,
 };
 
 const MAIN: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
@@ -28,6 +28,7 @@ fn sheet(data: &str) -> String {
 }
 
 /// What a table row does to a sheet.
+#[allow(clippy::large_enum_variant)]
 enum Op {
     Value(&'static str, CellInput),
     Formula(&'static str, &'static str, FormulaOptions),
@@ -1011,6 +1012,58 @@ fn what_excel_would_repair_or_this_version_does_not_write_is_refused_and_changes
                 },
             ),
             "\"middle\" is not a horizontal alignment",
+        ),
+        (
+            "a border side style",
+            Op::Style("B5", patch(|p| p.border_top = Some("wavy".into()))),
+            "\"wavy\" is not a border style (border_top)",
+        ),
+        (
+            "a border side colour",
+            Op::Style(
+                "B5",
+                patch(|p| {
+                    p.border_top = Some("thin".into());
+                    p.border_left_color = Some("red".into());
+                }),
+            ),
+            "border_left_color is a colour of six hex digits",
+        ),
+        (
+            "a border side colour without its style",
+            Op::Style("B5", patch(|p| p.border_top_color = Some("FF0000".into()))),
+            "border_top_color goes with border_top",
+        ),
+        (
+            "a diagonal without a direction",
+            Op::Style("B5", patch(|p| p.border_diagonal = Some("thin".into()))),
+            "a diagonal border goes with a direction",
+        ),
+        (
+            "an indent",
+            Op::Style("B5", patch(|p| p.indent = Some(251))),
+            "indent is from 0 to 250, not 251",
+        ),
+        (
+            "a text rotation",
+            Op::Style("B5", patch(|p| p.text_rotation = Some(181))),
+            "text_rotation is from 0 to 180 degrees, or 255 for vertical text, not 181",
+        ),
+        (
+            "a reading order",
+            Op::Style("B5", patch(|p| p.reading_order = Some(3))),
+            "reading_order is 0 (from the content), 1 (left to right) or 2 (right to left), not 3",
+        ),
+        (
+            "wrap and shrink to fit",
+            Op::Style(
+                "B5",
+                patch(|p| {
+                    p.wrap_text = Some(true);
+                    p.shrink_to_fit = Some(true);
+                }),
+            ),
+            "wrap_text and shrink_to_fit are exclusive in Excel",
         ),
         (
             "a format code",

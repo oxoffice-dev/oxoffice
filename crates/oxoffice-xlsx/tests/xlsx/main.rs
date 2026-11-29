@@ -32,5 +32,6 @@ mod sheet_ops;
 mod sheet_view_print;
 mod signatures;
 mod sort;
+mod style_sides;
 mod styles;
 mod support;

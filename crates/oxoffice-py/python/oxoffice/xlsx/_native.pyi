@@ -562,16 +562,41 @@ class Worksheet:
         fill: str | None = None,
         border: str | None = None,
         border_color: str | None = None,
+        border_left: str | None = None,
+        border_right: str | None = None,
+        border_top: str | None = None,
+        border_bottom: str | None = None,
+        border_diagonal: str | None = None,
+        border_left_color: str | None = None,
+        border_right_color: str | None = None,
+        border_top_color: str | None = None,
+        border_bottom_color: str | None = None,
+        border_diagonal_color: str | None = None,
+        border_diagonal_up: bool | None = None,
+        border_diagonal_down: bool | None = None,
         horizontal: str | None = None,
         vertical: str | None = None,
         wrap_text: bool | None = None,
+        shrink_to_fit: bool | None = None,
+        indent: int | None = None,
+        text_rotation: int | None = None,
+        reading_order: int | None = None,
         number_format: str | None = None,
     ) -> None:
         """Changes the parts of the style of every cell of ``range`` that are given; ``None`` leaves one as it is.
 
         Colours are ``"RRGGBB"``; ``fill`` is a solid fill, ``border`` the style of the four sides (``"thin"``,
-        ``"medium"``, ``"thick"``, ``"double"``, ``"none"``...). Identical style records are reused, others
-        appended. Whole columns (``"A:C"``) or rows (``"2:5"``) take the style themselves, so a cell typed later takes
+        ``"medium"``, ``"thick"``, ``"double"``, ``"none"``...) and ``border_color`` their colour. One side takes
+        ``border_left``, ``border_right``, ``border_top``, ``border_bottom`` (and ``border_diagonal``, drawn up
+        and/or down with ``border_diagonal_up`` / ``border_diagonal_down``), each with its own ``..._color``: a side
+        no key names keeps what the cell has, a side key wins over ``border`` for that side, ``"none"`` clears a
+        side. ``border_color`` colours every side the call writes that has no colour of its own; a side written
+        without a colour is automatic. ``indent`` is 0 to 250 steps (a step is three spaces; on a general alignment
+        it makes it left, as Excel's Increase Indent does), ``text_rotation`` 0-180 degrees (as the alignment reads
+        it) or 255 for vertical text, ``reading_order`` 0, 1 or 2, ``shrink_to_fit`` a flag (Excel takes it or
+        ``wrap_text``: one written on takes the other off, both on is refused). ``border_diagonal="none"`` clears
+        the directions too. Identical style records
+        are reused, others appended. Whole columns (``"A:C"``) or rows (``"2:5"``) take the style themselves, so a cell typed later takes
         it; a range of cells writes at most 1,000,000 of them, whole rows at most 100,000 rows (``XlsxError`` past
         either).
         """
@@ -811,6 +836,14 @@ class Worksheet:
         fill: str | None = None,
         border: str | None = None,
         border_color: str | None = None,
+        border_left: str | None = None,
+        border_right: str | None = None,
+        border_top: str | None = None,
+        border_bottom: str | None = None,
+        border_left_color: str | None = None,
+        border_right_color: str | None = None,
+        border_top_color: str | None = None,
+        border_bottom_color: str | None = None,
         number_format: str | None = None,
     ) -> None:
         """Adds a conditional format over ``range``: the rule and what it changes (the style parts).
@@ -819,7 +852,8 @@ class Worksheet:
         cell of the range; a colour scale takes two or three colours (``RRGGBB``, lowest first) and a data bar a
         colour, neither a style. An icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...
         the 17 sets of ECMA-376) takes one threshold fewer than its icons (``thresholds``, of ``threshold_type``;
-        even percents when left out), ``reverse`` and ``show_value``, no style. Raises ``XlsxError`` for a style with a font name, size or alignment.
+        even percents when left out), ``reverse`` and ``show_value``, no style. A border style takes one side alone
+        (``border_bottom`` with ``border_bottom_color``, as ``set_style`` does), not the diagonal. Raises ``XlsxError`` for a style with a font name, size or alignment.
         """
 
     def remove_conditional_format(self, range: str, priority: int | None = None) -> None:

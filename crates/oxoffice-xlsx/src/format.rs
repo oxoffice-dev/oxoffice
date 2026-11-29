@@ -54,14 +54,46 @@ pub struct StylePatch {
     /// The style of the four sides of the border: `none`, `thin`, `medium`,
     /// `thick`, `double`, `dashed`, `dotted`, `hair`...
     pub border: Option<String>,
-    /// The colour of the four sides, `RRGGBB`; automatic when not given.
+    /// The colour of every side the edit writes that has no colour of its
+    /// own, `RRGGBB`; automatic when not given.
     pub border_color: Option<String>,
+    /// The style of one side, which wins over `border` for that side; a side
+    /// no key names keeps what the cell has. `none` clears it.
+    pub border_left: Option<String>,
+    pub border_right: Option<String>,
+    pub border_top: Option<String>,
+    pub border_bottom: Option<String>,
+    /// The diagonal line, drawn in the direction(s) the edit names (`border_diagonal_up`,
+    /// `border_diagonal_down`); `border` does not write it.
+    pub border_diagonal: Option<String>,
+    /// The colour of one side, `RRGGBB`; goes with the style of that side.
+    pub border_left_color: Option<String>,
+    pub border_right_color: Option<String>,
+    pub border_top_color: Option<String>,
+    pub border_bottom_color: Option<String>,
+    pub border_diagonal_color: Option<String>,
+    /// The diagonal runs from the bottom left to the top right.
+    pub border_diagonal_up: Option<bool>,
+    /// The diagonal runs from the top left to the bottom right.
+    pub border_diagonal_down: Option<bool>,
     /// `general`, `left`, `center`, `right`, `fill`, `justify`,
     /// `centerContinuous` or `distributed`.
     pub horizontal: Option<String>,
     /// `top`, `center`, `bottom`, `justify` or `distributed`.
     pub vertical: Option<String>,
     pub wrap_text: Option<bool>,
+    /// Excel takes one of `wrap_text` and `shrink_to_fit`: writing one on takes
+    /// the other off, and both on in one edit is refused.
+    pub shrink_to_fit: Option<bool>,
+    /// Steps of indentation, 0 to 250; a step is the width of three spaces. It
+    /// applies to a left, right or distributed alignment: written on a general
+    /// one, the edit makes it left, as Excel's Increase Indent does.
+    pub indent: Option<u32>,
+    /// Degrees: 0 to 90 counterclockwise, 91 to 180 clockwise (90 less), 255
+    /// for vertical text.
+    pub text_rotation: Option<u32>,
+    /// 0 from the content, 1 left to right, 2 right to left.
+    pub reading_order: Option<u32>,
     /// A number format code (`0.00`, `yyyy-mm-dd`).
     pub number_format: Option<String>,
 }
@@ -139,6 +171,16 @@ pub(crate) fn argb(color: &str, what: &str) -> Result<String> {
     }
 }
 
+/// A side of the border and the keys of a patch that write it.
+struct SideKeys<'a> {
+    style_key: &'static str,
+    style: &'a Option<String>,
+    color_key: &'static str,
+    color: &'a Option<String>,
+    /// `border` writes this side too.
+    all: bool,
+}
+
 impl StylePatch {
     /// Refuses a value Excel would not write.
     pub(crate) fn check(&self) -> Result<()> {
@@ -153,26 +195,12 @@ impl StylePatch {
         {
             return invalid(format!("a font name has 1 to 31 characters, not {name:?}"));
         }
-        for (color, what) in [
-            (&self.font_color, "font_color"),
-            (&self.fill, "fill"),
-            (&self.border_color, "border_color"),
-        ] {
+        for (color, what) in [(&self.font_color, "font_color"), (&self.fill, "fill")] {
             if let Some(color) = color {
                 argb(color, what)?;
             }
         }
-        if let Some(border) = &self.border
-            && !BORDER_STYLES.contains(&border.as_str())
-        {
-            return invalid(format!(
-                "{border:?} is not a border style: write one of {}",
-                BORDER_STYLES.join(", ")
-            ));
-        }
-        if self.border_color.is_some() && self.border.is_none() {
-            return invalid("border_color goes with border, the style of the sides".to_owned());
-        }
+        self.check_border()?;
         if let Some(horizontal) = &self.horizontal
             && !HORIZONTAL.contains(&horizontal.as_str())
         {
@@ -189,10 +217,156 @@ impl StylePatch {
                 VERTICAL.join(", ")
             ));
         }
+        if self.wrap_text == Some(true) && self.shrink_to_fit == Some(true) {
+            return invalid(
+                "wrap_text and shrink_to_fit are exclusive in Excel: write one of them".to_owned(),
+            );
+        }
+        for (what, value, largest, allowed) in [
+            ("indent", self.indent, 250, "from 0 to 250"),
+            (
+                "text_rotation",
+                self.text_rotation.filter(|&degrees| degrees != 255),
+                180,
+                "from 0 to 180 degrees, or 255 for vertical text",
+            ),
+            (
+                "reading_order",
+                self.reading_order,
+                2,
+                "0 (from the content), 1 (left to right) or 2 (right to left)",
+            ),
+        ] {
+            if let Some(value) = value
+                && value > largest
+            {
+                return invalid(format!("{what} is {allowed}, not {value}"));
+            }
+        }
         if let Some(code) = &self.number_format {
             check_number_format(code)?;
         }
         Ok(())
+    }
+
+    /// The five sides of the border and the keys that write them.
+    fn side_keys(&self) -> [SideKeys<'_>; 5] {
+        let side = |style_key, style, color_key, color, all| SideKeys {
+            style_key,
+            style,
+            color_key,
+            color,
+            all,
+        };
+        [
+            side(
+                "border_left",
+                &self.border_left,
+                "border_left_color",
+                &self.border_left_color,
+                true,
+            ),
+            side(
+                "border_right",
+                &self.border_right,
+                "border_right_color",
+                &self.border_right_color,
+                true,
+            ),
+            side(
+                "border_top",
+                &self.border_top,
+                "border_top_color",
+                &self.border_top_color,
+                true,
+            ),
+            side(
+                "border_bottom",
+                &self.border_bottom,
+                "border_bottom_color",
+                &self.border_bottom_color,
+                true,
+            ),
+            side(
+                "border_diagonal",
+                &self.border_diagonal,
+                "border_diagonal_color",
+                &self.border_diagonal_color,
+                false,
+            ),
+        ]
+    }
+
+    /// The sides of the border an edit writes (left, right, top, bottom,
+    /// diagonal), each with its style and its colour, `None` for automatic.
+    /// A side's own style wins over `border`, which does not write the
+    /// diagonal; a side's own colour over `border_color`.
+    pub(crate) fn border_sides(&self) -> [Option<(&str, Option<&str>)>; 5] {
+        self.side_keys().map(|side| {
+            let all = self.border.as_deref().filter(|_| side.all);
+            let style = side.style.as_deref().or(all)?;
+            Some((
+                style,
+                side.color.as_deref().or(self.border_color.as_deref()),
+            ))
+        })
+    }
+
+    fn check_border(&self) -> Result<()> {
+        let invalid = |message: String| Err(Error::InvalidArgument(message));
+        let styles = std::iter::once(("border", &self.border))
+            .chain(self.side_keys().map(|side| (side.style_key, side.style)));
+        for (key, style) in styles {
+            if let Some(style) = style
+                && !BORDER_STYLES.contains(&style.as_str())
+            {
+                return invalid(format!(
+                    "{style:?} is not a border style ({key}): write one of {}",
+                    BORDER_STYLES.join(", ")
+                ));
+            }
+        }
+        let colors = std::iter::once(("border_color", &self.border_color))
+            .chain(self.side_keys().map(|side| (side.color_key, side.color)));
+        for (key, color) in colors {
+            if let Some(color) = color {
+                argb(color, key)?;
+            }
+        }
+        let written = self.border_sides();
+        if self.border_color.is_some() && written.iter().all(Option::is_none) {
+            return invalid(
+                "border_color goes with border, the style of the sides, or with the style of a side such as border_bottom"
+                    .to_owned(),
+            );
+        }
+        for (side, written) in self.side_keys().into_iter().zip(written) {
+            if side.color.is_some() && written.is_none() {
+                return invalid(format!(
+                    "{} goes with {}, the style of that side{}",
+                    side.color_key,
+                    side.style_key,
+                    if side.all { " (or with border)" } else { "" }
+                ));
+            }
+        }
+        if let Some(style) = &self.border_diagonal
+            && style != "none"
+            && self.border_diagonal_up != Some(true)
+            && self.border_diagonal_down != Some(true)
+        {
+            return invalid(
+                "a diagonal border goes with a direction: border_diagonal_up or border_diagonal_down"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn touches_border(&self) -> bool {
+        self.border_sides().iter().any(Option::is_some)
+            || self.border_diagonal_up.is_some()
+            || self.border_diagonal_down.is_some()
     }
 
     fn touches_font(&self) -> bool {
@@ -206,7 +380,13 @@ impl StylePatch {
     }
 
     fn touches_alignment(&self) -> bool {
-        self.horizontal.is_some() || self.vertical.is_some() || self.wrap_text.is_some()
+        self.horizontal.is_some()
+            || self.vertical.is_some()
+            || self.wrap_text.is_some()
+            || self.shrink_to_fit.is_some()
+            || self.indent.is_some()
+            || self.text_rotation.is_some()
+            || self.reading_order.is_some()
     }
 }
 
@@ -474,14 +654,14 @@ impl StyleEditor<'_> {
             xf.tag.set("fillId", Some(&id.to_string()));
             xf.tag.set("applyFill", Some("1"));
         }
-        if let Some(style) = &patch.border {
+        if patch.touches_border() {
             let borders = self.styles.list(StyleList::Borders);
             let current = xf.tag.u32("borderId").unwrap_or(0) as usize;
             let mut border = borders
                 .get(current)
                 .cloned()
                 .unwrap_or_else(|| self.element("border"));
-            self.patch_border(&mut border, style, patch.border_color.as_deref());
+            self.patch_border(&mut border, patch);
             let id = self.record(StyleList::Borders, border);
             xf.tag.set("borderId", Some(&id.to_string()));
             xf.tag.set("applyBorder", Some("1"));
@@ -497,10 +677,48 @@ impl StyleEditor<'_> {
             if let Some(vertical) = &patch.vertical {
                 alignment.tag.set("vertical", Some(vertical));
             }
+            // Excel's dialog makes the two exclusive: one written on takes
+            // the other off.
             if let Some(wrap) = patch.wrap_text {
                 alignment.tag.set("wrapText", wrap.then_some("1"));
+                if wrap {
+                    alignment.tag.set("shrinkToFit", None);
+                }
             }
-            place_child(&mut xf, alignment, &XF_ORDER);
+            if let Some(shrink) = patch.shrink_to_fit {
+                alignment.tag.set("shrinkToFit", shrink.then_some("1"));
+                if shrink {
+                    alignment.tag.set("wrapText", None);
+                }
+            }
+            // A part at its default is not written, as Excel does not.
+            for (name, set) in [
+                ("indent", patch.indent),
+                ("textRotation", patch.text_rotation),
+                ("readingOrder", patch.reading_order),
+            ] {
+                if let Some(value) = set {
+                    alignment
+                        .tag
+                        .set(name, (value != 0).then(|| value.to_string()).as_deref());
+                }
+            }
+            // An indent shows with a left, right or distributed alignment: a
+            // general one becomes left, as Excel's Increase Indent makes it.
+            if patch.indent.is_some_and(|indent| indent > 0)
+                && patch.horizontal.is_none()
+                && matches!(
+                    alignment.tag.get("horizontal").as_deref(),
+                    None | Some("general")
+                )
+            {
+                alignment.tag.set("horizontal", Some("left"));
+            }
+            if alignment.tag.attributes_except(&[]).is_empty() && alignment.children.is_empty() {
+                remove_child(&mut xf, "alignment");
+            } else {
+                place_child(&mut xf, alignment, &XF_ORDER);
+            }
             xf.tag.set("applyAlignment", Some("1"));
         }
         if let Some(code) = &patch.number_format {
@@ -582,14 +800,20 @@ impl StyleEditor<'_> {
         fill
     }
 
-    /// The four sides of `border` in `style`, of `color` or automatic.
-    fn patch_border(&self, border: &mut Element, style: &str, color: Option<&str>) {
-        for sides in [
+    /// The sides of `border` the patch writes, each in its style, of its
+    /// colour or automatic; the diagonal's directions.
+    fn patch_border(&self, border: &mut Element, patch: &StylePatch) {
+        let sides = [
             ["left", "start"],
             ["right", "end"],
             ["top", "top"],
             ["bottom", "bottom"],
-        ] {
+            ["diagonal", "diagonal"],
+        ];
+        for (sides, written) in sides.into_iter().zip(patch.border_sides()) {
+            let Some((style, color)) = written else {
+                continue;
+            };
             let local = sides
                 .into_iter()
                 .find(|local| border.child(local).is_some())
@@ -608,6 +832,19 @@ impl StyleEditor<'_> {
                 side.children.push(Node::Element(element));
             }
             place_child(border, side, &BORDER_ORDER);
+        }
+        // A cleared diagonal keeps no direction, which a later diagonal would
+        // draw again; a direction the same call names is written.
+        let cleared = patch.border_diagonal.as_deref() == Some("none");
+        for (name, set) in [
+            ("diagonalUp", patch.border_diagonal_up),
+            ("diagonalDown", patch.border_diagonal_down),
+        ] {
+            match set {
+                Some(on) => border.tag.set(name, on.then_some("1")),
+                None if cleared => border.tag.set(name, None),
+                None => {}
+            }
         }
     }
 }

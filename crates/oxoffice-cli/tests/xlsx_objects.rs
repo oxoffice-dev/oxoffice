@@ -2,6 +2,7 @@
 //! tables, validations and conditional formats; a refusal writes nothing.
 
 use std::fs;
+use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -23,6 +24,16 @@ fn oxoffice(args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("oxoffice runs")
+}
+
+fn styles_of(workbook: &PathBuf) -> String {
+    let mut zip = zip::ZipArchive::new(Cursor::new(fs::read(workbook).unwrap())).unwrap();
+    let mut text = String::new();
+    zip.by_name("xl/styles.xml")
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    text
 }
 
 fn json_of(args: &[&str]) -> Value {
@@ -55,7 +66,8 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
           {"table_total": "Sales", "column": "Quantity", "function": "average"},
           {"validation": "D2:D9", "type": "whole", "between": [0, 500], "error_title": "Range"},
           {"conditional_format": "B2:B3", "rule": "cellIs", "operator": "lessThan",
-           "value": "0", "style": {"bold": true, "fill": "FFC7CE"}},
+           "value": "0", "style": {"bold": true, "fill": "FFC7CE",
+                                   "border_bottom": "thin", "border_bottom_color": "C00000"}},
           {"conditional_format": "B2:B3", "rule": "iconSet", "icons": "3Arrows", "thresholds": [40, 70]}
         ]"#,
     )
@@ -92,6 +104,11 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
     assert_eq!(objects["conditional_formats"][1]["icons"], "3Arrows");
     assert_eq!(objects["conditional_formats"][1]["thresholds"][1], "70");
     assert_eq!(objects["conditional_formats"][0]["style"]["fill"], "FFC7CE");
+    // One side of the border, as a cell's style takes it.
+    assert!(
+        styles_of(&edited)
+            .contains(r#"<border><bottom style="thin"><color rgb="FFC00000"/></bottom></border>"#)
+    );
     let text = oxoffice(&["tables", edited.to_str().unwrap()]);
     assert!(String::from_utf8_lossy(&text.stdout).starts_with("Sales (Data!A1:B4, totals row)"));
 

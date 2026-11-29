@@ -401,7 +401,10 @@ enum Command {
     /// {"range": "A1:F1", "style": {"bold": true, "fill":
     /// "FFFF00"}} changes parts of the style (bold, italic, underline,
     /// strike, font_name, font_size, font_color, fill, border, border_color,
-    /// horizontal, vertical, wrap_text, number_format); {"range": "C2:C8",
+    /// border_left, border_right, border_top, border_bottom, border_diagonal
+    /// (each with _color; border_diagonal_up, border_diagonal_down),
+    /// horizontal, vertical, wrap_text, shrink_to_fit, indent, text_rotation,
+    /// reading_order, number_format); {"range": "C2:C8",
     /// "number_format": "0.00"} sets the number format; {"range": "A20:B30",
     /// "clear": "contents"} clears contents, formats or all. A style of a
     /// range of cells writes at most 1,000,000 of them, of whole rows at most

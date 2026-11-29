@@ -95,7 +95,7 @@ enum Operation {
     },
     Style {
         range: String,
-        patch: StylePatch,
+        patch: Box<StylePatch>,
     },
     Clear {
         range: String,
@@ -460,17 +460,17 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
             "style" => (
                 Operation::Style {
                     range: text(entry, "range")?,
-                    patch: style(&entry["style"])?,
+                    patch: Box::new(style(&entry["style"])?),
                 },
                 &["sheet", "range", "style"],
             ),
             "number_format" => (
                 Operation::Style {
                     range: text(entry, "range")?,
-                    patch: StylePatch {
+                    patch: Box::new(StylePatch {
                         number_format: Some(text(entry, "number_format")?),
                         ..StylePatch::default()
-                    },
+                    }),
                 },
                 &["sheet", "range", "number_format"],
             ),
@@ -671,23 +671,48 @@ fn style(value: &Value) -> std::result::Result<StylePatch, String> {
             "underline" => patch.underline = flag(parts, key)?,
             "strike" => patch.strike = flag(parts, key)?,
             "wrap_text" => patch.wrap_text = flag(parts, key)?,
+            "shrink_to_fit" => patch.shrink_to_fit = flag(parts, key)?,
+            "indent" => patch.indent = Some(whole(parts, key)?),
+            "text_rotation" => patch.text_rotation = Some(whole(parts, key)?),
+            "reading_order" => patch.reading_order = Some(whole(parts, key)?),
+            "border_diagonal_up" => patch.border_diagonal_up = flag(parts, key)?,
+            "border_diagonal_down" => patch.border_diagonal_down = flag(parts, key)?,
             "font_size" => patch.font_size = Some(number(parts, key)?),
             "font_name" => patch.font_name = Some(text(parts, key)?),
             "font_color" => patch.font_color = Some(text(parts, key)?),
             "fill" => patch.fill = Some(text(parts, key)?),
             "border" => patch.border = Some(text(parts, key)?),
             "border_color" => patch.border_color = Some(text(parts, key)?),
+            "border_left" => patch.border_left = Some(text(parts, key)?),
+            "border_right" => patch.border_right = Some(text(parts, key)?),
+            "border_top" => patch.border_top = Some(text(parts, key)?),
+            "border_bottom" => patch.border_bottom = Some(text(parts, key)?),
+            "border_diagonal" => patch.border_diagonal = Some(text(parts, key)?),
+            "border_left_color" => patch.border_left_color = Some(text(parts, key)?),
+            "border_right_color" => patch.border_right_color = Some(text(parts, key)?),
+            "border_top_color" => patch.border_top_color = Some(text(parts, key)?),
+            "border_bottom_color" => patch.border_bottom_color = Some(text(parts, key)?),
+            "border_diagonal_color" => patch.border_diagonal_color = Some(text(parts, key)?),
             "horizontal" => patch.horizontal = Some(text(parts, key)?),
             "vertical" => patch.vertical = Some(text(parts, key)?),
             "number_format" => patch.number_format = Some(text(parts, key)?),
             other => {
                 return Err(format!(
-                    "{other} is not a part of a style: bold, italic, underline, strike, font_name, font_size, font_color, fill, border, border_color, horizontal, vertical, wrap_text or number_format"
+                    "{other} is not a part of a style: bold, italic, underline, strike, font_name, font_size, font_color, fill, border, border_color, border_left, border_right, border_top, border_bottom, border_diagonal (each with _color; border_diagonal_up, border_diagonal_down), horizontal, vertical, wrap_text, shrink_to_fit, indent, text_rotation, reading_order or number_format"
                 ));
             }
         }
     }
     Ok(patch)
+}
+
+/// A whole number from 0; the range of each part is the style's own message.
+fn whole(entry: &Map<String, Value>, key: &str) -> std::result::Result<u32, String> {
+    match entry.get(key).and_then(Value::as_i64) {
+        Some(number) if number < 0 => Err(format!("{key} is a whole number from 0, not {number}")),
+        Some(number) => Ok(u32::try_from(number).unwrap_or(u32::MAX)),
+        None => Err(format!("{key} is a whole number")),
+    }
 }
 
 fn number(entry: &Map<String, Value>, key: &str) -> std::result::Result<f64, String> {
@@ -980,12 +1005,12 @@ mod tests {
             operations[6],
             &Operation::Style {
                 range: "A1:F1".to_owned(),
-                patch: StylePatch {
+                patch: Box::new(StylePatch {
                     bold: Some(true),
                     fill: Some("FFFF00".to_owned()),
                     font_size: Some(12.0),
                     ..StylePatch::default()
-                }
+                })
             }
         );
         assert_eq!(

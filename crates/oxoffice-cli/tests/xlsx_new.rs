@@ -414,6 +414,9 @@ fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
             {"cell": "C3", "date": "2026-01-05T08:30"},
             {"range": "C1:C3", "style": {"bold": true, "fill": "FFFF00"}},
             {"range": "C1", "number_format": "0.00"},
+            {"range": "C2", "style": {
+                "border_bottom": "thin", "border_bottom_color": "C00000", "indent": 2,
+            }},
             {"range": "A1:A2", "clear": "contents"},
         ])
         .to_string(),
@@ -434,6 +437,18 @@ fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
     assert_eq!(
         (c1["text"].clone(), c1["style"]["font"]["bold"].clone()),
         (json!("3.00"), json!(true))
+    );
+    // One side and an indent (which makes the general alignment left).
+    let c2 = read.iter().find(|cell| cell["ref"] == "C2").unwrap();
+    assert_eq!(c2["style"]["border"]["bottom"]["style"], "thin");
+    assert_eq!(c2["style"]["border"]["bottom"]["color"]["rgb"], "C00000");
+    assert_eq!(c2["style"]["border"]["top"]["style"], "none");
+    assert_eq!(
+        (
+            c2["style"]["alignment"]["indent"].clone(),
+            c2["style"]["alignment"]["horizontal"].clone()
+        ),
+        (json!(2), json!("left"))
     );
     let c3 = read.iter().find(|cell| cell["ref"] == "C3").unwrap();
     assert_eq!(c3["text"], json!("2026-01-05 08:30:00"));

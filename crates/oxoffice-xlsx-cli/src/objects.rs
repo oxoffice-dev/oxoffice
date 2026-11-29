@@ -91,7 +91,7 @@ pub(crate) enum ObjectOp {
     AddConditionalFormat {
         range: String,
         rule: Rule,
-        style: StylePatch,
+        style: Box<StylePatch>,
     },
     RemoveConditionalFormat {
         range: String,
@@ -174,10 +174,18 @@ fn style(entry: &Entry) -> std::result::Result<StylePatch, String> {
             "fill" => patch.fill = Some(text(parts, key)?),
             "border" => patch.border = Some(text(parts, key)?),
             "border_color" => patch.border_color = Some(text(parts, key)?),
+            "border_left" => patch.border_left = Some(text(parts, key)?),
+            "border_right" => patch.border_right = Some(text(parts, key)?),
+            "border_top" => patch.border_top = Some(text(parts, key)?),
+            "border_bottom" => patch.border_bottom = Some(text(parts, key)?),
+            "border_left_color" => patch.border_left_color = Some(text(parts, key)?),
+            "border_right_color" => patch.border_right_color = Some(text(parts, key)?),
+            "border_top_color" => patch.border_top_color = Some(text(parts, key)?),
+            "border_bottom_color" => patch.border_bottom_color = Some(text(parts, key)?),
             "number_format" => patch.number_format = Some(text(parts, key)?),
             other => {
                 return Err(format!(
-                    "{other} is not a part of a conditional format's style: bold, italic, underline, strike, font_color, fill, border, border_color, number_format"
+                    "{other} is not a part of a conditional format's style: bold, italic, underline, strike, font_color, fill, border, border_color, border_left, border_right, border_top, border_bottom (each with _color), number_format"
                 ));
             }
         }
@@ -454,7 +462,7 @@ pub(crate) fn parse(
         "conditional_format" => ObjectOp::AddConditionalFormat {
             range: text(entry, "conditional_format")?,
             rule: conditional_rule(entry)?,
-            style: style(entry)?,
+            style: Box::new(style(entry)?),
         },
         _ => ObjectOp::RemoveConditionalFormat {
             range: text(entry, "remove_conditional_format")?,
@@ -532,7 +540,7 @@ impl ObjectOp {
             ObjectOp::SetValidation { range, rule } => sheet.set_validation(range, rule.clone()),
             ObjectOp::RemoveValidation(range) => sheet.remove_validation(range),
             ObjectOp::AddConditionalFormat { range, rule, style } => {
-                sheet.add_conditional_format(range, rule.clone(), style.clone())
+                sheet.add_conditional_format(range, rule.clone(), (**style).clone())
             }
             ObjectOp::RemoveConditionalFormat { range, priority } => {
                 sheet.remove_conditional_format(range, *priority)

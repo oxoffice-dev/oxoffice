@@ -1447,8 +1447,13 @@ impl PyWorksheet {
     #[pyo3(signature = (
         range, *, bold = None, italic = None, underline = None, strike = None,
         font_name = None, font_size = None, font_color = None, fill = None,
-        border = None, border_color = None, horizontal = None, vertical = None,
-        wrap_text = None, number_format = None
+        border = None, border_color = None, border_left = None, border_right = None,
+        border_top = None, border_bottom = None, border_diagonal = None,
+        border_left_color = None, border_right_color = None, border_top_color = None,
+        border_bottom_color = None, border_diagonal_color = None,
+        border_diagonal_up = None, border_diagonal_down = None,
+        horizontal = None, vertical = None, wrap_text = None, shrink_to_fit = None,
+        indent = None, text_rotation = None, reading_order = None, number_format = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn set_style(
@@ -1465,14 +1470,47 @@ impl PyWorksheet {
         fill: Option<String>,
         border: Option<String>,
         border_color: Option<String>,
+        border_left: Option<String>,
+        border_right: Option<String>,
+        border_top: Option<String>,
+        border_bottom: Option<String>,
+        border_diagonal: Option<String>,
+        border_left_color: Option<String>,
+        border_right_color: Option<String>,
+        border_top_color: Option<String>,
+        border_bottom_color: Option<String>,
+        border_diagonal_color: Option<String>,
+        border_diagonal_up: Option<bool>,
+        border_diagonal_down: Option<bool>,
         horizontal: Option<String>,
         vertical: Option<String>,
         wrap_text: Option<bool>,
+        shrink_to_fit: Option<bool>,
+        indent: Option<i64>,
+        text_rotation: Option<i64>,
+        reading_order: Option<i64>,
         number_format: Option<String>,
     ) -> PyResult<()> {
         let font_size = font_size
             .map(|size| number_argument(size, "font_size", "points"))
             .transpose()?;
+        // The range of each is the style's own message.
+        let whole = |name: &str, value: Option<i64>| -> PyResult<Option<u32>> {
+            value
+                .map(|value| match u32::try_from(value) {
+                    Ok(value) => Ok(value),
+                    Err(_) if value < 0 => Err(PyValueError::new_err(format!(
+                        "{name} is a whole number from 0, not {value}"
+                    ))),
+                    Err(_) => Ok(u32::MAX),
+                })
+                .transpose()
+        };
+        let (indent, text_rotation, reading_order) = (
+            whole("indent", indent)?,
+            whole("text_rotation", text_rotation)?,
+            whole("reading_order", reading_order)?,
+        );
         let patch = StylePatch {
             bold,
             italic,
@@ -1484,9 +1522,25 @@ impl PyWorksheet {
             fill,
             border,
             border_color,
+            border_left,
+            border_right,
+            border_top,
+            border_bottom,
+            border_diagonal,
+            border_left_color,
+            border_right_color,
+            border_top_color,
+            border_bottom_color,
+            border_diagonal_color,
+            border_diagonal_up,
+            border_diagonal_down,
             horizontal,
             vertical,
             wrap_text,
+            shrink_to_fit,
+            indent,
+            text_rotation,
+            reading_order,
             number_format,
         };
         self.edit(py, |sheet| sheet.set_style(range, &patch))
@@ -2128,7 +2182,10 @@ impl PyWorksheet {
         equal = false, colors = None, color = None, icons = None, thresholds = None,
         threshold_type = "percent".to_owned(), reverse = false, show_value = true, bold = None, italic = None,
         underline = None, strike = None, font_color = None, fill = None,
-        border = None, border_color = None, number_format = None
+        border = None, border_color = None, border_left = None, border_right = None,
+        border_top = None, border_bottom = None, border_left_color = None,
+        border_right_color = None, border_top_color = None, border_bottom_color = None,
+        number_format = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn add_conditional_format(
@@ -2161,6 +2218,14 @@ impl PyWorksheet {
         fill: Option<String>,
         border: Option<String>,
         border_color: Option<String>,
+        border_left: Option<String>,
+        border_right: Option<String>,
+        border_top: Option<String>,
+        border_bottom: Option<String>,
+        border_left_color: Option<String>,
+        border_right_color: Option<String>,
+        border_top_color: Option<String>,
+        border_bottom_color: Option<String>,
         number_format: Option<String>,
     ) -> PyResult<()> {
         let rule = objects::RuleArgs {
@@ -2199,6 +2264,16 @@ impl PyWorksheet {
             fill,
             border,
             border_color,
+            objects::BorderSides {
+                left: border_left,
+                right: border_right,
+                top: border_top,
+                bottom: border_bottom,
+                left_color: border_left_color,
+                right_color: border_right_color,
+                top_color: border_top_color,
+                bottom_color: border_bottom_color,
+            },
             number_format,
         );
         self.edit(py, |sheet| sheet.add_conditional_format(range, rule, style))
