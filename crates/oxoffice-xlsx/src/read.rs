@@ -285,6 +285,12 @@ pub(crate) fn holds_content(cell: &CT_Cell) -> bool {
         || cell.value().is_some_and(|value| !value.is_empty())
 }
 
+/// Whether a cell is written with a style of its own: a record other than
+/// the default one, whatever it holds.
+pub(crate) fn holds_style(cell: &CT_Cell) -> bool {
+    cell.s() != 0
+}
+
 /// The serial of an ISO 8601 date, time or both (`t="d"`): `2026-09-01`,
 /// `2026-09-01T08:30:00.250`, `08:30`; a zone (`Z`, `+02:00`) is ignored, the
 /// wall clock kept.
@@ -585,7 +591,7 @@ impl<'a> SheetReader<'a> {
     fn used_range(&self) -> Result<Option<CellRange>> {
         let entry = self.sheet.entry();
         lazy(&entry.used, &entry.part, || {
-            self.read_used_range().map_err(|error| match error {
+            self.read_used_range(false).map_err(|error| match error {
                 Error::MalformedPart { message, .. } => message,
                 error => error.to_string(),
             })
@@ -593,11 +599,22 @@ impl<'a> SheetReader<'a> {
         .copied()
     }
 
-    fn read_used_range(&self) -> Result<Option<CellRange>> {
+    /// The used range, or with `styled` the smallest range holding every
+    /// cell with a value, a formula or a style of its own; the second is
+    /// read at each call.
+    fn used_extent(&self, styled: bool) -> Result<Option<CellRange>> {
+        if styled {
+            self.read_used_range(true)
+        } else {
+            self.used_range()
+        }
+    }
+
+    fn read_used_range(&self, styled: bool) -> Result<Option<CellRange>> {
         let mut used: Option<CellRange> = None;
         for (number, row) in self.rows(0, u32::MAX)? {
             for (column, cell) in columns(&row) {
-                if holds_content(cell) {
+                if holds_content(cell) || (styled && holds_style(cell)) {
                     let address = CellRef::new(number, column);
                     used = Some(match used {
                         Some(range) => CellRange::new(
@@ -616,11 +633,11 @@ impl<'a> SheetReader<'a> {
     }
 
     /// The rectangle a reference names, whole rows and columns clipped to
-    /// the used range.
-    fn rectangle(&self, reference: &str) -> Result<Option<CellRange>> {
+    /// the used range (with `styled`, the one that holds styled cells too).
+    fn rectangle(&self, reference: &str, styled: bool) -> Result<Option<CellRange>> {
         let reference = Reference::parse(reference)?;
         let used = if reference.is_whole() {
-            self.used_range()?
+            self.used_extent(styled)?
         } else {
             None
         };
@@ -653,8 +670,9 @@ impl<'a> SheetReader<'a> {
         Ok((values, formulas))
     }
 
-    /// The cells of `range` with a value or a formula, row by row.
-    fn cells(&self, range: CellRange) -> Result<Vec<Cell>> {
+    /// The cells of `range` with a value or a formula, row by row; with
+    /// `styled`, those written with a style of their own and no value too.
+    fn cells(&self, range: CellRange, styled: bool) -> Result<Vec<Cell>> {
         let mut cells = Vec::new();
         for (number, row) in self.rows(range.first.row, range.last.row)? {
             let mut written = columns(&row);
@@ -662,7 +680,8 @@ impl<'a> SheetReader<'a> {
             let ranges = self.ranges.in_row(number);
             for (column, cell) in written {
                 let address = CellRef::new(number, column);
-                if range.contains(address) && holds_content(cell) {
+                if range.contains(address) && (holds_content(cell) || (styled && holds_style(cell)))
+                {
                     cells.push(self.cell(address, Some(&row), Some(cell), ranges.find(column))?);
                 }
             }
@@ -783,7 +802,7 @@ impl<'a> Worksheet<'a> {
     /// has no value.
     pub fn values(&self, range: &str) -> Result<Vec<Vec<Value>>> {
         let reader = self.reader()?;
-        let Some(range) = reader.rectangle(range)? else {
+        let Some(range) = reader.rectangle(range, false)? else {
             return Ok(Vec::new());
         };
         let height = range.last.row - range.first.row + 1;
@@ -810,22 +829,45 @@ impl<'a> Worksheet<'a> {
     /// used range as [`Worksheet::values`] reads them; `None` when they meet
     /// no used cell.
     pub fn range(&self, range: &str) -> Result<Option<CellRange>> {
-        self.reader()?.rectangle(range)
+        self.reader()?.rectangle(range, false)
+    }
+
+    /// The rectangle `range` names, whole rows and columns clipped to
+    /// [`Worksheet::used_range_including_styled`] as
+    /// [`Worksheet::cells_including_styled`] reads them.
+    pub fn range_including_styled(&self, range: &str) -> Result<Option<CellRange>> {
+        self.reader()?.rectangle(range, true)
     }
 
     /// The cells of `range` that hold a value or a formula, row by row; the
     /// range is read as [`Worksheet::values`] reads it.
     pub fn cells(&self, range: &str) -> Result<Vec<Cell>> {
         let reader = self.reader()?;
-        match reader.rectangle(range)? {
-            Some(range) => reader.cells(range),
+        match reader.rectangle(range, false)? {
+            Some(range) => reader.cells(range, false),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// The cells of `range` that hold a value or a formula, and those the
+    /// sheet writes with a style of its own and no value (a bordered empty
+    /// table body), row by row. A cell with a style of its own is one
+    /// written with a style record other than 0: a cell the sheet does not
+    /// write, even under a styled row or column, is not listed (see
+    /// [`Worksheet::row_dimensions`] and [`Worksheet::column_dimensions`]
+    /// for those). Whole rows and columns are clipped to
+    /// [`Worksheet::used_range_including_styled`].
+    pub fn cells_including_styled(&self, range: &str) -> Result<Vec<Cell>> {
+        let reader = self.reader()?;
+        match reader.rectangle(range, true)? {
+            Some(range) => reader.cells(range, true),
             None => Ok(Vec::new()),
         }
     }
 
     /// The cells of `range` that hold a value or a formula, row by row.
     pub(crate) fn cells_in(&self, range: CellRange) -> Result<Vec<Cell>> {
-        self.reader()?.cells(range)
+        self.reader()?.cells(range, false)
     }
 
     /// The values of the cells of `columns` in the rows `first..=last`
@@ -848,6 +890,19 @@ impl<'a> Worksheet<'a> {
             return Ok(None);
         }
         self.reader()?.used_range()
+    }
+
+    /// The smallest range holding every cell with a value, a formula or a
+    /// style of its own (see [`Worksheet::cells_including_styled`]), as
+    /// Excel's `UsedRange` and openpyxl's `dimensions` read a sheet: a
+    /// bordered empty table body is in it. [`Worksheet::used_range`] stays
+    /// the range of the values. Not stored: read at each call. `None` for a
+    /// sheet without such a cell.
+    pub fn used_range_including_styled(&self) -> Result<Option<CellRange>> {
+        if self.kind() != SheetKind::Worksheet {
+            return Ok(None);
+        }
+        self.reader()?.used_extent(true)
     }
 
     /// The merged ranges, in the order written; none for a sheet that holds

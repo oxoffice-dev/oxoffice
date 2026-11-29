@@ -56,10 +56,11 @@ built by the `oxoffice-cli` crate.
   values, formulas, merges and comments.
 - `oxoffice xlsx csv FILE [--sheet S] [--raw] [--delimiter C] [--bom] [-o OUT]`:
   one sheet as CSV, displayed texts or stored values.
-- `oxoffice xlsx cells FILE RANGE [--sheet S] [--json]`: the cells of a range
+- `oxoffice xlsx cells FILE RANGE [--sheet S] [--styled] [--json]`: the cells of a range
   (`B3`, `A1:C10`, `A:C`, `2:5`, `'Q1 data'!B3`) with their formulas; the JSON
   adds the stored formula, its kind and range, the number format and the
-  resolved style.
+  resolved style. `--styled` lists the cells that carry a style and no value
+  too (a bordered empty table body); a styled row or column is in `grid`.
 - `oxoffice xlsx comments FILE [--sheet S]... [--json]`: notes and comment
   threads with their replies.
 - `oxoffice xlsx grid FILE [--sheet S]... [--json]`: the column widths (in
