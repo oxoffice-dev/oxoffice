@@ -1,11 +1,11 @@
 {
   "file": "google/budget.xlsx",
-  "reason": "header advances and positions in whole points before the document scale, lines clipped by their page part drawn",
+  "reason": "header sections start on whole points before the scale, plain left one point in; nudge, rise and strike scaled",
   "resources": "e8a2fa5eefd6fa53bbb573151aeaa65e9b82c55fe40665691046c84dc76950eb",
   "outline_and_tags": "cab5ff2a304a79fb88aea92982cfd862e9772946f181aecbd84f6bb3603268ce",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
-    {"page": 1, "pixels": "a1481112cc22f43099317512fa4321f5dae07fa84e25a8e12703133d267c0179", "content": "3a6b50d4b396b443fb27b3206f45b8596b68602be10f5c45a3a091d28d65b9f0", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"},
+    {"page": 1, "pixels": "6123e1f28b6128704492eb07bee299449d846e970fd805d98b2a4bc9f682a52e", "content": "755d21e39ee762719ddbe09f0fb1f9eb873020092fe4f45e8a27738273adcb47", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"},
     {"page": 2, "pixels": "36098d05b75cb10c48f5bb0eb6b6413d43a05bcaa091689a4a466eeb75e2e756", "content": "d318c0ba53be1dc82506a806c54bf9293d85289d69ffe1dd2f677aebb5f5a790", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"},
     {"page": 3, "pixels": "f2f868c64ee0ae9d89f90bcb737e7738c7aec830f16b1e32ee2b4e90d6eaf6fc", "content": "71bafc153d492a29af4be73d19797141b44c3a9e388abb63f2ee65df4ee099b0", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "951f0108f0a15341576ebcb7b378004ba0e045a504ea0b1ce59c46e2d1f84f83"}
   ]

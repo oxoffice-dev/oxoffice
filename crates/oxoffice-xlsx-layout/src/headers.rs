@@ -437,13 +437,14 @@ impl HeaderFooterDecorator {
             for (_, _, pitch, rise) in &laid_lines {
                 // A line's baseline sits `rise` above its bottom; the export
                 // draws the lines of a section one point off a single line's.
-                let nudge = if multi {
-                    if header { -1.0 } else { 1.0 }
-                } else if header && styled {
-                    -1.0
-                } else {
-                    0.0
-                };
+                let nudge = scale
+                    * if multi {
+                        if header { -1.0 } else { 1.0 }
+                    } else if header && styled {
+                        -1.0
+                    } else {
+                        0.0
+                    };
                 baselines.push(top + pitch - rise + nudge);
                 top += pitch;
             }
@@ -456,12 +457,18 @@ impl HeaderFooterDecorator {
             }
             for ((laid, width, _, _), baseline) in laid_lines.into_iter().zip(baselines) {
                 // Where a section starts is worked out in whole points before the
-                // scale, as the glyphs are (`render-headers`: Right at 60 % starts at
-                // 489.0 = 815 * 0.6, Centre at 297.0 = 495 * 0.6).
+                // scale, as the glyphs are (`render-headers`: Left at 60 % starts at
+                // 108.6 = 181 * 0.6 from a margin of 108, Right at 489.0 = 815 * 0.6,
+                // Centre at 297.0 = 495 * 0.6; unscaled, Left starts at 51 from 50.4).
+                // A whole point that the division leaves a hair short is that point.
+                let whole = |points: f64| (points + 1e-9).floor();
                 let units = (width / scale).round();
+                // A plain line starts one point in; one with a style code or a line
+                // feed (several lines) starts on the whole point (`render-headers`).
+                let plain = if multi || styled { 0.0 } else { 1.0 };
                 let start = match side {
-                    'L' => left_edge,
-                    'R' => (right_edge / scale - 1.0 - units).floor() * scale,
+                    'L' => (whole(left_edge / scale) + plain) * scale,
+                    'R' => whole(right_edge / scale - 1.0 - units) * scale,
                     _ => ((left_edge + right_edge) / 2.0 / scale - units / 2.0).round() * scale,
                 };
                 let mut x = start;
@@ -471,13 +478,14 @@ impl HeaderFooterDecorator {
                         oxoffice_layout::Color::BLACK,
                         oxoffice_layout::Color::from_hex,
                     );
-                    let rise = if part.run.style.superscript {
-                        -(size * 0.43).round()
-                    } else if part.run.style.subscript {
-                        (size * 0.57).round()
-                    } else {
-                        0.0
-                    };
+                    let rise = scale
+                        * if part.run.style.superscript {
+                            -(part.base * 0.43).round()
+                        } else if part.run.style.subscript {
+                            (part.base * 0.57).round()
+                        } else {
+                            0.0
+                        };
                     let y = baseline + rise;
                     out.push(PositionedElement::Text(GlyphRun {
                         origin: Point { x, y },
@@ -529,7 +537,7 @@ impl HeaderFooterDecorator {
                         _ => {}
                     }
                     if part.run.style.strike {
-                        line(-(size * 0.3).round());
+                        line(-(part.base * 0.3).round() * scale);
                     }
                     x += part.width;
                 }
@@ -790,6 +798,7 @@ mod tests {
         let dated = laid("&L&D &T", "", None, Some("2027-03-04T08:09"));
         assert_eq!(baselines(&dated, "3/4/27 8:09").len(), 1);
     }
+
     /// A header or footer that the document's scale shrinks keeps the advances of the size
     /// it has before the scale (whole points, then scaled: Excel's export of Calibri 6.6 at
     /// 60 % moves by multiples of 0.6), so its spaces keep their width, and no line height
@@ -833,6 +842,55 @@ mod tests {
                 "{percent} %: {:?}",
                 layout.diagnostics
             );
+        }
+    }
+
+    /// A header or footer is placed on whole points before the scale, then scaled (Excel's
+    /// export of `render-headers`: Right at 60 % starts at 815 * 0.6): the start of each
+    /// section, the line pitch, the baseline rise, the one point nudge of a section of
+    /// several lines and the lift of a superscript all shrink with it.
+    #[test]
+    fn a_scaled_header_is_placed_on_whole_points_before_the_scale() {
+        // Per cent, then: Left, Centre and Right of a plain header, its baseline; the two
+        // lines of a footer on the left (start, first baseline, pitch); the lift of a
+        // superscript.
+        let rows = [
+            (100, [51.0, 291.0, 537.0, 32.0], [50.0, 753.0, 14.0], -3.0),
+            (60, [50.4, 297.0, 546.6, 28.0], [49.8, 759.8, 8.4], -1.8),
+            (20, [50.2, 303.0, 557.0, 24.0], [50.0, 766.6, 2.8], -0.6),
+        ];
+        for (percent, header, footer, lift) in rows {
+            let setup = PageSetup {
+                scale: percent,
+                ..PageSetup::default()
+            };
+            let layout = laid_on(setup, "&LLeft&CCentre&RRight", "&LTwo\nlines&CA&X2&X", None);
+            let at = |text: &str| -> (f64, f64) {
+                layout.pages[0]
+                    .elements
+                    .iter()
+                    .find_map(|element| match element {
+                        PositionedElement::Text(run) if run.text == text => {
+                            Some((run.origin.x, run.origin.y))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{percent} %: {text:?} is drawn"))
+            };
+            let close = |name: &str, got: f64, want: f64| {
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "{percent} %: {name} {got}, not {want}"
+                );
+            };
+            close("Left", at("Left").0, header[0]);
+            close("Centre", at("Centre").0, header[1]);
+            close("Right", at("Right").0, header[2]);
+            close("header baseline", at("Left").1, header[3]);
+            close("footer start", at("Two").0, footer[0]);
+            close("footer baseline", at("Two").1, footer[1]);
+            close("footer pitch", at("lines").1 - at("Two").1, footer[2]);
+            close("superscript", at("2").1 - at("A").1, lift);
         }
     }
 }

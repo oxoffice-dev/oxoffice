@@ -480,13 +480,17 @@ written and waits for the answer of the question named.
   height, with the letters and numbers centred and a one-point frame round headings and cells. They take room.
 - **Header and footer (Q29).** Left, centre and right at the margins (centre rounded, right ending one point before the
   margin); the header's first baseline is 10 points under its margin for Calibri 11, a footer's last 4 above its
-  margin, lines 14 points apart; with scale-with-document the sizes scale and the positions do not (the glyphs
-  advance by whole points of the size before the scale, then scaled: Calibri 6.6 at 60 % moves by multiples of 0.6,
-  and the line height and the baseline rise are those of the size before the scale, times the scale, so no size the
-  scale makes is looked up); a header taller
+  margin, lines 14 points apart. With scale-with-document the sizes scale and the margins the header hangs from do
+  not; what hangs from them is placed on whole points before the scale and then scaled (`render-headers`, Calibri 6.6
+  at 60 %): the glyphs advance by whole points of the size before the scale, a section starts on a whole point (left
+  one point in for a plain line and on the point for a line with a style code or a line feed, right ending one point
+  before the margin), and the line height, the baseline rise, the one point nudge of a section of several lines and
+  the lift of a superscript are those of the size before the scale, times the scale, so no size the scale makes is
+  looked up. A header taller
   than the margin sits on the body's top edge (*proposed*). `&D` is `M/D/YY` and `&T` `H:MM` of the modified date. What
   stays open: the underline of a run after a space and the struck run sit differently in Excel (known entries), `&G`
-  is not drawn (a diagnostic).
+  is not drawn (a diagnostic), and a header or footer margin of 0 (`google/budget`: Excel draws the header and the
+  footer 13 points inside the page, the render on the edge).
 - **Anchors (Q33).** An object is placed by the cells of its anchor, whatever its kind (`editAs` is an editing hint):
   a hidden row under a two-cell object shortens it; the bottom edge is about one point higher in Excel when the end
   offset is over 7 points (not modelled, within the 1 point of the check). An object that a break cuts is drawn on every

@@ -674,7 +674,7 @@ file = "google/budget.xlsx"
 check = "reference-words"
 pages = [1]
 finding = "123 words, Excel has 135; only ours [\"Unsupported 42,384\", \"chart 85,384\"]; only in Excel [\"$180,000.00 63,451\", \"$185,000.00 63,428\", \"$190,000.00 63,406\", \"$195,000.00 63,383\", \"$200,000.00 63,360\", \"$205,000.00 63,338\", \"$210,000.00 63,315\", \"Q1 140,462\", \"Q2 203,462\", \"Q3 266,462\", \"Q4 328,462\", \"Spending 170,300\"]; 12 of 121 shared words off by over a point [\"1 422,592 Excel 423,579\", \"2027 NaN,9 Excel 106,22\", \"Change 612,100 Excel 611,100\", \"Confidential NaN,9 Excel 758,22\", \"Finance 84,592 Excel 84,579\", \"Operating NaN,9 Excel 36,22\", \"Page 402,592 Excel 403,579\", \"Prepared 36,592 Excel 36,579\", \"budget NaN,9 Excel 77,22\", \"by 73,592 Excel 73,579\", \"of 429,592 Excel 430,579\", \"on 643,100 Excel 642,100\"]"
-issue = 725 # the text of the chart: its axis labels and number formats (piece 5)
+issue = 725 # the text of the chart: its axis labels and number formats (piece 5); and a header and footer margin of 0, which Excel draws 13 points inside the page (the words of both, not understood yet: it needs a probe of a margin of 0 on the Mac)
 
 [[known]]
 file = "google/budget.xlsx"

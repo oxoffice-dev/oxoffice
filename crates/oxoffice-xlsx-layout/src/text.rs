@@ -1437,19 +1437,32 @@ mod tests {
         }
     }
 
-    /// An export page smaller than the sheet's paper shows a text only whole (Q27).
+    /// An export page smaller than the sheet's paper shows a text only whole (Q27), a text
+    /// cut by the cell of a neighbour as much as one that spills: what its own clip hides
+    /// does not make it fit.
     #[test]
     fn a_text_across_the_edge_of_a_smaller_export_page_is_left_out() {
         let plain = style(|_| {});
-        let at = |column| cell(column, LONG, &plain, ValueKind::Text);
-        let first = vec![cell("A1", "x", &plain, ValueKind::Text)];
-        for (cell_at, drawn) in [("A40", true), ("H40", false)] {
-            let texts = drawn_on(vec![(1, first.clone()), (8, vec![at(cell_at)])], &[], 1);
-            assert_eq!(
-                texts.iter().any(|shown| shown.text == LONG),
-                drawn,
-                "{cell_at}"
-            );
+        let text = |at, value: &str| cell(at, value, &plain, ValueKind::Text);
+        let blocked = format!("{LONG} {LONG} {LONG}");
+        let first = vec![text("A1", "x")];
+        for (name, cells, shown, drawn) in [
+            ("a text that fits", vec![text("A40", LONG)], LONG, true),
+            (
+                "a text across the edge",
+                vec![text("H40", LONG)],
+                LONG,
+                false,
+            ),
+            (
+                "a text cut by a neighbour, across the edge",
+                vec![text("F40", &blocked), text("H40", "n")],
+                &blocked,
+                false,
+            ),
+        ] {
+            let texts = drawn_on(vec![(1, first.clone()), (8, cells)], &[], 1);
+            assert_eq!(texts.iter().any(|t| t.text == shown), drawn, "{name}");
         }
     }
 }
