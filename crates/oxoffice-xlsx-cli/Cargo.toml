@@ -22,5 +22,5 @@ clap.workspace = true
 oxoffice-cli-support.workspace = true
 oxoffice-layout = { workspace = true, default-features = false }
 oxoffice-pdf.workspace = true
-oxoffice-xlsx = { workspace = true, features = ["digital-signatures", "render"] }
+oxoffice-xlsx = { workspace = true, features = ["agile-encryption", "digital-signatures", "render"] }
 serde_json.workspace = true

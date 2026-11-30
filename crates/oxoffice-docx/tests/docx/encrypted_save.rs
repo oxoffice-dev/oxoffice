@@ -1,0 +1,36 @@
+//! `Document::save_encrypted` refuses to replace the file the document was
+//! opened from, as `save` does, unless asked.
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn save_encrypted_refuses_the_file_the_document_was_opened_from_unless_asked() {
+    use std::fs;
+    use std::path::Path;
+
+    use oxoffice_docx::{Document, Error, SaveOptions};
+
+    let dir = std::env::temp_dir().join(format!("oxoffice-docx-encrypted-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("report.docx");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/word/report.docx");
+    fs::copy(source, &path).unwrap();
+    let before = fs::read(&path).unwrap();
+    let document = Document::open(&path).unwrap();
+    assert!(matches!(
+        document.save_encrypted(&path, "secret"),
+        Err(Error::OverwritesSource { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    document
+        .save_encrypted_with_options(
+            &path,
+            "secret",
+            SaveOptions {
+                overwrite_source: true,
+            },
+        )
+        .unwrap();
+    assert!(Document::open_encrypted(&path, "secret").is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}

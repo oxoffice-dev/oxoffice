@@ -15,6 +15,7 @@ mod corpus;
 mod document_merging;
 mod element_extents;
 mod embedded;
+mod encrypted_save;
 mod entities;
 mod equivalent_writings;
 mod fields_and_toc;

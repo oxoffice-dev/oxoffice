@@ -4,7 +4,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("OPC package error: {0}")]
+    #[error("{}", opc_message(.0))]
     Opc(#[from] oxoffice_opc::OpcError),
 
     #[error("OXML parsing error: {0}")]
@@ -68,3 +68,13 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// The message of a package error: a wrong password reads as plain as the
+/// workbook's and the presentation's, the others keep their prefix.
+fn opc_message(error: &oxoffice_opc::OpcError) -> String {
+    match error {
+        #[cfg(feature = "agile-encryption")]
+        oxoffice_opc::OpcError::InvalidPassword => error.to_string(),
+        _ => format!("OPC package error: {error}"),
+    }
+}

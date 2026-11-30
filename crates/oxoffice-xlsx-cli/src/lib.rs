@@ -35,6 +35,24 @@ use serde_json::json;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Opens a workbook, with the password of `OXOFFICE_PASSWORD` when the file
+/// is password-protected.
+pub(crate) fn open_workbook<P: AsRef<Path>>(path: P) -> Result<Workbook> {
+    match oxoffice_cli_support::input_password(path.as_ref())? {
+        Some(password) => Ok(Workbook::open_encrypted(path, &password)?),
+        None => Ok(Workbook::open(path)?),
+    }
+}
+
+/// Saves `workbook` to `path`, password-protected when `--encrypt` is given.
+pub(crate) fn save_workbook(workbook: &Workbook, path: &Path, options: SaveOptions) -> Result<()> {
+    match oxoffice_cli_support::output_password()? {
+        Some(password) => workbook.save_encrypted_with_options(path, &password, options)?,
+        None => workbook.save_with_options(path, options)?,
+    }
+    Ok(())
+}
+
 #[derive(Parser)]
 #[command(version, about = "CLI tool for XLSX files")]
 pub struct Cli {
@@ -1120,7 +1138,7 @@ fn sheet_or_first<'a>(workbook: &'a Workbook, spec: Option<&str>) -> Result<Work
 }
 
 fn inspect(file: &Path, as_json: bool) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let date1904 = workbook.date_system() == DateSystem::Date1904;
     let mut out = io::stdout().lock();
     if as_json {
@@ -1202,7 +1220,7 @@ fn new(sheets: &[String], output: &Path, force: bool, as_json: bool) -> Result<(
     } else {
         Workbook::with_sheet_names(sheets)?
     };
-    workbook.save(output)?;
+    save_workbook(&workbook, output, SaveOptions::default())?;
     written(
         "new",
         json!({"sheets": workbook.sheets().map(|sheet| sheet.name().to_owned()).collect::<Vec<_>>()}),
@@ -1235,7 +1253,7 @@ impl Output {
             drop_cached_values: self.drop_cached_values,
             ..SaveOptions::default()
         };
-        workbook.save_with_options(&self.path, options)?;
+        save_workbook(workbook, &self.path, options)?;
         written(operation, detail, &self.path, self.json)
     }
 }
@@ -1312,7 +1330,7 @@ fn grid_change(
     output: Output,
 ) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     let position = sheet_or_first(&workbook, spec)?.position();
     let mut sheet = workbook
         .sheet_at_mut(position)
@@ -1338,7 +1356,7 @@ fn sheet_edit(
     edit: impl FnOnce(&mut Workbook) -> Result<serde_json::Value>,
 ) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     let detail = edit(&mut workbook)?;
     output.save(&workbook, "sheet", detail)
 }
@@ -1346,7 +1364,7 @@ fn sheet_edit(
 fn edit_workbook(file: &Path, map: &Path, output: &Output) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let edits = edit::parse(&std::fs::read_to_string(map)?)?;
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     // The map is one call: the formulas are calculated once, at its end.
     workbook.set_calculation(Calculation::Manual)?;
     edit::apply(&mut workbook, &edits)?;
@@ -1385,7 +1403,7 @@ fn set(
     output: &Output,
 ) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     if output.no_calc {
         workbook.set_calculation(Calculation::Manual)?;
     }
@@ -1412,7 +1430,7 @@ fn import_csv(
 ) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let text = std::fs::read(csv)?;
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     if output.no_calc {
         workbook.set_calculation(Calculation::Manual)?;
     }
@@ -1546,7 +1564,7 @@ fn calc(
     if let Some(output) = output {
         ensure_output_paths_allowed(std::slice::from_ref(&output.to_path_buf()), file, force)?;
     }
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     // A workbook that asks to be calculated on open marks every formula stale:
     // only in the others does stale tell a volatile formula.
     let asks = workbook.recalculation_needed();
@@ -1581,7 +1599,7 @@ fn calc(
     };
     if let Some(output) = output {
         report_skipped(&workbook);
-        workbook.save(output)?;
+        save_workbook(&workbook, output, SaveOptions::default())?;
     }
     let mut out = io::stdout().lock();
     if as_json {
@@ -1703,7 +1721,7 @@ fn plain_text(sheet: &Worksheet<'_>) -> Result<String> {
 }
 
 fn text(file: &Path, as_json: bool, markdown: bool, specs: &[String]) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let sheets = sheets(&workbook, specs)?;
     let mut out = io::stdout().lock();
     if as_json {
@@ -1771,7 +1789,7 @@ fn csv(
             }
         }
     };
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let sheet = sheet_or_first(&workbook, spec)?;
     let text = sheet.to_csv(&CsvOptions {
         delimiter,
@@ -1807,7 +1825,7 @@ fn split_sheet(range: &str) -> (Option<String>, &str) {
 }
 
 fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool, styled: bool) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let (prefix, reference) = split_sheet(range);
     let sheet = match (prefix, spec) {
         (Some(_), Some(_)) => {
@@ -1857,7 +1875,7 @@ fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool, styled: bo
 }
 
 fn grid(file: &Path, specs: &[String], as_json: bool) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let sheets: Vec<_> = sheets(&workbook, specs)?
         .into_iter()
         .filter(|sheet| !specs.is_empty() || sheet.kind() == SheetKind::Worksheet)
@@ -1938,7 +1956,7 @@ fn grid(file: &Path, specs: &[String], as_json: bool) -> Result<()> {
 }
 
 fn comments(file: &Path, specs: &[String], as_json: bool) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let sheets = sheets(&workbook, specs)?;
     let mut out = io::stdout().lock();
     if as_json {
@@ -1993,7 +2011,7 @@ fn diff_value(value: &Option<Value>) -> String {
 
 /// The `diff` of two workbooks, printed; whether they differ.
 fn diff(old: &Path, new: &Path, specs: &[String], align: AlignArg, as_json: bool) -> Result<bool> {
-    let (before, after) = (Workbook::open(old)?, Workbook::open(new)?);
+    let (before, after) = (crate::open_workbook(old)?, crate::open_workbook(new)?);
     // A name, or a number from 1: each workbook names the sheet it has.
     let mut names: Vec<String> = Vec::new();
     for spec in specs {

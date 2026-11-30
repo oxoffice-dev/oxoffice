@@ -235,7 +235,7 @@ pub fn run(command: BibliographyCommand) -> Result<()> {
             output,
             json,
         } => {
-            let mut doc = Document::open(&file)?;
+            let mut doc = crate::commands::open_document(&file)?;
             doc.remove_bibliography_source(&tag)?;
             publish_document(&mut doc, &output)?;
             mutation_record(
@@ -254,7 +254,7 @@ pub fn run(command: BibliographyCommand) -> Result<()> {
             json,
         } => {
             let options = options.options();
-            let mut doc = Document::open(&file)?;
+            let mut doc = crate::commands::open_document(&file)?;
             doc.set_bibliography_options(&options)?;
             publish_document(&mut doc, &output)?;
             mutation_record(
@@ -282,7 +282,7 @@ pub fn run(command: BibliographyCommand) -> Result<()> {
                 None => source,
             };
             let options = CitationOptions { sources, locale };
-            let mut doc = Document::open(&file)?;
+            let mut doc = crate::commands::open_document(&file)?;
             let place = match (after, paragraph, run) {
                 (Some(text), ..) => {
                     let occurrence = occurrence.unwrap_or(0);
@@ -321,7 +321,7 @@ pub fn run(command: BibliographyCommand) -> Result<()> {
             json,
         } => {
             let options = options.options();
-            let mut doc = Document::open(&file)?;
+            let mut doc = crate::commands::open_document(&file)?;
             let location = body_location(&doc, index)?;
             doc.insert_bibliography(&location, &options)?;
             publish_document(&mut doc, &output)?;
@@ -364,7 +364,7 @@ fn body_location(doc: &Document, index: usize) -> Result<ContentLocation> {
 }
 
 fn sources(file: &Path, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = crate::commands::open_document(file)?;
     let sources = doc.bibliography_sources()?;
     if json_output {
         return print_json(json!({
@@ -403,7 +403,7 @@ fn sources(file: &Path, json_output: bool) -> Result<()> {
 
 fn add_sources(file: &Path, path: &Path, output: &Path, json_output: bool) -> Result<()> {
     let sources = sources_file(path)?;
-    let mut doc = Document::open(file)?;
+    let mut doc = crate::commands::open_document(file)?;
     let mut added = Vec::new();
     for source in &sources {
         let guid = doc
@@ -433,7 +433,7 @@ fn add_sources(file: &Path, path: &Path, output: &Path, json_output: bool) -> Re
 
 fn replace_sources(file: &Path, path: &Path, output: &Path, json_output: bool) -> Result<()> {
     let sources = sources_file(path)?;
-    let mut doc = Document::open(file)?;
+    let mut doc = crate::commands::open_document(file)?;
     let mut replaced = Vec::new();
     for mut source in sources {
         if source.guid.is_empty() {
@@ -461,7 +461,7 @@ fn replace_sources(file: &Path, path: &Path, output: &Path, json_output: bool) -
 }
 
 fn style(file: &Path, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = crate::commands::open_document(file)?;
     let info = doc.bibliography_style()?;
     if json_output {
         return print_json(json!({
@@ -492,7 +492,7 @@ fn update(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    let mut doc = Document::open(file)?;
+    let mut doc = crate::commands::open_document(file)?;
     let report = match default_locale {
         Some(locale) => doc.update_bibliography_with_default_locale(locale)?,
         None => doc.update_bibliography()?,

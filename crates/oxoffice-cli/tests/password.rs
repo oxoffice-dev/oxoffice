@@ -1,0 +1,261 @@
+//! Every command of the three formats opens a password-protected input with
+//! the password of `OXOFFICE_PASSWORD`, and `--encrypt` writes a protected
+//! output with `OXOFFICE_NEW_PASSWORD`; a missing or a wrong password is
+//! refused with a plain message.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn run(args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oxoffice"));
+    command
+        .args(args)
+        .env_remove("OXOFFICE_PASSWORD")
+        .env_remove("OXOFFICE_NEW_PASSWORD");
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command.output().expect("oxoffice runs")
+}
+
+fn corpus(name: &str) -> String {
+    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/corpus/files")
+        .join(name);
+    path.to_str().unwrap().to_owned()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// One format: a command that writes a file, a read command, a command that
+/// writes again from the protected file. `{in}` is the input, `{out}` the
+/// output.
+struct Case {
+    family: &'static str,
+    extension: &'static str,
+    first_write: &'static [&'static str],
+    read: &'static str,
+    first_shows: &'static str,
+    second_write: &'static [&'static str],
+    second_shows: &'static str,
+}
+
+const CASES: [Case; 3] = [
+    Case {
+        family: "docx",
+        extension: "docx",
+        first_write: &[
+            "replace",
+            "{corpus}word/report.docx",
+            "-p",
+            "Summary",
+            "-v",
+            "Overview",
+        ],
+        read: "text",
+        first_shows: "Overview. Revenue",
+        second_write: &["replace", "{in}", "-p", "Overview", "-v", "Digest"],
+        second_shows: "Digest. Revenue",
+    },
+    Case {
+        family: "pptx",
+        extension: "pptx",
+        first_write: &[
+            "replace",
+            "{corpus}powerpoint/deck.pptx",
+            "-p",
+            "Highlights",
+            "-v",
+            "Overview",
+        ],
+        read: "text",
+        first_shows: "Overview",
+        second_write: &["replace", "{in}", "-p", "Overview", "-v", "Digest"],
+        second_shows: "Digest",
+    },
+    Case {
+        family: "xlsx",
+        extension: "xlsx",
+        first_write: &["new", "--sheet", "Alpha"],
+        read: "inspect",
+        first_shows: "Alpha",
+        second_write: &["edit", "{in}", "--map", "{edits}"],
+        second_shows: "Beta",
+    },
+];
+
+fn command_line(family: &str, template: &[&str], values: &[(&str, &str)]) -> Vec<String> {
+    let mut args = vec![family.to_owned()];
+    for part in template {
+        let mut part = (*part).to_owned();
+        for (key, value) in values {
+            part = part.replace(key, value);
+        }
+        args.push(part);
+    }
+    args
+}
+
+fn run_owned(args: &[String], env: &[(&str, &str)]) -> Output {
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(&borrowed, env)
+}
+
+#[test]
+fn encrypted_files_round_trip_through_a_read_and_a_write_command() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-password-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let dir_text = dir.to_str().unwrap().to_owned();
+    let edits = format!("{dir_text}/edits.json");
+    fs::write(&edits, r#"[{"add_sheet": "Beta"}]"#).unwrap();
+    let corpus_dir = corpus("");
+
+    for case in CASES {
+        let family = case.family;
+        let locked = format!("{dir_text}/{family}-locked.{}", case.extension);
+        let again = format!("{dir_text}/{family}-again.{}", case.extension);
+
+        // Written protected by a command of the format.
+        let mut args = command_line(
+            family,
+            case.first_write,
+            &[("{corpus}", &corpus_dir), ("{edits}", &edits)],
+        );
+        args.extend(["--encrypt".into(), "-o".into(), locked.clone()]);
+        let made = run_owned(&args, &[("OXOFFICE_PASSWORD", "secret")]);
+        assert!(made.status.success(), "{family}: {}", stderr(&made));
+        assert!(
+            fs::read(&locked)
+                .unwrap()
+                .starts_with(&[0xD0, 0xCF, 0x11, 0xE0]),
+            "{family}: not a protected file"
+        );
+
+        // Read with the password, refused without it, refused with another.
+        let read_locked = [family, case.read, locked.as_str()];
+        let shown = run(&read_locked, &[("OXOFFICE_PASSWORD", "secret")]);
+        assert!(shown.status.success(), "{family}: {}", stderr(&shown));
+        assert!(stdout(&shown).contains(case.first_shows), "{family}");
+        if family == "docx" {
+            // The commands that read the package themselves open it too.
+            let json = run(
+                &["docx", "text", "--json", locked.as_str()],
+                &[("OXOFFICE_PASSWORD", "secret")],
+            );
+            assert!(json.status.success(), "{}", stderr(&json));
+        }
+        let missing = run(&read_locked, &[]);
+        assert!(!missing.status.success(), "{family}");
+        assert!(stderr(&missing).contains("OXOFFICE_PASSWORD"), "{family}");
+        let wrong = run(&read_locked, &[("OXOFFICE_PASSWORD", "other")]);
+        assert!(!wrong.status.success(), "{family}");
+        assert_eq!(stderr(&wrong).trim(), "Error: invalid password", "{family}");
+
+        // Written again from the protected file, under a new password.
+        let mut args = command_line(
+            family,
+            case.second_write,
+            &[("{in}", &locked), ("{edits}", &edits)],
+        );
+        args.extend(["--encrypt".into(), "-o".into(), again.clone()]);
+        let env = [
+            ("OXOFFICE_PASSWORD", "secret"),
+            ("OXOFFICE_NEW_PASSWORD", "fresh"),
+        ];
+        let rewritten = run_owned(&args, &env);
+        assert!(
+            rewritten.status.success(),
+            "{family}: {}",
+            stderr(&rewritten)
+        );
+        let read_again = [family, case.read, again.as_str()];
+        let old = run(&read_again, &[("OXOFFICE_PASSWORD", "secret")]);
+        assert!(!old.status.success(), "{family}: the old password opens it");
+        let shown = run(&read_again, &[("OXOFFICE_PASSWORD", "fresh")]);
+        assert!(shown.status.success(), "{family}: {}", stderr(&shown));
+        assert!(stdout(&shown).contains(case.second_shows), "{family}");
+
+        // --encrypt with no password is refused and writes nothing.
+        let refused_path = format!("{dir_text}/{family}-refused.{}", case.extension);
+        let mut args = command_line(
+            family,
+            case.first_write,
+            &[("{corpus}", &corpus_dir), ("{edits}", &edits)],
+        );
+        args.extend(["--encrypt".into(), "-o".into(), refused_path.clone()]);
+        let refused = run_owned(&args, &[]);
+        assert!(!refused.status.success(), "{family}");
+        assert!(
+            stderr(&refused).contains("--encrypt needs a password"),
+            "{family}"
+        );
+        assert!(!Path::new(&refused_path).exists(), "{family}: wrote a file");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encrypt_is_refused_for_an_output_that_is_not_a_document() {
+    let dir =
+        std::env::temp_dir().join(format!("oxoffice-cli-encrypt-text-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let output = dir.join("report.md");
+    let source = format!("{}word/report.docx", corpus(""));
+    let refused = run(
+        &[
+            "docx",
+            "convert",
+            &source,
+            "-t",
+            "md",
+            "--encrypt",
+            "-o",
+            output.to_str().unwrap(),
+        ],
+        &[("OXOFFICE_PASSWORD", "secret")],
+    );
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("--encrypt only protects a document or workbook"));
+    assert!(!output.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_password_variable_that_is_not_text_is_reported_as_such() {
+    use std::os::unix::ffi::OsStrExt;
+    let source = format!("{}word/report.docx", corpus(""));
+    let target = std::env::temp_dir()
+        .join(format!("oxoffice-cli-not-text-{}.docx", std::process::id()))
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .args([
+            "docx",
+            "replace",
+            &source,
+            "-p",
+            "Summary",
+            "-v",
+            "x",
+            "--encrypt",
+            "-o",
+            &target,
+        ])
+        .env(
+            "OXOFFICE_PASSWORD",
+            std::ffi::OsStr::from_bytes(&[0xff, 0xfe]),
+        )
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("OXOFFICE_PASSWORD environment variable is not valid UTF-8"));
+}

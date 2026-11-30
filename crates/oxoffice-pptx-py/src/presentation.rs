@@ -917,6 +917,22 @@ impl PyPresentation {
         }
     }
 
+    /// Opens the password-protected presentation at `path`.
+    #[staticmethod]
+    fn open_encrypted(path: PathBuf, password: &str, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| oxoffice_pptx::Presentation::open_encrypted(path, password))
+            .map_err(|error| pptx_to_pyerr(py, error))
+            .and_then(Self::from_presentation_owned)
+    }
+
+    /// Opens a password-protected presentation from the bytes of a file.
+    #[staticmethod]
+    fn from_encrypted_bytes(bytes: &[u8], password: &str, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| oxoffice_pptx::Presentation::from_encrypted_bytes(bytes, password))
+            .map_err(|error| pptx_to_pyerr(py, error))
+            .and_then(Self::from_presentation_owned)
+    }
+
     #[staticmethod]
     fn from_bytes(bytes: &[u8], py: Python<'_>) -> PyResult<Self> {
         oxoffice_pptx::Presentation::from_bytes(bytes)
@@ -976,6 +992,35 @@ impl PyPresentation {
         }
         self.inner
             .save_with_options(path, oxoffice_pptx::SaveOptions { overwrite_source })
+            .map_err(|error| pptx_to_pyerr(py, error))
+    }
+
+    /// Saves to `path` protected by `password`, refusing the file the
+    /// presentation was opened from as `save` does.
+    #[pyo3(signature = (path, password, *, overwrite_source = false))]
+    fn save_encrypted(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        password: &str,
+        overwrite_source: bool,
+    ) -> PyResult<()> {
+        let options = oxoffice_pptx::SaveOptions { overwrite_source };
+        py.detach(|| {
+            self.inner
+                .save_encrypted_with_options(path, password, options)
+        })
+        .map_err(|error| pptx_to_pyerr(py, error))
+    }
+
+    /// The bytes of the presentation protected by `password`.
+    fn to_encrypted_bytes<'py>(
+        &self,
+        py: Python<'py>,
+        password: &str,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        py.detach(|| self.inner.to_encrypted_bytes(password))
+            .map(|bytes| PyBytes::new(py, &bytes))
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 

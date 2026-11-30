@@ -1016,8 +1016,32 @@ impl Document {
     }
 
     /// Save a password-protected document using the fixed Agile write profile.
+    ///
+    /// A document opened from a file refuses to be saved over that file, as
+    /// [`Document::save`] does; [`Document::save_encrypted_with_options`]
+    /// replaces it.
     #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
     pub fn save_encrypted<P: AsRef<Path>>(&self, path: P, password: &str) -> Result<()> {
+        self.save_encrypted_with_options(path, password, SaveOptions::default())
+    }
+
+    /// Save a password-protected document, as [`Document::save_encrypted`]
+    /// does, with `options`.
+    #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
+    pub fn save_encrypted_with_options<P: AsRef<Path>>(
+        &self,
+        path: P,
+        password: &str,
+        options: SaveOptions,
+    ) -> Result<()> {
+        if !options.overwrite_source
+            && let Some(source) = &self.source_path
+            && oxoffice_opc::is_same_file(source, path.as_ref())
+        {
+            return Err(Error::OverwritesSource {
+                path: path.as_ref().to_path_buf(),
+            });
+        }
         let bytes = self.to_encrypted_bytes(password)?;
         write_atomic_file(
             path.as_ref(),

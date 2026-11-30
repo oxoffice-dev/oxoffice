@@ -694,7 +694,7 @@ pub fn sheet_objects(sheet: &oxoffice_xlsx::Worksheet<'_>) -> Value {
 }
 
 pub(crate) fn names_command(file: &Path, as_json: bool) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let names = workbook.names();
     let mut out = io::stdout().lock();
     if as_json {
@@ -721,7 +721,7 @@ pub(crate) fn names_command(file: &Path, as_json: bool) -> Result<()> {
 }
 
 pub(crate) fn tables_command(file: &Path, as_json: bool) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let mut tables = Vec::new();
     for sheet in workbook.sheets() {
         tables.extend(sheet.tables());

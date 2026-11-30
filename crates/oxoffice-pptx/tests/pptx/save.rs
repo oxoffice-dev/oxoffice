@@ -363,3 +363,26 @@ fn the_replaced_source_keeps_its_mode() {
     let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o640);
 }
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn save_encrypted_refuses_the_file_the_presentation_was_opened_from_unless_asked() {
+    let scratch = Scratch::new("encrypted-source");
+    let path = scratch.deck("deck.pptx");
+    let before = fs::read(&path).unwrap();
+    let prs = Presentation::open(&path).unwrap();
+    assert!(matches!(
+        prs.save_encrypted(&path, "secret"),
+        Err(Error::OverwritesSource { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    prs.save_encrypted_with_options(
+        &path,
+        "secret",
+        oxoffice_pptx::SaveOptions {
+            overwrite_source: true,
+        },
+    )
+    .unwrap();
+    assert!(Presentation::open_encrypted(&path, "secret").is_ok());
+}

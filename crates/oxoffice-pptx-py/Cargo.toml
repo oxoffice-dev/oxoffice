@@ -17,6 +17,6 @@ oxoffice-drawing = { workspace = true }
 oxoffice-layout = { workspace = true }
 oxoffice-py-support = { workspace = true }
 pyo3 = { workspace = true }
-oxoffice-pptx = { workspace = true, features = ["default-template", "render", "system-fonts", "digital-signatures"] }
+oxoffice-pptx = { workspace = true, features = ["agile-encryption", "default-template", "render", "system-fonts", "digital-signatures"] }
 oxoffice-pptx-oxml = { workspace = true }
 smallvec = { workspace = true }

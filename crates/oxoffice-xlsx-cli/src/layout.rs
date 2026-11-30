@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use oxoffice_cli_support::ensure_output_paths_allowed;
-use oxoffice_xlsx::{AutofitOptions, CellRef, Workbook, WorksheetMut};
+use oxoffice_xlsx::{AutofitOptions, CellRef, WorksheetMut};
 use serde_json::json;
 
 use crate::{Output, OutputArgs, Result, sheet_or_first};
@@ -125,7 +125,7 @@ pub(crate) fn edit_sheet(
 ) -> Result<()> {
     let output: Output = output.into();
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     let position = sheet_or_first(&workbook, spec)?.position();
     let format = workbook
         .sheet_at(position)
