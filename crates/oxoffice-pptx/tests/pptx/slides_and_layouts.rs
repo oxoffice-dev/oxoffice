@@ -986,32 +986,130 @@ fn assert_no_thumbnail(prs: &Presentation, name: &str) {
     );
 }
 
+/// The PowerPoint deck with a chart and a picture on its first slide, and the
+/// thumbnail PowerPoint saved with it, as `(deck, chart id, picture id)`.
+fn deck_with_chart_picture_and_thumbnail() -> (Presentation, u32, u32) {
+    let original = corpus_deck("powerpoint/deck.pptx");
+    let source = OpcPackage::from_reader(Cursor::new(original.to_bytes().unwrap())).unwrap();
+    let mut prs = original;
+    let data = oxoffice_pptx::ChartData {
+        categories: vec!["a".to_owned(), "b".to_owned()],
+        series: vec![("s".to_owned(), vec![1.0, 2.0])],
+        ..oxoffice_pptx::ChartData::default()
+    };
+    let chart = prs
+        .add_chart(
+            0,
+            oxoffice_pptx::ChartKind::Bar,
+            Emu(914_400),
+            Emu(914_400),
+            Emu(2_743_200),
+            Emu(1_828_800),
+            &data,
+        )
+        .unwrap()
+        .non_visual_id()
+        .unwrap();
+    let picture = prs
+        .add_picture(0, &png([255, 0, 0]), "red.png", Emu(0), Emu(0), None, None)
+        .unwrap()
+        .non_visual_id()
+        .unwrap();
+    // Put back the thumbnail the added shapes dropped.
+    let mut package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    package.set_part(
+        "/docProps/thumbnail.jpeg",
+        source
+            .get_part("/docProps/thumbnail.jpeg")
+            .unwrap()
+            .to_vec(),
+    );
+    package.package_rels.add(
+        oxoffice_opc::relationship::rel_types::THUMBNAIL,
+        "docProps/thumbnail.jpeg",
+    );
+    package.content_types.add_default("jpeg", "image/jpeg");
+    let mut bytes = Vec::new();
+    package.write_to(&mut Cursor::new(&mut bytes)).unwrap();
+    (Presentation::from_bytes(&bytes).unwrap(), chart, picture)
+}
+
+fn png(rgb: [u8; 3]) -> Vec<u8> {
+    let mut pixmap = tiny_skia::Pixmap::new(2, 2).unwrap();
+    pixmap.fill(tiny_skia::Color::from_rgba8(rgb[0], rgb[1], rgb[2], 255));
+    pixmap.encode_png().unwrap()
+}
+
 #[test]
 fn a_save_after_an_edit_that_can_change_the_first_slide_drops_the_thumbnail() {
-    let mut prs = corpus_deck("powerpoint/deck.pptx");
-    let original = saved_part_text(&prs, "/docProps/thumbnail.jpeg").expect("deck has a thumbnail");
-    let word = prs.slide(0).unwrap().text();
+    let (base, chart, picture) = deck_with_chart_picture_and_thumbnail();
+    let original = saved_part_text(&base, "/docProps/thumbnail.jpeg").expect("a thumbnail");
+    let word = base.slide(0).unwrap().text();
     let word = word.split_whitespace().next().unwrap().to_owned();
-    type Edit = fn(&mut Presentation, &str);
-    let edits: [(&str, Edit); 5] = [
-        ("text on the first slide", |prs, word| {
-            assert!(prs.replace_text(word, "Changed") > 0);
+    type Edit = Box<dyn Fn(&mut Presentation)>;
+    let edits: Vec<(&str, Edit)> = vec![
+        ("text on the first slide", {
+            let word = word.clone();
+            Box::new(move |prs| assert!(prs.replace_text(&word, "Changed") > 0))
         }),
-        ("slide added before", |prs, _| {
-            let layout = layout_named(prs, "Title Only");
-            prs.add_slide_at(layout, 0).unwrap();
-        }),
-        ("slide moved", |prs, _| prs.move_slide(1, 0).unwrap()),
-        ("first slide hidden", |prs, _| {
-            prs.slide_mut(0).unwrap().set_hidden(true)
-        }),
-        ("layout renamed", |prs, _| {
-            prs.set_layout_name(0, Some("Renamed layout")).unwrap()
-        }),
+        (
+            "slide added before",
+            Box::new(|prs| {
+                let layout = layout_named(prs, "Title Only");
+                prs.add_slide_at(layout, 0).unwrap();
+            }),
+        ),
+        ("slide moved", Box::new(|prs| prs.move_slide(1, 0).unwrap())),
+        (
+            "first slide hidden",
+            Box::new(|prs| prs.slide_mut(0).unwrap().set_hidden(true)),
+        ),
+        (
+            "slide size",
+            Box::new(|prs| prs.set_slide_size(Emu(9_144_000), Emu(6_858_000)).unwrap()),
+        ),
+        (
+            "layout renamed",
+            Box::new(|prs| prs.set_layout_name(0, Some("Renamed layout")).unwrap()),
+        ),
+        (
+            "master text style",
+            Box::new(|prs| {
+                let mut level = prs
+                    .master_text_style(0, "title", 1)
+                    .unwrap()
+                    .cloned()
+                    .unwrap_or_default();
+                level.left_margin = Some(level.left_margin.unwrap_or(0) + 12_345);
+                prs.set_master_text_style(0, "title", 1, level).unwrap()
+            }),
+        ),
+        (
+            "theme renamed",
+            Box::new(|prs| prs.set_theme_name(0, "Renamed theme").unwrap()),
+        ),
+        (
+            "chart data replaced",
+            Box::new(move |prs| {
+                let data = oxoffice_pptx::ChartData {
+                    categories: vec!["a".to_owned(), "b".to_owned()],
+                    series: vec![("s".to_owned(), vec![5.0, 9.0])],
+                    ..oxoffice_pptx::ChartData::default()
+                };
+                prs.replace_chart_data(0, chart, &data).unwrap()
+            }),
+        ),
+        (
+            "picture replaced",
+            Box::new(move |prs| {
+                prs.replace_picture_image(0, picture, &png([0, 0, 255]))
+                    .unwrap()
+            }),
+        ),
     ];
-    for (name, edit) in edits {
-        let mut edited = prs.clone();
-        edit(&mut edited, &word);
+    for (name, edit) in &edits {
+        let mut edited = base.clone();
+        edit(&mut edited);
         assert_no_thumbnail(&edited, name);
         assert_no_thumbnail(&reopen(&edited), name);
         assert!(
@@ -1020,16 +1118,27 @@ fn a_save_after_an_edit_that_can_change_the_first_slide_drops_the_thumbnail() {
             edited.validate()
         );
     }
-    // No edit, no change: the bytes stay.
-    assert_eq!(
-        saved_part_text(&prs, "/docProps/thumbnail.jpeg"),
-        Some(original.clone())
-    );
-    prs = reopen(&prs);
-    assert_eq!(
-        saved_part_text(&prs, "/docProps/thumbnail.jpeg"),
-        Some(original)
-    );
+    // No edit, or an edit that cannot change the first slide: the bytes stay.
+    for (name, edit) in [
+        ("no edit", Box::new(|_: &mut Presentation| {}) as Edit),
+        (
+            "notes only",
+            Box::new(|prs| prs.set_notes_text(1, "Say hello").unwrap()),
+        ),
+    ] {
+        let mut prs = base.clone();
+        edit(&mut prs);
+        assert_eq!(
+            saved_part_text(&prs, "/docProps/thumbnail.jpeg"),
+            Some(original.clone()),
+            "{name}"
+        );
+        assert_eq!(
+            saved_part_text(&reopen(&prs), "/docProps/thumbnail.jpeg"),
+            Some(original.clone()),
+            "{name}"
+        );
+    }
 }
 
 #[test]

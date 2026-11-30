@@ -360,10 +360,14 @@ impl Presentation {
                     .as_ref(),
             ),
         };
-        // Whether a slide, the slide list, a master, a layout or a theme
-        // changed: the package thumbnail pictures the first slide and may then
-        // be stale, so it goes (any slide-model edit drops it).
-        let mut appearance_changed = slide_list_changed;
+        // Whether anything that can change the first slide changed: the
+        // presentation part (slide size, slide list), a slide, a master, a
+        // layout, a theme, or any part written in place (a chart, a picture,
+        // a media file). The package thumbnail pictures the first slide and
+        // may then be stale, so it goes. A notes-only or docProps-only edit
+        // keeps it.
+        let mut appearance_changed =
+            presentation_changed || slide_list_changed || self.package_edited_in_place();
         if !preserve_unchanged_modelled_parts || presentation_changed {
             package.set_part(
                 &self.presentation_part,
@@ -723,6 +727,7 @@ impl Presentation {
         let package = package.reread(&parsed.package)?;
         let mut reopened = Self::from_package_reusing(package, Some((parsed, &self.media_store)))?;
         reopened.parsed = Some(Arc::new(Parsed::of(&reopened, Some(parsed))));
+        reopened.baseline = Some(Arc::new(reopened.package.clone()));
         reopened.source_path = self.source_path.clone();
         Ok(reopened)
     }
@@ -746,6 +751,41 @@ impl Presentation {
 }
 
 impl Presentation {
+    /// Whether any part outside `docProps/`, or any relationship of one, was
+    /// added, removed or changed since the package was opened or last
+    /// committed, by an edit that writes the package directly (a chart's data,
+    /// a picture, a media file, a SmartArt drawing). Slides, layouts, masters
+    /// and themes edited through their models are caught by the staging
+    /// itself. Without a baseline (a package built in memory) it is false.
+    fn package_edited_in_place(&self) -> bool {
+        let Some(base) = self.baseline.as_deref() else {
+            return false;
+        };
+        let owned = |name: &str| !name.starts_with("/docProps/");
+        let same = |name: &String, now: &Arc<Vec<u8>>| {
+            base.parts
+                .get(name)
+                .is_some_and(|then| Arc::ptr_eq(now, then) || now == then)
+        };
+        let now_parts = self.package.parts.iter().filter(|(name, _)| owned(name));
+        let then_parts = base.parts.keys().filter(|name| owned(name));
+        let now_rels = self
+            .package
+            .part_rels
+            .iter()
+            .filter(|(name, _)| owned(name));
+        let then_rels = base.part_rels.keys().filter(|name| owned(name));
+        now_parts.clone().count() != then_parts.count()
+            || now_parts
+                .into_iter()
+                .any(|(name, bytes)| !same(name, bytes))
+            || now_rels.clone().count() != then_rels.count()
+            || now_rels
+                .into_iter()
+                .any(|(name, rels)| base.part_rels.get(name).map(|r| &r.items) != Some(&rels.items))
+            || self.media_store.has_new_media()
+    }
+
     pub(super) fn commit_candidate(&mut self, staged: Self) -> Result<()> {
         *self = staged.checked_commit(|staged| {
             let package_signatures_invalidated = staged.package_signatures_invalidated

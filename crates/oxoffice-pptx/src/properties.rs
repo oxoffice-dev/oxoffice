@@ -265,9 +265,9 @@ impl Presentation {
     /// edit (one outside its namespace, or with a count in a foreign
     /// namespace) is left as it was rather than refusing the edit.
     ///
-    /// After a removal the package thumbnail goes too. A save drops it after
-    /// any edit of a slide, the slide list, a master, a layout or a theme
-    /// (see [`drop_thumbnail`]); a save without an edit keeps it.
+    /// After a removal the package thumbnail goes too (see
+    /// [`drop_thumbnail`]), as it does on any save after an edit of the
+    /// package outside `docProps/`.
     pub(super) fn refresh_document_metadata(&mut self, edit: MetadataEdit) -> Result<()> {
         let thumbnail = edit == MetadataEdit::Removal;
         let structure = edit != MetadataEdit::Visibility;

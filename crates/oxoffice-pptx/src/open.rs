@@ -61,6 +61,7 @@ impl Presentation {
     pub(super) fn from_read_package(package: OpcPackage) -> Result<Self> {
         let mut presentation = Self::from_package(package)?;
         presentation.parsed = Some(Arc::new(Parsed::of(&presentation, None)));
+        presentation.baseline = Some(Arc::new(presentation.package.clone()));
         Ok(presentation)
     }
 
@@ -226,6 +227,7 @@ impl Presentation {
             themes,
             slides,
             parsed: None,
+            baseline: None,
         })
     }
 }

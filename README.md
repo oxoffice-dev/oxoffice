@@ -143,7 +143,7 @@ grows.
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Slides | ✅ | ✅ | ✅ | add, duplicate, import, move, hide and remove, sections following each slide; after a slide edit the save refreshes the slide counts and drops the title lists and word counts it does not recount; the package thumbnail, which pictures the first slide, is dropped after any edit of a slide, the slide order, a layout, a master or a theme, and kept byte for byte otherwise |
+| Slides | ✅ | ✅ | ✅ | add, duplicate, import, move, hide and remove, sections following each slide; after a slide edit the save refreshes the slide counts and drops the title lists and word counts it does not recount; the package thumbnail, which pictures the first slide, is dropped after any edit that can change the first slide (a slide, the slide order or size, a layout, a master, a theme, a chart, a picture or any other part) and kept byte for byte after a save without such an edit (notes and document properties included) |
 | Shapes and groups | ✅ | ✅ | ✅ | every shape walked, groups included; align, distribute, z-order, glued connectors |
 | Text | ✅ | ✅ | ✅ | replacements that keep run formatting, bullets and numbering |
 | Text fit | ✅ | ✅ | — | reports what overflows with oxoffice's own line breaks, shrinks text to fit |
