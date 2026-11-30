@@ -131,24 +131,44 @@ Supported:
   The order is the one of `SORT`. The total row is never sorted.
 - `filter_array`: a column of booleans the height of the data keeps the rows.
 - `field_relationship`: 0 hierarchy (the default); 1 is skipped.
-- `relative_to` of `PIVOTBY` is skipped.
+- `PIVOTBY` takes one column field and one values column, and does not show
+  headers (`field_headers` 0 or 1; 3, or a first row the automatic rule takes
+  for headers, is skipped: the layout of its two header rows is not
+  documented). `relative_to` is skipped.
 
 What a skipped formula does is the existing behaviour: it keeps its old value
 and its spill the range its text gives.
 
+### The output of the two functions (*chosen*: the documentation shows no cell-level layout)
+
+- The total is a row labelled `Total` in the first key column, the other key
+  columns empty text; `PIVOTBY` adds a column headed `Total`, and its corner
+  cells (above the key columns) are empty text.
+- Several key columns are written in full on every row (no blank repeats of
+  the outer level; nothing but the grand total is added to them).
+- A header shown (`field_headers` 3, or detected) is the source cell's text,
+  for key and value columns alike.
+- A `filter_array` is as tall as the arrays as given, the header row
+  included; its entry for the header row is ignored.
+- A `PIVOTBY` cell without rows in its group is empty text.
+- `sort_order` numbers the columns of the output, keys first, then the
+  aggregated values; `PIVOTBY`'s `row_sort_order` numbers the key columns,
+  then the row totals, and `col_sort_order` the column field, then the column
+  totals.
+
 ### The limitation
 
-After the third commit `xlsx-spill-range-google` is cut down to what cannot be
-fixed: a spill written without calculation (CLI `--no-calc`) whose size
-depends on data, a formula that uses a function the evaluator does not
-calculate, and the arguments of the groups above that are skipped. It does not
-go: those cases can still happen with a producer's file.
-The README row stays ✅ with the note of what works.
+`xlsx-spill-range-google` is cut down, not removed: a spill written without
+calculation (CLI `--no-calc`), a function the evaluator does not have
+(`RANDARRAY(B1)`, whose size is read from a cell) and the skipped arguments
+above still give one value in Google Sheets when the text gives no size.
+Those cases can happen and cannot be fixed by this work. The ticket stays
+open for them, so the pull request says `Refs`, not `Closes`. The README row
+turns ✅ with the note of what works.
 
 ## Plan
 
-One pull request (`Refs #814` while it is a draft, `Closes #814` when ready),
-three commits, each pushed once its tests, `clippy` (both profiles) and `fmt`
+One pull request (`Refs #814`), three commits, each pushed once its tests, `clippy` (both profiles) and `fmt`
 pass.
 
 1. TEXTSPLIT and EXPAND, with this spec. Table-driven cases in
@@ -158,7 +178,7 @@ pass.
    spill range of the ticket's two formulas.
 2. LAMBDA and `MAP`, `BYROW`, `BYCOL`, `REDUCE`, `SCAN`, `MAKEARRAY`,
    `ISOMITTED`: the cases of each function in a new table, closures over `LET`
-   names, a lambda called inline, the depth limit.
+   names, a lambda called inline.
 3. GROUPBY and PIVOTBY: a table per function (one and two key columns,
    headers, totals, sort, filter, eta-reduced names and lambdas, every
    skipped argument), the limitation and the README row. The facade table

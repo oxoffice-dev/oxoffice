@@ -72,7 +72,7 @@ fn isomitted(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
 // Shared ---------------------------------------------------------------------
 
 /// What an array argument evaluates to, or the error it is.
-fn array_arg(
+pub(super) fn array_arg(
     eval: &mut Eval<'_, '_>,
     expr: Option<&Expr>,
 ) -> Res<Result<Arc<ArrayValue>, ErrorValue>> {
@@ -95,7 +95,7 @@ fn whole_arg(eval: &mut Eval<'_, '_>, expr: Option<&Expr>) -> Res<Result<f64, Er
 
 /// What a lambda returned, as the value of one element: an error is that
 /// element's value; more than one element is `#CALC!`.
-fn element(eval: &mut Eval<'_, '_>, result: Operand) -> Res<Result<Value, ErrorValue>> {
+pub(super) fn element(eval: &mut Eval<'_, '_>, result: Operand) -> Res<Result<Value, ErrorValue>> {
     Ok(match eval.array_value(result)? {
         Value::Array(array) => match array.data.as_slice() {
             [one] => Ok(one.clone()),

@@ -769,7 +769,7 @@ fn a_spilling_formula_without_its_range_spills_over_what_its_result_can_fill() {
 }
 
 #[test]
-fn a_spilling_formula_of_every_function_the_evaluator_calculates_gets_the_range_of_its_result() {
+fn a_spilling_formula_gets_the_range_of_its_result_for_every_function_the_evaluator_calculates() {
     // A1:A4 = 3, 7, 7, 5 and B1 = 3; each formula sits in its own row, ten
     // apart, so no spill meets another.
     let mut workbook = workbook_with_sheet(&sheet(concat!(
@@ -777,7 +777,7 @@ fn a_spilling_formula_of_every_function_the_evaluator_calculates_gets_the_range_
         r#"<row r="2"><c r="A2"><v>7</v></c></row><row r="3"><c r="A3"><v>7</v></c></row>"#,
         r#"<row r="4"><c r="A4"><v>5</v></c></row></sheetData>"#
     )));
-    let formulas: [(&str, &str); 14] = [
+    let formulas: [(&str, &str); 17] = [
         ("SEQUENCE(B1)", "D1:D3"),
         ("UNIQUE(A:A)", "D11:D14"),
         ("FILTER(A:A,A:A>4)", "D21:D23"),
@@ -792,6 +792,10 @@ fn a_spilling_formula_of_every_function_the_evaluator_calculates_gets_the_range_
         ("SCAN(0,A1:A4,LAMBDA(a,x,a+x))", "D111:D114"),
         ("MAKEARRAY(2,3,LAMBDA(r,c,r+c))", "D121:F122"),
         ("REDUCE(0,A1:A4,LAMBDA(a,x,a+x))", "D131"),
+        ("GROUPBY(A1:A4,A1:A4,SUM)", "D141:E144"),
+        ("PIVOTBY(A1:A4,A1:A4,A1:A4,SUM)", "D151:H155"),
+        // Subtotals are not calculated: the formula stays on its cell.
+        ("GROUPBY(A1:A4,A1:A4,SUM,,2)", "D161"),
     ];
     let mut data = workbook.sheet_at_mut(0).unwrap();
     for (n, (formula, _)) in formulas.iter().enumerate() {

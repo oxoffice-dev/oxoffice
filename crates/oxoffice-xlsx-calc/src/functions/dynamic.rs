@@ -296,7 +296,7 @@ fn filter(env: &Env, args: &[Arg]) -> Value {
 
 // UNIQUE ----------------------------------------------------------------------
 
-fn key_of(value: &Value) -> String {
+pub(super) fn key_of(value: &Value) -> String {
     match value {
         Value::Number(n) => format!("n{:x}", (fifteen_digits(*n) + 0.0).to_bits()),
         Value::Text(text) => format!("t{}", text.to_lowercase()),
