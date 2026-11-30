@@ -130,7 +130,7 @@ grows.
 | Fields and tables of contents | ✅ | ✅ | ✅ | page numbers, page references, dates, sequences, cross-references |
 | Content controls and forms | ✅ | ✅ | ⚠️ | fill, validate, reset and protect in every story, export to fillable PDF fields, except controls in inline, nested or vertical text boxes and in tables inside text boxes, which export as page content; a date control shows month and day names in English, French, German, Spanish, Italian, Portuguese and Dutch, numeric dates in any language, and a time where its format shows one |
 | Pictures and watermarks | ✅ | ✅ | ✅ | a replaced picture keeps its frame |
-| Charts | ✅ | ⚠️ | ✅ | an existing chart's legend can change, not its data yet |
+| Charts | ✅ | ✅ | ✅ | an existing chart's legend and data can change; new data keeps the series formatting, in the chart and its embedded workbook, and a chart another drawing shares is copied first; a chart linked to a workbook outside the file is refused |
 | Hyperlinks and bookmarks | ✅ | ✅ | ✅ | |
 | Mail merge | ✅ | ✅ | ✅ | from Rust and Python |
 | Bibliography | ⚠️ | ⚠️ | ⚠️ | sources, citations and the bibliography from Rust, the CLI and Python; every source kind in APA 6th, a one-author book in the 11 other styles; only APA 6th in en-US is checked against Word |

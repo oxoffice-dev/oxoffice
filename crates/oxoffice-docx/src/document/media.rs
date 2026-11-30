@@ -241,17 +241,7 @@ impl Document {
         position: Option<oxoffice_chart::LegendPosition>,
         overlay: Option<bool>,
     ) -> Result<Option<()>> {
-        let Some(slot) = self.content_index_of_paragraph(paragraph) else {
-            return Ok(None);
-        };
-        let Some(block) =
-            self.framed_body_block_item(slot, (StoryKind::Body, 0), 0, StoryItemKind::Paragraph)?
-        else {
-            return Ok(None);
-        };
-        let scope = story_namespace_scope_at(&block.xml, block.item.start)?;
-        let xml = close_content_fragment_namespaces(&block.xml[block.item.clone()], &scope)?;
-        let Ok((reference, part)) = self.chart_reference_target(&xml) else {
+        let Some((xml, reference, part)) = self.unshared_chart_target(paragraph)? else {
             return Ok(None);
         };
         let Some(source) = self.package.get_part(&part) else {
@@ -265,18 +255,7 @@ impl Document {
             return Ok(Some(()));
         }
         let shared = self.main_part_relationship_references(&reference.relationship_id) != 1
-            || self
-                .package
-                .part_rels
-                .iter()
-                .flat_map(|(owner, rels)| rels.items.iter().map(move |r| (owner, r)))
-                .filter(|(owner, r)| {
-                    relationship_is_internal(r)
-                        && OpcPackage::resolve_rel_target(owner, &r.target)
-                            .eq_ignore_ascii_case(&part)
-                })
-                .count()
-                > 1;
+            || self.part_relationship_count(&part) > 1;
         if shared {
             return Ok(None);
         }
@@ -333,18 +312,7 @@ impl Document {
             .filter(|r| &r.relationship_id == id)
             .count()
             > 1
-            || self
-                .package
-                .part_rels
-                .iter()
-                .flat_map(|(owner, rels)| rels.items.iter().map(move |r| (owner, r)))
-                .filter(|(owner, r)| {
-                    relationship_is_internal(r)
-                        && OpcPackage::resolve_rel_target(owner, &r.target)
-                            .eq_ignore_ascii_case(&part)
-                })
-                .count()
-                > 1;
+            || self.part_relationship_count(&part) > 1;
         let mut candidate = self.clone_for_staging();
         candidate
             .identifiers
@@ -387,6 +355,253 @@ impl Document {
             candidate.replace_paragraph_xml(&location, rewritten)?;
         } else {
             candidate.package.set_part(&target, updated);
+        }
+        candidate.invalidate_layout();
+        let candidate = candidate.prepare_and_reopen_staged()?;
+        self.commit_staged_mutation(candidate);
+        Ok(())
+    }
+
+    /// The paragraph's chart for an in-place edit: the block's XML, its one
+    /// owned chart reference and the chart part, found in the direct body
+    /// block written alone. `None` for a paragraph that is not one such
+    /// block or whose chart does not check: the caller takes the staged
+    /// route, which reports the refusal.
+    fn unshared_chart_target(
+        &mut self,
+        paragraph: usize,
+    ) -> Result<Option<(Vec<u8>, WordChartReference, String)>> {
+        let Some(slot) = self.content_index_of_paragraph(paragraph) else {
+            return Ok(None);
+        };
+        let Some(block) =
+            self.framed_body_block_item(slot, (StoryKind::Body, 0), 0, StoryItemKind::Paragraph)?
+        else {
+            return Ok(None);
+        };
+        let scope = story_namespace_scope_at(&block.xml, block.item.start)?;
+        let xml = close_content_fragment_namespaces(&block.xml[block.item.clone()], &scope)?;
+        let Ok((reference, part)) = self.chart_reference_target(&xml) else {
+            return Ok(None);
+        };
+        Ok(Some((xml, reference, part)))
+    }
+
+    /// How many internal relationships, of any part, name `part`.
+    fn part_relationship_count(&self, part: &str) -> usize {
+        self.package
+            .part_rels
+            .iter()
+            .flat_map(|(owner, rels)| rels.items.iter().map(move |r| (owner, r)))
+            .filter(|(owner, r)| {
+                relationship_is_internal(r)
+                    && OpcPackage::resolve_rel_target(owner, &r.target).eq_ignore_ascii_case(part)
+            })
+            .count()
+    }
+
+    /// The relationship id and part of the workbook embedded in `chart_part`.
+    fn chart_workbook(&self, chart_part: &str) -> Result<(String, String)> {
+        let source = self
+            .package
+            .get_part(chart_part)
+            .ok_or_else(|| Error::Other("chart part disappeared".into()))?;
+        let id = oxoffice_chart::chart_workbook_relationship_id(source)
+            .map_err(|e| Error::Other(format!("invalid chart: {e}")))?
+            .ok_or_else(|| Error::Other("chart has no embedded workbook to change".into()))?;
+        let embedded = self
+            .package
+            .get_part_rels(chart_part)
+            .and_then(|rels| rels.get_by_id(&id))
+            .filter(|r| r.rel_type == rel_types::PACKAGE && relationship_is_internal(r))
+            .map(|r| OpcPackage::resolve_rel_target(chart_part, &r.target))
+            .filter(|part| {
+                self.package.get_part(part).is_some()
+                    && self.package.content_types.content_type_for(part)
+                        == Some(content_types::EMBEDDED_WORKBOOK)
+            });
+        embedded.map(|part| (id, part)).ok_or_else(|| {
+            Error::Other(
+                "the chart's data lives in a workbook outside the document, \
+                 so it cannot be replaced"
+                    .into(),
+            )
+        })
+    }
+
+    /// Read the kind and cached data of exactly one owned direct-body chart.
+    pub fn chart_data(
+        &self,
+        paragraph: usize,
+    ) -> Result<(oxoffice_chart::ChartKind, oxoffice_chart::ChartData)> {
+        let (_, _, _, part) = self.chart_legend_owner(paragraph)?;
+        oxoffice_chart::read_chart_data(
+            self.package
+                .get_part(&part)
+                .ok_or_else(|| Error::Other("chart part disappeared".into()))?,
+        )
+        .map_err(|e| Error::Other(format!("invalid chart data: {e}")))
+    }
+
+    /// Replace the data of one chart and of its embedded workbook together,
+    /// keeping the series formatting and isolating a chart another drawing
+    /// shares. A chart whose data is linked outside the document is refused.
+    pub fn replace_chart_data(
+        &mut self,
+        paragraph: usize,
+        data: &oxoffice_chart::ChartData,
+    ) -> Result<()> {
+        if self.replace_unshared_chart_data(paragraph, data)?.is_some() {
+            return Ok(());
+        }
+        self.replace_chart_data_staged(paragraph, data)
+    }
+
+    /// [`Self::replace_chart_data`] in place on a chart and workbook no
+    /// other element or relationship names, as
+    /// [`Self::set_unshared_chart_legend`] does for a legend: `None`,
+    /// changing nothing, when the staged route must run or report.
+    #[doc(hidden)]
+    pub fn replace_unshared_chart_data(
+        &mut self,
+        paragraph: usize,
+        data: &oxoffice_chart::ChartData,
+    ) -> Result<Option<()>> {
+        let Some((_xml, reference, part)) = self.unshared_chart_target(paragraph)? else {
+            return Ok(None);
+        };
+        let Ok((_, workbook)) = self.chart_workbook(&part) else {
+            return Ok(None);
+        };
+        let (Some(chart_source), Some(workbook_source)) = (
+            self.package.get_part(&part),
+            self.package.get_part(&workbook),
+        ) else {
+            return Ok(None);
+        };
+        let Ok((chart, book)) =
+            oxoffice_chart::replace_chart_data(chart_source, workbook_source, data)
+        else {
+            return Ok(None);
+        };
+        if chart == chart_source && book == workbook_source {
+            return Ok(Some(()));
+        }
+        if self.main_part_relationship_references(&reference.relationship_id) != 1
+            || self.part_relationship_count(&part) > 1
+            || self.part_relationship_count(&workbook) > 1
+        {
+            return Ok(None);
+        }
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.edit_in_place(&[EditUnit::Parts], |document| {
+            document.package.set_part(&part, chart);
+            document.package.set_part(&workbook, book);
+            Ok(())
+        });
+        #[cfg(debug_assertions)]
+        self.assert_in_place_matches_staged(before, &result, |staged| {
+            staged.replace_chart_data_staged(paragraph, data)
+        });
+        result.map(Some)
+    }
+
+    /// The staged route of [`Self::replace_chart_data`]: a chart or workbook
+    /// shared with another owner is copied, with its relationships.
+    fn replace_chart_data_staged(
+        &mut self,
+        paragraph: usize,
+        data: &oxoffice_chart::ChartData,
+    ) -> Result<()> {
+        let (location, xml, reference, part) = self.chart_legend_owner(paragraph)?;
+        let (workbook_id, workbook) = self.chart_workbook(&part)?;
+        let chart_source = self
+            .package
+            .get_part(&part)
+            .ok_or_else(|| Error::Other("chart part disappeared".into()))?;
+        let workbook_source = self
+            .package
+            .get_part(&workbook)
+            .ok_or_else(|| Error::Other("chart workbook disappeared".into()))?;
+        let (chart, book) = oxoffice_chart::replace_chart_data(chart_source, workbook_source, data)
+            .map_err(|e| Error::Other(format!("invalid chart data: {e}")))?;
+        if chart == chart_source && book == workbook_source {
+            return Ok(());
+        }
+        let shared_chart = word_chart_references(&self.document.to_xml()?)?
+            .iter()
+            .filter(|r| r.relationship_id == reference.relationship_id)
+            .count()
+            > 1
+            || self.part_relationship_count(&part) > 1;
+        let shared_workbook = shared_chart || self.part_relationship_count(&workbook) > 1;
+        let mut candidate = self.clone_for_staging();
+        candidate
+            .identifiers
+            .observe_package_graph(&candidate.package)?;
+        let chart_target = if shared_chart {
+            candidate
+                .identifiers
+                .reserve_part_name("/word/charts", "chart", "xml")?
+        } else {
+            part.clone()
+        };
+        let workbook_target = if shared_workbook {
+            candidate.identifiers.reserve_part_name(
+                "/word/embeddings",
+                "Microsoft_Excel_Worksheet",
+                "xlsx",
+            )?
+        } else {
+            workbook.clone()
+        };
+        candidate.package.set_part(&chart_target, chart);
+        candidate.package.set_part(&workbook_target, book);
+        if shared_chart || shared_workbook {
+            let mut rels = candidate
+                .package
+                .get_part_rels(&part)
+                .cloned()
+                .ok_or_else(|| Error::Other("chart has no relationships".into()))?;
+            for rel in &mut rels.items {
+                if relationship_is_internal(rel) {
+                    let dest = if rel.id == workbook_id {
+                        workbook_target.clone()
+                    } else {
+                        let dest = OpcPackage::resolve_rel_target(&part, &rel.target);
+                        if candidate.package.get_part(&dest).is_none() {
+                            return Err(Error::Other("chart related part is missing".into()));
+                        }
+                        dest
+                    };
+                    rel.target = relative_target(&chart_target, &dest);
+                }
+            }
+            candidate.package.set_part_rels(&chart_target, rels);
+        }
+        if shared_chart {
+            let owner = candidate.doc_part_name.clone();
+            let isolated = candidate.add_relative_internal_relationship_checked(
+                &owner,
+                rel_types::CHART,
+                &chart_target,
+            )?;
+            let mut rewritten = xml;
+            rewritten.splice(reference.value_span, isolated.bytes());
+            let rewritten =
+                std::str::from_utf8(&rewritten).map_err(|e| Error::Other(e.to_string()))?;
+            candidate
+                .package
+                .content_types
+                .add_override(&chart_target, content_types::CHART);
+            candidate.replace_paragraph_xml(&location, rewritten)?;
+        }
+        if shared_workbook {
+            candidate
+                .package
+                .content_types
+                .add_override(&workbook_target, content_types::EMBEDDED_WORKBOOK);
         }
         candidate.invalidate_layout();
         let candidate = candidate.prepare_and_reopen_staged()?;
