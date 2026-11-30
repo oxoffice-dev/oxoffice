@@ -299,9 +299,12 @@ FN2AZ5FDJqUpH3Hd7k0ApiMkCxIHRAmQ9rFQ65Uk7SksvAdGVYslsa1WD1dvZhmH
 zN38JSIrXn+Dpw+iPeqw+r+h0PsTLRkVqq+uAXV/EpW8/DI0rg==
 -----END CERTIFICATE-----";
 
+/// A deck signed in this session, then a slide inserted after the signed one,
+/// and whether the saved package marks its signature invalidated after
+/// `edit`. The commit of the edit compares with the package as signed, not
+/// with the one an earlier insert wrote in place.
 #[cfg(all(feature = "digital-signatures", not(target_arch = "wasm32")))]
-#[test]
-fn a_deck_signed_in_session_and_edited_in_place_and_back_marks_its_signature_invalidated() {
+fn signature_marked_invalidated_after(edit: impl Fn(&mut Presentation, usize)) -> bool {
     let mut prs = crate::support::new_deck();
     let blank = (0..prs.layout_count())
         .find(|&index| prs.layout_name(index) == Some("Blank"))
@@ -312,23 +315,33 @@ fn a_deck_signed_in_session_and_edited_in_place_and_back_marks_its_signature_inv
         TEST_SIGNING_CERTIFICATE.as_bytes(),
     )
     .unwrap();
-    // The commit of the removal compares with the package as signed, not
-    // with the one the insert wrote in place. Removing the signed slide and
-    // keeping the inserted one leaves a different package.
     prs.add_slide_at(blank, 1).unwrap();
-    prs.remove_slide(0).unwrap();
+    edit(&mut prs, blank);
     let bytes = prs.to_bytes().unwrap();
     let package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).unwrap();
-    assert!(
-        package
-            .package_rels
-            .items
-            .iter()
-            .any(|relationship| relationship
-                .rel_type
-                .ends_with("/invalidated-package-signature")),
-        "the signature is marked invalidated"
-    );
+    package.package_rels.items.iter().any(|relationship| {
+        relationship
+            .rel_type
+            .ends_with("/invalidated-package-signature")
+    })
+}
+
+#[cfg(all(feature = "digital-signatures", not(target_arch = "wasm32")))]
+#[test]
+fn a_signed_deck_with_a_slide_inserted_in_place_and_removed_again_keeps_its_signature_valid() {
+    assert!(!signature_marked_invalidated_after(|prs, _| prs
+        .remove_slide(1)
+        .unwrap()));
+}
+
+#[cfg(all(feature = "digital-signatures", not(target_arch = "wasm32")))]
+#[test]
+fn a_signed_deck_with_a_slide_inserted_in_place_and_kept_marks_its_signature_invalidated() {
+    // Kept as inserted, or the signed slide removed instead.
+    assert!(signature_marked_invalidated_after(|_, _| {}));
+    assert!(signature_marked_invalidated_after(|prs, _| prs
+        .remove_slide(0)
+        .unwrap()));
 }
 
 #[cfg(unix)]
