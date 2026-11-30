@@ -5,5 +5,5 @@
   "title": "Right-to-left text of a cell is not shaped, and a sheet set right to left is not mirrored",
   "symptom": "Arabic and Hebrew text in a cell is drawn in its logical order with its unjoined letters, and a sheet with rightToLeft keeps its columns left to right",
   "workaround": "none in the render",
-  "issue": 725
+  "issue": 817
 }

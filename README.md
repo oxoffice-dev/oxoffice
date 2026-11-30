@@ -26,7 +26,7 @@ from Rust, the command line or Python.**
 - 🦀 **One engine, three doors**: a Rust API, an `oxoffice` command for everything that makes sense in a
   shell, and an `oxoffice` Python package that covers nearly all of it (a few calls, such as
   encryption, are Rust only for now) for when the shell is not enough.
-- 📄 **Word and PowerPoint as equals**, with Excel workbooks joining them: they open, read, edit and save today, the rest is on the [roadmap](https://github.com/oxoffice-dev/oxoffice/issues?q=is%3Aissue%20state%3Aopen%20label%3Aroadmap).
+- 📄 **Word and PowerPoint as equals**, with Excel workbooks joining them: they open, read, edit, calculate, render and save today.
 - ✍️ **Edits that keep the file intact**: unmodelled XML is carried over verbatim, child order follows the
   schema, and text changes keep their formatting.
 - 🔍 **Real review tools**: list, accept and reject tracked changes, compare two versions into a redline,
@@ -107,11 +107,13 @@ doc.save("hello.docx")?;
 
 A tour by family rather than a full list, as `main` stands, a step ahead of the last release: each command's
 `--help`, the Python type stubs and the examples of [oxoffice-skills](https://github.com/oxoffice-dev/oxoffice-skills)
-go into the details. ✅ works, ⚠️ works with known gaps, ❌ not yet, — does not apply. The note says what a ⚠️
-lacks; `oxoffice limitations` in a build of `main`, one file per gap in
+go into the details. ✅ works, ⚠️ works with a gap still to fix, ❌ not yet, — does not apply. The note says what a
+⚠️ lacks. A row stays ✅ for a case refused on purpose, for edits that cost more on large files and for what is
+[not planned](#not-planned). `oxoffice limitations` in a build of `main`, one file per case in
 [crates/oxoffice-cli/limitations](crates/oxoffice-cli/limitations), and, from the release after 0.1.0, a limitations
-page attached to each [release](https://github.com/oxoffice-dev/oxoffice/releases) give each listed gap its workaround,
-with a few that touch whole files: edits and form operations that cost more as a Word document grows.
+page attached to each [release](https://github.com/oxoffice-dev/oxoffice/releases) give every known limitation its
+workaround, ⚠️ or not, with a few that touch whole files: edits and form operations that cost more as a Word document
+grows.
 
 ### 📝 Word
 
@@ -126,22 +128,22 @@ with a few that touch whole files: edits and form operations that cost more as a
 | Comments and replies | ✅ | ✅ | ✅ | anchored on a piece of text, moved, resolved by thread, dated, with the durable ids and UTC dates Word keeps; a new comment takes the file's comment styles, also in a file saved by Word in another language |
 | Tracked changes | ✅ | ✅ | ✅ | accept and reject by id, author or date; compare two versions into a redline, which refuses a few edits around bookmarks and simple fields; edits written as tracked changes by a given author (`track_changes` in Rust and Python, CLI `replace --track-author`): text, formatting, paragraphs, rows, tables, sections, notes, pictures and fields added to a run, links and moves |
 | Fields and tables of contents | ✅ | ✅ | ✅ | page numbers, page references, dates, sequences, cross-references |
-| Content controls and forms | ⚠️ | ⚠️ | ✅ | fill, validate, reset and protect in every story, export to fillable PDF fields; a date control shows month and day names in English, French, German, Spanish, Italian, Portuguese and Dutch, numeric dates in any language, and a time where its format shows one |
+| Content controls and forms | ✅ | ✅ | ✅ | fill, validate, reset and protect in every story, export to fillable PDF fields; a date control shows month and day names in English, French, German, Spanish, Italian, Portuguese and Dutch, numeric dates in any language, and a time where its format shows one |
 | Pictures and watermarks | ✅ | ✅ | ✅ | a replaced picture keeps its frame |
-| Charts | ✅ | ⚠️ | ✅ | an existing chart's legend can change, not its data yet ([#811](https://github.com/oxoffice-dev/oxoffice/issues/811)) |
+| Charts | ✅ | ⚠️ | ✅ | an existing chart's legend can change, not its data yet |
 | Hyperlinks and bookmarks | ✅ | ✅ | ✅ | |
 | Mail merge | ✅ | ✅ | ✅ | from Rust and Python |
 | Bibliography | ⚠️ | ⚠️ | ⚠️ | sources, citations and the bibliography from Rust, the CLI and Python; every source kind in APA 6th, a one-author book in the 11 other styles; only APA 6th in en-US is checked against Word |
 | Conversions | ✅ | — | ✅ | from Markdown and HTML; to PDF and PDF/A, HTML, Markdown, ODT, RTF, EPUB and page images |
 | Embedded fonts | ✅ | ✅ | ✅ | you state that the font's licence allows it |
 | Signatures | ✅ | — | ✅ | sign and verify, no certificate chain trust |
-| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now ([#810](https://github.com/oxoffice-dev/oxoffice/issues/810)) |
+| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now |
 
 ### 📊 PowerPoint
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Slides | ✅ | ⚠️ | ✅ | add, duplicate, import, move, hide and remove, sections following each slide; after a slide edit the save refreshes the slide counts and drops the title lists and word counts it does not recount; the thumbnail stays until a removal ([#812](https://github.com/oxoffice-dev/oxoffice/issues/812)) |
+| Slides | ✅ | ⚠️ | ✅ | add, duplicate, import, move, hide and remove, sections following each slide; after a slide edit the save refreshes the slide counts and drops the title lists and word counts it does not recount; the thumbnail stays until a removal |
 | Shapes and groups | ✅ | ✅ | ✅ | every shape walked, groups included; align, distribute, z-order, glued connectors |
 | Text | ✅ | ✅ | ✅ | replacements that keep run formatting, bullets and numbering |
 | Text fit | ✅ | ✅ | — | reports what overflows with oxoffice's own line breaks, shrinks text to fit |
@@ -155,19 +157,20 @@ with a few that touch whole files: edits and form operations that cost more as a
 | Rendering and conversions | ✅ | — | ✅ | from ODP; to PDF and PDF/A, PNG and JPEG slides, HTML, Markdown and ODP |
 | Embedded fonts | ✅ | ✅ | ✅ | you state that the font's licence allows it |
 | Signatures | ✅ | — | ✅ | sign and verify, no certificate chain trust |
-| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now ([#810](https://github.com/oxoffice-dev/oxoffice/issues/810)) |
+| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now |
 
 ### 📗 Excel
 
-The plan of [#365](https://github.com/oxoffice-dev/oxoffice/issues/365) has landed: opening, saving, reading, editing
-and making workbooks, the evaluator, sheets, rows and columns, comments, tables and the render. Charts, pictures and
-pivot tables are kept as they are, not added yet.
+The spreadsheet plan has landed: opening, saving, reading, editing and making workbooks, the evaluator, sheets, rows
+and columns, comments, tables and the render. Charts, pictures and pivot tables are kept as they are; adding them is
+[not planned](#not-planned).
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Workbooks | ✅ | ⚠️ | ⚠️ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup, column widths and row heights, hidden rows; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added at a position, renamed, removed, moved, hidden or shown, with every reference to it following (formulas, names, conditional formats, validations, charts, links; `#REF!` for a removed sheet), column widths, row heights, frozen panes, grid lines, the tab colour, the paper, orientation, scale or fit to pages, the headers and footers, the print area and titles, and the tab the workbook opens on; charts, pictures and pivot tables are not added yet |
-| Cells, formulas and styles | ✅ | ⚠️ | ✅ | values, formulas as Excel displays them (shared ones moved to each cell) and as stored, cached values marked stale when the file asks for a recalculation or after an edit, the text Excel displays, dates, merges, the resolved style; the whole workbook as Markdown, a sheet as CSV. Values, dates, formulas (checked, stored as Excel stores them, spilling ones included), clears, bulk writes, CSV imports, styles and number formats, the records reused; a write into a shared formula's range keeps the other cells' formulas; what Excel would repair is refused. An edit calculates the formulas it changes and those that read what it wrote, with oxoffice's own evaluator (`recalculate`, CLI `xlsx calc`, `--no-calc` keeps the old values); a formula it cannot calculate keeps its old value, and an edited workbook still asks Excel to calculate on open. A spilling formula takes the range its calculated result fills, so Google Sheets spills it too; one written without calculation is written over its result's range, or the most the data can fill (`UNIQUE`, `FILTER`), and when nothing in the formula gives that size (`SEQUENCE(B1)`, `GROUPBY`, a table reference), Google Sheets shows one value until the range is given |
+| Workbooks | ✅ | ✅ | ✅ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup, column widths and row heights, hidden rows; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added at a position, renamed, removed, moved, hidden or shown, with every reference to it following (formulas, names, conditional formats, validations, charts, links; `#REF!` for a removed sheet), column widths, row heights, frozen panes, grid lines, the tab colour, the paper, orientation, scale or fit to pages, the headers and footers, the print area and titles, and the tab the workbook opens on; charts, pictures and pivot tables are kept, not added |
+| Cells, formulas and styles | ✅ | ⚠️ | ✅ | values, formulas as Excel displays them (shared ones moved to each cell) and as stored, cached values marked stale when the file asks for a recalculation or after an edit, the text Excel displays, dates, merges, the resolved style; the whole workbook as Markdown, a sheet as CSV. Values, dates, formulas (checked, stored as Excel stores them, spilling ones included), clears, bulk writes, CSV imports, styles and number formats, the records reused; a write into a shared formula's range keeps the other cells' formulas; what Excel would repair is refused. An edit calculates the formulas it changes and those that read what it wrote, with oxoffice's own evaluator (`recalculate`, CLI `xlsx calc`, `--no-calc` keeps the old values); a formula it cannot calculate keeps its old value, and an edited workbook still asks Excel to calculate on open. A spilling formula takes the range its calculated result fills, so Google Sheets spills it too; one the evaluator does not calculate yet (`EXPAND` with a size read from a cell, `TEXTSPLIT`, `LAMBDA` and its family, `GROUPBY`, `PIVOTBY`), or written without calculation, takes the range its text gives, and when the text gives none Google Sheets shows one value until the range is given |
 | Comments | ✅ | ✅ | ✅ | notes and threads with their replies, authors and resolution; added, edited, replied to, resolved and removed |
+| Rendering and conversions | — | — | ⚠️ | to PDF and PNG, JPEG or TIFF pages, every visible sheet as Excel prints it (print area, paper, margins, scale or fit to pages, manual breaks, print titles, headers and footers); a sheet to CSV, the workbook to Markdown; right-to-left text is not shaped yet, nor a right-to-left sheet mirrored |
 | Encryption | ✅ | — | ✅ | open and save with a password, from Rust and Python |
 
 ```bash
@@ -322,17 +325,19 @@ pdf = Document("form.docx").to_pdf(fillable_forms=True)
 ## 🗺️ Status
 
 oxoffice is young: 0.x, and the API can still move. It starts from rdocx 0.17.0 and rpptx 0.15.0, which
-already cover a lot of Word and PowerPoint. What comes next lives in the issues labelled
-[`roadmap`](https://github.com/oxoffice-dev/oxoffice/issues?q=is%3Aissue%20state%3Aopen%20label%3Aroadmap), one per workstream, today edits that cost
-only the element they touch. Each gets a spec in `specs/` before work starts; nothing there is a promise of dates.
+already cover a lot of Word and PowerPoint. The workstream under way is edits that cost only the element they touch.
+Each workstream gets a spec in `specs/` before work starts; nothing there is a promise of dates.
 
 ### Not planned
 
 From the rdocx roadmap we leave out, unless a real need shows up: the
 watermark and shadow qualification work, SmartArt and VML authoring, web
 extensions and task panes, executable attachments, strict-conformance
-qualification, the external benchmark campaign, and on the spreadsheet
-side pivots, the Data Model, Power Query and Office Scripts.
+qualification and the external benchmark campaign. On the spreadsheet
+side, unless a real need shows up too: adding charts, pictures and pivot
+tables to a workbook (those it holds are kept), the Data Model, Power
+Query, Office Scripts, running or writing macros, and the `.xls`, `.xlsb`
+and `.ods` formats.
 
 ## 🤝 Contributing
 

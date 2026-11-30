@@ -299,7 +299,8 @@ enum Command {
     ///
     /// Every visible sheet prints, one after the other, as Excel's own
     /// export does. Each sheet prints its print area, else its used range, on
-    /// its own paper and margins, at 100 %, with automatic page breaks only.
+    /// its own paper and margins, at its scale or fit to pages, with its
+    /// manual page breaks and print titles.
     Convert {
         file: PathBuf,
         /// The format: pdf, png, jpeg or tiff
