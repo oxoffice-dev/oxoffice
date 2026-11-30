@@ -24,8 +24,7 @@
 ## ✨ Why oxoffice
 
 - 🦀 **One engine, three doors**: a Rust API, an `oxoffice` command for everything that makes sense in a
-  shell, and an `oxoffice` Python package that covers nearly all of it (a few calls, such as
-  encryption, are Rust only for now) for when the shell is not enough.
+  shell, and an `oxoffice` Python package that covers nearly all of it for when the shell is not enough.
 - 📄 **Word and PowerPoint as equals**, with Excel workbooks joining them: they open, read, edit, calculate, render and save today.
 - ✍️ **Edits that keep the file intact**: unmodelled XML is carried over verbatim, child order follows the
   schema, and text changes keep their formatting.
@@ -137,7 +136,7 @@ grows.
 | Conversions | ✅ | — | ✅ | from Markdown and HTML; to PDF and PDF/A, HTML, Markdown, ODT, RTF, EPUB and page images |
 | Embedded fonts | ✅ | ✅ | ✅ | you state that the font's licence allows it |
 | Signatures | ✅ | — | ✅ | sign and verify, no certificate chain trust |
-| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now |
+| Encryption | ✅ | — | ✅ | open and save with a password, from Rust, the CLI (`OXOFFICE_PASSWORD`, `--encrypt`) and Python |
 
 ### 📊 PowerPoint
 
@@ -157,7 +156,7 @@ grows.
 | Rendering and conversions | ✅ | — | ✅ | from ODP; to PDF and PDF/A, PNG and JPEG slides, HTML, Markdown and ODP |
 | Embedded fonts | ✅ | ✅ | ✅ | you state that the font's licence allows it |
 | Signatures | ✅ | — | ✅ | sign and verify, no certificate chain trust |
-| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now |
+| Encryption | ✅ | — | ✅ | open and save with a password, from Rust, the CLI (`OXOFFICE_PASSWORD`, `--encrypt`) and Python |
 
 ### 📗 Excel
 
@@ -171,7 +170,7 @@ and columns, comments, tables and the render. Charts, pictures and pivot tables 
 | Cells, formulas and styles | ✅ | ⚠️ | ✅ | values, formulas as Excel displays them (shared ones moved to each cell) and as stored, cached values marked stale when the file asks for a recalculation or after an edit, the text Excel displays, dates, merges, the resolved style; the whole workbook as Markdown, a sheet as CSV. Values, dates, formulas (checked, stored as Excel stores them, spilling ones included), clears, bulk writes, CSV imports, styles and number formats, the records reused; a write into a shared formula's range keeps the other cells' formulas; what Excel would repair is refused. An edit calculates the formulas it changes and those that read what it wrote, with oxoffice's own evaluator (`recalculate`, CLI `xlsx calc`, `--no-calc` keeps the old values); a formula it cannot calculate keeps its old value, and an edited workbook still asks Excel to calculate on open. A spilling formula takes the range its calculated result fills, so Google Sheets spills it too; one the evaluator does not calculate yet (`EXPAND` with a size read from a cell, `TEXTSPLIT`, `LAMBDA` and its family, `GROUPBY`, `PIVOTBY`), or written without calculation, takes the range its text gives, and when the text gives none Google Sheets shows one value until the range is given |
 | Comments | ✅ | ✅ | ✅ | notes and threads with their replies, authors and resolution; added, edited, replied to, resolved and removed |
 | Rendering and conversions | — | — | ⚠️ | to PDF and PNG, JPEG or TIFF pages, every visible sheet as Excel prints it (print area, paper, margins, scale or fit to pages, manual breaks, print titles, headers and footers); a sheet to CSV, the workbook to Markdown; right-to-left text is not shaped yet, nor a right-to-left sheet mirrored |
-| Encryption | ✅ | — | ✅ | open and save with a password, from Rust and Python |
+| Encryption | ✅ | — | ✅ | open and save with a password, from Rust, the CLI (`OXOFFICE_PASSWORD`, `--encrypt`) and Python |
 
 ```bash
 oxoffice xlsx text review.xlsx --markdown                 # every sheet as a table, each value at its address

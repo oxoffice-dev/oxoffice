@@ -27,6 +27,76 @@ pub enum Error {
     /// A replacement map violates the ordered typed array schema.
     #[error("invalid replacement map: {0}")]
     InvalidReplacementMap(String),
+    /// An input is password-protected and no password is set.
+    #[error(
+        "{path} is password-protected: set the {PASSWORD_VAR} environment variable to its password"
+    )]
+    PasswordRequired { path: String },
+    /// `--encrypt` was given and no password is set.
+    #[error(
+        "--encrypt needs a password: set the {NEW_PASSWORD_VAR} environment variable (or {PASSWORD_VAR})"
+    )]
+    NewPasswordRequired,
+}
+
+/// The environment variable that holds the password of an encrypted input.
+pub const PASSWORD_VAR: &str = "OXOFFICE_PASSWORD";
+/// The environment variable that holds the password of an encrypted output,
+/// read before [`PASSWORD_VAR`].
+pub const NEW_PASSWORD_VAR: &str = "OXOFFICE_NEW_PASSWORD";
+
+static ENCRYPT_OUTPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records whether the document written by this run is password-protected
+/// (the global `--encrypt` flag).
+pub fn set_encrypt_output(encrypt: bool) {
+    ENCRYPT_OUTPUT.store(encrypt, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn env_password(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// The password to open `path` with: `None` when the file is not
+/// password-protected (whether or not a password is set), the value of
+/// `OXOFFICE_PASSWORD` when it is, and an error saying to set it when it is
+/// not set. The password is never read from an argument, where it would
+/// land in the shell history.
+pub fn input_password(path: &Path) -> Result<Option<String>, Error> {
+    use std::io::Read;
+    let Ok(mut file) = File::open(path) else {
+        return Ok(None);
+    };
+    // A compound file starts with these eight bytes; read the rest of a
+    // file only then.
+    let mut head = [0u8; 8];
+    if file.read_exact(&mut head).is_err() || head[..4] != [0xD0, 0xCF, 0x11, 0xE0] {
+        return Ok(None);
+    }
+    let mut bytes = head.to_vec();
+    if file.read_to_end(&mut bytes).is_err() {
+        return Ok(None);
+    }
+    if oxoffice_opc::compound_file(&bytes) != Some(oxoffice_opc::CompoundFile::Encrypted) {
+        return Ok(None);
+    }
+    env_password(PASSWORD_VAR)
+        .map(Some)
+        .ok_or_else(|| Error::PasswordRequired {
+            path: path.display().to_string(),
+        })
+}
+
+/// The password to protect the output with: `None` unless `--encrypt` was
+/// given, then `OXOFFICE_NEW_PASSWORD`, else `OXOFFICE_PASSWORD`.
+pub fn output_password() -> Result<Option<String>, Error> {
+    if !ENCRYPT_OUTPUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(None);
+    }
+    env_password(NEW_PASSWORD_VAR)
+        .or_else(|| env_password(PASSWORD_VAR))
+        .map(Some)
+        .ok_or(Error::NewPasswordRequired)
 }
 
 /// One pair of a replacement map: the text to find, its replacement, and

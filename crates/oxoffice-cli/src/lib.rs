@@ -22,9 +22,17 @@ pub const LIMITATIONS_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/limit
 #[command(
     name = "oxoffice",
     version,
-    about = "Inspect, convert, edit and render Word and PowerPoint files, inspect Excel workbooks"
+    about = "Inspect, convert, edit and render Word and PowerPoint files, inspect Excel workbooks",
+    after_help = "Passwords: a password-protected input is opened with the password in the \
+OXOFFICE_PASSWORD environment variable. With --encrypt, a document or workbook the command \
+writes is password-protected with the password in OXOFFICE_NEW_PASSWORD, else OXOFFICE_PASSWORD. \
+A password is never taken from an argument, where it would land in the shell history."
 )]
 struct Cli {
+    /// Password-protect the document or workbook the command writes, with the
+    /// password in OXOFFICE_NEW_PASSWORD (else OXOFFICE_PASSWORD)
+    #[arg(long, global = true)]
+    encrypt: bool,
     #[command(subcommand)]
     family: Family,
 }
@@ -72,7 +80,9 @@ pub fn main(args: Vec<OsString>) {
 }
 
 fn run(args: Vec<OsString>) {
-    match Cli::parse_from(args).family {
+    let cli = Cli::parse_from(args);
+    oxoffice_cli_support::set_encrypt_output(cli.encrypt);
+    match cli.family {
         Family::Docx(cli) => oxoffice_docx_cli::run(cli),
         Family::Pptx(cli) => oxoffice_pptx_cli::run(cli),
         Family::Xlsx(cli) => oxoffice_xlsx_cli::run(cli),

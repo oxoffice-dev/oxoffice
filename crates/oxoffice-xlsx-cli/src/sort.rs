@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use clap::Args;
 use oxoffice_cli_support::ensure_output_paths_allowed;
-use oxoffice_xlsx::{ColumnKey, SortKey, SortSpec, Target, Workbook, WorksheetMut};
+use oxoffice_xlsx::{ColumnKey, SortKey, SortSpec, Target, WorksheetMut};
 use serde_json::{Map, json};
 
 use crate::{Output, OutputArgs, Result, sheet_or_first};
@@ -84,7 +84,7 @@ pub(crate) fn run(args: SortArgs) -> Result<()> {
     };
     let output: Output = args.output.into();
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), &args.file, output.force)?;
-    let mut workbook = Workbook::open(&args.file)?;
+    let mut workbook = crate::open_workbook(&args.file)?;
     let position = sheet_or_first(&workbook, args.sheet.as_deref())?.position();
     let mut sheet = workbook
         .sheet_at_mut(position)

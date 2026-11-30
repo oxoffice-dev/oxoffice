@@ -26,6 +26,27 @@ use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Opens a document, with the password of `OXOFFICE_PASSWORD` when the file
+/// is password-protected.
+pub(crate) fn open_document<P: AsRef<Path>>(path: P) -> Result<Document> {
+    match oxoffice_cli_support::input_password(path.as_ref())? {
+        Some(password) => Ok(Document::open_encrypted(path, &password)?),
+        None => Ok(Document::open(path)?),
+    }
+}
+
+/// The bytes of `document` to write: password-protected when `--encrypt` is
+/// given, else saved for the class of `output` (or as opened when `None`).
+fn output_bytes(document: &mut Document, output: Option<&Path>) -> Result<Vec<u8>> {
+    if let Some(password) = oxoffice_cli_support::output_password()? {
+        return Ok(document.to_encrypted_bytes(&password)?);
+    }
+    Ok(match output {
+        Some(output) => document.to_bytes_for_path(output)?,
+        None => document.to_bytes()?,
+    })
+}
+
 pub struct ImageOptions<'a> {
     pub pages: Option<&'a str>,
     pub quality: u8,
@@ -96,7 +117,7 @@ pub struct RevisionSelector<'a> {
 
 /// Inspect a DOCX file and print structure information.
 pub fn inspect(file: &Path, json: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
 
     let paragraph_count = doc.paragraph_count();
     let table_count = doc.table_count();
@@ -199,7 +220,7 @@ fn inspect_json(file: &Path, doc: &Document, style_ids: Vec<String>) -> Result<V
 /// Every other story follows the body: text boxes, headers, footers,
 /// footnotes, endnotes, and comments.
 pub fn text(file: &Path, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     if json_output {
         let document = parsed_main_document(file)?;
         let mut paragraphs = Vec::new();
@@ -293,7 +314,7 @@ pub fn text(file: &Path, json_output: bool) -> Result<()> {
 
 /// Count a literal text in every story of a DOCX file, by story kind.
 pub fn count(file: &Path, text: &str, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let counts = doc.count_text(text)?;
     let total = counts.iter().map(|(_, count)| count).sum::<usize>();
     // What replacement searches: every story but the comments.
@@ -469,7 +490,7 @@ pub fn layout(
     font_dir: Option<&Path>,
     font_switches: FontSwitches,
 ) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let fonts = font_dir
         .map(oxoffice_layout::FontFile::from_dir)
         .transpose()?
@@ -795,7 +816,7 @@ pub fn convert_input(
     }
     let destination = output.map_or_else(|| default_output_path(file, "docx"), Path::to_path_buf);
     ensure_output_paths_allowed(std::slice::from_ref(&destination), file, force)?;
-    let loaded = template.map(Document::open).transpose()?;
+    let loaded = template.map(open_document).transpose()?;
     if let Some(path) = template {
         ensure_output_paths_allowed(std::slice::from_ref(&destination), path, force)?;
     }
@@ -816,7 +837,7 @@ pub fn convert_input(
             diagnostic.message
         );
     }
-    let bytes = imported.document.to_bytes()?;
+    let bytes = output_bytes(&mut imported.document, None)?;
     let written = written_json(&destination, None, bytes.len());
     stage_and_publish(&[(destination, bytes)], force)?;
     if json_output {
@@ -869,7 +890,7 @@ pub fn convert(
     if fillable_forms && to != "pdf" {
         return Err("--fillable-forms applies only to --to pdf".into());
     }
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let render_options = font_switches.apply(
         oxoffice_docx::RenderOptions::default()
             .with_revision_view(revision_view)
@@ -1049,8 +1070,8 @@ pub fn convert(
 /// paragraph is located by its story. `diff_status` is set before anything is
 /// printed, so the verdict survives a reader that closes standard output.
 pub fn diff(file_a: &Path, file_b: &Path, json_output: bool, diff_status: &mut i32) -> Result<()> {
-    let doc_a = Document::open(file_a)?;
-    let doc_b = Document::open(file_b)?;
+    let doc_a = open_document(file_a)?;
+    let doc_b = open_document(file_b)?;
     let (streams_a, mut not_compared) = diff_streams(file_a, &doc_a)?;
     let (streams_b, not_compared_b) = diff_streams(file_b, &doc_b)?;
     for entry in not_compared_b {
@@ -1794,7 +1815,7 @@ fn comment_position_json(
 
 /// List Word comments in their package order.
 pub fn comment_list(file: &Path, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let comments = doc.comments();
     let metadata = doc.comment_metadata();
     let mut anchors = if json_output {
@@ -1901,7 +1922,7 @@ pub fn comment_add(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     let id = match anchor {
         CommentAnchor::Range(range) => {
             doc.add_comment_with_date(range, author, initials, text, date)?
@@ -1941,7 +1962,7 @@ pub fn comment_move(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     doc.move_comment_to_text(id, text, occurrence)?;
     publish_document(&mut doc, output)?;
     mutation_record(
@@ -1965,7 +1986,7 @@ pub fn comment_reply(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     let id = doc.reply_to_with_initials(parent_id, author, initials, text, date)?;
     publish_document(&mut doc, output)?;
     mutation_record(
@@ -1979,7 +2000,7 @@ pub fn comment_reply(
 
 /// Resolve one comment thread and publish the complete document atomically.
 pub fn comment_resolve(file: &Path, id: i32, output: &Path, json_output: bool) -> Result<()> {
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     if !doc.resolve_comment(id, true)? {
         return Err(format!("comment id {id} does not exist").into());
     }
@@ -1995,7 +2016,7 @@ pub fn comment_resolve(file: &Path, id: i32, output: &Path, json_output: bool) -
 
 /// Remove one comment thread and publish the complete document atomically.
 pub fn comment_remove(file: &Path, id: i32, output: &Path, json_output: bool) -> Result<()> {
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     if !doc.remove_comment(id)? {
         return Err(format!("comment id {id} does not exist").into());
     }
@@ -2011,7 +2032,7 @@ pub fn comment_remove(file: &Path, id: i32, output: &Path, json_output: bool) ->
 
 /// List modeled revisions from every supported story.
 pub fn revision_list(file: &Path, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let revisions = doc.story_revisions()?;
     let records = revisions
         .iter()
@@ -2061,7 +2082,7 @@ pub fn resolve_revisions(
     json_output: bool,
 ) -> Result<()> {
     validate_revision_selector(&selector)?;
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     let count = match (
         action,
         selector.id,
@@ -2238,8 +2259,8 @@ pub fn compare(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    let mut original_doc = Document::open(original)?;
-    let edited_doc = Document::open(edited)?;
+    let mut original_doc = open_document(original)?;
+    let edited_doc = open_document(edited)?;
     // The counts name the revisions this comparison created. The original
     // may already hold revisions, which the result keeps as they are.
     let main_keys = |document: &Document| {
@@ -2338,7 +2359,7 @@ pub fn compare(
 
 /// Rebuild supported existing table-of-contents fields.
 pub fn toc_rebuild(file: &Path, output: &Path, json_output: bool) -> Result<()> {
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     let report = doc.rebuild_toc()?;
     publish_document(&mut doc, output)?;
     if json_output {
@@ -2422,7 +2443,7 @@ fn story_json(story: &StoryId) -> Value {
 }
 
 pub(crate) fn publish_document(doc: &mut Document, output: &Path) -> Result<()> {
-    let bytes = doc.to_bytes_for_path(output)?;
+    let bytes = output_bytes(doc, Some(output))?;
     stage_and_publish(&[(output.to_path_buf(), bytes)], false)
 }
 
@@ -2496,7 +2517,7 @@ pub fn replace(
         .iter()
         .map(|pair| (pair.placeholder.as_str(), pair.value.as_str(), pair.expect))
         .collect::<Vec<_>>();
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     let changes = input
         .track
         .as_ref()
@@ -2595,7 +2616,7 @@ pub fn render(
 ) -> Result<()> {
     validate_dpi(dpi)?;
     check_revision_style(options.revision_view, options.revision_style)?;
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let out_dir = output_dir.unwrap_or_else(|| Path::new("."));
     let (format, extension) =
         parse_image_format(options.format, options.quality, options.transparent)?;
@@ -3056,7 +3077,7 @@ pub fn fields_update(
         .to_str()
         .ok_or("field input path must be valid Unicode")?
         .to_owned();
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     let report = doc.update_all_fields(&FieldEvaluationContext {
         now,
         file_name: Some(file_name),
@@ -3301,7 +3322,7 @@ pub fn fill_values(
     ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let values = parse_form_values(values_path)?;
-    let document = Document::open(file)?;
+    let document = open_document(file)?;
     let controls = fill_control_inventory(&document);
     let fields = document.legacy_form_fields()?;
     let targets = select_form_targets(&values, &controls, &fields)?;
@@ -3413,7 +3434,7 @@ pub fn fill(
         .iter()
         .map(|(tag, value)| (tag.as_str(), value.as_str()))
         .collect::<Vec<_>>();
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     let counts = doc.fill_content_control_tags(&borrowed)?;
     publish_document(&mut doc, output)?;
     mutation_record(
@@ -3464,7 +3485,7 @@ fn custom_property_json(property: &CustomProperty) -> Value {
 
 /// Print the core and custom properties.
 pub fn meta_get(file: &Path, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let core = core_properties_json(doc.core_properties());
     let custom = doc
         .custom_properties()
@@ -3548,7 +3569,7 @@ pub fn meta_set(
         .iter()
         .map(|(name, text)| Ok((name, parse_custom_value(text)?)))
         .collect::<Result<Vec<_>>>()?;
-    let mut doc = Document::open(file)?;
+    let mut doc = open_document(file)?;
     if values.iter().any(|v| v.is_some()) {
         let mut core = doc.core_properties().cloned().unwrap_or_default();
         let slots = [
@@ -3710,7 +3731,7 @@ fn picture_json(picture: &PictureOccurrence, file: Option<&str>) -> Value {
 
 /// Extract each internal media part once using generated safe names and rollback-capable publication.
 pub fn images_extract(file: &Path, dir: &Path, json_output: bool) -> Result<()> {
-    let doc = Document::open(file)?;
+    let doc = open_document(file)?;
     let pictures = doc.pictures()?;
     let mut outputs = Vec::new();
     let mut names = HashMap::new();
@@ -3890,7 +3911,7 @@ pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
     }
     let data = read_font_file(options.font)?;
     let kind = font_kind(options.kind)?;
-    let mut document = Document::open(file)?;
+    let mut document = open_document(file)?;
     let key = match options.font_key {
         Some(key) => key.to_owned(),
         None => oxoffice_docx::derive_font_key(&data)?,
@@ -3909,7 +3930,7 @@ pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
         FontRecordRef::Name(name) => document.embed_font(name, face)?,
         FontRecordRef::Index(index) => document.embed_font_at(index, face)?,
     }
-    let bytes = document.to_bytes_for_path(options.output)?;
+    let bytes = output_bytes(&mut document, Some(options.output))?;
     stage_and_publish(&[(options.output.to_path_buf(), bytes)], false)?;
     font_mutation_record("embed", options.record, options.output, options.json)
 }
@@ -3922,7 +3943,7 @@ pub fn font_remove(
 ) -> Result<()> {
     ensure_output_paths_allowed(&[output.to_path_buf()], file, true)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut document = Document::open(file)?;
+    let mut document = open_document(file)?;
     let removed = match (record, kind) {
         (FontRecordRef::Name(name), Some(kind)) => document
             .remove_embedded_font(name, font_kind(kind)?)?
@@ -3936,7 +3957,7 @@ pub fn font_remove(
             true
         }
     };
-    let bytes = document.to_bytes_for_path(output)?;
+    let bytes = output_bytes(&mut document, Some(output))?;
     stage_and_publish(&[(output.to_path_buf(), bytes)], false)?;
     if as_json {
         let (name, index) = record.json();
@@ -3991,7 +4012,7 @@ pub fn font_settings(
         ensure_output_paths_allowed(&[output.to_path_buf()], file, true)?;
         ensure_output_paths_available(&[output.to_path_buf()])?;
     }
-    let mut document = Document::open(file)?;
+    let mut document = open_document(file)?;
     if let Some(value) = embed {
         document.set_embed_true_type_fonts(value)?;
     }
@@ -4005,7 +4026,7 @@ pub fn font_settings(
         "embed_system_fonts": document.embed_system_fonts()?,
         "save_subset_fonts": document.save_subset_fonts()?});
     if let Some(output) = output {
-        let bytes = document.to_bytes_for_path(output)?;
+        let bytes = output_bytes(&mut document, Some(output))?;
         stage_and_publish(&[(output.to_path_buf(), bytes)], false)?;
     }
     if as_json {
@@ -4018,7 +4039,7 @@ pub fn font_settings(
 }
 
 pub fn font_list(file: &Path, as_json: bool) -> Result<()> {
-    let document = Document::open(file)?;
+    let document = open_document(file)?;
     let fonts = document
         .try_fonts()?
         .iter()
@@ -4071,13 +4092,13 @@ pub fn sign(file: &Path, key: &Path, cert: &Path, output: &Path, as_json: bool) 
     oxoffice_cli_support::ensure_output_paths_allowed(&[output.to_owned()], file, false)?;
     let key = signing_material_file(key)?;
     let cert = signing_material_file(cert)?;
-    let mut candidate = oxoffice_docx::Document::open(file)?;
+    let mut candidate = open_document(file)?;
     let report = candidate.sign(&key, &cert)?;
     if !report.cryptographically_valid || !report.coverage_complete {
         return Err("new signature did not authenticate complete current content".into());
     }
     let record = oxoffice_cli_support::signature_report_json(&report);
-    let bytes = candidate.to_bytes()?;
+    let bytes = output_bytes(&mut candidate, None)?;
     let mut staged = oxoffice_cli_support::StagedOutputSet::new();
     staged.stage_bytes(output, &bytes)?;
     staged.publish()?;
@@ -4096,7 +4117,7 @@ pub fn sign(file: &Path, key: &Path, cert: &Path, output: &Path, as_json: bool) 
 /// Return true only for at least one signature, all valid with complete coverage.
 pub fn verify_signatures(file: &Path, as_json: bool) -> Result<bool> {
     // The signatures cover the bytes on disk: verify the package as opened.
-    let reports = oxoffice_docx::Document::open(file)?.verify_signatures()?;
+    let reports = open_document(file)?.verify_signatures()?;
     Ok(oxoffice_cli_support::print_signature_verification(
         &reports,
         as_json,

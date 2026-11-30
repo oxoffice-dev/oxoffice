@@ -17,7 +17,7 @@ default = ["system-fonts"]
 system-fonts = ["oxoffice-docx/system-fonts"]
 
 [dependencies]
-oxoffice-docx = { workspace = true, features = ["digital-signatures"] }
+oxoffice-docx = { workspace = true, features = ["agile-encryption", "digital-signatures"] }
 oxoffice-docx-oxml = { workspace = true }
 oxoffice-layout = { workspace = true }
 oxoffice-pdf = { workspace = true }

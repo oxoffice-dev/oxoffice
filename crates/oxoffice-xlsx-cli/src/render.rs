@@ -94,7 +94,7 @@ fn image_format(format: &str, images: &Images<'_>) -> Result<(RasterFormat, &'st
 }
 
 fn layout(file: &Path, render: &Render<'_>) -> Result<(Workbook, oxoffice_layout::LayoutResult)> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let fonts = render
         .font_dir
         .map(FontFile::from_dir)

@@ -18,6 +18,28 @@ use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Opens a presentation, with the password of `OXOFFICE_PASSWORD` when the
+/// file is password-protected.
+pub(crate) fn open_presentation<P: AsRef<Path>>(path: P) -> Result<Presentation> {
+    match oxoffice_cli_support::input_password(path.as_ref())? {
+        Some(password) => Ok(Presentation::open_encrypted(path, &password)?),
+        None => Ok(Presentation::open(path)?),
+    }
+}
+
+/// The bytes of `presentation` to write: password-protected when
+/// `--encrypt` is given, else saved for the class of `output` (or as opened
+/// when `None`).
+fn output_bytes(presentation: &Presentation, output: Option<&Path>) -> Result<Vec<u8>> {
+    if let Some(password) = oxoffice_cli_support::output_password()? {
+        return Ok(presentation.to_encrypted_bytes(&password)?);
+    }
+    Ok(match output {
+        Some(output) => presentation.to_bytes_for_path(output)?,
+        None => presentation.to_bytes()?,
+    })
+}
+
 const MAX_RASTER_PIXELS: u64 = 8_000_000;
 const MAX_LCS_CELLS: usize = 1_000_000;
 const THUMBNAIL_WIDTH: f64 = 320.0;
@@ -37,7 +59,7 @@ fn render_options(image: &ImageOptions<'_>) -> PptxRenderOptions {
 }
 
 pub fn inspect(file: &Path, as_json: bool) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let size = presentation.slide_size();
     let core = presentation.core_properties();
 
@@ -169,7 +191,7 @@ pub fn inspect(file: &Path, as_json: bool) -> Result<()> {
 }
 
 pub fn text(file: &Path, as_json: bool, notes: bool) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     if as_json {
         let slides = presentation
             .slides()
@@ -418,7 +440,7 @@ pub fn convert_semantic(
     options: oxoffice_pptx::PresentationTextExportOptions,
     as_json: bool,
 ) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let result = match format {
         "html" => presentation.to_html_with_options(&options)?,
         "md" => presentation.to_markdown_with_options(&options)?,
@@ -471,7 +493,7 @@ pub fn convert(
     as_json: bool,
 ) -> Result<()> {
     validate_dpi(dpi)?;
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let fonts = image
         .font_dir
         .map(oxoffice_layout::FontFile::from_dir)
@@ -598,8 +620,8 @@ pub fn convert(
 /// removed and those of the second added; `--json` pairs them in order as
 /// changed slides, as `docx diff --json` pairs paragraphs.
 pub fn diff(file_a: &Path, file_b: &Path, as_json: bool) -> Result<()> {
-    let presentation_a = Presentation::open(file_a)?;
-    let presentation_b = Presentation::open(file_b)?;
+    let presentation_a = open_presentation(file_a)?;
+    let presentation_b = open_presentation(file_b)?;
     let text_a = presentation_a
         .slides()
         .map(|slide| slide.text())
@@ -763,7 +785,7 @@ pub fn replace(
         .iter()
         .map(|p| (p.placeholder.as_str(), p.value.as_str(), p.expect))
         .collect::<Vec<_>>();
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     let counts = presentation.try_replace_all_expected(&refs)?.map_err(|m| {
         format!(
             "pair {}: expected {} replacement(s) of \"{}\", found {}, nothing written",
@@ -851,7 +873,7 @@ pub fn render(
     as_json: bool,
 ) -> Result<()> {
     validate_dpi(dpi)?;
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let fonts = image
         .font_dir
         .map(oxoffice_layout::FontFile::from_dir)
@@ -949,7 +971,7 @@ pub fn thumbnail(
         .iter()
         .map(|font| (font.family.as_str(), font.data.as_slice()))
         .collect::<Vec<_>>();
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     if presentation.is_empty() {
         return Err("cannot thumbnail a presentation with no slides".into());
     }
@@ -985,7 +1007,7 @@ pub fn thumbnail(
 /// Lists every shape of one slide or of all, depth first in z-order, a group
 /// before the shapes inside it.
 pub fn shapes(file: &Path, slide: Option<usize>, as_json: bool) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let only = slide
         .map(|slide| slide_index(&presentation, slide))
         .transpose()?;
@@ -1056,7 +1078,7 @@ pub fn shapes(file: &Path, slide: Option<usize>, as_json: bool) -> Result<()> {
 }
 
 pub fn outline(file: &Path, as_json: bool, notes: bool) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let mut slides = Vec::new();
     let mut stdout = io::stdout().lock();
     for (index, slide) in presentation.slides().enumerate() {
@@ -1165,7 +1187,7 @@ struct CommentEntry<'a> {
 
 /// Lists modern comments, each followed by its replies, in slide order.
 pub fn comment_list(file: &Path, as_json: bool) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let entries = comment_entries(&presentation);
     if as_json {
         let records = entries
@@ -1217,7 +1239,7 @@ pub fn comment_add(
     as_json: bool,
 ) -> Result<()> {
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     if slide == 0 || slide > presentation.len() {
         return Err(format!(
             "slide {slide} is out of range for {} slides",
@@ -1247,7 +1269,7 @@ pub fn comment_reply(
     as_json: bool,
 ) -> Result<()> {
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     let slide = thread_slide(&presentation, parent_id)?;
     let author_id = comment_author_id(&mut presentation, input.author, input.initials)?;
     let id = next_comment_guid(&presentation);
@@ -1265,7 +1287,7 @@ pub fn comment_reply(
 /// Resolves one comment thread and publishes the complete presentation atomically.
 pub fn comment_resolve(file: &Path, id: &str, output: &Path, as_json: bool) -> Result<()> {
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     let slide = thread_slide(&presentation, id)?;
     presentation.resolve_comment(slide - 1, id)?;
     publish_presentation(&presentation, output)?;
@@ -1280,7 +1302,7 @@ pub fn comment_resolve(file: &Path, id: &str, output: &Path, as_json: bool) -> R
 /// Removes one thread or reply and publishes the complete presentation atomically.
 pub fn comment_remove(file: &Path, id: &str, output: &Path, as_json: bool) -> Result<()> {
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     let (slide, _) = locate_comment(&presentation, id)?;
     presentation.remove_comment(slide - 1, id)?;
     publish_presentation(&presentation, output)?;
@@ -1403,7 +1425,7 @@ fn publish_presentation(presentation: &Presentation, output: &Path) -> Result<()
     stage_and_publish(
         &[(
             output.to_path_buf(),
-            presentation.to_bytes_for_path(output)?,
+            output_bytes(presentation, Some(output))?,
         )],
         false,
     )
@@ -1712,10 +1734,10 @@ pub fn footer(
         footer: input.footer.map(str::to_owned),
         date,
     };
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     presentation.set_header_footer(&settings, input.skip_title)?;
     stage_and_publish(
-        &[(output.clone(), presentation.to_bytes_for_path(&output)?)],
+        &[(output.clone(), output_bytes(&presentation, Some(&output))?)],
         force,
     )?;
     mutation_record(
@@ -1797,8 +1819,8 @@ pub fn slide_import(
     ensure_output_paths_allowed(&outputs, destination, false)?;
     ensure_output_paths_allowed(&outputs, source, false)?;
     ensure_output_paths_available(&outputs)?;
-    let mut presentation = Presentation::open(destination)?;
-    let source_presentation = Presentation::open(source)?;
+    let mut presentation = open_presentation(destination)?;
+    let source_presentation = open_presentation(source)?;
     let indexes = match slides {
         None => (0..source_presentation.len()).collect(),
         Some(selection) => {
@@ -1832,7 +1854,7 @@ pub fn slide_import(
     };
     let (inserted, diagnostics) =
         presentation.import_slides(&source_presentation, &indexes, &options, &[])?;
-    let bytes = presentation.to_bytes_for_path(output)?;
+    let bytes = output_bytes(&presentation, Some(output))?;
     let record = json!({ "source": source, "destination": destination, "selected_slides": indexes.iter().map(|index| index + 1).collect::<Vec<_>>(), "inserted_slides": inserted.iter().map(|index| index + 1).collect::<Vec<_>>(), "diagnostics": diagnostics });
     stage_and_publish(&[(output.to_path_buf(), bytes)], false)?;
     if !as_json {
@@ -1853,7 +1875,7 @@ pub fn slide_add(
 ) -> Result<()> {
     ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     let layout_index = resolve_layout(&presentation, layout)?;
     let final_count = presentation
         .len()
@@ -1893,7 +1915,7 @@ pub enum SlideEdit {
 pub fn slide_edit(file: &Path, edit: SlideEdit, output: &Path, as_json: bool) -> Result<()> {
     ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     // `changed` is false for an edit that leaves the deck as it was, such as
     // moving a slide to its own position or hiding a hidden slide.
     let (action, slide, changed) = match edit {
@@ -1964,7 +1986,7 @@ pub fn notes_set(
             .map_err(|error| format!("cannot read --from-file {}: {error}", path.display()))?,
         _ => return Err("give --text or --from-file".into()),
     };
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     let index = slide_index(&presentation, slide)?;
     presentation.set_notes_text(index, &text)?;
     publish_presentation(&presentation, output)?;
@@ -2001,7 +2023,7 @@ fn core_json(core: Option<&oxoffice_pptx::CoreProperties>) -> Value {
 
 /// Prints the core properties.
 pub fn meta_get(file: &Path, as_json: bool) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let core = core_json(presentation.core_properties());
     if as_json {
         return print_json(json!({ "core": core }));
@@ -2034,7 +2056,7 @@ pub fn meta_set(
                 .into(),
         );
     }
-    let mut presentation = Presentation::open(file)?;
+    let mut presentation = open_presentation(file)?;
     let mut core = presentation.core_properties().cloned().unwrap_or_default();
     let slots = [
         &mut core.title,
@@ -2069,7 +2091,7 @@ pub fn fit(file: &Path, as_json: bool, font_dir: Option<&Path>) -> Result<bool> 
         .iter()
         .map(|f| (f.family.as_str(), f.data.as_slice()))
         .collect::<Vec<_>>();
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let report = presentation.fit_report(&refs)?;
     // A frame the provider cannot assess is reported with its reason and
     // counts as an overflow, so exit 0 still means every frame was assessed.
@@ -2231,7 +2253,7 @@ pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
     }
     let data = read_font_file(options.font)?;
     let kind = font_kind(options.kind)?;
-    let mut document = Presentation::open(file)?;
+    let mut document = open_presentation(file)?;
     document.embed_font(
         options.name,
         oxoffice_pptx::EmbeddedFont::new(
@@ -2243,7 +2265,7 @@ pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
             ),
         ),
     )?;
-    let bytes = document.to_bytes_for_path(options.output)?;
+    let bytes = output_bytes(&document, Some(options.output))?;
     stage_and_publish(&[(options.output.to_path_buf(), bytes)], false)?;
     font_mutation_record("embed", options.name, options.output, options.json)
 }
@@ -2256,7 +2278,7 @@ pub fn font_remove(
 ) -> Result<()> {
     ensure_output_paths_allowed(&[output.to_path_buf()], file, true)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let mut document = Presentation::open(file)?;
+    let mut document = open_presentation(file)?;
     let removed = if let Some(kind) = kind {
         document
             .remove_embedded_font(name, font_kind(kind)?)?
@@ -2269,7 +2291,7 @@ pub fn font_remove(
             format!("font {name:?} with the selected kind was not found, nothing written").into(),
         );
     }
-    let bytes = document.to_bytes_for_path(output)?;
+    let bytes = output_bytes(&document, Some(output))?;
     stage_and_publish(&[(output.to_path_buf(), bytes)], false)?;
     if as_json {
         print_json(json!({"scope": "font", "action": "remove", "name": name,
@@ -2311,7 +2333,7 @@ pub fn font_settings(
         ensure_output_paths_allowed(&[output.to_path_buf()], file, true)?;
         ensure_output_paths_available(&[output.to_path_buf()])?;
     }
-    let mut document = Presentation::open(file)?;
+    let mut document = open_presentation(file)?;
     if let Some(value) = embed {
         document.set_embed_true_type_fonts(value)?;
     }
@@ -2321,7 +2343,7 @@ pub fn font_settings(
     let flags = json!({"embed_true_type_fonts": document.embed_true_type_fonts()?,
         "save_subset_fonts": document.save_subset_fonts()?});
     if let Some(output) = output {
-        let bytes = document.to_bytes_for_path(output)?;
+        let bytes = output_bytes(&document, Some(output))?;
         stage_and_publish(&[(output.to_path_buf(), bytes)], false)?;
     }
     if as_json {
@@ -2334,7 +2356,7 @@ pub fn font_settings(
 }
 
 pub fn font_list(file: &Path, as_json: bool) -> Result<()> {
-    let presentation = Presentation::open(file)?;
+    let presentation = open_presentation(file)?;
     let fonts = presentation.embedded_fonts()?.iter().map(|font| {
         let faces = font.faces.iter().map(|face| {
             let format = match face.format {
@@ -2382,13 +2404,13 @@ pub fn sign(file: &Path, key: &Path, cert: &Path, output: &Path, as_json: bool) 
     oxoffice_cli_support::ensure_output_paths_allowed(&[output.to_owned()], file, false)?;
     let key = signing_material_file(key)?;
     let cert = signing_material_file(cert)?;
-    let mut candidate = oxoffice_pptx::Presentation::open(file)?;
+    let mut candidate = open_presentation(file)?;
     let report = candidate.sign(&key, &cert)?;
     if !report.cryptographically_valid || !report.coverage_complete {
         return Err("new signature did not authenticate complete current content".into());
     }
     let record = oxoffice_cli_support::signature_report_json(&report);
-    let bytes = candidate.to_bytes()?;
+    let bytes = output_bytes(&candidate, None)?;
     let mut staged = oxoffice_cli_support::StagedOutputSet::new();
     staged.stage_bytes(output, &bytes)?;
     staged.publish()?;
@@ -2407,7 +2429,7 @@ pub fn sign(file: &Path, key: &Path, cert: &Path, output: &Path, as_json: bool) 
 /// Return true only for at least one signature, all valid with complete coverage.
 pub fn verify_signatures(file: &Path, as_json: bool) -> Result<bool> {
     // The signatures cover the bytes on disk: verify the package as opened.
-    let reports = oxoffice_pptx::Presentation::open(file)?.verify_signatures()?;
+    let reports = open_presentation(file)?.verify_signatures()?;
     Ok(oxoffice_cli_support::print_signature_verification(
         &reports,
         as_json,

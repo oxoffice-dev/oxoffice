@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use oxoffice_cli_support::{ensure_output_paths_allowed, json_envelope};
 use oxoffice_xlsx::{
-    Col, Comparison, Criterion, FilterOperator, Join, Target, Value, Workbook, WorksheetMut,
+    Col, Comparison, Criterion, FilterOperator, Join, Target, Value, WorksheetMut,
 };
 use serde_json::{Map, json};
 
@@ -225,7 +225,7 @@ fn edit(
 ) -> Result<()> {
     let output: Output = output.into();
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
-    let mut workbook = Workbook::open(file)?;
+    let mut workbook = crate::open_workbook(file)?;
     let position = sheet_or_first(&workbook, at.sheet.as_deref())?.position();
     let mut sheet = workbook
         .sheet_at_mut(position)
@@ -309,7 +309,7 @@ fn criterion_json(criterion: &Criterion) -> serde_json::Value {
 }
 
 fn show(file: &PathBuf, at: &At, as_json: bool) -> Result<()> {
-    let workbook = Workbook::open(file)?;
+    let workbook = crate::open_workbook(file)?;
     let sheet = sheet_or_first(&workbook, at.sheet.as_deref())?;
     let filter = sheet.autofilter(target(at))?;
     let hidden: Vec<u32> = match &filter {

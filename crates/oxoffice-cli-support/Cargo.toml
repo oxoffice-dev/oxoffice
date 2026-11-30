@@ -15,9 +15,9 @@ publish = true
 
 [features]
 default = []
-digital-signatures = ["dep:oxoffice-opc", "oxoffice-opc/digital-signatures"]
+digital-signatures = ["oxoffice-opc/digital-signatures"]
 
 [dependencies]
-oxoffice-opc = { workspace = true, optional = true }
+oxoffice-opc.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

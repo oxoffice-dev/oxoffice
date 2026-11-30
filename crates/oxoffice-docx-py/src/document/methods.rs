@@ -90,6 +90,24 @@ impl PyDocument {
             .and_then(|inner| Self::from_document(inner, py))
     }
 
+    /// Opens the password-protected document at `path`.
+    #[staticmethod]
+    fn open_encrypted(path: PathBuf, password: &str, py: Python<'_>) -> PyResult<Self> {
+        let inner = py
+            .detach(|| oxoffice_docx::Document::open_encrypted(path, password))
+            .map_err(|error| docx_to_pyerr(py, error))?;
+        Self::from_document(inner, py)
+    }
+
+    /// Opens a password-protected document from the bytes of a file.
+    #[staticmethod]
+    fn from_encrypted_bytes(bytes: &[u8], password: &str, py: Python<'_>) -> PyResult<Self> {
+        let inner = py
+            .detach(|| oxoffice_docx::Document::from_encrypted_bytes(bytes, password))
+            .map_err(|error| docx_to_pyerr(py, error))?;
+        Self::from_document(inner, py)
+    }
+
     #[staticmethod]
     #[pyo3(signature = (html, *, images=Vec::new()))]
     fn from_html<'py>(
@@ -271,6 +289,35 @@ impl PyDocument {
             ));
         }
         Ok(())
+    }
+
+    /// Saves to `path` protected by `password`, refusing the file the
+    /// document was opened from as `save` does.
+    #[pyo3(signature = (path, password, *, overwrite_source = false))]
+    fn save_encrypted(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        password: &str,
+        overwrite_source: bool,
+    ) -> PyResult<()> {
+        let options = oxoffice_docx::SaveOptions { overwrite_source };
+        py.detach(|| {
+            self.inner
+                .save_encrypted_with_options(path, password, options)
+        })
+        .map_err(|error| docx_to_pyerr(py, error))
+    }
+
+    /// The bytes of the document protected by `password`.
+    fn to_encrypted_bytes<'py>(
+        &self,
+        py: Python<'py>,
+        password: &str,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        py.detach(|| self.inner.to_encrypted_bytes(password))
+            .map(|bytes| PyBytes::new(py, &bytes))
+            .map_err(|error| docx_to_pyerr(py, error))
     }
 
     #[pyo3(name = "to_bytes")]
