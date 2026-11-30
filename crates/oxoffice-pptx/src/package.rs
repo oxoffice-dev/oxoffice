@@ -751,7 +751,7 @@ impl Presentation {
 }
 
 impl Presentation {
-    /// Whether any part outside `docProps/`, or any relationship of one, was
+    /// Whether any part outside `docProps/` and the signature parts, or any relationship of one, was
     /// added, removed or changed since the package was opened or last
     /// committed, by an edit that writes the package directly (a chart's data,
     /// a picture, a media file, a SmartArt drawing). Slides, layouts, masters
@@ -761,7 +761,8 @@ impl Presentation {
         let Some(base) = self.baseline.as_deref() else {
             return false;
         };
-        let owned = |name: &str| !name.starts_with("/docProps/");
+        let owned =
+            |name: &str| !name.starts_with("/docProps/") && !name.starts_with("/_xmlsignatures/");
         let same = |name: &String, now: &Arc<Vec<u8>>| {
             base.parts
                 .get(name)

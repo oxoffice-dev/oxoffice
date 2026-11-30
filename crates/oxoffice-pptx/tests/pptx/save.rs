@@ -313,9 +313,10 @@ fn a_deck_signed_in_session_and_edited_in_place_and_back_marks_its_signature_inv
     )
     .unwrap();
     // The commit of the removal compares with the package as signed, not
-    // with the one the insert wrote in place.
+    // with the one the insert wrote in place. Removing the signed slide and
+    // keeping the inserted one leaves a different package.
     prs.add_slide_at(blank, 1).unwrap();
-    prs.remove_slide(1).unwrap();
+    prs.remove_slide(0).unwrap();
     let bytes = prs.to_bytes().unwrap();
     let package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).unwrap();
     assert!(
