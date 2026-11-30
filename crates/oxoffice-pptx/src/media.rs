@@ -562,6 +562,13 @@ impl MediaStore {
         part_name
     }
 
+    pub(super) fn has_new_media(&self) -> bool {
+        self.by_id
+            .values()
+            .flatten()
+            .any(|entry| entry.newly_inserted)
+    }
+
     pub(super) fn write_new_parts(&self, package: &mut OpcPackage) {
         for entry in self.by_id.values().flatten() {
             if entry.newly_inserted {

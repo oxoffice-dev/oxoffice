@@ -525,6 +525,10 @@ pub struct Presentation {
     // What the last opening of a package read from bytes parsed, which
     // staging and commits reuse. None for a package built in memory.
     parsed: Option<Arc<Parsed>>,
+    // The package as the last opening or commit left it: what a save compares
+    // the live package with, to tell whether any part was edited in place.
+    // None for a package built in memory.
+    baseline: Option<Arc<OpcPackage>>,
 }
 
 #[derive(Clone, Debug)]
