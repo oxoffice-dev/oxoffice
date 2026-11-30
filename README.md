@@ -124,7 +124,7 @@ with a few that touch whole files: edits and form operations that cost more as a
 | Sections, headers and footers | ✅ | ✅ | ✅ | the document-wide setter changes the header or footer the last section shows, shared with the sections linked to it as in Word; any section's own one through its story |
 | Footnotes and endnotes | ✅ | ✅ | ✅ | removing a paragraph, a row or a content control removes its notes, and removing a note its custom mark |
 | Comments and replies | ✅ | ✅ | ✅ | anchored on a piece of text, moved, resolved by thread, dated, with the durable ids and UTC dates Word keeps; a new comment takes the file's comment styles, also in a file saved by Word in another language |
-| Tracked changes | ✅ | ✅ | ✅ | accept and reject by id, author or date; compare two versions into a redline, which refuses a few edits around bookmarks and simple fields; edits written as tracked changes by a given author (`track_changes` in Rust and Python, CLI `replace --track-author`): text, formatting, paragraphs, rows, tables, sections, notes, pictures and moves |
+| Tracked changes | ✅ | ✅ | ✅ | accept and reject by id, author or date; compare two versions into a redline, which refuses a few edits around bookmarks and simple fields; edits written as tracked changes by a given author (`track_changes` in Rust and Python, CLI `replace --track-author`): text, formatting, paragraphs, rows, tables, sections, notes, pictures and fields added to a run, links and moves |
 | Fields and tables of contents | ✅ | ✅ | ✅ | page numbers, page references, dates, sequences, cross-references |
 | Content controls and forms | ⚠️ | ⚠️ | ✅ | fill, validate, reset and protect in every story, export to fillable PDF fields; a date control shows month and day names in English, French, German, Spanish, Italian, Portuguese and Dutch, numeric dates in any language, and a time where its format shows one |
 | Pictures and watermarks | ✅ | ✅ | ✅ | a replaced picture keeps its frame |
@@ -323,9 +323,8 @@ pdf = Document("form.docx").to_pdf(fillable_forms=True)
 
 oxoffice is young: 0.x, and the API can still move. It starts from rdocx 0.17.0 and rpptx 0.15.0, which
 already cover a lot of Word and PowerPoint. What comes next lives in the issues labelled
-[`roadmap`](https://github.com/oxoffice-dev/oxoffice/issues?q=is%3Aissue%20state%3Aopen%20label%3Aroadmap), one per workstream: edits that cost only
-the element they touch, the remaining code splits, bibliographies, authoring tracked changes and completing
-comments, and spreadsheets. Each gets a spec in `specs/` before work starts; nothing there is a promise of dates.
+[`roadmap`](https://github.com/oxoffice-dev/oxoffice/issues?q=is%3Aissue%20state%3Aopen%20label%3Aroadmap), one per workstream, today edits that cost
+only the element they touch. Each gets a spec in `specs/` before work starts; nothing there is a promise of dates.
 
 ### Not planned
 

@@ -1956,16 +1956,17 @@ class Document:
         """Start a tracked changes session by ``author``, also a context manager that ends it.
 
         Until it stops, the edits Word records as revisions are written as tracked changes by ``author``, dated
-        ``timestamp`` (RFC 3339; the time of this call when absent, none with ``undated``): text edits in any
-        story (``Run.text``, ``Paragraph.text``, ``Cell.text``, ``set_story_text`` and the replace calls), run,
-        paragraph, table, row, cell and section properties (``Run.bold``, ``Paragraph.style``, ``Table.style``,
-        section margins...), paragraphs, tables and rows added or removed, pictures, fields and links added to a
-        run or a paragraph, notes added, and ``move_content``; a replacement deletes each whole match and inserts
-        its value, as Word's tracked Replace All. Edits Word records no revision for (document properties,
-        settings, styles, numbering definitions, fonts, comments, bookmarks, protection, accepting and rejecting)
-        run as without a session; any other edit raises ``DocxError`` and leaves the document unchanged. An edit
-        of a paragraph's text retires that paragraph's run handles, as ``Paragraph.text`` does. A second session
-        while one runs raises ``DocxError``.
+        ``timestamp`` (RFC 3339; the time of this call when absent, none with ``undated``): text edits in the
+        body, headers, footers and notes (``Run.text``, ``Paragraph.text``, ``Cell.text``, ``set_story_text`` and
+        the replace calls), run, paragraph, table, row, cell and section properties (``Run.bold``,
+        ``Paragraph.style``, ``Table.style``, section margins...), paragraphs, tables and rows added or removed, a
+        picture or a field added to a run (``Run.add_picture``, ``Run.add_field``), a link added to a paragraph
+        (``Paragraph.add_hyperlink``), notes added, and ``move_content``; a replacement deletes each whole match
+        and inserts its value, as Word's tracked Replace All. Edits Word records no revision for (document
+        properties, settings, styles, numbering definitions, fonts, comments, bookmarks, protection, accepting and
+        rejecting) run as without a session; any other edit raises ``DocxError`` and leaves the document
+        unchanged. An edit of a paragraph's text retires that paragraph's run handles, as ``Paragraph.text`` does.
+        A second session while one runs raises ``DocxError``.
         """
     @property
     def tracked_changes(self) -> TrackedChanges | None:
