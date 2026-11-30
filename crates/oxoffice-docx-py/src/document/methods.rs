@@ -1,6 +1,7 @@
 //! The Document class's Python methods: one `#[pymethods]` block, as PyO3 allows one per class.
 
 use super::*;
+use crate::document::forms::value_options;
 
 #[pymethods]
 impl PyDocument {
@@ -474,15 +475,18 @@ impl PyDocument {
         Ok(count)
     }
 
+    #[pyo3(signature = (rules, *, date_names_fallback=None))]
     fn validate_form<'py>(
         &self,
         py: Python<'py>,
         rules: &Bound<'_, PyAny>,
+        date_names_fallback: Option<String>,
     ) -> PyResult<Bound<'py, PyTuple>> {
         let rules = copied_rules(py, rules)?;
+        let options = value_options(date_names_fallback);
         let issues = self
             .inner
-            .validate_form(&rules)
+            .validate_form_with_options(&rules, &options)
             .map_err(|error| docx_to_pyerr(py, error))?;
         let issues = issues
             .into_iter()
@@ -491,27 +495,30 @@ impl PyDocument {
         PyTuple::new(py, issues)
     }
 
+    #[pyo3(signature = (rules, assignments, *, date_names_fallback=None))]
     fn fill_form(
         &mut self,
         py: Python<'_>,
         rules: &Bound<'_, PyAny>,
         assignments: &Bound<'_, PyAny>,
+        date_names_fallback: Option<String>,
     ) -> PyResult<Py<PyTuple>> {
         self.inner
             .refuse_under_tracked_changes("Document.fill_form")
             .map_err(|error| docx_to_pyerr(py, error))?;
         let rules = copied_rules(py, rules)?;
         let assignments = copied_assignments(py, assignments)?;
+        let options = value_options(date_names_fallback);
         if let Some(counts) =
             self.publish_form_edited_in_place(py, "Document.fill_form", |document| {
-                document.fill_form_in_blocks(&rules, &assignments)
+                document.fill_form_in_blocks_with_options(&rules, &assignments, &options)
             })?
         {
             return Ok(PyTuple::new(py, counts)?.unbind());
         }
         let mut candidate = self.inner.clone_for_staging();
         let counts = candidate
-            .fill_form(&rules, &assignments)
+            .fill_form_with_options(&rules, &assignments, &options)
             .map_err(|error| docx_to_pyerr(py, error))?;
         let result = PyTuple::new(py, counts)?.unbind();
         self.publish_form_candidate(
@@ -523,21 +530,28 @@ impl PyDocument {
         Ok(result)
     }
 
-    fn reset_form(&mut self, py: Python<'_>, rules: &Bound<'_, PyAny>) -> PyResult<Py<PyTuple>> {
+    #[pyo3(signature = (rules, *, date_names_fallback=None))]
+    fn reset_form(
+        &mut self,
+        py: Python<'_>,
+        rules: &Bound<'_, PyAny>,
+        date_names_fallback: Option<String>,
+    ) -> PyResult<Py<PyTuple>> {
         self.inner
             .refuse_under_tracked_changes("Document.reset_form")
             .map_err(|error| docx_to_pyerr(py, error))?;
         let rules = copied_rules(py, rules)?;
+        let options = value_options(date_names_fallback);
         if let Some(counts) =
             self.publish_form_edited_in_place(py, "Document.reset_form", |document| {
-                document.reset_form_in_blocks(&rules)
+                document.reset_form_in_blocks_with_options(&rules, &options)
             })?
         {
             return Ok(PyTuple::new(py, counts)?.unbind());
         }
         let mut candidate = self.inner.clone_for_staging();
         let counts = candidate
-            .reset_form(&rules)
+            .reset_form_with_options(&rules, &options)
             .map_err(|error| docx_to_pyerr(py, error))?;
         let result = PyTuple::new(py, counts)?.unbind();
         self.publish_form_candidate(
@@ -549,11 +563,13 @@ impl PyDocument {
         Ok(result)
     }
 
+    #[pyo3(signature = (rules, protection, *, date_names_fallback=None))]
     fn protect_form(
         &mut self,
         py: Python<'_>,
         rules: &Bound<'_, PyAny>,
         protection: &PyDocumentProtection,
+        date_names_fallback: Option<String>,
     ) -> PyResult<()> {
         self.inner
             .refuse_under_tracked_changes("Document.protect_form")
@@ -563,7 +579,7 @@ impl PyDocument {
         // It validates, then writes the settings in place, as
         // set_document_protection: no handle reads them.
         self.inner
-            .protect_form(&rules, protection)
+            .protect_form_with_options(&rules, protection, &value_options(date_names_fallback))
             .map_err(|error| docx_to_pyerr(py, error))
     }
 
@@ -672,10 +688,12 @@ impl PyDocument {
         Ok(id)
     }
 
+    #[pyo3(signature = (values, *, date_names_fallback=None))]
     fn bind_content_controls(
         &mut self,
         py: Python<'_>,
         values: &Bound<'_, PyDict>,
+        date_names_fallback: Option<String>,
     ) -> PyResult<Py<PyInt>> {
         self.inner
             .refuse_under_tracked_changes("Document.bind_content_controls")
@@ -686,7 +704,12 @@ impl PyDocument {
             .collect::<PyResult<HashMap<_, _>>>()?;
         let mut candidate = self.inner.clone_for_staging();
         let count = py
-            .detach(|| candidate.bind_content_controls(&values))
+            .detach(|| {
+                candidate.bind_content_controls_with_options(
+                    &values,
+                    &value_options(date_names_fallback),
+                )
+            })
             .map_err(|error| docx_to_pyerr(py, error))?;
         let result = count.into_pyobject(py)?.unbind();
         self.publish_form_candidate(
@@ -970,21 +993,25 @@ impl PyDocument {
                 .map(PyContentControl::from),
         )
     }
+    #[pyo3(signature = (tag, value, *, date_names_fallback=None))]
     fn set_content_control_value_by_tag(
         &mut self,
         py: Python<'_>,
         tag: &str,
         value: &str,
+        date_names_fallback: Option<String>,
     ) -> PyResult<usize> {
         self.inner
             .refuse_under_tracked_changes("Document.set_content_control_value_by_tag")
             .map_err(|error| docx_to_pyerr(py, error))?;
-        self.set_control_value(py, tag, value, true)
+        self.set_control_value(py, tag, value, true, &value_options(date_names_fallback))
     }
+    #[pyo3(signature = (pairs, *, date_names_fallback=None))]
     fn fill_content_control_tags<'py>(
         &mut self,
         py: Python<'py>,
         pairs: Vec<(String, String)>,
+        date_names_fallback: Option<String>,
     ) -> PyResult<Bound<'py, PyTuple>> {
         self.inner
             .refuse_under_tracked_changes("Document.fill_content_control_tags")
@@ -995,7 +1022,12 @@ impl PyDocument {
             .collect::<Vec<_>>();
         let mut candidate = self.inner.clone_for_staging();
         let counts = py
-            .detach(|| candidate.fill_content_control_tags(&pairs))
+            .detach(|| {
+                candidate.fill_content_control_tags_with_options(
+                    &pairs,
+                    &value_options(date_names_fallback),
+                )
+            })
             .map_err(|error| docx_to_pyerr(py, error))?;
 
         let result = PyTuple::new(py, counts)?;
@@ -1268,16 +1300,18 @@ impl PyDocument {
         )
     }
 
+    #[pyo3(signature = (alias, value, *, date_names_fallback=None))]
     fn set_content_control_value_by_alias(
         &mut self,
         py: Python<'_>,
         alias: &str,
         value: &str,
+        date_names_fallback: Option<String>,
     ) -> PyResult<usize> {
         self.inner
             .refuse_under_tracked_changes("Document.set_content_control_value_by_alias")
             .map_err(|error| docx_to_pyerr(py, error))?;
-        self.set_control_value(py, alias, value, false)
+        self.set_control_value(py, alias, value, false, &value_options(date_names_fallback))
     }
     #[pyo3(signature = (destination, fragment, *, policy=None))]
     fn import_fragment(

@@ -6,7 +6,10 @@ use std::ops::Range;
 use oxoffice_core::xml_reader::{NsReader, Reader};
 use oxoffice_docx_oxml::CT_RPr;
 use oxoffice_docx_oxml::content_control::{CT_DataBinding, CT_Sdt, SdtContent, SdtType};
-use oxoffice_docx_oxml::date_format::{WordDateTime, check_word_date_format};
+use oxoffice_docx_oxml::date_format::{
+    WordDateTime, check_date_names_fallback, check_word_date_format,
+    check_word_date_format_with_fallback,
+};
 use oxoffice_docx_oxml::document::{BodyContent, CT_Body};
 use oxoffice_docx_oxml::namespace::{W_NS, matches_local_name};
 use oxoffice_docx_oxml::styles::{CT_Styles, StyleType};
@@ -108,6 +111,51 @@ use values::{placeholder_style_ids, story_controls};
 
 pub(crate) use in_place::declares_only_word_extensions;
 pub use in_place::{ContentControlEdit, ControlBlock};
+
+/// Options of the calls that write a content-control value or check a form.
+///
+/// The default changes nothing: a date control whose format shows names in a
+/// language outside the shipped ones (full names for English, French, German,
+/// Spanish, Italian, Portuguese and Dutch) is refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ContentControlValueOptions {
+    /// A shipped language (`en`, `fr`, `de`, `es`, `it`, `pt`, `nl`, or a tag
+    /// of one such as `de-AT`) whose names a date control in another language
+    /// takes. Only the forms the language has are written: short names
+    /// (`MMM`, `ddd`) for English, the day period (`AM/PM`) for `en-US`, a
+    /// bare `en` being `en-US`. A control in a shipped language is never
+    /// changed by it, and a language that is not shipped is refused.
+    pub date_names_fallback: Option<String>,
+}
+
+impl ContentControlValueOptions {
+    /// The default options.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Name the shipped language whose names a date control in another
+    /// language takes.
+    pub fn with_date_names_fallback(mut self, language: impl Into<String>) -> Self {
+        self.date_names_fallback = Some(language.into());
+        self
+    }
+
+    /// Refuse the options when the fallback language is not a shipped one: the
+    /// check every call makes first, whether or not it reaches a date control.
+    pub fn check(&self) -> Result<()> {
+        self.checked_date_names_fallback().map(|_| ())
+    }
+
+    /// The fallback language, refused when it is not a shipped one.
+    pub(crate) fn checked_date_names_fallback(&self) -> Result<Option<&str>> {
+        if let Some(language) = &self.date_names_fallback {
+            check_date_names_fallback(language)?;
+        }
+        Ok(self.date_names_fallback.as_deref())
+    }
+}
 
 /// Read-only view of one structured document tag in document order.
 ///
@@ -252,14 +300,39 @@ impl Document {
     /// proofing mark, or part of a complex field, whose rest is outside it, is
     /// refused: accept or reject it first.
     pub fn set_content_control_value_by_tag(&mut self, tag: &str, value: &str) -> Result<usize> {
-        self.apply_content_control_values(|control| {
-            (control.tag() == Some(tag)).then(|| value.to_owned())
-        })
+        self.set_content_control_value_by_tag_with_options(
+            tag,
+            value,
+            &ContentControlValueOptions::default(),
+        )
+    }
+
+    /// [`Self::set_content_control_value_by_tag`] with `options`.
+    pub fn set_content_control_value_by_tag_with_options(
+        &mut self,
+        tag: &str,
+        value: &str,
+        options: &ContentControlValueOptions,
+    ) -> Result<usize> {
+        self.apply_content_control_values(
+            |control| (control.tag() == Some(tag)).then(|| value.to_owned()),
+            options.checked_date_names_fallback()?,
+        )
     }
 
     /// Fill distinct tags atomically, refusing missing tags and invalid late owners.
     /// Aliases do not participate. Counts retain the caller's order.
     pub fn fill_content_control_tags(&mut self, pairs: &[(&str, &str)]) -> Result<Vec<usize>> {
+        self.fill_content_control_tags_with_options(pairs, &ContentControlValueOptions::default())
+    }
+
+    /// [`Self::fill_content_control_tags`] with `options`.
+    pub fn fill_content_control_tags_with_options(
+        &mut self,
+        pairs: &[(&str, &str)],
+        options: &ContentControlValueOptions,
+    ) -> Result<Vec<usize>> {
+        options.checked_date_names_fallback()?;
         let mut seen = std::collections::HashSet::new();
         for &(tag, value) in pairs {
             if !seen.insert(tag) {
@@ -275,7 +348,8 @@ impl Document {
         let mut candidate = self.clone_for_staging();
         let mut counts = Vec::with_capacity(pairs.len());
         for &(tag, value) in pairs {
-            let count = candidate.set_content_control_value_by_tag(tag, value)?;
+            let count =
+                candidate.set_content_control_value_by_tag_with_options(tag, value, options)?;
             if count == 0 {
                 return Err(Error::Other(format!("no content control has tag {tag:?}")));
             }
@@ -292,20 +366,47 @@ impl Document {
         alias: &str,
         value: &str,
     ) -> Result<usize> {
-        self.apply_content_control_values(|control| {
-            (control.alias() == Some(alias)).then(|| value.to_owned())
-        })
+        self.set_content_control_value_by_alias_with_options(
+            alias,
+            value,
+            &ContentControlValueOptions::default(),
+        )
+    }
+
+    /// [`Self::set_content_control_value_by_alias`] with `options`.
+    pub fn set_content_control_value_by_alias_with_options(
+        &mut self,
+        alias: &str,
+        value: &str,
+        options: &ContentControlValueOptions,
+    ) -> Result<usize> {
+        self.apply_content_control_values(
+            |control| (control.alias() == Some(alias)).then(|| value.to_owned()),
+            options.checked_date_names_fallback()?,
+        )
     }
 
     /// Apply values by tag first, then by alias when the tag has no map entry.
     pub fn bind_content_controls(&mut self, values: &HashMap<String, String>) -> Result<usize> {
-        self.apply_content_control_values(|control| {
-            control
-                .tag()
-                .and_then(|tag| values.get(tag))
-                .or_else(|| control.alias().and_then(|alias| values.get(alias)))
-                .cloned()
-        })
+        self.bind_content_controls_with_options(values, &ContentControlValueOptions::default())
+    }
+
+    /// [`Self::bind_content_controls`] with `options`.
+    pub fn bind_content_controls_with_options(
+        &mut self,
+        values: &HashMap<String, String>,
+        options: &ContentControlValueOptions,
+    ) -> Result<usize> {
+        self.apply_content_control_values(
+            |control| {
+                control
+                    .tag()
+                    .and_then(|tag| values.get(tag))
+                    .or_else(|| control.alias().and_then(|alias| values.get(alias)))
+                    .cloned()
+            },
+            options.checked_date_names_fallback()?,
+        )
     }
 }
 
@@ -997,8 +1098,21 @@ pub struct FormValidationIssue {
 impl Document {
     /// Report one issue per selected physical field. An empty rule list discovers nothing.
     pub fn validate_form(&self, rules: &[FormFieldRule]) -> Result<Vec<FormValidationIssue>> {
+        self.validate_form_with_options(rules, &ContentControlValueOptions::default())
+    }
+
+    /// [`Self::validate_form`] with `options`. With a date names fallback, a
+    /// date control in a language outside the shipped ones is read as
+    /// [`Self::fill_form_with_options`] writes it: no longer unsupported, and
+    /// its shown date must be the one the fallback's names give.
+    pub fn validate_form_with_options(
+        &self,
+        rules: &[FormFieldRule],
+        options: &ContentControlValueOptions,
+    ) -> Result<Vec<FormValidationIssue>> {
+        let fallback = options.checked_date_names_fallback()?;
         let staged = flushed_form_document(self)?;
-        let mut state = read_form_state(&staged)?;
+        let mut state = read_form_state(&staged)?.with_date_names_fallback(fallback);
         let selections = select_rules(&staged, &mut state, rules)?;
         Ok(current_issues(&state, rules, &selections))
     }
@@ -1011,9 +1125,21 @@ impl Document {
         rules: &[FormFieldRule],
         assignments: &[FormFieldAssignment],
     ) -> Result<Vec<usize>> {
-        match self.fill_form_in_blocks(rules, assignments)? {
+        self.fill_form_with_options(rules, assignments, &ContentControlValueOptions::default())
+    }
+
+    /// [`Self::fill_form`] with `options`.
+    pub fn fill_form_with_options(
+        &mut self,
+        rules: &[FormFieldRule],
+        assignments: &[FormFieldAssignment],
+        options: &ContentControlValueOptions,
+    ) -> Result<Vec<usize>> {
+        match self.fill_form_in_blocks_with_options(rules, assignments, options)? {
             Some(edit) => Ok(edit.counts),
-            None => self.fill_form_staged(rules, assignments),
+            None => {
+                self.fill_form_staged(rules, assignments, options.checked_date_names_fallback()?)
+            }
         }
     }
 
@@ -1021,9 +1147,18 @@ impl Document {
     /// A control's reset value replaces its content and the tracked changes
     /// in it, as a value does.
     pub fn reset_form(&mut self, rules: &[FormFieldRule]) -> Result<Vec<usize>> {
-        match self.reset_form_in_blocks(rules)? {
+        self.reset_form_with_options(rules, &ContentControlValueOptions::default())
+    }
+
+    /// [`Self::reset_form`] with `options`.
+    pub fn reset_form_with_options(
+        &mut self,
+        rules: &[FormFieldRule],
+        options: &ContentControlValueOptions,
+    ) -> Result<Vec<usize>> {
+        match self.reset_form_in_blocks_with_options(rules, options)? {
             Some(edit) => Ok(edit.counts),
-            None => self.reset_form_staged(rules),
+            None => self.reset_form_staged(rules, options.checked_date_names_fallback()?),
         }
     }
 
@@ -1041,12 +1176,32 @@ impl Document {
         rules: &[FormFieldRule],
         assignments: &[FormFieldAssignment],
     ) -> Result<Option<FormEdit>> {
+        self.fill_form_in_blocks_with_options(
+            rules,
+            assignments,
+            &ContentControlValueOptions::default(),
+        )
+    }
+
+    /// [`Self::fill_form_in_blocks`] with `options`.
+    #[doc(hidden)]
+    pub fn fill_form_in_blocks_with_options(
+        &mut self,
+        rules: &[FormFieldRule],
+        assignments: &[FormFieldAssignment],
+        options: &ContentControlValueOptions,
+    ) -> Result<Option<FormEdit>> {
+        let fallback = options.checked_date_names_fallback()?;
         #[cfg(debug_assertions)]
         let before = self.clone_for_staging();
-        let result = self.form_in_blocks(rules, form_in_place::FormPlanner::Fill(assignments));
+        let result = self.form_in_blocks(
+            rules,
+            form_in_place::FormPlanner::Fill(assignments),
+            fallback,
+        );
         #[cfg(debug_assertions)]
         self.assert_form_in_blocks_matches_staged(before, &result, |staged| {
-            staged.fill_form_staged(rules, assignments)
+            staged.fill_form_staged(rules, assignments, fallback)
         });
         result
     }
@@ -1055,12 +1210,23 @@ impl Document {
     /// [`Self::fill_form_in_blocks`].
     #[doc(hidden)]
     pub fn reset_form_in_blocks(&mut self, rules: &[FormFieldRule]) -> Result<Option<FormEdit>> {
+        self.reset_form_in_blocks_with_options(rules, &ContentControlValueOptions::default())
+    }
+
+    /// [`Self::reset_form_in_blocks`] with `options`.
+    #[doc(hidden)]
+    pub fn reset_form_in_blocks_with_options(
+        &mut self,
+        rules: &[FormFieldRule],
+        options: &ContentControlValueOptions,
+    ) -> Result<Option<FormEdit>> {
+        let fallback = options.checked_date_names_fallback()?;
         #[cfg(debug_assertions)]
         let before = self.clone_for_staging();
-        let result = self.form_in_blocks(rules, form_in_place::FormPlanner::Reset);
+        let result = self.form_in_blocks(rules, form_in_place::FormPlanner::Reset, fallback);
         #[cfg(debug_assertions)]
         self.assert_form_in_blocks_matches_staged(before, &result, |staged| {
-            staged.reset_form_staged(rules)
+            staged.reset_form_staged(rules, fallback)
         });
         result
     }
@@ -1093,9 +1259,10 @@ impl Document {
         &mut self,
         rules: &[FormFieldRule],
         assignments: &[FormFieldAssignment],
+        date_names_fallback: Option<&str>,
     ) -> Result<Vec<usize>> {
         let mut candidate = flushed_form_document(self)?;
-        let mut state = read_form_state(&candidate)?;
+        let mut state = read_form_state(&candidate)?.with_date_names_fallback(date_names_fallback);
         let selections = select_rules(&candidate, &mut state, rules)?;
         let plan = plan_fill(&candidate, &state, assignments, &selections)?;
         apply_form_plan(&mut candidate, &state, &plan)?;
@@ -1103,9 +1270,13 @@ impl Document {
         Ok(plan.counts)
     }
 
-    fn reset_form_staged(&mut self, rules: &[FormFieldRule]) -> Result<Vec<usize>> {
+    fn reset_form_staged(
+        &mut self,
+        rules: &[FormFieldRule],
+        date_names_fallback: Option<&str>,
+    ) -> Result<Vec<usize>> {
         let mut candidate = flushed_form_document(self)?;
-        let mut state = read_form_state(&candidate)?;
+        let mut state = read_form_state(&candidate)?.with_date_names_fallback(date_names_fallback);
         let selections = select_rules(&candidate, &mut state, rules)?;
         let plan = plan_reset(&candidate, &state, rules, &selections)?;
         apply_form_plan(&mut candidate, &state, &plan)?;
@@ -1119,10 +1290,21 @@ impl Document {
         rules: &[FormFieldRule],
         protection: crate::DocumentProtection,
     ) -> Result<()> {
+        self.protect_form_with_options(rules, protection, &ContentControlValueOptions::default())
+    }
+
+    /// [`Self::protect_form`] with `options`: the form is validated as
+    /// [`Self::validate_form_with_options`] reads it.
+    pub fn protect_form_with_options(
+        &mut self,
+        rules: &[FormFieldRule],
+        protection: crate::DocumentProtection,
+        options: &ContentControlValueOptions,
+    ) -> Result<()> {
         if protection.mode != crate::ProtectionMode::Forms {
             return Err(form_fault("form protection requires forms mode"));
         }
-        let issues = self.validate_form(rules)?;
+        let issues = self.validate_form_with_options(rules, options)?;
         if !issues.is_empty() {
             return Err(form_fault("form protection requires a valid form"));
         }
@@ -1145,6 +1327,8 @@ struct ListChoice {
 
 #[derive(Clone)]
 struct DateFacts {
+    /// The shipped language whose names stand in for an unshipped `language`.
+    names_fallback: Option<String>,
     format: Option<String>,
     language: Option<String>,
     store: Option<String>,

@@ -13,6 +13,13 @@
 //! English locales write `am`. Any other letter, or a name in another language,
 //! is refused. On the `gregorianUs` calendar (Gregorian, US English) names are
 //! English whatever the language; the day period stays the language's.
+//!
+//! A caller may name a fallback language, one of the shipped ones: a control
+//! whose language is outside them then takes the fallback's names, and only
+//! the forms the fallback has (no short names unless it is English, no day
+//! period unless it is `en-US`; a bare `en` reads as `en-US`, as a control
+//! with no language does). A control in a shipped language is never changed
+//! by it.
 
 use crate::error::{OxmlError, Result};
 use oxoffice_numfmt::names::{
@@ -67,6 +74,40 @@ fn subtags(language: &str) -> Option<(&'static str, String)> {
         }
     };
     Some((primary, region))
+}
+
+/// The shipped languages, as a refusal names them.
+const SHIPPED_LANGUAGES: &str = "en, fr, de, es, it, pt, nl";
+
+/// Refuse a date names fallback language that is not one of the shipped ones.
+pub fn check_date_names_fallback(language: &str) -> Result<()> {
+    if subtags(language).is_some() {
+        Ok(())
+    } else {
+        Err(OxmlError::InvalidValue(format!(
+            "date names fallback language {language:?} is not a shipped language, \
+             choose one of {SHIPPED_LANGUAGES}"
+        )))
+    }
+}
+
+/// The language whose names a control in `language` shows: its own, or the
+/// `fallback` when its own is outside the shipped ones. A bare `en` fallback
+/// is `en-US`.
+pub fn date_names_language<'a>(
+    language: Option<&'a str>,
+    fallback: Option<&'a str>,
+) -> Option<&'a str> {
+    match (language, fallback) {
+        (Some(language), Some(fallback)) if subtags(language).is_none() => {
+            Some(if fallback.eq_ignore_ascii_case("en") {
+                "en-US"
+            } else {
+                fallback
+            })
+        }
+        _ => language,
+    }
 }
 
 /// The names of a `w:lid` value. No `w:lid` reads as `en-US`.
@@ -240,13 +281,24 @@ fn civil_date(value: &str) -> Option<(u16, u8, u8)> {
 
 /// Show the checked date and time `at` in the Word date pattern `pattern`,
 /// with the names of the language `language` (`w:lid`), or English ones on
-/// the `gregorianUs` calendar (`w:calendar`).
+/// the `gregorianUs` calendar (`w:calendar`). A `language` outside the
+/// shipped ones takes the names of `fallback`, when there is one.
 pub(crate) fn format_word_date(
     pattern: &str,
     language: Option<&str>,
     calendar: Option<&str>,
+    fallback: Option<&str>,
     at: WordDateTime,
 ) -> Result<String> {
+    let declared = language;
+    let language = date_names_language(language, fallback);
+    // How a refusal names the language: the fallback says whose it stands for.
+    let described = match (declared, language) {
+        (Some(declared), Some(used)) if declared != used => {
+            format!("{used:?} (the date names fallback for {declared:?})")
+        }
+        _ => format!("{:?}", language.unwrap_or_default()),
+    };
     let names_language = if calendar == Some("gregorianUs") {
         Some("en-US")
     } else {
@@ -267,8 +319,7 @@ pub(crate) fn format_word_date(
             .map(|word| word.names)
             .ok_or_else(|| {
                 unsupported(&format!(
-                    "{kind} in language {:?} cannot be shown, numeric formats can",
-                    language.unwrap_or_default()
+                    "{kind} in language {described} cannot be shown, numeric formats can"
                 ))
             })
     };
@@ -279,8 +330,7 @@ pub(crate) fn format_word_date(
             .map(|word| word.names)
             .ok_or_else(|| {
                 unsupported(&format!(
-                    "{kind} in language {:?} cannot be shown, full names can",
-                    language.unwrap_or_default()
+                    "{kind} in language {described} cannot be shown, full names can"
                 ))
             })
     };
@@ -325,8 +375,7 @@ pub(crate) fn format_word_date(
         if rest.eq_ignore_ascii_case("AM/PM") {
             let periods = day_periods_of(language).ok_or_else(|| {
                 unsupported(&format!(
-                    "the day period in language {:?} cannot be shown, 24-hour times can",
-                    language.unwrap_or_default()
+                    "the day period in language {described} cannot be shown, 24-hour times can"
                 ))
             })?;
             output.push_str(periods[usize::from(hour >= 12)]);
@@ -444,11 +493,23 @@ pub fn check_word_date_format(
     language: Option<&str>,
     calendar: Option<&str>,
 ) -> Result<()> {
+    check_word_date_format_with_fallback(pattern, language, calendar, None)
+}
+
+/// [`check_word_date_format`], a `language` outside the shipped ones taking
+/// the names of `fallback`.
+pub fn check_word_date_format_with_fallback(
+    pattern: &str,
+    language: Option<&str>,
+    calendar: Option<&str>,
+    fallback: Option<&str>,
+) -> Result<()> {
     // A Wednesday in September: every token and name kind is exercised.
     format_word_date(
         pattern,
         language,
         calendar,
+        fallback,
         WordDateTime::parse_value("2026-09-30").expect("a valid date"),
     )
     .map(|_| ())
@@ -507,7 +568,7 @@ mod tests {
             ("'Day' d 'of' MMMM", "Day 2 of January"),
         ] {
             assert_eq!(
-                format_word_date(pattern, Some("en-US"), None, at("2015-01-02")).unwrap(),
+                format_word_date(pattern, Some("en-US"), None, None, at("2015-01-02")).unwrap(),
                 shown,
                 "{pattern}"
             );
@@ -535,7 +596,7 @@ mod tests {
             ("d MMMM yyyy HH:mm", "2015-01-02", "2 January 2015 00:00"),
         ] {
             assert_eq!(
-                format_word_date(pattern, Some("en-US"), None, at(value)).unwrap(),
+                format_word_date(pattern, Some("en-US"), None, None, at(value)).unwrap(),
                 shown,
                 "{pattern} {value}"
             );
@@ -549,6 +610,7 @@ mod tests {
                 "dddd d MMMM yyyy",
                 Some("fr-FR"),
                 Some("gregorianUs"),
+                None,
                 at("2015-01-02")
             )
             .unwrap(),
@@ -559,6 +621,7 @@ mod tests {
                 "ddd d MMM",
                 Some("ja-JP"),
                 Some("gregorianUs"),
+                None,
                 at("2015-01-02")
             )
             .unwrap(),
@@ -570,6 +633,7 @@ mod tests {
                 "h AM/PM",
                 Some("fr-FR"),
                 Some("gregorianUs"),
+                None,
                 at("2015-01-02")
             )
             .is_err()
@@ -579,6 +643,7 @@ mod tests {
                 "dddd d MMMM",
                 Some("fr-FR"),
                 Some("gregorian"),
+                None,
                 at("2015-01-02")
             )
             .unwrap(),
@@ -670,7 +735,8 @@ mod tests {
             ("en-GB", "Friday 2 January"),
         ] {
             assert_eq!(
-                format_word_date("dddd d MMMM", Some(language), None, at("2015-01-02")).unwrap(),
+                format_word_date("dddd d MMMM", Some(language), None, None, at("2015-01-02"))
+                    .unwrap(),
                 shown,
                 "{language}"
             );

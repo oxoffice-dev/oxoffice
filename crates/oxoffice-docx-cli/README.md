@@ -464,6 +464,14 @@ whose other end is outside the control's content or paragraph, or part of a
 field is refused (accept or reject it first). Counts follow the supplied tag
 order.
 
+A date control whose format shows month or day names in a language oxoffice has
+no names for (English, French, German, Spanish, Italian, Portuguese and Dutch
+are known) is refused. `--date-names-fallback LANG` (`en`, `fr`, `de`, `es`,
+`it`, `pt` or `nl`), on `--tag` and `--values`, gives such a control that
+language's names: short names (`MMM`, `ddd`) only with `en`, `AM/PM` only with
+`en-US` (`en` reads as `en-US`). A control in a known language keeps its own
+names, and a language that is not one of the seven is refused.
+
 `meta set` changes supplied core fields and preserves unspecified metadata.
 An empty core string removes that value. Custom syntax is `NAME=TYPE:VALUE`:
 `str`, signed32 `int`, finite64 `float`, `bool` with true/false, `filetime` with

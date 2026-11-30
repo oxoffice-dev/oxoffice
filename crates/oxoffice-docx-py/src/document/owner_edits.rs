@@ -2324,7 +2324,16 @@ impl PyDocument {
         name: &str,
         value: &str,
         by_tag: bool,
+        options: &oxoffice_docx::ContentControlValueOptions,
     ) -> PyResult<usize> {
+        // The fallback is checked first, as the Rust calls do: a missing name
+        // does not hide a language that is not shipped.
+        options.check().map_err(|error| match error {
+            oxoffice_docx::Error::Oxml(oxoffice_docx_oxml::OxmlError::InvalidValue(message)) => {
+                PyValueError::new_err(message)
+            }
+            other => docx_to_pyerr(py, other),
+        })?;
         let missing = if by_tag {
             self.inner.content_controls_by_tag(name).is_empty()
         } else {
@@ -2335,9 +2344,9 @@ impl PyDocument {
         }
         let mut candidate = self.inner.clone_for_staging();
         let count = if by_tag {
-            candidate.set_content_control_value_by_tag(name, value)
+            candidate.set_content_control_value_by_tag_with_options(name, value, options)
         } else {
-            candidate.set_content_control_value_by_alias(name, value)
+            candidate.set_content_control_value_by_alias_with_options(name, value, options)
         }
         .map_err(|error| match error {
             oxoffice_docx::Error::Oxml(oxoffice_docx_oxml::OxmlError::InvalidValue(message)) => {

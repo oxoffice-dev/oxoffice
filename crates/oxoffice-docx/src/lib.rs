@@ -63,9 +63,9 @@ pub use comparison::{
 };
 pub use content_control::{
     ContentControlAppearance, ContentControlEdit, ContentControlLock, ContentControlPlacement,
-    ContentControlRef, ContentControlSpec, ContentControlTypePayload, ControlBlock, FormEdit,
-    FormFieldAssignment, FormFieldRule, FormFieldTarget, FormFieldValue, FormResetValue,
-    FormValidationIssue,
+    ContentControlRef, ContentControlSpec, ContentControlTypePayload, ContentControlValueOptions,
+    ControlBlock, FormEdit, FormFieldAssignment, FormFieldRule, FormFieldTarget, FormFieldValue,
+    FormResetValue, FormValidationIssue,
 };
 pub use document::{
     AccessibilityIssue, BodyBlocksChange, BodyContentRef, BodyItemContext, BodyItemOwners,
