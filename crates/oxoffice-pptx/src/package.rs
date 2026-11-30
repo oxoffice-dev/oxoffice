@@ -360,6 +360,10 @@ impl Presentation {
                     .as_ref(),
             ),
         };
+        // Whether a slide, the slide list, a master, a layout or a theme
+        // changed: the package thumbnail pictures the first slide and may then
+        // be stale, so it goes (any slide-model edit drops it).
+        let mut appearance_changed = slide_list_changed;
         if !preserve_unchanged_modelled_parts || presentation_changed {
             package.set_part(
                 &self.presentation_part,
@@ -430,6 +434,7 @@ impl Presentation {
                 .get_part(&record.part_name)
                 .and_then(|xml| CT_SlideMaster::from_xml(xml).ok());
             if original.as_ref() != Some(master) {
+                appearance_changed = true;
                 package.set_part(
                     &record.part_name,
                     master.to_xml().map_err(|error| Error::MalformedPart {
@@ -445,6 +450,7 @@ impl Presentation {
                 .get_part(&record.part_name)
                 .and_then(|xml| CT_SlideLayout::from_xml(xml).ok());
             if original.as_ref() != Some(&record.layout) {
+                appearance_changed = true;
                 package.set_part(
                     &record.part_name,
                     record
@@ -463,6 +469,7 @@ impl Presentation {
                 .get_part(&record.part_name)
                 .and_then(|xml| CT_OfficeStyleSheet::from_xml(xml).ok());
             if original.as_ref() != Some(&record.theme) {
+                appearance_changed = true;
                 package.set_part(
                     &record.part_name,
                     record
@@ -504,6 +511,7 @@ impl Presentation {
                         old.set_hidden(record.slide.hidden());
                         old == record.slide
                     });
+                    appearance_changed = true;
                     if shown_alike {
                         visibility_changed = true;
                     } else {
@@ -559,6 +567,9 @@ impl Presentation {
                     .content_types
                     .add_override(&comments.part_name, content_types::POWERPOINT_COMMENTS);
             }
+        }
+        if appearance_changed {
+            crate::properties::drop_thumbnail(&mut package);
         }
         // PowerPoint rewrites app.xml on every save; a save after a slide edit
         // refreshes the counts and drops what oxoffice does not recount.

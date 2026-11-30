@@ -226,6 +226,32 @@ impl Presentation {
     }
 }
 
+/// Drops the package thumbnail: its part, its package relationship and its
+/// content type entry together. An external thumbnail relationship stays.
+///
+/// The thumbnail pictures the first slide as it was last saved. Rendering a
+/// new one would need a JPEG encoder at PowerPoint's size, and a missing
+/// thumbnail is valid (viewers draw the file icon), so a stale picture goes
+/// and none is written.
+pub(super) fn drop_thumbnail(package: &mut OpcPackage) {
+    let parts = package
+        .package_rels
+        .items
+        .iter()
+        .filter(|relationship| {
+            relationship.rel_type == rel_types::THUMBNAIL && !relationship_is_external(relationship)
+        })
+        .map(|relationship| OpcPackage::resolve_rel_target("/", &relationship.target))
+        .collect::<Vec<_>>();
+    for part in &parts {
+        package.remove_part(part);
+        package.content_types.remove_override(part);
+    }
+    package.package_rels.items.retain(|relationship| {
+        relationship.rel_type != rel_types::THUMBNAIL || relationship_is_external(relationship)
+    });
+}
+
 impl Presentation {
     /// Keeps the package metadata in step with a slide edit.
     ///
@@ -239,33 +265,15 @@ impl Presentation {
     /// edit (one outside its namespace, or with a count in a foreign
     /// namespace) is left as it was rather than refusing the edit.
     ///
-    /// After a removal the package thumbnail goes too: it pictures the slide
-    /// that was first when the deck was last saved, which moves and inserts
-    /// may have taken anywhere.
+    /// After a removal the package thumbnail goes too. A save drops it after
+    /// any edit of a slide, the slide list, a master, a layout or a theme
+    /// (see [`drop_thumbnail`]); a save without an edit keeps it.
     pub(super) fn refresh_document_metadata(&mut self, edit: MetadataEdit) -> Result<()> {
         let thumbnail = edit == MetadataEdit::Removal;
         let structure = edit != MetadataEdit::Visibility;
-        let thumbnails = self
-            .package
-            .package_rels
-            .items
-            .iter()
-            .filter(|relationship| {
-                relationship.rel_type == rel_types::THUMBNAIL
-                    && !relationship_is_external(relationship)
-            })
-            .filter(|_| thumbnail)
-            .map(|relationship| OpcPackage::resolve_rel_target("/", &relationship.target))
-            .collect::<Vec<_>>();
-        for part in &thumbnails {
-            self.package.remove_part(part);
-            self.package.content_types.remove_override(part);
+        if thumbnail {
+            drop_thumbnail(&mut self.package);
         }
-        self.package.package_rels.items.retain(|relationship| {
-            !thumbnail
-                || relationship.rel_type != rel_types::THUMBNAIL
-                || relationship_is_external(relationship)
-        });
         let Some((part, xml, properties)) =
             self.refreshed_application_properties(structure, structure)?
         else {

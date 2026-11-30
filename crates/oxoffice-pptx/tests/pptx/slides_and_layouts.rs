@@ -962,6 +962,76 @@ fn removing_a_slide_counts_what_is_left_and_adds_no_metadata() {
     }
 }
 
+/// Whether the saved package has no thumbnail part, relationship or content
+/// type entry left.
+fn assert_no_thumbnail(prs: &Presentation, name: &str) {
+    let package =
+        OpcPackage::from_reader(Cursor::new(prs.to_bytes().expect("deck saves"))).unwrap();
+    assert!(
+        package.get_part("/docProps/thumbnail.jpeg").is_none(),
+        "{name}: part"
+    );
+    assert!(
+        package
+            .package_rels
+            .items
+            .iter()
+            .all(|rel| !rel.rel_type.ends_with("/thumbnail")),
+        "{name}: relationship"
+    );
+    let types = package.content_types.to_xml().unwrap();
+    assert!(
+        !String::from_utf8_lossy(&types).contains("thumbnail"),
+        "{name}: content type"
+    );
+}
+
+#[test]
+fn a_save_after_an_edit_that_can_change_the_first_slide_drops_the_thumbnail() {
+    let mut prs = corpus_deck("powerpoint/deck.pptx");
+    let original = saved_part_text(&prs, "/docProps/thumbnail.jpeg").expect("deck has a thumbnail");
+    let word = prs.slide(0).unwrap().text();
+    let word = word.split_whitespace().next().unwrap().to_owned();
+    type Edit = fn(&mut Presentation, &str);
+    let edits: [(&str, Edit); 5] = [
+        ("text on the first slide", |prs, word| {
+            assert!(prs.replace_text(word, "Changed") > 0);
+        }),
+        ("slide added before", |prs, _| {
+            let layout = layout_named(prs, "Title Only");
+            prs.add_slide_at(layout, 0).unwrap();
+        }),
+        ("slide moved", |prs, _| prs.move_slide(1, 0).unwrap()),
+        ("first slide hidden", |prs, _| {
+            prs.slide_mut(0).unwrap().set_hidden(true)
+        }),
+        ("layout renamed", |prs, _| {
+            prs.set_layout_name(0, Some("Renamed layout")).unwrap()
+        }),
+    ];
+    for (name, edit) in edits {
+        let mut edited = prs.clone();
+        edit(&mut edited, &word);
+        assert_no_thumbnail(&edited, name);
+        assert_no_thumbnail(&reopen(&edited), name);
+        assert!(
+            edited.validate().is_empty(),
+            "{name}: {:?}",
+            edited.validate()
+        );
+    }
+    // No edit, no change: the bytes stay.
+    assert_eq!(
+        saved_part_text(&prs, "/docProps/thumbnail.jpeg"),
+        Some(original.clone())
+    );
+    prs = reopen(&prs);
+    assert_eq!(
+        saved_part_text(&prs, "/docProps/thumbnail.jpeg"),
+        Some(original)
+    );
+}
+
 #[test]
 fn added_duplicated_and_imported_slides_are_counted_in_the_package_metadata() {
     // Google's Highlights slide, hidden, with its notes.
@@ -1012,10 +1082,7 @@ fn added_duplicated_and_imported_slides_are_counted_in_the_package_metadata() {
             !app.contains("TitlesOfParts") && !app.contains("HeadingPairs"),
             "{name}: {app}"
         );
-        assert!(
-            saved_part_text(&prs, "/docProps/thumbnail.jpeg").is_some(),
-            "{name}: a new slide leaves the thumbnail"
-        );
+        assert_no_thumbnail(&prs, name);
         assert!(prs.validate().is_empty(), "{name}: {:?}", prs.validate());
     }
 }
