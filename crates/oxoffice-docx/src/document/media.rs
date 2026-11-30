@@ -245,6 +245,9 @@ impl Document {
         let Some((xml, reference, part)) = self.unshared_chart_target(paragraph)? else {
             return Ok(None);
         };
+        // Only the debug oracle below reads the block's XML.
+        #[cfg(not(debug_assertions))]
+        drop(xml);
         let Some(source) = self.package.get_part(&part) else {
             return Ok(None);
         };
