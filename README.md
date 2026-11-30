@@ -4,8 +4,8 @@
 
 # oxoffice
 
-**Word and PowerPoint files in pure Rust: read, write, edit, compare and render `.docx` and `.pptx`,
-from Rust, the command line or Python.**
+**Word, PowerPoint and Excel files in pure Rust: read, write, edit, compare and render `.docx`, `.pptx` and
+`.xlsx`, from Rust, the command line or Python.**
 
 [![CI](https://github.com/oxoffice-dev/oxoffice/actions/workflows/ci.yml/badge.svg)](https://github.com/oxoffice-dev/oxoffice/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/oxoffice-dev/oxoffice?label=release&color=4f46e5)](https://github.com/oxoffice-dev/oxoffice/releases/latest)
@@ -317,7 +317,7 @@ pdf = Document("form.docx").to_pdf(fillable_forms=True)
   you switch to Python and keep going, without changing tools.
 - Rust, CLI and Python go together. None is preferred over the others, and a
   feature is done when it reaches all three where it makes sense.
-- Word and PowerPoint stand as equals, and spreadsheets will join them.
+- Word and PowerPoint stand as equals, and spreadsheets have joined them.
 - **python-docx and python-pptx are a starting point, not a contract.**
   Their names make the API familiar, but we do not keep parity with them:
   the API differs wherever that makes it safer, simpler or faster.
