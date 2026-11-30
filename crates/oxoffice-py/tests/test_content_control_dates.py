@@ -66,3 +66,8 @@ def test_a_date_in_an_unshipped_language_takes_the_names_of_the_named_fallback()
     assert doc.fill_form([rule], [value], date_names_fallback="en") == (1,)
     assert shown(doc) == "9 January 2015"
     assert doc.validate_form([rule], date_names_fallback="en") == ()
+
+
+def test_a_fallback_that_is_not_shipped_is_refused_before_a_missing_tag_is_looked_for():
+    with pytest.raises(ValueError, match="not a shipped language"):
+        form().set_content_control_value_by_tag("no_such_tag", "2015-01-02", date_names_fallback="pl")

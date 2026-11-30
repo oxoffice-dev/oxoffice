@@ -1393,10 +1393,131 @@ fn a_date_name_the_controls_language_has_no_table_for_is_refused() {
     }
 }
 
+/// A header date control tagged "title" in `format` and, when given, the
+/// language `lid`, written as `date_control` writes the body's.
+fn header_date_control(format: &str, lid: &str) -> Document {
+    let mut doc = doc_with_header_control();
+    let header = story(&doc, StoryKind::Header);
+    let location = control_at(&doc, &header, "title");
+    doc.set_content_control_type(
+        &location,
+        ContentControlTypePayload::Date {
+            format: "yyyy-MM-dd".to_owned(),
+        },
+    )
+    .expect("the header control takes the type");
+    let bytes = doc.to_bytes().expect("document saves");
+    let mut package = OpcPackage::from_reader(Cursor::new(bytes)).expect("package opens");
+    let part = "/word/header1.xml";
+    let xml = String::from_utf8(package.get_part(part).expect("header part").to_vec())
+        .expect("header part is UTF-8");
+    let authored = r#"<w:dateFormat w:val="yyyy-MM-dd"/>"#;
+    assert_eq!(xml.matches(authored).count(), 1, "{xml}");
+    let xml = xml.replace(
+        authored,
+        &format!(r#"<w:dateFormat w:val="{format}"/><w:lid w:val="{lid}"/>"#),
+    );
+    package.set_part(part, xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).expect("package writes");
+    Document::from_bytes(&out.into_inner()).expect("the header date control opens")
+}
+
+/// The calls that write a date value, each carrying the fallback option.
+#[derive(Clone, Copy, Debug)]
+enum DateRoute {
+    TagSetter,
+    AliasSetter,
+    FillTags,
+    Bind,
+    FillForm,
+    ResetForm,
+    HeaderTagSetter,
+}
+
+impl DateRoute {
+    const ALL: [Self; 7] = [
+        Self::TagSetter,
+        Self::AliasSetter,
+        Self::FillTags,
+        Self::Bind,
+        Self::FillForm,
+        Self::ResetForm,
+        Self::HeaderTagSetter,
+    ];
+
+    /// The tag of the control the route writes.
+    fn tag(self) -> &'static str {
+        match self {
+            Self::HeaderTagSetter => "title",
+            _ => "due",
+        }
+    }
+
+    /// The part that holds the control.
+    fn part(self) -> &'static str {
+        match self {
+            Self::HeaderTagSetter => "/word/header1.xml",
+            _ => "word/document.xml",
+        }
+    }
+
+    fn document(self, format: &str, lid: &str) -> Document {
+        match self {
+            Self::HeaderTagSetter => header_date_control(format, lid),
+            _ => date_control("due", format, Some(lid)),
+        }
+    }
+
+    fn write(
+        self,
+        doc: &mut Document,
+        options: &ContentControlValueOptions,
+    ) -> oxoffice_docx::Result<()> {
+        let tag = self.tag();
+        let date = "2015-01-02";
+        match self {
+            Self::TagSetter | Self::HeaderTagSetter => doc
+                .set_content_control_value_by_tag_with_options(tag, date, options)
+                .map(|_| ()),
+            // The body control's alias is "Typed".
+            Self::AliasSetter => doc
+                .set_content_control_value_by_alias_with_options("Typed", date, options)
+                .map(|_| ()),
+            Self::FillTags => doc
+                .fill_content_control_tags_with_options(&[(tag, date)], options)
+                .map(|_| ()),
+            Self::Bind => doc
+                .bind_content_controls_with_options(
+                    &HashMap::from([(tag.to_owned(), date.to_owned())]),
+                    options,
+                )
+                .map(|_| ()),
+            Self::FillForm => doc
+                .fill_form_with_options(
+                    &[prompt(target(tag), false, "")],
+                    &[assign(target(tag), text(date))],
+                    options,
+                )
+                .map(|_| ()),
+            Self::ResetForm => doc
+                .reset_form_with_options(
+                    &[FormFieldRule {
+                        target: target(tag),
+                        required: false,
+                        reset: FormResetValue::Value(text(date)),
+                    }],
+                    options,
+                )
+                .map(|_| ()),
+        }
+    }
+}
+
 #[test]
 fn a_date_name_in_an_unshipped_language_takes_the_fallback_languages_names_only_when_named() {
     // 2015-01-02 is a Friday. `shown` is what the control shows, or the words
-    // the refusal holds.
+    // the refusal holds. Every route that writes a date value takes the option.
     for (format, lid, fallback, shown) in [
         ("dddd d MMMM yyyy", "pl-PL", None, Err("pl-PL")),
         (
@@ -1437,24 +1558,14 @@ fn a_date_name_in_an_unshipped_language_takes_the_fallback_languages_names_only_
         // Numeric formats never needed it.
         ("dd/MM/yyyy", "pl-PL", Some("en"), Ok("02/01/2015")),
     ] {
-        for by_form in [false, true] {
-            let mut doc = date_control("due", format, Some(lid));
+        for route in DateRoute::ALL {
+            let mut doc = route.document(format, lid);
             let before = doc.to_bytes().unwrap();
             let options = fallback.map_or_else(ContentControlValueOptions::new, |language| {
                 ContentControlValueOptions::new().with_date_names_fallback(language)
             });
-            let result = if by_form {
-                doc.fill_form_with_options(
-                    &[prompt(target("due"), false, "")],
-                    &[assign(target("due"), text("2015-01-02"))],
-                    &options,
-                )
-                .map(|_| ())
-            } else {
-                doc.set_content_control_value_by_tag_with_options("due", "2015-01-02", &options)
-                    .map(|_| ())
-            };
-            let context = format!("{format} {lid} {fallback:?} {}", way(by_form));
+            let result = route.write(&mut doc, &options);
+            let context = format!("{format} {lid} {fallback:?} {route:?}");
             match shown {
                 Err(words) => {
                     let error = result.expect_err("the date cannot be shown");
@@ -1464,13 +1575,15 @@ fn a_date_name_in_an_unshipped_language_takes_the_fallback_languages_names_only_
                 Ok(shown) => {
                     result.unwrap_or_else(|error| panic!("{context}: {error}"));
                     let doc = reopen(&mut doc);
-                    assert_eq!(value(&doc, "due"), shown, "{context}");
-                    let xml = doc.part_xml("word/document.xml").unwrap();
+                    assert_eq!(value(&doc, route.tag()), shown, "{context}");
+                    let xml = doc.part_xml(route.part()).unwrap();
                     assert!(xml.contains(&format!("<w:t>{shown}</w:t>")), "{context}");
                     // The control's own language is left as it was.
-                    let properties = saved_properties(&doc, "word/document.xml", 1);
-                    assert_eq!(val(&properties, "w:lid").as_deref(), Some(lid), "{context}");
-                    let rule = prompt(target("due"), false, "");
+                    assert!(
+                        xml.contains(&format!(r#"<w:lid w:val="{lid}"/>"#)),
+                        "{context}"
+                    );
+                    let rule = prompt(target(route.tag()), false, "");
                     let issues = doc
                         .validate_form_with_options(std::slice::from_ref(&rule), &options)
                         .unwrap();

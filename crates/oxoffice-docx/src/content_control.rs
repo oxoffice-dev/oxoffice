@@ -142,6 +142,12 @@ impl ContentControlValueOptions {
         self
     }
 
+    /// Refuse the options when the fallback language is not a shipped one: the
+    /// check every call makes first, whether or not it reaches a date control.
+    pub fn check(&self) -> Result<()> {
+        self.checked_date_names_fallback().map(|_| ())
+    }
+
     /// The fallback language, refused when it is not a shipped one.
     pub(crate) fn checked_date_names_fallback(&self) -> Result<Option<&str>> {
         if let Some(language) = &self.date_names_fallback {

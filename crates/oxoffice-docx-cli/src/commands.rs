@@ -3342,6 +3342,7 @@ pub fn fill_values(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
+    options.check()?;
     ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let values = parse_form_values(values_path)?;
@@ -3451,6 +3452,7 @@ pub fn fill(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
+    options.check()?;
     ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     if pairs.is_empty() {

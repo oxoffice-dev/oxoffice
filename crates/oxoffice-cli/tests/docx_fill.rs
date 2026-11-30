@@ -197,5 +197,28 @@ fn fill_writes_a_date_in_an_unshipped_language_with_the_names_of_the_fallback_la
         assert_eq!(controls[0].text(), "2 janvier 2015", "values: {by_values}");
         let _ = fs::remove_file(&filled);
     }
+    // A language that is not shipped is refused before any control is looked
+    // for, whichever way the values come.
+    let unknown = dir.join("unknown.json");
+    fs::write(&unknown, r#"{"nothing_has_this_tag": "x"}"#).unwrap();
+    for args in [
+        vec!["--tag", "nothing_has_this_tag=x"],
+        vec!["--values", unknown.to_str().unwrap()],
+    ] {
+        let run = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+            .args(["docx", "fill"])
+            .arg(&form)
+            .args(&args)
+            .args(["--date-names-fallback", "pl", "-o"])
+            .arg(&filled)
+            .output()
+            .expect("oxoffice runs");
+        assert!(!run.status.success());
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains("not a shipped language"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
     let _ = fs::remove_dir_all(&dir);
 }
