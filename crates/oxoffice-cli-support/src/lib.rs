@@ -37,6 +37,9 @@ pub enum Error {
         "--encrypt needs a password: set the {NEW_PASSWORD_VAR} environment variable (or {PASSWORD_VAR})"
     )]
     NewPasswordRequired,
+    /// A password variable holds bytes that are not text.
+    #[error("the {name} environment variable is not valid UTF-8 text")]
+    PasswordNotText { name: &'static str },
 }
 
 /// The environment variable that holds the password of an encrypted input.
@@ -53,8 +56,14 @@ pub fn set_encrypt_output(encrypt: bool) {
     ENCRYPT_OUTPUT.store(encrypt, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn env_password(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+/// The password a variable holds: `None` when it is unset or empty, an
+/// error when it is not text.
+fn env_password(name: &'static str) -> Result<Option<String>, Error> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value).filter(|value| !value.is_empty())),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(Error::PasswordNotText { name }),
+    }
 }
 
 /// The password to open `path` with: `None` when the file is not
@@ -80,7 +89,7 @@ pub fn input_password(path: &Path) -> Result<Option<String>, Error> {
     if oxoffice_opc::compound_file(&bytes) != Some(oxoffice_opc::CompoundFile::Encrypted) {
         return Ok(None);
     }
-    env_password(PASSWORD_VAR)
+    env_password(PASSWORD_VAR)?
         .map(Some)
         .ok_or_else(|| Error::PasswordRequired {
             path: path.display().to_string(),
@@ -93,10 +102,11 @@ pub fn output_password() -> Result<Option<String>, Error> {
     if !ENCRYPT_OUTPUT.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(None);
     }
-    env_password(NEW_PASSWORD_VAR)
-        .or_else(|| env_password(PASSWORD_VAR))
-        .map(Some)
-        .ok_or(Error::NewPasswordRequired)
+    let password = match env_password(NEW_PASSWORD_VAR)? {
+        Some(password) => Some(password),
+        None => env_password(PASSWORD_VAR)?,
+    };
+    password.map(Some).ok_or(Error::NewPasswordRequired)
 }
 
 /// One pair of a replacement map: the text to find, its replacement, and
@@ -392,6 +402,19 @@ impl StagedOutputSet {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("output already exists: {}", final_path.display()),
+            ));
+        }
+        // A document or workbook written with --encrypt is a compound file;
+        // any other output (PDF, image, text) cannot be protected.
+        if ENCRYPT_OUTPUT.load(std::sync::atomic::Ordering::Relaxed)
+            && !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "--encrypt only protects a document or workbook, and {} is not one",
+                    final_path.display()
+                ),
             ));
         }
         let (temp_path, mut file) = create_temp_file(final_path)?;

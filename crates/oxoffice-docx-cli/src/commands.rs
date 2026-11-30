@@ -35,6 +35,18 @@ pub(crate) fn open_document<P: AsRef<Path>>(path: P) -> Result<Document> {
     }
 }
 
+/// The package of a file, decrypted with the password of `OXOFFICE_PASSWORD`
+/// when the file is password-protected.
+fn open_package(path: &Path) -> Result<oxoffice_opc::OpcPackage> {
+    match oxoffice_cli_support::input_password(path)? {
+        Some(password) => Ok(oxoffice_opc::OpcPackage::from_encrypted_reader(
+            std::fs::File::open(path)?,
+            &password,
+        )?),
+        None => Ok(oxoffice_opc::OpcPackage::open(path)?),
+    }
+}
+
 /// The bytes of `document` to write: password-protected when `--encrypt` is
 /// given, else saved for the class of `output` (or as opened when `None`).
 fn output_bytes(document: &mut Document, output: Option<&Path>) -> Result<Vec<u8>> {
@@ -562,7 +574,7 @@ pub fn layout(
 }
 
 fn parsed_main_document(file: &Path) -> Result<CT_Document> {
-    let package = oxoffice_opc::OpcPackage::open(file)?;
+    let package = open_package(file)?;
     let part = package
         .main_document_part()
         .ok_or("package declares no main document relationship")?;
@@ -3397,7 +3409,9 @@ pub fn fill_values(
             rows[slot] = json!({"key":values[slot].0,"target_kind":"legacy_form_field","selector_route":"name","source_part":updated.source_part,"ordinal":updated.ordinal,"count":1});
         }
     }
+    // guard: allow, an in-memory check of the result, not a file read or written
     let bytes = candidate.to_bytes()?;
+    // guard: allow, the same in-memory check
     let mut reopened = Document::from_bytes(&bytes)?;
     if has_legacy && reopened.legacy_form_fields()? != expected_fields {
         return Err("form inventory did not survive final reopen".into());

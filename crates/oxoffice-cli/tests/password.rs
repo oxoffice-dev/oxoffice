@@ -143,6 +143,14 @@ fn encrypted_files_round_trip_through_a_read_and_a_write_command() {
         let shown = run(&read_locked, &[("OXOFFICE_PASSWORD", "secret")]);
         assert!(shown.status.success(), "{family}: {}", stderr(&shown));
         assert!(stdout(&shown).contains(case.first_shows), "{family}");
+        if family == "docx" {
+            // The commands that read the package themselves open it too.
+            let json = run(
+                &["docx", "text", "--json", locked.as_str()],
+                &[("OXOFFICE_PASSWORD", "secret")],
+            );
+            assert!(json.status.success(), "{}", stderr(&json));
+        }
         let missing = run(&read_locked, &[]);
         assert!(!missing.status.success(), "{family}");
         assert!(stderr(&missing).contains("OXOFFICE_PASSWORD"), "{family}");
@@ -191,4 +199,63 @@ fn encrypted_files_round_trip_through_a_read_and_a_write_command() {
         assert!(!Path::new(&refused_path).exists(), "{family}: wrote a file");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encrypt_is_refused_for_an_output_that_is_not_a_document() {
+    let dir =
+        std::env::temp_dir().join(format!("oxoffice-cli-encrypt-text-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let output = dir.join("report.md");
+    let source = format!("{}word/report.docx", corpus(""));
+    let refused = run(
+        &[
+            "docx",
+            "convert",
+            &source,
+            "-t",
+            "md",
+            "--encrypt",
+            "-o",
+            output.to_str().unwrap(),
+        ],
+        &[("OXOFFICE_PASSWORD", "secret")],
+    );
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("--encrypt only protects a document or workbook"));
+    assert!(!output.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_password_variable_that_is_not_text_is_reported_as_such() {
+    use std::os::unix::ffi::OsStrExt;
+    let source = format!("{}word/report.docx", corpus(""));
+    let target = std::env::temp_dir()
+        .join(format!("oxoffice-cli-not-text-{}.docx", std::process::id()))
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .args([
+            "docx",
+            "replace",
+            &source,
+            "-p",
+            "Summary",
+            "-v",
+            "x",
+            "--encrypt",
+            "-o",
+            &target,
+        ])
+        .env(
+            "OXOFFICE_PASSWORD",
+            std::ffi::OsStr::from_bytes(&[0xff, 0xfe]),
+        )
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("OXOFFICE_PASSWORD environment variable is not valid UTF-8"));
 }
