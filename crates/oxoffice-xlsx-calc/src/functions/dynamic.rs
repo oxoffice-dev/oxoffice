@@ -602,6 +602,13 @@ fn bind_and_calculate(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Ope
         else {
             return error_of(ErrorValue::Value);
         };
+        if let Some(lambda) = pair[1].as_ref().and_then(|expr| eval.lambda_of(expr)) {
+            match lambda {
+                Ok(closure) => eval.bind_lambda(name, closure),
+                Err(error) => eval.bind(name, Operand::Value(Value::Error(error))),
+            }
+            continue;
+        }
         let value = match &pair[1] {
             Some(expr) => eval.eval(expr)?,
             None => Operand::Value(Value::Empty),

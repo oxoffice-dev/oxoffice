@@ -73,8 +73,8 @@ shows `#CALC!`).
 
 - A closure takes the bindings in scope where its `LAMBDA` is written
   (`LET` names, enclosing lambda parameters) and keeps them; parameters
-  shadow them. Calls are bounded in depth: past 1024 nested calls the formula
-  is skipped.
+  shadow them. A lambda cannot call itself (that needs a defined name, out
+  of this group), so the depth of calls is the depth of the formula's text.
 - Parameters written in square brackets are optional; `ISOMITTED` reads them.
   Calling with more arguments than parameters, or fewer than the required
   ones, is `#VALUE!`.

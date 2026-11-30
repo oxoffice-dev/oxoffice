@@ -10,6 +10,7 @@ mod dates;
 mod declared;
 mod dynamic;
 mod information;
+mod lambda;
 mod logic;
 mod lookup;
 mod math;
@@ -35,6 +36,7 @@ impl Registry {
         dates::register(&mut registry);
         information::register(&mut registry);
         dynamic::register(&mut registry);
+        lambda::register(&mut registry);
         registry
     }
 }

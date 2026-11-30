@@ -11,6 +11,7 @@ fn every_formula_of_every_group_gives_its_value() {
         ("dates", include_str!("functions/dates.tsv")),
         ("information", include_str!("functions/information.tsv")),
         ("dynamic", include_str!("functions/dynamic.tsv")),
+        ("lambda", include_str!("functions/lambda.tsv")),
         ("excel lookups", include_str!("functions_excel_lookups.tsv")),
         ("excel dates", include_str!("functions_excel_dates.tsv")),
     ];

@@ -777,7 +777,7 @@ fn a_spilling_formula_of_every_function_the_evaluator_calculates_gets_the_range_
         r#"<row r="2"><c r="A2"><v>7</v></c></row><row r="3"><c r="A3"><v>7</v></c></row>"#,
         r#"<row r="4"><c r="A4"><v>5</v></c></row></sheetData>"#
     )));
-    let formulas: [(&str, &str); 8] = [
+    let formulas: [(&str, &str); 14] = [
         ("SEQUENCE(B1)", "D1:D3"),
         ("UNIQUE(A:A)", "D11:D14"),
         ("FILTER(A:A,A:A>4)", "D21:D23"),
@@ -786,6 +786,12 @@ fn a_spilling_formula_of_every_function_the_evaluator_calculates_gets_the_range_
         ("TOCOL(A1:B2)", "D51:D54"),
         ("EXPAND(A1:A2,B1)", "D61:D63"),
         (r#"TEXTSPLIT("a,b,c",",")"#, "D71:F71"),
+        ("MAP(A1:A4,LAMBDA(x,x*2))", "D81:D84"),
+        ("BYROW(A1:B2,LAMBDA(r,SUM(r)))", "D91:D92"),
+        ("BYCOL(A1:B2,LAMBDA(c,SUM(c)))", "D101:E101"),
+        ("SCAN(0,A1:A4,LAMBDA(a,x,a+x))", "D111:D114"),
+        ("MAKEARRAY(2,3,LAMBDA(r,c,r+c))", "D121:F122"),
+        ("REDUCE(0,A1:A4,LAMBDA(a,x,a+x))", "D131"),
     ];
     let mut data = workbook.sheet_at_mut(0).unwrap();
     for (n, (formula, _)) in formulas.iter().enumerate() {

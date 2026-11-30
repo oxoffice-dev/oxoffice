@@ -767,7 +767,13 @@ impl Walk<'_> {
                 }
             }
             Expr::Union(items) => items.iter().for_each(|item| self.expr(item, depth)),
-            Expr::Call { args, .. } | Expr::Invoke { args, .. } => {
+            Expr::Call { args, .. } => {
+                for arg in args.iter().flatten() {
+                    self.expr(arg, depth);
+                }
+            }
+            Expr::Invoke { callee, args } => {
+                self.expr(callee, depth);
                 for arg in args.iter().flatten() {
                     self.expr(arg, depth);
                 }
