@@ -197,6 +197,38 @@ def test_the_legend_of_a_chart_two_paragraphs_show_is_set_on_a_copy():
     assert again.chart_legend(again.paragraphs[0])["visible"] is False
 
 
+def test_the_data_of_a_chart_of_its_own_is_replaced_in_place_and_reads_back(saved):
+    doc = oxdocx.Document(str(saved))
+    chart = doc.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, chart_data(), Inches(4), Inches(3))
+    taken = handles(doc)
+    new = CategoryChartData()
+    new.categories = ["x", "y", "z"]
+    new.add_series("t", (5, 6, 7))
+    doc.replace_chart_data(chart, new)
+    assert kept(taken)
+    read = doc.chart_data(chart)
+    assert read.categories == ("x", "y", "z")
+    assert [(s.name, s.values) for s in read.series] == [("t", (5.0, 6.0, 7.0))]
+    again = oxdocx.Document.from_bytes(doc.to_bytes())
+    assert again.chart_data(again.paragraphs[-1]).categories == ("x", "y", "z")
+    with pytest.raises(oxdocx.DocxError):
+        doc.replace_chart_data(doc.paragraphs[0], new)
+
+
+def test_the_data_of_a_chart_two_paragraphs_show_is_replaced_on_a_copy():
+    doc = oxdocx.Document()
+    chart = doc.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, chart_data(), Inches(4), Inches(3))
+    doc.add_paragraph("after")
+    doc.clone_content(chart, 1)
+    new = CategoryChartData()
+    new.categories = ["x", "y"]
+    new.add_series("t", (5, 6))
+    doc.replace_chart_data(doc.paragraphs[1], new)
+    again = oxdocx.Document.from_bytes(doc.to_bytes())
+    assert again.chart_data(again.paragraphs[1]).categories == ("x", "y")
+    assert again.chart_data(again.paragraphs[0]).categories == ("a", "b")
+
+
 # ---------------------------------------------------------------- hyperlinks
 def link(doc, text):
     return next(h for h in doc.hyperlinks if h.text == text)

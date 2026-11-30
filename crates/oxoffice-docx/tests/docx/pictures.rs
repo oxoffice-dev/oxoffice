@@ -1299,6 +1299,261 @@ fn the_chart_legend_can_be_moved_or_shown_and_survives_a_save() {
     assert_eq!(kept, [two, one]);
 }
 
+/// The text of every saved embedded workbook: its shared strings and sheets.
+fn embedded_workbooks(saved: &Saved) -> Vec<String> {
+    saved
+        .entries
+        .iter()
+        .filter(|(name, _)| name.starts_with("word/embeddings/") && name.ends_with(".xlsx"))
+        .map(|(_, bytes)| {
+            let book = OpcPackage::from_reader(Cursor::new(bytes.as_slice()))
+                .expect("embedded workbook opens");
+            ["/xl/sharedStrings.xml", "/xl/worksheets/sheet1.xml"]
+                .iter()
+                .filter_map(|name| book.get_part(name))
+                .map(|xml| String::from_utf8_lossy(xml).into_owned())
+                .collect()
+        })
+        .collect()
+}
+
+/// The paragraph index of the one chart of `doc`.
+fn chart_paragraph(doc: &Document) -> usize {
+    let found: Vec<_> = (0..doc.paragraph_count())
+        .filter(|index| doc.chart_data(*index).is_ok())
+        .collect();
+    assert_eq!(found.len(), 1, "one chart paragraph: {found:?}");
+    found[0]
+}
+
+fn two_categories() -> ChartData {
+    ChartData {
+        categories: vec!["a".into(), "b".into()],
+        series: vec![("s".into(), vec![1.0, 2.0])],
+        ..ChartData::default()
+    }
+}
+
+#[test]
+fn replaced_chart_data_reaches_the_cache_and_the_workbook_and_keeps_the_formatting() {
+    let corpus = crate::support::corpus_doc("word/manual.docx");
+    let paragraph = chart_paragraph(&corpus);
+    let (kind, old) = corpus.chart_data(paragraph).unwrap();
+    let chart_name = "word/charts/chart1.xml";
+    let formatting = |saved: &Saved| {
+        let xml = saved.xml(chart_name);
+        ["<c:spPr>", "<a:solidFill>", "<c:dLbls>", "<c:marker>"].map(|tag| xml.matches(tag).count())
+    };
+    // Everything around the series (plot, axes, legend, text properties).
+    let around_series = |saved: &Saved| {
+        let xml = saved.xml(chart_name);
+        let end = xml.rfind("</c:ser>").expect("a series") + "</c:ser>".len();
+        format!("{}{}", &xml[..xml.find("<c:ser>").unwrap()], &xml[end..])
+    };
+    // The same series count, one more, and one fewer when there are several.
+    let mut counts = vec![old.series.len(), old.series.len() + 1];
+    if old.series.len() > 1 {
+        counts.push(old.series.len() - 1);
+    }
+    for count in counts {
+        let mut doc = crate::support::corpus_doc("word/manual.docx");
+        let before = Saved::of(&mut doc);
+        let replacement = ChartData {
+            categories: vec!["Lyon".into(), "Nantes".into(), "Brest".into()],
+            series: (0..count)
+                .map(|index| (format!("Serie {index}"), vec![7.5, 3.0, 0.25]))
+                .collect(),
+            ..old.clone()
+        };
+        doc.replace_chart_data(paragraph, &replacement).unwrap();
+        let mut doc = reopen(&mut doc);
+
+        let (new_kind, new) = doc.chart_data(paragraph).unwrap();
+        assert_eq!(new_kind, kind, "{count} series");
+        assert_eq!(new.categories, replacement.categories, "{count} series");
+        assert_eq!(new.series, replacement.series, "{count} series");
+        let after = Saved::of(&mut doc);
+        assert_eq!(
+            around_series(&after),
+            around_series(&before),
+            "{count} series"
+        );
+        if count == old.series.len() {
+            assert_eq!(formatting(&after), formatting(&before));
+        }
+        let books = embedded_workbooks(&after);
+        assert_eq!(books.len(), 1);
+        for expected in ["Lyon", "Nantes", "Brest", "Serie 0", "7.5", "0.25"] {
+            assert!(
+                books[0].contains(expected),
+                "{expected} is not in {}",
+                books[0]
+            );
+        }
+        // The old categories are gone from the chart cache.
+        let chart = after.xml(chart_name);
+        for gone in &old.categories {
+            assert!(
+                !chart.contains(&format!(">{gone}<")),
+                "{gone} is still there"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_chart_shared_by_two_drawings_is_copied_before_its_data_changes() {
+    let mut doc = doc_with(&["Intro"]);
+    for kind in [ChartKind::Bar, ChartKind::Line] {
+        doc.add_chart(
+            kind,
+            Length::inches(4.0),
+            Length::inches(3.0),
+            &two_categories(),
+        )
+        .unwrap();
+    }
+    // Both drawings name the first chart part.
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let relationships = package.get_part_rels_mut("/word/document.xml").unwrap();
+    let first = relationships
+        .items
+        .iter()
+        .find(|r| r.rel_type == CHART)
+        .unwrap()
+        .target
+        .clone();
+    for relationship in relationships
+        .items
+        .iter_mut()
+        .filter(|r| r.rel_type == CHART)
+    {
+        relationship.target = first.clone();
+    }
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let mut doc = Document::from_bytes(&out.into_inner()).unwrap();
+
+    let replacement = ChartData {
+        categories: vec!["x".into(), "y".into(), "z".into()],
+        series: vec![("new".into(), vec![9.0, 8.0, 7.0])],
+        ..ChartData::default()
+    };
+    doc.replace_chart_data(2, &replacement).unwrap();
+    let mut doc = reopen(&mut doc);
+
+    assert_eq!(doc.chart_data(1).unwrap().1, two_categories());
+    assert_eq!(doc.chart_data(2).unwrap().1.series, replacement.series);
+    let saved = Saved::of(&mut doc);
+    let targets: std::collections::BTreeSet<_> = saved
+        .relationships("word/document.xml", CHART)
+        .into_values()
+        .collect();
+    assert_eq!(targets.len(), 2, "each drawing has its own chart part");
+    let books = embedded_workbooks(&saved);
+    // Only the copy's workbook holds the new data.
+    assert_eq!(books.iter().filter(|b| b.contains(">new<")).count(), 1);
+}
+
+#[test]
+fn a_workbook_two_charts_share_is_copied_before_one_chart_data_changes() {
+    let mut doc = doc_with(&["Intro"]);
+    for kind in [ChartKind::Bar, ChartKind::Line] {
+        doc.add_chart(
+            kind,
+            Length::inches(4.0),
+            Length::inches(3.0),
+            &two_categories(),
+        )
+        .unwrap();
+    }
+    // Each chart keeps its chart part, but both name the first workbook.
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let embedded = |package: &mut OpcPackage, chart: &str| {
+        package
+            .get_part_rels_mut(chart)
+            .unwrap()
+            .items
+            .iter()
+            .position(|r| r.target.contains("embeddings"))
+            .unwrap()
+    };
+    let first = embedded(&mut package, "/word/charts/chart1.xml");
+    let shared = package
+        .get_part_rels("/word/charts/chart1.xml")
+        .unwrap()
+        .items[first]
+        .target
+        .clone();
+    let second = embedded(&mut package, "/word/charts/chart2.xml");
+    package
+        .get_part_rels_mut("/word/charts/chart2.xml")
+        .unwrap()
+        .items[second]
+        .target = shared.clone();
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let mut doc = Document::from_bytes(&out.into_inner()).unwrap();
+    let before = Saved::of(&mut doc);
+    let shared_name = OpcPackage::resolve_rel_target("/word/charts/chart1.xml", &shared)
+        .trim_start_matches('/')
+        .to_owned();
+
+    let replacement = ChartData {
+        categories: vec!["x".into(), "y".into(), "z".into()],
+        series: vec![("new".into(), vec![9.0, 8.0, 7.0])],
+        ..ChartData::default()
+    };
+    doc.replace_chart_data(2, &replacement).unwrap();
+    let mut doc = reopen(&mut doc);
+
+    assert_eq!(doc.chart_data(1).unwrap().1, two_categories());
+    assert_eq!(doc.chart_data(2).unwrap().1.series, replacement.series);
+    let after = Saved::of(&mut doc);
+    // The first chart and the workbook it reads are byte for byte as they were.
+    assert!(before.part(&shared_name).is_some());
+    assert_eq!(
+        after.part("word/charts/chart1.xml"),
+        before.part("word/charts/chart1.xml")
+    );
+    assert_eq!(after.part(&shared_name), before.part(&shared_name));
+    // The edited chart reads a workbook of its own.
+    let books = embedded_workbooks(&after);
+    assert_eq!(books.iter().filter(|b| b.contains(">new<")).count(), 1);
+}
+
+#[test]
+fn a_chart_linked_to_a_workbook_outside_the_document_is_refused() {
+    let mut doc = doc_with(&["Intro"]);
+    doc.add_chart(
+        ChartKind::Bar,
+        Length::inches(4.0),
+        Length::inches(3.0),
+        &two_categories(),
+    )
+    .unwrap();
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    for relationship in &mut package
+        .get_part_rels_mut("/word/charts/chart1.xml")
+        .unwrap()
+        .items
+    {
+        relationship.target_mode = Some("External".into());
+        relationship.target = "file:///C:/data/book.xlsx".into();
+    }
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let mut doc = Document::from_bytes(&out.into_inner()).unwrap();
+    let before = doc.to_bytes().unwrap();
+
+    let error = doc
+        .replace_chart_data(1, &two_categories())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("outside the document"), "{error}");
+    assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
 #[test]
 fn chart_data_that_cannot_be_drawn_is_refused_without_a_change() {
     let valid = ChartData {

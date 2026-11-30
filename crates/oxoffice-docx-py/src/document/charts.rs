@@ -2,7 +2,7 @@
 
 use super::*;
 
-const CHART_TYPES: [(i64, oxoffice_docx::ChartKind); 7] = [
+pub(super) const CHART_TYPES: [(i64, oxoffice_docx::ChartKind); 7] = [
     (1, oxoffice_docx::ChartKind::Area),
     (51, oxoffice_docx::ChartKind::Bar),
     (-4120, oxoffice_docx::ChartKind::Doughnut),

@@ -481,6 +481,9 @@ TIMED = {
     "Document.set_chart_legend": on_made(
         lambda doc, k: doc.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, chart_data(), Inches(4), Inches(3)),
         lambda doc, p: doc.set_chart_legend(p, visible=True, position="b")),
+    "Document.replace_chart_data": on_made(
+        lambda doc, k: doc.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, chart_data(), Inches(4), Inches(3)),
+        lambda doc, p: doc.replace_chart_data(p, chart_data())),
     "Document.add_heading_hyperlink": on_made(lambda doc, k: (para(doc, k), doc.add_heading(f"Heading {k}", level=1)),
                                               lambda doc, made: doc.add_heading_hyperlink(*made, "see")),
     # Comments, bookmarks, revisions
@@ -812,7 +815,7 @@ WHOLE_DOCUMENT = {
 # methods that change nothing in the document.
 RAISES = {"Document.add_section", "Table.add_column", "Section.left_margin",
           "Section.different_first_page_header_footer", "TabStop.alignment"}
-READS = {"Document.verify_signatures", "Document.chart_legend", "Document.text", "Document.text_report",
+READS = {"Document.verify_signatures", "Document.chart_legend", "Document.chart_data", "Document.text", "Document.text_report",
          "Document.count_text",
          "Paragraph.find_text",
          "Document.word_count", "Document.character_count", "Document.page_count", "Document.validate",

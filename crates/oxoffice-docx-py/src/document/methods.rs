@@ -3260,6 +3260,94 @@ impl PyDocument {
         )
     }
 
+    /// The kind and cached data of the live direct-body chart paragraph.
+    fn chart_data(
+        slf: Py<Self>,
+        py: Python<'_>,
+        paragraph: PyRef<'_, PyParagraph>,
+    ) -> PyResult<Py<PyChart>> {
+        if !paragraph.belongs_to(py, &slf) {
+            return Err(PyValueError::new_err(
+                "paragraph belongs to a different document",
+            ));
+        }
+        let ParagraphLocation::Body(index) = paragraph.validate(py)? else {
+            return Err(PyValueError::new_err(
+                "chart data requires a direct body paragraph",
+            ));
+        };
+        let (kind, data) = slf
+            .borrow(py)
+            .inner
+            .chart_data(index)
+            .map_err(|e| docx_to_pyerr(py, e))?;
+        let chart_type = crate::document::charts::CHART_TYPES
+            .iter()
+            .find_map(|(v, k)| (*k == kind).then_some(*v));
+        Py::new(py, PyChart { chart_type, data })
+    }
+
+    /// Replaces the data of the chart in a direct body paragraph, in the
+    /// chart and in its embedded workbook; the series formatting is kept
+    /// and a chart another drawing shares is copied first.
+    fn replace_chart_data(
+        slf: Py<Self>,
+        py: Python<'_>,
+        paragraph: PyRef<'_, PyParagraph>,
+        chart_data: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        slf.borrow(py)
+            .inner
+            .refuse_under_tracked_changes("Document.replace_chart_data")
+            .map_err(|error| docx_to_pyerr(py, error))?;
+        if !paragraph.belongs_to(py, &slf) {
+            return Err(PyValueError::new_err(
+                "paragraph belongs to a different document",
+            ));
+        }
+        let ParagraphLocation::Body(index) = paragraph.validate(py)? else {
+            return Err(PyValueError::new_err(
+                "chart data requires a direct body paragraph",
+            ));
+        };
+        let kind = slf
+            .borrow(py)
+            .inner
+            .chart_data(index)
+            .map_err(|e| docx_to_pyerr(py, e))?
+            .0;
+        let chart_type = crate::document::charts::CHART_TYPES
+            .iter()
+            .find_map(|(v, k)| (*k == kind).then_some(*v))
+            .expect("supported kind");
+        let chart_type = chart_type.into_pyobject(py)?;
+        let (_, data) = checked_chart_inputs(chart_type.as_any(), chart_data)?;
+        let mut document = slf.borrow_mut(py);
+        // A chart and workbook nobody else names change in place: only
+        // their parts change, so every handle stays.
+        if document
+            .inner
+            .replace_unshared_chart_data(index, &data)
+            .map_err(|e| docx_to_pyerr(py, e))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let location = document
+            .paragraph_route(&ParagraphLocation::Body(index), None)
+            .map_err(|e| docx_to_pyerr(py, e))?;
+        let mut candidate = document.inner.clone_for_staging();
+        candidate
+            .replace_chart_data(index, &data)
+            .map_err(|e| docx_to_pyerr(py, e))?;
+        document.publish_owner_candidate(
+            py,
+            candidate,
+            "Document.replace_chart_data",
+            WordPublication::ElementXml(WordOwnerLocation::Paragraph(location)),
+        )
+    }
+
     #[pyo3(signature = (chart_type, chart_data, width, height, *, after=None))]
     fn add_chart(
         slf: Py<Self>,
