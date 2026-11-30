@@ -215,6 +215,20 @@ def test_the_data_of_a_chart_of_its_own_is_replaced_in_place_and_reads_back(save
         doc.replace_chart_data(doc.paragraphs[0], new)
 
 
+def test_the_data_of_a_chart_two_paragraphs_show_is_replaced_on_a_copy():
+    doc = oxdocx.Document()
+    chart = doc.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, chart_data(), Inches(4), Inches(3))
+    doc.add_paragraph("after")
+    doc.clone_content(chart, 1)
+    new = CategoryChartData()
+    new.categories = ["x", "y"]
+    new.add_series("t", (5, 6))
+    doc.replace_chart_data(doc.paragraphs[1], new)
+    again = oxdocx.Document.from_bytes(doc.to_bytes())
+    assert again.chart_data(again.paragraphs[1]).categories == ("x", "y")
+    assert again.chart_data(again.paragraphs[0]).categories == ("a", "b")
+
+
 # ---------------------------------------------------------------- hyperlinks
 def link(doc, text):
     return next(h for h in doc.hyperlinks if h.text == text)

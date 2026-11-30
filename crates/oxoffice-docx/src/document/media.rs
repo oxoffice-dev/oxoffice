@@ -67,11 +67,12 @@ impl Document {
     fn chart_legend_owner(
         &self,
         paragraph: usize,
+        operation: &str,
     ) -> Result<(ContentLocation, Vec<u8>, WordChartReference, String)> {
         if self.content_index_of_paragraph(paragraph).is_none() {
-            return Err(Error::Other(
-                "chart legend requires a direct body paragraph".into(),
-            ));
+            return Err(Error::Other(format!(
+                "{operation} requires a direct body paragraph"
+            )));
         }
         let location = self
             .paragraph_story_location(paragraph)?
@@ -198,7 +199,7 @@ impl Document {
 
     /// Read effective legend settings from exactly one owned direct-body chart.
     pub fn chart_legend(&self, paragraph: usize) -> Result<oxoffice_chart::LegendSettings> {
-        let (_, _, _, part) = self.chart_legend_owner(paragraph)?;
+        let (_, _, _, part) = self.chart_legend_owner(paragraph, "chart legend")?;
         oxoffice_chart::chart_legend_settings(
             self.package
                 .get_part(&part)
@@ -295,7 +296,8 @@ impl Document {
         position: Option<oxoffice_chart::LegendPosition>,
         overlay: Option<bool>,
     ) -> Result<()> {
-        let (location, xml, reference, part) = self.chart_legend_owner(paragraph)?;
+        let (location, xml, reference, part) =
+            self.chart_legend_owner(paragraph, "chart legend")?;
         let id = &reference.relationship_id;
         let source = self
             .package
@@ -434,7 +436,7 @@ impl Document {
         &self,
         paragraph: usize,
     ) -> Result<(oxoffice_chart::ChartKind, oxoffice_chart::ChartData)> {
-        let (_, _, _, part) = self.chart_legend_owner(paragraph)?;
+        let (_, _, _, part) = self.chart_legend_owner(paragraph, "chart data")?;
         oxoffice_chart::read_chart_data(
             self.package
                 .get_part(&part)
@@ -514,7 +516,7 @@ impl Document {
         paragraph: usize,
         data: &oxoffice_chart::ChartData,
     ) -> Result<()> {
-        let (location, xml, reference, part) = self.chart_legend_owner(paragraph)?;
+        let (location, xml, reference, part) = self.chart_legend_owner(paragraph, "chart data")?;
         let (workbook_id, workbook) = self.chart_workbook(&part)?;
         let chart_source = self
             .package
