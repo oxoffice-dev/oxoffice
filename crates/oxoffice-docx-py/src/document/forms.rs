@@ -718,6 +718,18 @@ impl PyDocumentProtection {
     }
 }
 
+/// The options of the calls that write a control value: the shipped language
+/// whose names a date control in another language takes, when one is named.
+pub(super) fn value_options(
+    date_names_fallback: Option<String>,
+) -> oxoffice_docx::ContentControlValueOptions {
+    let mut options = oxoffice_docx::ContentControlValueOptions::new();
+    if let Some(language) = date_names_fallback {
+        options = options.with_date_names_fallback(language);
+    }
+    options
+}
+
 fn checked_form_text(py: Python<'_>, value: String) -> PyResult<String> {
     oxoffice_docx_oxml::CT_SdtPr::default()
         .prepare_text_value(&value)

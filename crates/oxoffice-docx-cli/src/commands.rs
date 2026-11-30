@@ -11,11 +11,11 @@ use oxoffice_cli_support::{
 };
 use oxoffice_docx::{
     BodyItemRef, CommentDate, ComparisonGranularity, ComparisonOptions, ComparisonStoryKind,
-    ContentLocation, CoreProperties, CustomProperty, CustomPropertyValue, Document, FieldDateTime,
-    FieldEvaluationContext, HdrFtrType, HeaderFooterKind, PictureOccurrence, RasterFormat,
-    RasterOptions, RasterOutput, ReplaceOptions, ReplacementCountMismatch, ReplacementRefusal,
-    RevisionKind, RevisionStyle, RevisionView, RunRange, StoryId, StoryItemKind, StoryKind,
-    StoryRevision, TextCommentOptions,
+    ContentControlValueOptions, ContentLocation, CoreProperties, CustomProperty,
+    CustomPropertyValue, Document, FieldDateTime, FieldEvaluationContext, HdrFtrType,
+    HeaderFooterKind, PictureOccurrence, RasterFormat, RasterOptions, RasterOutput, ReplaceOptions,
+    ReplacementCountMismatch, ReplacementRefusal, RevisionKind, RevisionStyle, RevisionView,
+    RunRange, StoryId, StoryItemKind, StoryKind, StoryRevision, TextCommentOptions,
 };
 use oxoffice_docx_oxml::content_control::{CT_Sdt, SdtContent};
 use oxoffice_docx_oxml::document::{BodyContent, CT_Document};
@@ -3325,9 +3325,20 @@ fn selected_control_is_current(
     matches.next() == Some(expected) && matches.next().is_none()
 }
 
+/// The options of the fill commands: the language whose names a date control
+/// in an unshipped language takes, when one is named.
+pub fn value_options(date_names_fallback: Option<String>) -> ContentControlValueOptions {
+    let mut options = ContentControlValueOptions::new();
+    if let Some(language) = date_names_fallback {
+        options = options.with_date_names_fallback(language);
+    }
+    options
+}
+
 pub fn fill_values(
     file: &Path,
     values_path: &Path,
+    options: &ContentControlValueOptions,
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
@@ -3358,9 +3369,9 @@ pub fn fill_values(
             }
             let key = &values[slot].0;
             let count = if *by_tag {
-                candidate.set_content_control_value_by_tag(key, value)?
+                candidate.set_content_control_value_by_tag_with_options(key, value, options)?
             } else {
-                candidate.set_content_control_value_by_alias(key, value)?
+                candidate.set_content_control_value_by_alias_with_options(key, value, options)?
             };
             if count != 1
                 || !selected_control_is_current(&candidate, key, *by_tag, &controls[*index])
@@ -3436,6 +3447,7 @@ pub fn fill_values(
 pub fn fill(
     file: &Path,
     pairs: &[(String, String)],
+    options: &ContentControlValueOptions,
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
@@ -3449,7 +3461,7 @@ pub fn fill(
         .map(|(tag, value)| (tag.as_str(), value.as_str()))
         .collect::<Vec<_>>();
     let mut doc = open_document(file)?;
-    let counts = doc.fill_content_control_tags(&borrowed)?;
+    let counts = doc.fill_content_control_tags_with_options(&borrowed, options)?;
     publish_document(&mut doc, output)?;
     mutation_record(
         json_output,

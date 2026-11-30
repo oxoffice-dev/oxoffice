@@ -40,6 +40,7 @@ impl Document {
         &mut self,
         rules: &[FormFieldRule],
         planner: FormPlanner<'_>,
+        date_names_fallback: Option<&str>,
     ) -> Result<Option<FormEdit>> {
         let assignments = match &planner {
             FormPlanner::Fill(assignments) => *assignments,
@@ -119,7 +120,8 @@ impl Document {
             controls,
             legacy: Vec::new(),
             anchors: Vec::new(),
-        };
+        }
+        .with_date_names_fallback(date_names_fallback);
         let selections = select_rules(self, &mut state, rules)?;
         let plan = match planner {
             FormPlanner::Fill(assignments) => plan_fill(self, &state, assignments, &selections)?,

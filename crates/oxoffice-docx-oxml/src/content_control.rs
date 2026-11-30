@@ -330,6 +330,16 @@ impl CT_SdtPr {
     /// Resolve the bounded text, dropdown and Gregorian date value conventions;
     /// a date shows in its `w:dateFormat`, named in its `w:lid` language.
     pub fn prepare_text_value(&self, value: &str) -> Result<(String, String, Option<String>)> {
+        self.prepare_text_value_with_date_names_fallback(value, None)
+    }
+
+    /// [`Self::prepare_text_value`], a date whose language is outside the
+    /// shipped ones taking the names of the shipped language `fallback`.
+    pub fn prepare_text_value_with_date_names_fallback(
+        &self,
+        value: &str,
+        fallback: Option<&str>,
+    ) -> Result<(String, String, Option<String>)> {
         oxoffice_core::xml::reject_non_xml_characters("content-control value", value)?;
         match self.control_type {
             Some(SdtType::Date) => {
@@ -355,8 +365,13 @@ impl CT_SdtPr {
                     return Err(OxmlError::InvalidValue("missing date format".to_owned()));
                 };
                 crate::date_format::check_time_shown(pattern, at)?;
-                let display =
-                    crate::date_format::format_word_date(pattern, metadata(b"lid")?, calendar, at)?;
+                let display = crate::date_format::format_word_date(
+                    pattern,
+                    metadata(b"lid")?,
+                    calendar,
+                    fallback,
+                    at,
+                )?;
                 let full_date = at.full_date();
                 let bound = match metadata(b"storeMappedDataAs")? {
                     None | Some("text") => display.clone(),

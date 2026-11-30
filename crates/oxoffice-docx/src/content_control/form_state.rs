@@ -44,6 +44,21 @@ pub(super) fn publish_form_document(document: &mut Document, candidate: Document
     Ok(())
 }
 
+impl FormState {
+    /// Read every date control as one that takes the names of `fallback`
+    /// (a shipped language) when its own language is outside the shipped ones.
+    pub(super) fn with_date_names_fallback(mut self, fallback: Option<&str>) -> Self {
+        for facts in self
+            .controls
+            .iter_mut()
+            .filter_map(|control| control.date.as_mut())
+        {
+            facts.names_fallback = fallback.map(str::to_owned);
+        }
+        self
+    }
+}
+
 pub(super) fn read_form_state(document: &Document) -> Result<FormState> {
     let (control_ranges, _carriers, text_boxes) = document.accepted_form_regions()?;
     let mut parts = Vec::new();
@@ -352,6 +367,7 @@ fn read_date(xml: &[u8], elems: &[XmlElem], date: &XmlElem) -> Result<DateFacts>
         *slot = child.val.clone();
     }
     Ok(DateFacts {
+        names_fallback: None,
         format,
         language,
         store,

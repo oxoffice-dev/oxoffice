@@ -50,7 +50,12 @@ fn date_shell(control: &PhysicalControl) -> Result<String> {
     if let Some(format) = &facts.format {
         children.push_str(&prefixed_val("w", "dateFormat", format));
     }
-    if let Some(language) = &facts.language {
+    // A language outside the shipped ones is written as the fallback's,
+    // whose names the shell shows.
+    if let Some(language) = oxoffice_docx_oxml::date_format::date_names_language(
+        facts.language.as_deref(),
+        facts.names_fallback.as_deref(),
+    ) {
         children.push_str(&prefixed_val("w", "lid", language));
     }
     if let Some(store) = &facts.store {

@@ -144,9 +144,14 @@ pub(super) fn date_format_issue(facts: &DateFacts) -> Option<String> {
     let Some(format) = facts.format.as_deref() else {
         return Some("missing date format".to_owned());
     };
-    check_word_date_format(format, facts.language.as_deref(), facts.calendar.as_deref())
-        .err()
-        .map(|error| error.to_string())
+    check_word_date_format_with_fallback(
+        format,
+        facts.language.as_deref(),
+        facts.calendar.as_deref(),
+        facts.names_fallback.as_deref(),
+    )
+    .err()
+    .map(|error| error.to_string())
 }
 
 fn checkbox_disagrees(control: &PhysicalControl) -> bool {

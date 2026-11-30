@@ -8,9 +8,10 @@ use std::io::Cursor;
 
 use oxoffice_docx::{
     BuildingBlock, BuildingBlockKind, ContentControlAppearance, ContentControlLock,
-    ContentControlPlacement, ContentControlSpec, ContentControlTypePayload, ContentLocation,
-    Document, FormFieldAssignment, FormFieldRule, FormFieldTarget, FormFieldValue, FormResetValue,
-    HdrFtrType, HeaderFooterKind, LegacyFormFieldValue, Length, StoryId, StoryItemKind, StoryKind,
+    ContentControlPlacement, ContentControlSpec, ContentControlTypePayload,
+    ContentControlValueOptions, ContentLocation, Document, DocumentProtection, FormFieldAssignment,
+    FormFieldRule, FormFieldTarget, FormFieldValue, FormResetValue, HdrFtrType, HeaderFooterKind,
+    LegacyFormFieldValue, Length, ProtectionMode, StoryId, StoryItemKind, StoryKind,
 };
 use oxoffice_docx_oxml::content_control::SdtType;
 use oxoffice_docx_oxml::document::{BodyContent, CT_Body};
@@ -1390,6 +1391,135 @@ fn a_date_name_the_controls_language_has_no_table_for_is_refused() {
         assert_eq!(issues.len(), 1, "{format}: {issues:?}");
         assert_eq!(issues[0].message, "unsupported date metadata");
     }
+}
+
+#[test]
+fn a_date_name_in_an_unshipped_language_takes_the_fallback_languages_names_only_when_named() {
+    // 2015-01-02 is a Friday. `shown` is what the control shows, or the words
+    // the refusal holds.
+    for (format, lid, fallback, shown) in [
+        ("dddd d MMMM yyyy", "pl-PL", None, Err("pl-PL")),
+        (
+            "dddd d MMMM yyyy",
+            "pl-PL",
+            Some("en"),
+            Ok("Friday 2 January 2015"),
+        ),
+        (
+            "dddd d MMMM yyyy",
+            "pl-PL",
+            Some("fr"),
+            Ok("vendredi 2 janvier 2015"),
+        ),
+        ("ddd d MMM yyyy", "ja-JP", Some("en"), Ok("Fri 2 Jan 2015")),
+        // French has no short names: still refused, and the refusal says so.
+        ("ddd d MMM yyyy", "pl-PL", Some("fr"), Err("full names can")),
+        // Day periods: English (United States) only.
+        ("h:mm AM/PM", "pl-PL", Some("en"), Ok("12:00 AM")),
+        ("h:mm AM/PM", "pl-PL", Some("de"), Err("24-hour times can")),
+        // Not a shipped language: refused, whatever the control's language.
+        (
+            "d MMMM yyyy",
+            "pl-PL",
+            Some("pl"),
+            Err("not a shipped language"),
+        ),
+        (
+            "dd/MM/yyyy",
+            "pl-PL",
+            Some("pl"),
+            Err("not a shipped language"),
+        ),
+        // A control in a shipped language keeps its own names, and a form it
+        // has no table for stays refused.
+        ("d MMMM yyyy", "fr-FR", Some("en"), Ok("2 janvier 2015")),
+        ("d MMM yyyy", "fr-FR", Some("en"), Err("full names can")),
+        // Numeric formats never needed it.
+        ("dd/MM/yyyy", "pl-PL", Some("en"), Ok("02/01/2015")),
+    ] {
+        for by_form in [false, true] {
+            let mut doc = date_control("due", format, Some(lid));
+            let before = doc.to_bytes().unwrap();
+            let options = fallback.map_or_else(ContentControlValueOptions::new, |language| {
+                ContentControlValueOptions::new().with_date_names_fallback(language)
+            });
+            let result = if by_form {
+                doc.fill_form_with_options(
+                    &[prompt(target("due"), false, "")],
+                    &[assign(target("due"), text("2015-01-02"))],
+                    &options,
+                )
+                .map(|_| ())
+            } else {
+                doc.set_content_control_value_by_tag_with_options("due", "2015-01-02", &options)
+                    .map(|_| ())
+            };
+            let context = format!("{format} {lid} {fallback:?} {}", way(by_form));
+            match shown {
+                Err(words) => {
+                    let error = result.expect_err("the date cannot be shown");
+                    assert!(error.to_string().contains(words), "{context}: {error}");
+                    assert_eq!(doc.to_bytes().unwrap(), before, "{context}");
+                }
+                Ok(shown) => {
+                    result.unwrap_or_else(|error| panic!("{context}: {error}"));
+                    let doc = reopen(&mut doc);
+                    assert_eq!(value(&doc, "due"), shown, "{context}");
+                    let xml = doc.part_xml("word/document.xml").unwrap();
+                    assert!(xml.contains(&format!("<w:t>{shown}</w:t>")), "{context}");
+                    // The control's own language is left as it was.
+                    let properties = saved_properties(&doc, "word/document.xml", 1);
+                    assert_eq!(val(&properties, "w:lid").as_deref(), Some(lid), "{context}");
+                    let rule = prompt(target("due"), false, "");
+                    let issues = doc
+                        .validate_form_with_options(std::slice::from_ref(&rule), &options)
+                        .unwrap();
+                    assert!(issues.is_empty(), "{context}: {issues:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_form_with_a_date_in_an_unshipped_language_is_valid_and_protected_only_with_the_fallback() {
+    let rule = prompt(target("due"), false, "");
+    let options = ContentControlValueOptions::new().with_date_names_fallback("en");
+    let mut doc = date_control("due", "MMMM d, yyyy", Some("pl-PL"));
+    // Without the fallback the control is unsupported, as ever.
+    let issues = doc.validate_form(std::slice::from_ref(&rule)).unwrap();
+    assert_eq!(issues[0].message, "unsupported date metadata");
+    let protection = DocumentProtection {
+        mode: ProtectionMode::Forms,
+        enforcement: Some(true),
+        formatting: None,
+        provider_type: None,
+        algorithm_class: None,
+        algorithm_type: None,
+        algorithm_sid: None,
+        spin_count: None,
+        hash: None,
+        salt: None,
+    };
+    doc.protect_form(std::slice::from_ref(&rule), protection.clone())
+        .expect_err("an unsupported date is not a valid form");
+    // With it, a control written with the fallback's names is valid.
+    doc.set_content_control_value_by_tag_with_options("due", "2015-01-02", &options)
+        .unwrap();
+    let issues = doc
+        .validate_form_with_options(std::slice::from_ref(&rule), &options)
+        .unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    // A date shown in Polish, as Word shows it, is not what the fallback
+    // writes: reported, not guessed.
+    let polish = with_main_part_edit(&mut doc, "January 2, 2015", "stycznia 2, 2015");
+    let issues = polish
+        .validate_form_with_options(std::slice::from_ref(&rule), &options)
+        .unwrap();
+    assert_eq!(issues[0].message, "current form value is invalid");
+    doc.protect_form_with_options(std::slice::from_ref(&rule), protection, &options)
+        .unwrap();
+    assert!(doc.document_protection().is_some());
 }
 
 /// `doc` saved, with `from` replaced by `to` once in its main part.

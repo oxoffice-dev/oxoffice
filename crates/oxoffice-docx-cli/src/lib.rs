@@ -504,6 +504,14 @@ enum Command {
         /// Fill exact content-control tags, aliases and legacy names from flat JSON
         #[arg(long, value_name = "VALUES.json", conflicts_with = "tags")]
         values: Option<PathBuf>,
+        /// Language whose month and day names a date control in a language
+        /// oxoffice has no names for takes (en, fr, de, es, it, pt or nl)
+        ///
+        /// Without it such a control is refused when its format shows names.
+        /// Short names (MMM, ddd) need en, the day period (AM/PM) en-US. A
+        /// control in a shipped language keeps its own names.
+        #[arg(long, value_name = "LANG")]
+        date_names_fallback: Option<String>,
         /// Output DOCX file
         #[arg(long, short = 'o')]
         output: PathBuf,
@@ -1282,12 +1290,16 @@ pub fn run(cli: Cli) {
             file,
             tags,
             values,
+            date_names_fallback,
             output,
             json,
-        } => match values {
-            Some(values) => commands::fill_values(&file, &values, &output, json),
-            None => commands::fill(&file, &tags, &output, json),
-        },
+        } => {
+            let options = commands::value_options(date_names_fallback);
+            match values {
+                Some(values) => commands::fill_values(&file, &values, &options, &output, json),
+                None => commands::fill(&file, &tags, &options, &output, json),
+            }
+        }
         Command::Toc { command } => match command {
             TocCommand::Rebuild { file, output, json } => {
                 commands::toc_rebuild(&file, &output, json)

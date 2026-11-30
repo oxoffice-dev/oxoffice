@@ -2,7 +2,11 @@
 
 use super::*;
 
-fn prepare_control_value(control: &CT_Sdt, value: &str) -> Result<ControlValue> {
+fn prepare_control_value(
+    control: &CT_Sdt,
+    value: &str,
+    date_names_fallback: Option<&str>,
+) -> Result<ControlValue> {
     let kind = control
         .properties
         .as_ref()
@@ -35,7 +39,7 @@ fn prepare_control_value(control: &CT_Sdt, value: &str) -> Result<ControlValue> 
         ));
     }
     let (display, bound, full_date) = if let Some(properties) = &control.properties {
-        properties.prepare_text_value(value)?
+        properties.prepare_text_value_with_date_names_fallback(value, date_names_fallback)?
     } else {
         (value.to_owned(), value.to_owned(), None)
     };
@@ -55,6 +59,7 @@ impl Document {
     pub(super) fn apply_content_control_values(
         &mut self,
         select: impl Fn(ContentControlRef<'_>) -> Option<String>,
+        date_names_fallback: Option<&str>,
     ) -> Result<usize> {
         let selected = self
             .document
@@ -68,7 +73,10 @@ impl Document {
                     .properties
                     .as_ref()
                     .and_then(|properties| properties.data_binding.clone());
-                Some(prepare_control_value(inner, &value).map(|value| (index, value, binding)))
+                Some(
+                    prepare_control_value(inner, &value, date_names_fallback)
+                        .map(|value| (index, value, binding)),
+                )
             })
             .collect::<Result<Vec<_>>>()?;
         refuse_nested_selection(&self.document.body, &selected)?;
@@ -124,7 +132,10 @@ impl Document {
             .iter()
             .filter_map(|story| {
                 let value = select(ContentControlRef::borrowed(&story.control))?;
-                Some(prepare_control_value(&story.control, &value).map(|value| (story, value)))
+                Some(
+                    prepare_control_value(&story.control, &value, date_names_fallback)
+                        .map(|value| (story, value)),
+                )
             })
             .collect::<Result<Vec<_>>>()?;
 
