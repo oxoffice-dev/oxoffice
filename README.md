@@ -117,31 +117,31 @@ with a few that touch whole files: edits and form operations that cost more as a
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Text, runs, find and replace | ⚠️ | ⚠️ | ✅ | counted replacements that keep formatting and refuse text they cannot reach; non-breaking hyphens and positional tabs are not read yet |
+| Text, runs, find and replace | ✅ | ✅ | ✅ | counted replacements that keep formatting and refuse text they cannot reach; non-breaking hyphens and positional tabs read, counted and replaced |
 | Styles | ✅ | ✅ | ✅ | |
 | Lists and numbering | ✅ | ✅ | ✅ | |
 | Tables | ✅ | ✅ | ✅ | merges, borders, shading, nested tables |
-| Sections, headers and footers | ✅ | ⚠️ | ✅ | the document-wide header or footer setter reaches the last section only |
-| Footnotes and endnotes | ✅ | ⚠️ | ✅ | removing a paragraph leaves its notes behind, and removing a note leaves its custom mark |
-| Comments and replies | ✅ | ✅ | ⚠️ | anchored on a piece of text, moved, resolved by thread, dated, with the durable ids and UTC dates Word keeps; in a file saved by Word in another language, a new comment does not take the file's comment styles yet |
-| Tracked changes | ✅ | ✅ | ⚠️ | accept and reject by id, author or date; compare two versions into a redline, which refuses a few edits around simple fields; text edits and replacements written as tracked changes by a given author (`track_changes` in Rust and Python, CLI `replace --track-author`); for formatting, paragraphs, rows and moves, on the [roadmap](https://github.com/oxoffice-dev/oxoffice/issues?q=is%3Aissue%20state%3Aopen%20label%3Aroadmap) |
+| Sections, headers and footers | ✅ | ✅ | ✅ | the document-wide setter changes the header or footer the last section shows, shared with the sections linked to it as in Word; any section's own one through its story |
+| Footnotes and endnotes | ✅ | ✅ | ✅ | removing a paragraph, a row or a content control removes its notes, and removing a note its custom mark |
+| Comments and replies | ✅ | ✅ | ✅ | anchored on a piece of text, moved, resolved by thread, dated, with the durable ids and UTC dates Word keeps; a new comment takes the file's comment styles, also in a file saved by Word in another language |
+| Tracked changes | ✅ | ✅ | ✅ | accept and reject by id, author or date; compare two versions into a redline, which refuses a few edits around bookmarks and simple fields; edits written as tracked changes by a given author (`track_changes` in Rust and Python, CLI `replace --track-author`): text, formatting, paragraphs, rows, tables, sections, notes, pictures and moves |
 | Fields and tables of contents | ✅ | ✅ | ✅ | page numbers, page references, dates, sequences, cross-references |
 | Content controls and forms | ⚠️ | ⚠️ | ✅ | fill, validate, reset and protect in every story, export to fillable PDF fields; a date control shows month and day names in English, French, German, Spanish, Italian, Portuguese and Dutch, numeric dates in any language, and a time where its format shows one |
 | Pictures and watermarks | ✅ | ✅ | ✅ | a replaced picture keeps its frame |
-| Charts | ✅ | ⚠️ | ✅ | an existing chart's legend can change, not its data yet |
+| Charts | ✅ | ⚠️ | ✅ | an existing chart's legend can change, not its data yet ([#811](https://github.com/oxoffice-dev/oxoffice/issues/811)) |
 | Hyperlinks and bookmarks | ✅ | ✅ | ✅ | |
 | Mail merge | ✅ | ✅ | ✅ | from Rust and Python |
 | Bibliography | ⚠️ | ⚠️ | ⚠️ | sources, citations and the bibliography from Rust, the CLI and Python; every source kind in APA 6th, a one-author book in the 11 other styles; only APA 6th in en-US is checked against Word |
 | Conversions | ✅ | — | ✅ | from Markdown and HTML; to PDF and PDF/A, HTML, Markdown, ODT, RTF, EPUB and page images |
 | Embedded fonts | ✅ | ✅ | ✅ | you state that the font's licence allows it |
 | Signatures | ✅ | — | ✅ | sign and verify, no certificate chain trust |
-| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now |
+| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now ([#810](https://github.com/oxoffice-dev/oxoffice/issues/810)) |
 
 ### 📊 PowerPoint
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Slides | ✅ | ⚠️ | ✅ | add, duplicate, import, move, hide and remove, sections following each slide; after a slide edit the save refreshes the slide counts and drops the title lists and word counts it does not recount; the thumbnail stays until a removal |
+| Slides | ✅ | ⚠️ | ✅ | add, duplicate, import, move, hide and remove, sections following each slide; after a slide edit the save refreshes the slide counts and drops the title lists and word counts it does not recount; the thumbnail stays until a removal ([#812](https://github.com/oxoffice-dev/oxoffice/issues/812)) |
 | Shapes and groups | ✅ | ✅ | ✅ | every shape walked, groups included; align, distribute, z-order, glued connectors |
 | Text | ✅ | ✅ | ✅ | replacements that keep run formatting, bullets and numbering |
 | Text fit | ✅ | ✅ | — | reports what overflows with oxoffice's own line breaks, shrinks text to fit |
@@ -155,19 +155,19 @@ with a few that touch whole files: edits and form operations that cost more as a
 | Rendering and conversions | ✅ | — | ✅ | from ODP; to PDF and PDF/A, PNG and JPEG slides, HTML, Markdown and ODP |
 | Embedded fonts | ✅ | ✅ | ✅ | you state that the font's licence allows it |
 | Signatures | ✅ | — | ✅ | sign and verify, no certificate chain trust |
-| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now |
+| Encryption | ⚠️ | — | ⚠️ | open and save with a password, from Rust only for now ([#810](https://github.com/oxoffice-dev/oxoffice/issues/810)) |
 
 ### 📗 Excel
 
-Workbooks arrive step by step ([#365](https://github.com/oxoffice-dev/oxoffice/issues/365)): opening, saving,
-reading, editing cells and making a workbook first, then the evaluator, sheets moved and removed, rows inserted,
-comments, tables and the render.
+The plan of [#365](https://github.com/oxoffice-dev/oxoffice/issues/365) has landed: opening, saving, reading, editing
+and making workbooks, the evaluator, sheets, rows and columns, comments, tables and the render. Charts, pictures and
+pivot tables are kept as they are, not added yet.
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
-| Workbooks | ✅ | ⚠️ | ⚠️ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup, column widths and row heights, hidden rows; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added at a position, renamed, removed, moved, hidden or shown, with every reference to it following (formulas, names, conditional formats, validations, charts, links; `#REF!` for a removed sheet), column widths, row heights, frozen panes, grid lines, the tab colour, the paper, orientation, scale or fit to pages, the headers and footers, the print area and titles, and the tab the workbook opens on |
-| Cells, formulas and styles | ✅ | ⚠️ | ✅ | values, formulas as Excel displays them (shared ones moved to each cell) and as stored, cached values marked stale when the file asks for a recalculation or after an edit, the text Excel displays, dates, merges, the resolved style; the whole workbook as Markdown, a sheet as CSV. Values, dates, formulas (checked, stored as Excel stores them, spilling ones included), clears, bulk writes, CSV imports, styles and number formats, the records reused; a write into a shared formula's range keeps the other cells' formulas; what Excel would repair is refused. A spilling formula is written over its result's range, or the most the data can fill (`UNIQUE`, `FILTER`), so Google Sheets spills it too; when nothing in the formula gives that size (`SEQUENCE(B1)`, `GROUPBY`, a table reference), Google Sheets shows one value until the range is given. No evaluator yet: an edited workbook asks Excel and Google Sheets to calculate it on open, and `drop_cached_values` lets LibreOffice do it too (a function it lacks, such as `LAMBDA`, then shows an error) |
-| Comments | ✅ | ❌ | ❌ | notes and threads with their replies, authors and resolution |
+| Workbooks | ✅ | ⚠️ | ⚠️ | `.xlsx`, `.xlsm`, `.xltx` and `.xltm` from Excel, Google Sheets and LibreOffice, Strict Open XML included: the sheets (name, state, kind, used range), the date system, each sheet's page setup, column widths and row heights, hidden rows; a save without an edit keeps every part byte for byte (a package signature that already fails verification gets its mark, as in docx and pptx); `.xls`, `.xlsb` and `.ods` are told by their content and refused with the way out. A new workbook (the same bytes every time), a sheet added at a position, renamed, removed, moved, hidden or shown, with every reference to it following (formulas, names, conditional formats, validations, charts, links; `#REF!` for a removed sheet), column widths, row heights, frozen panes, grid lines, the tab colour, the paper, orientation, scale or fit to pages, the headers and footers, the print area and titles, and the tab the workbook opens on; charts, pictures and pivot tables are not added yet |
+| Cells, formulas and styles | ✅ | ⚠️ | ✅ | values, formulas as Excel displays them (shared ones moved to each cell) and as stored, cached values marked stale when the file asks for a recalculation or after an edit, the text Excel displays, dates, merges, the resolved style; the whole workbook as Markdown, a sheet as CSV. Values, dates, formulas (checked, stored as Excel stores them, spilling ones included), clears, bulk writes, CSV imports, styles and number formats, the records reused; a write into a shared formula's range keeps the other cells' formulas; what Excel would repair is refused. An edit calculates the formulas it changes and those that read what it wrote, with oxoffice's own evaluator (`recalculate`, CLI `xlsx calc`, `--no-calc` keeps the old values); a formula it cannot calculate keeps its old value, and an edited workbook still asks Excel to calculate on open. A spilling formula takes the range its calculated result fills, so Google Sheets spills it too; one written without calculation is written over its result's range, or the most the data can fill (`UNIQUE`, `FILTER`), and when nothing in the formula gives that size (`SEQUENCE(B1)`, `GROUPBY`, a table reference), Google Sheets shows one value until the range is given |
+| Comments | ✅ | ✅ | ✅ | notes and threads with their replies, authors and resolution; added, edited, replied to, resolved and removed |
 | Encryption | ✅ | — | ✅ | open and save with a password, from Rust and Python |
 
 ```bash
