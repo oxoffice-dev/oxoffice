@@ -128,7 +128,7 @@ grows.
 | Comments and replies | ✅ | ✅ | ✅ | anchored on a piece of text, moved, resolved by thread, dated, with the durable ids and UTC dates Word keeps; a new comment takes the file's comment styles, also in a file saved by Word in another language |
 | Tracked changes | ✅ | ✅ | ✅ | accept and reject by id, author or date; compare two versions into a redline, which refuses a few edits around bookmarks and simple fields; edits written as tracked changes by a given author (`track_changes` in Rust and Python, CLI `replace --track-author`): text, formatting, paragraphs, rows, tables, sections, notes, pictures and fields added to a run, links and moves |
 | Fields and tables of contents | ✅ | ✅ | ✅ | page numbers, page references, dates, sequences, cross-references |
-| Content controls and forms | ✅ | ✅ | ✅ | fill, validate, reset and protect in every story, export to fillable PDF fields; a date control shows month and day names in English, French, German, Spanish, Italian, Portuguese and Dutch, numeric dates in any language, and a time where its format shows one |
+| Content controls and forms | ✅ | ✅ | ⚠️ | fill, validate, reset and protect in every story, export to fillable PDF fields, except controls in inline, nested or vertical text boxes and in tables inside text boxes, which export as page content; a date control shows month and day names in English, French, German, Spanish, Italian, Portuguese and Dutch, numeric dates in any language, and a time where its format shows one |
 | Pictures and watermarks | ✅ | ✅ | ✅ | a replaced picture keeps its frame |
 | Charts | ✅ | ⚠️ | ✅ | an existing chart's legend can change, not its data yet |
 | Hyperlinks and bookmarks | ✅ | ✅ | ✅ | |
