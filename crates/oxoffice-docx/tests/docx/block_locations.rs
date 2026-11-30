@@ -826,26 +826,21 @@ fn every_block_operation_takes_every_location_shape_or_names_the_working_route()
         None => sampled(cells),
     };
     let outcomes = map_in_parallel(&cells, |(op, shape)| check(*op, shape));
-    let (mut done, mut skipped, mut failures) = (0, 0, Vec::new());
+    // `Ok(true)` is a cell that went as declared: a refusal checked (the grid declares one there) or an operation
+    // that worked. Both are counted over the cells run, which are fewer than the grid's when SAMPLE cuts it.
+    let (mut works, mut refused, mut skipped, mut failures) = (0, 0, 0, Vec::new());
     for ((op, shape), outcome) in cells.iter().zip(outcomes) {
         match outcome {
-            Some(Ok(true)) => done += 1,
+            Some(Ok(true)) if refusal_of(*op, shape).is_some() => refused += 1,
+            Some(Ok(true)) => works += 1,
             Some(Ok(false)) => skipped += 1,
             Some(Err(failure)) => failures.push(format!("{op:?} at {}: {failure}", shape.0)),
             None => failures.push(format!("{op:?} at {}: panicked", shape.0)),
         }
     }
-    let refused = shapes
-        .iter()
-        .flat_map(|shape| {
-            OPS.iter()
-                .filter(move |op| shape.7.iter().any(|(r, _)| r == *op || *r == Op::All))
-        })
-        .count();
     println!(
-        "{} cells: {} work, {refused} refused with their route, {skipped} not applicable",
-        cells.len(),
-        done - refused
+        "{} cells: {works} work, {refused} refused with their route, {skipped} not applicable",
+        cells.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
