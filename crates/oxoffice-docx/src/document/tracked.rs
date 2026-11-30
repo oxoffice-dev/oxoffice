@@ -1395,10 +1395,10 @@ impl Tracking {
 /// and no handle that edits without marks (such as
 /// [`Document::paragraph_mut`]), can reach the document. Each call has the
 /// name and the arguments of the [`Document`] call it tracks, and makes the
-/// same edit, written as insertions and deletions by the session's author at
-/// its date. An edit the session cannot write as tracked changes (a change
-/// of formatting, the removal of a drawing or a field, text put in a new
-/// link) is refused and leaves the document as it was.
+/// same edit, written as tracked changes by the session's author at its
+/// date. An edit the session cannot write as tracked changes yet (such as a
+/// citation inserted, or an edit of a table outside the body) is refused and
+/// leaves the document as it was.
 pub struct TrackedDocument<'a> {
     document: &'a mut Document,
     tracking: Tracking,
