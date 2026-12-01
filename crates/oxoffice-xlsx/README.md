@@ -66,7 +66,14 @@ Transitional or Strict Open XML.
   row above and the column to the left. A change that cannot be made whole
   (rows through an array formula, a table's header, content pushed off the
   sheet, a pivot table cut, a form control below) is refused and changes
-  nothing. `diff` aligns rows inserted or deleted between two versions.
+  nothing. `copy_rows("5:9", "20", options)` copies rows as a block, as Excel's Copy
+  and Insert Copied Cells does: inserted by `insert_rows` itself (or written over
+  rows with `insert: false`), each copy with the row's height, style and outline
+  level, its cells with their formats and, with `contents`, values and formulas
+  written as copies (relative references shift, absolute ones stay); the merges
+  inside the rows are copied and the validations and conditional formats that
+  cover them cover the copies. `add_conditional_format_with` takes
+  `stop_if_true`. `diff` aligns rows inserted or deleted between two versions.
 - Render (feature `render`, on by default): `to_pdf`, `to_pdf_with_diagnostics`,
   `render_page_to_png`, `render_pages` and `page_count`, as Excel's own export
   of the whole workbook: every visible sheet laid out on its paper, with its

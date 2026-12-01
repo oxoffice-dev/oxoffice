@@ -333,6 +333,35 @@ class Worksheet:
         not rows raises ``ValueError``.
         """
 
+    def copy_rows(self, rows: str, to: str, *, insert: bool = True, contents: bool = True) -> None:
+        """Copies the rows ``rows`` (``"5"`` or ``"5:9"``) as a block to the row ``to`` (A1 text, ``"20"``: the first
+        row of the copy), as Excel's Copy and Insert Copied Cells of whole rows does.
+
+        With ``insert`` (the default) the copy is inserted before row ``to`` exactly as ``insert_rows`` inserts rows
+        (every reference follows), then the rows, where they are after that, are copied into the new rows; ``to``
+        strictly inside ``rows`` raises ``XlsxError``. With ``insert=False`` the copy is written over the rows from
+        ``to``, which must not overlap ``rows``; whole rows are replaced, so what a source row does not write is
+        emptied. With ``contents=False`` nothing is replaced: the cells keep their values and formulas and take the
+        formats, the row takes the height, style and outline level, and whether it shows stays (Paste Formats).
+
+        Each copy takes the row's height, style and outline level, every cell with its style and, with ``contents``,
+        its value and formula. Formulas are written as copies: a relative reference shifts by the distance, an
+        absolute one stays, a shared formula becomes ordinary formulas. Hidden state is not copied: the copies show
+        (rows an autofilter hides are copied, and shown).
+        With ``contents=False`` only the formats are copied: inserted rows hold no value and no formula.
+
+        A merge inside the rows is copied. The data validations and conditional formats that cover cells of the rows
+        (the extension list's too) cover the copies: the translated cells are added to the same rule, its priority and
+        flags (``stop_if_true``) unchanged, and the cells a rule had in the rows the copy takes are first cut out.
+        Not copied: notes and threads, hyperlinks, pictures, shapes, charts and sparklines; a table is not duplicated
+        (its cells copy as plain cells, and a copy inserted inside a table grows it as ``insert_rows`` does).
+
+        ``to`` is A1 text, never a 0-based int (``TypeError``); a span that is not rows raises ``ValueError``. A merge
+        or an array formula that crosses the edge of the rows copied (or overwritten), a data table or a pivot table in
+        the rows, the header of a table overwritten, rows past the last row, and what ``insert_rows`` refuses raise
+        ``XlsxError`` and change nothing; so do source rows the insertion would push off the sheet.
+        """
+
     def delete_rows(self, rows: str) -> None:
         """Deletes the rows ``rows`` names; a reference to a deleted row becomes ``#REF!``. See ``insert_rows``."""
 
@@ -981,6 +1010,7 @@ class Worksheet:
         border_top_color: str | None = None,
         border_bottom_color: str | None = None,
         number_format: str | None = None,
+        stop_if_true: bool = False,
     ) -> None:
         """Adds a conditional format over ``range``: the rule and what it changes (the style parts).
 
@@ -994,6 +1024,11 @@ class Worksheet:
         even percents when left out), ``reverse`` and ``show_value``, no style. Another rule raises ``ValueError``
         for ``thresholds``. A border style takes one side alone
         (``border_bottom`` with ``border_bottom_color``, as ``set_style`` does), not the diagonal. Raises ``XlsxError`` for a style with a font name, size or alignment.
+
+        ``stop_if_true`` writes Excel's "Stop If True": where this rule holds, the rules after it (a higher priority
+        number) do not format the cell too; read back as ``ConditionalFormat.stop_if_true``. A colour scale, a data
+        bar or an icon set with ``stop_if_true=True`` raises ``XlsxError`` (Excel greys the option out), and nothing
+        changes.
         """
 
     def remove_conditional_format(self, range: str, priority: int | None = None) -> None:
@@ -1829,7 +1864,9 @@ class ConditionalFormat:
     def show_value(self) -> bool | None: ...
     @property
     def style(self) -> dict[str, bool | str]:
-        """What the rule changes: only the parts it sets."""
+        """What the rule changes: only the parts it sets, under the names ``add_conditional_format`` takes (the font
+        effects and colour, ``fill``, ``number_format`` and the sides of the border, ``border_bottom`` with
+        ``border_bottom_color``...), so that ``add_conditional_format(range, rule, **cf.style)`` writes the rule again."""
 
 class CoreProperties:
     """The core properties of a workbook (``docProps/core.xml``), as those of a presentation.

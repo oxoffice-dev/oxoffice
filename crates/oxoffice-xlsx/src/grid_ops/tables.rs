@@ -102,18 +102,9 @@ impl Related {
         sheet_part: &str,
         sheet: &str,
         grid: &GridChange<'_>,
+        what: &str,
     ) -> Result<Related, Stop> {
-        let refuse = |why: String| {
-            Stop::Refused(format!(
-                "cannot {} in {sheet:?}: {why}",
-                match (grid.insert, grid.axis) {
-                    (true, Axis::Rows) => "insert rows",
-                    (false, Axis::Rows) => "delete rows",
-                    (true, Axis::Columns) => "insert columns",
-                    (false, Axis::Columns) => "delete columns",
-                }
-            ))
-        };
+        let refuse = |why: String| Stop::Refused(format!("cannot {what} in {sheet:?}: {why}"));
         let mut related = Related::default();
         let rows = grid.axis == Axis::Rows;
         let axis_of = |cell: CellRef| if rows { cell.row } else { cell.column };

@@ -440,7 +440,13 @@ fn hiding_then_showing_a_far_row_and_column_changes_no_byte_of_any_corpus_workbo
 }
 
 /// The first sheet of a workbook that also has one related part.
-fn with_related(xml: &str, rel_type: &str, target: &str, part: &str, bytes: &str) -> Workbook {
+pub(crate) fn with_related(
+    xml: &str,
+    rel_type: &str,
+    target: &str,
+    part: &str,
+    bytes: &str,
+) -> Workbook {
     let saved = workbook_with_sheet(xml).to_bytes().unwrap();
     let mut package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(saved)).unwrap();
     package.set_part(part, bytes.as_bytes().to_vec());

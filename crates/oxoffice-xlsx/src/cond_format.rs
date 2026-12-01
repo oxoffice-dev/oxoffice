@@ -138,6 +138,15 @@ pub struct ConditionalFormat {
     pub style: StylePatch,
 }
 
+/// What a conditional format takes besides its rule and its style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConditionalFormatOptions {
+    /// The rules after this one, in priority order, do not apply to a cell
+    /// where this one does (Excel's "Stop If True"). Not for a colour scale,
+    /// a data bar or an icon set, where Excel greys the option out.
+    pub stop_if_true: bool,
+}
+
 fn stored(formula: &str) -> Result<String> {
     let text = formula.strip_prefix('=').unwrap_or(formula);
     to_stored(text).map_err(|error| {
@@ -306,6 +315,7 @@ fn rule_element(
     anchor: &str,
     dxf: Option<u32>,
     priority: u32,
+    stop_if_true: bool,
 ) -> Result<Element> {
     let mut element = Element::new(&qualified(prefix, "cfRule"));
     let formulas = |formulas: Vec<String>| {
@@ -528,6 +538,7 @@ fn rule_element(
     tag.set("type", Some(kind));
     tag.set("dxfId", dxf.map(|id| id.to_string()).as_deref());
     tag.set("priority", Some(&priority.to_string()));
+    tag.set("stopIfTrue", stop_if_true.then_some("1"));
     for name in [
         "aboveAverage",
         "percent",
@@ -748,7 +759,8 @@ fn rgb_of(color: &Element) -> Option<String> {
     Some(rgb.get(2..).unwrap_or(&rgb).to_owned())
 }
 
-/// A `dxf` as a patch: the effects, colour, fill and number format it holds.
+/// A `dxf` as a patch: the effects, colour, fill, the sides of the border and
+/// the number format it holds.
 fn read_dxf(dxf: &Element) -> StylePatch {
     let mut patch = StylePatch::default();
     if let Some(font) = dxf.child("font") {
@@ -774,6 +786,35 @@ fn read_dxf(dxf: &Element) -> StylePatch {
         .child("numFmt")
         .and_then(|format| format.tag.get("formatCode"))
         .map(|code| xstring::decode(&code).into_owned());
+    if let Some(border) = dxf.child("border") {
+        // The sides the format writes, as `dxf_for` writes them: a side with no
+        // style is `none`, an automatic colour is none.
+        let side = |local: &str| {
+            let side = border.child(local)?;
+            let style = side.tag.get("style").unwrap_or_else(|| "none".to_owned());
+            let color = side.child("color").and_then(rgb_of);
+            Some((style, color))
+        };
+        for (local, style, color) in [
+            ("left", &mut patch.border_left, &mut patch.border_left_color),
+            (
+                "right",
+                &mut patch.border_right,
+                &mut patch.border_right_color,
+            ),
+            ("top", &mut patch.border_top, &mut patch.border_top_color),
+            (
+                "bottom",
+                &mut patch.border_bottom,
+                &mut patch.border_bottom_color,
+            ),
+        ] {
+            if let Some((read_style, read_color)) = side(local) {
+                *style = Some(read_style);
+                *color = read_color;
+            }
+        }
+    }
     patch
 }
 
@@ -1053,12 +1094,27 @@ impl WorksheetMut<'_> {
     ///
     /// Refused, with nothing changed: a formula Excel would not read, a
     /// style with a font name, size or alignment, a style for a colour
-    /// scale or a data bar, a rule of kind `Other`.
+    /// scale or a data bar, a rule of kind `Other`. See
+    /// [`WorksheetMut::add_conditional_format_with`] for the rule's options.
     pub fn add_conditional_format(
         &mut self,
         range: &str,
         rule: Rule,
         style: StylePatch,
+    ) -> Result<()> {
+        self.add_conditional_format_with(range, rule, style, ConditionalFormatOptions::default())
+    }
+
+    /// [`WorksheetMut::add_conditional_format`] with the options of the
+    /// rule: `stop_if_true` writes `stopIfTrue="1"`, so that the rules after
+    /// this one do not also format the cells it formats. Refused, with
+    /// nothing changed, for a colour scale, a data bar or an icon set.
+    pub fn add_conditional_format_with(
+        &mut self,
+        range: &str,
+        rule: Rule,
+        style: StylePatch,
+        options: ConditionalFormatOptions,
     ) -> Result<()> {
         self.require_worksheet("conditional formats")?;
         let areas = Areas::parse(range)?;
@@ -1072,6 +1128,12 @@ impl WorksheetMut<'_> {
         if colours && style != StylePatch::default() {
             return Err(Error::Refused(
                 "a colour scale and a data bar take no style: they colour the cells by value"
+                    .to_owned(),
+            ));
+        }
+        if colours && options.stop_if_true {
+            return Err(Error::Refused(
+                "a colour scale, a data bar and an icon set cannot stop the rules after them: Excel greys that option out"
                     .to_owned(),
             ));
         }
@@ -1091,13 +1153,20 @@ impl WorksheetMut<'_> {
         let priority = priority + 1;
         // Everything that can refuse is built before the styles part changes.
         let anchor = areas.anchor().to_string();
-        rule_element(&prefix, &rule, &anchor, None, priority)?;
+        rule_element(
+            &prefix,
+            &rule,
+            &anchor,
+            None,
+            priority,
+            options.stop_if_true,
+        )?;
         let dxf = if colours || style == StylePatch::default() {
             None
         } else {
             Some(self.workbook.dxf_for(&style)?)
         };
-        let element = rule_element(&prefix, &rule, &anchor, dxf, priority)?;
+        let element = rule_element(&prefix, &rule, &anchor, dxf, priority, options.stop_if_true)?;
         match groups.iter_mut().find(|group| {
             group
                 .areas()

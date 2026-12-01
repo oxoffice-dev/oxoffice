@@ -19,6 +19,7 @@
 //! the other parts of the package, `tables` the table parts.
 
 mod children;
+mod copy_rows;
 mod parts;
 mod sheet;
 mod tables;
@@ -29,6 +30,8 @@ use oxoffice_xlsx_formula::{
 use oxoffice_xlsx_oxml::namespaces::transitional_relationship_type;
 use oxoffice_xlsx_oxml::reference::{MAX_COLUMNS, MAX_ROWS, parse_column_span, parse_row_span};
 use std::borrow::Cow;
+
+pub use copy_rows::CopyRowsOptions;
 
 use crate::sheet_ops::{Plan, Stop, bytes_mention, text_mentions};
 use crate::{Error, Result, SheetKind, Workbook, WorksheetMut};
@@ -182,6 +185,29 @@ impl Workbook {
         at: u32,
         count: u32,
     ) -> Result<()> {
+        let what = match (insert, axis == Axis::Rows) {
+            (true, true) => "insert rows",
+            (false, true) => "delete rows",
+            (true, false) => "insert columns",
+            (false, false) => "delete columns",
+        };
+        let plan = self.plan_grid(position, axis, insert, at, count, what)?;
+        self.finish_grid(plan);
+        Ok(())
+    }
+
+    /// The plan of a change of the grid, every refusal made and nothing
+    /// written; `what` (`insert rows`, `copy rows`) is how its refusals name
+    /// the change.
+    pub(crate) fn plan_grid(
+        &self,
+        position: usize,
+        axis: Axis,
+        insert: bool,
+        at: u32,
+        count: u32,
+        what: &'static str,
+    ) -> Result<Plan> {
         // Whether the workbook holds a formula is read before the change: a
         // change that deletes the last one would otherwise leave a calculation
         // chain that names cells that are gone.
@@ -213,12 +239,6 @@ impl Workbook {
         }
         let names = self.sheet_names();
         let order: Vec<&str> = names.iter().map(String::as_str).collect();
-        let what = match (insert, rows) {
-            (true, true) => "insert rows",
-            (false, true) => "delete rows",
-            (true, false) => "insert columns",
-            (false, false) => "delete columns",
-        };
         let first_change = match (insert, rows) {
             (true, true) => Change::InsertRows {
                 sheet: &sheet_name,
@@ -245,7 +265,7 @@ impl Workbook {
 
         // What the tables, notes and shapes of the sheet need, read first:
         // it decides refusals and the changes a table adds to the chain.
-        let related = tables::Related::read(self, &sheet_part, &sheet_name, &grid)
+        let related = tables::Related::read(self, &sheet_part, &sheet_name, &grid, what)
             .map_err(|stop| stop.into_error(&sheet_part))?;
         let mut changes = vec![first_change];
         let mut needles = vec![sheet_name.clone()];
@@ -265,6 +285,11 @@ impl Workbook {
         self.plan_other_sheets(&mut plan, &ctx, position)?;
         self.plan_related_parts(&mut plan, &ctx, position, &related)?;
         self.plan_grid_names(&mut plan, &ctx, position, removed_filter)?;
+        Ok(plan)
+    }
+
+    /// Writes the plan of a change of the grid and calculates what it moved.
+    pub(crate) fn finish_grid(&mut self, plan: Plan) {
         // The graph reads the cells where they were: forgotten, and the next
         // calculation reads the workbook again and calculates it whole (a
         // formula that read a deleted row now reads `#REF!`, one that read
@@ -285,7 +310,6 @@ impl Workbook {
         } else {
             self.calc.pending = true;
         }
-        Ok(())
     }
 
     /// The names of the workbook after the change. A name of the sheet's

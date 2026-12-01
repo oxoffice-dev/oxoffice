@@ -9,8 +9,9 @@
 use std::collections::BTreeMap;
 
 use oxoffice_xlsx::{
-    CalcOptions, ErrorStyle, FormulaOptions, NameOptions, NameScope, Operator, Rule, StylePatch,
-    TableOptions, TableTotal, TextMatch, Validation, ValidationKind, Workbook,
+    CalcOptions, ConditionalFormatOptions, ErrorStyle, FormulaOptions, NameOptions, NameScope,
+    Operator, Rule, StylePatch, TableOptions, TableTotal, TextMatch, Validation, ValidationKind,
+    Workbook,
 };
 
 use crate::support::{corpus_bytes, corpus_workbooks, package_parts, workbook_with_sheet};
@@ -794,7 +795,7 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
         s.font_color = Some("9C0006".to_owned());
         s.fill = Some("FFC7CE".to_owned());
     });
-    let cases: [(&str, &str, Rule, StylePatch, &str); 16] = [
+    let cases: [(&str, &str, Rule, StylePatch, &str); 17] = [
         (
             "a value against a bound",
             "B2:B10",
@@ -816,6 +817,22 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
             },
             red.clone(),
             r#"<cfRule type="cellIs" dxfId="4" priority="4" operator="between"><formula>1</formula><formula>$A$1</formula></cfRule>"#,
+        ),
+        (
+            // Read back as written, side by side with its colour: a rule rebuilt from what is read is the same.
+            "a bottom border with its colour",
+            "B2:B10",
+            Rule::CellIs {
+                operator: Operator::LessThan,
+                value1: "0".to_owned(),
+                value2: None,
+            },
+            style(|s| {
+                s.bold = Some(true);
+                s.border_bottom = Some("thin".to_owned());
+                s.border_bottom_color = Some("C00000".to_owned());
+            }),
+            r#"<cfRule type="cellIs" dxfId="4" priority="4" operator="lessThan"><formula>0</formula></cfRule>"#,
         ),
         (
             "a formula relative to the first cell",
@@ -996,7 +1013,7 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
             "{label}"
         );
         assert_eq!(added.priority, 4, "{label}");
-        assert_eq!(added.style.fill, style.fill, "{label}");
+        assert_eq!(added.style, style, "{label}");
     }
     // The format is a dxf, reused when identical; rules over one range share its element.
     let mut workbook = budget();
@@ -1188,6 +1205,74 @@ fn a_conditional_format_excel_would_repair_is_refused_with_nothing_changed() {
             .unwrap_err()
             .to_string();
         assert!(error.contains(message), "{label}: {error}");
+        assert_eq!(workbook.to_bytes().unwrap(), before, "{label}");
+    }
+}
+
+#[test]
+fn stop_if_true_is_written_after_the_priority_and_refused_where_excel_greys_it_out() {
+    let bold = style(|s| s.bold = Some(true));
+    let mut workbook = budget();
+    let mut sheet = workbook.sheet_mut("Budget").unwrap();
+    let stop = ConditionalFormatOptions { stop_if_true: true };
+    sheet
+        .add_conditional_format_with("B2:B10", Rule::Duplicates, bold.clone(), stop)
+        .unwrap();
+    sheet
+        .add_conditional_format("B2:B10", Rule::Unique, bold.clone())
+        .unwrap();
+    // Read back: the first stops the next, the second is as before.
+    let formats = sheet.conditional_formats();
+    let [.., stopping, plain] = formats.as_slice() else {
+        panic!("{formats:?}")
+    };
+    assert_eq!((stopping.stop_if_true, plain.stop_if_true), (true, false));
+    // As Excel writes it, right after the priority, and only for the rule that asks.
+    let text = sheet_part(&workbook, "Budget");
+    let at = text.find(r#"stopIfTrue="1""#).expect("a stopping rule");
+    assert!(text[..at].ends_with(&format!(r#"priority="{}" "#, stopping.priority)));
+    assert_eq!(text.matches("stopIfTrue").count(), 1, "{text}");
+
+    for (label, rule) in [
+        (
+            "a colour scale",
+            Rule::ColorScale {
+                colors: vec!["FF0000".to_owned(), "00FF00".to_owned()],
+                threshold_type: "percent".to_owned(),
+                thresholds: Vec::new(),
+            },
+        ),
+        (
+            "a data bar",
+            Rule::DataBar {
+                color: "638EC6".to_owned(),
+                threshold_type: "percent".to_owned(),
+                thresholds: Vec::new(),
+            },
+        ),
+        (
+            "an icon set",
+            Rule::IconSet {
+                icons: "3Arrows".to_owned(),
+                threshold_type: "percent".to_owned(),
+                thresholds: Vec::new(),
+                reverse: false,
+                show_value: true,
+            },
+        ),
+    ] {
+        let mut workbook = budget();
+        let before = workbook.to_bytes().unwrap();
+        let error = workbook
+            .sheet_mut("Budget")
+            .unwrap()
+            .add_conditional_format_with("B2:B10", rule, StylePatch::default(), stop)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cannot stop the rules after them"),
+            "{label}: {error}"
+        );
         assert_eq!(workbook.to_bytes().unwrap(), before, "{label}");
     }
 }

@@ -3,6 +3,7 @@
 //! like every number of the command line; cells are A1 references.
 
 mod comment;
+mod copy_rows;
 mod json;
 mod rich_text;
 
@@ -476,7 +477,10 @@ enum Command {
     /// {"rename_sheet": {"from": "Old", "to": "New"}}, {"remove_sheet": "Old"},
     /// {"insert_rows": "5:6"}, {"delete_rows": "5"}, {"insert_columns":
     /// "C:D"} and {"delete_columns": "C"} change the grid of the sheet of
-    /// the entry, every reference following;
+    /// the entry, every reference following; {"copy_rows": "5:9", "to":
+    /// "20"} copies rows as a block, inserted before row 20 ("insert": false
+    /// writes them over the rows from it, "contents": false copies formats
+    /// only);
     /// {"move_sheet": "Old", "to": 1} and {"sheet_state": "Old", "state":
     /// "hidden"} (visible, hidden or veryHidden) name a sheet by its name or
     /// its number from 1; {"columns": "A:C", "width": 20}
@@ -514,7 +518,10 @@ enum Command {
     /// "thresholds": ["min", 0, "max"] one per colour with "threshold_type":
     /// "num"), dataBar ("color", two "thresholds" as for a colour scale) or
     /// iconSet ("icons": "3Arrows", "thresholds": [33, 67],
-    /// "threshold_type": "percent", "reverse", "show_value"); {"remove_conditional_format": "F4:F11", "priority": 2}.
+    /// "threshold_type": "percent", "reverse", "show_value"); "stop_if_true":
+    /// true makes a rule stop the rules after it where it holds (not for a
+    /// colour scale, a data bar or an icon set); {"remove_conditional_format":
+    /// "F4:F11", "priority": 2}.
     /// Filters: {"autofilter": "A1:F20"}; {"filter": "C", "values": ["a",
     /// "b"], "blanks": false}, {"filter": "C", "gt": 100, "and_lt": 500}
     /// ("eq", "ne", "gt", "ge", "lt", "le", "begins", "ends", "contains",
@@ -638,6 +645,23 @@ enum Command {
         #[command(flatten)]
         output: OutputArgs,
     },
+    /// Copy the rows ROWS names (`5:9`) as a block to the row --to
+    ///
+    /// The copy is inserted before that row as `insert-rows` inserts rows
+    /// (every reference follows), or written over the rows from it with
+    /// --overwrite. Each copied row takes its height, style and outline level,
+    /// its cells with their formats, values and formulas (written as copies:
+    /// a relative reference shifts, an absolute one stays); a hidden row is
+    /// copied shown. Merges inside the rows are copied, and the validations
+    /// and conditional formats that cover them cover the copy. Notes, links,
+    /// pictures, shapes and charts are not copied, and a table is not
+    /// duplicated. --formats-only copies the formats and no value: inserted
+    /// rows are empty, rows written over (--overwrite) keep their values and
+    /// formulas and take the formats, as Paste Formats does. A copy that
+    /// cannot be made whole (a merge or an array formula cut, a data table or
+    /// a pivot table in the rows, the header of a table overwritten) is
+    /// refused and writes nothing.
+    CopyRows(copy_rows::CopyRowsArgs),
     /// Delete the rows ROWS names (`5:6`); references to them become #REF!
     DeleteRows {
         file: PathBuf,
@@ -945,6 +969,7 @@ pub fn run(cli: Cli) {
             output,
         ),
         Command::Sort(args) => sort::run(args),
+        Command::CopyRows(args) => copy_rows::run(args),
         Command::InsertRows {
             file,
             rows,
