@@ -59,7 +59,8 @@ for each of the others), with its arity already in the formula table.
 `EXPAND(array, rows, [columns], [pad_with])`
 
 - `rows` and `columns` are numbers, truncated, read from a cell or an
-  expression; left empty, the array keeps its size on that side.
+  expression; left out (`EXPAND(a,,3)`), the array keeps its size on that side.
+  A size read from a blank cell is skipped: Excel's answer is not known (*chosen*).
 - A size smaller than the array's is `#VALUE!`; a result beyond the worksheet
   is `#NUM!`; added cells hold `pad_with`, `#N/A` by default.
 
@@ -86,7 +87,9 @@ shows `#CALC!`).
 - `REDUCE([initial], array, lambda(acc, x))` and `SCAN([initial], array,
   lambda(acc, x))`: row-major over the array; without `initial` the first
   element starts the accumulator. `SCAN` returns every accumulator in the
-  shape of the array. A lambda that returns an array is `#CALC!`.
+  shape of the array and needs a scalar from the lambda (`#CALC!` else).
+  `REDUCE` accumulates whatever the lambda returns, an array included
+  (`REDUCE(,rows,LAMBDA(a,v,VSTACK(a,v)))`), and takes an array `initial`.
 - `MAKEARRAY(rows, columns, lambda(r, c))`: `rows` and `columns` at least 1,
   else `#VALUE!`; scalar results.
 - An error a lambda returns is the value of that element, not the result of

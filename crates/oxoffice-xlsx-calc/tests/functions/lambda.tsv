@@ -69,8 +69,6 @@
 -	plain	-	REDUCE(0,{1,2},SUM)	3
 -	plain	A1=1;A2=2;A3=3	REDUCE(0,A1:A3,LAMBDA(a,x,a+x))	6
 -	plain	-	REDUCE(0,{1,2},LAMBDA(a,x,a+1/(x-1)))	#DIV/0!
--	plain	-	REDUCE(0,{1,2},LAMBDA(a,x,{1,2}))	#CALC!
--	plain	-	REDUCE({1,2},{1},LAMBDA(a,x,a))	#VALUE!
 -	plain	-	REDUCE(0,{1,2},LAMBDA(a,a))	#VALUE!
 -	plain	-	REDUCE(0,#N/A,LAMBDA(a,x,a))	#N/A
 # SCAN
@@ -89,3 +87,11 @@
 -	dynamic	-	MAKEARRAY(5000000,1,LAMBDA(r,c,1))	#NUM!
 -	dynamic	-	MAKEARRAY(2,2,LAMBDA(r,c,{1,2}))	#CALC!
 -	dynamic	-	MAKEARRAY(2,2,LAMBDA(r,1))	#VALUE!
+-	dynamic	-	REDUCE(0,{1,2},LAMBDA(a,x,{1,2}))	{1,2}
+-	dynamic	-	REDUCE({0,0},{1,2;3,4},LAMBDA(a,x,a+x))	{10,10}
+-	dynamic	-	REDUCE(,{1,2,3},LAMBDA(a,x,{1,2}*x))	{3,6}
+-	dynamic	-	REDUCE({1,2},{1},LAMBDA(a,x,a))	{1,2}
+-	dynamic	A1=1;A2=2;A3=3	REDUCE("",A1:A3,LAMBDA(a,x,VSTACK(a,x)))	skipped
+-	plain	-	REDUCE(,{2,3,4},LAMBDA(a,x,a*x))	24
+-	plain	-	REDUCE(,{"a","b","c"},LAMBDA(a,x,a&x))	"abc"
+-	dynamic	-	SCAN(,{2,3,4},LAMBDA(a,x,a*x))	{2,6,24}

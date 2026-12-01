@@ -194,3 +194,5 @@ open:Q19	dynamic	A1="a";A2="b";B1=2;B2=1;C1=1;C2=1	SORTBY(A1:A2,B1:B2,,C1:C2)	#V
 -	dynamic	-	EXPAND({1},#N/A)	#N/A
 -	dynamic	-	EXPAND(#N/A,2)	#N/A
 -	dynamic	-	EXPAND({1},5000000)	#NUM!
+-	dynamic	A1=3;A2=7	EXPAND(A1:A2,B1)	skipped
+-	dynamic	A1=3;A2=7;B1=3	EXPAND(A1:A2,2,B2)	skipped

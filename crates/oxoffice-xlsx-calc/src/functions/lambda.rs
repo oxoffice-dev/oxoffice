@@ -206,6 +206,8 @@ fn fold(eval: &mut Eval<'_, '_>, args: &[Option<Expr>], scan: bool) -> Res<Opera
         None => None,
         Some(expr) => match array_arg(eval, Some(expr))? {
             Ok(array) if array.data.len() == 1 => Some(array.data[0].clone()),
+            // REDUCE carries an array; SCAN writes one value per element.
+            Ok(array) if !scan => Some(Value::Array(array)),
             Ok(_) => return error_of(ErrorValue::Value),
             Err(error) => return error_of(error),
         },
@@ -224,9 +226,13 @@ fn fold(eval: &mut Eval<'_, '_>, args: &[Option<Expr>], scan: bool) -> Res<Opera
     }
     for value in rest {
         let result = eval.apply(&callable, vec![item(&accumulator), item(value)])?;
-        accumulator = match element(eval, result)? {
-            Ok(value) => value,
-            Err(error) => return error_of(error),
+        accumulator = if scan {
+            match element(eval, result)? {
+                Ok(value) => value,
+                Err(error) => return error_of(error),
+            }
+        } else {
+            eval.array_value(result)?
         };
         if scan {
             seen.push(accumulator.clone());
