@@ -287,12 +287,16 @@ pub(super) fn collect_anchored_drawings(
                     // A shape's text box wraps at the shape width less
                     // the insets between its edges and its text.
                     let insets = shape.text_insets;
-                    let text_width =
-                        (anchor.extent_cx.to_pt() - insets.left.to_pt() - insets.right.to_pt())
-                            .max(0.0);
-                    let text_height =
-                        (anchor.extent_cy.to_pt() - insets.top.to_pt() - insets.bottom.to_pt())
-                            .max(0.0);
+                    let (text_width, text_height) = paginator::shape_text_extent(
+                        (anchor.extent_cx.to_pt(), anchor.extent_cy.to_pt()),
+                        [
+                            insets.left.to_pt(),
+                            insets.top.to_pt(),
+                            insets.right.to_pt(),
+                            insets.bottom.to_pt(),
+                        ],
+                        shape.text_rotation,
+                    );
                     let mut text = Vec::new();
                     let mut paragraph_paints = Vec::new();
                     if let Some(body) = &shape.text_body {
@@ -429,16 +433,19 @@ pub(super) fn collect_anchored_drawings(
                         preset: block::ShapePreset::from_prst(shape.preset.as_deref()),
                         fill: shape.solid_fill.as_deref().map(Color::from_hex),
                         text,
-                        // Vertical text is still laid out across the
-                        // box, so its lines are not measured against the
-                        // box's height.
-                        fixed_height: !shape.grows_to_fit_text && !shape.vertical_text,
+                        // Text turned by a right angle is measured against the
+                        // box in its own frame. The other vertical forms are
+                        // still laid out across the box, so their lines are
+                        // not measured against its height.
+                        fixed_height: !shape.grows_to_fit_text
+                            && (shape.text_rotation.is_some() || !shape.vertical_text),
                         insets: [
                             insets.left.to_pt(),
                             insets.top.to_pt(),
                             insets.right.to_pt(),
                             insets.bottom.to_pt(),
                         ],
+                        text_rotation: shape.text_rotation,
                     }
                 }
                 None if anchor.embed_id.is_empty() => continue,

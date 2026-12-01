@@ -1977,7 +1977,8 @@ fn box_lines(body: &str) -> Vec<String> {
 // line that does not fit inside it, insets included, is hidden whole, and so
 // is every line after it; nothing is cut at the edge (the newsletter's
 // "Dates for your diary" box). A box that grows to fit its text shows it all,
-// and so does vertical text, which is still laid out across the box.
+// and so does vertical text, whose lines stand along the box's height and
+// pile up across its width, one inch less the insets here.
 #[test]
 fn a_text_box_of_fixed_size_hides_the_lines_that_do_not_fit_whole() {
     let two = ["Line 1", "Line 2"].map(String::from).to_vec();
@@ -2004,7 +2005,20 @@ fn a_text_box_of_fixed_size_hides_the_lines_that_do_not_fit_whole() {
     let grows = r#"<wps:bodyPr><a:spAutoFit/></wps:bodyPr>"#;
     assert_eq!(box_lines(&text_box_of_lines(594360, 6, 0, grows)), all);
     let vertical = r#"<wps:bodyPr vert="vert270"><a:noAutofit/></wps:bodyPr>"#;
-    assert_eq!(box_lines(&text_box_of_lines(594360, 6, 0, vertical)), all);
+    // The turned text is hidden by the width: 57.6 pt hold three lines of
+    // 14.5 pt, whatever the height, and a box that grows shows them all.
+    let drawn = |height, body_pr: &str| {
+        let pdf = pdf_of(&doc_with_body(&text_box_of_lines(height, 6, 0, body_pr)));
+        // A line is drawn in two pieces, its word and its number.
+        pdf.drawn(0)
+            .iter()
+            .filter(|piece| piece.text.starts_with("Line"))
+            .count()
+    };
+    assert_eq!(drawn(594360, vertical), 3);
+    assert_eq!(drawn(1828800, vertical), 3);
+    let vertical_grows = r#"<wps:bodyPr vert="vert270"><a:spAutoFit/></wps:bodyPr>"#;
+    assert_eq!(drawn(594360, vertical_grows), 6);
 }
 
 // A text box's text sits inside its insets: Word's 0.1 inch left and right

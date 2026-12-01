@@ -84,6 +84,10 @@ pub enum AnchoredContent {
         /// Space between the shape's edges and its text, in points: left,
         /// top, right, bottom.
         insets: [f64; 4],
+        /// The turn in degrees, clockwise, of the text about the shape
+        /// (`vert` 90, `vert270` -90). The text is laid out along the shape's
+        /// height and turned about its centre, as a rotated cell's is.
+        text_rotation: Option<f64>,
     },
 }
 

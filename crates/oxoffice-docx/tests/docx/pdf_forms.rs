@@ -1355,9 +1355,10 @@ enum Place {
 
 /// A control in a text box becomes a field where the box draws it, in any
 /// drawing context the layout draws, and the places that remain static say
-/// so. Vertical text is still laid out across the box, so its widget is
-/// drawn upright with it: a widget turns with the transform its text is
-/// drawn through, as for a rotated cell.
+/// so. Text turned by a right angle (`vert`, `vert270`) is laid out along
+/// the box's height and turned about the box, and its widgets turn with the
+/// transform it is drawn through, as for a rotated cell: a quarter clockwise
+/// is 270 and a quarter counter-clockwise 90, inside the box.
 #[test]
 fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_drawn() {
     let boxed =
@@ -1378,6 +1379,22 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
             Place::Field {
                 turn: 0,
                 drawn: [104.0, 72.0, 177.0, 145.0],
+                more: vec![],
+            },
+        ),
+        // One inch wide and two tall, so that a layout at the untransposed
+        // extent or a frame that is not transposed leaves the box.
+        (
+            "inline_vertical",
+            format!(
+                r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>{}</w:p>"#,
+                crate::support::text_box_run(91, &text_and_check("inline_vertical"))
+                    .replace(r#"cy="914400""#, r#"cy="1828800""#)
+                    .replace("<wps:bodyPr/>", r#"<wps:bodyPr vert="vert"/>"#)
+            ),
+            Place::Field {
+                turn: 270,
+                drawn: [104.0, 72.0, 177.0, 217.0],
                 more: vec![],
             },
         ),
@@ -1445,7 +1462,7 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
                 boxed(84, &text_and_check("vertical"), "", r#" vert="vert""#)
             ),
             Place::Field {
-                turn: 0,
+                turn: 270,
                 drawn: [288.0, 72.0, 432.0, 108.0],
                 more: vec![],
             },
@@ -1457,7 +1474,7 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
                 boxed(85, &text_and_check("vertical270"), "", r#" vert="vert270""#)
             ),
             Place::Field {
-                turn: 0,
+                turn: 90,
                 drawn: [288.0, 72.0, 432.0, 108.0],
                 more: vec![],
             },
@@ -1532,6 +1549,13 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
                             && bottom <= drawn[3] + 1.0,
                         "{name}: {rect:?} is not in {drawn:?}"
                     );
+                    // A turned line stands along the box's height.
+                    if turn != 0 && kind == b"Tx" {
+                        assert!(
+                            rect[3] - rect[1] > rect[2] - rect[0],
+                            "{name}: {rect:?} is not turned"
+                        );
+                    }
                 }
             }
         }
