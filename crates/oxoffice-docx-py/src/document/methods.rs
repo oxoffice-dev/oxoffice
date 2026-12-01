@@ -3392,11 +3392,10 @@ impl PyDocument {
             ));
         };
         let kind = slf
-            .borrow(py)
+            .borrow_mut(py)
             .inner
-            .chart_data(index)
-            .map_err(|e| docx_to_pyerr(py, e))?
-            .0;
+            .chart_kind(index)
+            .map_err(|e| docx_to_pyerr(py, e))?;
         let chart_type = crate::document::charts::CHART_TYPES
             .iter()
             .find_map(|(v, k)| (*k == kind).then_some(*v))
