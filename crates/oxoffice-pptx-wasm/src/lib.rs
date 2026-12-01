@@ -3,6 +3,7 @@
 //! Rendering uses the bundled fonts only: a browser has no system fonts, and
 //! the same presentation gives the same PDF and images everywhere.
 
+#[cfg(feature = "render")]
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::prelude::*;
 
@@ -82,6 +83,23 @@ impl WasmPresentation {
         width: f64,
         height: f64,
     ) -> Result<(), JsValue> {
+        for (name, value) in [
+            ("left", left),
+            ("top", top),
+            ("width", width),
+            ("height", height),
+        ] {
+            if !value.is_finite() || value.abs() > MAX_INCHES {
+                return Err(js_error(format!(
+                    "the {name} of a text box is a number of inches between -{MAX_INCHES} and {MAX_INCHES}, not {value}"
+                )));
+            }
+        }
+        if width < 0.0 || height < 0.0 {
+            return Err(js_error(format!(
+                "the width and the height of a text box are not negative, not {width} and {height}"
+            )));
+        }
         let inches = oxoffice_pptx::Emu::from_inches;
         let mut slide = self
             .inner
@@ -132,21 +150,24 @@ impl WasmPresentation {
         self.inner.to_pdf_deterministic().map_err(to_js_error)
     }
 
-    /// Renders one slide, 0-based, as PNG bytes at `dpi` (72 is one pixel per
-    /// point, 150 is a good screen size).
+    /// Renders one slide, 0-based, as PNG bytes at `dpi`: above 0 and at most
+    /// 600 (72 is one pixel per point, 150 is a good screen size).
     #[cfg(feature = "render")]
     #[wasm_bindgen(js_name = "renderPage")]
     pub fn render_page(&self, slide_index: u32, dpi: f64) -> Result<Vec<u8>, JsValue> {
+        oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
         self.inner
             .slide_png_deterministic(slide_index as usize, dpi)
             .map_err(to_js_error)?
             .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))
     }
 
-    /// Renders every slide as PNG bytes at `dpi`: an array of `Uint8Array`.
+    /// Renders every slide as PNG bytes at `dpi` (above 0, at most 600): an
+    /// array of `Uint8Array`.
     #[cfg(feature = "render")]
     #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
     pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
+        oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
         let pages = Array::new();
         for png in self
             .inner
@@ -158,6 +179,9 @@ impl WasmPresentation {
         Ok(pages)
     }
 }
+
+/// The farthest, in inches, a text box may be placed or sized.
+const MAX_INCHES: f64 = 1000.0;
 
 fn js_error(message: String) -> JsValue {
     js_sys::Error::new(&message).into()

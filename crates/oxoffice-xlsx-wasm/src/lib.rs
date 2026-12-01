@@ -177,19 +177,22 @@ impl WasmWorkbook {
         self.inner.to_pdf(&bundled_fonts()).map_err(to_js_error)
     }
 
-    /// Render one page, 0-based, as PNG bytes at `dpi` (72 is one pixel per
-    /// point, 150 is a good screen size).
+    /// Render one page, 0-based, as PNG bytes at `dpi`: above 0 and at most
+    /// 600 (72 is one pixel per point, 150 is a good screen size).
     #[wasm_bindgen(js_name = "renderPage")]
     pub fn render_page(&self, index: u32, dpi: f64) -> Result<Vec<u8>, JsValue> {
+        oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
         self.inner
             .render_page_to_png(index as usize, dpi, &bundled_fonts())
             .map_err(to_js_error)?
             .ok_or_else(|| js_error(format!("the workbook has no page {index}")))
     }
 
-    /// Render every page as PNG bytes at `dpi`: an array of `Uint8Array`.
+    /// Render every page as PNG bytes at `dpi` (above 0, at most 600): an
+    /// array of `Uint8Array`.
     #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
     pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
+        oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
         let pages = Array::new();
         for png in self
             .inner

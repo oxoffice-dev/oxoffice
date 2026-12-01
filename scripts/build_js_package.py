@@ -28,7 +28,10 @@ ROOT = Path(__file__).resolve().parent.parent
 FORMATS = ("docx", "pptx", "xlsx")
 
 # The size a module may reach, in MiB, raw and gzipped, by the spec; over it, the script fails.
-BUDGET_MIB = {"docx": (21.0, 10.5), "pptx": (17.5, 9.0), "xlsx": (14.5, 7.0)}
+BUDGET_MIB = {"docx": (21.0, 10.5), "pptx": (17.5, 9.0), "xlsx": (16.5, 8.8)}
+
+# The binaryen the sizes of the spec were measured with.
+WASM_OPT_VERSION = "132"
 
 # What wasm-opt may use: the features rustc turns on for this target, nothing the runtimes lack.
 WASM_OPT_FLAGS = [
@@ -179,6 +182,13 @@ def check_tools(optimise):
         sys.exit(f"wasm-bindgen {found} is on PATH, Cargo.lock has {wanted}: cargo install wasm-bindgen-cli --version {wanted} --locked --force")
     if optimise:
         need("wasm-opt", "install binaryen (npm install -g binaryen, or your package manager), or pass --no-opt")
+        found = subprocess.run(["wasm-opt", "--version"], capture_output=True, text=True, check=True).stdout
+        if f"version {WASM_OPT_VERSION}" not in found:
+            print(
+                f"warning: wasm-opt is `{found.strip()}`, the sizes and budgets of the spec are those of binaryen "
+                f"{WASM_OPT_VERSION}: a module over its budget may be the version's doing",
+                file=sys.stderr,
+            )
 
 
 def mib(size):

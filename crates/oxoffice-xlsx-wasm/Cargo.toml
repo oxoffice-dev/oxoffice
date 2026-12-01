@@ -13,9 +13,6 @@ keywords = ["xlsx", "excel", "ooxml", "spreadsheet"]
 categories = ["parser-implementations"]
 publish = false
 
-[package.metadata.wasm-pack.profile.release]
-wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]
-
 [lib]
 crate-type = ["cdylib", "rlib"]
 
@@ -23,4 +20,5 @@ crate-type = ["cdylib", "rlib"]
 # No system fonts: a browser has none, and a render must not depend on them.
 oxoffice-xlsx = { workspace = true, default-features = false, features = ["render"] }
 js-sys.workspace = true
+oxoffice-pdf.workspace = true
 wasm-bindgen.workspace = true

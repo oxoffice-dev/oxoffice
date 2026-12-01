@@ -22,11 +22,12 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # The JavaScript package renders: PDF and one image per slide.
 default = ["render"]
-render = ["oxoffice-pptx/render"]
+render = ["oxoffice-pptx/render", "dep:oxoffice-pdf"]
 
 [dependencies]
 oxoffice-pptx = { workspace = true, default-features = false, features = ["default-template"] }
 js-sys.workspace = true
+oxoffice-pdf = { workspace = true, optional = true }
 wasm-bindgen.workspace = true
 
 [dev-dependencies]

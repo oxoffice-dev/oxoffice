@@ -103,4 +103,50 @@ check("xlsx: make, edit, calculate, read, save, open, render", () => {
   assert.throws(() => again.getValue("Nope", "A1"), (error) => error instanceof Error && /no sheet/.test(error.message));
 });
 
+// A resolution the images cannot be made at is refused with one message, the same in the three formats, never an
+// abort of the module (a trap is a RuntimeError, not an Error with this message).
+const DPI_REFUSAL = /from above 0 to 600/;
+const refusesDpi = (call) => {
+  for (const dpi of [0, -5, NaN, Infinity, 601, 3000]) {
+    assert.throws(
+      () => call(dpi),
+      (error) => error instanceof Error && !(error instanceof WebAssembly.RuntimeError) && DPI_REFUSAL.test(error.message),
+      `dpi ${dpi}`,
+    );
+  }
+};
+
+check("a resolution the images cannot be made at is refused in every format", () => {
+  const doc = new WasmDocument();
+  doc.addParagraph("one page");
+  refusesDpi((dpi) => doc.renderPage(0, dpi));
+  refusesDpi((dpi) => doc.renderAllPages(dpi));
+
+  const deck = new WasmPresentation();
+  deck.addSlide(deck.layoutCount() - 1);
+  refusesDpi((dpi) => deck.renderPage(0, dpi));
+  refusesDpi((dpi) => deck.renderAllPages(dpi));
+
+  const book = new WasmWorkbook();
+  book.setValue("Sheet1", "A1", 1);
+  refusesDpi((dpi) => book.renderPage(0, dpi));
+  refusesDpi((dpi) => book.renderAllPages(dpi));
+
+  // The module is still usable after each refusal, and 600 is the top of the range.
+  assert.ok(isPng(doc.renderPage(0, 600)));
+});
+
+check("sizes that would exhaust memory are refused", () => {
+  const doc = new WasmDocument();
+  assert.throws(() => doc.addTable(100000, 100000), (error) => error instanceof Error && /at most 100000 cells/.test(error.message));
+  assert.throws(() => doc.addTable(0, 3), Error);
+  const deck = new WasmPresentation();
+  deck.addSlide(deck.layoutCount() - 1);
+  for (const bad of [NaN, Infinity, 1e30, -1e30]) {
+    assert.throws(() => deck.addTextBox(0, "x", bad, 1, 1, 1), (error) => error instanceof Error && /inches/.test(error.message), `left ${bad}`);
+    assert.throws(() => deck.addTextBox(0, "x", 1, 1, bad, 1), Error, `width ${bad}`);
+  }
+  assert.throws(() => deck.addTextBox(0, "x", 1, 1, -2, 1), Error);
+});
+
 console.log("the packed package works in Node.js", process.version);

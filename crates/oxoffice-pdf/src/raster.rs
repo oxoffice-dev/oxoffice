@@ -107,6 +107,51 @@ impl fmt::Display for RasterError {
 
 impl Error for RasterError {}
 
+/// The highest resolution, in dots per inch, a page image is made at.
+pub const MAX_IMAGE_DPI: f64 = 600.0;
+
+/// The most bytes (four for each pixel) the images of one call may hold.
+pub const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Checks the resolution of a page image: finite, above 0 and at most
+/// [`MAX_IMAGE_DPI`]. The refusal is a sentence that names the range and the
+/// value, the same in every format that offers images (the WebAssembly
+/// bindings call it before anything is laid out).
+pub fn check_image_dpi(dpi: f64) -> Result<(), String> {
+    if dpi.is_finite() && dpi > 0.0 && dpi <= MAX_IMAGE_DPI {
+        Ok(())
+    } else {
+        Err(format!(
+            "the resolution is a number of dots per inch from above 0 to {MAX_IMAGE_DPI}, not {dpi}"
+        ))
+    }
+}
+
+/// Checks the resolution ([`check_image_dpi`]) and the size of the images
+/// pages of `sizes` (width and height in points) make together at `dpi`:
+/// they may hold [`MAX_IMAGE_BYTES`] at most, so that a page of an unusual
+/// size cannot ask for more memory than a program has.
+pub fn check_image_budget(
+    sizes: impl IntoIterator<Item = (f64, f64)>,
+    dpi: f64,
+) -> Result<(), String> {
+    check_image_dpi(dpi)?;
+    let scale = dpi / 72.0;
+    let bytes = sizes.into_iter().try_fold(0u64, |total, (width, height)| {
+        let (width, height) = ((width * scale).ceil(), (height * scale).ceil());
+        if !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        total.checked_add((width as u64).checked_mul(height as u64)?.checked_mul(4)?)
+    });
+    match bytes {
+        Some(bytes) if bytes <= MAX_IMAGE_BYTES => Ok(()),
+        _ => Err(format!(
+            "the images would exceed {MAX_IMAGE_BYTES} bytes: lower the resolution or choose fewer pages"
+        )),
+    }
+}
+
 /// Render a single page to PNG bytes.
 ///
 /// # Arguments
@@ -1282,4 +1327,31 @@ fn decode_jpeg_pixmap(data: &[u8], width: u32, height: u32) -> Option<Pixmap> {
     }
     let size = tiny_skia::IntSize::from_wh(width, height)?;
     Pixmap::from_vec(rgba, size)
+}
+
+#[cfg(test)]
+mod image_budget_tests {
+    use super::*;
+
+    #[test]
+    fn a_resolution_outside_the_range_is_refused_with_the_range() {
+        for dpi in [0.0, -5.0, f64::NAN, f64::INFINITY, 600.5, 3000.0] {
+            let message = check_image_dpi(dpi).unwrap_err();
+            assert!(message.contains("from above 0 to 600"), "{dpi}: {message}");
+        }
+        for dpi in [0.5, 72.0, 600.0] {
+            assert!(check_image_dpi(dpi).is_ok(), "{dpi}");
+        }
+    }
+
+    #[test]
+    fn the_images_of_all_the_pages_share_one_budget() {
+        let a4 = (595.0, 842.0);
+        assert!(check_image_budget([a4], 600.0).is_ok());
+        assert!(check_image_budget(vec![a4; 20], 150.0).is_ok());
+        assert!(check_image_budget(vec![a4; 40], 150.0).is_err());
+
+        assert!(check_image_budget([(14_400.0, 14_400.0)], 300.0).is_err());
+        assert!(check_image_budget([(f64::NAN, 10.0)], 72.0).is_err());
+    }
 }
