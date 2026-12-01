@@ -9,7 +9,9 @@ use oxoffice_docx::{
     ReplacementCountMismatch, RunFontSlot, RunItemRef, StoryItemKind, StoryKind, UnderlineStyle,
 };
 
-use crate::support::{doc_with, doc_with_body, docx_with_body, package_parts, reopen, texts};
+use crate::support::{
+    doc_with, doc_with_body, docx_with_body, package_parts, reopen, text_box_run, texts,
+};
 
 /// The texts of the runs of body paragraph `index`, in order.
 fn run_texts(doc: &Document, index: usize) -> Vec<String> {
@@ -229,7 +231,7 @@ fn paragraph_text_setter_turns_tabs_and_line_feeds_into_tab_and_break_items() {
 }
 
 /// The body of `doc` once saved, between `w:body` and the section
-/// properties, without revision-save ids.
+/// properties, without revision-save ids or repeated `w:` bindings.
 fn saved_body(doc: &mut Document) -> String {
     let bytes = doc.to_bytes().expect("document saves");
     let xml = String::from_utf8(package_parts(&bytes)["word/document.xml"].clone()).unwrap();
@@ -241,7 +243,10 @@ fn saved_body(doc: &mut Document) -> String {
         let close = body[close + 1..].find('"').unwrap() + close + 2;
         body.replace_range(at..close, "");
     }
-    body
+    body.replace(
+        r#" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#,
+        "",
+    )
 }
 
 /// Set the text of the paragraph `body` holds and return the saved body.
@@ -255,11 +260,12 @@ fn body_after_set_text(body: &str, text: &str) -> String {
 fn paragraph_text_setter_keeps_an_empty_heading_bookmark_empty_with_its_attributes() {
     // A heading as Google Docs writes it: a table of contents bookmark from
     // before the paragraph to after its text, an empty `_heading` bookmark
-    // at its start.
+    // at its start. A tab stop of the paragraph is not content.
     let body = body_after_set_text(
         concat!(
             r#"<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_Toc1" w:id="1"/>"#,
-            r#"<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
+            r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>"#,
+            r#"<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
             r#"<w:bookmarkEnd w:id="2"/><w:r><w:t>Old heading</w:t></w:r><w:bookmarkEnd w:id="1"/>"#,
             r#"<w:r><w:rPr><w:rtl w:val="false"/></w:rPr></w:r></w:p>"#,
         ),
@@ -269,7 +275,8 @@ fn paragraph_text_setter_keeps_an_empty_heading_bookmark_empty_with_its_attribut
         body,
         concat!(
             r#"<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_Toc1" w:id="1"/>"#,
-            r#"<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
+            r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>"#,
+            r#"<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
             r#"<w:bookmarkEnd w:id="2"/><w:r><w:t>New heading</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
         )
     );
@@ -337,6 +344,94 @@ fn paragraph_text_setter_keeps_empty_comment_and_permission_ranges_empty() {
             r#"<w:r><w:t>new</w:t></w:r><w:r><w:commentReference w:id="7"/></w:r></w:p>"#,
         )),
         "{body}"
+    );
+}
+
+#[test]
+fn paragraph_text_setter_lets_ranges_crossing_a_paragraph_without_content_take_in_the_new_text() {
+    // The middle paragraph holds only the end of one range, the start of
+    // another and a run without text.
+    let mut doc = doc_with_body(concat!(
+        r#"<w:p><w:r><w:t>before</w:t></w:r><w:bookmarkStart w:id="1" w:name="up"/></w:p>"#,
+        r#"<w:p><w:bookmarkEnd w:id="1"/><w:bookmarkStart w:id="2" w:name="down"/>"#,
+        r#"<w:r><w:rPr><w:b/></w:rPr></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>after</w:t></w:r><w:bookmarkEnd w:id="2"/></w:p>"#,
+    ));
+    doc.paragraph_mut(1).unwrap().set_text("new").unwrap();
+    let body = saved_body(&mut doc);
+    assert!(
+        body.contains(concat!(
+            r#"<w:p><w:bookmarkStart w:id="2" w:name="down"/><w:r><w:t>new</w:t></w:r>"#,
+            r#"<w:bookmarkEnd w:id="1"/></w:p>"#,
+        )),
+        "{body}"
+    );
+}
+
+#[test]
+fn paragraph_text_setter_keeps_a_range_around_runs_without_text_off_the_new_text() {
+    // An empty bookmark around a run without text, one starting after the
+    // text but before Google's trailing empty run, and an empty permission
+    // range between two texts whose id is no 32-bit number.
+    let mut doc = doc_with_body(concat!(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="e"/><w:r><w:rPr/></w:r><w:bookmarkEnd w:id="1"/>"#,
+        r#"<w:r><w:t>one</w:t></w:r><w:permStart w:id="3000000001" w:edGrp="everyone"/>"#,
+        r#"<w:permEnd w:id="3000000001"/><w:r><w:t>two</w:t></w:r>"#,
+        r#"<w:bookmarkStart w:id="2" w:name="d"/><w:r><w:rPr><w:rtl w:val="false"/></w:rPr></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>next</w:t></w:r><w:bookmarkEnd w:id="2"/></w:p>"#,
+    ));
+    doc.paragraph_mut(0).unwrap().set_text("new").unwrap();
+    let body = saved_body(&mut doc);
+    assert!(
+        body.starts_with(concat!(
+            r#"<w:p><w:bookmarkStart w:id="1" w:name="e"/><w:bookmarkEnd w:id="1"/>"#,
+            r#"<w:r><w:t>new</w:t></w:r><w:permStart w:id="3000000001" w:edGrp="everyone"/>"#,
+            r#"<w:permEnd w:id="3000000001"/><w:bookmarkStart w:id="2" w:name="d"/></w:p>"#,
+        )),
+        "{body}"
+    );
+}
+
+#[test]
+fn paragraph_text_setter_with_empty_text_keeps_each_range_start_before_its_end() {
+    // A comment around the text and an empty bookmark after it: with no new
+    // run, both sides of the text share one place.
+    let body = body_after_set_text(
+        concat!(
+            r#"<w:p><w:commentRangeStart w:id="3"/><w:r><w:t>a</w:t></w:r>"#,
+            r#"<w:bookmarkStart w:id="1" w:name="g"/><w:bookmarkEnd w:id="1"/>"#,
+            r#"<w:commentRangeEnd w:id="3"/><w:r><w:commentReference w:id="3"/></w:r></w:p>"#,
+        ),
+        "",
+    );
+    assert_eq!(
+        body,
+        concat!(
+            r#"<w:p><w:commentRangeStart w:id="3"/><w:bookmarkStart w:id="1" w:name="g"/>"#,
+            r#"<w:bookmarkEnd w:id="1"/><w:commentRangeEnd w:id="3"/>"#,
+            r#"<w:r><w:commentReference w:id="3"/></w:r></w:p>"#,
+        )
+    );
+}
+
+#[test]
+fn paragraph_text_setter_keeps_a_bookmark_of_a_text_box_once() {
+    // A text box is written twice, as a DrawingML choice and its VML
+    // fallback, each holding the bookmark.
+    let text_box = text_box_run(
+        1,
+        r#"<w:p><w:bookmarkStart w:id="9" w:name="box"/><w:r><w:t>box</w:t></w:r><w:bookmarkEnd w:id="9"/></w:p>"#,
+    );
+    let body = body_after_set_text(
+        &format!(r#"<w:p><w:r><w:t>old </w:t></w:r>{text_box}</w:p>"#),
+        "new",
+    );
+    assert_eq!(
+        body,
+        concat!(
+            r#"<w:p><w:bookmarkStart w:id="9" w:name="box"/><w:r><w:t>new</w:t></w:r>"#,
+            r#"<w:bookmarkEnd w:id="9"/></w:p>"#,
+        )
     );
 }
 
