@@ -111,9 +111,18 @@ attempts. Both build jobs restored main's cache with a full match
 | Demo page in WebKit | 54 to 166 s | stalled, cancelled | 57 s |
 | **From the start of the run to the end of WebKit** | **7.3 to 9.9 min** | (7.4 min to the end of Chrome) | **6.9 min** |
 
-- **6.9 minutes** on attempt 2, against 7.3 to 9.9 with a warm cache and
-  12.3 cold before. The Linux Rust shard 3/3 ended at the same 6.9
-  minutes: the JavaScript jobs are no longer longer than the tests.
+Two more runs followed on the next heads: 46739056368 (9f2479ba, docs
+only) and 46741366048 (814c7d52, the scope step fails open). Their Chrome
+job ended at 5.9 and 7.3 minutes. WebKit ended at 8.2 minutes on the
+second; on the first it stalled again in `apt` until the next push
+cancelled it. The package build took 289 s on the second run (214 s on
+attempt 2).
+
+- **6.9 and 8.2 minutes** on the two runs whose WebKit did not stall,
+  against 7.3 to 9.9 with a warm cache and 12.3 cold before. The package
+  build, 241 to 350 s a job depending on the runner, is now the floor of
+  the path. The Linux Rust shards ended between 6.9 and 8.6 minutes on these
+  runs: the JavaScript jobs now take about as long as the tests.
 - Attempt 1 drew a slower runner for the package: same cache, same crates,
   the WebAssembly build took 3 min 39 s (2 min 17 s to 2 min 23 s on main)
   and wasm-opt about 1.5 times as long. Its WebKit job then stalled for
