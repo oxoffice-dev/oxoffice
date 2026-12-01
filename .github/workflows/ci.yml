@@ -109,7 +109,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --profile ci --locked -p oxoffice-pptx --no-default-features --features default-template --test pptx
 
-
   # The JavaScript package and the demo page. The build is slow, so a pull request runs these jobs only when its change
   # can break the package (the `js` output of `plan`, below); every push to main and every dispatch runs them. Two
   # builds side by side: the package (three WebAssembly modules and wasm-opt) and the native side (the CLI for the
@@ -211,7 +210,6 @@ jobs:
         run: |
           python3 scripts/js_site.py --samples target/js-native/samples --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
-
 
   # What each platform runs, by event. Linux runs the whole suites on every
   # run, split into shards that run side by side. macOS and Windows run the
