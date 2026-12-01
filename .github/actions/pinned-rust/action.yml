@@ -1,0 +1,17 @@
+name: Rust toolchain
+description: >
+  The toolchain rust-toolchain.toml pins, and no other. Swatinem/rust-cache hashes the version of every installed
+  toolchain into its key, and the runner images carry a stable Rust of their own: without this, each image update
+  changes every key and the jobs build cold until main saves again
+  (specs/2026-12-01-rust-cache-key-and-job-timeouts.md). Run it after the checkout and before rust-cache.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned toolchain and remove the others
+      shell: bash
+      run: |
+        rustup show active-toolchain
+        active="$(rustup show active-toolchain | cut -d' ' -f1)"
+        rustup toolchain list --quiet | { grep -vxF "$active" || true; } | xargs -r -n1 rustup toolchain uninstall
+        rustup toolchain list

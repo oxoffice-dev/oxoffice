@@ -2,8 +2,8 @@ name: JavaScript package tools
 description: >
   wasm-bindgen of the version in Cargo.lock and binaryen's wasm-opt, the two tools scripts/build_js_package.py needs
   (specs/2026-12-01-javascript-package-and-demo.md), each a release archive checked against a pinned SHA-256. The Rust
-  toolchain, with the wasm32-unknown-unknown target, comes from rust-toolchain.toml: run `rustup show
-  active-toolchain` before this.
+  toolchain, with the wasm32-unknown-unknown target, comes from rust-toolchain.toml: install it before this (the
+  pinned-rust action, or `rustup show active-toolchain`).
 
 runs:
   using: composite
