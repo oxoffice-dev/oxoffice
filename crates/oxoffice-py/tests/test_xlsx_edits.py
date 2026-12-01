@@ -145,6 +145,23 @@ def test_set_style_puts_parts_back_and_copy_style_gives_a_cell_style_to_a_range(
         data.copy_style("Nope!A1", "B1")
 
 
+def test_copy_style_takes_a_range_that_the_target_tiles():
+    wb = oxlsx.Workbook(sheets=["Data", "Template"])
+    data, template = wb.sheets
+    template.set_style("A1", fill="FFFF00")
+    template.set_style("B1", bold=True)
+    data.copy_style("Template!A1:B1", "A5:F6")
+    assert [data.cell(f"{c}{r}").style == template.cell("A1" if c in "ACE" else "B1").style
+            for r in (5, 6) for c in "ABCDEF"] == [True] * 12
+    # The keyword stays from_cell, a range there or a (row, column) cell.
+    data.copy_style(from_cell="A5:B5", to_range="A8:D8")
+    assert data.cell("C8").style == template.cell("A1").style
+    with pytest.raises(ValueError, match=r"A5:B5 \(1 row by 2 columns\) a target of the same shape or a whole multiple of it, not A9:C9"):
+        data.copy_style("A5:B5", "A9:C9")
+    with pytest.raises(ValueError, match="not of whole rows or columns"):
+        data.copy_style("5:5", "A9:B9")
+
+
 def test_import_csv_takes_a_str_bytes_or_a_path(tmp_path):
     wb = oxlsx.Workbook()
     ws = wb.sheets[0]

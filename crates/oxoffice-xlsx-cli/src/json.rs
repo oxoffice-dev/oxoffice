@@ -1,8 +1,8 @@
 //! The JSON records of cells, styles, comments and page setups, schema 1.
 
 use oxoffice_xlsx::{
-    Border, BorderSide, Cell, CellRef, Color, ColumnDimension, Comment, Fill, Font, PageBreak,
-    PageSetup, ResolvedStyle, RowDimension, SheetFormat, Value,
+    Cell, CellRef, ColumnDimension, Comment, Font, PageBreak, PageSetup, ResolvedStyle,
+    RowDimension, SheetFormat, Value,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -56,107 +56,41 @@ pub fn full_cell(cell: &Cell) -> Json {
     })
 }
 
-fn color(color: &Option<Color>) -> Json {
-    match color {
-        Some(color) => json!({
-            "rgb": color.rgb,
-            "source": color.source.kind(),
-            "index": color.source.index(),
-            "tint": color.tint,
-        }),
-        None => Json::Null,
+/// A cell of `cells --json --compact`: only the keys that say something. A
+/// `null`, an empty list and a `stale` of `false` go, a value or a text never
+/// does (`0`, `false` and `""` are values), the style is the flat record of
+/// the parts that differ from the default, and the cell's number format is
+/// that style's.
+pub fn compact_cell(cell: &Cell) -> Json {
+    let Json::Object(mut record) = full_cell(cell) else {
+        unreachable!("a cell record is an object");
+    };
+    record.remove("number_format");
+    record.remove("stale");
+    if cell.stale {
+        record.insert("stale".to_owned(), json!(true));
     }
-}
-
-fn side(side: &BorderSide) -> Json {
-    json!({"style": side.style, "color": color(&side.color)})
-}
-
-fn border(border: &Border) -> Json {
-    json!({
-        "left": side(&border.left),
-        "right": side(&border.right),
-        "top": side(&border.top),
-        "bottom": side(&border.bottom),
-        "diagonal": side(&border.diagonal),
-        "diagonal_up": border.diagonal_up,
-        "diagonal_down": border.diagonal_down,
-    })
-}
-
-fn fill(fill: &Fill) -> Json {
-    match fill {
-        Fill::Pattern {
-            pattern,
-            foreground,
-            background,
-        } => json!({
-            "type": "pattern",
-            "pattern": pattern,
-            "foreground": color(foreground),
-            "background": color(background),
-        }),
-        Fill::Gradient {
-            kind,
-            degree,
-            left,
-            right,
-            top,
-            bottom,
-            stops,
-        } => json!({
-            "type": "gradient",
-            "gradient": kind,
-            "degree": degree,
-            "left": left,
-            "right": right,
-            "top": top,
-            "bottom": bottom,
-            "stops": stops
-                .iter()
-                .map(|stop| json!({"position": stop.position, "color": color(&stop.color)}))
-                .collect::<Vec<_>>(),
-        }),
+    // Only a `null` and an empty list go: a `0`, a `false` and a `""` are
+    // neither, so a value and a text that say so stay.
+    record.retain(|_, value| !(value.is_null() || value.as_array().is_some_and(Vec::is_empty)));
+    record.insert(
+        "style".to_owned(),
+        oxoffice_xlsx::style_json::style(&cell.style, true),
+    );
+    if let Some(Json::Object(link)) = record.get_mut("hyperlink") {
+        link.retain(|_, value| !value.is_null());
     }
+    Json::Object(record)
 }
 
 /// The record of a font, of a style or of a run.
 pub(crate) fn font(font: &Font) -> Json {
-    json!({
-        "name": font.name,
-        "size": font.size,
-        "bold": font.bold,
-        "italic": font.italic,
-        "underline": font.underline,
-        "strike": font.strike,
-        "vertical_align": font.vertical_align,
-        "color": color(&font.color),
-    })
+    oxoffice_xlsx::style_json::font(font)
 }
 
 /// A resolved style.
 pub fn style(style: &ResolvedStyle) -> Json {
-    let alignment = &style.alignment;
-    json!({
-        "number_format": style.number_format,
-        "font": font(&style.font),
-        "fill": fill(&style.fill),
-        "border": border(&style.border),
-        "alignment": {
-            "horizontal": alignment.horizontal,
-            "vertical": alignment.vertical,
-            "wrap_text": alignment.wrap_text,
-            "shrink_to_fit": alignment.shrink_to_fit,
-            "indent": alignment.indent,
-            "text_rotation": alignment.text_rotation,
-            "reading_order": alignment.reading_order,
-        },
-        "protection": {
-            "locked": style.protection.locked,
-            "hidden": style.protection.hidden,
-        },
-        "style_name": style.style_name,
-    })
+    oxoffice_xlsx::style_json::style(style, false)
 }
 
 /// A note or a thread with its replies.
