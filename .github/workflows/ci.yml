@@ -269,7 +269,11 @@ jobs:
           if [ "$EVENT" != pull_request ]; then
             touched=true
           else
-            python3 scripts/js_package_inputs.py > "$RUNNER_TEMP/inputs.txt"
+            # The test jobs need `plan`: a failure of the script runs the JavaScript jobs instead of stopping them.
+            python3 scripts/js_package_inputs.py > "$RUNNER_TEMP/inputs.txt" || {
+              echo "::warning::scripts/js_package_inputs.py failed: the JavaScript jobs run"
+              touched=true
+            }
             for file in $(git diff --name-only HEAD^ HEAD); do
               case "$file" in
                 Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|scripts/*js*|site/*|assets/logo.svg) touched=true ;;

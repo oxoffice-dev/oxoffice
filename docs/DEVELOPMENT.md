@@ -227,7 +227,7 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   390 px screen does not scroll sideways in any tab. `--browser webkit --smoke
   --install-browser` runs a short check in Playwright's WebKit (Safari's
   engine), which CI does in a job of its own on Ubuntu 24.04 (the newest runner image is not one
-  Playwright's WebKit supports), on the site the first job built; run by hand it downloads that browser. The page
+  Playwright's WebKit supports), on the site "JavaScript package and demo" built; run by hand it downloads that browser. The page
   has a dark theme: the colours are custom properties on `:root`, redefined under
   `prefers-color-scheme: dark` and for `data-theme="dark"`; the switch in the header (System, Light, Dark) is
   remembered in localStorage and applied by `site/theme.js`, a blocking script loaded first (an inline one is
