@@ -1955,6 +1955,76 @@ fn a_comment_moved_to_another_body_paragraph_is_moved_in_place() {
 }
 
 #[test]
+fn a_reversed_range_crossing_the_reference_run_is_refused() {
+    // Runs: "alpha " (0), "beta" (1), commentReference (2), " gamma" (3).
+    // (3, 2) is reversed before rebasing and would collapse to (2, 2) after rebasing.
+    let (mut doc, id) = comment_on_beta();
+    let saved = doc.to_bytes().unwrap();
+    let range = story_range(&body_paragraph(&doc, 1), 3, 2);
+    assert_eq!(
+        doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+        None
+    );
+    assert_eq!(
+        doc.move_comment_in_block(id, &range, paragraph_block(1))
+            .unwrap(),
+        None
+    );
+    assert!(doc.move_comment(id, range).is_err());
+    assert_eq!(doc.to_bytes().unwrap(), saved);
+}
+
+#[test]
+fn a_comment_with_mixed_case_para_id_reply_takes_the_staged_route() {
+    let (mut doc, root) = comment_on_beta();
+    let reply = doc
+        .reply_to_with_date(root, "Ben", "reply", CommentDate::Undated)
+        .unwrap();
+    let bytes = doc.to_bytes().unwrap();
+    let mut package =
+        oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).expect("package opens");
+    let ext = String::from_utf8(
+        package
+            .get_part("word/commentsExtended.xml")
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    // Flip paraId/paraIdParent hex letters to lowercase so they differ in case
+    // from comments.xml while still naming the same reply relationship.
+    let mut lower = String::with_capacity(ext.len());
+    let mut rest = ext.as_str();
+    while let Some(pos) = rest.find("paraId") {
+        let after = &rest[pos..];
+        let eq = after.find('"').unwrap();
+        let val_start = pos + eq + 1;
+        let val_end = val_start + rest[val_start..].find('"').unwrap();
+        lower.push_str(&rest[..val_start]);
+        lower.push_str(&rest[val_start..val_end].to_ascii_lowercase());
+        rest = &rest[val_end..];
+    }
+    lower.push_str(rest);
+    package.set_part("word/commentsExtended.xml", lower.into_bytes());
+    let mut saved = Vec::new();
+    package
+        .write_to(std::io::Cursor::new(&mut saved))
+        .expect("package saves");
+
+    let doc = Document::from_bytes(&saved).unwrap();
+    let range = story_range(&body_paragraph(&doc, 1), 0, 1);
+    assert_eq!(
+        doc.move_comment_in_place_slots(root, &range, paragraph_block(1)),
+        None,
+        "root with mixed-case reply must not move alone"
+    );
+    assert_eq!(
+        doc.move_comment_in_place_slots(reply, &range, paragraph_block(1)),
+        None,
+        "reply with mixed-case paraId must not move alone"
+    );
+}
+
+#[test]
 fn a_comment_move_out_of_its_story_takes_the_staged_route() {
     // To a header.
     let (mut doc, id) = comment_on_beta();

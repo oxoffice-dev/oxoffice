@@ -528,7 +528,12 @@ paragraphs publish through the BLK lane's block replacement.
   Amended 2026-11-25: the call still grows with the body (x4.3 to x4.4 at 16N on
   Linux, macOS and Windows alike, Full checks run 45604597209, 12.0 ms
   against 53.3 on Linux), so it is back in `GROWING` until the part that
-  grows is found.
+  grows is found. Amended 2026-12-01: `reread_body_blocks_in_place` wiped
+  `unsavable_body_edit_cache` via `invalidate_layout()`, forcing a full-body
+  savability scan on every call; switching it to
+  `invalidate_layout_keeping_body_answer()` makes `Run.add_picture` flat
+  again (11.8 ms at 25p, 12.0 ms at 400p), leaving only
+  `Run.add_picture (tracked)` in `GROWING`.
 - **`Document.set_picture_size` on a picture of a direct body paragraph**
   finds the picture in its block alone (the binding finds the block from
   its pieces, `story_item_block`), writes its extents in that block's bytes
@@ -731,7 +736,9 @@ answer "no" for:
   reference run carrying other content;
 - a revision id: an unsavable body; an id also written in a header,
   footer, note, comment or the final or background section properties (a
-  byte scan of those parts, which do not grow with the body); a table,
+  byte scan of those parts, which do not grow with the body); a body
+  holding `moveFromRangeStart`/`moveToRangeStart` named move range marks
+  (which resolve as one group across the main part); a table,
   control or section; a paragraph-mark revision (it joins paragraphs);
   comment marks, note references, fields or note custody bookmarks in the
   paragraph; a dirty notes or comments model; the comparison comment

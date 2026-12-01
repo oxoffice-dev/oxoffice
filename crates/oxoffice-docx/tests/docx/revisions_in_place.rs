@@ -362,3 +362,56 @@ fn a_main_part_another_producer_framed_resolves_in_place() {
         assert_eq!(texts(&reopen(&mut doc)), ["first", expected, "last"]);
     }
 }
+
+#[test]
+fn a_named_move_keeps_the_staged_route_and_resolves_both_sides() {
+    let body = [
+        paragraph(&[
+            r#"<w:moveFromRangeStart w:id="10" w:author="Ada" w:date="2026-11-25T10:00:00Z" w:name="move1"/>"#.to_owned(),
+            format!(r#"<w:moveFrom w:id="11" {MARKS}><w:r><w:delText>moved</w:delText></w:r></w:moveFrom>"#),
+            r#"<w:moveFromRangeEnd w:id="10"/>"#.to_owned(),
+            run(" from"),
+        ].concat()),
+        paragraph(&[
+            r#"<w:moveToRangeStart w:id="12" w:author="Ada" w:date="2026-11-25T10:00:00Z" w:name="move1"/>"#.to_owned(),
+            format!(r#"<w:moveTo w:id="13" {MARKS}>{}</w:moveTo>"#, run("moved")),
+            r#"<w:moveToRangeEnd w:id="12"/>"#.to_owned(),
+            run(" to"),
+        ].concat()),
+    ]
+    .concat();
+    let (slots, count, after) = resolve(&body, 11, true);
+    assert_eq!((slots, count), (None, 2));
+    assert_eq!(after, [" from", "moved to"]);
+    let (slots, count, after) = resolve(&body, 13, false);
+    assert_eq!((slots, count), (None, 2));
+    assert_eq!(after, ["moved from", " to"]);
+}
+
+#[test]
+fn an_id_also_on_a_numbering_or_table_revision_keeps_the_staged_route() {
+    let num_change = format!(
+        r#"<w:p><w:pPr><w:numPr><w:numberingChange w:id="7" {MARKS} w:original="%1."/></w:numPr></w:pPr><w:r><w:t>item</w:t></w:r></w:p>"#
+    );
+    let body = [
+        paragraph(&[run("keep "), ins(7, "added")].concat()),
+        num_change,
+    ]
+    .concat();
+    let (slots, count, after) = resolve(&body, 7, true);
+    assert_eq!(slots, None);
+    assert_eq!(count, 2);
+    assert_eq!(after, ["keep added", "item"]);
+
+    let tbl_change = format!(
+        r#"<w:tbl><w:tr><w:trPr><w:trPrChange w:id="8" {MARKS}><w:trPr/></w:trPrChange></w:trPr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+    );
+    let body = [
+        paragraph(&[run("keep "), ins(8, "added")].concat()),
+        tbl_change,
+    ]
+    .concat();
+    let mut doc = doc_with_body(&body);
+    assert_eq!(doc.revision_id_in_place_slots(8, true), None);
+    assert_eq!(doc.accept_revision_id(8).unwrap(), 2);
+}

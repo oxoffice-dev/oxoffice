@@ -404,3 +404,39 @@ def test_a_comment_whose_publication_fails_leaves_the_document_and_every_handle_
     assert edited_run.text == "run 0 of paragraph 6 "
     added = doc.add_comment(body_range(doc, 0, 1), author="Reviewer", text="new remark")
     assert [comment.text for comment in doc.comments if comment.id == added] == ["new remark"]
+
+
+@pytest.mark.skipif(not debug_build(), reason="a debug build fails the publication on request")
+@pytest.mark.parametrize("failure", ["error", "panic"])
+def test_a_reply_or_move_whose_publication_fails_leaves_the_document_as_it_was(saved, failure, monkeypatch):
+    # Reply rollback.
+    doc = oxdocx.Document.open(saved)
+    taken = handles_taken(doc)
+    parent = the_comment(doc)
+    edited_run = doc.paragraphs[5].runs[0]
+    data = doc.to_bytes()
+    monkeypatch.setenv("OXOFFICE_DEBUG_FAIL_PARAGRAPH_SPLICE", failure)
+    with pytest.raises(BaseException) as raised:
+        doc.reply_to(parent.id, author="Ben", text="agreed", date="2026-11-25T10:00:00Z")
+    monkeypatch.delenv("OXOFFICE_DEBUG_FAIL_PARAGRAPH_SPLICE")
+    assert "on request" in str(raised.value)
+    assert doc.to_bytes() == data
+    assert reads(taken) == before(taken)
+    assert edited_run.text == doc.paragraphs[5].runs[0].text
+
+    # Two-paragraph move rollback.
+    doc = oxdocx.Document.open(saved)
+    taken = handles_taken(doc)
+    comment = the_comment(doc)
+    source_run = doc.paragraphs[5].runs[0]
+    target_run = doc.paragraphs[7].runs[0]
+    data = doc.to_bytes()
+    monkeypatch.setenv("OXOFFICE_DEBUG_FAIL_PARAGRAPH_SPLICE", failure)
+    with pytest.raises(BaseException) as raised:
+        doc.move_comment(comment.id, commented_range(doc, 0, 1, paragraph=7))
+    monkeypatch.delenv("OXOFFICE_DEBUG_FAIL_PARAGRAPH_SPLICE")
+    assert "on request" in str(raised.value)
+    assert doc.to_bytes() == data
+    assert reads(taken) == before(taken)
+    assert source_run.text == doc.paragraphs[5].runs[0].text
+    assert target_run.text == doc.paragraphs[7].runs[0].text

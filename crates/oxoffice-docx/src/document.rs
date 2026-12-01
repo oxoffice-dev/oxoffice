@@ -2028,6 +2028,24 @@ mod tests {
     }
 
     #[test]
+    fn rereading_a_changed_body_block_keeps_the_savable_answer() {
+        let body = format!("<w:p><w:r><w:t>one</w:t></w:r></w:p>{}", control_owner());
+        let mut doc = read_with_body(&body);
+        assert_eq!(doc.unsavable_body_edit(), None, "the body is savable");
+        // An empty run text entry makes the typed block differ from its reread
+        // while keeping the exact same serialized XML, so `reread_body_blocks_in_place`
+        // actually replaces the block and must still keep the savable cache.
+        if let BodyContent::Paragraph(paragraph) = &mut doc.document.body.content[0] {
+            paragraph.runs[0]
+                .extra_xml
+                .push(br#"<w:t>extra</w:t>"#.to_vec());
+            paragraph.runs[0].extra_xml_positions.push(1);
+        }
+        assert!(doc.reread_body_blocks_in_place(0, 1).unwrap());
+        assert_eq!(doc.unsavable_body_edit_cache.get(), Some(&None));
+    }
+
+    #[test]
     fn a_typed_paragraph_beside_a_content_control_owner_keeps_the_savable_answer() {
         assert_eq!(owner_names(&read_with_body(&control_owner())), ["sdt"]);
         let (doc, kept) = kept_after_typed_paragraph(&control_owner(), true);

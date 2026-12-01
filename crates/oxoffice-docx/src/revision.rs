@@ -1028,6 +1028,10 @@ pub(crate) fn body_paragraph_resolves_alone(xml: &[u8], id: i32) -> Result<bool>
                     | "fldChar"
                     | "instrText"
                     | "fldSimple"
+                    | "moveFromRangeStart"
+                    | "moveFromRangeEnd"
+                    | "moveToRangeStart"
+                    | "moveToRangeEnd"
             )
         {
             return Ok(false);

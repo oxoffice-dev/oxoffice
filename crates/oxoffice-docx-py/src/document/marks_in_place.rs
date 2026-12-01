@@ -93,10 +93,14 @@ impl PyDocument {
         #[cfg(debug_assertions)]
         let before = self.inner.clone_for_staging();
         self.inner.hold_edit_undo();
-        let replied = self
-            .inner
+        let held_undo = super::block_edits_in_place::HeldUndo {
+            document: &mut self.inner,
+            armed: true,
+        };
+        let replied = held_undo
+            .document
             .reply_to_with_initials(parent_id, author, initials, text, date);
-        let undo = self.inner.take_edit_undo();
+        let undo = held_undo.take();
         let id = match replied {
             Ok(id) => id,
             Err(error) => {
@@ -162,12 +166,16 @@ impl PyDocument {
         #[cfg(debug_assertions)]
         let before = self.inner.clone_for_staging();
         self.inner.hold_edit_undo();
-        let resolved = if accept {
-            self.inner.accept_revision_id(id)
-        } else {
-            self.inner.reject_revision_id(id)
+        let held_undo = super::block_edits_in_place::HeldUndo {
+            document: &mut self.inner,
+            armed: true,
         };
-        let undo = self.inner.take_edit_undo();
+        let resolved = if accept {
+            held_undo.document.accept_revision_id(id)
+        } else {
+            held_undo.document.reject_revision_id(id)
+        };
+        let undo = held_undo.take();
         let count = match resolved {
             Ok(count) => count,
             Err(error) => {
@@ -257,8 +265,12 @@ impl PyDocument {
         #[cfg(debug_assertions)]
         let before = self.inner.clone_for_staging();
         self.inner.hold_edit_undo();
-        let moved = self.inner.move_comment_in_block(id, &native, block);
-        let undo = self.inner.take_edit_undo();
+        let held_undo = super::block_edits_in_place::HeldUndo {
+            document: &mut self.inner,
+            armed: true,
+        };
+        let moved = held_undo.document.move_comment_in_block(id, &native, block);
+        let undo = held_undo.take();
         match moved {
             Ok(Some(())) => {}
             Ok(None) => {

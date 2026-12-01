@@ -1,13 +1,13 @@
-//! Moving a comment within its direct body paragraph, in place.
+//! Moving a comment within one or between two direct body paragraphs, in place.
 //!
 //! See `specs/2026-11-24-staged-edits-in-place.md`. The staged route of
 //! [`Document::move_comment`] clones the document, writes the main part,
 //! removes the comment's marks and reference run from its bytes, anchors
 //! the range again and reopens the copy. When the comment has no reply, its
 //! start, end and reference run are direct children of one direct body
-//! paragraph and the destination is a range of that same paragraph, the
-//! paragraph is edited alone on its typed model and swapped in place under
-//! one `BodyBlocks` unit.
+//! paragraph and the destination is a range of one direct body paragraph
+//! (the same paragraph or another one), the affected paragraph(s) are edited
+//! on their typed model and swapped in place under one `BodyBlocks` unit each.
 
 use super::*;
 use crate::comments::StoryRunRange;
@@ -217,6 +217,9 @@ impl Document {
         if left || source_moved.runs.len() + 1 != source_paragraph.runs.len() {
             return None;
         }
+        if range.start.run_index > range.end.run_index {
+            return None;
+        }
         if source_slot == dest_slot {
             let rebased = |run_index: usize| run_index - usize::from(run_index > reference_index);
             let (start, end) = (rebased(range.start.run_index), rebased(range.end.run_index));
@@ -231,7 +234,7 @@ impl Document {
                 blocks: vec![(source_slot, source_moved)],
             });
         }
-        if range.start.run_index > range.end.run_index || source_moved.runs.is_empty() {
+        if source_moved.runs.is_empty() {
             return None;
         }
         let mut dest_moved = dest_paragraph.clone();
@@ -264,12 +267,13 @@ impl Document {
         let own = comment
             .paragraph_ids
             .iter()
-            .filter_map(Option::as_deref)
+            .filter_map(|para_id| para_id.as_deref().map(str::to_ascii_uppercase))
             .collect::<HashSet<_>>();
         extended.comments.iter().all(|entry| {
-            let parent = entry.para_id_parent.as_deref();
-            !(own.contains(entry.para_id.as_str()) && parent.is_some())
-                && !parent.is_some_and(|parent| own.contains(parent))
+            let entry_id = entry.para_id.to_ascii_uppercase();
+            let parent = entry.para_id_parent.as_deref().map(str::to_ascii_uppercase);
+            !(own.contains(&entry_id) && parent.is_some())
+                && !parent.as_ref().is_some_and(|parent| own.contains(parent))
         })
     }
 }

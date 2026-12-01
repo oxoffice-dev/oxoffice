@@ -162,3 +162,26 @@ def test_one_revision_id_across_two_paragraphs_keeps_every_other_handle(saved, t
     again = oxdocx.Document.from_bytes(doc.to_bytes())
     assert tracked(again, 0).text == expected0
     assert tracked(again, 1).text == expected1
+
+
+def _debug_build():
+    import oxoffice.docx._native as native
+
+    return native._debug_build
+
+
+@pytest.mark.skipif(not _debug_build(), reason="a debug build fails the publication on request")
+@pytest.mark.parametrize("failure", ["error", "panic"])
+def test_a_revision_id_whose_publication_fails_leaves_the_document_as_it_was(saved, failure, monkeypatch):
+    doc = oxdocx.Document.open(saved)
+    taken = handles_taken(doc)
+    edited_run = tracked(doc, 1).runs[0]
+    data = doc.to_bytes()
+    monkeypatch.setenv("OXOFFICE_DEBUG_FAIL_PARAGRAPH_SPLICE", failure)
+    with pytest.raises(BaseException) as raised:
+        doc.accept_revision_id(902)
+    monkeypatch.delenv("OXOFFICE_DEBUG_FAIL_PARAGRAPH_SPLICE")
+    assert "on request" in str(raised.value)
+    assert doc.to_bytes() == data
+    assert reads(taken) == before(taken)
+    assert edited_run.text == tracked(doc, 1).runs[0].text

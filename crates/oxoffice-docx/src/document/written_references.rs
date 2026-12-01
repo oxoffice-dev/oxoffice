@@ -28,8 +28,8 @@ pub struct SlotHit {
 }
 
 const STYLE_ELEMENTS: &[&[u8]] = &[b"pStyle", b"rStyle", b"tblStyle"];
-/// The revision elements the resolver selects by `w:id`
-/// (`revision::is_revision_local`).
+/// The revision elements and move range marks the resolver selects by `w:id`
+/// (`revision::is_annotation_revision`, customXml range marks aside).
 pub(crate) const REVISION_ELEMENTS: &[&[u8]] = &[
     b"ins",
     b"del",
@@ -38,7 +38,25 @@ pub(crate) const REVISION_ELEMENTS: &[&[u8]] = &[
     b"rPrChange",
     b"pPrChange",
     b"tblPrChange",
+    b"tblPrExChange",
+    b"tblGridChange",
+    b"trPrChange",
+    b"tcPrChange",
     b"sectPrChange",
+    b"numberingChange",
+    b"cellIns",
+    b"cellDel",
+    b"cellMerge",
+    b"moveFromRangeStart",
+    b"moveFromRangeEnd",
+    b"moveToRangeStart",
+    b"moveToRangeEnd",
+];
+const MOVE_RANGE_MARKS: &[&[u8]] = &[
+    b"moveFromRangeStart",
+    b"moveFromRangeEnd",
+    b"moveToRangeStart",
+    b"moveToRangeEnd",
 ];
 const COMMENT_ELEMENTS: &[&[u8]] = &[
     b"commentRangeStart",
@@ -319,6 +337,38 @@ impl WrittenVisitor for RelationshipSearch<'_> {
     }
 }
 
+/// Whether any block holds a named-move range mark.
+struct MoveRangeSearch {
+    found: bool,
+}
+
+impl WrittenVisitor for MoveRangeSearch {
+    fn raw(&mut self, xml: &[u8]) {
+        if !self.found && raw_element_present(xml, MOVE_RANGE_MARKS) {
+            self.found = true;
+        }
+    }
+}
+
+/// Whether any start or empty element in `xml` has a local name in `elements`,
+/// whatever its prefix (skipping comments, CDATA and processing instructions).
+fn raw_element_present(xml: &[u8], elements: &[&[u8]]) -> bool {
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
+    loop {
+        match reader.read_event() {
+            Ok(
+                quick_xml::events::Event::Start(element) | quick_xml::events::Event::Empty(element),
+            ) => {
+                if elements.contains(&element.local_name().as_ref()) {
+                    return true;
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// Whether a block holds a content control tagged with one of `tags`.
 struct TagSearch<'a> {
     tags: &'a [String],
@@ -563,6 +613,20 @@ impl Document {
         };
         self.document.visit_written_outside_body(&mut search);
         search.raw_hit
+    }
+
+    /// Whether any block of the body writes a `moveFromRangeStart`,
+    /// `moveFromRangeEnd`, `moveToRangeStart` or `moveToRangeEnd` mark:
+    /// named moves resolve as one group across the whole main part.
+    pub(crate) fn body_holds_move_range_marks(&self) -> bool {
+        let mut search = MoveRangeSearch { found: false };
+        for block in &self.document.body.content {
+            block.visit_written(&mut search);
+            if search.found {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether a story part besides the main part (a header, a footer, the

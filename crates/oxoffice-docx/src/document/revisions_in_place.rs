@@ -64,6 +64,7 @@ impl Document {
             return None;
         }
         if self.main_part_frame_has_revision_id(id)
+            || self.body_holds_move_range_marks()
             || self.story_parts_hold_element_id(REVISION_ELEMENTS, id)?
         {
             return None;
