@@ -48,13 +48,21 @@ env:
   CARGO_INCREMENTAL: "0"
   PY_CRATES: --exclude oxoffice-py --exclude oxoffice-docx-py --exclude oxoffice-pptx-py --exclude oxoffice-xlsx-py
 
+# Every job has a timeout well above its longest normal run (a cold cache
+# included), so that a stall (a download that crawls, a test that never
+# ends) fails within minutes instead of the default six hours: 30 minutes
+# for the builds and the tests, 10 for the check of the package and the
+# page, 5 for the plan, and 15 for WebKit, whose system libraries once took
+# 23 minutes to download: running it again is quicker
+# (specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
 jobs:
   lint:
     name: Format, clippy, licences, WebAssembly
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup show active-toolchain
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # A key of its own, renamed whenever the job compiles something new
@@ -121,11 +129,12 @@ jobs:
     needs: plan
     if: needs.plan.outputs.js == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain
+      - uses: ./.github/actions/rust-toolchain
       # The WebAssembly build only (the native one has its own job and cache).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -151,6 +160,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.js == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,7 +168,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: rustup show active-toolchain
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
@@ -190,6 +200,7 @@ jobs:
     name: JavaScript package and demo
     needs: [js-package, js-native]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -225,6 +236,7 @@ jobs:
   plan:
     name: Plan
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       rust: ${{ steps.plan.outputs.rust }}
       python: ${{ steps.plan.outputs.python }}
@@ -305,11 +317,12 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.rust) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain
+      - uses: ./.github/actions/rust-toolchain
       # The one deployment target that the wheel build uses (maturin sets it
       # for the wheel), so that the tests share its units.
       - name: One deployment target for the wheel and the tests
@@ -359,6 +372,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.python) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -366,7 +380,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: rustup show active-toolchain
+      - uses: ./.github/actions/rust-toolchain
       - name: One deployment target for the wheel and the tests
         if: runner.os == 'macOS'
         shell: bash
@@ -436,6 +450,7 @@ jobs:
   timings:
     name: Timings (ubuntu-latest)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -443,7 +458,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: rustup show active-toolchain
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: timings

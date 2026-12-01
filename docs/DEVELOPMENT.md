@@ -521,6 +521,17 @@ merge variant).
   builds have succeeded. A new pull request used to save
   about 2.25 GB of caches that only its own later runs could read: five of
   them filled the 10 GB of the Actions cache and evicted `main`'s.
+- **The cache key changes only with the code**: `Swatinem/rust-cache`
+  hashes the version of every installed toolchain, and the runner images
+  carry a stable Rust of their own, so every job that restores a Rust cache
+  first installs the toolchain of `rust-toolchain.toml` and removes the others
+  (`.github/actions/rust-toolchain`). The key then changes with
+  `rust-toolchain.toml`, `Cargo.lock` and the manifests, not with an image
+  update. See
+  [the spec](../specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
+- **Every job of `ci.yml` has a timeout** well above its longest normal
+  run: a stalled download or a hung test fails within minutes, not after
+  the default six hours. Run it again when the cause is the network.
 - **Lint runs clippy without debug assertions** too (`cargo clippy
   --workspace --all-targets --all-features --profile scaling -- -D
   warnings`), on every pull request, drafts and stacked ones included:
