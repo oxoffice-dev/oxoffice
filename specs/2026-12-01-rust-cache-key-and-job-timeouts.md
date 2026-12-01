@@ -28,8 +28,9 @@ key. Images roll out over hours, so one run can mix both:
 **No job has a timeout.** The default is six hours. On 2026-12-01, "Demo
 page in WebKit" usually took 52 to 107 s. But its `apt` download of
 WebKit's system libraries (137 MB) crawled on 4 of 19 attempts: one ended
-at 1402 s, and three were cancelled at 407, 865 and 930 s. Nothing bounds
-a stalled download or a hung test.
+at 1402 s, and three were cancelled at 407, 865 and 930 s. #856 then
+removed that job from CI and the release. The class stays: nothing bounds
+a stalled download or a hung test in the other jobs.
 
 ## Decision
 
@@ -53,11 +54,7 @@ a stalled download or a hung test.
    | --- | --- | --- |
    | Lint, Timings, the Rust and Python tests (macOS and Windows on main included), the two JavaScript builds | 564 s (Rust tests, macOS) | 30 min |
    | "JavaScript package and demo" | 96 s | 10 min |
-   | Demo page in WebKit | 107 s (1402 s with a crawling `apt`) | 15 min |
    | Plan | 10 s | 5 min |
-
-   WebKit's 15 minutes is under the 23 the slow download once took: the
-   job fails, and running it again is quicker than waiting.
 
 Not done:
 
@@ -67,8 +64,6 @@ Not done:
 - A fresh `RUSTUP_HOME` holding the pinned toolchain only: `RUSTUP_HOME` is a
   `RUST*` variable, so its path would enter the hash. More moving parts for
   the same result.
-- Making WebKit's download faster (a Playwright container image, or the
-  `.deb` files in a cache): only if the timeouts keep firing.
 - Timeouts in `full-checks.yml` and `release.yml`: they run on demand,
   with someone watching.
 

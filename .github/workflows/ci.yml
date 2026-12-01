@@ -52,9 +52,7 @@ env:
 # included), so that a stall (a download that crawls, a test that never
 # ends) fails within minutes instead of the default six hours: 30 minutes
 # for the builds and the tests, 10 for the check of the package and the
-# page, 5 for the plan, and 15 for WebKit, whose system libraries once took
-# 23 minutes to download: running it again is quicker
-# (specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
+# page, 5 for the plan (specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
 jobs:
   lint:
     name: Format, clippy, licences, WebAssembly
