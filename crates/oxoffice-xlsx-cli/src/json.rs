@@ -70,10 +70,9 @@ pub fn compact_cell(cell: &Cell) -> Json {
     if cell.stale {
         record.insert("stale".to_owned(), json!(true));
     }
-    record.retain(|key, value| {
-        matches!(key.as_str(), "value" | "text") && !value.is_null()
-            || !(value.is_null() || value.as_array().is_some_and(Vec::is_empty))
-    });
+    // Only a `null` and an empty list go: a `0`, a `false` and a `""` are
+    // neither, so a value and a text that say so stay.
+    record.retain(|_, value| !(value.is_null() || value.as_array().is_some_and(Vec::is_empty)));
     record.insert(
         "style".to_owned(),
         oxoffice_xlsx::style_json::style(&cell.style, true),

@@ -41,7 +41,7 @@ The `style` becomes one flat object of the parts that differ from the default, u
 | `bold`, `italic`, `strike` | false |
 | `underline` (`true` for a single one) | none |
 | `font_vertical_align`, `horizontal`, `vertical` | baseline, general, bottom |
-| `font_color` (`RRGGBB`, or `auto`) | none, or the theme's default text colour (`theme` 1, untinted) |
+| `font_color` (`RRGGBB`, or `auto`) | none, or `theme` 1 untinted (the default text colour; see below) |
 | `fill` (`RRGGBB`, a solid fill) | no fill |
 | `number_format` | `General` |
 | `indent`, `text_rotation`, `reading_order`, `wrap_text`, `shrink_to_fit` | 0 / false |
@@ -56,8 +56,8 @@ Four alike sides collapse into `border` + `border_color` (what `set_style` write
 What `set_style` cannot write is told under a key of its own, documented as read only: `underline_style` (an underline
 other than single), `fill_pattern` with `fill_pattern_color` / `fill_pattern_background` (a pattern other than solid, or
 a solid fill whose colour does not resolve), `fill_gradient` (an object: `gradient`, `degree`, the edges, `stops` with
-`RRGGBB` colours), and `style_name` (left out at `Normal`; there is no key to write it). Colours are the resolved RGB
-the full record shows; every field of `ResolvedStyle` is either a key above or a default. The system foreground
+`RRGGBB` colours), and `style_name` (left out for the workbook's default cell style, the `cellStyle` with `builtinId` 0 or the one of `xfId` 0, whatever its name: `Normal`, `Standard`; there is no key to write it; `ResolvedStyle` says it with `style_name_is_default`). Colours are the resolved RGB
+the full record shows; every field of `ResolvedStyle` is either a key above or a default. The colour left out is `theme` 1 untinted, not "what the Normal font says": the round trip (`set_style(**record)` onto a default cell) assumes the workbook's Normal font has the theme's dk1 colour, which Excel, LibreOffice and Google Sheets write. A font with no colour and one with `theme` 1 both read as no key. The system foreground
 (`indexed` 64, what `set_style` writes for an automatic side) reads as `auto`.
 
 The runs of a rich text cell are flat too, under the keys of a `rich_text` entry's run (`text`, `bold`, `italic`,

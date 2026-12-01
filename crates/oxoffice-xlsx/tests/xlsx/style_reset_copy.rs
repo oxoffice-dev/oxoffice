@@ -910,3 +910,50 @@ fn a_range_of_styles_tiles_over_a_target_of_the_same_shape_or_a_multiple_and_ove
         Value::Number(7.0)
     );
 }
+
+#[test]
+fn a_source_cell_the_sheet_does_not_write_tiles_with_its_row_or_column_style() {
+    // Sheet2 styles the column C (bold) and the row 7 (the named style Note),
+    // and writes none of the source cells below.
+    let (bold, note) = (
+        |s: &ResolvedStyle| s.font.bold,
+        |s: &ResolvedStyle| s.style_name.as_deref() == Some("Note"),
+    );
+    let cases = vec![
+        (
+            "a column",
+            "Sheet2!C1:D1",
+            "A10:D10",
+            vec!["A10", "B10", "C10", "D10"],
+            vec![true, false, true, false],
+        ),
+        (
+            "a row",
+            "Sheet2!B7:B8",
+            "A12:A15",
+            vec!["A12", "A13", "A14", "A15"],
+            vec![true, false, true, false],
+        ),
+    ];
+    for (case, from, to, read, expected) in cases {
+        let mut workbook = with_templates();
+        workbook
+            .sheet_mut("Sheet1")
+            .unwrap()
+            .copy_style(from, to)
+            .unwrap();
+        let saved = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+        let said: Vec<bool> = read
+            .iter()
+            .map(|cell| {
+                let style = style_at(&saved, "Sheet1", cell);
+                if case == "a row" {
+                    note(&style)
+                } else {
+                    bold(&style)
+                }
+            })
+            .collect();
+        assert_eq!(said, expected, "{case}");
+    }
+}

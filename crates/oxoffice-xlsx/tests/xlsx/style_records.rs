@@ -6,7 +6,7 @@ use oxoffice_xlsx::style_json;
 use oxoffice_xlsx::{StylePatch, Workbook};
 use serde_json::{Value, json};
 
-use crate::support::patch;
+use crate::support::{package_parts, patch, zip_of};
 
 fn some(value: &str) -> Option<String> {
     Some(value.to_owned())
@@ -130,4 +130,30 @@ fn the_full_record_keeps_every_part_nested() {
     assert_eq!(record["border"]["bottom"]["style"], json!("thin"));
     assert_eq!(record["alignment"]["horizontal"], json!("general"));
     assert_eq!(record["style_name"], json!("Normal"));
+}
+
+#[test]
+fn the_default_cell_style_is_left_out_whatever_its_name_is() {
+    let bytes = Workbook::new().to_bytes().unwrap();
+    let mut parts = package_parts(&bytes);
+    let styles = String::from_utf8(parts["xl/styles.xml"].clone()).unwrap();
+    assert!(styles.contains(r#"name="Normal""#));
+    parts.insert(
+        "xl/styles.xml".to_owned(),
+        styles
+            .replace(r#"name="Normal""#, r#"name="Standard""#)
+            .into_bytes(),
+    );
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    let workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    let style = workbook.sheet("Sheet1").unwrap().cell("A1").unwrap().style;
+    // The full record names it, the compact one does not.
+    assert_eq!(
+        style_json::style(&style, false)["style_name"],
+        json!("Standard")
+    );
+    assert!(style_json::style(&style, true).get("style_name").is_none());
 }

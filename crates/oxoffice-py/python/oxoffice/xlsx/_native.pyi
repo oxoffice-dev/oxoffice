@@ -1344,15 +1344,15 @@ class Style:
 
         ``compact=True`` gives the flat record of ``cells --json --compact``: only the parts that differ from the
         default, under the keyword names of ``Worksheet.set_style`` (``font_name`` and ``font_size`` always;
-        ``bold``, ``italic``, ``underline``, ``strike``, ``font_vertical_align``, ``font_color`` ``"RRGGBB"`` (the
-        theme's default text colour is left out), ``fill`` ``"RRGGBB"`` for a solid fill, ``number_format`` unless
+        ``bold``, ``italic``, ``underline``, ``strike``, ``font_vertical_align``, ``font_color`` ``"RRGGBB"`` (left out
+        when it is the theme's text colour, ``theme`` 1 untinted: the round trip assumes the workbook's Normal font has it), ``fill`` ``"RRGGBB"`` for a solid fill, ``number_format`` unless
         ``"General"``, ``horizontal``, ``vertical``, ``indent``, ``wrap_text``, ``shrink_to_fit``, ``text_rotation``,
         ``reading_order``, ``border`` with ``border_color`` (the four sides when they are alike), else ``border_left`` ...
         ``border_bottom``, and ``border_diagonal``, each with ``border_<side>_color``, ``border_diagonal_up`` / ``_down``, ``locked`` (when false), ``hidden`` (when true)), so that
         ``ws.set_style(range, **record)`` writes it back when it is made of those parts. What ``set_style`` cannot
         write is told under a key of its own: ``underline_style`` (an underline other than ``"single"``),
         ``fill_pattern`` with ``fill_pattern_color`` / ``fill_pattern_background`` (a pattern other than solid),
-        ``fill_gradient``, and ``style_name`` (unless ``"Normal"``); pass them out before calling ``set_style``.
+        ``fill_gradient``, and ``style_name`` (unless it is the workbook's default cell style, whatever its name); pass them out before calling ``set_style``.
         """
 
     @property

@@ -304,7 +304,12 @@ fn compact_style(style: &ResolvedStyle) -> Value {
     if style.protection.hidden {
         record.insert("hidden".to_owned(), json!(true));
     }
-    if let Some(name) = style.style_name.as_deref().filter(|name| *name != "Normal") {
+    // The workbook's default cell style goes, whatever its name ("Standard").
+    if let Some(name) = style
+        .style_name
+        .as_deref()
+        .filter(|_| !style.style_name_is_default)
+    {
         record.insert("style_name".to_owned(), json!(name));
     }
     Value::Object(record)
@@ -388,6 +393,15 @@ mod tests {
                     ..ResolvedStyle::default()
                 },
                 json!({"underline_style": "double", "style_name": "Note"}),
+            ),
+            (
+                "the default named style, by whatever name",
+                ResolvedStyle {
+                    style_name: Some("Standard".to_owned()),
+                    style_name_is_default: true,
+                    ..ResolvedStyle::default()
+                },
+                json!({}),
             ),
             (
                 "a font colour of the theme: only the default text colour goes",

@@ -4,6 +4,7 @@ the package's errors or the built-in ones."""
 
 import datetime
 import json
+import re
 import subprocess
 import sys
 import zipfile
@@ -150,10 +151,39 @@ def test_styled_cells_with_no_value_are_listed_only_with_include_styled():
     assert [(d.first, d.style != 0) for d in ws.column_dimensions] == [(27, True)]
 
 
+def _with_read_only_parts(path):
+    """A saved workbook whose cell A3 has a theme colour with a tint, a pattern fill and a double underline,
+    which set_style cannot write."""
+    with zipfile.ZipFile(path) as package:
+        parts = {name: package.read(name) for name in package.namelist()}
+    styles = parts["xl/styles.xml"].decode()
+
+    def append(styles, tag, element):
+        """The styles with `element` at the end of the list `tag`, and its index."""
+        count = int(re.search(rf'<{tag} count="(\d+)"', styles).group(1))
+        styles = styles.replace(f'<{tag} count="{count}"', f'<{tag} count="{count + 1}"', 1)
+        return styles.replace(f"</{tag}>", element + f"</{tag}>", 1), count
+
+    styles, font = append(
+        styles, "fonts", '<font><u val="double"/><sz val="11"/><color theme="4" tint="0.4"/><name val="Calibri"/></font>'
+    )
+    styles, fill = append(
+        styles, "fills", '<fill><patternFill patternType="darkGray"><fgColor theme="5" tint="-0.25"/></patternFill></fill>'
+    )
+    styles, xf = append(styles, "cellXfs", f'<xf numFmtId="0" fontId="{font}" fillId="{fill}" borderId="0" xfId="0"/>')
+    parts["xl/styles.xml"] = styles.encode()
+    sheet = parts["xl/worksheets/sheet1.xml"].decode().replace('<c r="A3">', f'<c r="A3" s="{xf}">')
+    parts["xl/worksheets/sheet1.xml"] = sheet.encode()
+    with zipfile.ZipFile(path, "w") as package:
+        for name, data in parts.items():
+            package.writestr(name, data)
+
+
 def test_style_to_dict_is_the_style_record_of_the_cli_and_the_compact_one_writes_back(tmp_path):
     wb = oxlsx.Workbook()
     ws = wb.sheets[0]
     ws.set_value("A1", 1.5)
+    ws.set_value("A3", 3)
     ws.set_style(
         "A1:B1", bold=True, fill="FFE699", border="thin", border_color="808080", border_bottom="double",
         horizontal="center", number_format="0.00", font_color="C00000", font_vertical_align="superscript",
@@ -161,17 +191,25 @@ def test_style_to_dict_is_the_style_record_of_the_cli_and_the_compact_one_writes
     )
     path = tmp_path / "styled.xlsx"
     wb.save(path)
+    _with_read_only_parts(path)
+    ws = oxlsx.Workbook(path).sheets[0]
 
     def cells(*flags):
         run = subprocess.run(
-            [sys.executable, "-m", "oxoffice", "xlsx", "cells", str(path), "A1", "--json", *flags],
+            [sys.executable, "-m", "oxoffice", "xlsx", "cells", str(path), "A1:B3", "--json", *flags],
             capture_output=True, text=True, check=True,
         )
-        return json.loads(run.stdout)["cells"][0]["style"]
+        return {cell["ref"]: cell["style"] for cell in json.loads(run.stdout)["cells"]}
 
     style = ws.cell("A1").style
-    assert style.to_dict() == cells()
-    assert style.to_dict(compact=True) == cells("--compact") == style.to_dict(True)
+    assert style.to_dict() == cells()["A1"]
+    assert style.to_dict(compact=True) == cells("--compact")["A1"] == style.to_dict(True)
+    # Every cell, the one with a theme tint, a pattern fill and a double underline too.
+    full, compact = cells(), cells("--compact")
+    for ref in compact:
+        assert ws.cell(ref).style.to_dict() == full[ref] and ws.cell(ref).style.to_dict(True) == compact[ref], ref
+    assert compact["A3"]["fill_pattern"] == "darkGray" and compact["A3"]["underline_style"] == "double"
+    assert full["A3"]["font"]["color"]["tint"] == 0.4 and full["A3"]["font"]["color"]["source"] == "theme"
     # Code written from the CLI record reads the dict, and a Style is not one.
     assert style.to_dict()["font"]["bold"] is True and style.font.bold is True
     with pytest.raises(TypeError):

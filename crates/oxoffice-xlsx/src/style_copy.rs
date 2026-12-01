@@ -11,7 +11,7 @@ use oxoffice_xlsx_oxml::styles::StyleList;
 
 use crate::cell::Reference;
 use crate::format::{Restyle, check_styled_count, style_writes, style_writes_by};
-use crate::read::columns;
+use crate::read::{absent_style_in, columns};
 use crate::sheet::Worksheet;
 use crate::write::{Region, StyleChange};
 use crate::{Error, Result, WorksheetMut};
@@ -60,6 +60,8 @@ impl Worksheet<'_> {
     /// a cell writes, else its row's or its column's, else record 0.
     fn style_records(&self, range: CellRange) -> Result<Vec<u32>> {
         let rows = self.rows_in(range.first.row, range.last.row)?;
+        // Read once: every absent cell asks for them.
+        let column_styles = self.column_styles()?;
         let mut records = Vec::new();
         for row in range.first.row..=range.last.row {
             let held = rows.get(&row);
@@ -74,7 +76,7 @@ impl Worksheet<'_> {
             for column in range.first.column..=range.last.column {
                 records.push(match written.get(&column) {
                     Some(&s) => s,
-                    None => self.absent_style(held, column)?,
+                    None => absent_style_in(held, column, &column_styles),
                 });
             }
         }
