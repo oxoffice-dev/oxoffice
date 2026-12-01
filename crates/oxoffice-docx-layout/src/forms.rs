@@ -1353,8 +1353,9 @@ impl<'a> Inventory<'a> {
     }
 
     /// A text box's paragraphs and tables, as text box layout walks them,
-    /// numbered where the box is anchored. A box turned, with vertical
-    /// text, or inside another box stays static, and so does a table in it.
+    /// numbered where the box is anchored or held in line. A box turned by
+    /// other than a right angle, and a floating box anchored inside another
+    /// box (which no export draws), stay static, with what they hold.
     #[allow(clippy::too_many_arguments)]
     fn text_box(
         &mut self,
@@ -1499,6 +1500,26 @@ pub(crate) struct FormBox {
     /// Whether the box's marks name the main nodes: a box drawn in line is
     /// not bound afterwards.
     main_marks: bool,
+}
+
+impl FormBox {
+    /// Each local node of the box and the main registry's node it stands
+    /// for, when the box's registry numbers its own.
+    pub(crate) fn local_to_main(
+        &self,
+    ) -> Option<HashMap<oxoffice_layout::SourceNodeId, oxoffice_layout::SourceNodeId>> {
+        let nodes = self.nodes.as_ref()?;
+        Some(
+            nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, main)| {
+                    let local = u32::try_from(index + 1).ok()?;
+                    Some((oxoffice_layout::SourceNodeId::new(local)?, *main))
+                })
+                .collect(),
+        )
+    }
 }
 
 /// The nodes of a text box's body, by the paragraph that holds it.

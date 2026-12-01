@@ -1342,9 +1342,14 @@ fn box_table(content: &str) -> String {
 
 /// What a control of a drawing context becomes: a field, drawn in a box
 /// (left, top, right, bottom, in points from the page's top left) with this
-/// widget turn, or a control that stays static for this reason.
+/// widget turn, or a control that stays static for this reason. `more` names
+/// the other places of the same document, with their boxes.
 enum Place {
-    Field { turn: i64, drawn: [f64; 4] },
+    Field {
+        turn: i64,
+        drawn: [f64; 4],
+        more: Vec<(&'static str, [f64; 4])>,
+    },
     Static(&'static str),
 }
 
@@ -1373,6 +1378,7 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
             Place::Field {
                 turn: 0,
                 drawn: [104.0, 72.0, 177.0, 145.0],
+                more: vec![],
             },
         ),
         (
@@ -1381,6 +1387,7 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
             Place::Field {
                 turn: 0,
                 drawn: [295.0, 75.0, 368.0, 148.0],
+                more: vec![],
             },
         ),
         (
@@ -1399,6 +1406,36 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
             Place::Field {
                 turn: 0,
                 drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![],
+            },
+        ),
+        (
+            "inline_tabled",
+            format!(
+                "<w:p>{}</w:p>",
+                crate::support::text_box_run(88, &box_table(&text_and_check("inline_tabled")))
+                    .replace("914400", "1828800")
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [72.0, 72.0, 250.0, 217.0],
+                more: vec![],
+            },
+        ),
+        // Two boxes of one paragraph, the second holding a table, each with
+        // its own nodes: a mix-up between them puts a control in the other.
+        (
+            "pair",
+            format!(
+                "<w:p>{}{}</w:p>",
+                boxed(89, &text_and_check("pair"), "", ""),
+                boxed(90, &box_table(&text_and_check("pair_second")), "", "")
+                    .replace("2743200", "0")
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![("pair_second", [72.0, 72.0, 216.0, 108.0])],
             },
         ),
         (
@@ -1410,6 +1447,7 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
             Place::Field {
                 turn: 0,
                 drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![],
             },
         ),
         (
@@ -1421,6 +1459,7 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
             Place::Field {
                 turn: 0,
                 drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![],
             },
         ),
         (
@@ -1445,7 +1484,14 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
                     assert!(said[0].contains(reason), "{name}: {said:?}");
                 }
             }
-            Place::Field { turn, drawn } => {
+            Place::Field { turn, drawn, more } => {
+                let boxes: Vec<(&str, [f64; 4])> = std::iter::once((place, drawn))
+                    .chain(more.iter().copied())
+                    .collect();
+                let names: Vec<String> = boxes
+                    .iter()
+                    .flat_map(|(place, _)| [format!("{place}_text"), format!("{place}_check")])
+                    .collect();
                 assert_eq!(field_names(&layout.layout), names, "{place}");
                 assert!(
                     layout
@@ -1458,7 +1504,9 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
                 );
                 let (pdf, exported) = fields(&doc.to_pdf_with_options(fillable()).unwrap());
                 let page = pdf.get_pages().into_values().next().unwrap();
-                for ((name, field), kind) in exported.iter().zip([&b"Tx"[..], &b"Btn"[..]]) {
+                for (index, (name, field)) in exported.iter().enumerate() {
+                    let kind = [&b"Tx"[..], &b"Btn"[..]][index % 2];
+                    let drawn = boxes[index / 2].1;
                     assert_eq!(field.get(b"FT").unwrap().as_name().unwrap(), kind);
                     assert_eq!(
                         field.get(b"P").unwrap().as_reference().unwrap(),

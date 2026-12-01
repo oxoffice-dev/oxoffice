@@ -106,6 +106,13 @@ fn inline_shape_group(
             })
             .map(|scope| SourceRegistry::for_body(input, body).map(|s| s.with_form_box(scope)))
             .transpose()?;
+        // A table's rows carry the box's local nodes as the sources of their
+        // text, which the marks are gathered by: they name the main nodes, as
+        // the marks of its cells do.
+        let to_main = sources
+            .as_ref()
+            .and_then(|sources| sources.form_box())
+            .and_then(crate::forms::FormBox::local_to_main);
         for item in body_layout_items(body) {
             match item {
                 MainStoryLayoutItem::Paragraph(paragraph, path) => {
@@ -150,9 +157,12 @@ fn inline_shape_group(
                         page_height: text_height,
                         ..PageGeometry::default()
                     };
-                    for (block, _) in
+                    for (mut block, _) in
                         paginator::story_table_rows(&table, &semantics, &geometry, media.media())?
                     {
+                        if let Some(map) = &to_main {
+                            remap_text_box_sources(&mut block, map)?;
+                        }
                         text.push(block);
                     }
                 }
