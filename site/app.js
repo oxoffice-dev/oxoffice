@@ -8,7 +8,10 @@ import xlsx from "./xlsx.js";
 
 const PACKAGE = new URL("./oxoffice/", import.meta.url);
 
-/** Reads a response body chunk by chunk, calling `onBytes(total so far)`, and gives the bytes. */
+/**
+ * Reads a response body chunk by chunk, calling `onBytes(bytes so far)`, and gives the bytes. The count is of the
+ * bytes after the browser decoded them (gzip), which is what the sizes of sizes.json and of the font manifest are.
+ */
 async function readWithProgress(response, onBytes) {
   const chunks = [];
   let total = 0;
@@ -29,23 +32,60 @@ async function readWithProgress(response, onBytes) {
   return bytes;
 }
 
+/**
+ * How many bytes the body will have once decoded: Content-Length when the response is not content-encoded (a plain
+ * server, python3 -m http.server), else the size recorded at build time in sizes.json (GitHub Pages sends gzip, and
+ * its Content-Length counts the compressed bytes), else unknown (null).
+ */
+function expectedBytes(response, recorded) {
+  const length = Number(response.headers.get("content-length"));
+  if (!response.headers.get("content-encoding") && length > 0) return length;
+  return recorded ?? null;
+}
+
 const app = {
   version: "unknown",
+  sizes: null, // { modules: { docx: bytes, ... }, fonts: bytes }, written by scripts/js_site.py
   modules: new Map(),
   fonts: null,
+  fontState: { received: 0, total: null },
+  fontListeners: new Set(),
+  fontsReady: false,
 
-  /** Imports the module of a format and starts it from a `.wasm` fetched here, so that the download can be shown. */
-  loadFormat(id, onBytes) {
+  /** The version of the package and the sizes of its files, which the progress bars need before the first download. */
+  async loadMeta() {
+    try {
+      this.version = (await (await fetch(new URL("package.json", PACKAGE))).json()).version;
+    } catch {
+      // The page says "unknown".
+    }
+    try {
+      this.sizes = await (await fetch(new URL("./sizes.json", import.meta.url))).json();
+    } catch {
+      // Without sizes, a gzipped download shows its bytes and no percentage.
+    }
+  },
+
+  /**
+   * Imports the module of a format, downloads its `.wasm` with `onProgress(received, total)` (total null when it is
+   * not known), and starts the module from those bytes: `init` takes them as `module_or_path`.
+   */
+  loadFormat(id, onProgress) {
     if (!this.modules.has(id)) {
       this.modules.set(
         id,
         (async () => {
+          await this.meta;
           const [mod, response] = await Promise.all([
             import(new URL(`${id}/index.js`, PACKAGE)),
             fetch(new URL(`${id}/glue_bg.wasm`, PACKAGE)),
           ]);
           if (!response.ok) throw new Error(`could not load the ${id} module: ${response.status} ${response.statusText}`);
-          await mod.default({ module_or_path: await readWithProgress(response, onBytes) });
+          const total = expectedBytes(response, this.sizes?.modules?.[id]);
+          onProgress(0, total);
+          const bytes = await readWithProgress(response, (received) => onProgress(received, total));
+          onProgress(bytes.length, bytes.length);
+          await mod.default({ module_or_path: bytes });
           return mod;
         })(),
       );
@@ -54,41 +94,55 @@ const app = {
     return this.modules.get(id);
   },
 
-  /** `await loadFonts()` once for the page, the first time a render needs it, with the progress of the font files. */
-  ensureFonts(onFraction) {
+  /**
+   * `await loadFonts()` once for the page, the first time a render needs it. The package's loader takes a function
+   * that reads each of its files (`loadFontsWith`, in fonts/core.js, the module `oxoffice/fonts` itself is built on:
+   * the same instance, so the formats started from the page are given the fonts): the page reads them here, with
+   * the progress of all the files together, `onProgress(received, total)`. Many callers share one download.
+   */
+  ensureFonts(onProgress) {
+    if (this.fontsReady) return Promise.resolve();
+    this.fontListeners.add(onProgress);
+    onProgress(this.fontState.received, this.fontState.total);
     this.fonts ??= (async () => {
-      const { loadFonts } = await import(new URL("fonts/index.js", PACKAGE));
-      // loadFonts() fetches the manifest and then every font file: watch those fetches to count the bytes.
-      const realFetch = window.fetch;
-      let total = 0;
-      const received = new Map(); // font file -> bytes read so far
-      window.fetch = async (input, init) => {
-        const response = await realFetch(input, init);
-        const url = String(input instanceof Request ? input.url : input);
-        if (url.endsWith("/fonts/manifest.json")) {
-          total = (await response.clone().json()).fonts.reduce((sum, font) => sum + font.bytes, 0);
-        } else if (url.includes("/fonts/")) {
-          readWithProgress(response.clone(), (n) => {
-            received.set(url, n);
-            const sum = [...received.values()].reduce((a, b) => a + b, 0);
-            if (total) onFraction(Math.min(1, sum / total));
-          });
-        }
-        return response;
+      await this.meta;
+      const { loadFontsWith } = await import(new URL("fonts/core.js", PACKAGE));
+      const received = new Map(); // file -> bytes read so far
+      const report = () => {
+        const sum = [...received.values()].reduce((a, b) => a + b, 0);
+        this.fontState = { received: sum, total: this.fontState.total };
+        for (const listener of this.fontListeners) listener(sum, this.fontState.total);
       };
-      try {
-        onFraction(0);
-        await loadFonts();
-      } finally {
-        window.fetch = realFetch;
-      }
+      const read = async (name) => {
+        const response = await fetch(new URL(`fonts/${name}`, PACKAGE));
+        if (!response.ok) throw new Error(`could not load the font file ${name}: ${response.status} ${response.statusText}`);
+        if (name === "manifest.json") {
+          // The manifest says how big the fonts are; its own bytes are not part of the bar.
+          const bytes = await readWithProgress(response, () => {});
+          const sum = JSON.parse(new TextDecoder().decode(bytes)).fonts.reduce((total, font) => total + font.bytes, 0);
+          this.fontState = { received: 0, total: this.sizes?.fonts ?? sum };
+          report();
+          return bytes;
+        }
+        return readWithProgress(response, (n) => {
+          received.set(name, n);
+          report();
+        });
+      };
+      await loadFontsWith(read);
+      const total = this.fontState.total ?? this.fontState.received;
+      this.fontState = { received: total, total };
+      for (const listener of this.fontListeners) listener(total, total);
+      this.fontsReady = true;
     })();
     this.fonts.catch(() => {
       this.fonts = null;
+      this.fontListeners.clear();
     });
     return this.fonts;
   },
 };
+app.meta = app.loadMeta();
 
 const panels = new Map();
 const panelsRoot = document.getElementById("panels");
@@ -124,12 +178,8 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
 
 // The version of the build in this page: written beside the modules by the package, and shown everywhere.
 async function showVersion() {
-  try {
-    const response = await fetch(new URL("package.json", PACKAGE));
-    app.version = (await response.json()).version;
-  } catch {
-    return;
-  }
+  await app.meta;
+  if (app.version === "unknown") return;
   document.querySelector('[data-testid="version"]').textContent = `v${app.version}`;
   document.querySelector('[data-role="version-foot"]').textContent = `v${app.version}`;
   const file = `https://github.com/oxoffice-dev/oxoffice/releases/download/v${app.version}/oxoffice-${app.version}.tgz`;

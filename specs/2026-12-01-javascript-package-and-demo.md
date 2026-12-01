@@ -335,9 +335,20 @@ cell and recalculate), read (text, Markdown or HTML; the text of each slide;
 the cells), convert to PDF (previewed in a frame from a blob URL, and
 downloadable), draw the pages, slides or sheets as images (the first twelve,
 at 96 dpi: the calls run on the page's own thread), and download the edited
-file. `await loadFonts()` runs before the first render, with a progress bar
-counted from the font manifest. The version shown is the package's own
-`package.json`. Light, phone-width layout.
+file. The downloads are shown: the page streams the `.wasm` of a format and
+the font files (bytes received, total, percentage; a bar for each, left on the
+page when done) and gives the bytes to `init({ module_or_path })` and to the
+font loader (`loadFontsWith` of `fonts/core.js`, the module `oxoffice/fonts`
+is built on, so no change of the package was needed). The total is the
+`Content-Length` when the response is not compressed, else the size that
+`scripts/js_site.py` records in `sizes.json` (GitHub Pages compresses, and its
+`Content-Length` counts the compressed bytes). Every action that runs
+disables the controls, shows a spinner on the control and by the status, and
+waits two animation frames before the synchronous call of the module, so the
+spinner is on the screen; no worker (the model would have to live in it, and
+the calls of the sample take milliseconds). `await loadFonts()` runs before
+the first render. The version shown is the package's own `package.json`.
+Light, phone-width layout.
 
 `scripts/js_demo_check.py` (with `js_demo_check.mjs`) is the check: it serves
 the assembled site, opens it in Chromium through Playwright, and in each tab
@@ -346,7 +357,9 @@ edits the sample, reads it back, converts it to PDF (a blob that starts with
 and the first a PNG), saves the file and opens the saved file again, and
 fails on a console error, an uncaught error, a failed request or a request
 that leaves the site; it also checks that a 390 px screen does not scroll
-sideways. Pull requests run it, with the package build and the smoke test,
+sideways, that each module's bar and the fonts' bar rise to 100 % without going
+back or over (its server is slow, and compresses the Word module like Pages
+does), and that every action showed its busy state and cleared it. Pull requests run it, with the package build and the smoke test,
 only when they touch `crates/*-wasm`, `scripts/*js*`, `site/` or the workflow
 that deploys the page (a build is minutes of wasm compilation); the release
 runs it on every release; `cargo check` of the bindings stays in lint.

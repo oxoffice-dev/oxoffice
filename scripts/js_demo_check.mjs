@@ -5,10 +5,12 @@
 // CDN). Plain Node.js, no test framework.
 
 import assert from "node:assert/strict";
-import { createReadStream, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import zlib from "node:zlib";
 
 const require = createRequire(path.join(process.cwd(), "noop.js"));
 let chromium;
@@ -33,17 +35,35 @@ const TYPES = {
   ".md": "text/markdown; charset=utf-8",
 };
 
-const server = http.createServer((request, response) => {
+// The server is slow on purpose for the big files (32 KB a millisecond), so that a progress bar has the time to be
+// seen between 0 and 100 %, and it compresses the Word module the way GitHub Pages does (Content-Encoding: gzip and a
+// Content-Length of the compressed bytes): the page must still get its total right, from sizes.json.
+const CHUNK = 32 * 1024;
+const gzipped = new Map();
+const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
   let file = path.join(site, decodeURIComponent(url.pathname));
   if (!file.startsWith(path.resolve(site))) file = "/nonexistent";
   try {
     if (statSync(file).isDirectory()) file = path.join(file, "index.html");
-    const type = TYPES[path.extname(file)] ?? "application/octet-stream";
-    response.writeHead(200, { "content-type": type, "content-length": statSync(file).size });
-    createReadStream(file).pipe(response);
+    let body = readFileSync(file);
+    const headers = { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" };
+    if (file.endsWith(path.join("docx", "glue_bg.wasm"))) {
+      if (!gzipped.has(file)) gzipped.set(file, zlib.gzipSync(body));
+      body = gzipped.get(file);
+      headers["content-encoding"] = "gzip";
+    }
+    headers["content-length"] = body.length;
+    response.writeHead(200, headers);
+    const slow = /\.(wasm|ttf)$/.test(file);
+    for (let at = 0; at < body.length; at += CHUNK) {
+      if (!response.write(body.subarray(at, at + CHUNK))) await new Promise((resolve) => response.once("drain", resolve));
+      if (slow) await sleep(1);
+    }
+    response.end();
   } catch {
-    response.writeHead(404).end("not found");
+    if (!response.headersSent) response.writeHead(404).end("not found");
+    else response.destroy();
   }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -77,7 +97,26 @@ const startsWith = (bytes, magic) => magic.every((byte, at) => bytes[at] === byt
 const PDF = [...Buffer.from("%PDF-")];
 const ZIP = [0x50, 0x4b];
 
+// What the page shows while it works, recorded as it changes (a poll would miss a spinner that lasts 50 ms): the
+// percentages of each progress bar, and, for each control, whether it was ever busy and whether it stopped.
+const recorder = () => {
+  window.__seen = { percent: {}, busy: {} };
+  new MutationObserver((records) => {
+    for (const record of records) {
+      const element = record.target;
+      const id = element.getAttribute("data-testid");
+      if (record.attributeName === "data-percent") (window.__seen.percent[id] ??= []).push(Number(element.getAttribute("data-percent")));
+      if (record.attributeName === "aria-busy") {
+        const busy = (window.__seen.busy[id] ??= { on: false, off: false });
+        if (element.getAttribute("aria-busy") === "true") busy.on = true;
+        else if (busy.on) busy.off = true;
+      }
+    }
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-percent", "aria-busy"] });
+};
+
 const context = await browser.newContext({ acceptDownloads: true });
+await context.addInitScript(recorder);
 const page = await context.newPage();
 watch(page);
 await page.goto(origin);
@@ -101,10 +140,34 @@ async function download(click) {
   return readFileSync(await saved.path());
 }
 
+const seen = () => page.evaluate(() => window.__seen);
+
+/** A download bar went from a part to the whole: never back, never over 100, ends at 100, was seen in between. */
+async function checkDownload(id, what) {
+  const { percent } = await seen();
+  const steps = percent[id];
+  assert.ok(steps?.length, `${what}: the bar was never updated`);
+  assert.ok(steps.every((value, at) => value <= 100 && (at === 0 || value >= steps[at - 1])), `${what}: ${steps.join(", ")}`);
+  assert.equal(steps.at(-1), 100, `${what} ends at 100 %`);
+  assert.ok(steps.some((value) => value > 0 && value < 100), `${what}: a bar seen part-way (${steps.join(", ")})`);
+  const row = `[data-testid="${id}"]`;
+  assert.match(await page.textContent(row), /\d+\.\d \/ \d+\.\d MB \(100 %\)/);
+  assert.equal(await page.getAttribute(`${row} progress`, "value"), "100");
+  console.log(`   ${what}: ${steps.length} steps, ${await page.textContent(`${row} [data-role="count"]`)}`);
+}
+
+/** A control showed its busy state and cleared it. */
+async function checkBusy(...ids) {
+  const { busy } = await seen();
+  for (const id of ids) assert.ok(busy[id]?.on && busy[id]?.off, `${id} showed a busy state and cleared it (${JSON.stringify(busy[id])})`);
+  assert.equal(await page.locator("[aria-busy=true]").count(), 0, "nothing is left busy");
+}
+
 async function checkFormat(format, ext, label, edit) {
   console.log(`-- ${label}`);
   await page.click(`[data-testid="tab-${format}"]`);
   console.log(`   ${await status(format, /module is ready/)}`);
+  await checkDownload(`${format}-download-module`, `the ${label} module`);
 
   // Edit, then read what the edit made.
   await edit();
@@ -112,6 +175,8 @@ async function checkFormat(format, ext, label, edit) {
   // PDF: a blob in the preview frame and a download that is the same file.
   await page.click(`[data-testid="${format}-pdf"]`);
   console.log(`   ${await status(format, /^PDF made/)}`);
+  if (format === "docx") await checkDownload("docx-download-fonts", "the fonts");
+  else assert.equal(await page.locator(`[data-testid="${format}-download-fonts"]`).count(), 0, "the fonts are downloaded once");
   const frame = `[data-testid="${format}-pdf-frame"]`;
   const src = await page.getAttribute(frame, "src");
   assert.match(src, /^blob:/, "the preview is a blob URL");
@@ -140,6 +205,7 @@ async function checkFormat(format, ext, label, edit) {
   await status(format, /saved/);
   await page.setInputFiles(`[data-testid="${format}-file"]`, { name: `edited.${ext}`, mimeType: "application/octet-stream", buffer: saved });
   console.log(`   ${await status(format, /edited\.\w+ is open/)}`);
+  await checkBusy(`${format}-pdf`, `${format}-images`, `${format}-save`, `${format}-open`);
   console.log(`   a PDF of ${(pdf.length / 1024).toFixed(0)} KB, ${images} image(s), a saved file of ${(saved.length / 1024).toFixed(0)} KB`);
   return images;
 }
@@ -150,6 +216,7 @@ await checkFormat("docx", "docx", "Word", async () => {
   assert.match(await text("docx", "read"), /Quarterly report/);
   await page.click('[data-testid="docx-replace"]');
   assert.match(await status("docx", /^Replaced 2 times/), /Replaced 2 times/);
+  await checkBusy("docx-replace");
   const read = await text("docx", "read");
   assert.match(read, /Prepared for Acme Ltd/);
   assert.ok(!read.includes("{client}"));
@@ -181,6 +248,7 @@ await checkFormat("xlsx", "xlsx", "Excel", async () => {
   assert.equal(await cell("D2").textContent(), "255");
   await page.click('[data-testid="xlsx-set"]'); // B2 = 500, the default of the form
   assert.match(await status("xlsx", /recalculated/), /recalculated/);
+  await checkBusy("xlsx-set");
   assert.equal(await cell("B2").textContent(), "500");
   assert.equal(await cell("D2").textContent(), "635", "the formula was recalculated");
   assert.equal(await cell("D6").textContent(), "1296", "the total of the column");

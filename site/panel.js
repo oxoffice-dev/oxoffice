@@ -6,7 +6,13 @@
 const IMAGE_DPI = 96;
 const MAX_IMAGES = 12;
 
-const paint = () => new Promise((resolve) => setTimeout(resolve, 30));
+// A change of the page is drawn at the next frame: wait for two, so that what was set (a spinner, a disabled button) is on
+// the screen before a synchronous call of the module holds the thread. A hidden tab draws no frames: do not wait for it.
+const paint = () =>
+  Promise.race([
+    new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    new Promise((resolve) => setTimeout(resolve, 250)),
+  ]);
 
 export const escapeHtml = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -34,7 +40,7 @@ export class Panel {
         <h3><span class="step">1</span>Start from a file</h3>
         <div class="row">
           <button type="button" class="btn" data-role="sample" data-testid="${format.id}-sample">Make the sample</button>
-          <label class="btn secondary">Choose a ${escapeHtml(format.label)} file
+          <label class="btn secondary" data-testid="${format.id}-open">Choose a ${escapeHtml(format.label)} file
             <input type="file" accept="${format.accept}" data-role="file" data-testid="${format.id}-file">
           </label>
         </div>
@@ -55,8 +61,8 @@ export class Panel {
           <button type="button" class="btn" data-role="images" data-testid="${format.id}-images">${escapeHtml(format.imagesLabel)}</button>
           <button type="button" class="btn secondary" data-role="save" data-testid="${format.id}-save">Download the .${format.ext} file</button>
         </div>
-        <p class="status" role="status" data-role="status" data-testid="${format.id}-status">&nbsp;</p>
-        <progress data-role="progress" hidden></progress>
+        <p class="status" role="status" data-role="status" data-testid="${format.id}-status"><span class="spinner" data-role="spinner" hidden></span><span data-role="status-text">&nbsp;</span></p>
+        <div class="downloads" data-role="downloads"></div>
         <div data-role="pdf-out" hidden>
           <p class="out-note"><a class="btn secondary" data-role="pdf-link" data-testid="${format.id}-pdf-link">Download the PDF</a></p>
           <iframe class="pdf-frame" data-role="pdf-frame" data-testid="${format.id}-pdf-frame" title="PDF preview"></iframe>
@@ -65,11 +71,11 @@ export class Panel {
       </div>`;
     this.root = root;
 
-    this.$("sample").addEventListener("click", () => this.useSample());
+    this.$("sample").addEventListener("click", (event) => this.useSample(event.currentTarget));
     this.$("file").addEventListener("change", (event) => this.openFile(event.target));
-    this.$("pdf").addEventListener("click", () => this.convertToPdf());
-    this.$("images").addEventListener("click", () => this.drawImages());
-    this.$("save").addEventListener("click", () => this.download());
+    this.$("pdf").addEventListener("click", (event) => this.convertToPdf(event.currentTarget));
+    this.$("images").addEventListener("click", (event) => this.drawImages(event.currentTarget));
+    this.$("save").addEventListener("click", (event) => this.save(event.currentTarget));
     format.bind(this);
   }
 
@@ -82,43 +88,80 @@ export class Panel {
     const form = this.$(role);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      this.run(label, async () => {
-        const message = await handler(Object.fromEntries(new FormData(form)));
-        this.changed();
-        return message;
-      });
+      this.run(
+        label,
+        async () => {
+          const message = await handler(Object.fromEntries(new FormData(form)));
+          this.changed();
+          return message;
+        },
+        event.submitter,
+      );
     });
   }
 
   setStatus(text, kind = "") {
     const status = this.$("status");
-    status.textContent = text || " ";
+    this.$("status-text").textContent = text || "\u00a0";
+    this.$("spinner").hidden = kind !== "work";
     status.dataset.kind = kind;
   }
 
-  /** `fraction` between 0 and 1, or null for a wait of unknown length. */
-  setProgress(fraction) {
-    const bar = this.$("progress");
-    if (fraction === undefined) {
-      bar.hidden = true;
-      return;
-    }
-    bar.hidden = false;
-    if (fraction === null) bar.removeAttribute("value");
-    else bar.value = fraction;
+  /**
+   * A progress bar for one download, left on the page when it is done: returns `report(received, total)`, with
+   * `total` null when the size is not known (the bar then only counts bytes).
+   */
+  download(name, label) {
+    this.$("downloads").querySelector(`[data-name="${name}"]`)?.remove();
+    const row = document.createElement("div");
+    row.className = "dl";
+    row.dataset.name = name;
+    row.dataset.testid = `${this.format.id}-download-${name}`;
+    row.innerHTML = `<div class="dl-line"><span>${escapeHtml(label)}</span><span data-role="count"></span></div>
+      <progress max="100" aria-label="${escapeHtml(label)}"></progress>`;
+    this.$("downloads").append(row);
+    const bar = row.querySelector("progress");
+    const count = row.querySelector('[data-role="count"]');
+    const mb = (bytes) => (bytes / 1048576).toFixed(1);
+    return (received, total) => {
+      if (total) {
+        // Rounded down: 100 % is only when every byte is here.
+        const percent = Math.min(100, Math.floor((received / total) * 100));
+        bar.value = percent;
+        row.dataset.percent = String(percent);
+        count.textContent = `${mb(received)} / ${mb(total)} MB (${percent} %)`;
+        row.dataset.state = received >= total ? "done" : "loading";
+      } else {
+        bar.removeAttribute("value");
+        delete row.dataset.percent;
+        count.textContent = `${mb(received)} MB`;
+        row.dataset.state = "loading";
+      }
+    };
   }
 
-  setBusy(busy) {
+  setBusy(busy, trigger) {
     this.busy = busy;
+    this.root.dataset.busy = String(busy);
     for (const control of this.root.querySelectorAll("button, input[type=file]")) control.disabled = busy;
+    // The control that started the work shows a spinner of its own.
+    if (trigger) {
+      if (busy) trigger.setAttribute("aria-busy", "true");
+      else trigger.removeAttribute("aria-busy");
+    }
   }
 
-  /** One thing at a time: shows `label`, runs `work`, shows what it returns, or the message of the error it threw. */
-  async run(label, work) {
+  /**
+   * One thing at a time: shows `label` and a spinner (on `trigger`, the control that was used, and by the status),
+   * waits until that is on the screen, runs `work`, shows what it returns, or the message of the error it threw.
+   * The calls of the module are synchronous and hold the page while they run: they are not started before the
+   * spinner is drawn. A worker would keep the page alive during a long one, and the model would have to live in it;
+   * the sample runs in milliseconds, and the spinner (a CSS animation on the compositor) goes on turning anyway.
+   */
+  async run(label, work, trigger) {
     if (this.busy) return;
-    this.setBusy(true);
-    this.setStatus(`${label}…`, "work");
-    this.setProgress(undefined);
+    this.setBusy(true, trigger);
+    this.setStatus(`${label}\u2026`, "work");
     await paint();
     try {
       const message = await work();
@@ -126,18 +169,15 @@ export class Panel {
     } catch (error) {
       this.setStatus(error instanceof Error ? error.message : String(error), "error");
     } finally {
-      this.setProgress(undefined);
-      this.setBusy(false);
+      this.setBusy(false, trigger);
     }
   }
 
   /** The module is loaded and the sample made, once, the first time the tab is shown. */
   show() {
     this.ready ??= this.run(`Loading the ${this.format.label} module`, async () => {
-      this.mod = await this.app.loadFormat(this.format.id, (loaded) => {
-        this.setStatus(`Loading the ${this.format.label} module, ${(loaded / 1048576).toFixed(1)} MB…`, "work");
-        this.setProgress(null);
-      });
+      const report = this.download("module", `${this.format.label} module`);
+      this.mod = await this.app.loadFormat(this.format.id, report);
       this.model = this.format.make(this.mod);
       this.setSource("a sample made on this page, with the library");
       this.changed();
@@ -154,14 +194,14 @@ export class Panel {
     this.$("source").textContent = name;
   }
 
-  useSample() {
+  useSample(trigger) {
     this.run("Making the sample", async () => {
       this.model?.free?.();
       this.model = this.format.make(this.mod);
       this.setSource("a sample made on this page, with the library");
       this.changed();
       return "The sample is ready.";
-    });
+    }, trigger);
   }
 
   openFile(input) {
@@ -176,7 +216,7 @@ export class Panel {
       this.setSource(file.name);
       this.changed();
       return `${file.name} is open (${(bytes.length / 1024).toFixed(0)} KB).`;
-    });
+    }, input.closest("label"));
   }
 
   /** The model changed: read it again, and drop the PDF and the images made from the earlier one. */
@@ -199,19 +239,22 @@ export class Panel {
     return url;
   }
 
-  async withFonts() {
-    await this.app.ensureFonts((fraction) => {
-      this.setStatus(`Loading the fonts, ${Math.round(fraction * 100)} %…`, "work");
-      this.setProgress(fraction);
-    });
-    this.setStatus("Drawing…", "work");
-    this.setProgress(null);
-    await paint();
+  /** The fonts a render needs, downloaded the first time with a progress bar, then the status goes back to the work. */
+  async withFonts(label) {
+    if (!this.app.fontsReady) {
+      const report = this.download("fonts", "Fonts, shared by the three formats");
+      await this.app.ensureFonts((received, total) => {
+        report(received, total);
+        this.setStatus("Downloading the fonts\u2026", "work");
+      });
+      this.setStatus(`${label}\u2026`, "work");
+      await paint();
+    }
   }
 
-  convertToPdf() {
+  convertToPdf(trigger) {
     this.run("Converting to PDF", async () => {
-      await this.withFonts();
+      await this.withFonts("Converting to PDF");
       const started = performance.now();
       const pdf = this.format.pdf(this.model);
       const seconds = ((performance.now() - started) / 1000).toFixed(2);
@@ -224,12 +267,12 @@ export class Panel {
       frame.src = url;
       this.$("pdf-out").hidden = false;
       return `PDF made in ${seconds} s (${(pdf.length / 1024).toFixed(0)} KB). It is shown below and can be downloaded.`;
-    });
+    }, trigger);
   }
 
-  drawImages() {
+  drawImages(trigger) {
     this.run("Drawing the pages", async () => {
-      await this.withFonts();
+      await this.withFonts("Drawing the pages");
       const started = performance.now();
       const total = this.format.pageCount(this.model);
       const shown = Math.min(total, MAX_IMAGES);
@@ -249,10 +292,10 @@ export class Panel {
       const seconds = ((performance.now() - started) / 1000).toFixed(2);
       const more = total > shown ? ` of ${total}` : "";
       return `${shown}${more} image${shown === 1 ? "" : "s"} drawn in ${seconds} s.`;
-    });
+    }, trigger);
   }
 
-  download() {
+  save(trigger) {
     this.run("Saving", async () => {
       const bytes = this.format.save(this.model);
       const link = document.createElement("a");
@@ -262,7 +305,7 @@ export class Panel {
       link.click();
       link.remove();
       return `${link.download} saved (${(bytes.length / 1024).toFixed(0)} KB).`;
-    });
+    }, trigger);
   }
 
   baseName() {

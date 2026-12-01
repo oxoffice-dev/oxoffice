@@ -5,12 +5,14 @@
 The package is the build a release attaches (`oxoffice-<version>.tgz`, from scripts/build_js_package.py) or its
 `package` folder; by default the newest tarball in target/js-package. The site is written to DIR (target/site by
 default), the page and its files at the root, the package under `oxoffice/`, which is the path the page imports from
-(site/app.js). That folder is an internal path of the demo, not an address to import from. Serve it with
+(site/app.js). That folder is an internal path of the demo, not an address to import from. `sizes.json` beside the page
+holds the size of each `.wasm` and of the fonts, for the progress bars of the downloads. Serve it with
 `python3 -m http.server -d target/site`. GitHub Pages serves the same folder (.github/workflows/pages.yml), so what
 the maintainer previews is what is deployed. The script is Python's standard library only.
 """
 
 import argparse
+import json
 import shutil
 import sys
 import tarfile
@@ -45,6 +47,19 @@ def unpack(package, scratch):
     return scratch / "package"
 
 
+def write_sizes(out):
+    """sizes.json: the size of each module's `.wasm` and of the fonts together, in bytes as they are on disk. The page
+    shows a progress bar for each download and needs the total before the download ends; a server that compresses
+    (GitHub Pages) sends a Content-Length of the compressed bytes, while the page counts the decoded ones."""
+    package = out / "oxoffice"
+    fonts = json.loads((package / "fonts" / "manifest.json").read_text(encoding="utf-8"))["fonts"]
+    sizes = {
+        "modules": {name: (package / name / "glue_bg.wasm").stat().st_size for name in ("docx", "pptx", "xlsx")},
+        "fonts": sum((package / "fonts" / font["file"]).stat().st_size for font in fonts),
+    }
+    (out / "sizes.json").write_text(json.dumps(sizes, indent=1) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--package", type=Path, help="the tarball of a release, or a package folder (default: the newest in target/js-package)")
@@ -63,6 +78,7 @@ def main():
         shutil.copytree(SITE, out)
         shutil.copy(LOGO, out / "logo.svg")
         shutil.copytree(folder, out / "oxoffice")
+    write_sizes(out)
     size = sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
     print(f"{out}: {size / (1024 * 1024):.1f} MiB (Pages limits a site to 1 GiB)")
 
