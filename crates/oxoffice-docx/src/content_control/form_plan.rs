@@ -9,9 +9,9 @@ pub(super) struct LogicalPatch {
 }
 
 pub(super) struct LegacyWrite {
-    part: String,
-    ordinal: usize,
-    value: crate::LegacyFormFieldValue,
+    pub(super) part: String,
+    pub(super) ordinal: usize,
+    pub(super) value: crate::LegacyFormFieldValue,
 }
 
 pub(super) fn prepare_control_text(

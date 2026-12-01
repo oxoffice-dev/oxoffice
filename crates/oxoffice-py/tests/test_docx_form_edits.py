@@ -1,9 +1,10 @@
 """docx: fill_form and reset_form read the controls they name, and write each changed control in the body block that
 holds it, in place, in one edit: a call that names controls of several blocks writes those blocks alone. A value
 written inside a control keeps every handle, the paragraphs and runs inside the control too, which then read the
-value. A header or footer control is written in its part, whose handles are read again from that part alone. A refused
-call, and a call that changes nothing, leave the document as it was, byte for byte. A control of a note or a comment, a
-legacy form field, and a call naming a body control and a header control at once take the staged route."""
+value. A header or footer control is written in its part, whose handles are read again from that part alone. A legacy
+form field is written the same way, in its block or its header part, found by its ordinal. A refused call, and a call
+that changes nothing, leave the document as it was, byte for byte. A control of a note or a comment, a legacy form field
+of a text box, and a call naming a body control and a header control at once take the staged route."""
 import io
 import zipfile
 
@@ -11,6 +12,7 @@ import docx
 import pytest
 
 import oxoffice.docx as oxdocx
+from builders import edit_cost_docx
 from test_docx_comment_edits import before, handles_taken, reads
 from test_docx_control_property_edits import control_xml, saved, sdt, store, taken_with_controls  # noqa: F401
 
@@ -215,18 +217,37 @@ def test_a_footnote_control_takes_the_staged_route(saved):
     assert b">filled<" in control_xml(oxdocx.Document.from_bytes(doc.to_bytes()), "noted")
 
 
-def test_a_legacy_field_takes_the_staged_route(saved):
-    doc = oxdocx.Document.open(saved)
-    (item,) = [it for it in doc.story_items if it.story.kind == "body" and it.kind == "paragraph"
-               and it.text == doc.paragraphs[3].text]
-    doc.insert_legacy_form_field(oxdocx.StoryRunPosition(item=item, run_index=1),
-                                 oxdocx.LegacyFormFieldDefinition.text_input(value="old"))
-    (field,) = doc.legacy_form_fields()
-    legacy = oxdocx.FormFieldTarget.legacy(field.source_part, field.ordinal)
-    rules = [oxdocx.FormFieldRule(target=legacy, reset=oxdocx.FormResetValue.value(oxdocx.FormFieldValue.text(""))), rule("probe0")]
-    values = [oxdocx.FormFieldAssignment(target=legacy, value=oxdocx.FormFieldValue.text("new")),
-              assignment("probe0", "filled")]
-    assert doc.fill_form(rules, values) == (1, 1)
+def legacy(doc, name):
+    return next(f for f in doc.legacy_form_fields() if f.name == name)
+
+
+@pytest.fixture(scope="module")
+def with_header_fields(tmp_path_factory):
+    return edit_cost_docx(tmp_path_factory.mktemp("legacy") / "header.docx", 12, probes=1, header_fields=True)
+
+
+@pytest.mark.parametrize("name", ["bodyfield0", "headerfield0"])
+def test_a_legacy_field_is_written_in_place(request, name):
+    # Next to a control of another block, in the body or in the header.
+    doc = oxdocx.Document.open(request.getfixturevalue("with_header_fields" if name.startswith("header") else "saved"))
+    field = legacy(doc, name)
+    target = oxdocx.FormFieldTarget.legacy(field.source_part, field.ordinal)
+    rules = [oxdocx.FormFieldRule(target=target, reset=oxdocx.FormResetValue.value(oxdocx.FormFieldValue.text("")))]
+    values = [oxdocx.FormFieldAssignment(target=target, value=oxdocx.FormFieldValue.text("new"))]
+    if name.startswith("body"):
+        rules.append(rule("probe0"))
+        values.append(assignment("probe0", "filled"))
+    others = len(doc.legacy_form_fields()) - 1
+    taken = handles_taken(doc)
+    expected = before(taken)
+    if name.startswith("header"):
+        expected["header paragraph"] = "stale"  # the handles of the part are read again
+    assert doc.fill_form(rules, values) == (1,) * len(rules)
+    assert reads(taken) == expected
     again = oxdocx.Document.from_bytes(doc.to_bytes())
-    assert [f.value for f in again.legacy_form_fields()] == ["new"]
-    assert b">filled<" in control_xml(again, "probe0")
+    assert {f.name: f.value for f in again.legacy_form_fields()}[name] == "new"
+    assert [f.value for f in again.legacy_form_fields() if f.name != name] == ["old"] * others
+    assert (b">filled<" in control_xml(again, "probe0")) == name.startswith("body")
+    assert doc.reset_form(rules) == (1,) * len(rules)
+    again = oxdocx.Document.from_bytes(doc.to_bytes())
+    assert {f.name: f.value for f in again.legacy_form_fields()}[name] == ""

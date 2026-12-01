@@ -145,35 +145,8 @@ impl Document {
                 .into_iter()
                 .find(|(part_name, _, _)| part_name == source_part)
                 .ok_or_else(|| Error::Other("stale legacy form story part".to_owned()))?;
-            let mut story = legacy_story_paragraphs(&xml, kind.package_kind())?;
-            let mut remaining = ordinal;
-            let mut changed = false;
-            for paragraph in &mut story {
-                if set_nth_legacy_form_in_paragraph(
-                    &mut paragraph.paragraph,
-                    &mut remaining,
-                    value.clone(),
-                )? {
-                    changed = true;
-                    break;
-                }
-            }
-            if !changed {
-                for paragraph in &mut story {
-                    if set_nth_legacy_textbox_in_paragraph(
-                        &mut paragraph.paragraph,
-                        &mut remaining,
-                        value.clone(),
-                    )? {
-                        changed = true;
-                        break;
-                    }
-                }
-            }
-            if !changed {
-                return Err(Error::Other("stale legacy form identity".to_owned()));
-            }
-            let updated = patch_legacy_story_field_sources(&xml, &story, false)?;
+            let updated =
+                set_legacy_story_values(&xml, kind.package_kind(), &[(ordinal, value.clone())])?;
             candidate.package.set_part(source_part, updated);
         }
 
@@ -215,6 +188,197 @@ impl Document {
     }
 }
 
+/// A legacy form field of a direct body block, as a form operation reads it.
+pub(crate) struct BodyLegacySite {
+    /// The index of the direct body block that holds the field.
+    pub slot: usize,
+    /// The ordinal of the field among the legacy fields of that block.
+    pub local: usize,
+    /// The field, with its ordinal in the whole body inventory.
+    pub info: LegacyFormFieldInfo,
+    pub default: Option<LegacyFormFieldValue>,
+}
+
+/// The legacy form fields of a header or footer part.
+pub(crate) struct StoryLegacyFields {
+    pub root: StoryKind,
+    pub xml: Vec<u8>,
+    pub fields: Vec<(LegacyFormFieldInfo, Option<LegacyFormFieldValue>)>,
+}
+
+impl Document {
+    /// The legacy form fields at `ordinals` of the body inventory
+    /// ([`Self::legacy_form_fields`]), each with the direct body block that
+    /// holds it, read from the typed blocks alone. The blocks are counted
+    /// one by one, in the order the inventory walks them, so the cost is a
+    /// walk of the typed body, never a copy or a serialization of it.
+    ///
+    /// `None` when an ordinal is past the fields the typed blocks hold (a
+    /// field of a text box or a shape, listed after them) or a block does
+    /// not read: the staged route answers.
+    pub(crate) fn body_legacy_form_sites(&self, ordinals: &[usize]) -> Option<Vec<BodyLegacySite>> {
+        let mut sites = Vec::new();
+        let mut before = 0usize;
+        for (slot, block) in self.document.body.content.iter().enumerate() {
+            if matches!(block, BodyContent::RawXml(_)) {
+                continue;
+            }
+            let infos = legacy_block_infos(block).ok()?;
+            let count = infos.len();
+            for (local, (mut info, default)) in infos.into_iter().enumerate() {
+                if ordinals.contains(&(before + local)) {
+                    info.ordinal = before + local;
+                    info.source_part.clone_from(&self.doc_part_name);
+                    sites.push(BodyLegacySite {
+                        slot,
+                        local,
+                        info,
+                        default,
+                    });
+                }
+            }
+            before += count;
+        }
+        ordinals
+            .iter()
+            .all(|ordinal| *ordinal < before)
+            .then_some(sites)
+    }
+
+    /// The legacy form fields of the header or footer part `part`, read from
+    /// that part alone. `None` when it is not a header or a footer.
+    pub(crate) fn header_legacy_form_fields(
+        &self,
+        part: &str,
+    ) -> Result<Option<StoryLegacyFields>> {
+        let Some((_, kind, xml)) = legacy_story_parts_of(self, Some(part))?
+            .into_iter()
+            .find(|(name, _, _)| name == part)
+        else {
+            return Ok(None);
+        };
+        let root = match kind {
+            LegacyStoryKind::Header => StoryKind::Header,
+            LegacyStoryKind::Footer => StoryKind::Footer,
+            _ => return Ok(None),
+        };
+        let fields = legacy_story_infos(part, &xml, kind.package_kind())?;
+        Ok(Some(StoryLegacyFields { root, xml, fields }))
+    }
+}
+
+/// The legacy form fields of one direct body block, with their ordinals in
+/// that block.
+pub(crate) fn legacy_block_infos(
+    block: &BodyContent,
+) -> Result<Vec<(LegacyFormFieldInfo, Option<LegacyFormFieldValue>)>> {
+    let mut paragraphs = Vec::new();
+    collect_content_paragraphs(block, 0, &mut paragraphs, &mut Vec::new(), &mut None);
+    let mut infos = Vec::new();
+    append_legacy_form_infos(&mut infos, "", &paragraphs, false)?;
+    Ok(infos)
+}
+
+/// Set the legacy form fields of one direct body block, each addressed by
+/// its ordinal in the block.
+pub(crate) fn set_legacy_block_values(
+    block: &mut BodyContent,
+    writes: &[(usize, LegacyFormFieldValue)],
+) -> Result<()> {
+    for (ordinal, value) in writes {
+        let mut remaining = *ordinal;
+        if !set_nth_legacy_form_in_content(block, &mut remaining, value.clone())? {
+            return Err(Error::Other("stale legacy form identity".to_owned()));
+        }
+    }
+    Ok(())
+}
+
+/// The legacy form fields of a story part, in the order of the inventory.
+pub(crate) fn legacy_story_infos(
+    part: &str,
+    xml: &[u8],
+    kind: PackageStoryKind,
+) -> Result<Vec<(LegacyFormFieldInfo, Option<LegacyFormFieldValue>)>> {
+    let story = legacy_story_paragraphs(xml, kind)?;
+    let paragraphs = story
+        .iter()
+        .map(|paragraph| &paragraph.paragraph)
+        .collect::<Vec<_>>();
+    let mut fields = Vec::new();
+    append_legacy_form_infos(&mut fields, part, &paragraphs, false)?;
+    append_legacy_textbox_fields(&mut fields, part, &paragraphs, false)?;
+    Ok(fields)
+}
+
+/// [`legacy_story_infos`] for a header or a footer, by the kind of its root
+/// story.
+pub(crate) fn header_legacy_infos(
+    part: &str,
+    xml: &[u8],
+    root: StoryKind,
+) -> Result<Vec<(LegacyFormFieldInfo, Option<LegacyFormFieldValue>)>> {
+    legacy_story_infos(part, xml, header_package_kind(root)?)
+}
+
+/// [`set_legacy_story_values`] for a header or a footer, by the kind of its
+/// root story.
+pub(crate) fn set_header_legacy_values(
+    xml: &[u8],
+    root: StoryKind,
+    writes: &[(usize, LegacyFormFieldValue)],
+) -> Result<Vec<u8>> {
+    set_legacy_story_values(xml, header_package_kind(root)?, writes)
+}
+
+fn header_package_kind(root: StoryKind) -> Result<PackageStoryKind> {
+    match root {
+        StoryKind::Header => Ok(PackageStoryKind::Header),
+        StoryKind::Footer => Ok(PackageStoryKind::Footer),
+        _ => Err(Error::Other("legacy form story is not a header".to_owned())),
+    }
+}
+
+/// The bytes of a story part after its legacy form fields at the ordinals
+/// of `writes` took their values.
+fn set_legacy_story_values(
+    xml: &[u8],
+    kind: PackageStoryKind,
+    writes: &[(usize, LegacyFormFieldValue)],
+) -> Result<Vec<u8>> {
+    let mut story = legacy_story_paragraphs(xml, kind)?;
+    for (ordinal, value) in writes {
+        let mut remaining = *ordinal;
+        let mut changed = false;
+        for paragraph in &mut story {
+            if set_nth_legacy_form_in_paragraph(
+                &mut paragraph.paragraph,
+                &mut remaining,
+                value.clone(),
+            )? {
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
+            for paragraph in &mut story {
+                if set_nth_legacy_textbox_in_paragraph(
+                    &mut paragraph.paragraph,
+                    &mut remaining,
+                    value.clone(),
+                )? {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if !changed {
+            return Err(Error::Other("stale legacy form identity".to_owned()));
+        }
+    }
+    patch_legacy_story_field_sources(xml, &story, false)
+}
+
 pub(super) fn field_story_parts(
     document: &Document,
     include_comments: bool,
@@ -251,6 +415,23 @@ pub(super) fn field_story_parts(
 }
 
 fn legacy_story_parts(document: &Document) -> Result<Vec<(String, LegacyStoryKind, Vec<u8>)>> {
+    legacy_story_parts_of(document, None)
+}
+
+/// [`legacy_story_parts`], copying the bytes of the part `only` alone when
+/// it is given (every other part answers no bytes): the relationships are
+/// checked as for the whole list.
+fn legacy_story_parts_of(
+    document: &Document,
+    only: Option<&str>,
+) -> Result<Vec<(String, LegacyStoryKind, Vec<u8>)>> {
+    let copy = |part_name: &str, xml: &[u8]| {
+        if only.is_none_or(|only| only == part_name) {
+            xml.to_vec()
+        } else {
+            Vec::new()
+        }
+    };
     let Some(relationships) = document.package.get_part_rels(&document.doc_part_name) else {
         return Ok(Vec::new());
     };
@@ -321,7 +502,8 @@ fn legacy_story_parts(document: &Document) -> Result<Vec<(String, LegacyStoryKin
             let xml = document.package.get_part(&part_name).ok_or_else(|| {
                 Error::Other("legacy form story relationship target is missing".to_owned())
             })?;
-            parts.push((part_name, kind, xml.to_vec()));
+            let bytes = copy(&part_name, xml);
+            parts.push((part_name, kind, bytes));
         }
     }
     parts.sort_by(|left, right| left.0.cmp(&right.0));
@@ -355,7 +537,8 @@ fn legacy_story_parts(document: &Document) -> Result<Vec<(String, LegacyStoryKin
         let xml = document.package.get_part(&part_name).ok_or_else(|| {
             Error::Other("legacy form story relationship target is missing".to_owned())
         })?;
-        comments.push((part_name, LegacyStoryKind::Comments, xml.to_vec()));
+        let bytes = copy(&part_name, xml);
+        comments.push((part_name, LegacyStoryKind::Comments, bytes));
     }
     comments.sort_by(|left, right| left.0.cmp(&right.0));
     comments.dedup_by(|left, right| left.0 == right.0);
@@ -1391,23 +1574,28 @@ fn set_nth_legacy_form_in_body(
     value: LegacyFormFieldValue,
 ) -> Result<bool> {
     for content in &mut body.content {
-        let changed = match content {
-            BodyContent::Paragraph(paragraph) => {
-                set_nth_legacy_form_in_paragraph(paragraph, remaining, value.clone())?
-            }
-            BodyContent::Table(table) => {
-                set_nth_legacy_form_in_table(table, remaining, value.clone())?
-            }
-            BodyContent::ContentControl(control) => {
-                set_nth_legacy_form_in_control(control, remaining, value.clone())?
-            }
-            BodyContent::RawXml(_) => false,
-        };
-        if changed {
+        if set_nth_legacy_form_in_content(content, remaining, value.clone())? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+fn set_nth_legacy_form_in_content(
+    content: &mut BodyContent,
+    remaining: &mut usize,
+    value: LegacyFormFieldValue,
+) -> Result<bool> {
+    match content {
+        BodyContent::Paragraph(paragraph) => {
+            set_nth_legacy_form_in_paragraph(paragraph, remaining, value)
+        }
+        BodyContent::Table(table) => set_nth_legacy_form_in_table(table, remaining, value),
+        BodyContent::ContentControl(control) => {
+            set_nth_legacy_form_in_control(control, remaining, value)
+        }
+        BodyContent::RawXml(_) => Ok(false),
+    }
 }
 
 fn set_nth_legacy_form_in_paragraph(

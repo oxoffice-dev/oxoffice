@@ -408,7 +408,8 @@ form operations (#7).
   route. A call that changes a body block and a header or footer part at
   once keeps today's route: a story publication keeps the owners of every
   other story, which a body block edit of the same call would contradict. A tag a note or a comment names (parts the document models) and a
-  legacy field target keep today's route: a legacy field is addressed by
+  legacy field target kept today's route (superseded by "Legacy form fields
+  in place" below): a legacy field is addressed by
   its ordinal in its part, which counts every field of the part, and
   `set_legacy_form_field_value` stages the document. The staged route
   patches the producer's bytes of a main part no edit wrote yet, where the
@@ -416,8 +417,36 @@ form operations (#7).
   debug oracle compares the main parts read and written again. At 25 and
   1,000 paragraphs (scaling build), a fill of a body control costs 3.7 and
   7.6 ms, of a header control 4.5 and 9.0 ms (27.5 s on `main`); a fill of
-  a legacy field still costs 0.5 and 28.7 s, so `docx-form-cost` narrows
-  to legacy fields and #7 stays open for them.
+  a legacy field cost 0.5 and 28.7 s at that pull request, so
+  `docx-form-cost` narrowed to legacy fields (closed by the amendment
+  below).
+- **Legacy form fields in place (amended 2026-12-01).** The same two
+  calls write a legacy field (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) in
+  place, in the body and in a header or footer part; `docx-form-cost`
+  goes with it. A field is addressed by its ordinal among the legacy
+  fields of its part, which the inventory counts over the typed blocks in
+  order, then over the text boxes. The body counts them block by block
+  (`body_legacy_form_sites`: the inventory's own walk over one block at a
+  time, so the answer is the inventory's ordinal and the block that holds
+  it, at the cost of a walk of the typed body, no copy and no
+  serialization). The field is set in a copy of its block by the setter
+  the staged route uses (`set_nth_legacy_form_value_in_source_order`), the
+  block is written alone (`body_block_part` frame) and read back, and it
+  must read back with the same fields in the same order, of the same name,
+  kind and list, holding the value written, or the call takes the staged
+  route. A header or footer part is read whole as for a control, its field
+  set and checked the same way, then written under `Parts` and published by
+  the story splice. The plan, the checks of values and resets and the
+  errors are today's (`select_rules`, `plan_fill`, `plan_reset` over the
+  targeted fields only). Kept on the staged route: a field of a text box or
+  a shape of the body (listed after those of the blocks; a header or footer
+  text box field is set in its part), a field of a note or of a comment; a
+  call that writes one block as a control and as a legacy field; a legacy
+  field inside a control the call writes (the staged route reads the
+  physical anchors of the whole part to refuse a target inside a target or
+  a reindexing); a call that writes a body block and a header part at
+  once; and anything the checks above refuse. The debug oracle compares
+  every call with the staged route, over the Rust and Python debug suites.
 
 ### S3: headers, footers, section stories, watermarks, page colour (amended 2026-11-25)
 
