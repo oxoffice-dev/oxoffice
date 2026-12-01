@@ -156,7 +156,13 @@ def main():
     on_disk = sorted(path.name for path in LAYOUT_FONTS.glob("*.ttf"))
     if sorted(file for _, file in listed) != on_disk:
         sys.exit("the fonts listed in bundled_fonts.rs are not the font files of oxoffice-layout/fonts")
-    for path in [*LAYOUT_FONTS.glob("*.ttf"), *LAYOUT_FONTS.glob("LICENSE-*"), *LAYOUT_FONTS.glob("NOTICE-*")]:
+    # The licences, the notices and the records of the subsets the notices refer to travel with the fonts.
+    for path in [
+        *LAYOUT_FONTS.glob("*.ttf"),
+        *LAYOUT_FONTS.glob("LICENSE-*"),
+        *LAYOUT_FONTS.glob("NOTICE-*"),
+        *LAYOUT_FONTS.glob("SUBSET-*.md"),
+    ]:
         shutil.copy(path, fonts / path.name)
     manifest_fonts = [
         {"family": family, "file": file, "bytes": (fonts / file).stat().st_size} for family, file in listed
@@ -194,8 +200,17 @@ def main():
     (package / "package.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     readme = (JS / "README.md").read_text(encoding="utf-8").replace("@VERSION@", version)
     (package / "README.md").write_text(readme, encoding="utf-8")
-    for name in ("LICENSE", "NOTICE"):
-        shutil.copy(ROOT / name, package / name)
+    shutil.copy(ROOT / "LICENSE", package / "LICENSE")
+    # The repository's NOTICE says where the licences of the fonts are in the repository; in the package they are in
+    # fonts/.
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    where = "keep their own licences next to them, under crates/*/fonts/,\ncrates/*/assets/ and tools/gen-presets/."
+    if where not in notice:
+        sys.exit("NOTICE no longer says where the licences of the fonts are: update scripts/build_js_package.py")
+    (package / "NOTICE").write_text(
+        notice.replace(where, "keep their own licences next to them: those of the fonts are in fonts/ (LICENSE-*, NOTICE-*)."),
+        encoding="utf-8",
+    )
 
     print()
     over = []

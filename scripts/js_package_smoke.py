@@ -8,13 +8,15 @@ there scripts/js_package_smoke.mjs (Node.js entries: for each format, make or op
 render it to a PDF that starts with `%PDF` and to page images, with the fonts loaded once and only by a render) and
 scripts/js_package_smoke_browser.mjs (the browser entries, with a `fetch` that serves the package).
 
-With --reference-cli, the path of a native `oxoffice` executable (cargo build -p oxoffice-cli), the first script also
+It first holds the packed fonts to the native list (cargo run -p oxoffice-layout --example bundled_font_files): the
+manifest names the same files in the same order, and each file is the crate's. With --reference-cli, the path of a native `oxoffice` executable (cargo build -p oxoffice-cli), the first script also
 checks that the PDF of each format is byte for byte the PDF that executable makes with the fonts embedded in it. The
 release workflow runs it on the tarball it is about to attach (specs/2026-12-01-javascript-package-and-demo.md). The
 script is Python's standard library only.
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -22,6 +24,38 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LAYOUT_FONTS = ROOT / "crates" / "oxoffice-layout" / "fonts"
+
+
+def native_font_list():
+    """The bundled fonts as the native side lists them, `(family, file)` in the order its font database is built in."""
+    out = subprocess.run(
+        ["cargo", "run", "--quiet", "-p", "oxoffice-layout", "--example", "bundled_font_files"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return out, [(font["family"], font["file"]) for font in json.loads(out)["fonts"]]
+
+
+def check_font_files(package, expected):
+    """The packed fonts are the native ones: the manifest lists the same files in the same order (a font dropped or two
+    swapped is the output of every render that draws with them), and each file is the file of the crate."""
+    fonts = package / "fonts"
+    manifest = json.loads((fonts / "manifest.json").read_text(encoding="utf-8"))["fonts"]
+    packed = [(font["family"], font["file"]) for font in manifest]
+    if packed != expected:
+        sys.exit(f"the font manifest of the package is not the native list, in the same order:\n packed {packed}\n native {expected}")
+    on_disk = sorted(path.name for path in fonts.glob("*.ttf"))
+    if on_disk != sorted(file for _, file in expected):
+        sys.exit("the font files of the package are not the files the native list names")
+    for _, file in expected:
+        if (fonts / file).read_bytes() != (LAYOUT_FONTS / file).read_bytes():
+            sys.exit(f"{file} of the package is not the file of oxoffice-layout")
+    for font in manifest:
+        if font["bytes"] != (fonts / font["file"]).stat().st_size:
+            sys.exit(f"the manifest gives {font['bytes']} bytes for {font['file']}")
 
 
 def main():
@@ -48,6 +82,10 @@ def main():
         project = Path(folder)
         (project / "package.json").write_text('{"name": "smoke", "private": true, "type": "module"}\n', encoding="utf-8")
         subprocess.run(["npm", "install", "--no-audit", "--no-fund", str(tarball)], cwd=project, check=True)
+        listing, expected = native_font_list()
+        check_font_files(project / "node_modules" / "oxoffice", expected)
+        (project / "expected-fonts.json").write_text(listing, encoding="utf-8")
+        env["OXOFFICE_EXPECTED_FONTS"] = str(project / "expected-fonts.json")
         subprocess.run(["node", "--version"], check=True)
         for name in ("js_package_smoke.mjs", "js_package_smoke_browser.mjs"):
             script = project / name

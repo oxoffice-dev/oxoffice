@@ -237,8 +237,8 @@ impl WasmDocument {
 impl WasmDocument {
     /// The size in points of each page, once the resolution is a valid one.
     fn checked_page_sizes(&self, dpi: f64) -> Result<Vec<(f64, f64)>, JsValue> {
-        need_fonts()?;
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
+        need_fonts()?;
         let layout = self
             .inner
             .layout_with_options(bundled_fonts())

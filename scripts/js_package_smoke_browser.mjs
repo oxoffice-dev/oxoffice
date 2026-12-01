@@ -50,4 +50,13 @@ doc.addParagraph("Started after the fonts");
 assert.equal(new TextDecoder().decode(doc.toPdf().slice(0, 5)), "%PDF-");
 assert.equal(fetched.length, 1 + manifest.fonts.length);
 
+const { default: initPptx, WasmPresentation } = await entry("pptx/index.js");
+await initPptx({ module_or_path: readFileSync(path.join(root, "pptx", "glue_bg.wasm")) });
+const deck = new WasmPresentation();
+deck.addSlide(deck.layoutCount() - 1);
+deck.addTextBox(0, "Started after the fonts", 1, 1, 6, 1);
+assert.equal(new TextDecoder().decode(deck.toPdf().slice(0, 5)), "%PDF-");
+assert.equal(deck.renderAllPages(72).length, 1);
+assert.equal(fetched.length, 1 + manifest.fonts.length);
+
 console.log("ok  the browser entries load the fonts once with fetch and give them to every module");
