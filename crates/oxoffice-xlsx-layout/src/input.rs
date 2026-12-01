@@ -207,4 +207,8 @@ pub struct WorkbookInput {
     pub indexed_colors: Vec<String>,
     /// The table styles the workbook defines.
     pub table_styles: Vec<TableStyleDef>,
+    /// The locale the numbers and dates are written in: its separators, the
+    /// short date of the built-in formats that follow the system and the
+    /// names of an untagged date code. en-US by default.
+    pub locale: oxoffice_numfmt::Locale,
 }

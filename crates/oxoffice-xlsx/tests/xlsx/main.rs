@@ -26,6 +26,7 @@ mod refusals;
 mod render;
 mod render_calculated;
 mod render_charts;
+mod render_locale;
 mod render_notes;
 mod rich_text;
 mod rows_columns;

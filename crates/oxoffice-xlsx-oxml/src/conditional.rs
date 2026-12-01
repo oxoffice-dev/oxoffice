@@ -79,6 +79,7 @@ impl Dxf {
         }
         if let Some(code) = &self.number_format {
             style.number_format = code.clone();
+            style.built_in_format = None;
         }
         if let Some(fill) = &self.fill {
             style.fill = fill.clone();

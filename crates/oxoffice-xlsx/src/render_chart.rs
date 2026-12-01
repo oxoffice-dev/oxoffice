@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxoffice_chart::{CT_ChartSpace, ReferencedCell};
+use oxoffice_numfmt::{Locale, builtin_code};
 use oxoffice_xlsx_formula::{AreaRef, Expr, Formula, Scope, Whole};
 use oxoffice_xlsx_layout::ValueKind;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
@@ -38,7 +39,7 @@ impl Worksheet<'_> {
     /// cells they name. A reference that cannot be read (another workbook, a
     /// computed formula, too many cells) is left as it is, and the chart is
     /// then not drawn, with its reference named.
-    pub(crate) fn fill_chart_values(&self, chart: &mut CT_ChartSpace) {
+    pub(crate) fn fill_chart_values(&self, chart: &mut CT_ChartSpace, locale: Locale) {
         let formulas = chart.uncached_formulas();
         if formulas.is_empty() {
             return;
@@ -76,7 +77,11 @@ impl Worksheet<'_> {
                         Some(value) => ReferencedCell::Number {
                             value,
                             text: cell.text,
-                            format_code: cell.style.number_format.clone(),
+                            format_code: cell
+                                .style
+                                .built_in_format
+                                .and_then(|id| builtin_code(id, locale))
+                                .map_or_else(|| cell.style.number_format.clone(), str::to_owned),
                         },
                         None => continue,
                     },

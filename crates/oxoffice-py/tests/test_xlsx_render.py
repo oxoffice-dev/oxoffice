@@ -108,3 +108,27 @@ def test_a_workbook_that_asks_for_a_calculation_is_rendered_calculated_with_its_
     assert pages[0] != plain.render_page_to_png(0, 36)
     assert asking.recalculation_needed and asking.sheets[0].cell("B1").value is None
     assert asking.to_pdf().startswith(b"%PDF-")
+
+
+def test_locale_writes_the_numbers_of_every_render_method_and_an_unknown_tag_is_a_value_error():
+    wb = oxlsx.Workbook(sheets=["Main"])
+    ws = wb.sheets[0]
+    ws.set_column_width("A", 20)
+    ws.set_value("A1", 135425.43)
+    ws.set_number_format("A1", '#,##0.00 "€"')
+    english = wb.to_pdf(bundled_fonts_only=True)
+    assert english == wb.to_pdf(bundled_fonts_only=True, locale="en-US")
+    french = wb.to_pdf(bundled_fonts_only=True, locale="fr_FR")
+    assert french != english
+    assert wb.to_pdf_with_diagnostics(bundled_fonts_only=True, locale="fr-FR")[0] == french
+    assert wb.page_count(locale="fr-FR") == 1
+    png = wb.render_page_to_png(0, 36, bundled_fonts_only=True)
+    assert wb.render_page_to_png(0, 36, bundled_fonts_only=True, locale="fr-FR") != png
+    assert wb.render_pages([0], 36, bundled_fonts_only=True, locale="fr-FR")[0] != png
+    assert wb.render_pages_with_diagnostics([0], 36, bundled_fonts_only=True, locale="fr-FR")[0][0] != png
+    assert wb.render_all_pages(36, bundled_fonts_only=True, locale="fr-FR")[0] != png
+    # The cell's own text is not a render: it stays en-US.
+    assert ws.cell("A1").text == "135,425.43 €"
+    for call in (wb.to_pdf, wb.page_count):
+        with pytest.raises(ValueError, match="unknown locale `fr`: the supported ones are en-US, en-GB, fr-FR"):
+            call(locale="fr")

@@ -151,7 +151,7 @@ pub use names::{DefinedName, NameOptions, NameScope};
 pub use oxoffice_core::app_properties::AppProperties;
 pub use oxoffice_core::core_properties::CoreProperties;
 pub use oxoffice_core::custom_properties::{CustomProperties, CustomProperty, CustomPropertyValue};
-pub use oxoffice_numfmt::DateTime;
+pub use oxoffice_numfmt::{DateTime, Locale, UnknownLocale};
 pub use oxoffice_xlsx_calc::{CalcOptions, set_clock};
 pub use oxoffice_xlsx_oxml::page_setup::{
     CellComments, HeaderFooter, Orientation, PageBreak, PageMargins, PageOrder, PageSetup,

@@ -59,9 +59,31 @@ pub fn render_chart_noted(
     color_map: &ColorMap,
     fonts: &mut FontManager,
 ) -> Result<(GroupElement, Vec<String>)> {
+    render_chart_noted_in(
+        chart_space,
+        bounds,
+        theme,
+        color_map,
+        fonts,
+        Locale::default(),
+    )
+}
+
+/// [`render_chart_noted`] with the numbers and dates of the axes and labels
+/// written in `locale`: its separators and the names of an untagged date code.
+pub fn render_chart_noted_in(
+    chart_space: &CT_ChartSpace,
+    bounds: Rect,
+    theme: &CT_OfficeStyleSheet,
+    color_map: &ColorMap,
+    fonts: &mut FontManager,
+    locale: Locale,
+) -> Result<(GroupElement, Vec<String>)> {
     let mut notes = Vec::new();
     let chart = &chart_space.chart;
-    let numbers = FormatOptions::default().with_date_system(chart_space.date_system()?);
+    let numbers = FormatOptions::default()
+        .with_date_system(chart_space.date_system()?)
+        .with_locale(locale);
     let plots = chart.plot_area.plots()?;
     let plot = plots
         .first()

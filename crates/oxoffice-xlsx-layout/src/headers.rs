@@ -5,13 +5,15 @@
 //! What the export shows (`render-headers`): `&P` and `&N` count the pages of
 //! the whole export, not of the sheet, and `firstPageNumber` does not move
 //! them; the odd and even header follow that number, and the "first page" is
-//! the export's first; the date is `M/D/YY` and the time `H:MM`; the text is
+//! the export's first; the date is `M/D/YY` and the time `H:MM` (the short date and time of the
+//! render's locale in another one); the text is
 //! 14 points of line for Calibri 11 with its first baseline 10 below the
 //! header margin, a footer's last baseline 4 above its margin. A header
 //! taller than the margin sits on the body's top edge. What the PDFs leave
 //! open is proposed, with its question (Q29).
 
 use oxoffice_layout::{GlyphRun, Point, PositionedElement, Rect};
+use oxoffice_numfmt::{DateSystem, DateTime, FormatOptions, Locale, NumberFormat};
 use oxoffice_xlsx_oxml::page_setup::HeaderFooter;
 
 use crate::items::Services;
@@ -67,6 +69,50 @@ pub fn parse_date(text: &str) -> Option<PrintDate> {
     })
 }
 
+/// What `&D` prints: `M/D/YY` in en-US, else the locale's short date.
+fn short_date(date: PrintDate, locale: Locale) -> String {
+    let en_us = || {
+        format!(
+            "{}/{}/{}",
+            date.month,
+            date.day,
+            two((date.year.rem_euclid(100)) as u32)
+        )
+    };
+    if locale == Locale::EnUs {
+        return en_us();
+    }
+    let datetime = DateTime {
+        year: date.year,
+        month: date.month,
+        day: date.day,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+    };
+    let (Some(serial), Ok(format)) = (
+        DateSystem::Date1900.to_serial(datetime),
+        NumberFormat::parse(locale.short_date()),
+    ) else {
+        return en_us();
+    };
+    format
+        .format_number(serial, &FormatOptions::default().with_locale(locale))
+        .text
+}
+
+/// What `&T` prints: `H:MM`, with the hour on two digits where the locale's
+/// short time has them.
+fn short_time(date: PrintDate, locale: Locale) -> String {
+    let hour = if locale.short_time().starts_with("hh") {
+        two(date.hour)
+    } else {
+        date.hour.to_string()
+    };
+    format!("{hour}:{}", two(date.minute))
+}
+
 /// The style of a run of a header.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunStyle {
@@ -105,6 +151,8 @@ pub struct PageFacts<'a> {
     pub date: Option<PrintDate>,
     pub file: Option<&'a str>,
     pub folder: Option<&'a str>,
+    /// The locale `&D` and `&T` are printed in.
+    pub locale: Locale,
 }
 
 /// What parsing found that cannot be drawn.
@@ -192,16 +240,11 @@ pub fn parse(text: &str, facts: &PageFacts<'_>, unsupported: &mut Unsupported) -
                 buffer.push_str(&value.to_string());
             }
             'D' => match facts.date {
-                Some(date) => buffer.push_str(&format!(
-                    "{}/{}/{}",
-                    date.month,
-                    date.day,
-                    two((date.year.rem_euclid(100)) as u32)
-                )),
+                Some(date) => buffer.push_str(&short_date(date, facts.locale)),
                 None => unsupported.date = true,
             },
             'T' => match facts.date {
-                Some(date) => buffer.push_str(&format!("{}:{}", date.hour, two(date.minute))),
+                Some(date) => buffer.push_str(&short_time(date, facts.locale)),
                 None => unsupported.date = true,
             },
             'F' => match facts.file {
@@ -562,6 +605,7 @@ impl PageDecorator for HeaderFooterDecorator {
             date,
             file: info.workbook.file_name.as_deref(),
             folder: info.workbook.file_folder.as_deref(),
+            locale: info.workbook.locale,
         };
         let mut unsupported = Unsupported::default();
         for header in [true, false] {
@@ -612,6 +656,7 @@ mod tests {
             date,
             file: Some("book.xlsx"),
             folder: Some("/data/"),
+            locale: Locale::default(),
         }
     }
 

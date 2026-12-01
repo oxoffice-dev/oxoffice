@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use oxoffice_numfmt::Locale;
+
 use oxoffice_xlsx_layout::{
     CellInput, ColumnRecord, DrawingContent, DrawingInput, HyperlinkInput, LinkTarget, NoteInput,
     RowRecord, SheetFormat, SheetInput, SheetKind, TextRun, ValueKind,
@@ -44,7 +46,11 @@ impl Worksheet<'_> {
     /// The pictures, charts and shapes the sheet's drawing anchors, with what
     /// each names read from its parts. A drawing that does not read is left
     /// out, with the reason in a diagnostic of the first object.
-    pub(crate) fn render_drawings(&self, chartsheet: bool) -> Result<Vec<DrawingInput>> {
+    pub(crate) fn render_drawings(
+        &self,
+        chartsheet: bool,
+        locale: Locale,
+    ) -> Result<Vec<DrawingInput>> {
         let package = &self.workbook.package;
         let part = &self.entry().part;
         let drawing_rid = if chartsheet {
@@ -114,7 +120,7 @@ impl Worksheet<'_> {
                             oxoffice_chart::CT_ChartSpace::from_xml(xml)
                                 .map(|mut chart| {
                                     // The caches are optional: the cells hold the values.
-                                    self.fill_chart_values(&mut chart);
+                                    self.fill_chart_values(&mut chart, locale);
                                     DrawingContent::Chart(Arc::new(chart))
                                 })
                                 .map_err(|error| error.to_string())
@@ -157,7 +163,7 @@ impl Worksheet<'_> {
 
     /// The sheet as the layout reads it, without its cells: the column and
     /// row records, the format, the page setup and the merges.
-    pub(crate) fn render_records(&self) -> Result<SheetInput> {
+    pub(crate) fn render_records(&self, locale: Locale) -> Result<SheetInput> {
         let table = self.workbook.style_table()?;
         let setup = self.page_setup()?;
         let notes = self.render_notes(setup.cell_comments)?;
@@ -225,7 +231,7 @@ impl Worksheet<'_> {
             rows,
             merges: self.merged_ranges()?,
             print_ranges,
-            drawings: self.render_drawings(false)?,
+            drawings: self.render_drawings(false, locale)?,
             hyperlinks: self.render_hyperlinks()?,
             conditional_formats: self.render_conditional_formats()?,
             tables: self.render_tables()?,
@@ -471,7 +477,12 @@ mod corpus_tests {
         let links = |path: &str| -> Vec<oxoffice_xlsx_layout::HyperlinkInput> {
             corpus(path)
                 .sheets()
-                .flat_map(|sheet| sheet.render_records().unwrap().hyperlinks)
+                .flat_map(|sheet| {
+                    sheet
+                        .render_records(oxoffice_numfmt::Locale::default())
+                        .unwrap()
+                        .hyperlinks
+                })
                 .collect()
         };
         assert!(matches!(

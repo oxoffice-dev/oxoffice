@@ -18,7 +18,7 @@ use oxoffice_drawing::color::{
     ColorChoice, RgbColor, ThemeColorSlot, apply_color_transforms, apply_hls_tint,
 };
 use oxoffice_drawing::theme::CT_OfficeStyleSheet;
-use oxoffice_numfmt::{DateKind, Locale, NumberFormat, builtin_code};
+use oxoffice_numfmt::{DateKind, Locale, NumberFormat, builtin_code, follows_locale};
 use oxoffice_xlsx_oxml::Element;
 use oxoffice_xlsx_oxml::conditional::{Dxf, TableElement, TableStyleDef};
 use oxoffice_xlsx_oxml::resolved_style::{
@@ -464,6 +464,7 @@ impl<'a> Resolver<'a> {
         let color = |element: Option<&Element>| self.color(element);
         ResolvedStyle {
             number_format: self.number_format(xf.num_fmt_id()),
+            built_in_format: self.built_in_format(xf.num_fmt_id()),
             font: self.font(xf.font_id()),
             fill: self.fill(xf.fill_id()),
             border: border_from_element(self.record(StyleList::Borders, xf.border_id()), &color),
@@ -487,6 +488,12 @@ impl<'a> Resolver<'a> {
             .cloned()
             .or_else(|| builtin_code(id, Locale::EnUs).map(str::to_owned))
             .unwrap_or_else(|| "General".to_owned())
+    }
+
+    /// `id`, when the file writes no code for it and the code follows the
+    /// system's locale.
+    fn built_in_format(&self, id: u32) -> Option<u32> {
+        (!self.palette.number_formats.contains_key(&id) && follows_locale(id)).then_some(id)
     }
 
     fn font(&self, index: u32) -> Font {

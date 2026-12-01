@@ -8,7 +8,7 @@ use oxoffice_cli_support::{
 };
 use oxoffice_layout::FontFile;
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
-use oxoffice_xlsx::{RenderOptions, SheetSelector, Workbook, check_raster};
+use oxoffice_xlsx::{Locale, RenderOptions, SheetSelector, Workbook, check_raster};
 
 use crate::Result;
 
@@ -20,6 +20,8 @@ pub struct Render<'a> {
     pub system_fonts: bool,
     /// ISO 8601: what `&D` and `&T` print.
     pub date: Option<&'a str>,
+    /// The tag of the locale the numbers and dates are written in.
+    pub locale: Option<&'a str>,
     /// Write the files made as JSON instead of "Written to" lines.
     pub json: bool,
 }
@@ -42,7 +44,7 @@ fn selector(workbook: &Workbook, spec: &str) -> SheetSelector {
     }
 }
 
-fn options(workbook: &Workbook, render: &Render<'_>) -> RenderOptions {
+fn options(workbook: &Workbook, render: &Render<'_>) -> Result<RenderOptions> {
     let options = RenderOptions::default()
         .with_sheets(
             render
@@ -52,11 +54,19 @@ fn options(workbook: &Workbook, render: &Render<'_>) -> RenderOptions {
                 .collect(),
         )
         .with_bundled_fonts_only(render.bundled_fonts_only)
-        .with_system_fonts(render.system_fonts);
-    match render.date {
+        .with_system_fonts(render.system_fonts)
+        .with_locale(
+            render
+                .locale
+                .map(Locale::parse)
+                .transpose()
+                .map_err(|error| error.to_string())?
+                .unwrap_or_default(),
+        );
+    Ok(match render.date {
         Some(date) => options.with_date(date),
         None => options,
-    }
+    })
 }
 
 fn write_diagnostics(diagnostics: &[oxoffice_layout::Diagnostic]) -> Result<()> {
@@ -104,7 +114,7 @@ fn layout(file: &Path, render: &Render<'_>) -> Result<(Workbook, oxoffice_layout
         .iter()
         .map(|font| (font.family.as_str(), font.data.as_slice()))
         .collect();
-    let layout = workbook.render_layout(&refs, &options(&workbook, render))?;
+    let layout = workbook.render_layout(&refs, &options(&workbook, render)?)?;
     Ok((workbook, layout))
 }
 
