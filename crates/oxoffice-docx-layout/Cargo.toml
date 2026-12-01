@@ -13,8 +13,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = ["system-fonts"]
+default = ["system-fonts", "bundled-fonts"]
 system-fonts = ["oxoffice-layout/system-fonts"]
+bundled-fonts = ["oxoffice-layout/bundled-fonts"]
 
 [dependencies]
 oxoffice-chart = { workspace = true }

@@ -27,6 +27,8 @@ render = ["oxoffice-pptx/render", "dep:oxoffice-pdf"]
 [dependencies]
 oxoffice-pptx = { workspace = true, default-features = false, features = ["default-template"] }
 js-sys.workspace = true
+# No bundled-fonts feature: the fonts come from the JavaScript package.
+oxoffice-layout = { workspace = true }
 oxoffice-pdf = { workspace = true, optional = true }
 wasm-bindgen.workspace = true
 

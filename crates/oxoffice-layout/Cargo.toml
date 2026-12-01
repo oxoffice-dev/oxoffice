@@ -19,7 +19,11 @@ include = [
 ]
 
 [features]
-default = ["system-fonts"]
+default = ["system-fonts", "bundled-fonts"]
+# The fonts are compiled into the binary. Off, the build is given the same
+# files at run time (`bundled_fonts::register_bundled_fonts`): the WebAssembly
+# modules of the JavaScript package, which fetch them once for all three.
+bundled-fonts = []
 system-fonts = ["fontdb/fs", "fontdb/fontconfig"]
 
 [dependencies]

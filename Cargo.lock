@@ -1260,6 +1260,7 @@ version = "0.12.0"
 dependencies = [
  "js-sys",
  "oxoffice-docx",
+ "oxoffice-layout",
  "oxoffice-opc",
  "oxoffice-pdf",
  "wasm-bindgen",
@@ -1436,6 +1437,7 @@ name = "oxoffice-pptx-wasm"
 version = "0.12.0"
 dependencies = [
  "js-sys",
+ "oxoffice-layout",
  "oxoffice-opc",
  "oxoffice-pdf",
  "oxoffice-pptx",
@@ -1578,6 +1580,7 @@ name = "oxoffice-xlsx-wasm"
 version = "0.12.0"
 dependencies = [
  "js-sys",
+ "oxoffice-layout",
  "oxoffice-pdf",
  "oxoffice-xlsx",
  "wasm-bindgen",

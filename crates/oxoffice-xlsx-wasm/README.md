@@ -21,6 +21,12 @@ each release attaches it. See
 [specs/2026-12-01-javascript-package-and-demo.md](../../specs/2026-12-01-javascript-package-and-demo.md).
 The crate is deliberately unpublished to crates.io.
 
+## Fonts
+
+The module is built without the bundled fonts (`oxoffice-layout` without its `bundled-fonts` feature). They are
+files of the package, loaded once for every format by `loadFonts()` from `oxoffice/fonts`, which calls the
+module's `registerFonts`; a render before that throws an `Error` that says so.
+
 ## Relationship
 
 The wrapper owns a real `oxoffice_xlsx::Workbook` and only calls its facade;
@@ -30,8 +36,10 @@ an error reaches JavaScript as an `Error` with the facade's message.
 
 ```javascript
 import init, { WasmWorkbook } from "oxoffice/xlsx";
+import { loadFonts } from "oxoffice/fonts";
 
 await init();
+await loadFonts(); // the fonts are not in the module: a render needs them
 const book = new WasmWorkbook();
 book.setValue("Sheet1", "A1", 40);
 book.setFormula("Sheet1", "A2", "A1+2");

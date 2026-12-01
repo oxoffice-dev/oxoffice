@@ -14,7 +14,7 @@ categories = ["parser-implementations"]
 publish = true
 
 [features]
-default = ["render", "system-fonts"]
+default = ["render", "system-fonts", "bundled-fonts"]
 # Render a workbook to PDF and PNG; a build that must not carry the render
 # leaves it off, as oxoffice-pptx does.
 render = [
@@ -25,6 +25,7 @@ render = [
     "dep:oxoffice-xlsx-layout",
 ]
 system-fonts = ["oxoffice-layout?/system-fonts"]
+bundled-fonts = ["oxoffice-layout?/bundled-fonts"]
 agile-encryption = ["oxoffice-opc/agile-encryption"]
 digital-signatures = ["oxoffice-opc/digital-signatures"]
 

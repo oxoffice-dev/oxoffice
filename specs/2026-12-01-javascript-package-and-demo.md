@@ -31,9 +31,11 @@ What running one showed (the first end-to-end run of this work):
   panics on `wasm32-unknown-unknown`. A workbook edit that touched a formula
   would have aborted the module. The same class in the Word facade (a tracked
   change stamped with the time) already refuses with a message instead.
-- The bundled fonts (9.0 MiB of TrueType, 4.6 MiB gzipped) are part of every
-  module that renders. They are most of what the modules weigh (see the size
-  budget).
+- The bundled fonts (9.0 MiB of TrueType, 4.6 MiB gzipped) were compiled
+  into every module that renders. They were most of what the modules weigh,
+  and the three formats carried three copies. The fonts are now one shared
+  asset of the package (see the fonts section); the first pull request left
+  them in the modules, the second moved them out.
 
 ## Decision
 
@@ -46,18 +48,26 @@ One npm package, `oxoffice`, version of the workspace (`0.12.0` is
 oxoffice/
   package.json   name, version, "type": "module", exports, engines
   README.md  LICENSE  NOTICE
-  docx/  index.js  index.d.ts  index_bg.wasm  index_bg.wasm.d.ts  node.js  node.d.ts
+  docx/  index.js  index.d.ts  node.js  node.d.ts  glue.js  glue.d.ts  glue_bg.wasm  glue_bg.wasm.d.ts
   pptx/  (the same)
   xlsx/  (the same)
+  fonts/  index.js  index.d.ts  node.js  node.d.ts  core.js  manifest.json  *.ttf  LICENSE-*  NOTICE-*
 ```
 
-`exports` has three subpaths, `oxoffice/docx`, `oxoffice/pptx` and
-`oxoffice/xlsx`, each with conditions `types`, `node` and `default`, and the
-three `.wasm` files (`oxoffice/docx/index_bg.wasm`, ...) for a user who wants
-to fetch the module by hand. There is no root export: a user imports the
-formats they use, and only those `.wasm` files are fetched. Each module is
-independent: Word, PowerPoint and Excel never share code at runtime, as the
-dependency rule of `docs/ARCHITECTURE.md` says of the crates.
+`exports` has four subpaths, `oxoffice/docx`, `oxoffice/pptx`, `oxoffice/xlsx`
+and `oxoffice/fonts`, each with conditions `types`, `node` and `default`, and
+the three `.wasm` files (`oxoffice/docx/glue_bg.wasm`, ...) and the font
+manifest for a user who wants to fetch them by hand. There is no root export:
+a user imports the formats they use, and only those `.wasm` files are fetched.
+Each module is independent: Word, PowerPoint and Excel never share code at
+runtime, as the dependency rule of `docs/ARCHITECTURE.md` says of the crates;
+what they share is the font files, as data.
+
+`glue.js` is what `wasm-bindgen` writes; `index.js` and `node.js` are four
+files of `scripts/js_package/format/` that every format shares (they name
+nothing of the format): the entry a user imports, which starts the module and
+offers it to the font loader. The font entries are the files of
+`scripts/js_package/fonts/`.
 
 TypeScript types come from wasm-bindgen (`index.d.ts`), nothing is written by
 hand. Where wasm-bindgen cannot say it (a `Vec<Vec<u8>>`, a value that is a
@@ -67,14 +77,14 @@ number, a text, a boolean or null) the binding names the type with
 ### The wasm-bindgen target
 
 `wasm-bindgen --target web`, one build of each module for every runtime. The
-generated module exports an `init` function (the default export) that loads
-the `.wasm` from `new URL("index_bg.wasm", import.meta.url)`, which browsers,
+generated module (`glue.js`) exports an `init` function that loads the `.wasm`
+from `new URL("glue_bg.wasm", import.meta.url)`, which browsers,
 `<script type="module">` and bundlers (Vite was built with it for this spec:
 it emits the `.wasm` as an asset and only for the formats imported) all
 understand.
 
 Node.js cannot `fetch` a `file:` URL, so the `node` export condition points
-to `node.js`, six lines: it reads `index_bg.wasm` next to it with
+to `node.js`, six lines: it reads `glue_bg.wasm` next to it with
 `readFileSync`, calls `initSync` with the bytes, and re-exports the module.
 `init()` is idempotent, so `await init()` is written the same way everywhere
 and does nothing in Node.js, where the module is ready when it is imported.
@@ -145,6 +155,50 @@ the same PDF and images everywhere; a character no bundled font has (most
 Chinese, Japanese and Korean text) is drawn as an empty box, which the facade
 names in its diagnostics (not yet exposed to JS).
 
+### The fonts
+
+The 33 bundled font files (9.0 MiB, the same set as the native build) are the
+files of the package's `fonts/` folder, listed in order in `fonts/manifest.json`
+(`{ "fonts": [{ "family", "file", "bytes" }] }`), and the three modules are
+built without them.
+
+- **Rust.** `oxoffice-layout` has a `bundled-fonts` feature, on by default
+  (the facades, the CLI and Python forward it in their defaults), that compiles
+  the fonts in as before: a native build and its tests are unchanged. The one
+  list of the fonts is the `bundled_font_files!` table of
+  `bundled_fonts.rs`, which gives both the embedded data and the
+  `BUNDLED_FONT_FILES` list a build without the feature is given its files by
+  (a test checks the embedded bytes against the files, in order, and that every
+  file is listed). Without the feature, `register_bundled_fonts(fonts)` gives
+  the build `(family, bytes)` in that order, once, after parsing each face; it
+  feeds `bundled_font_data()`, which feeds the one font database
+  (`bundled_font_database()`) the embedded fonts feed, so a render with
+  registered fonts is the render with embedded ones, the same face order and
+  the same bytes. Before that, `FontManager::new_deterministic` refuses with a
+  message that names `register_bundled_fonts`. The wasm bindings do not enable
+  the feature (`cargo tree` shows it nowhere in their graph) and each exports
+  `registerFonts(families, fonts)`. The one face that stays in the modules is
+  Liberation Sans Regular (0.35 MiB), compiled into `oxoffice-pdf` for the
+  fillable PDF forms it types with.
+- **JavaScript.** `oxoffice/fonts` exports `loadFonts()`: it reads the manifest
+  and the files once (a browser fetches them by URLs relative to the module,
+  Node.js reads them from the disk; the `node` export condition picks which),
+  keeps the bytes, and hands them to every format module that has started, or
+  starts later (the format entry registers itself with the loader when `init`
+  has run). Each module takes its own copy into its memory, so the fonts weigh
+  what they did, once for each format in use, but are downloaded once.
+- **A render needs the fonts, and says so.** The render calls of a module
+  (`toPdf`, `pageCount`, `renderPage`, `renderAllPages`) throw an `Error`
+  `the fonts are not loaded: call \`await loadFonts()\` from "oxoffice/fonts"
+  before the first render` when `loadFonts()` has not finished. They cannot
+  load the fonts themselves: a render is a synchronous call, a fetch is not.
+  Opening, editing, reading, saving and the conversions that need no
+  layout (Markdown, HTML, CSV, text) never need the fonts and never load them.
+  An application that renders calls `await loadFonts()` once at start, or
+  before its first render, and a demo can show a progress bar for it.
+- The fonts keep their licences: `fonts/` carries the `LICENSE-*` and
+  `NOTICE-*` files of the folder they come from.
+
 ### The clock
 
 The calculation takes a clock it can read where the platform has none:
@@ -160,38 +214,41 @@ explicit `CalcOptions::now` or `seed` still wins. The smoke test checks that
 Measured on this commit with `scripts/build_js_package.py`: the `wasm` cargo
 profile (the release profile, `opt-level = "z"`, fat LTO, one codegen unit,
 symbols stripped), `wasm-bindgen --target web`, `wasm-opt -Oz` (binaryen 132
-from npm; the speed below is a native Linux Node.js 26 run).
+from npm; the speed below is a native Linux Node.js 26 run). The fonts are the
+files of `fonts/`, each gzipped on its own as a server sends it.
 
-| Module | raw | gzip | of which code | of which data (fonts 9.0 MiB) | budget raw / gzip |
-| --- | --- | --- | --- | --- | --- |
-| `docx` | 20.03 MiB | 9.96 MiB | 7.7 MiB | 12.3 MiB | 21 / 10.5 MiB |
-| `pptx` | 16.75 MiB | 8.72 MiB | 4.3 MiB | 12.5 MiB | 17.5 / 9 MiB |
-| `xlsx` | 15.94 MiB | 8.41 MiB | 4.1 MiB | 11.9 MiB | 16.5 / 8.8 MiB |
+| | raw | gzip | budget raw / gzip | before (fonts in the module) |
+| --- | --- | --- | --- | --- |
+| `docx` module | 11.27 MiB | 5.34 MiB | 11.5 / 5.5 MiB | 20.03 / 9.96 MiB |
+| `pptx` module | 7.98 MiB | 4.10 MiB | 8.2 / 4.3 MiB | 16.75 / 8.72 MiB |
+| `xlsx` module | 7.18 MiB | 3.79 MiB | 7.4 / 4.0 MiB | 15.94 / 8.41 MiB |
+| `fonts/` (shared, once) | 9.01 MiB | 4.62 MiB | 9.2 / 4.8 MiB | in each module |
 
-The package tarball is 28.5 MB (the three modules gzipped together, once; 55 MB unpacked). The workbook module grew by 2.3 MiB of data (13.64 to 15.94 MiB raw) when this branch was rebased onto the right-to-left render of the workbook; the cause was not investigated here.
+The package tarball is 18.7 MB, 37 MB unpacked (it was 28.5 MB and 55 MB: the
+fonts are in it once, not three times). A page that imports one format
+downloads that module and, at its first render, the fonts: Word 20.3 MiB
+raw and 10.0 MiB gzipped in all (the same as before), PowerPoint 17.0 and
+8.7, Excel 16.2 and 8.4. What changed is what is shared and what is not
+loaded: a page that edits and never renders downloads the module alone (Word
+5.3 MiB gzipped, Excel 3.8), two formats share one copy of the fonts, and the
+browser caches the fonts per version, apart from the modules. The workbook
+module grew by 2.3 MiB of data between the two pull requests, with the
+right-to-left render of the workbook that came into `main`; the cause was not
+investigated here.
 
-These are large, and the budget says so: it is the ceiling of today, so that
-the build fails when a change makes a module bigger, not a size we call
-acceptable. The weight is the data, not the code: the bundled fonts are 9.0
-MiB raw and 4.6 MiB gzipped in every module that renders, and TrueType
-barely compresses. A page that imports one format downloads that one module
-once (the browser caches it per version), and an application that bundles it
-pays the same.
+The budget is the ceiling of today, so that the build fails when a change
+makes a module or the fonts bigger. What is left in a module is mostly code
+(4.0 to 7.8 MiB, and 3.1 to 3.7 MiB of data), and the fonts are TrueType,
+which barely compresses.
 
-What is done when a module is over its budget, in this order, each a pull
-request of its own, none in this one:
+What is done when something is over its budget, in this order, each a pull
+request of its own:
 
-1. **Fonts out of the module, fetched on demand.** The facades already take
-   caller fonts (`to_pdf_with_fonts` and the like); the module drops the
-   bundled set and the JS side loads the families a document uses from files
-   next to the module (`oxoffice/fonts/*.ttf`), once. This takes about 9.0 MiB
-   raw and 4.6 MiB gzipped out of each module (Excel to about 4.6 and 2.0
-   MiB, Word 11 and 5.3, PowerPoint 7.7 and 4.1) and is the one change that
-   matters.
-2. **Fonts subset.** Keep the Latin, Greek and Cyrillic ranges of the
+1. **Fonts subset.** Keep the Latin, Greek and Cyrillic ranges of the
    Office-compatible families; the Arabic, Devanagari and Thai faces (2.2
-   MiB) load lazily as in 1.
-3. **Features off.** The Word module without HTML and Markdown (`pulldown-cmark`,
+   MiB) load only for a document that needs them. The manifest can then name
+   the files a script needs.
+2. **Features off.** The Word module without HTML and Markdown (`pulldown-cmark`,
    `scraper`), the line breaker without the CJK dictionary, fewer hyphenation
    languages; each measured before it is taken.
 
@@ -213,7 +270,16 @@ slow.
   open a small file, edit it, read it back, save it, open the saved bytes,
   render to PDF (it starts with `%PDF`) and to page images (PNG), and
   check the errors that matter (a corrupt file, an unknown sheet, a page
-  past the end). A browser check, if it is cheap, is the demo's.
+  past the end). It also checks the fonts: nothing reads a font file until
+  `loadFonts()`, however a file is opened, edited and saved, and every render
+  says it needs them; `loadFonts()` called three times reads the manifest and
+  each font file once, for the three formats; and, given a native `oxoffice`
+  executable (`--reference-cli`, from `cargo build -p oxoffice-cli`, which has
+  the fonts embedded), the PDF of each format is byte for byte the PDF that
+  executable makes with `--bundled-fonts-only` for the same file. A second
+  script, `scripts/js_package_smoke_browser.mjs`, runs the browser entries
+  (the default export condition) in Node.js with a `fetch` that serves the
+  package, and counts the fetches. A real browser check is the demo's.
 - The release attaches the tarball and publishes the same `package` folder
   under the Pages site, in a folder per version (PR 3 fixes the path), so a
   page imports `.../v<version>/xlsx/index.js` from its URL with no install.
@@ -228,13 +294,14 @@ slow.
 - `npm publish`. Publishing the same tarball later is one command, only if
   people ask.
 - A JavaScript API beyond the bindings, TypeScript source, a CommonJS entry.
-- Fonts out of the modules (a follow-up above), diagnostics from a render,
-  password-protected files, signatures, comparison, the CLI's other commands.
+- Fonts split in their own npm package (only if npm publishing ever needs
+  it), fonts fetched by script, diagnostics from a render, password-protected
+  files, signatures, comparison, the CLI's other commands.
 - A "What it does" row in the README: it comes with the demo and the release.
 
 ## Plan
 
-Three pull requests, in this order.
+Four pull requests, in this order (the first is merged).
 
 1. **This one**: the spec; `oxoffice-xlsx-wasm`; the Word and PowerPoint
    bindings to the same surface (the PowerPoint `render` feature on by
@@ -242,9 +309,15 @@ Three pull requests, in this order.
    test. Checked by the smoke test, `cargo check --target
    wasm32-unknown-unknown` of the three crates (CI, now with the new crate)
    and clippy in both profiles.
-2. **The demo page**: open or make a file in the browser, edit it, render it,
+2. **The shared fonts**: the fonts leave the three modules and become the
+   `oxoffice/fonts` asset (the `bundled-fonts` feature of `oxoffice-layout`,
+   `register_bundled_fonts`, `loadFonts()`), the sizes and budgets above, and
+   the smoke checks of the fonts. Checked by the layout tests with and without
+   the feature, the native render tests, the wasm checks, and the smoke test
+   against a native build.
+3. **The demo page**: open or make a file in the browser, edit it, render it,
    download it, from the Pages build.
-3. **The workflows**: build and deploy Pages per release, attach the tarball,
+4. **The workflows**: build and deploy Pages per release, attach the tarball,
    run the smoke test in the release and, if cheap, in a browser.
 
 ## Links

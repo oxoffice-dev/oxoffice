@@ -20,7 +20,7 @@ default = []
 extension-module = ["pyo3/extension-module"]
 
 [dependencies]
-oxoffice-cli = { workspace = true, features = ["system-fonts"] }
+oxoffice-cli = { workspace = true, features = ["system-fonts", "bundled-fonts"] }
 oxoffice-docx-py = { workspace = true }
 oxoffice-pptx-py = { workspace = true }
 oxoffice-xlsx-py = { workspace = true }

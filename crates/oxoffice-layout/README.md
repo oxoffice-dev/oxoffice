@@ -39,3 +39,5 @@ assert_eq!((accent.r, accent.g, accent.b), (0.2, 0.4, 0.8));
 ```
 
 Add `oxoffice-layout = { version = "0.1.0", default-features = false }` to your dependencies. Enable the default `system-fonts` feature only when host font discovery is intended.
+
+The bundled fonts are compiled in by the default `bundled-fonts` feature. With `default-features = false` and without that feature, a build has none until it is given them with `bundled_fonts::register_bundled_fonts` (the files of `fonts/`, in the order of `BUNDLED_FONT_FILES`): the WebAssembly modules of the JavaScript package do that, so that the three formats share one copy.

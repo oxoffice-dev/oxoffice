@@ -3,10 +3,24 @@
 // saved bytes, and render it to a PDF and to page images. Plain Node.js, no test framework.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fsPromises from "node:fs/promises";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import initDocx, { WasmDocument } from "oxoffice/docx";
+import { loadFonts } from "oxoffice/fonts";
 import initPptx, { WasmPresentation } from "oxoffice/pptx";
 import initXlsx, { WasmWorkbook } from "oxoffice/xlsx";
+
+// What the font loader reads: the manifest and the font files, from the package's fonts/ folder.
+const fontReads = [];
+const readFile = fsPromises.readFile;
+fsPromises.readFile = (file, ...rest) => {
+  if (String(file).includes("/fonts/")) fontReads.push(String(file));
+  return readFile.call(fsPromises, file, ...rest);
+};
 
 const PNG = [0x89, 0x50, 0x4e, 0x47];
 const isPdf = (bytes) => bytes instanceof Uint8Array && new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-";
@@ -23,6 +37,55 @@ await initDocx();
 await initDocx();
 await initPptx();
 await initXlsx();
+
+// The fonts are not in the modules: they load when asked, and only a render needs them.
+check("a file is opened, edited, read and saved without fonts, and a render says that it needs them", () => {
+  const needFonts = (error) =>
+    error instanceof Error && !(error instanceof WebAssembly.RuntimeError) && /the fonts are not loaded: call `await loadFonts\(\)`/.test(error.message);
+
+  const doc = new WasmDocument();
+  doc.addParagraph("No fonts needed");
+  doc.addTable(1, 1);
+  assert.match(doc.getText(), /No fonts needed/);
+  assert.match(doc.toMarkdown(), /No fonts needed/);
+  assert.match(doc.toHtml(), /No fonts needed/);
+  assert.ok(WasmDocument.fromBytes(doc.toBytes()).paragraphCount() >= 1);
+  assert.throws(() => doc.toPdf(), needFonts);
+  assert.throws(() => doc.pageCount(), needFonts);
+  assert.throws(() => doc.renderPage(0, 72), needFonts);
+  assert.throws(() => doc.renderAllPages(72), needFonts);
+
+  const deck = new WasmPresentation();
+  deck.addSlide(deck.layoutCount() - 1);
+  deck.addTextBox(0, "No fonts needed", 1, 1, 6, 1);
+  assert.match(WasmPresentation.fromBytes(deck.toBytes()).getText(), /No fonts needed/);
+  assert.throws(() => deck.toPdf(), needFonts);
+  assert.throws(() => deck.renderPage(0, 72), needFonts);
+  assert.throws(() => deck.renderAllPages(72), needFonts);
+
+  const book = new WasmWorkbook();
+  book.setValue("Sheet1", "A1", 1);
+  book.setFormula("Sheet1", "A2", "A1+1");
+  book.recalculate();
+  assert.equal(WasmWorkbook.fromBytes(book.toBytes()).getValue("Sheet1", "A2"), 2);
+  assert.match(book.toCsv("Sheet1"), /^1/);
+  assert.throws(() => book.toPdf(), needFonts);
+  assert.throws(() => book.pageCount(), needFonts);
+  assert.throws(() => book.renderPage(0, 72), needFonts);
+  assert.throws(() => book.renderAllPages(72), needFonts);
+
+  assert.deepEqual(fontReads, [], "nothing read a font file");
+});
+
+// The first call loads the fonts, once: the manifest and every font file, for the three formats.
+await Promise.all([loadFonts(), loadFonts()]);
+await loadFonts();
+check("the fonts are read once, for the three formats", () => {
+  const manifest = JSON.parse(readFileSync(new URL(import.meta.resolve("oxoffice/fonts/manifest.json")), "utf8"));
+  assert.ok(manifest.fonts.length > 20, `${manifest.fonts.length} fonts`);
+  assert.equal(fontReads.length, 1 + manifest.fonts.length);
+  assert.equal(new Set(fontReads).size, fontReads.length, "no file twice");
+});
 
 check("docx: make, edit, read, save, open, render", () => {
   const doc = new WasmDocument();
@@ -234,5 +297,54 @@ check("a long document is drawn at a resolution that suits a screen, page after 
   assert.ok(book.pageCount() > 40, `${book.pageCount()} pages`);
   assert.equal(book.renderAllPages(150).length, book.pageCount());
 });
+
+// The fonts come from files, and the render is the render of a build that has them embedded: the PDF the module
+// makes is byte for byte the PDF of the `oxoffice` command line (native, fonts embedded, bundled fonts only) for the
+// same file. Run when OXOFFICE_REFERENCE_CLI names that executable.
+const reference = process.env.OXOFFICE_REFERENCE_CLI;
+if (!reference) {
+  console.log("skip  the PDFs are the PDFs of the build with embedded fonts (no OXOFFICE_REFERENCE_CLI)");
+} else {
+  check("the PDF of each format is the PDF of the build with the fonts embedded", () => {
+    const doc = new WasmDocument();
+    doc.addHeading("Quarterly report", 1);
+    doc.addParagraph("Revenue grew by 12 %, naïve café, Ελληνικά, Привет, שלום, مرحبا.");
+    doc.addBoldParagraph("Bold");
+    doc.addTable(2, 2);
+    doc.setTableCellText(0, 1, 1, "Region");
+
+    const deck = new WasmPresentation();
+    deck.addSlide(deck.layoutCount() - 1);
+    deck.addTextBox(0, "Hello oxoffice, naïve café", 1, 1, 6, 1);
+
+    const book = new WasmWorkbook();
+    book.setValue("Sheet1", "A1", 40);
+    book.setValue("Sheet1", "B1", "total, Ελληνικά");
+    book.setFormula("Sheet1", "A2", "A1*2");
+    book.recalculate();
+
+    const dir = mkdtempSync(path.join(os.tmpdir(), "oxoffice-reference-"));
+    const cases = [
+      ["docx", doc.toBytes(), (bytes) => WasmDocument.fromBytes(bytes).toPdf()],
+      ["pptx", deck.toBytes(), (bytes) => WasmPresentation.fromBytes(bytes).toPdf()],
+      ["xlsx", book.toBytes(), (bytes) => WasmWorkbook.fromBytes(bytes).toPdf()],
+    ];
+    for (const [format, bytes, toPdf] of cases) {
+      const input = path.join(dir, `reference.${format}`);
+      const output = path.join(dir, `reference-${format}.pdf`);
+      writeFileSync(input, bytes);
+      execFileSync(reference, [format, "convert", input, "--to", "pdf", "-o", output, "--bundled-fonts-only", "--force"], { stdio: "pipe" });
+      const native = readFileSync(output);
+      const module = Buffer.from(toPdf(bytes));
+      assert.ok(native.length > 1000 && module.length > 1000, `${format}: a PDF with text`);
+      let at = 0;
+      while (at < native.length && at < module.length && native[at] === module[at]) at++;
+      assert.ok(
+        native.equals(module),
+        `${format}: the PDF of the module (${module.length} bytes) is not the PDF of the native build (${native.length} bytes), first different at byte ${at}`,
+      );
+    }
+  });
+}
 
 console.log("the packed package works in Node.js", process.version);

@@ -5,9 +5,12 @@
 It compiles the three binding crates (`crates/oxoffice-{docx,pptx,xlsx}-wasm`) for `wasm32-unknown-unknown`, runs
 `wasm-bindgen --target web` on each, shrinks the module with `wasm-opt`, and writes the package into DIR/package
 (`target/js-package` by default): the subpath exports `oxoffice/docx`, `oxoffice/pptx` and `oxoffice/xlsx`, each with
-its own `.wasm` loaded on demand, the TypeScript types, a README, the licence, and a `package.json` whose version is
-the workspace's. Then `npm pack` writes `oxoffice-<version>.tgz` into DIR and the script prints the size of every
-module, raw and gzipped, against its budget (specs/2026-12-01-javascript-package-and-demo.md).
+its own `.wasm` loaded on demand, `oxoffice/fonts` with the font files the three share (the modules are built without
+them, `oxoffice-layout` without its `bundled-fonts` feature) and the manifest that lists them in order, the
+TypeScript types, a README, the licence, and a `package.json` whose version is the workspace's. The entries that tie
+them together are the files of scripts/js_package/. Then `npm pack` writes `oxoffice-<version>.tgz` into DIR and the
+script prints the size of every module and of the fonts, raw and gzipped, against their budgets
+(specs/2026-12-01-javascript-package-and-demo.md).
 
 The tools it needs on PATH: cargo with the `wasm32-unknown-unknown` target, `wasm-bindgen` of exactly the version in
 Cargo.lock (`cargo install wasm-bindgen-cli --version X --locked`), `wasm-opt` (binaryen; unless --no-opt) and `npm`.
@@ -27,8 +30,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 FORMATS = ("docx", "pptx", "xlsx")
 
-# The size a module may reach, in MiB, raw and gzipped, by the spec; over it, the script fails.
-BUDGET_MIB = {"docx": (21.0, 10.5), "pptx": (17.5, 9.0), "xlsx": (16.5, 8.8)}
+# The size a module may reach, in MiB, raw and gzipped, by the spec; over it, the script fails. "fonts" is the
+# folder of font files, each gzipped on its own as a server sends it.
+BUDGET_MIB = {"docx": (11.5, 5.5), "pptx": (8.2, 4.3), "xlsx": (7.4, 4.0), "fonts": (9.2, 4.8)}
+
+JS = ROOT / "scripts" / "js_package"
+LAYOUT_FONTS = ROOT / "crates" / "oxoffice-layout" / "fonts"
+BUNDLED_FONTS_SOURCE = ROOT / "crates" / "oxoffice-layout" / "src" / "bundled_fonts.rs"
 
 # The binaryen the sizes of the spec were measured with.
 WASM_OPT_VERSION = "132"
@@ -44,111 +52,6 @@ WASM_OPT_FLAGS = [
     "--enable-reference-types",
 ]
 
-# The Node entry: it starts the module at once, from the bytes next to it, so that `await init()` is a no-op there
-# and the same code runs in Node and in a browser. A browser takes the default entry (index.js), which fetches the
-# module by a URL relative to itself, as bundlers and `<script type="module">` both understand.
-NODE_ENTRY = """\
-import {{ readFileSync }} from "node:fs";
-import {{ initSync }} from "./index.js";
-
-initSync({{ module: readFileSync(new URL("./index_bg.wasm", import.meta.url)) }});
-
-export * from "./index.js";
-export {{ default }} from "./index.js";
-"""
-
-NODE_TYPES = """\
-export * from "./index.js";
-export {{ default }} from "./index.js";
-"""
-
-README = """\
-# oxoffice
-
-Word, PowerPoint and Excel files in the browser and in Node.js, from WebAssembly built from the Rust library: open
-or make a file, edit it, read it, render it to PDF or to one image per page, and save it. Nothing leaves the machine.
-
-oxoffice is not published to npm. Each release attaches this package as a file; install it by its URL:
-
-```sh
-npm install https://github.com/oxoffice-dev/oxoffice/releases/download/v{version}/oxoffice-{version}.tgz
-```
-
-(`pnpm add`, `yarn add` and `bun add` take the same URL.)
-
-Each format is its own module, loaded when you import it: `oxoffice/docx`, `oxoffice/pptx` and `oxoffice/xlsx`.
-Import only the ones you use, and only their `.wasm` file is fetched. Every module exports an `init` function (the
-default export), and a class: `WasmDocument`, `WasmPresentation` or `WasmWorkbook`. Call `await init()` once before
-the first use; in Node.js it does nothing, the module is ready when imported. Every call can throw an `Error` whose
-message says what the file or the call got wrong.
-
-Rendering uses the fonts bundled in the module, never the system's: the same file gives the same PDF and images on
-every machine, and a character no bundled font has (most Chinese, Japanese and Korean text) is drawn as an empty
-box.
-
-## Word
-
-```js
-import init, {{ WasmDocument }} from "oxoffice/docx";
-
-await init();
-const doc = new WasmDocument(); // or WasmDocument.fromBytes(bytes)
-doc.addHeading("Quarterly report", 1);
-doc.addParagraph("Revenue grew by {{growth}}.");
-doc.replacePlaceholder("{{growth}}", "12 %");
-doc.addTable(2, 2);
-doc.setTableCellText(0, 0, 0, "Region");
-
-doc.getText(); // the text of the document
-const pdf = doc.toPdf(); // Uint8Array
-const png = doc.renderPage(0, 150); // page 0 as a PNG, 150 dpi
-const docx = doc.toBytes();
-```
-
-## PowerPoint
-
-```js
-import init, {{ WasmPresentation }} from "oxoffice/pptx";
-
-await init();
-const deck = new WasmPresentation(); // or WasmPresentation.fromBytes(bytes)
-deck.addSlide(6); // from the layout at index 6 (see layoutCount, layoutName)
-deck.addTextBox(0, "Hello", 1, 1, 6, 1); // slide, text, left, top, width, height in inches
-
-deck.slideText(0);
-const pdf = deck.toPdf();
-const pngs = deck.renderAllPages(96); // an array of Uint8Array, one per slide
-const pptx = deck.toBytes();
-```
-
-## Excel
-
-```js
-import init, {{ WasmWorkbook }} from "oxoffice/xlsx";
-
-await init();
-const book = new WasmWorkbook(); // or WasmWorkbook.fromBytes(bytes)
-book.setValue("Sheet1", "A1", 40);
-book.setValue("Sheet1", "A2", 2);
-book.setFormula("Sheet1", "A3", "SUM(A1:A2)");
-book.recalculate();
-
-book.getValue("Sheet1", "A3"); // 42
-const pdf = book.toPdf();
-const pngs = book.renderAllPages(96);
-const xlsx = book.toBytes();
-```
-
-## In a browser
-
-A bundler such as Vite finds the `.wasm` file by the URL the module builds from its own; with Vite, leave the
-package out of dependency pre-bundling (`optimizeDeps: {{ exclude: ["oxoffice"] }}`). From a page with no bundler,
-import the module from a URL that sends CORS headers, such as the versioned build on the project's GitHub Pages site.
-
-Licence: MIT. See LICENSE and NOTICE.
-"""
-
-
 def run(command, **kwargs):
     print("+", " ".join(str(part) for part in command), flush=True)
     subprocess.run(command, check=True, **kwargs)
@@ -158,6 +61,18 @@ def workspace_version():
     text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
     section = re.search(r"^\[workspace\.package\]\n(.*?)(?=^\[)", text, re.S | re.M)
     return re.search(r'^version\s*=\s*"([^"]+)"', section.group(1), re.M).group(1)
+
+
+def bundled_font_files():
+    """The (family, file) of every bundled font, in the order of `bundled_font_files!` in oxoffice-layout, which is the
+    order the font database is built in; the layout crate's tests check the list against the folder."""
+    source = BUNDLED_FONTS_SOURCE.read_text(encoding="utf-8")
+    block = source[source.index("bundled_font_files! {") :]
+    block = block[: block.index("\n}\n")]
+    fonts = re.findall(r'\("([^"]+)",\s*"([^"]+\.ttf)"\)', block)
+    if not fonts:
+        sys.exit(f"no font found in {BUNDLED_FONTS_SOURCE}")
+    return fonts
 
 
 def locked_wasm_bindgen():
@@ -222,25 +137,47 @@ def main():
     for fmt in FORMATS:
         folder = package / fmt
         built = ROOT / "target" / "wasm32-unknown-unknown" / "wasm" / f"oxoffice_{fmt}_wasm.wasm"
-        run(["wasm-bindgen", "--target", "web", "--out-dir", folder, "--out-name", "index", built])
-        module = folder / "index_bg.wasm"
+        run(["wasm-bindgen", "--target", "web", "--out-dir", folder, "--out-name", "glue", built])
+        module = folder / "glue_bg.wasm"
         if optimise:
             run(["wasm-opt", *WASM_OPT_FLAGS, module, "-o", module])
-        (folder / "node.js").write_text(NODE_ENTRY.format(), encoding="utf-8")
-        (folder / "node.d.ts").write_text(NODE_TYPES.format(), encoding="utf-8")
+        for name in ("index.js", "index.d.ts", "node.js", "node.d.ts"):
+            shutil.copy(JS / "format" / name, folder / name)
         raw = module.stat().st_size
         sizes[fmt] = (raw, len(gzip.compress(module.read_bytes(), 9)))
 
+    # The fonts the three formats share: the files, their licences, and the manifest, in the order the layout crate
+    # builds its font database in.
+    fonts = package / "fonts"
+    fonts.mkdir()
+    for name in ("core.js", "index.js", "index.d.ts", "node.js", "node.d.ts"):
+        shutil.copy(JS / "fonts" / name, fonts / name)
+    listed = bundled_font_files()
+    on_disk = sorted(path.name for path in LAYOUT_FONTS.glob("*.ttf"))
+    if sorted(file for _, file in listed) != on_disk:
+        sys.exit("the fonts listed in bundled_fonts.rs are not the font files of oxoffice-layout/fonts")
+    for path in [*LAYOUT_FONTS.glob("*.ttf"), *LAYOUT_FONTS.glob("LICENSE-*"), *LAYOUT_FONTS.glob("NOTICE-*")]:
+        shutil.copy(path, fonts / path.name)
+    manifest_fonts = [
+        {"family": family, "file": file, "bytes": (fonts / file).stat().st_size} for family, file in listed
+    ]
+    (fonts / "manifest.json").write_text(json.dumps({"fonts": manifest_fonts}, indent=1) + "\n", encoding="utf-8")
+    sizes["fonts"] = (
+        sum(font["bytes"] for font in manifest_fonts),
+        sum(len(gzip.compress((fonts / font["file"]).read_bytes(), 9)) for font in manifest_fonts),
+    )
+
     exports = {
-        f"./{fmt}": {
-            "types": f"./{fmt}/index.d.ts",
-            "node": f"./{fmt}/node.js",
-            "default": f"./{fmt}/index.js",
+        f"./{name}": {
+            "types": f"./{name}/index.d.ts",
+            "node": f"./{name}/node.js",
+            "default": f"./{name}/index.js",
         }
-        for fmt in FORMATS
+        for name in (*FORMATS, "fonts")
     }
     for fmt in FORMATS:
-        exports[f"./{fmt}/index_bg.wasm"] = f"./{fmt}/index_bg.wasm"
+        exports[f"./{fmt}/glue_bg.wasm"] = f"./{fmt}/glue_bg.wasm"
+    exports["./fonts/manifest.json"] = "./fonts/manifest.json"
     manifest = {
         "name": "oxoffice",
         "version": version,
@@ -252,10 +189,11 @@ def main():
         "keywords": ["docx", "pptx", "xlsx", "word", "powerpoint", "excel", "wasm", "pdf"],
         "engines": {"node": ">=18"},
         "exports": exports,
-        "files": [*FORMATS, "README.md", "LICENSE", "NOTICE"],
+        "files": [*FORMATS, "fonts", "README.md", "LICENSE", "NOTICE"],
     }
     (package / "package.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    (package / "README.md").write_text(README.format(version=version), encoding="utf-8")
+    readme = (JS / "README.md").read_text(encoding="utf-8").replace("@VERSION@", version)
+    (package / "README.md").write_text(readme, encoding="utf-8")
     for name in ("LICENSE", "NOTICE"):
         shutil.copy(ROOT / name, package / name)
 

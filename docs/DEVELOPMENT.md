@@ -161,6 +161,7 @@ cargo build -p oxoffice-cli               # the `oxoffice` binary
 maturin develop -m crates/oxoffice-py/Cargo.toml   # the Python package, in a venv
 python3 scripts/build_js_package.py       # the JavaScript package: target/js-package/oxoffice-<version>.tgz
 python3 scripts/js_package_smoke.py       # install that tarball in an empty project, run it in Node.js
+                                          # (--reference-cli target/debug/oxoffice also compares the PDFs with the native build)
 ```
 
 - **Exclude the Python crates from `cargo test` on the workspace**
