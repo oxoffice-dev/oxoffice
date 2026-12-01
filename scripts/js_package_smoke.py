@@ -10,8 +10,9 @@ scripts/js_package_smoke_browser.mjs (the browser entries, with a `fetch` that s
 
 It first holds the packed fonts to the native list (cargo run -p oxoffice-layout --example bundled_font_files): the
 manifest names the same files in the same order, and each file is the crate's. With --reference-cli, the path of a native `oxoffice` executable (cargo build -p oxoffice-cli), the first script also
-checks that the PDF of each format is byte for byte the PDF that executable makes with the fonts embedded in it. The
-release workflow runs it on the tarball it is about to attach (specs/2026-12-01-javascript-package-and-demo.md). The
+checks that the PDF of each format is byte for byte the PDF that executable makes with the fonts embedded in it. With
+--native-fonts, a file that example printed earlier is read instead of running it: CI makes it in the job that builds the
+CLI, so the job of the smoke test needs no Rust build (specs/2026-12-01-parallel-javascript-builds.md). The release workflow runs it on the tarball it is about to attach (specs/2026-12-01-javascript-package-and-demo.md). The
 script is Python's standard library only.
 """
 
@@ -27,15 +28,19 @@ ROOT = Path(__file__).resolve().parent.parent
 LAYOUT_FONTS = ROOT / "crates" / "oxoffice-layout" / "fonts"
 
 
-def native_font_list():
-    """The bundled fonts as the native side lists them, `(family, file)` in the order its font database is built in."""
-    out = subprocess.run(
-        ["cargo", "run", "--quiet", "-p", "oxoffice-layout", "--example", "bundled_font_files"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+def native_font_list(listing=None):
+    """The bundled fonts as the native side lists them, `(family, file)` in the order its font database is built in: the
+    output of the example, run here unless `listing` is a file it was written to earlier."""
+    if listing is not None:
+        out = listing.read_text(encoding="utf-8")
+    else:
+        out = subprocess.run(
+            ["cargo", "run", "--quiet", "-p", "oxoffice-layout", "--example", "bundled_font_files"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
     return out, [(font["family"], font["file"]) for font in json.loads(out)["fonts"]]
 
 
@@ -62,6 +67,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("tarball", nargs="?", type=Path, help="the packed package (default: the newest in target/js-package)")
     parser.add_argument("--reference-cli", type=Path, help="a native oxoffice executable to compare the PDFs with")
+    parser.add_argument(
+        "--native-fonts",
+        type=Path,
+        help="the output of `cargo run -p oxoffice-layout --example bundled_font_files`, written earlier (default: run it)",
+    )
     args = parser.parse_args()
     if args.tarball:
         tarball = args.tarball.resolve()
@@ -77,12 +87,14 @@ def main():
         if not args.reference_cli.is_file():
             sys.exit(f"{args.reference_cli} is not a file")
         env["OXOFFICE_REFERENCE_CLI"] = str(args.reference_cli.resolve())
+    if args.native_fonts and not args.native_fonts.is_file():
+        sys.exit(f"{args.native_fonts} is not a file")
 
     with tempfile.TemporaryDirectory(prefix="oxoffice-js-smoke-") as folder:
         project = Path(folder)
         (project / "package.json").write_text('{"name": "smoke", "private": true, "type": "module"}\n', encoding="utf-8")
         subprocess.run(["npm", "install", "--no-audit", "--no-fund", str(tarball)], cwd=project, check=True)
-        listing, expected = native_font_list()
+        listing, expected = native_font_list(args.native_fonts)
         check_font_files(project / "node_modules" / "oxoffice", expected)
         (project / "expected-fonts.json").write_text(listing, encoding="utf-8")
         env["OXOFFICE_EXPECTED_FONTS"] = str(project / "expected-fonts.json")

@@ -133,4 +133,5 @@ dependency bumps and documentation.
 | 2026-12-01 | [Fillable PDF forms: fields in every text box the PDF draws](2026-12-01-docx-pdf-form-fields-in-text-boxes.md) | accepted |
 | 2026-12-01 | [A JavaScript package at every release, and a web demo](2026-12-01-javascript-package-and-demo.md) | accepted |
 | 2026-12-01 | [Workbooks: compact style records, `Style.to_dict()` and `copy_style` from a range](2026-12-01-xlsx-style-records.md) | accepted |
+| 2026-12-01 | [The JavaScript checks of CI: two builds side by side](2026-12-01-parallel-javascript-builds.md) | accepted |
 | 2026-12-01 | [Workbook render: a display locale for separators, short dates and names](2026-12-01-xlsx-render-locale.md) | accepted |
