@@ -378,3 +378,40 @@ def test_a_property_edit_after_removals_that_moved_owners_keeps_each_text_box_ha
     boxes[0].text = "box 1 edited"
     assert [item.text for item in doc.story_items if item.story.kind == "text_box"] == ["box 1 edited", "box 2", "box 3"]
     assert texts(reopened(doc)) == texts(doc)
+
+
+def test_paragraph_text_keeps_an_empty_heading_bookmark_empty_with_its_attributes(tmp_path):
+    # A heading as Google Docs writes it: a table of contents bookmark from before the paragraph to after its text,
+    # an empty `_heading` bookmark with column attributes at its start, a trailing empty run. Google Docs refuses to
+    # open the file once that empty bookmark spans the text.
+    import re
+    import zipfile
+
+    base, google, out = tmp_path / "base.docx", tmp_path / "google.docx", tmp_path / "out.docx"
+    doc = oxdocx.Document()
+    doc.add_paragraph("Old heading")
+    doc.save(base)
+    heading = (
+        '<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_Toc1" w:id="1"/>'
+        '<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/><w:bookmarkEnd w:id="2"/>'
+        '<w:r><w:t>Old heading</w:t></w:r><w:bookmarkEnd w:id="1"/>'
+        '<w:r><w:rPr><w:rtl w:val="false"/></w:rPr></w:r></w:p>'
+    )
+    paragraph = rb"<w:p\b(?:(?!</w:p>).)*Old heading.*?</w:p>"
+    with zipfile.ZipFile(base) as source, zipfile.ZipFile(google, "w") as target:
+        for item in source.infolist():
+            data = source.read(item)
+            if item.filename == "word/document.xml":
+                data = re.sub(paragraph, heading.encode(), data, count=1, flags=re.DOTALL)
+            target.writestr(item, data)
+
+    doc = oxdocx.Document(google)
+    doc.paragraphs[0].text = "New heading"
+    doc.save(out)
+
+    xml = zipfile.ZipFile(out).read("word/document.xml").decode()
+    saved = re.search(r"<w:p\b(?:(?!</w:p>).)*New heading.*?</w:p>", xml, re.DOTALL).group(0)
+    assert re.sub(r'\s+w:rsid\w*="[^"]*"', "", saved) == (
+        '<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/><w:bookmarkEnd w:id="2"/>'
+        '<w:r><w:t>New heading</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>'
+    )

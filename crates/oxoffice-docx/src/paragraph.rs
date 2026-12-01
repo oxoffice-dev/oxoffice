@@ -1030,11 +1030,20 @@ impl<'a> Paragraph<'a> {
     /// [`crate::Document::add_paragraph`] with empty text.
     ///
     /// Comment ranges, bookmarks, permission ranges and footnote and endnote
-    /// marks are kept, wherever they sit in the paragraph. Their starts move
-    /// before the new run, their ends after it, and each comment reference
-    /// and each note mark follows in its own run, so no note loses its mark. A range
-    /// inside the paragraph then covers the new text, and one that crosses the
-    /// paragraph edge keeps its far end, so no anchor loses its partner.
+    /// marks are kept, wherever they sit in the paragraph, each comment
+    /// reference and each note mark in its own run after the text, so no
+    /// note loses its mark. Bookmark markers keep their attributes, such as
+    /// `w:colFirst` and `w:colLast`. Content below is what the new text
+    /// replaces (text, tabs, breaks, symbols, pictures and field characters)
+    /// and note marks, not a run without them. A range around content covers the new text:
+    /// its start moves before the new run and its end after it. A range
+    /// around no content stays empty, as the empty bookmark Google Docs
+    /// writes at the start of each heading or Word's `_GoBack`: before the
+    /// new run when it was before all content, else after it. A range that
+    /// crosses the paragraph edge keeps its far end, so no anchor loses its
+    /// partner. Its near end stays before the new run when it was before all
+    /// content and after it when it was after all content; in between, or in
+    /// a paragraph without content, the range takes in the new text.
     ///
     /// Three cases are rejected, because dropping part of them would leave
     /// the rest of the document unbalanced. One is a paragraph holding the
@@ -1106,46 +1115,51 @@ impl<'a> Paragraph<'a> {
         }
 
         let end = paragraph.runs.len();
-        for id in &anchors.comment_starts {
-            paragraph.comment_ranges.push(CommentRangeMarker::Start {
-                id: *id,
-                run_index: 0,
-                raw_before: 0,
-                has_child_content: false,
-            });
-        }
-        for (id, name) in &anchors.bookmark_starts {
-            if !paragraph.insert_bookmark_start(0, *id, name) {
-                return Err(crate::Error::Other(format!(
-                    "bookmark {name} could not be kept in the paragraph"
-                )));
+        // Before the text, then after it, each side in source order.
+        for leading in [true, false] {
+            let at = if leading { 0 } else { end };
+            for marker in anchors
+                .markers
+                .iter()
+                .filter(|marker| anchors.leads(marker) == leading)
+            {
+                match marker.family {
+                    RangeFamily::Comment => {
+                        let Some(id) = marker.id else { continue };
+                        let raw_before = paragraph
+                            .extra_xml
+                            .iter()
+                            .filter(|(position, _)| *position == at)
+                            .count();
+                        paragraph.comment_ranges.push(if marker.start {
+                            CommentRangeMarker::Start {
+                                id,
+                                run_index: at,
+                                raw_before,
+                                has_child_content: false,
+                            }
+                        } else {
+                            CommentRangeMarker::End {
+                                id,
+                                run_index: at,
+                                raw_before,
+                                has_child_content: false,
+                            }
+                        });
+                    }
+                    RangeFamily::Bookmark => {
+                        if !paragraph.insert_bookmark_marker(at, marker.start, &marker.attributes) {
+                            return Err(crate::Error::Other(format!(
+                                "bookmark {} could not be kept in the paragraph",
+                                marker.id.unwrap_or_default()
+                            )));
+                        }
+                    }
+                    RangeFamily::Permission => {
+                        paragraph.extra_xml.push((at, marker.raw.clone()));
+                    }
+                }
             }
-        }
-        for raw in &anchors.permission_starts {
-            paragraph.extra_xml.push((0, raw.clone()));
-        }
-        for id in &anchors.bookmark_ends {
-            if !paragraph.insert_bookmark_end(end, *id) {
-                return Err(crate::Error::Other(format!(
-                    "bookmark end {id} could not be kept in the paragraph"
-                )));
-            }
-        }
-        for raw in &anchors.permission_ends {
-            paragraph.extra_xml.push((end, raw.clone()));
-        }
-        let raw_before = paragraph
-            .extra_xml
-            .iter()
-            .filter(|(position, _)| *position == end)
-            .count();
-        for id in &anchors.comment_ends {
-            paragraph.comment_ranges.push(CommentRangeMarker::End {
-                id: *id,
-                run_index: end,
-                raw_before,
-                has_child_content: false,
-            });
         }
         for id in &anchors.comment_references {
             let mut reference = CT_R::new("");
@@ -2868,19 +2882,79 @@ impl<'a> Paragraph<'a> {
 ///
 /// Each list keeps source order without repeats, since a text box written
 /// once as an `mc:AlternateContent` choice and once as its fallback holds its
-/// markers twice. Permission markers are kept as their source XML.
+/// markers twice. Permission markers are kept as their source XML, bookmark
+/// markers as their attributes.
 #[derive(Default)]
 struct RangeAnchors {
-    comment_starts: Vec<i32>,
-    comment_ends: Vec<i32>,
     comment_references: Vec<i32>,
     /// Live note marks: whether an endnote, the id, and the custom mark
     /// that follows the reference, if any.
     note_references: Vec<(bool, i32, Option<String>)>,
-    bookmark_starts: Vec<(i32, String)>,
-    bookmark_ends: Vec<i32>,
-    permission_starts: Vec<Vec<u8>>,
-    permission_ends: Vec<Vec<u8>>,
+    /// Range boundaries in source order.
+    markers: Vec<RangeMarker>,
+    /// Run content items [`Paragraph::set_text`] replaces, nested ones
+    /// included.
+    content: usize,
+}
+
+/// Run children that hold what [`Paragraph::set_text`] replaces (text,
+/// tabs, breaks, symbols, pictures, field characters) or writes again after
+/// the new text (note marks, so a `_Ref` bookmark around one still holds
+/// it). A run without them, a comment reference or the note number is not
+/// content.
+const RUN_CONTENT: [&str; 28] = [
+    "footnoteReference",
+    "endnoteReference",
+    "t",
+    "delText",
+    "instrText",
+    "delInstrText",
+    "fldChar",
+    "tab",
+    "ptab",
+    "br",
+    "cr",
+    "sym",
+    "noBreakHyphen",
+    "softHyphen",
+    "drawing",
+    "pict",
+    "object",
+    "contentPart",
+    "ruby",
+    "pgNum",
+    "dayShort",
+    "monthShort",
+    "yearShort",
+    "dayLong",
+    "monthLong",
+    "yearLong",
+    "separator",
+    "continuationSeparator",
+];
+
+/// The kinds of range [`Paragraph::set_text`] keeps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RangeFamily {
+    Comment,
+    Bookmark,
+    Permission,
+}
+
+/// One range boundary found by [`RangeAnchors::scan`].
+struct RangeMarker {
+    family: RangeFamily,
+    start: bool,
+    id: Option<i32>,
+    /// The `w:id` as written, which pairs a start with its end: a
+    /// permission id need not be a number.
+    key: Option<String>,
+    /// Run content items before the marker in source order.
+    content_before: usize,
+    /// Attributes on the element's own prefix, by local name, for a
+    /// bookmark marker; the source XML for a permission marker.
+    attributes: Vec<(String, String)>,
+    raw: Vec<u8>,
 }
 
 /// Tracked-change range markers that [`Paragraph::set_text`] drops with the
@@ -2895,6 +2969,49 @@ const PAIRED_RANGES: [&str; 6] = [
 ];
 
 impl RangeAnchors {
+    /// Record a boundary unless the same one was already seen.
+    fn push_marker(&mut self, marker: RangeMarker) {
+        let known = self.markers.iter().any(|known| {
+            known.family == marker.family
+                && known.start == marker.start
+                && match marker.family {
+                    RangeFamily::Permission => known.raw == marker.raw,
+                    _ => known.key == marker.key,
+                }
+        });
+        if !known {
+            self.markers.push(marker);
+        }
+    }
+
+    /// Whether the marker goes before the new text rather than after it.
+    ///
+    /// Content here is what [`RUN_CONTENT`] lists. A range with both ends in
+    /// the paragraph and content between them covers the new text. A range
+    /// around no content, such as the empty bookmark Google Docs writes at
+    /// the start of a heading or Word's `_GoBack`, stays empty: both ends go
+    /// before the new text when they were before all content, else after it.
+    /// A boundary whose partner lies in another paragraph goes before the
+    /// new text when it was before all content and after it when it was
+    /// after all content, so a range that only touched the paragraph's edge
+    /// does not take in the new text; in between, or in a paragraph without
+    /// content, the range takes in the new text.
+    fn leads(&self, marker: &RangeMarker) -> bool {
+        let partner = self.markers.iter().find(|other| {
+            other.family == marker.family
+                && other.start != marker.start
+                && other.key.is_some()
+                && other.key == marker.key
+        });
+        let before_content = marker.content_before == 0;
+        match partner {
+            Some(partner) if partner.content_before == marker.content_before => before_content,
+            Some(_) => marker.start,
+            None if marker.start => marker.content_before < self.content || self.content == 0,
+            None => before_content && self.content > 0,
+        }
+    }
+
     /// Collect the boundaries from the serialized paragraph, and reject a
     /// paragraph holding part of a field or of a tracked range whose rest lies
     /// in another paragraph.
@@ -2921,6 +3038,8 @@ impl RangeAnchors {
         // mark of the current run whose custom mark text is still to come.
         let mut deleted = 0usize;
         let mut pending_mark: Option<usize> = None;
+        // Open paragraph properties, whose tab stops are not content.
+        let mut properties = 0usize;
         loop {
             let before = reader.buffer_position() as usize;
             let (element, empty) = match reader.read_event_into(&mut buffer) {
@@ -2930,6 +3049,7 @@ impl RangeAnchors {
                     match element.local_name().as_ref() {
                         b"del" | b"moveFrom" => deleted = deleted.saturating_sub(1),
                         b"r" => pending_mark = None,
+                        b"pPr" => properties = properties.saturating_sub(1),
                         _ => {}
                     }
                     buffer.clear();
@@ -2963,7 +3083,8 @@ impl RangeAnchors {
                         .flatten()
                 })
             };
-            let id = attribute(b"id").and_then(|value| value.parse::<i32>().ok());
+            let key = attribute(b"id");
+            let id = key.as_deref().and_then(|value| value.parse::<i32>().ok());
             let push = |list: &mut Vec<i32>| {
                 if let Some(id) = id
                     && !list.contains(&id)
@@ -2978,9 +3099,37 @@ impl RangeAnchors {
             if local != b"t" {
                 pending_mark = None;
             }
+            let marker = |family: RangeFamily,
+                          start: bool,
+                          attributes: Vec<(String, String)>,
+                          raw: Vec<u8>,
+                          content_before: usize| RangeMarker {
+                family,
+                start,
+                id,
+                key: key.clone(),
+                content_before,
+                attributes,
+                raw,
+            };
+            if properties == 0
+                && RUN_CONTENT
+                    .iter()
+                    .any(|name| name.as_bytes() == local.as_slice())
+            {
+                anchors.content += 1;
+            }
             match local.as_slice() {
-                b"commentRangeStart" => push(&mut anchors.comment_starts),
-                b"commentRangeEnd" => push(&mut anchors.comment_ends),
+                b"pPr" if !empty => properties += 1,
+                b"commentRangeStart" | b"commentRangeEnd" if id.is_some() => {
+                    anchors.push_marker(marker(
+                        RangeFamily::Comment,
+                        local == b"commentRangeStart",
+                        Vec::new(),
+                        Vec::new(),
+                        anchors.content,
+                    ));
+                }
                 b"commentReference" => push(&mut anchors.comment_references),
                 b"del" | b"moveFrom" if !empty => deleted += 1,
                 b"footnoteReference" | b"endnoteReference" => {
@@ -3027,16 +3176,38 @@ impl RangeAnchors {
                         anchors.note_references[index].2 = Some(text);
                     }
                 }
-                b"bookmarkEnd" => push(&mut anchors.bookmark_ends),
-                b"bookmarkStart" => {
-                    if let (Some(id), Some(name)) = (id, attribute(b"name"))
-                        && !anchors
-                            .bookmark_starts
-                            .iter()
-                            .any(|(known, _)| *known == id)
-                    {
-                        anchors.bookmark_starts.push((id, name));
-                    }
+                b"bookmarkStart" | b"bookmarkEnd"
+                    if id.is_some()
+                        && (local == b"bookmarkEnd" || attribute(b"name").is_some()) =>
+                {
+                    let attributes = element
+                        .attributes()
+                        .flatten()
+                        .filter(|attribute| {
+                            attribute.key.as_namespace_binding().is_none()
+                                && attribute.key.prefix().map(|prefix| prefix.into_inner())
+                                    == prefix
+                        })
+                        .filter_map(|attribute| {
+                            let value = attribute
+                                .decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Implicit1_0,
+                                    element.decoder(),
+                                )
+                                .ok()?;
+                            let name = std::str::from_utf8(attribute.key.local_name().as_ref())
+                                .ok()?
+                                .to_owned();
+                            Some((name, value.into_owned()))
+                        })
+                        .collect();
+                    anchors.push_marker(marker(
+                        RangeFamily::Bookmark,
+                        local == b"bookmarkStart",
+                        attributes,
+                        Vec::new(),
+                        anchors.content,
+                    ));
                 }
                 b"permStart" | b"permEnd" => {
                     if !empty {
@@ -3050,14 +3221,13 @@ impl RangeAnchors {
                         skipped.clear();
                     }
                     let raw = xml[before..reader.buffer_position() as usize].to_vec();
-                    let list = if local == b"permStart" {
-                        &mut anchors.permission_starts
-                    } else {
-                        &mut anchors.permission_ends
-                    };
-                    if !list.contains(&raw) {
-                        list.push(raw);
-                    }
+                    anchors.push_marker(marker(
+                        RangeFamily::Permission,
+                        local == b"permStart",
+                        Vec::new(),
+                        raw,
+                        anchors.content,
+                    ));
                 }
                 b"fldChar" => match attribute(b"fldCharType").as_deref() {
                     Some("begin") => fields.push(false),
