@@ -1382,6 +1382,22 @@ fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_d
                 more: vec![],
             },
         ),
+        // One inch wide and two tall, so that a layout at the untransposed
+        // extent or a frame that is not transposed leaves the box.
+        (
+            "inline_vertical",
+            format!(
+                r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>{}</w:p>"#,
+                crate::support::text_box_run(91, &text_and_check("inline_vertical"))
+                    .replace(r#"cy="914400""#, r#"cy="1828800""#)
+                    .replace("<wps:bodyPr/>", r#"<wps:bodyPr vert="vert"/>"#)
+            ),
+            Place::Field {
+                turn: 270,
+                drawn: [104.0, 72.0, 177.0, 217.0],
+                more: vec![],
+            },
+        ),
         (
             "nested",
             format!("<w:p>{}</w:p>", tall(&format!("<w:p>{in_line}</w:p>"))),

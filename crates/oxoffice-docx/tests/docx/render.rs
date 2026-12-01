@@ -1458,11 +1458,15 @@ fn glyphs_in(pdf: &Pdf, [left, top, right, bottom]: [f64; 4]) -> Vec<(f64, f64)>
 }
 
 #[test]
-fn text_in_a_vertical_text_box_runs_along_the_box_height_turned_about_it() {
+fn text_in_a_vertical_text_box_wraps_on_the_box_height_and_is_turned_about_it() {
     // Three boxes of 108 by 216 points, side by side: `vert` turns the text
     // a quarter clockwise, `vert270` a quarter counter-clockwise, and a box
-    // with no direction draws its text across.
-    let text = "Along the box";
+    // with no direction draws its text across. The text is long enough to
+    // wrap: across the 93.6 pt between the insets of the width it takes
+    // three lines or more, along the 208.8 pt between those of the height
+    // two. A layout at the untransposed extent gives the turned boxes the
+    // lines of the horizontal one.
+    let text = "Along the box and then on to a second line of it";
     let doc = crate::support::doc_with_body(&format!(
         "<w:p>{}{}{}</w:p>",
         text_box_at(1, text, (72, 100), r#" vert="vert""#),
@@ -1480,43 +1484,69 @@ fn text_in_a_vertical_text_box_runs_along_the_box_height_turned_about_it() {
     for glyphs in [&down, &up, &across] {
         assert_eq!(glyphs.len(), text.chars().count(), "{glyphs:?}");
     }
-    let steps = |glyphs: &[(f64, f64)]| -> Vec<(f64, f64)> {
-        glyphs
-            .windows(2)
-            .map(|pair| (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
-            .collect()
+    // The glyphs of one line, by the coordinate that does not change along
+    // it (x for a turned line, y for a horizontal one).
+    let lines = |glyphs: &[(f64, f64)], fixed: fn(&(f64, f64)) -> f64| -> Vec<Vec<(f64, f64)>> {
+        let mut lines: Vec<Vec<(f64, f64)>> = Vec::new();
+        for glyph in glyphs {
+            match lines.last_mut() {
+                Some(line) if (fixed(&line[0]) - fixed(glyph)).abs() < 0.01 => line.push(*glyph),
+                _ => lines.push(vec![*glyph]),
+            }
+        }
+        lines
     };
-    // Turned clockwise the baseline runs down the page, turned
-    // counter-clockwise up it, and neither moves sideways.
-    assert!(
-        steps(&down).iter().all(|(x, y)| x.abs() < 0.01 && *y > 0.0),
-        "vert runs down: {down:?}"
+    let (down, up, across) = (
+        lines(&down, |glyph| glyph.0),
+        lines(&up, |glyph| glyph.0),
+        lines(&across, |glyph| glyph.1),
     );
-    assert!(
-        steps(&up).iter().all(|(x, y)| x.abs() < 0.01 && *y < 0.0),
-        "vert270 runs up: {up:?}"
-    );
-    assert!(
-        steps(&across)
-            .iter()
-            .all(|(x, y)| *x > 0.0 && y.abs() < 0.01),
-        "horizontal text runs across: {across:?}"
-    );
+    assert_eq!(down.len(), 2, "{down:?}");
+    assert_eq!(up.len(), 2, "{up:?}");
+    assert!(across.len() >= 3, "{across:?}");
+    // Turned clockwise the baseline runs down the page, and the lines pile
+    // up from the right, the side the top of the text faces; turned
+    // counter-clockwise it runs up the page and the lines pile up from the
+    // left. No line is longer than the height between the insets.
+    for (turned, runs_down) in [(&down, true), (&up, false)] {
+        for line in turned {
+            assert!(
+                line.windows(2)
+                    .all(|pair| (pair[1].1 > pair[0].1) == runs_down),
+                "{line:?}"
+            );
+            let (first, last) = (line[0].1, line[line.len() - 1].1);
+            assert!((last - first).abs() < 208.8, "{line:?}");
+        }
+        assert_eq!(turned[0][0].0 > turned[1][0].0, runs_down, "{turned:?}");
+    }
+    for line in &across {
+        assert!(
+            line.windows(2).all(|pair| pair[1].0 > pair[0].0),
+            "{line:?}"
+        );
+    }
 }
 
 #[test]
 fn text_in_a_vertical_text_box_in_line_with_text_is_turned_too() {
-    // A box of one inch at the top left of the text area.
+    // A box of one inch by two at the top left of the text area. Its text is
+    // too long for the 64.8 pt between the insets of its width and fits the
+    // 136.8 pt of its height in one line, so the layout must take the
+    // transposed extent.
+    let text = "Turned text here";
     for (direction, down) in [("vert", true), ("vert270", false)] {
-        let run = crate::support::text_box_run(4, "<w:p><w:r><w:t>Turned</w:t></w:r></w:p>")
-            .replace(
-                "<wps:bodyPr/>",
-                &format!(r#"<wps:bodyPr vert="{direction}"/>"#),
-            );
+        let run =
+            crate::support::text_box_run(4, &format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
+                .replace(r#"cy="914400""#, r#"cy="1828800""#)
+                .replace(
+                    "<wps:bodyPr/>",
+                    &format!(r#"<wps:bodyPr vert="{direction}"/>"#),
+                );
         let doc = crate::support::doc_with_body(&format!("<w:p>{run}</w:p>"));
         let drawing = draw(&doc).expect("the box draws");
-        let glyphs = glyphs_in(&drawing.pdf, [72.0, 72.0, 144.0, 144.0]);
-        assert_eq!(glyphs.len(), "Turned".len(), "{direction}: {glyphs:?}");
+        let glyphs = glyphs_in(&drawing.pdf, [72.0, 72.0, 144.0, 216.0]);
+        assert_eq!(glyphs.len(), text.len(), "{direction}: {glyphs:?}");
         assert!(
             glyphs.windows(2).all(|pair| {
                 let (sideways, along) = (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1);
