@@ -1414,3 +1414,35 @@ fn a_rule_cut_in_two_is_two_rules_and_a_rule_of_another_sheet_is_cut_too() {
         .unwrap();
     assert_eq!(cf(&workbook), ["A3:A6 Sheet1!A4>3", "A1:A2 Sheet1!A1>3"]);
 }
+
+#[test]
+fn an_extension_validation_keeps_the_list_source_its_xm_f_holds_and_it_follows_the_rows_and_columns()
+ {
+    // Excel writes the list of a validation that reads another range in `x14:formula1`, as an `xm:f` inside it.
+    let data = plain_sheet(concat!(
+        r#"<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
+        r#"<x14:dataValidations count="1"><x14:dataValidation type="list"><x14:formula1><xm:f>Sheet1!$A$1:$A$3</xm:f></x14:formula1><xm:sqref>B1:B2</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#
+    ));
+    // (the change, the source after it, the cells it covers after it)
+    let cases: [(&str, &str, &str, &str); 4] = [
+        ("insert_rows", "2", "Sheet1!$A$1:$A$4", "B1:B3"),
+        ("delete_rows", "1", "Sheet1!$A$1:$A$2", "B1"),
+        ("insert_columns", "A", "Sheet1!$B$1:$B$3", "C1:C2"),
+        ("delete_columns", "A", "Sheet1!#REF!", "A1:A2"),
+    ];
+    for (call, span, source, covers) in cases {
+        let mut workbook = crate::support::workbook_with_sheet(&data);
+        let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+        match call {
+            "insert_rows" => sheet.insert_rows(span),
+            "delete_rows" => sheet.delete_rows(span),
+            "insert_columns" => sheet.insert_columns(span),
+            _ => sheet.delete_columns(span),
+        }
+        .unwrap();
+        let root = root_of(&workbook.to_bytes().unwrap(), "Sheet1");
+        let validation = &root.named("dataValidation")[0];
+        assert_eq!(validation.named("f")[0].text, source, "{call} {span}");
+        assert_eq!(validation.named("sqref")[0].text, covers, "{call} {span}");
+    }
+}
