@@ -2461,37 +2461,235 @@ fn a_legacy_form_field_is_filled_and_reset_in_place_in_the_body_and_in_a_header(
     }
 }
 
-#[test]
-fn a_legacy_form_field_in_a_text_box_is_filled_on_the_staged_route() {
-    // A text box's fields are listed after those of the blocks: the call
-    // leaves them to the staged route, which answers as it always did.
-    let field = legacy_field_xml(
-        "Target",
+/// A legacy text field named `name` holding `result`.
+fn text_field(name: &str, result: &str) -> String {
+    legacy_field_xml(
+        name,
         "<w:textInput/>",
         "FORMTEXT",
-        "<w:r><w:t>Old</w:t></w:r>",
-    );
-    let anchored = format!(
-        r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="70" name="Text Box 70"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p>{field}</w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#
-    );
-    let mut doc = doc_with_body(&anchored);
-    let (target, _) = named_legacy_target(&doc);
-    let rule = FormFieldRule {
-        target: target.clone(),
+        &format!("<w:r><w:t>{result}</w:t></w:r>"),
+    )
+}
+
+/// A paragraph holding a DrawingML text box whose content is `content`.
+fn anchored_text_box(content: &str) -> String {
+    format!(
+        r#"<w:p><w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="70" name="Text Box 70"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#
+    )
+}
+
+/// The target of the legacy field named `name` of `doc`.
+fn legacy_target_of(doc: &Document, name: &str) -> FormFieldTarget {
+    let field = doc
+        .legacy_form_fields()
+        .unwrap()
+        .into_iter()
+        .find(|field| field.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("the document has the field {name}"));
+    FormFieldTarget::Legacy {
+        source_part: field.source_part,
+        ordinal: field.ordinal,
+    }
+}
+
+fn legacy_reset_rule(target: FormFieldTarget) -> FormFieldRule {
+    FormFieldRule {
+        target,
         required: false,
         reset: FormResetValue::Value(text("")),
-    };
-    let assignments = [assign(target, text("Ada"))];
-    assert!(
-        doc.fill_form_in_blocks(std::slice::from_ref(&rule), &assignments)
-            .unwrap()
-            .is_none()
+    }
+}
+
+fn legacy_text(value: &str) -> Option<LegacyFormFieldValue> {
+    Some(LegacyFormFieldValue::Text(value.to_owned()))
+}
+
+#[test]
+fn a_legacy_form_field_is_found_among_the_fields_of_its_block() {
+    // "Target" has a field before it in its own block, and "After" one after
+    // it: a wrong place among the fields of the block writes another field.
+    let (other, target, after) = (
+        text_field("Other", "Keep1"),
+        text_field("Target", "Old"),
+        text_field("After", "Keep2"),
     );
-    assert_eq!(doc.fill_form(&[rule], &assignments).unwrap(), [1]);
-    let doc = reopen(&mut doc);
+    let layouts = [
+        (
+            "two fields and a third in one paragraph",
+            format!("<w:p>{other}<w:r><w:t> </w:t></w:r>{target}{after}</w:p>"),
+        ),
+        (
+            "a table cell",
+            format!(
+                r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:p>{other}</w:p></w:tc><w:tc><w:p>{target}</w:p></w:tc></w:tr></w:tbl><w:p>{after}</w:p>"#
+            ),
+        ),
+        (
+            "a block control",
+            format!(
+                r#"<w:sdt><w:sdtPr><w:tag w:val="wrap"/></w:sdtPr><w:sdtContent><w:p>{other}</w:p><w:p>{target}</w:p></w:sdtContent></w:sdt><w:p>{after}</w:p>"#
+            ),
+        ),
+    ];
+    for (layout, xml) in &layouts {
+        let header_text_box = anchored_text_box(&format!("<w:p>{other}{target}</w:p><w:p>{after}</w:p>"));
+        for (place, mut doc) in [
+            ("body", doc_with_body(xml)),
+            ("header", doc_with_raw_header(xml)),
+            ("header text box", doc_with_raw_header(&header_text_box)),
+        ] {
+            if place == "header text box" && *layout != layouts[0].0 {
+                continue;
+            }
+            let label = format!("{layout}, {place}");
+            let target = legacy_target_of(&doc, "Target");
+            let rule = legacy_reset_rule(target.clone());
+            let kept = (legacy_value(&doc, "Other"), legacy_value(&doc, "After"));
+            assert_eq!(
+                kept,
+                (legacy_text("Keep1"), legacy_text("Keep2")),
+                "{label}"
+            );
+
+            let edit = doc
+                .fill_form_in_blocks(std::slice::from_ref(&rule), &[assign(target, text("Ada"))])
+                .unwrap()
+                .unwrap_or_else(|| panic!("{label}: the fill is made in place"));
+            assert_eq!(edit.counts, [1], "{label}");
+            let mut doc = reopen(&mut doc);
+            assert_eq!(legacy_value(&doc, "Target"), legacy_text("Ada"), "{label}");
+            assert_eq!(
+                (legacy_value(&doc, "Other"), legacy_value(&doc, "After")),
+                kept,
+                "{label}: the other fields"
+            );
+
+            doc.reset_form_in_blocks(&[rule])
+                .unwrap()
+                .unwrap_or_else(|| panic!("{label}: the reset is made in place"));
+            let doc = reopen(&mut doc);
+            assert_eq!(legacy_value(&doc, "Target"), legacy_text(""), "{label}");
+            assert_eq!(
+                (legacy_value(&doc, "Other"), legacy_value(&doc, "After")),
+                kept,
+                "{label}: the other fields"
+            );
+        }
+    }
+}
+
+/// `fill_form_in_blocks` leaves the call to the staged route, which answers.
+fn staged_fill(
+    doc: &mut Document,
+    rules: &[FormFieldRule],
+    assignments: &[FormFieldAssignment],
+) -> oxoffice_docx::Result<Vec<usize>> {
+    assert!(
+        doc.fill_form_in_blocks(rules, assignments)
+            .unwrap()
+            .is_none(),
+        "the call takes the staged route"
+    );
+    doc.fill_form(rules, assignments)
+}
+
+#[test]
+fn a_form_call_the_in_place_route_cannot_answer_takes_the_staged_route() {
+    let target_rules = |doc: &Document, name: &str| {
+        let target = legacy_target_of(doc, name);
+        (
+            legacy_reset_rule(target.clone()),
+            assign(target, text("Ada")),
+        )
+    };
+    let inline_control = |tag: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:tag w:val="{tag}"/></w:sdtPr><w:sdtContent><w:r><w:t>Box</w:t></w:r></w:sdtContent></w:sdt>"#
+        )
+    };
+    let control_rule = |tag: &str| prompt(target(tag), false, "");
+
+    // A field of a text box of the body.
+    let mut doc = doc_with_body(&anchored_text_box(&format!(
+        "<w:p>{}</w:p>",
+        text_field("Target", "Old")
+    )));
+    let (rule, assignment) = target_rules(&doc, "Target");
+    assert_eq!(staged_fill(&mut doc, &[rule], &[assignment]).unwrap(), [1]);
     assert_eq!(
-        legacy_value(&doc, "Target"),
-        Some(LegacyFormFieldValue::Text("Ada".to_owned()))
+        legacy_value(&reopen(&mut doc), "Target"),
+        legacy_text("Ada")
+    );
+
+    // A control and a field in the same block.
+    let mut doc = doc_with_body(&format!(
+        "<w:p>{}{}</w:p>",
+        inline_control("name"),
+        text_field("Target", "Old")
+    ));
+    let (rule, assignment) = target_rules(&doc, "Target");
+    let rules = [control_rule("name"), rule];
+    let assignments = [assign(target("name"), text("Bob")), assignment];
+    assert_eq!(staged_fill(&mut doc, &rules, &assignments).unwrap(), [1, 1]);
+    let doc = reopen(&mut doc);
+    assert_eq!(value(&doc, "name"), "Bob");
+    assert_eq!(legacy_value(&doc, "Target"), legacy_text("Ada"));
+
+    // A field of the body and a field of a header in one call.
+    let mut doc = doc_with_body(&format!("<w:p>{}</w:p>", text_field("Target", "Old")));
+    let header = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="{WORD_NS}"><w:p>{}</w:p></w:hdr>"#,
+        text_field("Head", "Old")
+    );
+    doc.set_raw_header_with_images(header.into_bytes(), &[], HdrFtrType::Default);
+    let (body_rule, body_assignment) = target_rules(&doc, "Target");
+    let (head_rule, head_assignment) = target_rules(&doc, "Head");
+    assert_eq!(
+        staged_fill(
+            &mut doc,
+            &[body_rule, head_rule],
+            &[body_assignment, head_assignment]
+        )
+        .unwrap(),
+        [1, 1]
+    );
+    let doc = reopen(&mut doc);
+    assert_eq!(legacy_value(&doc, "Target"), legacy_text("Ada"));
+    assert_eq!(legacy_value(&doc, "Head"), legacy_text("Ada"));
+
+    // A field before a control the call fills, which holds a field.
+    let block_control = |tag: &str, field: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:tag w:val="{tag}"/></w:sdtPr><w:sdtContent><w:p>{field}</w:p></w:sdtContent></w:sdt>"#
+        )
+    };
+    let mut doc = doc_with_body(&format!(
+        "<w:p>{}</w:p>{}",
+        text_field("Target", "Old"),
+        block_control("box", &text_field("Inner", "Old"))
+    ));
+    let (rule, assignment) = target_rules(&doc, "Target");
+    let rules = [control_rule("box"), rule];
+    let assignments = [assign(target("box"), text("Boxed")), assignment];
+    assert_eq!(staged_fill(&mut doc, &rules, &assignments).unwrap(), [1, 1]);
+    let doc = reopen(&mut doc);
+    assert_eq!(value(&doc, "box"), "Boxed");
+    assert_eq!(legacy_value(&doc, "Target"), legacy_text("Ada"));
+
+    // A field inside the control the call fills: the staged route refuses.
+    let mut doc = doc_with_body(&block_control("box", &text_field("Target", "Old")));
+    let (rule, assignment) = target_rules(&doc, "Target");
+    let rules = [control_rule("box"), rule];
+    let assignments = [assign(target("box"), text("Boxed")), assignment];
+    let error = staged_fill(&mut doc, &rules, &assignments).unwrap_err();
+    assert!(
+        error.to_string().contains("overlapping form targets"),
+        "{error}"
+    );
+    assert_eq!(
+        legacy_value(&reopen(&mut doc), "Target"),
+        legacy_text("Old"),
+        "a refused call changes nothing"
     );
 }
 

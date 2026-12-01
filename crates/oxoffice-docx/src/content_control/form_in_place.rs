@@ -118,7 +118,10 @@ impl Document {
             if legacy_headers.iter().any(|(name, _, _)| name == part) {
                 continue;
             }
-            let Ok(Some(found)) = self.header_legacy_form_fields(part) else {
+            // A part that is no header or footer (a note, a comment, a part
+            // the package lacks) is the staged route's; an error reading a
+            // header is the staged route's too, and it is reported.
+            let Some(found) = self.header_legacy_form_fields(part)? else {
                 return Ok(None);
             };
             for (info, default) in &found.fields {
@@ -461,4 +464,84 @@ fn same_legacy_fields(
                     None => same_identity && was.value == now.value,
                 }
             })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LegacyFormFieldInfo, LegacyFormFieldKind, LegacyFormFieldValue};
+
+    fn field(
+        name: &str,
+        kind: LegacyFormFieldKind,
+        value: LegacyFormFieldValue,
+    ) -> LegacyFormFieldInfo {
+        LegacyFormFieldInfo {
+            source_part: String::new(),
+            ordinal: 0,
+            name: Some(name.to_owned()),
+            enabled: true,
+            calculate_on_exit: false,
+            kind,
+            value,
+            choices: Vec::new(),
+        }
+    }
+
+    fn text(value: &str) -> LegacyFormFieldValue {
+        LegacyFormFieldValue::Text(value.to_owned())
+    }
+
+    fn pair(
+        fields: Vec<LegacyFormFieldInfo>,
+    ) -> Vec<(LegacyFormFieldInfo, Option<LegacyFormFieldValue>)> {
+        fields.into_iter().map(|field| (field, None)).collect()
+    }
+
+    type Edit = dyn Fn(&mut Vec<LegacyFormFieldInfo>);
+
+    #[test]
+    fn a_read_back_must_hold_the_same_fields_and_the_values_written() {
+        let kind = LegacyFormFieldKind::TextInput;
+        let before = pair(vec![
+            field("a", kind, text("1")),
+            field("b", kind, text("2")),
+        ]);
+        let writes = [(1, text("new"))];
+        let after = |edit: &Edit| {
+            let mut fields = vec![field("a", kind, text("1")), field("b", kind, text("new"))];
+            edit(&mut fields);
+            pair(fields)
+        };
+        assert!(same_legacy_fields(&before, &after(&|_| {}), &writes));
+        let refused: [(&str, &Edit); 7] = [
+            ("another field's value", &|fields| {
+                fields[0].value = text("x");
+            }),
+            ("the value written", &|fields| {
+                fields[1].value = text("old");
+            }),
+            ("a name", &|fields| {
+                fields[0].name = Some("z".to_owned());
+            }),
+            ("a kind", &|fields| {
+                fields[0].kind = LegacyFormFieldKind::CheckBox;
+            }),
+            ("the list", &|fields| {
+                fields[0].choices.push("x".to_owned());
+            }),
+            ("a field gone", &|fields| {
+                fields.pop();
+            }),
+            ("enabled", &|fields| {
+                fields[0].enabled = false;
+            }),
+        ];
+        for (what, edit) in refused {
+            assert!(
+                !same_legacy_fields(&before, &after(edit), &writes),
+                "{what} is refused"
+            );
+        }
+    }
 }

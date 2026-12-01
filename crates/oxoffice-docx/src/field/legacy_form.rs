@@ -251,7 +251,7 @@ impl Document {
         &self,
         part: &str,
     ) -> Result<Option<StoryLegacyFields>> {
-        let Some((_, kind, xml)) = legacy_story_parts(self)?
+        let Some((_, kind, xml)) = legacy_story_parts_of(self, Some(part))?
             .into_iter()
             .find(|(name, _, _)| name == part)
         else {
@@ -415,6 +415,23 @@ pub(super) fn field_story_parts(
 }
 
 fn legacy_story_parts(document: &Document) -> Result<Vec<(String, LegacyStoryKind, Vec<u8>)>> {
+    legacy_story_parts_of(document, None)
+}
+
+/// [`legacy_story_parts`], copying the bytes of the part `only` alone when
+/// it is given (every other part answers no bytes): the relationships are
+/// checked as for the whole list.
+fn legacy_story_parts_of(
+    document: &Document,
+    only: Option<&str>,
+) -> Result<Vec<(String, LegacyStoryKind, Vec<u8>)>> {
+    let copy = |part_name: &str, xml: &[u8]| {
+        if only.is_none_or(|only| only == part_name) {
+            xml.to_vec()
+        } else {
+            Vec::new()
+        }
+    };
     let Some(relationships) = document.package.get_part_rels(&document.doc_part_name) else {
         return Ok(Vec::new());
     };
@@ -485,7 +502,8 @@ fn legacy_story_parts(document: &Document) -> Result<Vec<(String, LegacyStoryKin
             let xml = document.package.get_part(&part_name).ok_or_else(|| {
                 Error::Other("legacy form story relationship target is missing".to_owned())
             })?;
-            parts.push((part_name, kind, xml.to_vec()));
+            let bytes = copy(&part_name, xml);
+            parts.push((part_name, kind, bytes));
         }
     }
     parts.sort_by(|left, right| left.0.cmp(&right.0));
@@ -519,7 +537,8 @@ fn legacy_story_parts(document: &Document) -> Result<Vec<(String, LegacyStoryKin
         let xml = document.package.get_part(&part_name).ok_or_else(|| {
             Error::Other("legacy form story relationship target is missing".to_owned())
         })?;
-        comments.push((part_name, LegacyStoryKind::Comments, xml.to_vec()));
+        let bytes = copy(&part_name, xml);
+        comments.push((part_name, LegacyStoryKind::Comments, bytes));
     }
     comments.sort_by(|left, right| left.0.cmp(&right.0));
     comments.dedup_by(|left, right| left.0 == right.0);
