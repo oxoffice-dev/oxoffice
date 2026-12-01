@@ -7,19 +7,22 @@ use std::sync::Arc;
 use oxoffice_xlsx_formula::{ErrorValue, Expr, NameRef, Scope};
 
 use super::logic::truthy;
+use super::text::simple_lower;
 use super::{error_of, shaped, value_of, zero_empty};
-use crate::eval::{Eval, Operand, Res, number_of_at};
+use crate::SkipReason;
+use crate::eval::{Abort, Eval, Operand, Res, number_of_at, text_of};
 use crate::registry::{Arg, ArgKind, Body, Eager, Env, FunctionDef, Lazy, Registry};
 use crate::value::{ArrayValue, Value, fifteen_digits};
 
 pub(super) fn register(registry: &mut Registry) {
     use ArgKind::{Any, Array};
-    let eager: [(&'static str, usize, usize, &'static [ArgKind], Eager); 5] = [
+    let eager: [(&'static str, usize, usize, &'static [ArgKind], Eager); 6] = [
         ("SORT", 1, 4, &[Array, Array, Array, Any], sort),
         ("FILTER", 2, 3, &[Array, Array, Any], filter),
         ("UNIQUE", 1, 3, &[Array, Any, Any], unique),
         ("SEQUENCE", 1, 4, &[Any], sequence),
         ("TRANSPOSE", 1, 1, &[Array], transpose),
+        ("TEXTSPLIT", 2, 6, &[Array], textsplit),
     ];
     for (name, min, max, args, body) in eager {
         registry.add(FunctionDef {
@@ -32,8 +35,11 @@ pub(super) fn register(registry: &mut Registry) {
             body: Body::Eager(body),
         });
     }
-    let lazy: [(&'static str, usize, usize, Lazy); 2] =
-        [("SORTBY", 2, 253, sortby), ("LET", 3, 253, let_function)];
+    let lazy: [(&'static str, usize, usize, Lazy); 3] = [
+        ("SORTBY", 2, 253, sortby),
+        ("LET", 3, 253, let_function),
+        ("EXPAND", 2, 4, expand_call),
+    ];
     for (name, min, max, body) in lazy {
         registry.add(FunctionDef {
             name,
@@ -293,7 +299,7 @@ fn filter(env: &Env, args: &[Arg]) -> Value {
 
 // UNIQUE ----------------------------------------------------------------------
 
-fn key_of(value: &Value) -> String {
+pub(super) fn key_of(value: &Value) -> String {
     match value {
         Value::Number(n) => format!("n{:x}", (fifteen_digits(*n) + 0.0).to_bits()),
         Value::Text(text) => format!("t{}", text.to_lowercase()),
@@ -396,6 +402,215 @@ fn transpose(_: &Env, args: &[Arg]) -> Value {
     }
 }
 
+// TEXTSPLIT and EXPAND --------------------------------------------------------
+
+/// The value of a one-element argument (an error is a value here: `pad_with`
+/// may be one), `None` when it is left out, `#VALUE!` for an array of more
+/// than one element.
+fn single(arg: Option<&Arg>) -> Result<Option<Value>, ErrorValue> {
+    match arg {
+        None | Some(Arg::Missing) => Ok(None),
+        Some(Arg::Array(array)) => match array.data.as_slice() {
+            [value] => Ok(Some(value.clone())),
+            _ => Err(ErrorValue::Value),
+        },
+        Some(Arg::Value(value)) | Some(Arg::Direct(value)) => Ok(Some(value.clone())),
+        Some(Arg::Number(number)) => Ok(Some(Value::Number(*number))),
+        Some(Arg::Cells(_)) => Err(ErrorValue::Value),
+    }
+}
+
+/// The delimiters of an argument, each as characters: any text of an array,
+/// none when the argument is left out; an empty one is `#VALUE!`.
+fn delimiters(arg: Option<&Arg>, lower: bool) -> Result<Vec<Vec<char>>, ErrorValue> {
+    let Some(Arg::Array(array)) = arg else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for value in &array.data {
+        let text = text_of(value)?;
+        if text.is_empty() {
+            return Err(ErrorValue::Value);
+        }
+        found.push(if lower {
+            text.chars().map(simple_lower).collect()
+        } else {
+            text.chars().collect()
+        });
+    }
+    Ok(found)
+}
+
+/// `text` cut at every delimiter, scanning left to right; where several match
+/// at one place the longest cuts.
+fn cut(text: &[char], delimiters: &[Vec<char>], lower: bool) -> Vec<Vec<char>> {
+    let mut pieces = Vec::new();
+    let mut piece = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let matched = delimiters
+            .iter()
+            .filter(|delimiter| {
+                text.len() - at >= delimiter.len()
+                    && delimiter.iter().enumerate().all(|(n, &c)| {
+                        let t = text[at + n];
+                        c == if lower { simple_lower(t) } else { t }
+                    })
+            })
+            .map(Vec::len)
+            .max();
+        match matched {
+            Some(length) => {
+                pieces.push(std::mem::take(&mut piece));
+                at += length;
+            }
+            None => {
+                piece.push(text[at]);
+                at += 1;
+            }
+        }
+    }
+    pieces.push(piece);
+    pieces
+}
+
+fn textsplit(env: &Env, args: &[Arg]) -> Value {
+    let run = || -> Result<Value, ErrorValue> {
+        let text = match single(args.first())? {
+            Some(value) => text_of(&value)?,
+            None => String::new(),
+        };
+        let ignore_empty = match single(args.get(3))? {
+            Some(value) => truthy(&value, env.conv())?,
+            None => false,
+        };
+        let lower = match single(args.get(4))? {
+            Some(value) => match number_of_at(&value, env.conv())?.trunc() {
+                0.0 => false,
+                1.0 => true,
+                _ => return Err(ErrorValue::Value),
+            },
+            None => false,
+        };
+        let pad = single(args.get(5))?.unwrap_or(Value::Error(ErrorValue::Na));
+        let by_column = delimiters(args.get(1), lower)?;
+        let by_row = delimiters(args.get(2), lower)?;
+        if by_column.is_empty() && by_row.is_empty() {
+            return Err(ErrorValue::Value);
+        }
+        let text: Vec<char> = text.chars().collect();
+        let mut lines = if by_row.is_empty() {
+            vec![text]
+        } else {
+            cut(&text, &by_row, lower)
+        };
+        if ignore_empty {
+            lines.retain(|line| !line.is_empty());
+        }
+        let mut cells: Vec<Vec<String>> = Vec::new();
+        for line in lines {
+            let mut pieces = if by_column.is_empty() {
+                vec![line]
+            } else {
+                cut(&line, &by_column, lower)
+            };
+            if ignore_empty {
+                pieces.retain(|piece| !piece.is_empty());
+                if pieces.is_empty() {
+                    continue;
+                }
+            }
+            cells.push(
+                pieces
+                    .into_iter()
+                    .map(|p| p.into_iter().collect())
+                    .collect(),
+            );
+        }
+        let columns = cells.iter().map(Vec::len).max().unwrap_or(0);
+        if columns == 0 {
+            return Err(ErrorValue::Calc);
+        }
+        let mut data = Vec::with_capacity(cells.len() * columns);
+        for line in &cells {
+            for at in 0..columns {
+                data.push(match line.get(at) {
+                    Some(piece) => Value::Text(piece.clone()),
+                    None => pad.clone(),
+                });
+            }
+        }
+        Ok(zero_empty(shaped(cells.len(), columns, data)))
+    };
+    run().unwrap_or_else(Value::Error)
+}
+
+/// A size of `EXPAND`: `None` when it is left out.
+fn size(arg: Option<&Arg>, env: &Env) -> Result<Option<f64>, ErrorValue> {
+    match single(arg)? {
+        None => Ok(None),
+        Some(value) => Ok(Some(number_of_at(&value, env.conv())?.trunc())),
+    }
+}
+
+/// `EXPAND` with its arguments evaluated as arrays. A size read from a blank
+/// cell is skipped, not guessed: Excel's answer for it is not known here
+/// (left out, 0 or an error).
+fn expand_call(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
+    let mut given = Vec::with_capacity(args.len());
+    for (at, arg) in args.iter().enumerate() {
+        let Some(expr) = arg else {
+            given.push(Arg::Missing);
+            continue;
+        };
+        let array = match eval.array_expr(Some(expr))? {
+            Value::Array(array) => array,
+            single => Arc::new(ArrayValue {
+                rows: 1,
+                columns: 1,
+                data: vec![single],
+            }),
+        };
+        if matches!(at, 1 | 2) && matches!(array.data.as_slice(), [Value::Empty]) {
+            return Err(Abort(SkipReason::Unsupported(
+                "EXPAND with a size read from a blank cell".to_owned(),
+            )));
+        }
+        given.push(Arg::Array(array));
+    }
+    value_of(expand(&eval.run.env, &given))
+}
+
+fn expand(env: &Env, args: &[Arg]) -> Value {
+    let run = || -> Result<Value, ErrorValue> {
+        let array = array_of(args.first())?;
+        let rows = size(args.get(1), env)?;
+        let columns = size(args.get(2), env)?;
+        let pad = single(args.get(3))?.unwrap_or(Value::Error(ErrorValue::Na));
+        let rows = rows.unwrap_or(array.rows as f64);
+        let columns = columns.unwrap_or(array.columns as f64);
+        if rows < array.rows as f64 || columns < array.columns as f64 {
+            return Err(ErrorValue::Value);
+        }
+        if rows * columns > crate::value::MAX_ARRAY as f64 {
+            return Err(ErrorValue::Num);
+        }
+        let (rows, columns) = (rows as usize, columns as usize);
+        let mut data = Vec::with_capacity(rows * columns);
+        for row in 0..rows {
+            for column in 0..columns {
+                data.push(if row < array.rows && column < array.columns {
+                    array.get(row, column).clone()
+                } else {
+                    pad.clone()
+                });
+            }
+        }
+        Ok(zero_empty(shaped(rows, columns, data)))
+    };
+    run().unwrap_or_else(Value::Error)
+}
+
 // LET -------------------------------------------------------------------------
 
 fn let_function(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Operand> {
@@ -418,6 +633,13 @@ fn bind_and_calculate(eval: &mut Eval<'_, '_>, args: &[Option<Expr>]) -> Res<Ope
         else {
             return error_of(ErrorValue::Value);
         };
+        if let Some(lambda) = pair[1].as_ref().and_then(|expr| eval.lambda_of(expr)) {
+            match lambda {
+                Ok(closure) => eval.bind_lambda(name, closure),
+                Err(error) => eval.bind(name, Operand::Value(Value::Error(error))),
+            }
+            continue;
+        }
         let value = match &pair[1] {
             Some(expr) => eval.eval(expr)?,
             None => Operand::Value(Value::Empty),

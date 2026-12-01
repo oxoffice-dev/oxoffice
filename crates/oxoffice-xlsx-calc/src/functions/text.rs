@@ -97,7 +97,7 @@ fn bounded(text: String) -> Value {
 
 /// The lower case of a character, its first character when it has several
 /// (`İ` gives `i`, as Excel).
-fn simple_lower(c: char) -> char {
+pub(super) fn simple_lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 

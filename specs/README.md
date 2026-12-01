@@ -128,3 +128,4 @@ dependency bumps and documentation.
 | 2026-11-29 | [Workbooks: put style parts back to their default, and copy a cell's style](2026-11-29-xlsx-style-reset-and-copy.md) | accepted |
 | 2026-11-29 | [Workbooks: anchor colour scales and data bars on values, and size a note](2026-11-29-xlsx-scale-thresholds-note-size.md) | accepted |
 | 2026-11-30 | [Date controls: names in more languages, and an explicit fallback](2026-11-30-docx-date-control-names.md) | accepted |
+| 2026-11-30 | [Workbooks: calculate EXPAND, TEXTSPLIT, the LAMBDA family, GROUPBY and PIVOTBY](2026-11-30-xlsx-calc-lambda-and-grouping.md) | accepted |

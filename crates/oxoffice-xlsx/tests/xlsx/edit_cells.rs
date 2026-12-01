@@ -769,6 +769,51 @@ fn a_spilling_formula_without_its_range_spills_over_what_its_result_can_fill() {
 }
 
 #[test]
+fn a_spilling_formula_gets_the_range_of_its_result_for_every_function_the_evaluator_calculates() {
+    // A1:A4 = 3, 7, 7, 5 and B1 = 3; each formula sits in its own row, ten
+    // apart, so no spill meets another.
+    let mut workbook = workbook_with_sheet(&sheet(concat!(
+        r#"<sheetData><row r="1"><c r="A1"><v>3</v></c><c r="B1"><v>3</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>7</v></c></row><row r="3"><c r="A3"><v>7</v></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>5</v></c></row></sheetData>"#
+    )));
+    let formulas: [(&str, &str); 17] = [
+        ("SEQUENCE(B1)", "D1:D3"),
+        ("UNIQUE(A:A)", "D11:D14"),
+        ("FILTER(A:A,A:A>4)", "D21:D23"),
+        ("VSTACK(A1:A2,A3:A4)", "D31:D34"),
+        ("TAKE(A1:A4,2)", "D41:D42"),
+        ("TOCOL(A1:B2)", "D51:D54"),
+        ("EXPAND(A1:A2,B1)", "D61:D63"),
+        (r#"TEXTSPLIT("a,b,c",",")"#, "D71:F71"),
+        ("MAP(A1:A4,LAMBDA(x,x*2))", "D81:D84"),
+        ("BYROW(A1:B2,LAMBDA(r,SUM(r)))", "D91:D92"),
+        ("BYCOL(A1:B2,LAMBDA(c,SUM(c)))", "D101:E101"),
+        ("SCAN(0,A1:A4,LAMBDA(a,x,a+x))", "D111:D114"),
+        ("MAKEARRAY(2,3,LAMBDA(r,c,r+c))", "D121:F122"),
+        ("REDUCE(0,A1:A4,LAMBDA(a,x,a+x))", "D131"),
+        ("GROUPBY(A1:A4,A1:A4,SUM)", "D141:E144"),
+        ("PIVOTBY(A1:A4,A1:A4,A1:A4,SUM)", "D151:H155"),
+        // Subtotals are not calculated: the formula stays on its cell.
+        ("GROUPBY(A1:A4,A1:A4,SUM,,2)", "D161"),
+    ];
+    let mut data = workbook.sheet_at_mut(0).unwrap();
+    for (n, (formula, _)) in formulas.iter().enumerate() {
+        data.set_formula(&format!("D{}", n * 10 + 1), formula, SPILL)
+            .unwrap();
+    }
+    let sheet = workbook.sheet_at(0).unwrap();
+    for (n, (formula, range)) in formulas.iter().enumerate() {
+        let cell = sheet.cell(&format!("D{}", n * 10 + 1)).unwrap();
+        assert_eq!(
+            cell.array_range.map(|range| range.to_string()).as_deref(),
+            Some(*range),
+            "{formula}"
+        );
+    }
+}
+
+#[test]
 fn a_write_into_a_shared_formula_group_turns_its_other_cells_into_plain_formulas() {
     let cases: Vec<(&str, String, Op, String)> = vec![
         (

@@ -122,8 +122,8 @@ pub(crate) struct Eval<'r, 'a> {
     plain: bool,
     /// What the first read that found cells to calculate waits for: areas.
     pub needs: Vec<(u32, Area)>,
-    /// The names `LET` binds, innermost last.
-    locals: Vec<(String, Operand)>,
+    /// The names `LET` and a called `LAMBDA` bind, innermost last.
+    locals: Vec<(String, Local)>,
     /// The areas read, kept for a formula whose reads are dynamic.
     pub reads: Option<Vec<(usize, Area)>>,
     names_depth: usize,
@@ -133,6 +133,52 @@ pub(crate) struct Eval<'r, 'a> {
 }
 
 const MAX_NAME_DEPTH: usize = 8;
+
+/// What a name bound by `LET` or by a called `LAMBDA` holds.
+#[derive(Clone, Debug)]
+pub(crate) enum Local {
+    Operand(Operand),
+    /// A `LAMBDA`: never a value of the evaluator.
+    Lambda(Arc<Closure>),
+    /// An optional parameter the call left out.
+    Omitted,
+}
+
+/// A `LAMBDA` with the names in scope where it was written.
+#[derive(Debug)]
+pub(crate) struct Closure {
+    /// Each parameter, lower case, and whether it is optional.
+    params: Vec<(String, bool)>,
+    body: Option<Expr>,
+    captured: Vec<(String, Local)>,
+}
+
+/// What a function that takes a function is given.
+pub(crate) enum Callable {
+    Closure(Arc<Closure>),
+    /// A function of the registry passed by its name (`SUM`).
+    Function(String),
+    /// What is not callable: the call's result.
+    Error(ErrorValue),
+}
+
+impl Callable {
+    /// Whether a call with `count` arguments is one it takes.
+    pub(crate) fn accepts(&self, count: usize) -> bool {
+        match self {
+            Callable::Closure(closure) => {
+                let required = closure
+                    .params
+                    .iter()
+                    .filter(|(_, optional)| !optional)
+                    .count();
+                (required..=closure.params.len()).contains(&count)
+            }
+            Callable::Function(_) => true,
+            Callable::Error(_) => false,
+        }
+    }
+}
 
 impl<'r, 'a> Eval<'r, 'a> {
     pub(crate) fn new(run: &'r mut Run<'a>, home: CellAddress, entry: &Entry, tree: &Tree) -> Self {
@@ -187,7 +233,169 @@ impl<'r, 'a> Eval<'r, 'a> {
 
     /// Binds a name for the rest of a `LET`; undone with [`Eval::unbind`].
     pub(crate) fn bind(&mut self, name: &str, operand: Operand) {
-        self.locals.push((name.to_lowercase(), operand));
+        self.locals
+            .push((name.to_lowercase(), Local::Operand(operand)));
+    }
+
+    /// Binds a name to a `LAMBDA` for the rest of a `LET`.
+    pub(crate) fn bind_lambda(&mut self, name: &str, closure: Arc<Closure>) {
+        self.locals
+            .push((name.to_lowercase(), Local::Lambda(closure)));
+    }
+
+    /// What a name written in the formula is bound to, innermost first.
+    pub(crate) fn local(&self, name: &str) -> Option<&Local> {
+        let wanted = name.strip_prefix("_xlpm.").unwrap_or(name).to_lowercase();
+        self.locals
+            .iter()
+            .rev()
+            .find(|(n, _)| *n == wanted)
+            .map(|(_, local)| local)
+    }
+
+    /// The `LAMBDA` an expression is, written out or by a name `LET` bound:
+    /// `None` for anything else.
+    pub(crate) fn lambda_of(&self, expr: &Expr) -> Option<Result<Arc<Closure>, ErrorValue>> {
+        match expr {
+            Expr::Call { name, args } if name == "LAMBDA" => Some(self.closure(args)),
+            Expr::Name(NameRef {
+                scope: Scope::Home,
+                name,
+            }) => match self.local(name) {
+                Some(Local::Lambda(closure)) => Some(Ok(closure.clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn closure(&self, args: &[Option<Expr>]) -> Result<Arc<Closure>, ErrorValue> {
+        let Some((body, declared)) = args.split_last() else {
+            return Err(ErrorValue::Value);
+        };
+        let mut params: Vec<(String, bool)> = Vec::new();
+        for parameter in declared {
+            let Some(Expr::Name(NameRef {
+                scope: Scope::Home,
+                name,
+            })) = parameter
+            else {
+                return Err(ErrorValue::Value);
+            };
+            let (name, optional) = match name.strip_prefix("_xlop.") {
+                Some(bare) => (bare, true),
+                None => (name.as_str(), false),
+            };
+            let name = name.to_lowercase();
+            if params.iter().any(|(n, _)| *n == name) {
+                return Err(ErrorValue::Value);
+            }
+            params.push((name, optional));
+        }
+        Ok(Arc::new(Closure {
+            params,
+            body: body.clone(),
+            captured: self.locals.clone(),
+        }))
+    }
+
+    /// The function an argument stands for: a `LAMBDA`, a name `LET` bound
+    /// to one, or a function of the registry by its name (`SUM`).
+    pub(crate) fn callable(&mut self, expr: Option<&Expr>) -> Res<Callable> {
+        let Some(expr) = expr else {
+            return Ok(Callable::Error(ErrorValue::Value));
+        };
+        if let Some(lambda) = self.lambda_of(expr) {
+            return Ok(match lambda {
+                Ok(closure) => Callable::Closure(closure),
+                Err(error) => Callable::Error(error),
+            });
+        }
+        let Expr::Name(NameRef {
+            scope: Scope::Home,
+            name,
+        }) = expr
+        else {
+            return Ok(Callable::Error(ErrorValue::Value));
+        };
+        if self.local(name).is_some() {
+            return Ok(Callable::Error(ErrorValue::Value));
+        }
+        let bare = name.strip_prefix("_xleta.").unwrap_or(name);
+        let upper = bare.to_ascii_uppercase();
+        if self.run.calc.registry.get(&upper).is_none() {
+            return Err(Abort(SkipReason::UnknownFunction(upper)));
+        }
+        Ok(Callable::Function(upper))
+    }
+
+    /// Calls a function with arguments (`None` for one left out).
+    pub(crate) fn apply(
+        &mut self,
+        callable: &Callable,
+        args: Vec<Option<Operand>>,
+    ) -> Res<Operand> {
+        match callable {
+            Callable::Error(error) => Ok(Operand::Value(Value::Error(*error))),
+            Callable::Function(name) => {
+                let keep = self.bound();
+                let mut written = Vec::with_capacity(args.len());
+                for (at, arg) in args.into_iter().enumerate() {
+                    written.push(arg.map(|operand| {
+                        let key = format!("\u{1}argument{at}");
+                        self.locals.push((key.clone(), Local::Operand(operand)));
+                        Expr::Name(NameRef {
+                            scope: Scope::Home,
+                            name: key,
+                        })
+                    }));
+                }
+                let result = self.call(name, &written, false);
+                self.unbind(keep);
+                result
+            }
+            Callable::Closure(closure) => {
+                let required = closure
+                    .params
+                    .iter()
+                    .filter(|(_, optional)| !optional)
+                    .count();
+                if args.len() > closure.params.len() || args.len() < required {
+                    return Ok(Operand::Value(Value::Error(ErrorValue::Value)));
+                }
+                let saved = std::mem::replace(&mut self.locals, closure.captured.clone());
+                for (at, (name, optional)) in closure.params.iter().enumerate() {
+                    self.locals.push((
+                        name.clone(),
+                        match args.get(at) {
+                            Some(Some(operand)) => Local::Operand(operand.clone()),
+                            _ if *optional => Local::Omitted,
+                            _ => Local::Operand(Operand::Value(Value::Empty)),
+                        },
+                    ));
+                }
+                let mode = std::mem::replace(&mut self.array_mode, true);
+                let result = match &closure.body {
+                    Some(body) => self.eval(body),
+                    None => Ok(Operand::Value(Value::Number(0.0))),
+                };
+                self.array_mode = mode;
+                self.locals = saved;
+                result
+            }
+        }
+    }
+
+    /// The arguments of a call as operands, `None` for one left out.
+    pub(crate) fn operands(&mut self, args: &[Option<Expr>]) -> Res<Vec<Option<Operand>>> {
+        let mut operands = Vec::with_capacity(args.len());
+        for arg in args {
+            operands.push(match arg {
+                Some(expr) => Some(self.eval(expr)?),
+                None => None,
+            });
+        }
+        Ok(operands)
     }
 
     pub(crate) fn bound(&self) -> usize {
@@ -512,8 +720,10 @@ impl<'r, 'a> Eval<'r, 'a> {
                 }))
             }
             Expr::Call { name, args } => self.call(name, args, self.is_root(expr)),
-            Expr::Invoke { .. } => {
-                Err(Abort(SkipReason::Unsupported("a called LAMBDA".to_owned())))
+            Expr::Invoke { callee, args } => {
+                let callable = self.callable(Some(callee))?;
+                let operands = self.operands(args)?;
+                self.apply(&callable, operands)
             }
         }
     }
@@ -544,8 +754,14 @@ impl<'r, 'a> Eval<'r, 'a> {
     fn name(&mut self, name: &NameRef) -> Res<Operand> {
         if matches!(name.scope, Scope::Home) && !self.locals.is_empty() {
             let wanted = name.name.to_lowercase();
-            if let Some((_, operand)) = self.locals.iter().rev().find(|(n, _)| *n == wanted) {
-                return Ok(operand.clone());
+            if let Some((_, local)) = self.locals.iter().rev().find(|(n, _)| *n == wanted) {
+                return match local {
+                    Local::Operand(operand) => Ok(operand.clone()),
+                    Local::Omitted => Ok(Operand::Value(Value::Empty)),
+                    Local::Lambda(_) => Err(Abort(SkipReason::Unsupported(
+                        "a LAMBDA that is a value".to_owned(),
+                    ))),
+                };
             }
         }
         let scope = match &name.scope {
@@ -657,6 +873,13 @@ impl<'r, 'a> Eval<'r, 'a> {
 
     fn call(&mut self, name: &str, args: &[Option<Expr>], root: bool) -> Res<Operand> {
         let calc = self.run.calc;
+        if !self.locals.is_empty()
+            && let Some(Local::Lambda(closure)) = self.local(&name.to_ascii_lowercase())
+        {
+            let callable = Callable::Closure(closure.clone());
+            let operands = self.operands(args)?;
+            return self.apply(&callable, operands);
+        }
         let Some(def) = calc.registry.get(name) else {
             return Err(Abort(SkipReason::UnknownFunction(name.to_owned())));
         };
@@ -833,6 +1056,9 @@ pub(crate) fn has_relative(expr: &Expr) -> bool {
         }
         Expr::Union(items) => items.iter().any(has_relative),
         Expr::Call { args, .. } => args.iter().flatten().any(has_relative),
+        Expr::Invoke { callee, args } => {
+            has_relative(callee) || args.iter().flatten().any(has_relative)
+        }
         _ => false,
     }
 }

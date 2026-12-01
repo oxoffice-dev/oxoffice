@@ -9,7 +9,9 @@ mod dates;
 #[cfg(test)]
 mod declared;
 mod dynamic;
+mod grouping;
 mod information;
+mod lambda;
 mod logic;
 mod lookup;
 mod math;
@@ -35,6 +37,8 @@ impl Registry {
         dates::register(&mut registry);
         information::register(&mut registry);
         dynamic::register(&mut registry);
+        lambda::register(&mut registry);
+        grouping::register(&mut registry);
         registry
     }
 }

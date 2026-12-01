@@ -178,7 +178,7 @@ Q7	plain	-	1+1E-15-1	0
 -	plain	-	SUM({1,2;3,4})	10
 -	plain	-	SUM(MYNAME)	#NAME?
 -	plain	-	TODAYS()	skipped
--	plain	-	LAMBDA(x,x)(1)	skipped
+-	plain	-	LAMBDA(x,x)	skipped
 -	array	A1=1;A2=2	IF(A1:A2>1,"big","small")	{"small";"big"}
 -	array	-	ABS({-1,2;-3,-4})	{1,2;3,4}
 -	plain	-	ABS({-1,2})	1

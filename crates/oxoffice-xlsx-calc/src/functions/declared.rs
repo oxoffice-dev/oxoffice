@@ -4,7 +4,7 @@
 
 use crate::registry::Registry;
 
-const NAMES: [&str; 39] = [
+const NAMES: [&str; 51] = [
     "VLOOKUP",
     "HLOOKUP",
     "XLOOKUP",
@@ -44,6 +44,18 @@ const NAMES: [&str; 39] = [
     "SEQUENCE",
     "TRANSPOSE",
     "LET",
+    "TEXTSPLIT",
+    "EXPAND",
+    "LAMBDA",
+    "ISOMITTED",
+    "MAP",
+    "BYROW",
+    "BYCOL",
+    "REDUCE",
+    "SCAN",
+    "MAKEARRAY",
+    "GROUPBY",
+    "PIVOTBY",
 ];
 
 const VOLATILE: [&str; 4] = ["TODAY", "NOW", "OFFSET", "INDIRECT"];

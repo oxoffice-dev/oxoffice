@@ -62,6 +62,29 @@ fn an_edit_calculates_what_reads_it_and_nothing_else() {
 }
 
 #[test]
+fn a_called_lambda_is_calculated_again_when_what_its_body_reads_changes() {
+    // (cells, values that change when A1 becomes 10)
+    let cases: [(&str, &[&str]); 2] = [
+        ("A1=1;B1=f:A1+1;C1=f:LAMBDA(x,x+B1)(0)", &["B1:11", "C1:11"]),
+        ("A1=1;B1=f:LAMBDA(x,x+A1)(0)", &["B1:10"]),
+    ];
+    for (cells, expected) in cases {
+        let mut memory = Memory::new(&["Sheet1"]);
+        memory.set(cells);
+        let (mut calc, _) = memory.calculate();
+        let outcome = edit(&mut memory, &mut calc, "A1", Value::Number(10.0));
+        assert_eq!(values(&outcome), expected, "{cells}");
+    }
+    // A body that reads its own cell is a cycle; one that does not, is not.
+    let mut memory = Memory::new(&["Sheet1"]);
+    memory.set("A1=f:LAMBDA(x,x+A1)(1);B1=f:LAMBDA(x,x+1)(1)");
+    let (_, outcome) = memory.calculate();
+    let skipped: Vec<String> = outcome.skipped.iter().map(|s| name(s.cell)).collect();
+    assert_eq!(skipped, ["A1"]);
+    assert_eq!(show(&memory.get("B1")), "2");
+}
+
+#[test]
 fn a_formula_whose_precedents_did_not_change_is_not_calculated() {
     // C1 holds a value its formula does not give: only a calculation would
     // replace it.
