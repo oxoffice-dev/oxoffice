@@ -26,6 +26,8 @@ impl SourceRegistry {
             revision_view: input.revision_view,
             text_box_sources: HashMap::new(),
             text_box_stories: HashMap::new(),
+            inline_text_boxes: input.form_fields.then(HashMap::new),
+            form_box: None,
             preparation_error: None,
         };
         registry.collect_story_body(body, &WordStory::Document);
@@ -208,6 +210,17 @@ impl SourceRegistry {
                 (forward[&owner], bindings)
             })
             .collect();
+        if let Some(boxes) = self.inline_text_boxes.take() {
+            self.inline_text_boxes = Some(
+                boxes
+                    .into_iter()
+                    .map(|((owner, run, drawing), (story, nodes))| {
+                        let nodes = nodes.iter().map(|node| forward[node]).collect();
+                        ((forward[&owner], run, drawing), (story, nodes))
+                    })
+                    .collect(),
+            );
+        }
         Ok(inverse)
     }
 
@@ -229,6 +242,8 @@ impl SourceRegistry {
             revision_view: input.revision_view,
             text_box_sources: HashMap::new(),
             text_box_stories: HashMap::new(),
+            inline_text_boxes: input.form_fields.then(HashMap::new),
+            form_box: None,
             preparation_error: None,
         };
 
@@ -652,6 +667,26 @@ impl SourceRegistry {
                 .chain(run.alt_drawings.iter());
             for (drawing_index, drawing) in drawings.enumerate() {
                 let Some(anchor) = drawing.anchor.as_ref() else {
+                    if let Some(inline) = drawing.inline.as_ref()
+                        && inline.embed_id.is_empty()
+                        && inline.chart_rel_id.is_none()
+                        && let Some(body) = inline.shape.as_ref().and_then(|s| s.text_body.as_ref())
+                        && self.inline_text_boxes.is_some()
+                    {
+                        let story =
+                            self.text_box_story_of(&path, &part_name, run_index, drawing_index);
+                        let start = self.nodes.len();
+                        self.collect_story_body(body, &story);
+                        let nodes = (start..self.nodes.len())
+                            .map(|index| {
+                                SourceNodeId::new((index + 1) as u32)
+                                    .expect("registered source node")
+                            })
+                            .collect();
+                        if let Some(boxes) = self.inline_text_boxes.as_mut() {
+                            boxes.insert((owner, run_index, drawing_index), (story, nodes));
+                        }
+                    }
                     continue;
                 };
                 if anchor.chart_rel_id.is_some() || !anchor.embed_id.is_empty() {
@@ -662,30 +697,7 @@ impl SourceRegistry {
                 let Some(shape) = anchor.shape.as_ref() else {
                     continue;
                 };
-                let mut owner_children = match &path.story {
-                    WordStory::TextBox { owner_children, .. } => {
-                        let mut result = owner_children.clone();
-                        result.extend(&path.children);
-                        result
-                    }
-                    story => {
-                        let mut result = self
-                            .story_owner_children
-                            .get(story)
-                            .cloned()
-                            .unwrap_or_default();
-                        result.extend(&path.children);
-                        result
-                    }
-                };
-                owner_children.extend([run_index, drawing_index]);
-                let story = WordStory::TextBox {
-                    part_name: part_name.clone(),
-                    owner_children,
-                };
-                if let Some(owner) = shape.source_text_box_owner {
-                    self.text_box_owner_indices.insert(story.clone(), owner);
-                }
+                let story = self.text_box_story_of(&path, &part_name, run_index, drawing_index);
                 stories.push(Some(story.clone()));
                 if let Some(body) = &shape.text_body {
                     let start = self.nodes.len();
@@ -712,6 +724,94 @@ impl SourceRegistry {
         }
         self.text_box_sources.insert(owner, children);
         self.text_box_stories.insert(owner, stories);
+    }
+
+    /// The text boxes of the paragraphs the registry knows, as the form
+    /// inventory walks them: the nodes of each box's body, in the order a
+    /// box's own registry numbers them, by owner and drawing.
+    pub(crate) fn form_boxes(
+        &self,
+    ) -> HashMap<(SourceNodeId, crate::forms::BoxKey), std::sync::Arc<[SourceNodeId]>> {
+        let mut boxes = HashMap::new();
+        for (owner, bindings) in &self.text_box_sources {
+            for (index, binding) in bindings.iter().enumerate() {
+                if let TextBoxSourceBinding::Body(nodes) = binding {
+                    boxes.insert(
+                        (*owner, crate::forms::BoxKey::Anchored(index)),
+                        nodes.as_slice().into(),
+                    );
+                }
+            }
+        }
+        for ((owner, run, drawing), (_, nodes)) in self.inline_text_boxes.iter().flatten() {
+            boxes.insert(
+                (*owner, crate::forms::BoxKey::Inline(*run, *drawing)),
+                nodes.as_slice().into(),
+            );
+        }
+        boxes
+    }
+
+    /// The story of the text box the `drawing`-th drawing of the `run`-th
+    /// projected run of the paragraph `owner` names holds in line with its
+    /// text, when the registry keeps them (with form fields).
+    pub(crate) fn inline_text_box_story(
+        &self,
+        owner: SourceNodeId,
+        run: usize,
+        drawing: usize,
+    ) -> Option<&WordStory> {
+        Some(
+            &self
+                .inline_text_boxes
+                .as_ref()?
+                .get(&(owner, run, drawing))?
+                .0,
+        )
+    }
+
+    /// Names this registry as a text box's own, whose paragraphs the form
+    /// inventory knows through `scope`.
+    pub(crate) fn with_form_box(mut self, scope: crate::forms::FormBox) -> Self {
+        self.form_box = Some(scope);
+        self
+    }
+
+    /// How the form inventory knows this text box's paragraphs.
+    pub(crate) fn form_box(&self) -> Option<&crate::forms::FormBox> {
+        self.form_box.as_ref()
+    }
+
+    /// The story of the text box the `drawing_index`-th drawing of the
+    /// `run_index`-th projected run of the paragraph at `path` holds.
+    fn text_box_story_of(
+        &self,
+        path: &WordSourcePath,
+        part_name: &str,
+        run_index: usize,
+        drawing_index: usize,
+    ) -> WordStory {
+        let mut owner_children = match &path.story {
+            WordStory::TextBox { owner_children, .. } => {
+                let mut result = owner_children.clone();
+                result.extend(&path.children);
+                result
+            }
+            story => {
+                let mut result = self
+                    .story_owner_children
+                    .get(story)
+                    .cloned()
+                    .unwrap_or_default();
+                result.extend(&path.children);
+                result
+            }
+        };
+        owner_children.extend([run_index, drawing_index]);
+        WordStory::TextBox {
+            part_name: part_name.to_owned(),
+            owner_children,
+        }
     }
 
     /// The story of a paragraph's text box: the `drawing`-th anchored

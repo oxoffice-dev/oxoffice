@@ -728,3 +728,6 @@ stated in the limitation `docx-pdf-forms-outside-body`; typed CJK and complex sc
   request and acceptance.
 - [2026-11-21-corpus-at-scale-and-behaviour-tests.md](2026-11-21-corpus-at-scale-and-behaviour-tests.md),
   the `form` family.
+- [2026-12-01-docx-pdf-form-fields-in-text-boxes.md](2026-12-01-docx-pdf-form-fields-in-text-boxes.md),
+  supersedes in part "Where a field goes on the page": fields in inline, nested
+  and vertical text boxes and in tables inside text boxes.

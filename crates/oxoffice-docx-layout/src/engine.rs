@@ -52,7 +52,7 @@ use oxoffice_layout::{
 };
 
 mod drawings;
-pub(crate) use drawings::paragraph_anchors;
+pub(crate) use drawings::{paragraph_anchors, paragraph_inline_boxes};
 mod field_format;
 mod fonts_annotations;
 mod multilingual;
@@ -330,6 +330,10 @@ fn collect_body_control_layout_items<'a>(
     }
 }
 
+/// The text boxes held in line with text, by paragraph, run and drawing:
+/// each one's story and the nodes of its body.
+type InlineTextBoxes = HashMap<(SourceNodeId, usize, usize), (WordStory, Vec<SourceNodeId>)>;
+
 /// Immutable source identities allocated once before layout starts.
 pub(crate) struct SourceRegistry {
     nodes: Vec<WordSourcePath>,
@@ -350,6 +354,12 @@ pub(crate) struct SourceRegistry {
     /// The story of each anchored drawing of a paragraph, aligned with its
     /// `text_box_sources`: `None` for a chart or a picture.
     text_box_stories: HashMap<SourceNodeId, Vec<Option<WordStory>>>,
+    /// With form fields, the text boxes a paragraph holds in line with its
+    /// text, by paragraph, run and drawing, with their story and nodes.
+    inline_text_boxes: Option<InlineTextBoxes>,
+    /// With form fields, the translation of a text box's local nodes to
+    /// this registry's, set on the box's own registry.
+    form_box: Option<crate::forms::FormBox>,
     preparation_error: Option<String>,
 }
 

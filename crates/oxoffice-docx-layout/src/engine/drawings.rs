@@ -133,6 +133,52 @@ pub(super) fn render_word_chart(
     }
 }
 
+/// One text box a paragraph holds in line with its text.
+pub(crate) struct ParagraphInlineBox<'a> {
+    /// The run's index among the paragraph's projected runs.
+    pub run_index: usize,
+    /// The drawing's index among the run's drawings, plain ones first.
+    pub drawing_index: usize,
+    pub run: &'a CT_R,
+    pub shape: &'a oxoffice_docx_oxml::drawing::CT_Shape,
+}
+
+/// The text boxes a paragraph holds in line with its text in its view, in
+/// order. A picture or a chart in line is no text box.
+pub(crate) fn paragraph_inline_boxes(
+    para: &CT_P,
+    view: RevisionView,
+) -> Vec<ParagraphInlineBox<'_>> {
+    let mut boxes = Vec::new();
+    for (run_index, projected) in project_paragraph_runs(para, view).into_iter().enumerate() {
+        let run = projected.run;
+        let plain = run.content.iter().filter_map(|content| match content {
+            RunContent::Drawing(drawing) => Some(drawing),
+            _ => None,
+        });
+        for (drawing_index, drawing) in plain.chain(run.alt_drawings.iter()).enumerate() {
+            if drawing.anchor.is_some() {
+                continue;
+            }
+            let Some(inline) = drawing.inline.as_ref() else {
+                continue;
+            };
+            if !inline.embed_id.is_empty() || inline.chart_rel_id.is_some() {
+                continue;
+            }
+            if let Some(shape) = inline.shape.as_ref() {
+                boxes.push(ParagraphInlineBox {
+                    run_index,
+                    drawing_index,
+                    run,
+                    shape,
+                });
+            }
+        }
+    }
+    boxes
+}
+
 /// Collect the floating drawings anchored to a paragraph.
 ///
 /// The offsets stay paired with the frame they are measured from. Resolving
@@ -204,17 +250,23 @@ pub(super) fn collect_anchored_drawings(
     num_state: &mut NumberingState,
     diagnostics: &mut Vec<Diagnostic>,
     source_node: Option<SourceNodeId>,
+    form: Option<crate::forms::FormParagraph>,
 ) -> Result<(Vec<block::AnchoredDrawing>, Vec<WordAnchorPaint>)> {
     let mut out = Vec::new();
     let mut paints = Vec::new();
 
-    for ParagraphAnchor {
-        run_index,
-        drawing_index,
-        anchor,
-        shape,
-        ..
-    } in paragraph_anchors(para, input.revision_view)
+    for (
+        box_index,
+        ParagraphAnchor {
+            run_index,
+            drawing_index,
+            anchor,
+            shape,
+            ..
+        },
+    ) in paragraph_anchors(para, input.revision_view)
+        .into_iter()
+        .enumerate()
     {
         let mut content_paint = WordAnchorPaint::Image;
         let content = if let Some(relationship_id) = anchor.chart_rel_id.as_deref() {
@@ -266,6 +318,18 @@ pub(super) fn collect_anchored_drawings(
                                 }
                             }
                         }
+                        // The paragraphs of a box the form inventory walks
+                        // draw marks, under the box's own registry.
+                        if let Some(scope) = crate::forms::text_box_scope(
+                            input,
+                            form,
+                            crate::forms::BoxKey::Anchored(box_index),
+                            false,
+                            inverse.is_some(),
+                        ) {
+                            local_sources =
+                                local_sources.map(|sources| sources.with_form_box(scope));
+                        }
                         for item in body_layout_items(body) {
                             match item {
                                 MainStoryLayoutItem::Paragraph(paragraph, path) => {
@@ -285,13 +349,14 @@ pub(super) fn collect_anchored_drawings(
                                             node,
                                             node,
                                             None,
-                                            crate::forms::text_box_form_paragraph(
-                                                input,
-                                                source_node,
-                                                body,
-                                                &path,
-                                                node,
-                                            ),
+                                            local_sources
+                                                .as_ref()
+                                                .and_then(|sources| sources.form_box())
+                                                .and_then(|scope| {
+                                                    crate::forms::text_box_form_paragraph(
+                                                        input, scope, node,
+                                                    )
+                                                }),
                                         )?;
                                     if let Some(sources) = &local_sources {
                                         sources.bind_text_boxes(&mut block, &mut paint, node)?;

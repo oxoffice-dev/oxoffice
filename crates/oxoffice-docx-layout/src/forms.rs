@@ -643,9 +643,11 @@ const STACKED_CELL: &str = "its cell's text is stacked upright";
 
 /// Why a control in a text box stays static.
 const TURNED_TEXT_BOX: &str = "its text box is turned by other than a right angle";
-const VERTICAL_TEXT_BOX: &str = "its text box's text is vertical";
-const NESTED_TEXT_BOX: &str = "its text box sits in another text box";
-const TABLE_IN_TEXT_BOX: &str = "it sits in a table inside a text box";
+
+/// Why a control in a floating text box anchored inside another text box
+/// stays static: no export draws that box, so there is no place for a field.
+const FLOATING_IN_TEXT_BOX: &str =
+    "its floating text box sits inside another text box, which the export does not draw";
 
 /// The text direction of each body layout item's section, each item in its
 /// own section as layout reads it.
@@ -766,8 +768,7 @@ enum Inline<'a> {
     Legacy(u32, &'a Field),
     /// A text box the paragraph anchors, with its story.
     TextBox(
-        &'a oxoffice_docx_oxml::drawing::CT_Anchor,
-        &'a oxoffice_docx_oxml::drawing::CT_Shape,
+        Option<&'a oxoffice_docx_oxml::drawing::CT_Anchor>,
         &'a CT_Body,
         crate::WordStory,
     ),
@@ -1125,6 +1126,7 @@ impl<'a> Inventory<'a> {
                 FormParagraph {
                     node,
                     block: block.is_some() && reason.is_none(),
+                    main: node,
                 },
             );
         }
@@ -1146,8 +1148,8 @@ impl<'a> Inventory<'a> {
             // A text box floats out of the block field: its controls are
             // fields of their own, after the block's.
             for (_, item) in Self::anchored_text_boxes(input, sources, paragraph, node) {
-                if let Inline::TextBox(anchor, shape, body, story) = item {
-                    self.text_box(input, sources, anchor, shape, body, &story, reason);
+                if let Inline::TextBox(anchor, body, story) = item {
+                    self.text_box(input, sources, anchor, body, &story, reason);
                 }
             }
             return;
@@ -1239,8 +1241,8 @@ impl<'a> Inventory<'a> {
         inline.extend(Self::anchored_text_boxes(input, sources, paragraph, node));
         inline.sort_by_key(|(at, _)| *at);
         for (_, item) in inline {
-            if let Inline::TextBox(anchor, shape, body, story) = item {
-                self.text_box(input, sources, anchor, shape, body, &story, reason);
+            if let Inline::TextBox(anchor, body, story) = item {
+                self.text_box(input, sources, anchor, body, &story, reason);
                 continue;
             }
             if let Some(reason) = reason {
@@ -1315,8 +1317,37 @@ impl<'a> Inventory<'a> {
                 .unwrap_or(0);
             boxes.push((
                 at,
-                Inline::TextBox(anchored.anchor, shape, body, story.clone()),
+                Inline::TextBox(Some(anchored.anchor), body, story.clone()),
             ));
+        }
+        boxes.extend(Self::inline_text_boxes(
+            input, sources, paragraph, owner, &runs,
+        ));
+        boxes
+    }
+
+    /// The text boxes a paragraph holds in line with its text, each at the
+    /// position of its run among the paragraph's source runs.
+    fn inline_text_boxes(
+        input: &'a crate::input::LayoutInput,
+        sources: &crate::engine::SourceRegistry,
+        paragraph: &'a CT_P,
+        owner: oxoffice_layout::SourceNodeId,
+        runs: &[&CT_R],
+    ) -> Vec<(usize, Inline<'a>)> {
+        let mut boxes = Vec::new();
+        for inline in crate::engine::paragraph_inline_boxes(paragraph, input.revision_view) {
+            let (Some(story), Some(body)) = (
+                sources.inline_text_box_story(owner, inline.run_index, inline.drawing_index),
+                inline.shape.text_body.as_ref(),
+            ) else {
+                continue;
+            };
+            let at = runs
+                .iter()
+                .position(|candidate| std::ptr::eq(*candidate, inline.run))
+                .unwrap_or(0);
+            boxes.push((at, Inline::TextBox(None, body, story.clone())));
         }
         boxes
     }
@@ -1329,21 +1360,22 @@ impl<'a> Inventory<'a> {
         &mut self,
         input: &'a crate::input::LayoutInput,
         sources: &crate::engine::SourceRegistry,
-        anchor: &oxoffice_docx_oxml::drawing::CT_Anchor,
-        shape: &oxoffice_docx_oxml::drawing::CT_Shape,
+        anchor: Option<&oxoffice_docx_oxml::drawing::CT_Anchor>,
         body: &'a CT_Body,
         story: &crate::WordStory,
         reason: Option<&'static str>,
     ) {
         // A widget turns by a right angle (`/MK /R`), not by any other.
-        let turned = anchor.shape_rotation_degrees().is_some_and(|degrees| {
-            let off = degrees.rem_euclid(90.0);
-            off > 0.01 && off < 90.0 - 0.01
-        });
+        let turned = anchor
+            .and_then(oxoffice_docx_oxml::drawing::CT_Anchor::shape_rotation_degrees)
+            .is_some_and(|degrees| {
+                let off = degrees.rem_euclid(90.0);
+                off > 0.01 && off < 90.0 - 0.01
+            });
+        let floating_in_box = anchor.is_some() && self.in_text_box;
         let reason = reason
-            .or(self.in_text_box.then_some(NESTED_TEXT_BOX))
-            .or(turned.then_some(TURNED_TEXT_BOX))
-            .or(shape.vertical_text.then_some(VERTICAL_TEXT_BOX));
+            .or(floating_in_box.then_some(FLOATING_IN_TEXT_BOX))
+            .or(turned.then_some(TURNED_TEXT_BOX));
         let outer = std::mem::replace(&mut self.in_text_box, true);
         for item in crate::engine::body_layout_items(body) {
             match item {
@@ -1354,7 +1386,6 @@ impl<'a> Inventory<'a> {
                     self.paragraph(input, sources, paragraph, node, block, reason);
                 }
                 crate::engine::MainStoryLayoutItem::Table(table, path) => {
-                    let reason = reason.or(Some(TABLE_IN_TEXT_BOX));
                     self.table(input, sources, story, table, &path, reason);
                 }
             }
@@ -1433,14 +1464,48 @@ fn legacy_name(field: &Field) -> String {
         .unwrap_or_else(|| "untitled".to_owned())
 }
 
-/// A main-story or note paragraph as the form marks see it: the source node marks
-/// name, and whether a block control field encloses it.
+/// A paragraph as the form marks see it: the source node marks name, and
+/// whether a block control field encloses it.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormParagraph {
     pub node: oxoffice_layout::SourceNodeId,
     pub block: bool,
+    /// The node the inventory knows the paragraph by, which the text boxes
+    /// it holds are looked up under. It is `node` for a paragraph of a
+    /// story, and for a paragraph of a text box when its marks name
+    /// the registry's nodes.
+    pub main: oxoffice_layout::SourceNodeId,
 }
+
+/// Which text box of a paragraph: the `n`-th anchored drawing, as layout
+/// anchors them, or the drawing of a run held in line with the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BoxKey {
+    Anchored(usize),
+    /// The projected run and its drawing, as the registry names them.
+    Inline(usize, usize),
+}
+
+/// How a text box's own registry names its paragraphs to the inventory:
+/// layout numbers a box's paragraphs and table cells in the box's own
+/// registry, one node each in the order the main registry numbers them, and
+/// its marks move to the main nodes when the box binds its sources.
+#[derive(Clone, Debug)]
+pub(crate) struct FormBox {
+    /// The main registry's node of each local node, in local order. `None`
+    /// when the box's registry already names the main nodes.
+    nodes: Option<std::sync::Arc<[oxoffice_layout::SourceNodeId]>>,
+    /// Whether the box's marks name the main nodes: a box drawn in line is
+    /// not bound afterwards.
+    main_marks: bool,
+}
+
+/// The nodes of a text box's body, by the paragraph that holds it.
+type BoxNodes = HashMap<
+    (oxoffice_layout::SourceNodeId, BoxKey),
+    std::sync::Arc<[oxoffice_layout::SourceNodeId]>,
+>;
 
 /// The main-story and note paragraphs of one layout, by source node in the registry
 /// the inventory used.
@@ -1451,9 +1516,10 @@ pub struct FormParagraphs {
     /// box's own, draws no marks.
     registry: usize,
     nodes: HashMap<oxoffice_layout::SourceNodeId, FormParagraph>,
+    boxes: BoxNodes,
 }
 
-/// The main-story and note paragraphs of an input, by source node.
+/// The paragraphs of an input the inventory walks, by source node.
 pub(crate) fn form_paragraphs(
     input: &crate::input::LayoutInput,
     sources: &crate::engine::SourceRegistry,
@@ -1461,6 +1527,7 @@ pub(crate) fn form_paragraphs(
     FormParagraphs {
         registry: std::ptr::from_ref(sources).addr(),
         nodes: Inventory::new(input, sources).paragraphs,
+        boxes: sources.form_boxes(),
     }
 }
 
@@ -1475,28 +1542,55 @@ pub(crate) fn body_form_paragraph(
     input.form_paragraphs.as_ref()?.nodes.get(&node?).copied()
 }
 
-/// The form identity of a paragraph of a text box anchored in the paragraph
-/// `owner` names, laid out under its local source `node`: only when the
-/// inventory walks the owner. The node becomes the registry's, marks
-/// included, when the text box binds its sources.
+/// How a text box's paragraphs are known to the inventory, when the paragraph
+/// holding the box is: its own registry names them through the scope. Marks
+/// name the box's own nodes, which move to the main ones when the box binds
+/// its sources, or the main nodes at once for a box drawn in line, whose
+/// marks are never bound afterwards. `identity` says the box's registry
+/// numbers its nodes as the main one does.
+pub(crate) fn text_box_scope(
+    input: &crate::input::LayoutInput,
+    owner: Option<FormParagraph>,
+    key: BoxKey,
+    inline: bool,
+    identity: bool,
+) -> Option<FormBox> {
+    let owner = owner.filter(|_| input.form_fields)?;
+    let nodes = input
+        .form_paragraphs
+        .as_ref()?
+        .boxes
+        .get(&(owner.main, key))?;
+    Some(FormBox {
+        nodes: (!identity).then(|| nodes.clone()),
+        main_marks: inline,
+    })
+}
+
+/// The form identity of a paragraph of a text box, laid out under its local
+/// source `node`, when the box's registry has a scope.
 pub(crate) fn text_box_form_paragraph(
     input: &crate::input::LayoutInput,
-    owner: Option<oxoffice_layout::SourceNodeId>,
-    body: &CT_Body,
-    path: &[usize],
+    scope: &FormBox,
     node: Option<oxoffice_layout::SourceNodeId>,
 ) -> Option<FormParagraph> {
-    body_form_paragraph(input, owner)?;
+    let local = node?;
+    let main = match &scope.nodes {
+        Some(nodes) => *nodes.get(usize::try_from(local.get()).ok()?.checked_sub(1)?)?,
+        None => local,
+    };
+    let walked = input.form_paragraphs.as_ref()?.nodes.get(&main)?;
     Some(FormParagraph {
-        node: node?,
-        block: enclosing_block_field(body, path, &mut HashMap::new()).is_some(),
+        node: if scope.main_marks { main } else { local },
+        block: walked.block,
+        main,
     })
 }
 
 /// The form identity of a note, header, footer or table cell paragraph:
 /// only for the stories the inventory walks (the main story, the notes, the
-/// headers and footers) and the registry it used, since table layout serves
-/// text boxes too.
+/// headers and footers) and the registry it used, or for a text box's own
+/// registry, since table layout serves text boxes too.
 pub(crate) fn story_form_paragraph(
     input: &crate::input::LayoutInput,
     sources: Option<&crate::engine::SourceRegistry>,
@@ -1504,16 +1598,25 @@ pub(crate) fn story_form_paragraph(
     node: Option<oxoffice_layout::SourceNodeId>,
 ) -> Option<FormParagraph> {
     let paragraphs = input.form_paragraphs.as_ref()?;
-    if !input.form_fields
-        || !matches!(
-            story,
-            crate::WordStory::Document
-                | crate::WordStory::Footnote { .. }
-                | crate::WordStory::Endnote { .. }
-                | crate::WordStory::Header { .. }
-                | crate::WordStory::Footer { .. }
-        )
-        || sources.map(|sources| std::ptr::from_ref(sources).addr()) != Some(paragraphs.registry)
+    if !input.form_fields {
+        return None;
+    }
+    if let Some(scope) = sources.and_then(|sources| sources.form_box()) {
+        // A table's rows are laid out into blocks that keep no marks to
+        // rebind: its marks name the main nodes at once.
+        return text_box_form_paragraph(input, scope, node).map(|paragraph| FormParagraph {
+            node: paragraph.main,
+            ..paragraph
+        });
+    }
+    if !matches!(
+        story,
+        crate::WordStory::Document
+            | crate::WordStory::Footnote { .. }
+            | crate::WordStory::Endnote { .. }
+            | crate::WordStory::Header { .. }
+            | crate::WordStory::Footer { .. }
+    ) || sources.map(|sources| std::ptr::from_ref(sources).addr()) != Some(paragraphs.registry)
     {
         return None;
     }
