@@ -1,10 +1,13 @@
 //! Form operations on the body blocks that hold their targets: the targeted
-//! controls are read from their blocks, the plan is today's, and each changed
-//! block is swapped in place, all in one edit.
+//! controls and legacy form fields are read from their blocks, the plan is
+//! today's, and each changed block is swapped in place, all in one edit.
 
 use super::form_plan::apply_binding_groups;
 use super::form_state::read_physical_control;
 use super::*;
+use crate::field::{
+    header_legacy_infos, legacy_block_infos, set_header_legacy_values, set_legacy_block_values,
+};
 use crate::{EditUnit, StoryId};
 
 /// What a form operation made in place answers: its counts, and the root
@@ -32,10 +35,17 @@ impl Document {
     /// A header or footer part that holds a target is written whole, under
     /// `EditUnit::Parts`.
     ///
+    /// A legacy form field is found by its ordinal among the legacy fields
+    /// the typed blocks hold, counted block by block, and set in its block
+    /// (a header or footer field, in its part).
+    ///
     /// `Ok(None)` changes nothing and leaves the operation to the staged
-    /// route: a legacy field target, a tag a note or a comment names, a body that
-    /// cannot be saved after a typed edit, and a block that does not read
-    /// back as it writes. A refusal leaves the document as it was.
+    /// route: a legacy field of a text box, a shape, a note or a comment, a
+    /// call that writes a block as a control and as a legacy field at once
+    /// or a legacy field inside a control it writes, a tag a note or a
+    /// comment names, a body that cannot be saved after a typed edit, and a
+    /// block that does not read back as it writes. A refusal leaves the
+    /// document as it was.
     pub(super) fn form_in_blocks(
         &mut self,
         rules: &[FormFieldRule],
@@ -47,6 +57,7 @@ impl Document {
             FormPlanner::Reset => &[],
         };
         let mut tags = Vec::<String>::new();
+        let mut legacy_targets = Vec::<(String, usize)>::new();
         for target in rules
             .iter()
             .map(|rule| &rule.target)
@@ -58,15 +69,64 @@ impl Document {
                         tags.push(tag.clone());
                     }
                 }
-                FormFieldTarget::Legacy { .. } => return Ok(None),
+                FormFieldTarget::Legacy {
+                    source_part,
+                    ordinal,
+                } => {
+                    let key = (source_part.clone(), *ordinal);
+                    if !legacy_targets.contains(&key) {
+                        legacy_targets.push(key);
+                    }
+                }
             }
         }
         if self.unsavable_body_edit().is_some() {
             return Ok(None);
         }
-        let Some(story_parts) = self.header_parts_naming_control_tags(&tags)? else {
-            return Ok(None);
+        let story_parts = if tags.is_empty() {
+            Vec::new()
+        } else {
+            let Some(parts) = self.header_parts_naming_control_tags(&tags)? else {
+                return Ok(None);
+            };
+            parts
         };
+        // The legacy fields the call names: a body field is found among the
+        // typed blocks, a header or footer field in its part.
+        let mut legacy = Vec::new();
+        let mut body_sites = Vec::new();
+        let mut legacy_headers = Vec::<(String, StoryKind, Vec<u8>)>::new();
+        let mut header_fields = Vec::new();
+        let body_ordinals = legacy_targets
+            .iter()
+            .filter(|(part, _)| *part == self.doc_part_name)
+            .map(|(_, ordinal)| *ordinal)
+            .collect::<Vec<_>>();
+        if !body_ordinals.is_empty() {
+            let Some(sites) = self.body_legacy_form_sites(&body_ordinals) else {
+                return Ok(None);
+            };
+            for site in &sites {
+                legacy.push(legacy_field(&site.info, &site.default));
+            }
+            body_sites = sites;
+        }
+        for (part, _) in legacy_targets
+            .iter()
+            .filter(|(part, _)| *part != self.doc_part_name)
+        {
+            if legacy_headers.iter().any(|(name, _, _)| name == part) {
+                continue;
+            }
+            let Ok(Some(found)) = self.header_legacy_form_fields(part) else {
+                return Ok(None);
+            };
+            for (info, default) in &found.fields {
+                legacy.push(legacy_field(info, default));
+            }
+            legacy_headers.push((part.clone(), found.root, found.xml));
+            header_fields.push((part.clone(), found.fields));
+        }
         // Every control of a block that names a tag, read as the staged route
         // reads the whole part: a block stands for its part, and the ordinal
         // counts the controls of the block.
@@ -115,10 +175,15 @@ impl Document {
             }
             headers.push((name, root, xml));
         }
+        for (name, root, xml) in legacy_headers {
+            if !headers.iter().any(|(seen, _, _)| *seen == name) {
+                headers.push((name, root, xml));
+            }
+        }
         let mut state = FormState {
             doc_part: self.doc_part_name.clone(),
             controls,
-            legacy: Vec::new(),
+            legacy,
             anchors: Vec::new(),
         }
         .with_date_names_fallback(date_names_fallback);
@@ -127,12 +192,91 @@ impl Document {
             FormPlanner::Fill(assignments) => plan_fill(self, &state, assignments, &selections)?,
             FormPlanner::Reset => plan_reset(self, &state, rules, &selections)?,
         };
-        if !plan.legacy.is_empty() {
-            return Ok(None);
-        }
         let placeholder_styles = placeholder_style_ids(&self.styles);
         let mut swaps = Vec::new();
         let mut same_declarations = true;
+        // A legacy field inside a control the call rewrites could change the
+        // ordinals of the fields after it, or be a target itself: the staged
+        // route reads the anchors of the whole part for that.
+        if !plan.legacy.is_empty() {
+            let holds_legacy = |xml: &[u8], part: &str| {
+                plan.patches
+                    .iter()
+                    .filter(|patch| patch.part == part)
+                    .any(|patch| {
+                        state
+                            .controls
+                            .iter()
+                            .find(|control| {
+                                control.part == patch.part && control.ordinal == patch.ordinal
+                            })
+                            .is_none_or(|control| {
+                                xml.get(control.start..control.end)
+                                    .is_none_or(contains_legacy_data)
+                            })
+                    })
+            };
+            if blocks
+                .iter()
+                .any(|(_, key, part)| holds_legacy(&part.xml, key))
+                || headers.iter().any(|(name, _, xml)| holds_legacy(xml, name))
+            {
+                return Ok(None);
+            }
+        }
+        let mut legacy_blocks = Vec::<(usize, Vec<(usize, crate::LegacyFormFieldValue)>)>::new();
+        for write in plan
+            .legacy
+            .iter()
+            .filter(|write| write.part == self.doc_part_name)
+        {
+            let site = body_sites
+                .iter()
+                .find(|site| site.info.ordinal == write.ordinal)
+                .ok_or_else(|| form_fault("stale form target"))?;
+            if blocks.iter().any(|(slot, _, _)| *slot == site.slot) {
+                return Ok(None);
+            }
+            match legacy_blocks
+                .iter_mut()
+                .find(|(slot, _)| *slot == site.slot)
+            {
+                Some((_, writes)) => writes.push((site.local, write.value.clone())),
+                None => legacy_blocks.push((site.slot, vec![(site.local, write.value.clone())])),
+            }
+        }
+        for (slot, writes) in &legacy_blocks {
+            let Some(part) = self.body_block_part(*slot)? else {
+                return Ok(None);
+            };
+            let original = &self.document.body.content[*slot];
+            let Ok(expected) = legacy_block_infos(original) else {
+                return Ok(None);
+            };
+            let mut block = original.clone();
+            if set_legacy_block_values(&mut block, writes).is_err() {
+                return Ok(None);
+            }
+            let Ok(after) = self.document.body_item_xml(&block) else {
+                return Ok(None);
+            };
+            let before = part.block_of(&part.xml);
+            if before == after.as_slice() {
+                continue;
+            }
+            let Some(parsed) = Self::reparse_body_block(&part.head, part.tail_bytes(), &after)
+            else {
+                return Ok(None);
+            };
+            let Ok(actual) = legacy_block_infos(&parsed) else {
+                return Ok(None);
+            };
+            if !same_legacy_fields(&expected, &actual, writes) {
+                return Ok(None);
+            }
+            same_declarations &= declares_only_word_extensions(before, &after);
+            swaps.push((*slot, parsed));
+        }
         for (slot, key, part) in &blocks {
             let mut located = Vec::new();
             for patch in plan.patches.iter().filter(|patch| &patch.part == key) {
@@ -159,6 +303,8 @@ impl Document {
             };
             swaps.push((*slot, parsed));
         }
+        // The units of one edit are in slot order.
+        swaps.sort_by_key(|(slot, _)| *slot);
         let mut written = Vec::new();
         for (name, root, xml) in headers {
             let mut located = Vec::new();
@@ -174,6 +320,28 @@ impl Document {
             let mut edited = xml.clone();
             for (start, patch) in located {
                 apply_control_patch(&mut edited, start, patch, &placeholder_styles)?;
+            }
+            let writes = plan
+                .legacy
+                .iter()
+                .filter(|write| write.part == name)
+                .map(|write| (write.ordinal, write.value.clone()))
+                .collect::<Vec<_>>();
+            if !writes.is_empty() {
+                let Some((_, expected)) = header_fields.iter().find(|(part, _)| *part == name)
+                else {
+                    return Ok(None);
+                };
+                let Ok(updated) = set_header_legacy_values(&edited, root, &writes) else {
+                    return Ok(None);
+                };
+                let Ok(actual) = header_legacy_infos(&name, &updated, root) else {
+                    return Ok(None);
+                };
+                if !same_legacy_fields(expected, &actual, &writes) {
+                    return Ok(None);
+                }
+                edited = updated;
             }
             if edited != xml {
                 written.push((name, root, edited));
@@ -243,4 +411,54 @@ impl Document {
             stories,
         }))
     }
+}
+
+fn legacy_field(
+    info: &crate::LegacyFormFieldInfo,
+    default: &Option<crate::LegacyFormFieldValue>,
+) -> LegacyField {
+    LegacyField {
+        part: info.source_part.clone(),
+        ordinal: info.ordinal,
+        kind: info.kind,
+        value: info.value.clone(),
+        default_value: default.clone(),
+        choices: info.choices.clone(),
+    }
+}
+
+/// Whether the bytes of a control hold a legacy form field.
+fn contains_legacy_data(control: &[u8]) -> bool {
+    const MARK: &[u8] = b"ffData";
+    control.windows(MARK.len()).any(|window| window == MARK)
+}
+
+type LegacyFields = [(
+    crate::LegacyFormFieldInfo,
+    Option<crate::LegacyFormFieldValue>,
+)];
+
+/// Whether the legacy fields of a block or a part read after a write as
+/// before it, but for the values written: the same fields in the same order,
+/// of the same name and kind, each written one holding its value.
+fn same_legacy_fields(
+    before: &LegacyFields,
+    after: &LegacyFields,
+    writes: &[(usize, crate::LegacyFormFieldValue)],
+) -> bool {
+    before.len() == after.len()
+        && before
+            .iter()
+            .zip(after)
+            .enumerate()
+            .all(|(index, ((was, _), (now, _)))| {
+                let same_identity = was.name == now.name
+                    && was.kind == now.kind
+                    && was.enabled == now.enabled
+                    && was.choices == now.choices;
+                match writes.iter().rev().find(|(ordinal, _)| *ordinal == index) {
+                    Some((_, value)) => same_identity && now.value == *value,
+                    None => same_identity && was.value == now.value,
+                }
+            })
 }

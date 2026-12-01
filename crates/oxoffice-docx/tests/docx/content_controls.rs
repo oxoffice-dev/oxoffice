@@ -2298,6 +2298,203 @@ fn a_form_fill_sets_controls_and_legacy_fields_in_one_call() {
     );
 }
 
+/// A legacy form field as Word saves it, named `name`: its `w:ffData` (`data`),
+/// the instruction `code` and a result run `result`.
+fn legacy_field_xml(name: &str, data: &str, code: &str, result: &str) -> String {
+    format!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{name}"/><w:enabled/><w:calcOnExit w:val="0"/>{data}</w:ffData></w:fldChar></w:r><w:r><w:instrText xml:space="preserve"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{result}<w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+    )
+}
+
+/// What a fill and a reset write into a legacy form field, and the saved
+/// form of each.
+struct LegacyCase {
+    field: String,
+    value: FormFieldValue,
+    saved: &'static str,
+    reset: FormFieldValue,
+    reset_saved: &'static str,
+}
+
+/// The three kinds of legacy form field, named "Target".
+fn legacy_cases() -> Vec<LegacyCase> {
+    vec![
+        LegacyCase {
+            field: legacy_field_xml(
+                "Target",
+                "<w:textInput/>",
+                "FORMTEXT",
+                "<w:r><w:t>Old</w:t></w:r>",
+            ),
+            value: text("Ada"),
+            saved: "<w:t>Ada</w:t>",
+            reset: text(""),
+            reset_saved: r#"<w:fldChar w:fldCharType="separate"/></w:r><w:r>"#,
+        },
+        LegacyCase {
+            field: legacy_field_xml(
+                "Target",
+                r#"<w:checkBox><w:sizeAuto/><w:default w:val="0"/></w:checkBox>"#,
+                "FORMCHECKBOX",
+                "",
+            ),
+            value: FormFieldValue::Checked(true),
+            saved: "<w:checked",
+            reset: FormFieldValue::Checked(false),
+            reset_saved: r#"w:val="0"/></w:checkBox>"#,
+        },
+        LegacyCase {
+            field: legacy_field_xml(
+                "Target",
+                r#"<w:ddList><w:listEntry w:val="One"/><w:listEntry w:val="Two"/><w:listEntry w:val="Three"/></w:ddList>"#,
+                "FORMDROPDOWN",
+                "",
+            ),
+            value: FormFieldValue::SelectedIndex(2),
+            saved: r#"w:val="2"/><w:listEntry"#,
+            reset: FormFieldValue::SelectedIndex(0),
+            reset_saved: r#"w:val="0"/><w:listEntry"#,
+        },
+    ]
+}
+
+/// The legacy field named "Target" of `doc` as a form target, with its part.
+fn named_legacy_target(doc: &Document) -> (FormFieldTarget, String) {
+    let field = doc
+        .legacy_form_fields()
+        .unwrap()
+        .into_iter()
+        .find(|field| field.name.as_deref() == Some("Target"))
+        .expect("the document has the target field");
+    (
+        FormFieldTarget::Legacy {
+            source_part: field.source_part.clone(),
+            ordinal: field.ordinal,
+        },
+        field.source_part,
+    )
+}
+
+/// The value of the legacy field `name`.
+fn legacy_value(doc: &Document, name: &str) -> Option<LegacyFormFieldValue> {
+    doc.legacy_form_fields()
+        .unwrap()
+        .into_iter()
+        .find(|field| field.name.as_deref() == Some(name))
+        .map(|field| field.value)
+}
+
+fn legacy_form_value(value: &FormFieldValue) -> LegacyFormFieldValue {
+    match value {
+        FormFieldValue::Text(text) => LegacyFormFieldValue::Text(text.clone()),
+        FormFieldValue::Checked(checked) => LegacyFormFieldValue::Checked(*checked),
+        FormFieldValue::SelectedIndex(index) => LegacyFormFieldValue::SelectedIndex(*index),
+    }
+}
+
+#[test]
+fn a_legacy_form_field_is_filled_and_reset_in_place_in_the_body_and_in_a_header() {
+    // Every kind, after another field and under many paragraphs: the call
+    // reads the blocks that hold its targets, and the saved XML holds the
+    // value (debug builds also compare each call with the staged route).
+    for case in legacy_cases() {
+        let other = legacy_field_xml(
+            "Other",
+            "<w:textInput/>",
+            "FORMTEXT",
+            "<w:r><w:t>Keep</w:t></w:r>",
+        );
+        let filler = "<w:p><w:r><w:t>filler</w:t></w:r></w:p>".repeat(30);
+        let body = format!(
+            "<w:p>{other}</w:p>{filler}<w:p>{}</w:p>{filler}",
+            case.field
+        );
+        let header = format!("<w:p>{other}</w:p><w:p>{}</w:p>", case.field);
+        for (place, mut doc) in [
+            ("body", doc_with_body(&body)),
+            ("header", doc_with_raw_header(&header)),
+        ] {
+            let (target, part) = named_legacy_target(&doc);
+            let rule = FormFieldRule {
+                target: target.clone(),
+                required: false,
+                reset: FormResetValue::Value(case.reset.clone()),
+            };
+            let kept = legacy_value(&doc, "Other");
+
+            let edit = doc
+                .fill_form_in_blocks(
+                    std::slice::from_ref(&rule),
+                    &[assign(target, case.value.clone())],
+                )
+                .unwrap()
+                .unwrap_or_else(|| panic!("{place}: the fill is made in place"));
+            assert_eq!(edit.counts, [1]);
+            let mut doc = reopen(&mut doc);
+            let xml = doc.part_xml(&part).unwrap();
+            assert!(xml.contains(case.saved), "{place}: {} in {xml}", case.saved);
+            assert_eq!(legacy_value(&doc, "Other"), kept, "{place}: the other one");
+            assert_eq!(
+                legacy_value(&doc, "Target"),
+                Some(legacy_form_value(&case.value)),
+                "{place}"
+            );
+
+            let edit = doc
+                .reset_form_in_blocks(&[rule])
+                .unwrap()
+                .unwrap_or_else(|| panic!("{place}: the reset is made in place"));
+            assert_eq!(edit.counts, [1]);
+            let doc = reopen(&mut doc);
+            let xml = doc.part_xml(&part).unwrap();
+            assert!(
+                xml.contains(case.reset_saved),
+                "{place}: {} in {xml}",
+                case.reset_saved
+            );
+            assert_eq!(
+                legacy_value(&doc, "Target"),
+                Some(legacy_form_value(&case.reset)),
+                "{place}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_legacy_form_field_in_a_text_box_is_filled_on_the_staged_route() {
+    // A text box's fields are listed after those of the blocks: the call
+    // leaves them to the staged route, which answers as it always did.
+    let field = legacy_field_xml(
+        "Target",
+        "<w:textInput/>",
+        "FORMTEXT",
+        "<w:r><w:t>Old</w:t></w:r>",
+    );
+    let anchored = format!(
+        r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="70" name="Text Box 70"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p>{field}</w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#
+    );
+    let mut doc = doc_with_body(&anchored);
+    let (target, _) = named_legacy_target(&doc);
+    let rule = FormFieldRule {
+        target: target.clone(),
+        required: false,
+        reset: FormResetValue::Value(text("")),
+    };
+    let assignments = [assign(target, text("Ada"))];
+    assert!(
+        doc.fill_form_in_blocks(std::slice::from_ref(&rule), &assignments)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(doc.fill_form(&[rule], &assignments).unwrap(), [1]);
+    let doc = reopen(&mut doc);
+    assert_eq!(
+        legacy_value(&doc, "Target"),
+        Some(LegacyFormFieldValue::Text("Ada".to_owned()))
+    );
+}
+
 #[test]
 fn a_checkbox_state_spelled_in_another_case_is_an_invalid_form_value() {
     // On/off values are lowercase: `True` is no spelling of on, for the form

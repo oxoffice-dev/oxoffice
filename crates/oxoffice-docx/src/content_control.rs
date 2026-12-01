@@ -1165,11 +1165,12 @@ impl Document {
     /// [`Self::fill_form`] on the body blocks that hold its targets, one
     /// `EditUnit::BodyBlocks` unit per changed block, and the header and
     /// footer parts that hold them and the custom XML items of its bound
-    /// controls (`EditUnit::Parts`). `Ok(None)` changes
-    /// nothing and leaves the call to the staged route: a legacy field
-    /// target, a tag a note or a comment names, a body that cannot be saved after
-    /// a typed edit, a block that does not read back as it writes. A refusal
-    /// leaves the document as it was, with the staged route's error.
+    /// controls (`EditUnit::Parts`), and on the legacy form fields it names
+    /// in those blocks and parts. `Ok(None)` changes nothing and leaves the
+    /// call to the staged route: a legacy field of a text box, a note or a
+    /// comment, a tag a note or a comment names, a body that cannot be saved
+    /// after a typed edit, a block that does not read back as it writes. A
+    /// refusal leaves the document as it was, with the staged route's error.
     #[doc(hidden)]
     pub fn fill_form_in_blocks(
         &mut self,

@@ -72,7 +72,10 @@ pub use insert::{
 };
 use insert::{caption_bookmark_names, field_option_switch, validate_reference_name};
 pub use legacy_form::LegacyFormFieldInfo;
-pub(crate) use legacy_form::{LegacyFormAnchor, word_accepted_form_container};
+pub(crate) use legacy_form::{
+    LegacyFormAnchor, header_legacy_infos, legacy_block_infos, set_header_legacy_values,
+    set_legacy_block_values, word_accepted_form_container,
+};
 use legacy_form::{
     append_legacy_form_infos_in_paragraph, append_nested_textbox_groups, field_story_parts,
     find_bound_field_source, word_txbx_paragraph_spans,
@@ -811,34 +814,39 @@ fn collect_body_paragraphs<'a>(
         .filter(|content| !matches!(content, BodyContent::RawXml(_)))
         .enumerate()
     {
-        let kind = match content {
-            BodyContent::Paragraph(_) => "p",
-            BodyContent::Table(_) => "tbl",
-            BodyContent::ContentControl(_) => "sdt",
-            BodyContent::RawXml(_) => continue,
-        };
-        if paths.is_some() {
-            path.push((kind, index));
+        collect_content_paragraphs(content, index, output, &mut path, &mut paths);
+    }
+}
+
+/// The paragraphs of one direct body block, in the order
+/// [`collect_body_paragraphs`] lists them (`index` is the block's index
+/// among the blocks that are not raw).
+fn collect_content_paragraphs<'a>(
+    content: &'a BodyContent,
+    index: usize,
+    output: &mut Vec<&'a CT_P>,
+    path: &mut Vec<(&'static str, usize)>,
+    paths: &mut Option<&mut Vec<Vec<(&'static str, usize)>>>,
+) {
+    let kind = match content {
+        BodyContent::Paragraph(_) => "p",
+        BodyContent::Table(_) => "tbl",
+        BodyContent::ContentControl(_) => "sdt",
+        BodyContent::RawXml(_) => return,
+    };
+    if paths.is_some() {
+        path.push((kind, index));
+    }
+    match content {
+        BodyContent::Paragraph(paragraph) => record_field_paragraph(paragraph, output, path, paths),
+        BodyContent::Table(table) => collect_table_paragraphs(table, output, path, paths),
+        BodyContent::ContentControl(control) => {
+            collect_control_paragraphs(control, LegacyBlockOwner::Root, output, path, paths)
         }
-        match content {
-            BodyContent::Paragraph(paragraph) => {
-                record_field_paragraph(paragraph, output, &path, &mut paths)
-            }
-            BodyContent::Table(table) => {
-                collect_table_paragraphs(table, output, &mut path, &mut paths)
-            }
-            BodyContent::ContentControl(control) => collect_control_paragraphs(
-                control,
-                LegacyBlockOwner::Root,
-                output,
-                &mut path,
-                &mut paths,
-            ),
-            BodyContent::RawXml(_) => {}
-        }
-        if paths.is_some() {
-            path.pop();
-        }
+        BodyContent::RawXml(_) => {}
+    }
+    if paths.is_some() {
+        path.pop();
     }
 }
 

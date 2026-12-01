@@ -418,6 +418,32 @@ form operations (#7).
   7.6 ms, of a header control 4.5 and 9.0 ms (27.5 s on `main`); a fill of
   a legacy field still costs 0.5 and 28.7 s, so `docx-form-cost` narrows
   to legacy fields and #7 stays open for them.
+- **Legacy form fields in place (amended 2026-12-01).** The same two
+  calls write a legacy field (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) in
+  place, in the body and in a header or footer part; `docx-form-cost`
+  goes with it. A field is addressed by its ordinal among the legacy
+  fields of its part, which the inventory counts over the typed blocks in
+  order, then over the text boxes. The body counts them block by block
+  (`body_legacy_form_sites`: the inventory's own walk over one block at a
+  time, so the answer is the inventory's ordinal and the block that holds
+  it, at the cost of a walk of the typed body, no copy and no
+  serialization). The field is set in a copy of its block by the setter
+  the staged route uses (`set_nth_legacy_form_value_in_source_order`), the
+  block is written alone (`body_block_part` frame) and read back, and it
+  must read back with the same fields in the same order, of the same name,
+  kind and list, holding the value written, or the call takes the staged
+  route. A header or footer part is read whole as for a control, its field
+  set and checked the same way, then written under `Parts` and published by
+  the story splice. The plan, the checks of values and resets and the
+  errors are today's (`select_rules`, `plan_fill`, `plan_reset` over the
+  targeted fields only). Kept on the staged route: a field of a text box or
+  a shape (listed after those of the blocks), of a note or of a comment; a
+  call that writes one block as a control and as a legacy field; a legacy
+  field inside a control the call writes (the staged route reads the
+  physical anchors of the whole part to refuse a target inside a target or
+  a reindexing); a call that writes a body block and a header part at
+  once; and anything the checks above refuse. The debug oracle compares
+  every call with the staged route, over the Rust and Python debug suites.
 
 ### S3: headers, footers, section stories, watermarks, page colour (amended 2026-11-25)
 

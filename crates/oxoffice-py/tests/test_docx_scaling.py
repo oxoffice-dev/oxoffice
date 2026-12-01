@@ -198,6 +198,26 @@ def form_rule(k):
     return oxdocx.FormFieldRule(target=form_target(k), reset=oxdocx.FormResetValue.placeholder("Type here"))
 
 
+def legacy_field(doc, k, where):
+    """The legacy form field bodyfieldK (where "body") or headerfieldK (where "header") of the document
+    (edit_cost_docx)."""
+    return next(f for f in doc.legacy_form_fields() if f.name == f"{where}field{k}")
+
+
+def legacy_target(field):
+    return oxdocx.FormFieldTarget.legacy(field.source_part, field.ordinal)
+
+
+def legacy_rule(field):
+    return oxdocx.FormFieldRule(target=legacy_target(field),
+                                reset=oxdocx.FormResetValue.value(oxdocx.FormFieldValue.text("")))
+
+
+def fill_legacy(doc, field):
+    return doc.fill_form([legacy_rule(field)], [oxdocx.FormFieldAssignment(
+        target=legacy_target(field), value=oxdocx.FormFieldValue.text("filled"))])
+
+
 def hyperlink(doc, k):
     text = f"link {next(IDS)}"
     para(doc, k).add_hyperlink(text, URL)
@@ -514,6 +534,12 @@ TIMED = {
     "Document.fill_form": on_made(lambda doc, k: k, lambda doc, k: doc.fill_form(
         [form_rule(k)], [oxdocx.FormFieldAssignment(target=form_target(k), value=oxdocx.FormFieldValue.text("filled"))])),
     "Document.reset_form": on_made(lambda doc, k: k, lambda doc, k: doc.reset_form([form_rule(k)])),
+    "Document.fill_form (legacy field)": on_made(lambda doc, k: legacy_field(doc, k, "body"), fill_legacy),
+    "Document.reset_form (legacy field)": on_made(lambda doc, k: legacy_field(doc, k, "body"),
+                                                  lambda doc, f: doc.reset_form([legacy_rule(f)])),
+    "Document.fill_form (legacy header field)": on_made(lambda doc, k: legacy_field(doc, k, "header"), fill_legacy),
+    "Document.reset_form (legacy header field)": on_made(lambda doc, k: legacy_field(doc, k, "header"),
+                                                         lambda doc, f: doc.reset_form([legacy_rule(f)])),
     "Document.set_content_control_alias": on_made(control, lambda doc, loc: doc.set_content_control_alias(
         loc, "Alias")),
     "Document.set_content_control_lock": on_made(control, lambda doc, loc: doc.set_content_control_lock(
@@ -881,8 +907,8 @@ def measured(documents, name, expected):
 @pytest.fixture(scope="module")
 def documents(tmp_path_factory):
     folder = tmp_path_factory.mktemp("scaling")
-    return (edit_cost_docx(folder / "n.docx", N, picture_side=100),
-            edit_cost_docx(folder / "large.docx", LARGE * N, picture_side=100))
+    return (edit_cost_docx(folder / "n.docx", N, picture_side=100, header_fields=True),
+            edit_cost_docx(folder / "large.docx", LARGE * N, picture_side=100, header_fields=True))
 
 
 # Calls whose cost grows with the body (oxoffice-dev/oxoffice#6), measured on a build without debug assertions
@@ -1048,7 +1074,8 @@ def test_every_mutating_call_is_timed():
 
 @pytest.fixture(scope="module")
 def saved_document(tmp_path_factory):
-    return edit_cost_docx(tmp_path_factory.mktemp("once") / "saved.docx", 10, picture_side=8, probes=2)
+    return edit_cost_docx(tmp_path_factory.mktemp("once") / "saved.docx", 10, picture_side=8, probes=2,
+                          header_fields=True)
 
 
 # The calls test_docx_tracked_changes does not run (the matrix there runs every other call, in its session or

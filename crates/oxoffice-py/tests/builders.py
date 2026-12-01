@@ -50,7 +50,7 @@ def edit_cost_pptx(path, slides, picture_side=0):
     return path
 
 
-def edit_cost_docx(path, paragraphs, picture_side=0, probes=3):
+def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=False):
     """`paragraphs` body paragraphs of 6 runs, each run with the run properties Google Docs writes on every run, and
     a 2x2 table after every 10th; with `picture_side`, every 10th paragraph also holds a random-noise PNG of that side
     in pixels (about 3 bytes a pixel), so that the package grows with the body. Two sections: the first one has a
@@ -58,7 +58,8 @@ def edit_cost_docx(path, paragraphs, picture_side=0, probes=3):
     each, since making one costs about as much as a timed call: paragraphs "alpha beta k" of two runs (twice as
     many), paragraphs holding a picture, paragraphs "commented k" with comment k, paragraphs with a tracked insertion
     of id 901 + k, block content controls tagged probe_k each followed by a paragraph "spot k", a repeating section
-    tagged rows, 2x2 tables with "alpha k" in their first cell, and a last paragraph. Every paragraph, run and table
+    tagged rows, paragraphs holding the legacy form field bodyfieldk (with `header_fields`, `probes` more paragraphs of
+    the first header hold the fields headerfieldk), 2x2 tables with "alpha k" in their first cell, and a last paragraph. Every paragraph, run and table
     row of the body carries the identifiers Word writes when it saves (saved_by_word); the header and the comments do
     not."""
     d = docx.Document()
@@ -93,6 +94,10 @@ def edit_cost_docx(path, paragraphs, picture_side=0, probes=3):
         d.add_paragraph(f"spot {k}")._p.addprevious(parse_xml(
             f'<w:sdt {nsdecls("w")}><w:sdtPr><w:tag w:val="probe{k}"/></w:sdtPr><w:sdtContent><w:p><w:r>'
             f'<w:t>control {k}</w:t></w:r></w:p></w:sdtContent></w:sdt>'))
+    for k in range(probes):
+        legacy_form_field(d.add_paragraph(), f"bodyfield{k}")
+        if header_fields:
+            legacy_form_field(d.sections[0].header.add_paragraph(), f"headerfield{k}")
     d.add_paragraph("after the rows")._p.addprevious(parse_xml(
         f'<w:sdt {nsdecls("w")} xmlns:w15="{W15}"><w:sdtPr><w:tag w:val="rows"/><w15:repeatingSection/></w:sdtPr>'
         '<w:sdtContent><w:sdt><w:sdtPr><w15:repeatingSectionItem/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>row</w:t>'
@@ -103,6 +108,18 @@ def edit_cost_docx(path, paragraphs, picture_side=0, probes=3):
     d.save(path)
     return saved_by_word(lean_template(path))
 
+
+
+def legacy_form_field(paragraph, name):
+    """A legacy text input field named `name` as Word saves it, appended to `paragraph`."""
+    for run in (
+            f'<w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{name}"/><w:enabled/><w:calcOnExit w:val="0"/>'
+            '<w:textInput/></w:ffData></w:fldChar>',
+            '<w:instrText xml:space="preserve"> FORMTEXT </w:instrText>',
+            '<w:fldChar w:fldCharType="separate"/>',
+            '<w:t>old</w:t>',
+            '<w:fldChar w:fldCharType="end"/>'):
+        paragraph._p.append(parse_xml(f'<w:r {nsdecls("w")}>{run}</w:r>'))
 
 
 def body_namespace_docx(path):
