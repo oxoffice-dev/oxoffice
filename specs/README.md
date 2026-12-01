@@ -130,3 +130,4 @@ dependency bumps and documentation.
 | 2026-11-30 | [Date controls: names in more languages, and an explicit fallback](2026-11-30-docx-date-control-names.md) | accepted |
 | 2026-11-30 | [Workbooks: calculate EXPAND, TEXTSPLIT, the LAMBDA family, GROUPBY and PIVOTBY](2026-11-30-xlsx-calc-lambda-and-grouping.md) | accepted |
 | 2026-12-01 | [Workbook render: right-to-left text and right-to-left sheets](2026-12-01-xlsx-render-right-to-left.md) | accepted |
+| 2026-12-01 | [Fillable PDF forms: fields in every text box the PDF draws](2026-12-01-docx-pdf-form-fields-in-text-boxes.md) | accepted |

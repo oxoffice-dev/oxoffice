@@ -8,6 +8,8 @@ use super::*;
 pub(super) fn push_inline_drawing(
     inline: &oxoffice_docx_oxml::drawing::CT_Inline,
     form_mark: Option<oxoffice_layout::FormMark>,
+    // The paragraph holding the drawing, and the drawing's place in it.
+    form_box: Option<(crate::forms::FormParagraph, crate::forms::BoxKey)>,
     inline_items: &mut Vec<InlineItem>,
     styles: &CT_Styles,
     input: &LayoutInput,
@@ -47,6 +49,7 @@ pub(super) fn push_inline_drawing(
                 fm,
                 num_state,
                 diagnostics,
+                form_box,
             )?,
         }
     } else {
@@ -88,15 +91,36 @@ fn inline_shape_group(
     fm: &mut FontManager,
     num_state: &mut NumberingState,
     diagnostics: &mut Vec<Diagnostic>,
+    form_box: Option<(crate::forms::FormParagraph, crate::forms::BoxKey)>,
 ) -> Result<GroupElement> {
     let insets = shape.text_insets;
     let text_width = (width - insets.left.to_pt() - insets.right.to_pt()).max(0.0);
     let text_height = (height - insets.top.to_pt() - insets.bottom.to_pt()).max(0.0);
     let mut text = Vec::new();
     if let Some(body) = &shape.text_body {
+        // The paragraphs of a box the form inventory walks draw marks, under
+        // a registry of the box's own that names them to the inventory.
+        let sources = form_box
+            .and_then(|(owner, key)| {
+                crate::forms::text_box_scope(input, Some(owner), key, true, false)
+            })
+            .map(|scope| SourceRegistry::for_body(input, body).map(|s| s.with_form_box(scope)))
+            .transpose()?;
+        // A table's rows carry the box's local nodes as the sources of their
+        // text, which the marks are gathered by: they name the main nodes, as
+        // the marks of its cells do.
+        let to_main = sources
+            .as_ref()
+            .and_then(|sources| sources.form_box())
+            .and_then(crate::forms::FormBox::local_to_main);
         for item in body_layout_items(body) {
             match item {
-                MainStoryLayoutItem::Paragraph(paragraph, _) => {
+                MainStoryLayoutItem::Paragraph(paragraph, path) => {
+                    let form = sources.as_ref().and_then(|sources| {
+                        let scope = sources.form_box()?;
+                        let node = sources.id(&WordStory::Document, &path);
+                        crate::forms::text_box_form_paragraph(input, scope, node)
+                    });
                     let (block, _, _) = layout_paragraph_with_source_and_direction(
                         paragraph,
                         text_width,
@@ -109,7 +133,7 @@ fn inline_shape_group(
                         None,
                         None,
                         None,
-                        None,
+                        form,
                     )?;
                     text.push(block);
                 }
@@ -123,7 +147,7 @@ fn inline_shape_group(
                         fm,
                         num_state,
                         diagnostics,
-                        None,
+                        sources.as_ref(),
                         &WordStory::Document,
                         &path,
                         None,
@@ -133,9 +157,12 @@ fn inline_shape_group(
                         page_height: text_height,
                         ..PageGeometry::default()
                     };
-                    for (block, _) in
+                    for (mut block, _) in
                         paginator::story_table_rows(&table, &semantics, &geometry, media.media())?
                     {
+                        if let Some(map) = &to_main {
+                            remap_text_box_sources(&mut block, map)?;
+                        }
                         text.push(block);
                     }
                 }

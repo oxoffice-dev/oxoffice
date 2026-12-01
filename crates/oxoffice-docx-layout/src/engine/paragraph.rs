@@ -1246,10 +1246,26 @@ fn layout_paragraph_with_source_and_table(
             let Some(content) = content else {
                 // A drawing Word writes in `mc:AlternateContent`, as it does
                 // every text box, is its run's only content.
-                for inline in run.alt_drawings.iter().filter_map(|d| d.inline.as_ref()) {
+                let plain = run
+                    .content
+                    .iter()
+                    .filter(|content| matches!(content, RunContent::Drawing(_)))
+                    .count();
+                for (index, inline) in run
+                    .alt_drawings
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, d)| Some((index, d.inline.as_ref()?)))
+                {
                     super::inline_drawings::push_inline_drawing(
                         inline,
                         current_form_mark,
+                        form_paragraph.map(|form| {
+                            (
+                                form,
+                                crate::forms::BoxKey::Inline(projected_index, plain + index),
+                            )
+                        }),
                         &mut inline_items,
                         styles,
                         input,
@@ -1470,9 +1486,16 @@ fn layout_paragraph_with_source_and_table(
                 },
                 RunContent::Drawing(drawing) => {
                     if let Some(ref inline) = drawing.inline {
+                        let index = run.content[..content_index]
+                            .iter()
+                            .filter(|content| matches!(content, RunContent::Drawing(_)))
+                            .count();
                         super::inline_drawings::push_inline_drawing(
                             inline,
                             current_form_mark,
+                            form_paragraph.map(|form| {
+                                (form, crate::forms::BoxKey::Inline(projected_index, index))
+                            }),
                             &mut inline_items,
                             styles,
                             input,
@@ -2394,6 +2417,7 @@ fn layout_paragraph_with_source_and_table(
         num_state,
         diagnostics,
         source_node,
+        form_paragraph,
     )?;
     result.anchored = anchored;
     paint.anchors = anchors;

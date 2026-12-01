@@ -204,6 +204,12 @@ fn translate_element_shallow(element: &mut PositionedElement, dx: f64, dy: f64) 
             point.x += dx;
             point.y += dy;
         }
+        // A group's children are in its own coordinates: it moves by its
+        // origin, as a box drawn in line with a text box's text must.
+        PositionedElement::Group(group) => {
+            group.transform.e += dx;
+            group.transform.f += dy;
+        }
         // A marker moves with its band, which becomes the widget.
         PositionedElement::FormField(fragment) => {
             fragment.rect.x += dx;

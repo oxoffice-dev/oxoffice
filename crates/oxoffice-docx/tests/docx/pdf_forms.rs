@@ -1317,34 +1317,225 @@ fn floating_text_box(id: u32, content: &str, xfrm: &str, body: &str) -> String {
     )
 }
 
+/// A check box control tagged `tag`, as Word saves it.
+fn check_control(tag: &str) -> String {
+    format!(
+        r#"<w:sdt {W14}><w:sdtPr><w:tag w:val="{tag}"/><w14:checkbox><w14:checked w14:val="0"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/></w:rPr><w:t>&#x2610;</w:t></w:r></w:sdtContent></w:sdt>"#
+    )
+}
+
+/// A paragraph holding a text control and a check box, named after `place`.
+fn text_and_check(place: &str) -> String {
+    format!(
+        "<w:p>{}{}</w:p>",
+        text_control(&format!("{place}_text"), "Value"),
+        check_control(&format!("{place}_check"))
+    )
+}
+
+/// A one-row table of two inches holding `content`, as it sits in a text box.
+fn box_table(content: &str) -> String {
+    format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{content}</w:tc></w:tr></w:tbl><w:p/>"#
+    )
+}
+
+/// What a control of a drawing context becomes: a field, drawn in a box
+/// (left, top, right, bottom, in points from the page's top left) with this
+/// widget turn, or a control that stays static for this reason. `more` names
+/// the other places of the same document, with their boxes.
+enum Place {
+    Field {
+        turn: i64,
+        drawn: [f64; 4],
+        more: Vec<(&'static str, [f64; 4])>,
+    },
+    Static(&'static str),
+}
+
+/// A control in a text box becomes a field where the box draws it, in any
+/// drawing context the layout draws, and the places that remain static say
+/// so. Vertical text is still laid out across the box, so its widget is
+/// drawn upright with it: a widget turns with the transform its text is
+/// drawn through, as for a rotated cell.
 #[test]
-fn controls_in_obliquely_turned_vertical_or_nested_text_boxes_stay_static_and_say_so() {
-    let control = |tag: &str| format!("<w:p>{}</w:p>", text_control(tag, "Value"));
-    let turned = floating_text_box(71, &control("turned"), r#" rot="1800000""#, "");
-    let vertical = floating_text_box(72, &control("vertical"), "", r#" vert="vert""#);
-    let inner = floating_text_box(74, &control("nested"), "", "");
-    let outer = floating_text_box(73, &format!("<w:p>{inner}</w:p>"), "", "");
-    let doc = doc_with_body(&format!(
-        r#"<w:p>{turned}</w:p><w:p>{vertical}</w:p><w:p>{outer}</w:p><w:p>{}</w:p>"#,
-        text_control("plain", "Value")
-    ));
-    let layout = doc.layout_with_options(fillable()).unwrap();
-    assert_eq!(field_names(&layout.layout), ["plain"]);
-    let said: Vec<&str> = layout
-        .layout
-        .diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .filter(|message| message.contains("stays static"))
-        .collect();
-    assert_eq!(
-        said,
-        [
-            "form control \"turned\" stays static: its text box is turned by other than a right angle",
-            "form control \"vertical\" stays static: its text box's text is vertical",
-            "form control \"nested\" stays static: its text box sits in another text box",
-        ]
-    );
+fn controls_in_inline_nested_vertical_and_table_text_boxes_become_fields_where_drawn() {
+    let boxed =
+        |id, content: &str, xfrm: &str, body: &str| floating_text_box(id, content, xfrm, body);
+    // A box tall enough for a box in line with its text, and a floating one
+    // drawn from the left of its paragraph, not three inches in.
+    let tall =
+        |content: &str| boxed(82, content, "", "").replace(r#"cy="457200""#, r#"cy="1371600""#);
+    let in_line = crate::support::text_box_run(81, &text_and_check("nested"));
+    let floating = boxed(87, &text_and_check("floated"), "", "").replace("2743200", "0");
+    let cases: Vec<(&str, String, Place)> = vec![
+        (
+            "inline",
+            format!(
+                r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>{}</w:p>"#,
+                crate::support::text_box_run(80, &text_and_check("inline"))
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [104.0, 72.0, 177.0, 145.0],
+                more: vec![],
+            },
+        ),
+        (
+            "nested",
+            format!("<w:p>{}</w:p>", tall(&format!("<w:p>{in_line}</w:p>"))),
+            Place::Field {
+                turn: 0,
+                drawn: [295.0, 75.0, 368.0, 148.0],
+                more: vec![],
+            },
+        ),
+        (
+            "floated",
+            format!("<w:p>{}</w:p>", tall(&format!("<w:p>{floating}</w:p>"))),
+            Place::Static(
+                "its floating text box sits inside another text box, which the export does not draw",
+            ),
+        ),
+        (
+            "tabled",
+            format!(
+                "<w:p>{}</w:p>",
+                boxed(83, &box_table(&text_and_check("tabled")), "", "")
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![],
+            },
+        ),
+        (
+            "inline_tabled",
+            format!(
+                "<w:p>{}</w:p>",
+                crate::support::text_box_run(88, &box_table(&text_and_check("inline_tabled")))
+                    .replace("914400", "1828800")
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [72.0, 72.0, 250.0, 217.0],
+                more: vec![],
+            },
+        ),
+        // Two boxes of one paragraph, the second holding a table, each with
+        // its own nodes: a mix-up between them puts a control in the other.
+        (
+            "pair",
+            format!(
+                "<w:p>{}{}</w:p>",
+                boxed(89, &text_and_check("pair"), "", ""),
+                boxed(90, &box_table(&text_and_check("pair_second")), "", "")
+                    .replace("2743200", "0")
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![("pair_second", [72.0, 72.0, 216.0, 108.0])],
+            },
+        ),
+        (
+            "vertical",
+            format!(
+                "<w:p>{}</w:p>",
+                boxed(84, &text_and_check("vertical"), "", r#" vert="vert""#)
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![],
+            },
+        ),
+        (
+            "vertical270",
+            format!(
+                "<w:p>{}</w:p>",
+                boxed(85, &text_and_check("vertical270"), "", r#" vert="vert270""#)
+            ),
+            Place::Field {
+                turn: 0,
+                drawn: [288.0, 72.0, 432.0, 108.0],
+                more: vec![],
+            },
+        ),
+        (
+            "turned",
+            format!(
+                "<w:p>{}</w:p>",
+                boxed(86, &text_and_check("turned"), r#" rot="1800000""#, "")
+            ),
+            Place::Static("its text box is turned by other than a right angle"),
+        ),
+    ];
+    for (place, body, expected) in cases {
+        let doc = doc_with_body(&body);
+        let layout = doc.layout_with_options(fillable()).unwrap();
+        let names = [format!("{place}_text"), format!("{place}_check")];
+        match expected {
+            Place::Static(reason) => {
+                assert!(layout.layout.form_fields.is_empty(), "{place}");
+                for name in &names {
+                    let said = diagnostics_about(&layout.layout, name);
+                    assert_eq!(said.len(), 1, "{name}: {said:?}");
+                    assert!(said[0].contains(reason), "{name}: {said:?}");
+                }
+            }
+            Place::Field { turn, drawn, more } => {
+                let boxes: Vec<(&str, [f64; 4])> = std::iter::once((place, drawn))
+                    .chain(more.iter().copied())
+                    .collect();
+                let names: Vec<String> = boxes
+                    .iter()
+                    .flat_map(|(place, _)| [format!("{place}_text"), format!("{place}_check")])
+                    .collect();
+                assert_eq!(field_names(&layout.layout), names, "{place}");
+                assert!(
+                    layout
+                        .layout
+                        .diagnostics
+                        .iter()
+                        .all(|diagnostic| !diagnostic.message.contains("stays static")),
+                    "{place}: {:?}",
+                    layout.layout.diagnostics
+                );
+                let (pdf, exported) = fields(&doc.to_pdf_with_options(fillable()).unwrap());
+                let page = pdf.get_pages().into_values().next().unwrap();
+                for (index, (name, field)) in exported.iter().enumerate() {
+                    let kind = [&b"Tx"[..], &b"Btn"[..]][index % 2];
+                    let drawn = boxes[index / 2].1;
+                    assert_eq!(field.get(b"FT").unwrap().as_name().unwrap(), kind);
+                    assert_eq!(
+                        field.get(b"P").unwrap().as_reference().unwrap(),
+                        page,
+                        "{name}"
+                    );
+                    assert_eq!(widget_rotation(field), turn, "{name}");
+                    let rect: Vec<f64> = field
+                        .get(b"Rect")
+                        .unwrap()
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|value| f64::from(value.as_float().unwrap()))
+                        .collect();
+                    // PDF space counts up from the page's bottom.
+                    let (left, top, right, bottom) =
+                        (rect[0], 792.0 - rect[3], rect[2], 792.0 - rect[1]);
+                    assert!(
+                        left >= drawn[0] - 1.0
+                            && top >= drawn[1] - 1.0
+                            && right <= drawn[2] + 1.0
+                            && bottom <= drawn[3] + 1.0,
+                        "{name}: {rect:?} is not in {drawn:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
