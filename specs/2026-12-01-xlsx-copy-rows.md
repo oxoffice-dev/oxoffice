@@ -104,13 +104,15 @@ Merges are copied with `contents: false` too: they are part of how a cell looks.
 - The cells of a rule's `sqref` that lie in the source rows are translated by the distance and **added to the same
   rule's `sqref`**; the cells it had in the target rows are first cut out (a rule that stretched over rows `insert`
   made, or over rows an overwrite replaces, does not cover them unless it covered the source). Areas that touch merge
-  into one rectangle when they form one (`B5:B9` and `B10:B14` give `B5:B14`), else they are listed, **the first
-  starting at the top-left cell of all of them** (the areas are sorted by row, then column, when the copy would come
-  last: a copy above a rule is its first area). **No new rule and no priority change**; a rule left with no cell goes, and a rule neither side touches is not read again.
+  into one rectangle when they form one (`B5:B9` and `B10:B14` give `B5:B14`), else they are listed, **sorted by row,
+  then column, when the copy would come last** (a copy above a rule is its first area). **No new rule and no priority
+  change**; a rule left with no cell goes, and a rule neither side touches is not read again.
 - The formulas of a rule are relative to the top-left cell of its areas, as `insert_rows` reads them: when the copy
   puts the new top-left cell elsewhere (a copy above), the formulas shift by that distance so that every cell keeps
-  its own test. The first area has that corner, so that the render and `add_conditional_format`, which read it from
-  the first area, agree with `insert_rows`. The formulas include the `xm:f` of an extension's `x14:formula1` and
+  its own test. When one of the areas starts at that corner (every rule a block copy makes from a rule of one area or
+  of areas in the same columns), the sort puts it first, so that the render and `add_conditional_format`, which read
+  the corner from the first area, agree with `insert_rows`. Areas none of which starts at the corner (`D1` and `B5`)
+  are read differently by the two, before and after this change ([#853](https://github.com/oxoffice-dev/oxoffice/issues/853)). The formulas include the `xm:f` of an extension's `x14:formula1` and
   `formula2`. A formula that cannot be read refuses the call.
 - They are copied with `contents: false` too (the brief says formats; a validation rides along as in Excel's Copy).
 
