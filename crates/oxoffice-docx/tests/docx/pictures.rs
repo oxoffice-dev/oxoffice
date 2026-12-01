@@ -1192,13 +1192,107 @@ fn each_chart_kind_reads_back_with_its_kind_and_data() {
         .collect();
     assert_eq!(doc.charts().unwrap(), expected);
 
-    // The kind alone, read from the chart's own part, agrees; a paragraph
-    // that holds no chart is refused.
+    // The kind alone, read from the chart's own block and part, agrees.
     let mut doc = doc;
     for (index, (kind, _, _)) in cases.iter().enumerate() {
+        assert_eq!(doc.chart_kind_in_block(index + 1), Some(*kind));
         assert_eq!(doc.chart_kind(index + 1).unwrap(), *kind);
     }
+    assert_eq!(doc.chart_kind_in_block(0), None);
     assert!(doc.chart_kind(0).is_err());
+}
+
+#[test]
+fn a_chart_kind_is_read_as_chart_data_reads_it_for_every_shape_of_paragraph() {
+    let mut doc = doc_with(&["Intro"]);
+    for kind in [ChartKind::Bar, ChartKind::Line] {
+        doc.add_chart(
+            kind,
+            Length::inches(4.0),
+            Length::inches(3.0),
+            &two_categories(),
+        )
+        .unwrap();
+    }
+    let bytes = doc.to_bytes().unwrap();
+    let package = OpcPackage::from_reader(Cursor::new(bytes.clone())).unwrap();
+    let xml = String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec()).unwrap();
+    let body = &xml[xml.find("<w:body>").unwrap() + 8..xml.find("<w:sectPr").unwrap()];
+    let paragraphs: Vec<_> = body.split_inclusive("</w:p>").collect();
+    let inner = |p: &str| {
+        p.strip_prefix("<w:p>")
+            .unwrap()
+            .strip_suffix("</w:p>")
+            .unwrap()
+            .to_owned()
+    };
+    let (intro, bar, line) = (paragraphs[0], paragraphs[1], paragraphs[2]);
+
+    // Both drawings name the first chart part.
+    let mut shared = OpcPackage::from_reader(Cursor::new(bytes.clone())).unwrap();
+    let relationships = shared.get_part_rels_mut("/word/document.xml").unwrap();
+    let first = relationships
+        .items
+        .iter()
+        .find(|r| r.rel_type == CHART)
+        .unwrap()
+        .target
+        .clone();
+    for relationship in relationships
+        .items
+        .iter_mut()
+        .filter(|r| r.rel_type == CHART)
+    {
+        relationship.target = first.clone();
+    }
+    let mut out = Cursor::new(Vec::new());
+    shared.write_to(&mut out).unwrap();
+    let shared = out.into_inner();
+
+    // (shape, bytes, the kind the block answers for each paragraph, None
+    // where the paragraph takes the route of `chart_data`)
+    let two_in_one = format!("<w:p>{}{}</w:p>", inner(bar), inner(line));
+    let in_control = format!("<w:sdt><w:sdtContent>{bar}</w:sdtContent></w:sdt>{line}");
+    let cases = [
+        (
+            "one chart each",
+            bytes.clone(),
+            vec![None, Some(ChartKind::Bar), Some(ChartKind::Line)],
+        ),
+        (
+            "shared chart part",
+            shared,
+            vec![None, Some(ChartKind::Bar), Some(ChartKind::Bar)],
+        ),
+        (
+            "two charts in a paragraph",
+            crate::support::with_body(bytes.clone(), &format!("{intro}{two_in_one}")),
+            vec![None, None],
+        ),
+        (
+            "a chart in a block control",
+            crate::support::with_body(bytes, &format!("{intro}{in_control}")),
+            vec![None, None, Some(ChartKind::Line)],
+        ),
+    ];
+    for (shape, bytes, in_block) in cases {
+        let mut doc = Document::from_bytes(&bytes).unwrap();
+        assert_eq!(doc.paragraphs().len(), in_block.len(), "{shape}");
+        for (index, expected) in in_block.into_iter().enumerate() {
+            assert_eq!(
+                doc.chart_kind_in_block(index),
+                expected,
+                "{shape}, paragraph {index}"
+            );
+            assert_eq!(
+                doc.chart_kind(index).map_err(|e| e.to_string()),
+                doc.chart_data(index)
+                    .map(|(kind, _)| kind)
+                    .map_err(|e| e.to_string()),
+                "{shape}, paragraph {index}"
+            );
+        }
+    }
 }
 
 #[test]
