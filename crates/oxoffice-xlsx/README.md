@@ -83,8 +83,11 @@ Transitional or Strict Open XML.
   placed by their anchors (a chart whose references carry no cache, as
   openpyxl writes it, is drawn from the cells they name). `RenderOptions` names the sheets, the fonts and the
   `date` the header codes `&D` and `&T` print (the workbook's modified date by
-  default: a render never reads the clock). CLI: `oxoffice xlsx convert` and
-  `render` (`--sheet`, `--pages`, `--date`, `--json`); Python: `to_pdf(date=)`.
+  default: a render never reads the clock), and the `locale` the numbers and
+  dates are written in (`fr-FR`: `135 425,43`, `15/01/2024`, `janvier`; en-US by
+  default; also en-GB, de-DE, es-ES, it-IT, nl-NL, pt-PT, pt-BR). CLI:
+  `oxoffice xlsx convert` and `render` (`--sheet`, `--pages`, `--date`,
+  `--locale`, `--json`); Python: `to_pdf(date=, locale=)`.
   Shapes and text boxes are not drawn yet, a diagnostic names each.
 - A new workbook, `Workbook::new()`: one empty sheet, Calibri 11 under the
   Office 2013-2022 theme, the same bytes every time. `add_sheet` adds a

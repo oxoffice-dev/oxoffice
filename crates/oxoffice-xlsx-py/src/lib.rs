@@ -607,7 +607,7 @@ impl PyWorkbook {
 
     /// The workbook as PDF bytes: every visible sheet (or the `sheets`
     /// named, by name or number from 1) on its own paper, one after the other.
-    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf<'py>(
         &self,
@@ -619,6 +619,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<Bound<'py, PyBytes>> {
         self.to_pdf_with_diagnostics(
             py,
@@ -629,13 +630,14 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            locale,
         )
         .map(|(bytes, _)| bytes)
     }
 
     /// `to_pdf` and what the render approximated or left out, as a tuple of
     /// messages.
-    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf_with_diagnostics<'py>(
         &self,
@@ -647,6 +649,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyTuple>)> {
         let prepared = render::Prepared::new(
             py,
@@ -657,6 +660,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            locale,
         )?;
         let (bytes, diagnostics) = py
             .detach(|| {
@@ -671,7 +675,7 @@ impl PyWorkbook {
     }
 
     /// How many pages the render has.
-    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn page_count<'py>(
         &self,
@@ -683,6 +687,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<usize> {
         let prepared = render::Prepared::new(
             py,
@@ -693,6 +698,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            locale,
         )?;
         py.detach(|| {
             self.inner
@@ -704,7 +710,7 @@ impl PyWorkbook {
 
     /// The pages at the 0-based `pages` as PNG images at `dpi`, with the
     /// render's messages.
-    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_pages_with_diagnostics<'py>(
         &self,
@@ -718,6 +724,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyTuple>)> {
         let pages = render::check_pages(&pages)?;
         let prepared = render::Prepared::new(
@@ -729,6 +736,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            locale,
         )?;
         let (images, diagnostics) = py
             .detach(|| {
@@ -747,7 +755,7 @@ impl PyWorkbook {
     }
 
     /// The pages at the 0-based `pages` as PNG images at `dpi`.
-    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_pages<'py>(
         &self,
@@ -761,6 +769,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<Bound<'py, PyList>> {
         self.render_pages_with_diagnostics(
             py,
@@ -773,13 +782,14 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            locale,
         )
         .map(|(images, _)| images)
     }
 
     /// The page at the 0-based `page` as a PNG image, `None` past the last
     /// page.
-    #[pyo3(signature = (page, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (page, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_page_to_png<'py>(
         &self,
@@ -793,6 +803,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
         let page = render::check_pages(&[page])?[0];
         let prepared = render::Prepared::new(
@@ -804,6 +815,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            locale,
         )?;
         let image = py
             .detach(|| {
@@ -821,7 +833,7 @@ impl PyWorkbook {
     }
 
     /// Every page as a PNG image at `dpi`.
-    #[pyo3(signature = (dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None))]
+    #[pyo3(signature = (dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_all_pages<'py>(
         &self,
@@ -834,6 +846,7 @@ impl PyWorkbook {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<Bound<'py, PyList>> {
         let prepared = render::Prepared::new(
             py,
@@ -844,6 +857,7 @@ impl PyWorkbook {
             bundled_fonts_only,
             system_fonts,
             date,
+            locale,
         )?;
         let images = py
             .detach(|| {

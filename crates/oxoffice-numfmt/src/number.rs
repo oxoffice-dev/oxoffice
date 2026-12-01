@@ -2,15 +2,24 @@
 
 use crate::decimal::Decimal;
 use crate::parse::{Kind, Placeholder, Section, Token};
-use crate::{Color, Formatted, Out};
+use crate::{Color, Formatted, Locale, Out};
 
-pub(crate) fn format(section: &Section, value: f64, sign: bool) -> Formatted {
+pub(crate) fn format(section: &Section, value: f64, sign: bool, locale: Locale) -> Formatted {
     match section.kind {
-        Kind::General => general_section(value, sign, &section.tokens, section.color),
-        Kind::Number => plain(section, value, sign),
-        Kind::Exponent => exponent(section, value, sign),
-        Kind::Fraction => fraction(section, value, sign),
+        Kind::General => general_section(value, sign, &section.tokens, section.color, locale),
+        Kind::Number => plain(section, value, sign, locale),
+        Kind::Exponent => exponent(section, value, sign, locale),
+        Kind::Fraction => fraction(section, value, sign, locale),
         _ => literal(section, value, sign),
+    }
+}
+
+/// The text of a number written with the point of the code (General's, a
+/// candidate of a narrow cell) written with the locale's decimal separator.
+pub(crate) fn localized(text: &str, locale: Locale) -> String {
+    match locale.decimal_separator() {
+        '.' => text.to_owned(),
+        separator => text.replace('.', separator.encode_utf8(&mut [0; 4])),
     }
 }
 
@@ -38,9 +47,10 @@ pub(crate) fn general_section(
     sign: bool,
     tokens: &[Token],
     color: Option<Color>,
+    locale: Locale,
 ) -> Formatted {
     let magnitude = Decimal::from_f64(value);
-    let text = general(&magnitude);
+    let text = localized(&general(&magnitude), locale);
     let mut out = Out::default();
     if sign && value < 0.0 && !magnitude.is_zero() {
         out.push('-');
@@ -175,13 +185,16 @@ impl Layout {
 
 /// What each placeholder of a right-aligned run shows: `digits` from the
 /// right, the extra ones on the first placeholder, the pad of the others,
-/// and a comma after every third digit from the right when `group`.
-fn right_aligned(placeholders: &[Placeholder], digits: &str, group: bool) -> Vec<String> {
+/// and `group` after every third digit from the right when there is one.
+fn right_aligned(placeholders: &[Placeholder], digits: &str, group: Option<char>) -> Vec<String> {
     let digits: Vec<char> = digits.chars().collect();
     let count = placeholders.len();
     let comma = |position: usize, share: &mut String| {
-        if group && position > 0 && position.is_multiple_of(3) {
-            share.push(',');
+        if let Some(group) = group
+            && position > 0
+            && position.is_multiple_of(3)
+        {
+            share.push(group);
         }
     };
     placeholders
@@ -253,6 +266,7 @@ fn push_number(
     integer_shares: &[String],
     integer_digits: &str,
     fraction_shares: &[String],
+    locale: Locale,
 ) {
     for at in range {
         match &tokens[at] {
@@ -267,7 +281,7 @@ fn push_number(
                 if layout.integer.is_empty() {
                     out.push_str(integer_digits);
                 }
-                out.push('.');
+                out.push(locale.decimal_separator());
             }
             Token::Comma if layout.literal_commas.contains(&at) => out.push(','),
             Token::Comma => {}
@@ -280,7 +294,7 @@ fn push_number(
 }
 
 /// `0`, `#`, `?`, the decimal point, commas and `%`.
-fn plain(section: &Section, value: f64, sign: bool) -> Formatted {
+fn plain(section: &Section, value: f64, sign: bool, locale: Locale) -> Formatted {
     let tokens = &section.tokens;
     let layout = Layout::of(tokens, tokens.len());
     let magnitude = Decimal::from_f64(value)
@@ -290,7 +304,7 @@ fn plain(section: &Section, value: f64, sign: bool) -> Formatted {
     let integer_shares = right_aligned(
         &placeholders(tokens, &layout.integer),
         &integer,
-        layout.group,
+        layout.group.then(|| locale.group_separator()),
     );
     let fraction_shares = decimals(
         &placeholders(tokens, &layout.fraction),
@@ -309,13 +323,14 @@ fn plain(section: &Section, value: f64, sign: bool) -> Formatted {
         &integer_shares,
         &integer,
         &fraction_shares,
+        locale,
     );
     out.finish(section.color)
 }
 
 /// `0.00E+00`; with more than one placeholder before the point the
 /// exponent is a multiple of their count (`##0.0E+0`, engineering).
-fn exponent(section: &Section, value: f64, sign: bool) -> Formatted {
+fn exponent(section: &Section, value: f64, sign: bool, locale: Locale) -> Formatted {
     let tokens = &section.tokens;
     let at_exponent = tokens
         .iter()
@@ -343,7 +358,7 @@ fn exponent(section: &Section, value: f64, sign: bool) -> Formatted {
         }
     };
     let integer = mantissa.integer_digits();
-    let integer_shares = right_aligned(&placeholders(tokens, &layout.integer), &integer, false);
+    let integer_shares = right_aligned(&placeholders(tokens, &layout.integer), &integer, None);
     let fraction_shares = decimals_of(&layout, tokens, &mantissa);
     let mut out = Out::default();
     if sign && value < 0.0 && !mantissa.is_zero() {
@@ -366,7 +381,7 @@ fn exponent(section: &Section, value: f64, sign: bool) -> Formatted {
     let exponent_shares = right_aligned(
         &placeholders(tokens, &exponent_layout.integer),
         &exponent_digits,
-        false,
+        None,
     );
     push_number(
         &mut out,
@@ -376,6 +391,7 @@ fn exponent(section: &Section, value: f64, sign: bool) -> Formatted {
         &integer_shares,
         &integer,
         &fraction_shares,
+        locale,
     );
     let Token::Exponent { plus } = tokens[at_exponent] else {
         unreachable!("the exponent index points at the exponent");
@@ -394,6 +410,7 @@ fn exponent(section: &Section, value: f64, sign: bool) -> Formatted {
         &exponent_shares,
         "",
         &[],
+        locale,
     );
     out.finish(section.color)
 }
@@ -408,7 +425,7 @@ fn decimals_of(layout: &Layout, tokens: &[Token], value: &Decimal) -> Vec<String
 /// `# ?/?`, `# ??/16`, `?/?`: a whole part when the code has placeholders
 /// before the numerator, the closest fraction Excel's continued fraction
 /// finds, or the fixed denominator.
-fn fraction(section: &Section, value: f64, sign: bool) -> Formatted {
+fn fraction(section: &Section, value: f64, sign: bool, locale: Locale) -> Formatted {
     let tokens = &section.tokens;
     let slash = tokens
         .iter()
@@ -510,7 +527,7 @@ fn fraction(section: &Section, value: f64, sign: bool) -> Formatted {
     let whole_shares = right_aligned(
         &placeholders(tokens, &before.integer),
         &whole_digits,
-        before.group,
+        before.group.then(|| locale.group_separator()),
     );
     push_number(
         &mut out,
@@ -520,6 +537,7 @@ fn fraction(section: &Section, value: f64, sign: bool) -> Formatted {
         &whole_shares,
         &whole_digits,
         &[],
+        locale,
     );
     if blank {
         out.push_str(&" ".repeat(denominator_end - numerator_start));
@@ -528,7 +546,7 @@ fn fraction(section: &Section, value: f64, sign: bool) -> Formatted {
             digits if digits.is_empty() => "0".to_owned(),
             digits => digits,
         };
-        for share in right_aligned(&placeholders(tokens, &numerator), &top, false) {
+        for share in right_aligned(&placeholders(tokens, &numerator), &top, None) {
             out.push_str(&share);
         }
         out.push('/');
@@ -564,6 +582,7 @@ fn fraction(section: &Section, value: f64, sign: bool) -> Formatted {
         &[],
         "",
         &[],
+        locale,
     );
     out.finish(section.color)
 }

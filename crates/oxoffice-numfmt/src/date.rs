@@ -2,26 +2,9 @@
 
 use crate::decimal::Decimal;
 use crate::era;
-use crate::names::{self, Language, Names};
-use crate::parse::{self, Section, SystemFormat, Token, Unit};
-use crate::{DateSystem, FormatOptions, Formatted, Locale, Out};
-
-impl Locale {
-    /// The names a code takes when no locale tag names a language.
-    fn names(self) -> &'static Names {
-        match self {
-            Locale::EnUs => &names::ENGLISH,
-        }
-    }
-
-    /// The code `[$-F800]` and `[$-F400]` stand for.
-    fn system_code(self, system: SystemFormat) -> &'static str {
-        match (self, system) {
-            (Locale::EnUs, SystemFormat::LongDate) => "dddd, mmmm d, yyyy",
-            (Locale::EnUs, SystemFormat::Time) => "h:mm:ss AM/PM",
-        }
-    }
-}
+use crate::names::Language;
+use crate::parse::{self, Section, Token, Unit};
+use crate::{DateSystem, FormatOptions, Formatted, Out};
 
 impl DateSystem {
     /// The last serial day: 9999-12-31.
@@ -303,7 +286,7 @@ pub(crate) fn format(
             Token::Second(count) => padded(&mut out, second, count.min(2)),
             Token::SubSecond(count) => {
                 let digits = format!("{fraction:0width$}", width = decimals as usize);
-                out.push('.');
+                out.push(options.locale.decimal_separator());
                 out.push_str(&digits[..count]);
             }
             Token::Elapsed(unit, count) => {

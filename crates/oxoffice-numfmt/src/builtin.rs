@@ -3,15 +3,27 @@
 
 use crate::Locale;
 
-/// The code of built-in format `id` in `locale`, as en-US Excel shows it
-/// (seen in Excel for Mac 16.115): ids 0 to 22 and 37 to 49 of ECMA-376
-/// (18.8.30), the Short Date for id 14 (`m/d/yy`), and the ids reserved to
-/// East Asian and Thai Excel mapped to the en-US code Excel takes for them.
+/// The code of built-in format `id` in `locale`. In en-US, as en-US Excel
+/// shows it (seen in Excel for Mac 16.115): ids 0 to 22 and 37 to 49 of
+/// ECMA-376 (18.8.30), the Short Date for id 14 (`m/d/yy`), and the ids
+/// reserved to East Asian and Thai Excel mapped to the en-US code Excel takes
+/// for them. In another locale the ids that show the short date (14) or the
+/// short date and time (22) show the locale's ([`Locale`]): they follow the
+/// system setting. Every other id is the en-US code, the currency ones
+/// included (`"$"`).
 /// `None` for an id Excel shows as General (23 to 26, unknown ids).
 pub fn builtin_code(id: u32, locale: Locale) -> Option<&'static str> {
-    match locale {
-        Locale::EnUs => en_us(id),
-    }
+    Some(match en_us(id)? {
+        "m/d/yy" => locale.short_date(),
+        "m/d/yy h:mm" => locale.short_date_time(),
+        code => code,
+    })
+}
+
+/// Whether the code of built-in format `id` depends on the [`Locale`]: the
+/// short date and the short date and time, which follow the system setting.
+pub fn follows_locale(id: u32) -> bool {
+    matches!(en_us(id), Some("m/d/yy" | "m/d/yy h:mm"))
 }
 
 /// Whether built-in format `id` shows the same code in every language of

@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use oxoffice_layout::{Diagnostic, FontFile, FontManager, LayoutResult};
+use oxoffice_numfmt::Locale;
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
 use oxoffice_xlsx_calc::CalcOptions;
 use oxoffice_xlsx_layout::{
@@ -78,6 +79,14 @@ pub struct RenderOptions {
     /// when it was opened from bytes.
     pub file_name: Option<String>,
     pub file_folder: Option<String>,
+    /// The locale the numbers and dates are written in, as a machine set to
+    /// it shows them: its decimal and group separators, the short date of
+    /// the built-in formats that follow the system (14, 22) and of
+    /// `[$-F800]` and `[$-F400]`, and the month and day names of a date
+    /// code that names no language. en-US by default; the format codes are
+    /// read as always in their en-US form. `text`, `csv` and the cell texts
+    /// stay en-US.
+    pub locale: Locale,
 }
 
 impl RenderOptions {
@@ -96,6 +105,12 @@ impl RenderOptions {
     /// These options with `file_folder` set.
     pub fn with_file_folder(mut self, folder: impl Into<String>) -> Self {
         self.file_folder = Some(folder.into());
+        self
+    }
+
+    /// These options with `locale` set.
+    pub const fn with_locale(mut self, locale: Locale) -> Self {
+        self.locale = locale;
         self
     }
 
@@ -380,13 +395,13 @@ impl Workbook {
                     name: sheet.name().to_owned(),
                     kind: LayoutKind::Chartsheet,
                     page_setup: sheet.page_setup()?,
-                    drawings: sheet.render_drawings(true)?,
+                    drawings: sheet.render_drawings(true, options.locale)?,
                     chosen: !options.sheets.is_empty(),
                     ..SheetInput::default()
                 });
                 continue;
             }
-            let input = sheet.render_records()?;
+            let input = sheet.render_records(options.locale)?;
             // A print area says what is printed; without one the rows the
             // sheet lists do, as far as they can be told before its cells.
             let ranges = if input.print_ranges.is_empty() {
@@ -467,6 +482,7 @@ impl Workbook {
             date_1904: self.date_system() == DateSystem::Date1904,
             indexed_colors: self.style_table()?.indexed_colors(),
             table_styles,
+            locale: options.locale,
         };
         let mut result = oxoffice_xlsx_layout::layout(&input, &mut manager)
             .map_err(|error| refused(error.message))?;

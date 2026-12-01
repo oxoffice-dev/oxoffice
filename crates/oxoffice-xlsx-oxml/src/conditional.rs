@@ -79,6 +79,7 @@ impl Dxf {
         }
         if let Some(code) = &self.number_format {
             style.number_format = code.clone();
+            style.built_in_format = None;
         }
         if let Some(fill) = &self.fill {
             style.fill = fill.clone();
@@ -268,4 +269,32 @@ pub struct TableInput {
     pub style: crate::table::TableStyleInfo,
     pub header_rows: u32,
     pub totals_rows: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_format_with_a_code_stops_the_style_following_the_locale() {
+        let base = ResolvedStyle {
+            number_format: "m/d/yy".to_owned(),
+            built_in_format: Some(14),
+            ..ResolvedStyle::default()
+        };
+        let coded = Dxf {
+            number_format: Some("0.0".to_owned()),
+            ..Dxf::default()
+        };
+        let applied = coded.apply(&base);
+        assert_eq!(
+            (applied.number_format.as_str(), applied.built_in_format),
+            ("0.0", None)
+        );
+        let bold = Dxf {
+            bold: Some(true),
+            ..Dxf::default()
+        };
+        assert_eq!(bold.apply(&base).built_in_format, Some(14));
+    }
 }

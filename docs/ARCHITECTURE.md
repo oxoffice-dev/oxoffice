@@ -26,6 +26,7 @@ crates/
                          fonts, line breaking and shaping
   oxoffice-pdf           PDF writer and the tiny-skia rasteriser (PNG)
   oxoffice-numfmt        number format codes to the text Excel displays,
+                         in nine locales (separators, short dates, names),
                          serial dates both ways, with the month and day
                          names Word's date controls share
   oxoffice-chart         ChartML model and renderer, for Word and PowerPoint
@@ -228,6 +229,12 @@ render:
               paginator, page decorators; charts through oxoffice-chart) ─→ layout output
   layout output ─→ oxoffice-pdf ─→ PDF, or rasterised PNG
 ```
+
+A workbook render writes its numbers in the locale of `RenderOptions::locale`
+(CLI `--locale`, Python `locale=`; en-US by default) for the cells and the
+charts alike; `text`, `csv`, `cells` and the calculation stay en-US. A style
+that names built-in id 14 or 22 with no `numFmt` follows the locale
+(`ResolvedStyle::built_in_format`).
 
 Charts in both families go through `oxoffice-chart`. The caches of a chart
 reference are optional in ChartML (openpyxl writes none): the model keeps such

@@ -103,7 +103,7 @@ impl WorksheetMut<'_> {
         self.require_worksheet("columns")?;
         let (sheet, input, hidden_columns) = {
             let read = self.read();
-            let records = read.render_records()?;
+            let records = read.render_records(oxoffice_numfmt::Locale::default())?;
             let hidden_columns: Vec<(u32, u32)> = records
                 .columns
                 .iter()
@@ -274,7 +274,7 @@ impl WorksheetMut<'_> {
         self.require_worksheet("rows")?;
         let (sheet, input) = {
             let read = self.read();
-            let mut sheet = read.render_records()?;
+            let mut sheet = read.render_records(oxoffice_numfmt::Locale::default())?;
             let range = oxoffice_xlsx_oxml::CellRange::new(
                 oxoffice_xlsx_oxml::CellRef::new(first, 0),
                 oxoffice_xlsx_oxml::CellRef::new(last, MAX_COLUMNS - 1),

@@ -18,7 +18,7 @@ use oxoffice_drawing::color::{
     ColorChoice, RgbColor, ThemeColorSlot, apply_color_transforms, apply_hls_tint,
 };
 use oxoffice_drawing::theme::CT_OfficeStyleSheet;
-use oxoffice_numfmt::{DateKind, Locale, NumberFormat, builtin_code};
+use oxoffice_numfmt::{DateKind, Locale, NumberFormat, builtin_code, follows_locale};
 use oxoffice_xlsx_oxml::Element;
 use oxoffice_xlsx_oxml::conditional::{Dxf, TableElement, TableStyleDef};
 use oxoffice_xlsx_oxml::resolved_style::{
@@ -472,6 +472,7 @@ impl<'a> Resolver<'a> {
         let color = |element: Option<&Element>| self.color(element);
         ResolvedStyle {
             number_format: self.number_format(xf.num_fmt_id()),
+            built_in_format: self.built_in_format(xf.num_fmt_id()),
             font: self.font(xf.font_id()),
             fill: self.fill(xf.fill_id()),
             border: border_from_element(self.record(StyleList::Borders, xf.border_id()), &color),
@@ -496,6 +497,12 @@ impl<'a> Resolver<'a> {
             .cloned()
             .or_else(|| builtin_code(id, Locale::EnUs).map(str::to_owned))
             .unwrap_or_else(|| "General".to_owned())
+    }
+
+    /// `id`, when the file writes no code for it and the code follows the
+    /// system's locale.
+    fn built_in_format(&self, id: u32) -> Option<u32> {
+        (!self.palette.number_formats.contains_key(&id) && follows_locale(id)).then_some(id)
     }
 
     fn font(&self, index: u32) -> Font {
@@ -779,6 +786,26 @@ mod tests {
             (300, "General"),
         ] {
             assert_eq!(resolver.number_format(id), code, "{id}");
+        }
+    }
+
+    #[test]
+    fn only_a_built_in_id_the_file_writes_no_code_for_follows_the_locale() {
+        let styles = StylesXml::parse(Arc::new(
+            concat!(
+                r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+                r#"<numFmts count="1"><numFmt numFmtId="22" formatCode="dd-mm-yy"/></numFmts></styleSheet>"#
+            )
+            .as_bytes()
+            .to_vec(),
+        ))
+        .unwrap();
+        let palette = Palette::new(&styles, &[None; 12]);
+        let resolver = Resolver::new(&styles, &palette);
+        // 14 follows the system's short date; 22 is the file's own code; 4 and
+        // 164 are the same in every locale.
+        for (id, follows) in [(14, Some(14)), (22, None), (4, None), (164, None)] {
+            assert_eq!(resolver.built_in_format(id), follows, "{id}");
         }
     }
 }

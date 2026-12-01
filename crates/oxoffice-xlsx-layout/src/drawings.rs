@@ -139,6 +139,7 @@ struct Placed {
 #[derive(Default)]
 pub struct DrawingSource {
     theme: Option<Arc<oxoffice_drawing::theme::CT_OfficeStyleSheet>>,
+    locale: oxoffice_numfmt::Locale,
     placed: Vec<Placed>,
 }
 
@@ -248,6 +249,7 @@ impl ItemSource for DrawingSource {
 
     fn begin_workbook(&mut self, input: &WorkbookInput) {
         self.theme = input.theme.clone();
+        self.locale = input.locale;
     }
 
     fn begin_sheet(&mut self, sheet: &SheetView<'_>, services: &mut Services<'_, '_>) {
@@ -331,12 +333,13 @@ impl ItemSource for DrawingSource {
                         width: placed.rect.width,
                         height: placed.rect.height,
                     };
-                    let rendered = oxoffice_chart::render_chart_noted(
+                    let rendered = oxoffice_chart::render_chart_noted_in(
                         chart,
                         bounds,
                         theme,
                         &oxoffice_drawing::color::ColorMap::default(),
                         services.metrics.fonts(),
+                        self.locale,
                     );
                     let chart_group = match rendered {
                         Ok((drawn, notes)) => {
@@ -440,12 +443,13 @@ pub fn chartsheet_elements(
         width: page.printable_width,
         height: page.printable_height,
     };
-    match oxoffice_chart::render_chart_noted(
+    match oxoffice_chart::render_chart_noted_in(
         chart,
         bounds,
         theme,
         &oxoffice_drawing::color::ColorMap::default(),
         services.metrics.fonts(),
+        input.locale,
     ) {
         Ok((drawn, notes)) => {
             for note in notes {

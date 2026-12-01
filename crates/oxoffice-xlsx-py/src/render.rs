@@ -48,6 +48,7 @@ impl Prepared {
         bundled_fonts_only: bool,
         system_fonts: bool,
         date: Option<String>,
+        locale: Option<String>,
     ) -> PyResult<Self> {
         let files = oxoffice_py_support::fonts::collect_caller_fonts(
             py,
@@ -62,6 +63,10 @@ impl Prepared {
             .with_bundled_fonts_only(bundled_fonts_only)
             .with_system_fonts(system_fonts);
         options.date = date;
+        if let Some(tag) = locale {
+            options.locale = oxoffice_xlsx::Locale::parse(&tag)
+                .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        }
         Ok(Prepared {
             options,
             fonts: files,

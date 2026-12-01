@@ -17,6 +17,8 @@ the text Excel displays.
   Portuguese, Dutch, Japanese, Chinese, Korean, Russian, Polish, Swedish,
   Turkish, Catalan and Arabic, by region as Excel writes them; the tables are
   `oxoffice_numfmt::names`, which Word's date controls share.
+- Nine locales (en-US, en-GB, fr-FR, de-DE, es-ES, it-IT, nl-NL, pt-PT, pt-BR): separators,
+  short dates and names of an untagged date code.
 - Built-in format ids and `is_date_format`; serial days to a date and time
   and back (`DateSystem::to_datetime`, `to_serial`), Excel's 1900-02-29
   included.
@@ -40,6 +42,8 @@ assert_eq!(shown.text, "January 15, 2024");
 ```
 
 The text is en-US (decimal point, comma separator, English names) unless a
-date code names a language with a locale tag; the options carry the locale for
-others later. See
-`specs/2026-11-27-number-format-codes.md`.
+date code names a language with a locale tag, or the options carry a `Locale`
+(`FormatOptions::default().with_locale(Locale::FrFr)`: `135 425,43`, the
+locale's short date for built-in ids 14 and 22, its month and day names; the
+code keeps its en-US syntax). See `specs/2026-11-27-number-format-codes.md` and
+`specs/2026-12-01-xlsx-render-locale.md`.

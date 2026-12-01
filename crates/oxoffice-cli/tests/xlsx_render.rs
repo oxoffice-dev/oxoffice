@@ -204,6 +204,60 @@ fn json_names_the_files_made_with_their_sizes_and_pages_as_docx_does() {
 }
 
 #[test]
+fn locale_sets_how_numbers_are_written_and_an_unknown_one_names_the_known() {
+    let dir = folder("locale");
+    let budget = corpus("authored/budget.xlsx");
+    let budget = budget.to_str().unwrap();
+    let make = |name: &str, locale: &[&str]| {
+        let pdf = dir.join(name);
+        let output = oxoffice(
+            &[
+                &["convert", budget, "-t", "pdf", "-o", pdf.to_str().unwrap()][..],
+                locale,
+            ]
+            .concat(),
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        std::fs::read(&pdf).unwrap()
+    };
+    let default = make("default.pdf", &[]);
+    assert_eq!(default, make("en.pdf", &["--locale", "en-US"]));
+    assert_ne!(default, make("fr.pdf", &["--locale", "fr_fr"]));
+    for command in [
+        &["convert", budget, "-t", "pdf", "--locale", "klingon"][..],
+        &["render", budget, "--locale", "klingon"][..],
+    ] {
+        let output = oxoffice(command);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "unknown locale `klingon`: the supported ones are en-US, en-GB, fr-FR, de-DE"
+            ),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let images = dir.join("pages");
+    let output = oxoffice(&[
+        "render",
+        budget,
+        "-o",
+        images.to_str().unwrap(),
+        "--pages",
+        "1",
+        "--dpi",
+        "36",
+        "--locale",
+        "de-DE",
+    ]);
+    assert!(output.status.success());
+}
+
+#[test]
 fn a_workbook_that_asks_for_a_calculation_is_rendered_calculated_with_its_formula_rules() {
     let dir = folder("calculated");
     let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();

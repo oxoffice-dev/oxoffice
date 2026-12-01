@@ -365,6 +365,11 @@ enum Command {
         /// date by default: a render never reads the clock
         #[arg(long)]
         date: Option<String>,
+        /// The locale the numbers and dates are written in, as a machine
+        /// set to it shows them: en-US (default), en-GB, fr-FR, de-DE,
+        /// es-ES, it-IT, nl-NL, pt-PT or pt-BR
+        #[arg(long)]
+        locale: Option<String>,
         /// Write the files made as schema-1 JSON on standard output
         #[arg(long)]
         json: bool,
@@ -404,6 +409,11 @@ enum Command {
         /// date by default: a render never reads the clock
         #[arg(long)]
         date: Option<String>,
+        /// The locale the numbers and dates are written in, as a machine
+        /// set to it shows them: en-US (default), en-GB, fr-FR, de-DE,
+        /// es-ES, it-IT, nl-NL, pt-PT or pt-BR
+        #[arg(long)]
+        locale: Option<String>,
         /// Write the files made as schema-1 JSON on standard output
         #[arg(long)]
         json: bool,
@@ -848,6 +858,7 @@ pub fn run(cli: Cli) {
             quality,
             transparent,
             date,
+            locale,
             json,
         } => render::convert(
             &file,
@@ -860,6 +871,7 @@ pub fn run(cli: Cli) {
                 bundled_fonts_only,
                 system_fonts,
                 date: date.as_deref(),
+                locale: locale.as_deref(),
                 json,
             },
             &render::Images {
@@ -883,6 +895,7 @@ pub fn run(cli: Cli) {
             quality,
             transparent,
             date,
+            locale,
             json,
         } => render::render_pages(
             &file,
@@ -895,6 +908,7 @@ pub fn run(cli: Cli) {
                 bundled_fonts_only,
                 system_fonts,
                 date: date.as_deref(),
+                locale: locale.as_deref(),
                 json,
             },
             &render::Images {

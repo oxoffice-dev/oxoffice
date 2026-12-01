@@ -158,6 +158,11 @@ pub struct Protection {
 pub struct ResolvedStyle {
     /// The number format code, a built-in id resolved.
     pub number_format: String,
+    /// The built-in id `number_format` was resolved from, when the file
+    /// writes no code for it. The ids that follow the system's locale (the
+    /// short date, 14) show another code in another locale: a render in one
+    /// takes the code of this id, and leaves a code the file writes alone.
+    pub built_in_format: Option<u32>,
     pub font: Font,
     pub fill: Fill,
     pub border: Border,
@@ -237,6 +242,7 @@ impl Default for ResolvedStyle {
     fn default() -> Self {
         ResolvedStyle {
             number_format: "General".to_owned(),
+            built_in_format: None,
             font: Font::default(),
             fill: Fill::default(),
             border: Border::default(),
