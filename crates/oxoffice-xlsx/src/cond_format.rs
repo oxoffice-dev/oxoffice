@@ -58,8 +58,9 @@ pub enum Rule {
         value2: Option<String>,
     },
     /// A formula, relative to the top-left cell of the range, that is true
-    /// where the format applies. For a range of several areas the anchor of
-    /// the text rules is the first area's top-left cell (proposed, Q43).
+    /// where the format applies. For a range of several areas that cell is
+    /// the top-left of all of them together (the smallest row, the smallest
+    /// column), as Excel reads it; the text rules are written for it too.
     Expression {
         formula: String,
     },

@@ -331,11 +331,18 @@ fn a_rule_a_formula_decides_marks_the_cells_the_formula_is_true_for() {
             "A1:A4",
             vec![1, 3],
         ),
-        // A range of two areas reads from the first one's top-left cell.
+        // A range of two areas reads from the top-left cell of both together,
+        // whatever their order (Excel for Mac 16.115).
         (
             "expression over two areas",
             expression("$B1>10"),
             "A1:A2 C3:C4",
+            vec![2, 3],
+        ),
+        (
+            "expression over two areas, the first one lower",
+            expression("$B1>10"),
+            "A3:A4 C1:C2",
             vec![2, 3],
         ),
         (

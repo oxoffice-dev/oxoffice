@@ -795,7 +795,7 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
         s.font_color = Some("9C0006".to_owned());
         s.fill = Some("FFC7CE".to_owned());
     });
-    let cases: [(&str, &str, Rule, StylePatch, &str); 17] = [
+    let cases: [(&str, &str, Rule, StylePatch, &str); 18] = [
         (
             "a value against a bound",
             "B2:B10",
@@ -852,6 +852,18 @@ fn a_conditional_format_is_written_with_its_rule_priority_and_format() {
             },
             red.clone(),
             r#"<cfRule type="containsText" dxfId="4" priority="4" operator="containsText" text="ab&quot;c"><formula>NOT(ISERROR(SEARCH(&quot;ab&quot;&quot;c&quot;,B2)))</formula></cfRule>"#,
+        ),
+        (
+            // Two areas, the first one lower: the formula is written for the
+            // top-left of both together, as Excel reads it.
+            "a text over two areas, the first one lower",
+            "B5:B6 D1:D2",
+            Rule::Text {
+                matching: TextMatch::Contains,
+                text: "x".to_owned(),
+            },
+            red.clone(),
+            r#"<cfRule type="containsText" dxfId="4" priority="4" operator="containsText" text="x"><formula>NOT(ISERROR(SEARCH(&quot;x&quot;,B1)))</formula></cfRule>"#,
         ),
         (
             "a text it begins with",

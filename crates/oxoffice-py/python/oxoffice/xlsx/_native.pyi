@@ -1015,8 +1015,8 @@ class Worksheet:
         """Adds a conditional format over ``range``: the rule and what it changes (the style parts).
 
         Its priority is the largest of the sheet plus one. ``expression`` is a formula relative to the top-left
-        cell of the range; a colour scale takes two or three colours (``RRGGBB``, lowest first) and a data bar a
-        colour, neither a style. Both are anchored on ``thresholds`` of ``threshold_type``: one per colour for a
+        cell of the range (of all its areas together, for a range of several); a colour scale takes two or three
+        colours (``RRGGBB``, lowest first) and a data bar a colour, neither a style. Both are anchored on ``thresholds`` of ``threshold_type``: one per colour for a
         scale, two for a bar, the first possibly ``"min"`` and the last ``"max"`` (``[-3, 0, 3]`` with ``"num"``,
         ``["min", 0, "max"]``, a bar ``[0, 1]``); left out, Excel's defaults (lowest, 50th percentile, highest). An
         icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...

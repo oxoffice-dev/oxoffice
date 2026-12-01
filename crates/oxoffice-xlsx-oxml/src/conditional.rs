@@ -222,7 +222,7 @@ pub struct FormulaRule {
     /// The `operator` of a `cellIs`.
     pub operator: Option<String>,
     /// The `formula` children, as stored (no `=`), relative to the top-left
-    /// cell of the rule's ranges.
+    /// cell of the rule's ranges together.
     pub formulas: Vec<String>,
 }
 

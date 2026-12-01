@@ -5,7 +5,7 @@
 //! `cellIs` rule with a formula for an operand become the cells they mark
 //! (`CfKind::Matched`), and a colour scale, data bar or icon set whose value
 //! is a formula gets its number. Every formula is read from the top-left cell
-//! of the first range of its format, as Excel reads it, and calculated in each cell
+//! of all the ranges of its format together, as Excel reads it, and calculated in each cell
 //! of those ranges the render prints. A formula that cannot be calculated
 //! leaves its rule out, with a diagnostic that says why.
 
@@ -93,7 +93,7 @@ pub(crate) fn leave_out(formats: &mut [ConditionalFormat], why: &str) {
 struct Calculator<'a> {
     evaluator: &'a Evaluator<'a>,
     sheet: usize,
-    /// The top-left cell of the first range: what a relative reference is
+    /// The top-left cell of the ranges together: what a relative reference is
     /// read from.
     base: CellRef,
     /// The cells of the ranges the render prints.
@@ -161,10 +161,14 @@ impl Calculator<'_> {
     }
 }
 
-/// The top-left cell of the first range: what a relative reference of a rule's
-/// formula is read from, as `add_conditional_format` writes it (proposed, Q43).
+/// The top-left cell of the ranges together (the smallest row, the smallest
+/// column): what a relative reference of a rule's formula is read from, in
+/// Excel whatever the order of the ranges, and what `add_conditional_format`
+/// and the row and column edits write it for.
 fn base_of(ranges: &[CellRange]) -> Option<CellRef> {
-    ranges.first().map(|range| range.first)
+    let row = ranges.iter().map(|range| range.first.row).min()?;
+    let column = ranges.iter().map(|range| range.first.column).min()?;
+    Some(CellRef::new(row, column))
 }
 
 /// The cells of `ranges` that lie in `bounds`, row by row, once each.

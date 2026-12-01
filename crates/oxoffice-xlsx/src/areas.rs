@@ -83,10 +83,18 @@ impl Areas {
         })
     }
 
-    /// The top-left cell of the first area: what a relative reference of a
-    /// rule's formula is relative to.
+    /// The top-left cell of all the areas together (the smallest row, the
+    /// smallest column, a cell of no area when they do not line up): what a
+    /// relative reference of a rule's formula is relative to, as Excel reads
+    /// it whatever the order of the areas.
     pub(crate) fn anchor(&self) -> CellRef {
-        let (row, _, column, _) = Areas::bounds(&self.0[0]);
+        let (row, column) = self
+            .0
+            .iter()
+            .fold((u32::MAX, u32::MAX), |(row, column), area| {
+                let (r0, _, c0, _) = Areas::bounds(area);
+                (row.min(r0), column.min(c0))
+            });
         CellRef::new(row, column)
     }
 }
