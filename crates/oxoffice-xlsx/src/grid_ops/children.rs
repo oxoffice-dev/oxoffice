@@ -701,22 +701,28 @@ impl<'a> Kids<'a> {
     /// Calls `edit` with the text of each formula under `element`, and sets
     /// what it gives back: the text of `formula`, `formula1`, `formula2`
     /// and the `f` of an extension, and the `val` of a `cfvo` of a formula.
-    fn visit_formulas(
+    /// An extension writes the formula of `x14:formula1` (and the value of
+    /// an `x14:cfvo`) in an `xm:f` inside it: the element that has children
+    /// is searched, its own text is not the formula.
+    pub(super) fn visit_formulas(
         element: &mut Element,
         edit: &mut dyn FnMut(&str) -> Result<Option<String>, Stop>,
     ) -> Result<(), Stop> {
         let local = element.tag.local_name();
-        if matches!(local.as_str(), "formula" | "formula1" | "formula2" | "f") {
+        if matches!(local.as_str(), "formula" | "formula1" | "formula2" | "f")
+            && element.elements().next().is_none()
+        {
             let text = element.text();
             if let Some(new) = edit(&text)? {
                 element.children = vec![Node::Text(new)];
             }
             return Ok(());
         }
-        if local == "cfvo" && element.tag.get("type").as_deref() == Some("formula") {
-            if let Some(text) = element.tag.get("val")
-                && let Some(new) = edit(&text)?
-            {
+        if local == "cfvo"
+            && element.tag.get("type").as_deref() == Some("formula")
+            && let Some(text) = element.tag.get("val")
+        {
+            if let Some(new) = edit(&text)? {
                 element.tag.set("val", Some(&new));
             }
             return Ok(());
