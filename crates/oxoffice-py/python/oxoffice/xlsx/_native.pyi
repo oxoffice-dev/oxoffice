@@ -3,7 +3,7 @@
 import datetime
 import os
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Literal, overload
+from typing import Any, Literal, overload
 
 from . import CellError
 
@@ -674,15 +674,23 @@ class Worksheet:
         """
 
     def copy_style(self, from_cell: _CellAddress, to_range: str) -> None:
-        """Gives every cell of ``to_range`` the whole style of the cell ``from_cell``.
+        """Gives every cell of ``to_range`` the whole style of ``from_cell``.
 
-        ``from_cell`` is ``"A1"`` (this sheet), or ``"Template!A1"`` / ``"'My Sheet'!A1"`` for a cell of another sheet
-        of this workbook; ``to_range`` is a range, whole columns or rows as ``set_style`` takes them. The cells point
-        at the source's style record, so its number format, font, fill, border, alignment, protection, quote prefix
-        and named cell style all come along and no record is added; a source cell the sheet does not write gives
-        its row's or its column's style. Values are not touched, nor are merged ranges and conditional formats,
-        which are not part of a cell's style. A cell of another workbook (``"[Book.xlsx]Sheet1!A1"``) raises
-        ``XlsxError``: a style is copied inside one workbook.
+        ``from_cell`` is one cell, ``"A1"`` (this sheet), or ``"Template!A1"`` / ``"'My Sheet'!A1"`` for a cell of
+        another sheet of this workbook: every cell of ``to_range`` takes its style, and ``to_range`` is a range, whole
+        columns or rows as ``set_style`` takes them. It is also a range, ``"A5:H5"`` or ``"Template!A5:H9"``: then
+        ``to_range`` is a range of the same shape or a whole multiple of it in each direction
+        (``ws.copy_style("A5:H5", "A20:H22")``) and each target cell takes the style of the source cell at the same
+        offset, the pattern tiling as Excel's paste of formats does; any other shape, whole rows or columns as a
+        range source, and whole rows or columns as the target of a range source raise ``XlsxError`` (``ValueError``)
+        naming both shapes. Source and target may overlap: the result is the source as it was before the call.
+
+        The cells point at the source's style record, so its number format, font, fill, border, alignment,
+        protection, quote prefix and named cell style all come along and no record is added; a source cell the
+        sheet does not write gives its row's or its column's style. Values are not touched, nor are merged ranges and
+        conditional formats, which are not part of a cell's style. A cell of another workbook
+        (``"[Book.xlsx]Sheet1!A1"``) raises ``XlsxError``: a style is copied inside one workbook. At most 1,000,000
+        cells at once.
         """
 
     def import_csv(
@@ -1322,7 +1330,30 @@ class Protection:
     def hidden(self) -> bool: ...
 
 class Style:
-    """The style of a cell, resolved: the theme and indexed colours turned into RGB."""
+    """The style of a cell, resolved: the theme and indexed colours turned into RGB.
+
+    Read it by property path: ``cell.style.font.size``, ``.font.bold``, ``.font.color.rgb``, ``.fill.foreground.rgb``
+    (a solid fill's colour, ``.fill.pattern`` says ``"solid"``), ``.border.bottom.style``, ``.border.bottom.color.rgb``,
+    ``.alignment.horizontal``, ``.alignment.wrap_text``, ``.protection.locked``. A style is not a dict
+    (``style["font"]`` raises ``TypeError``): ``to_dict()`` gives the record ``oxoffice xlsx cells --json`` prints.
+    """
+
+    def to_dict(self, compact: bool = False) -> dict[str, Any]:
+        """The style as a dict, the ``style`` object of ``oxoffice xlsx cells --json`` (nested ``font``, ``fill``,
+        ``border``, ``alignment``, ``protection``, colours as ``{"rgb", "source", "index", "tint"}``).
+
+        ``compact=True`` gives the flat record of ``cells --json --compact``: only the parts that differ from the
+        default, under the keyword names of ``Worksheet.set_style`` (``font_name`` and ``font_size`` always;
+        ``bold``, ``italic``, ``underline``, ``strike``, ``font_vertical_align``, ``font_color`` ``"RRGGBB"`` (the
+        theme's default text colour is left out), ``fill`` ``"RRGGBB"`` for a solid fill, ``number_format`` unless
+        ``"General"``, ``horizontal``, ``vertical``, ``indent``, ``wrap_text``, ``shrink_to_fit``, ``text_rotation``,
+        ``reading_order``, ``border`` with ``border_color`` (the four sides when they are alike), else ``border_left`` ...
+        ``border_bottom``, and ``border_diagonal``, each with ``border_<side>_color``, ``border_diagonal_up`` / ``_down``, ``locked`` (when false), ``hidden`` (when true)), so that
+        ``ws.set_style(range, **record)`` writes it back when it is made of those parts. What ``set_style`` cannot
+        write is told under a key of its own: ``underline_style`` (an underline other than ``"single"``),
+        ``fill_pattern`` with ``fill_pattern_color`` / ``fill_pattern_background`` (a pattern other than solid),
+        ``fill_gradient``, and ``style_name`` (unless ``"Normal"``); pass them out before calling ``set_style``.
+        """
 
     @property
     def number_format(self) -> str: ...

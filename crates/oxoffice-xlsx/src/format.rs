@@ -1153,6 +1153,11 @@ impl Workbook {
 /// The writes that give every cell of `rectangle` a style, refused past
 /// [`MAX_STYLED_CELLS`] cells.
 pub(crate) fn style_writes(rectangle: CellRange, style: StyleChange) -> Result<Vec<CellWrite>> {
+    style_writes_by(rectangle, |_| style)
+}
+
+/// `rectangle`'s cell count, refused past [`MAX_STYLED_CELLS`].
+pub(crate) fn check_styled_count(rectangle: CellRange) -> Result<()> {
     let count = (u64::from(rectangle.last.row - rectangle.first.row) + 1)
         * (u64::from(rectangle.last.column - rectangle.first.column) + 1);
     if count > MAX_STYLED_CELLS {
@@ -1160,14 +1165,25 @@ pub(crate) fn style_writes(rectangle: CellRange, style: StyleChange) -> Result<V
             "{rectangle} holds {count} cells, and at most {MAX_STYLED_CELLS} are styled at once"
         )));
     }
+    Ok(())
+}
+
+/// The writes that give every cell of `rectangle` the style `style` says for
+/// it, refused past [`MAX_STYLED_CELLS`] cells.
+pub(crate) fn style_writes_by(
+    rectangle: CellRange,
+    style: impl Fn(CellRef) -> StyleChange,
+) -> Result<Vec<CellWrite>> {
+    check_styled_count(rectangle)?;
     let mut writes = Vec::new();
     for row in rectangle.first.row..=rectangle.last.row {
         for column in rectangle.first.column..=rectangle.last.column {
+            let at = CellRef::new(row, column);
             writes.push(CellWrite {
-                at: CellRef::new(row, column),
+                at,
                 content: None,
                 date_code: None,
-                style,
+                style: style(at),
             });
         }
     }

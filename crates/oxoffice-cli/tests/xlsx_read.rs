@@ -378,3 +378,127 @@ fn cells_lists_the_styled_cells_with_no_value_only_with_styled() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A workbook made by `new` and one edit map, in a directory of its own.
+fn edited_workbook(name: &str, map: Value) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (book, edited, map_path) = (dir.join("b.xlsx"), dir.join("e.xlsx"), dir.join("m.json"));
+    oxoffice(&[
+        "xlsx",
+        "new",
+        "--sheet",
+        "Data",
+        "-o",
+        book.to_str().unwrap(),
+    ]);
+    std::fs::write(&map_path, map.to_string()).unwrap();
+    oxoffice(&[
+        "xlsx",
+        "edit",
+        book.to_str().unwrap(),
+        "--map",
+        map_path.to_str().unwrap(),
+        "-o",
+        edited.to_str().unwrap(),
+    ]);
+    edited
+}
+
+#[test]
+fn compact_cells_keep_what_says_something_one_cell_a_line_and_the_style_writes_back() {
+    let style = json!({
+        "bold": true, "fill": "FFE699", "border": "thin", "border_color": "808080",
+        "number_format": "0.00", "horizontal": "center", "font_color": "C00000",
+    });
+    let book = edited_workbook(
+        "compact",
+        json!([
+            {"cell": "A1", "value": 0},
+            {"cell": "B1", "value": false},
+            {"cell": "A2", "formula": "A1+1"},
+            {"range": "A1:B1", "style": style},
+            {"range": "A3", "style": {"italic": true}},
+            // The style an edit map entry takes is the record the compact cell says.
+            {"range": "C1", "style": style},
+            {"copy_style": "A1:B1", "to": "A5:D6"},
+        ]),
+    );
+    let book = book.to_str().unwrap();
+    let compact = stdout(&[
+        "xlsx",
+        "cells",
+        book,
+        "A1:D6",
+        "--json",
+        "--compact",
+        "--styled",
+    ]);
+    // One cell a line inside the envelope.
+    assert!(
+        compact.starts_with("{\n  \"cells\": [\n    {\"ref\":\"A1\""),
+        "{compact}"
+    );
+    assert_eq!(
+        compact
+            .lines()
+            .filter(|line| line.starts_with("    {"))
+            .count(),
+        13
+    );
+    assert!(
+        !compact.contains("null") && !compact.contains("\"stale\":false"),
+        "{compact}"
+    );
+    let record: Value = serde_json::from_str(&compact).unwrap();
+    let cell = |reference: &str| {
+        record["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|cell| cell["ref"] == reference)
+            .unwrap()
+            .clone()
+    };
+    // 0 and false are values.
+    assert_eq!(
+        (cell("A1")["value"].clone(), cell("B1")["value"].clone()),
+        (json!(0.0), json!(false))
+    );
+    // A formula keeps its formula, an empty cell its type and its text only.
+    assert_eq!(cell("A2")["formula"], "A1+1");
+    assert_eq!(
+        cell("A3").as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["ref", "style", "text", "type"]
+    );
+    // The compact style is what the full one says, flat.
+    let full: Value =
+        serde_json::from_str(&stdout(&["xlsx", "cells", book, "A1", "--json"])).unwrap();
+    assert_eq!(full["cells"][0]["style"]["font"]["bold"], true);
+    assert_eq!(
+        full["cells"][0]["style"]["fill"]["foreground"]["rgb"],
+        "FFE699"
+    );
+    let flat = &cell("A1")["style"];
+    assert_eq!(
+        (&flat["bold"], &flat["fill"], &flat["border"]),
+        (&json!(true), &json!("FFE699"), &json!("thin"))
+    );
+    // It writes back: C1 was written from the edit map's keys, and says the same as A1.
+    assert_eq!(cell("C1")["style"], cell("A1")["style"]);
+    // The copy of a range tiled A1:B1 over A5:D6.
+    for (target, source) in [("A5", "A1"), ("B6", "B1"), ("C5", "A1"), ("D6", "B1")] {
+        assert_eq!(cell(target)["style"], cell(source)["style"], "{target}");
+    }
+}
+
+#[test]
+fn compact_goes_with_json_only() {
+    let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .args(["xlsx", "cells", "no.xlsx", "A1", "--compact"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--json"));
+}

@@ -3,6 +3,9 @@ to Python types in one native call, and styles, comments and page setups come ba
 the package's errors or the built-in ones."""
 
 import datetime
+import json
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -145,3 +148,37 @@ def test_styled_cells_with_no_value_are_listed_only_with_include_styled():
     ws.set_style("AB:AB", fill="FFFF00")
     assert [c.ref for c in ws.cells("AB:AB", include_styled=True)] == []
     assert [(d.first, d.style != 0) for d in ws.column_dimensions] == [(27, True)]
+
+
+def test_style_to_dict_is_the_style_record_of_the_cli_and_the_compact_one_writes_back(tmp_path):
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    ws.set_value("A1", 1.5)
+    ws.set_style(
+        "A1:B1", bold=True, fill="FFE699", border="thin", border_color="808080", border_bottom="double",
+        horizontal="center", number_format="0.00", font_color="C00000", font_vertical_align="superscript",
+        locked=False,
+    )
+    path = tmp_path / "styled.xlsx"
+    wb.save(path)
+
+    def cells(*flags):
+        run = subprocess.run(
+            [sys.executable, "-m", "oxoffice", "xlsx", "cells", str(path), "A1", "--json", *flags],
+            capture_output=True, text=True, check=True,
+        )
+        return json.loads(run.stdout)["cells"][0]["style"]
+
+    style = ws.cell("A1").style
+    assert style.to_dict() == cells()
+    assert style.to_dict(compact=True) == cells("--compact") == style.to_dict(True)
+    # Code written from the CLI record reads the dict, and a Style is not one.
+    assert style.to_dict()["font"]["bold"] is True and style.font.bold is True
+    with pytest.raises(TypeError):
+        style["font"]
+    # The compact record is the keywords of set_style: it writes back onto a default cell.
+    compact = style.to_dict(compact=True)
+    assert compact["border_bottom"] == "double" and compact["locked"] is False
+    ws.set_style("D4", **compact)
+    assert ws.cell("D4").style.to_dict(compact=True) == compact
+    assert ws.cell("D4").style.to_dict() == style.to_dict()

@@ -115,6 +115,7 @@ mod signature;
 mod sort;
 mod style;
 mod style_copy;
+pub mod style_json;
 #[cfg(feature = "render")]
 mod table_styles;
 mod tables;
