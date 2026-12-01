@@ -463,7 +463,9 @@ merge variant).
     demo" (the smoke test of the tarball against that CLI, the site, the
     Chrome check), then "Demo page in WebKit". The builds hand their output
     on as artifacts; the CLI and the wheel share one job because together
-    they are shorter than the package build. See
+    they are shorter than the package build. A pull request that runs them
+    took 6.9 minutes on the run that measured it (7.3 to 9.9 before, with a
+    warm cache), as long as the Linux Rust shards. See
     [the spec](../specs/2026-12-01-parallel-javascript-builds.md).
   A push to `main` runs in full, beside the runs before it, so every merge
   has its own verdict. See

@@ -82,9 +82,10 @@ Not done:
   this one.
 
 Jobs: a pull request that runs them has 18 jobs in `ci.yml` instead of 16
-(plus "Conventional title"), 17 at once at most before `plan` and the
-smoke jobs end, under the account's 20 concurrent jobs; two pull requests
-at once already queue today. A push to main already runs more than 20 jobs.
+(plus "Conventional title"), 15 at once at most instead of 14 (`plan` ends
+before the jobs that need it start, and the check jobs come after the
+builds), under the account's 20 concurrent jobs; two pull requests at once
+already queue today. A push to main already runs more than 20 jobs.
 
 ## Plan
 
@@ -96,7 +97,41 @@ cache was restored, against the numbers above.
 
 ## Outcome
 
-To be measured on the pull request.
+Measured on this pull request, run 46733144832 (head d9273371), two
+attempts. Both build jobs restored main's cache with a full match
+(`js-package` and `test`, key `bc8eb702-84a5e23d`).
+
+| | Before, warm (main) | Attempt 1 | Attempt 2 |
+| --- | --- | --- | --- |
+| Build the package (the step; `js-package`, the job) | 189 to 205 s | 308 s; 340 s | 214 s; 241 s |
+| The CLI and the font list | 48 to 50 s (the CLI) | 153 s | 122 s |
+| The wheel and the samples | 59 to 62 s (the wheel) | 86 s | 67 s |
+| `js-native`, the job | | 266 s | 215 s |
+| "JavaScript package and demo" (smoke test, page) | 381 to 425 s (all of it) | 91 s (32, 41) | 96 s (31, 38) |
+| Demo page in WebKit | 54 to 166 s | stalled, cancelled | 57 s |
+| **From the start of the run to the end of WebKit** | **7.3 to 9.9 min** | (7.4 min to the end of Chrome) | **6.9 min** |
+
+- **6.9 minutes** on attempt 2, against 7.3 to 9.9 with a warm cache and
+  12.3 cold before. The Linux Rust shard 3/3 ended at the same 6.9
+  minutes: the JavaScript jobs are no longer longer than the tests.
+- Attempt 1 drew a slower runner for the package: same cache, same crates,
+  the WebAssembly build took 3 min 39 s (2 min 17 s to 2 min 23 s on main)
+  and wasm-opt about 1.5 times as long. Its WebKit job then stalled for
+  13.5 minutes in `apt`, downloading WebKit's system libraries (137 MB),
+  which this change does not touch. No job of `ci.yml` has a
+  `timeout-minutes`, so the run was cancelled by hand and every job run
+  again (attempt 2).
+- `js-native` restores `test` with a full match, yet the CLI alone builds
+  38 third-party crates again: the test build unifies features over
+  the workspace and its dev-dependencies (`syn` gets `visit-mut`),
+  `cargo build -p oxoffice-cli` does not, so `syn` and every procedural
+  macro over it are built again; the font list example (`-p
+  oxoffice-layout`) adds 25 to 34 s. The job stays shorter than the
+  package build (215 against 241 s, 266 against 340 s), so it is off the
+  path. If it becomes the longer one, a cache of its own, saved by main,
+  removes those builds.
+- Jobs: 15 at once at most on both attempts (14 on #843), queues of 4 s at
+  most.
 
 ## Links
 
