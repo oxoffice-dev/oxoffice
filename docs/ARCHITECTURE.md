@@ -98,6 +98,7 @@ crates/
                          column widths, row heights and frozen panes
   oxoffice-xlsx-cli      the `oxoffice xlsx` commands (library)
   oxoffice-xlsx-py       the `oxoffice.xlsx` bindings (library)
+  oxoffice-xlsx-wasm     WebAssembly bindings
 
   # Entry points
   oxoffice-cli           the `oxoffice` binary

@@ -1572,6 +1572,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxoffice-xlsx-wasm"
+version = "0.12.0"
+dependencies = [
+ "js-sys",
+ "oxoffice-xlsx",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "oxoffice-xml-test"
 version = "0.12.0"
 dependencies = [

@@ -1,0 +1,26 @@
+[package]
+name = "oxoffice-xlsx-wasm"
+description = "WebAssembly bindings for oxoffice-xlsx"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["xlsx", "excel", "ooxml", "spreadsheet"]
+categories = ["parser-implementations"]
+publish = false
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# No system fonts: a browser has none, and a render must not depend on them.
+oxoffice-xlsx = { workspace = true, default-features = false, features = ["render"] }
+js-sys.workspace = true
+wasm-bindgen.workspace = true

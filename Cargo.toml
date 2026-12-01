@@ -37,6 +37,7 @@ members = [
     "crates/oxoffice-xlsx-py",
     "crates/oxoffice-py",
     "crates/oxoffice-pptx-wasm",
+    "crates/oxoffice-xlsx-wasm",
 ]
 
 [workspace.package]
@@ -160,6 +161,13 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+# The WebAssembly modules of the JavaScript package (scripts/build_js_package.py):
+# the release build, tuned for the size a page downloads
+# (specs/2026-12-01-javascript-package-and-demo.md).
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
 
 # CI builds: quick to compile, with debug assertions and overflow checks on.
 # The workspace crates are not optimised (most of the build time is in them),

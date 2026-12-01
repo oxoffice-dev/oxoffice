@@ -97,13 +97,14 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           command: check advisories bans licenses sources
-      # The workbook facade has no bindings yet; its check keeps it free of
-      # what WebAssembly lacks, so that they can follow.
+      # The bindings of the JavaScript package, and the workbook facade with
+      # its default features, kept free of what WebAssembly lacks.
       - name: WebAssembly
         if: ${{ !cancelled() }}
-        run: cargo check --target wasm32-unknown-unknown -p oxoffice-docx-wasm -p oxoffice-pptx-wasm -p oxoffice-xlsx
-      # The WebAssembly bindings build the facade without rendering: an edit
-      # must not need the rendering crates.
+        run: cargo check --target wasm32-unknown-unknown -p oxoffice-docx-wasm -p oxoffice-pptx-wasm -p oxoffice-xlsx-wasm -p oxoffice-xlsx
+      # The facade builds without rendering (the `render` feature of
+      # oxoffice-pptx-wasm turns it on): an edit must not need the rendering
+      # crates.
       - name: PowerPoint tests without the render feature
         if: ${{ !cancelled() }}
         run: cargo test --profile ci --locked -p oxoffice-pptx --no-default-features --features default-template --test pptx

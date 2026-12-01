@@ -1,41 +1,40 @@
 # oxoffice-pptx-wasm
 
-`oxoffice-pptx-wasm` provides a compact browser and bundler facade for complete PPTX
-byte round trips. It creates decks from the bundled template, opens existing
-package bytes, adds slides by layout, and optionally produces deterministic
-PDF.
+`oxoffice-pptx-wasm` is the PowerPoint module of the `oxoffice` JavaScript package
+(`oxoffice/pptx`). It creates decks from the bundled template, opens existing
+package bytes, adds slides and text boxes, reads text, replaces placeholders,
+and renders to PDF and to one image per slide, with the bundled fonts.
 
 ## Capabilities
 
-- Create or open a presentation from bytes.
-- Serialize the complete package and count slides.
-- Add a slide from a layout index.
-- Keep rendering out of the default profile.
-- Add deterministic PDF through the optional `render` feature.
+- Create or open a presentation from bytes; serialize the complete package.
+- Count slides and layouts, add a slide from a layout index, add a text box.
+- Read the text of a slide or of the deck, replace a placeholder text.
+- Render a deterministic PDF and PNG images (the `render` feature, on by
+  default; without it the module only edits).
 - Complete package serialization preserves relationship-backed and safe
   unmodelled content beyond the focused JavaScript editing surface.
 
 ## Use it when
 
-Build the local `@oxoffice-dev/oxoffice-pptx-wasm` package for browser or bundler projects.
-It is deliberately unpublished to npm and crates.io.
+Use the package, not this crate: `scripts/build_js_package.py` builds it, and
+each release attaches it. See
+[specs/2026-12-01-javascript-package-and-demo.md](../../specs/2026-12-01-javascript-package-and-demo.md).
+The crate is deliberately unpublished to crates.io.
 
 ## Relationship
 
-The wrapper owns a real `oxoffice_pptx::Presentation`. Its default profile excludes rendering, while the `render` feature adds the shared renderer and bundled fonts.
+The wrapper owns a real `oxoffice_pptx::Presentation` and only calls its
+facade; an error reaches JavaScript as an `Error` with the facade's message.
 
 ## Example
 
 ```javascript
-import init, { WasmPresentation } from "@oxoffice-dev/oxoffice-pptx-wasm";
+import init, { WasmPresentation } from "oxoffice/pptx";
 
 await init();
 const deck = new WasmPresentation();
-const bytes = deck.toBytes();
-```
-
-Build the checked bundler package locally:
-
-```sh
-wasm-pack build --target bundler --scope oxoffice-dev crates/oxoffice-pptx-wasm --out-name oxoffice_pptx_wasm
+deck.addSlide(deck.layoutCount() - 1);
+deck.addTextBox(0, "Hello", 1, 1, 6, 1);
+const pdf = deck.toPdf();
 ```
