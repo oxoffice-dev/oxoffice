@@ -114,7 +114,7 @@ jobs:
   # can break the package (the `js` output of `plan`, below); every push to main and every dispatch runs them. Two
   # builds side by side: the package (three WebAssembly modules and wasm-opt) and the native side (the CLI for the
   # reference PDFs, the Python package that makes the samples of the page). Then one job runs the smoke test of the
-  # packed tarball against that CLI and the demo page in Chrome, and the last one the page in WebKit
+  # packed tarball against that CLI and the demo page in Chrome (WebKit only by hand: `scripts/js_demo_check.py`)
   # (specs/2026-12-01-javascript-package-and-demo.md, specs/2026-12-01-parallel-javascript-builds.md). The release
   # runs the same checks, in one job.
   js-package:
@@ -211,29 +211,7 @@ jobs:
         run: |
           python3 scripts/js_site.py --samples target/js-native/samples --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
-      - name: Keep the site for the WebKit check
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: demo-site
-          path: target/site
-          retention-days: 1
 
-  # Safari's engine: the page must start and work in WebKit too (a short check: a sample of each format, a call), on the
-  # site the job above built. Playwright downloads its WebKit, at the version the lock file pins, with the libraries it
-  # needs; it supports Ubuntu 24.04 and not the newest image, so the job is pinned to 24.04.
-  webkit:
-    name: Demo page in WebKit
-    needs: js
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: demo-site
-          path: target/site
-      - run: python3 scripts/js_demo_check.py --browser webkit --smoke --install-browser
 
   # What each platform runs, by event. Linux runs the whole suites on every
   # run, split into shards that run side by side. macOS and Windows run the

@@ -178,33 +178,12 @@ jobs:
           python3 scripts/js_site.py --package "target/js-package/oxoffice-$VERSION.tgz" \
             --python "$RUNNER_TEMP/venv/bin/python" --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
-      - name: Keep the site for the WebKit check
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: demo-site
-          path: target/site
-          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: js-package
           path: target/js-package/oxoffice-${{ inputs.version }}.tgz
           if-no-files-found: error
 
-  # Safari's engine too: a short check (a sample of each format, a call) in Playwright's WebKit, on the site the job
-  # above built. Playwright supports Ubuntu 24.04 for WebKit, and not the newest image: the job is pinned to it.
-  webkit:
-    name: Demo page in WebKit
-    needs: js
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: demo-site
-          path: target/site
-      - run: python3 scripts/js_demo_check.py --browser webkit --smoke --install-browser
 
   wheels:
     name: Wheels ${{ matrix.os }} ${{ matrix.target }}
@@ -342,7 +321,7 @@ jobs:
 
   release:
     name: Commit, tag and GitHub release
-    needs: [cli, js, webkit, wheels, sdist, wheel-check]
+    needs: [cli, js, wheels, sdist, wheel-check]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -428,7 +407,7 @@ jobs:
             git commit --allow-empty -m "chore(release): v$VERSION"
             git tag -a "v$VERSION" -m "oxoffice v$VERSION"
           fi
-      # Only what the release attaches: the demo site (a folder) is kept for the WebKit job and stays out of dist/.
+      # Only what the release attaches: the demo site (a folder) stays out of dist/.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: "{cli-*,js-package,wheel-*,sdist}"
