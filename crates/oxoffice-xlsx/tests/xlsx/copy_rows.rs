@@ -165,7 +165,7 @@ const PASTE_FORMATS: CopyRowsOptions = CopyRowsOptions {
 
 #[test]
 fn rows_are_copied_inserted_or_written_over_as_the_block_they_copy() {
-    let cases: [Case; 9] = [
+    let cases: [Case; 10] = [
         (
             "the block below itself: heights, style, formulas as copies, the hidden row shown, \
              the cells below pushed down and their references followed, every object extended",
@@ -207,6 +207,25 @@ fn rows_are_copied_inserted_or_written_over_as_the_block_they_copy() {
                 "merges A1:B1\n",
                 "validations B2:B5\n",
                 "formats D2:D5 #1 stop | D2:D5 #2 | A2:A5 #3 =$B2>3"
+            ),
+        ),
+        (
+            "the detail rows above the rules without touching them: the first area is the copy, the corner \
+             the formulas are written for",
+            "2:3",
+            "1",
+            INSERT,
+            1..=6,
+            concat!(
+                "1: A1=Apples/. B1=3/. C1=1.5/n D1==B1*C1/n\n",
+                "2: A2=Pears/. B2=5/. C2=2/n D2==B2*C2*$F$3/n\n",
+                "3 ht=24: A3=Item/h B3=Qty/h C3=Price/h D3=Total/h\n",
+                "4: A4=Apples/. B4=3/. C4=1.5/n D4==B4*C4/n\n",
+                "5 hidden: A5=Pears/. B5=5/. C5=2/n D5==B5*C5*$F$3/n\n",
+                "6 ht=20 lvl=1: A6=Total/t B6=/t C6=/t D6==SUM(D4:D5)/t\n",
+                "merges A3:B3\n",
+                "validations B1:B2 B4:B5\n",
+                "formats D1:D2 D4:D5 #1 stop | D1:D2 D4:D5 #2 | A1:A2 A4:A5 #3 =$B1>3"
             ),
         ),
         (
@@ -378,7 +397,7 @@ const EXTENDED: &str = concat!(
     r#"<row r="6" spans="1:3"><c r="A6"><v>2</v></c><c r="C6"><v>6</v></c></row>"#,
     r#"</sheetData><extLst>"#,
     r#"<ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="dataBar" priority="1" id="{A}"><x14:dataBar minLength="0" maxLength="100"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/></x14:dataBar></x14:cfRule><xm:sqref>A1:A2</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext>"#,
-    r#"<ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}"><x14:dataValidations count="1"><x14:dataValidation type="list"><x14:formula1><xm:f>Sheet1!$A$1:$A$3</xm:f></x14:formula1><xm:sqref>B1:B2</xm:sqref></x14:dataValidation></x14:dataValidations></ext>"#,
+    r#"<ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}"><x14:dataValidations count="2"><x14:dataValidation type="list"><x14:formula1><xm:f>Sheet1!$A$1:$A$3</xm:f></x14:formula1><xm:sqref>B1:B2</xm:sqref></x14:dataValidation><x14:dataValidation type="custom"><x14:formula1><xm:f>$A1&gt;0</xm:f></x14:formula1><xm:sqref>C1:C2</xm:sqref></x14:dataValidation></x14:dataValidations></ext>"#,
     r#"</extLst></worksheet>"#
 );
 
@@ -399,7 +418,7 @@ type Kept = (
 #[test]
 fn a_copy_keeps_the_xml_the_model_does_not_know_and_writes_what_follows_the_copy() {
     // (rows, to, options, what the sheet holds after, what it no longer holds)
-    let cases: [Kept; 3] = [
+    let cases: [Kept; 4] = [
         (
             "1:2",
             "8",
@@ -411,12 +430,26 @@ fn a_copy_keeps_the_xml_the_model_does_not_know_and_writes_what_follows_the_copy
                 // The group of the source stays one.
                 r#"<c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2</f>"#,
                 r#"<c r="B3"><f t="shared" si="0"/>"#,
-                // The extension list: the same rules, their cells added.
+                // The extension list: the same rules, their cells added, the formula of a list kept
+                // (in the `xm:f` inside `x14:formula1`).
                 "<xm:sqref>A1:A2 A8:A9</xm:sqref>",
                 "<xm:sqref>B1:B2 B8:B9</xm:sqref>",
+                "<x14:formula1><xm:f>Sheet1!$A$1:$A$3</xm:f></x14:formula1>",
                 r#"<dimension ref="A1:C9"/>"#,
             ],
             &[],
+        ),
+        (
+            // Above itself: the rule moves down with its formula, the copy is its first area, and the
+            // formula is written for the new first cell.
+            "1:2",
+            "1",
+            INSERT,
+            &[
+                "<xm:sqref>C1:C4</xm:sqref>",
+                "<x14:formula1><xm:f>$A1&gt;0</xm:f></x14:formula1>",
+            ],
+            &["$A3&gt;0"],
         ),
         (
             "5:6",
@@ -537,6 +570,14 @@ fn a_copy_that_cannot_be_made_whole_is_refused_and_changes_nothing() {
             "1048576",
             OVERWRITE,
             "rows 1048576..1048577 are outside the sheet",
+        ),
+        (
+            "source rows the insertion pushes off the sheet",
+            workbook_with_sheet(&with_merge("D1:D2")),
+            "1048575:1048576",
+            "5",
+            INSERT,
+            "the rows 1048575:1048576 would move off the sheet when the copy is inserted before row 5",
         ),
         (
             "a merge across the edge of the rows copied",

@@ -131,7 +131,17 @@ impl Job {
             );
             add_area(&mut kept, piece);
         }
-        (kept != areas).then_some(kept)
+        if kept == areas {
+            return None;
+        }
+        // A rule's relative references are read from the top-left cell of its
+        // first area (the render, `add_conditional_format`) or of all of them
+        // (`insert_rows`): the first area has that corner, so that both agree.
+        let corner = top_left(&kept);
+        if kept.first().map(|area| (area.first.row, area.first.column)) != Some(corner) {
+            kept.sort_by_key(|area| (area.first.row, area.first.column));
+        }
+        Some(kept)
     }
 }
 
@@ -264,7 +274,8 @@ impl WorksheetMut<'_> {
     /// with its style and, with `contents`, its value and formula, written
     /// as a copy (a relative reference shifts by the distance, an absolute
     /// one stays; a shared formula becomes ordinary formulas). Hidden state
-    /// is not copied: the copies show.
+    /// is not copied: the copies show (rows an autofilter hides are copied,
+    /// and shown).
     ///
     /// With `insert` (the default) the copy is inserted before row `to`
     /// exactly as [`WorksheetMut::insert_rows`] inserts rows, every
@@ -340,6 +351,13 @@ impl Workbook {
                     "row {} is inside the rows {} it copies: the copy cannot be inserted into what it copies",
                     to + 1,
                     rows_text((first, last))
+                )));
+            }
+            if first >= to && u64::from(last) + u64::from(count) >= u64::from(MAX_ROWS) {
+                return Err(refused(format!(
+                    "the rows {} would move off the sheet when the copy is inserted before row {}",
+                    rows_text((first, last)),
+                    to + 1
                 )));
             }
             let plan = self.plan_grid(position, Axis::Rows, true, to, count, "copy rows")?;

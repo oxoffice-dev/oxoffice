@@ -340,7 +340,8 @@ class Worksheet:
 
         Each copy takes the row's height, style and outline level, every cell with its style and, with ``contents``,
         its value and formula. Formulas are written as copies: a relative reference shifts by the distance, an
-        absolute one stays, a shared formula becomes ordinary formulas. Hidden state is not copied: the copies show.
+        absolute one stays, a shared formula becomes ordinary formulas. Hidden state is not copied: the copies show
+        (rows an autofilter hides are copied, and shown).
         With ``contents=False`` only the formats are copied: inserted rows hold no value and no formula.
 
         A merge inside the rows is copied. The data validations and conditional formats that cover cells of the rows
@@ -352,7 +353,7 @@ class Worksheet:
         ``to`` is A1 text, never a 0-based int (``TypeError``); a span that is not rows raises ``ValueError``. A merge
         or an array formula that crosses the edge of the rows copied (or overwritten), a data table or a pivot table in
         the rows, the header of a table overwritten, rows past the last row, and what ``insert_rows`` refuses raise
-        ``XlsxError`` and change nothing.
+        ``XlsxError`` and change nothing; so do source rows the insertion would push off the sheet.
         """
 
     def delete_rows(self, rows: str) -> None:

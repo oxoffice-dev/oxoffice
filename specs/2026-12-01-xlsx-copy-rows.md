@@ -70,7 +70,8 @@ API, the same in the three entry points:
 
 - the row's height (`ht`, `customHeight`), its style (`s`, `customFormat`), its outline level and every other
   attribute of the row element (`x14ac:dyDescent`, `thickTop`...), and the unmodelled children of the row kept as
-  written; **hidden state is not copied** (`hidden`, `collapsed` go: the copies show);
+  written; **hidden state is not copied** (`hidden`, `collapsed` go: the copies show; rows an autofilter hides are
+  copied too, and shown);
 - every cell with its style, number format and all; with `contents` also its value (text, number, boolean, error,
   inline text, rich text) and formula; without it **only the styles**, the cells hold no value and no formula;
 - **formulas are written as copies**, as `sort` writes them: a relative reference shifts by the distance between the
@@ -103,11 +104,14 @@ Merges are copied with `contents: false` too: they are part of how a cell looks.
 - The cells of a rule's `sqref` that lie in the source rows are translated by the distance and **added to the same
   rule's `sqref`**; the cells it had in the target rows are first cut out (a rule that stretched over rows `insert`
   made, or over rows an overwrite replaces, does not cover them unless it covered the source). Areas that touch merge
-  into one rectangle when they form one (`B5:B9` and `B10:B14` give `B5:B14`), else they are listed. **No new rule and
-  no priority change**; a rule left with no cell goes, and a rule neither side touches is not read again.
+  into one rectangle when they form one (`B5:B9` and `B10:B14` give `B5:B14`), else they are listed, **the first
+  starting at the top-left cell of all of them** (the areas are sorted by row, then column, when the copy would come
+  last: a copy above a rule is its first area). **No new rule and no priority change**; a rule left with no cell goes, and a rule neither side touches is not read again.
 - The formulas of a rule are relative to the top-left cell of its areas, as `insert_rows` reads them: when the copy
   puts the new top-left cell elsewhere (a copy above), the formulas shift by that distance so that every cell keeps
-  its own test. A formula that cannot be read refuses the call.
+  its own test. The first area has that corner, so that the render and `add_conditional_format`, which read it from
+  the first area, agree with `insert_rows`. The formulas include the `xm:f` of an extension's `x14:formula1` and
+  `formula2`. A formula that cannot be read refuses the call.
 - They are copied with `contents: false` too (the brief says formats; a validation rides along as in Excel's Copy).
 
 **Not copied** (the docstrings say so): notes and threads, hyperlinks, pictures, shapes, charts and sparklines; in
@@ -118,7 +122,7 @@ it as `insert_rows` does, a copy inserted above or below leaves it alone.
 **Refused** (a plain message, nothing changed): source rows that hold a data table or an array formula that crosses
 their edge, source rows (or, overwriting, target rows) that meet a pivot table, target rows that would overwrite the
 header of a table, an array formula or a data table the target rows cut (these three not when only formats are
-written over them), a merge as above, every refusal `insert_rows`
+written over them), source rows the insertion would push off the sheet, a merge as above, every refusal `insert_rows`
 has, a formula or a rule formula that cannot be read, a sheet that is not a worksheet.
 
 **All or nothing.** The insertion and the copy are one plan: the sheet is read after the insertion as the plan leaves
@@ -130,7 +134,8 @@ what reads them are calculated as any edit's are** (the calculation graph is rea
 The semantics above are Excel's documented behaviour and the brief's; none was checked against an Excel answer (the
 oracle kits of `tools/excel-oracle` need Excel for Mac). Open until then: whether Excel keeps a rule's rows above an
 inserted copy out of the rule as the cut above does, and how it anchors a relative formula of a rule of several areas
-(the crate's two readers differ: `insert_rows` takes the top-left of the areas together, the render the first area's).
+(the crate's two readers differ: `insert_rows` takes the top-left of the areas together, the render the first area's;
+the areas a copy writes put the same cell first, so that both read the same).
 
 ## Plan
 
