@@ -525,7 +525,7 @@ merge variant).
   hashes the version of every installed toolchain, and the runner images
   carry a stable Rust of their own, so every job that restores a Rust cache
   first installs the toolchain of `rust-toolchain.toml` and removes the others
-  (`.github/actions/rust-toolchain`). The key then changes with
+  (`.github/actions/pinned-rust`). The key then changes with
   `rust-toolchain.toml`, `Cargo.lock` and the manifests, not with an image
   update. See
   [the spec](../specs/2026-12-01-rust-cache-key-and-job-timeouts.md).

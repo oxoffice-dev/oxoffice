@@ -34,7 +34,7 @@ a stalled download or a hung test.
 ## Decision
 
 1. **One toolchain on the runner.** A composite action,
-   `.github/actions/rust-toolchain`, replaces the
+   `.github/actions/pinned-rust`, replaces the
    `rustup show active-toolchain` step before each of the nine
    `rust-cache` steps (six in `ci.yml`, three in `full-checks.yml`). It
    installs the pinned toolchain as before, then uninstalls every other
@@ -42,7 +42,10 @@ a stalled download or a hung test.
    The key changes when `rust-toolchain.toml`, `Cargo.lock` or a manifest
    changes (rust-cache hashes those into the last part of the key), not
    when GitHub updates an image. Jobs without a Rust cache (the release,
-   the full checks' `stack`) keep their step.
+   the full checks' `stack`) keep their step. The action must not be
+   named `rust-toolchain`. rust-cache hashes every `**/rust-toolchain` it
+   finds, and a directory of that name brings its `action.yml` into every
+   key. The first run of this pull request showed it.
 2. **A timeout on every job of `ci.yml`**, well above its longest normal
    run over the last 16 green runs, a cold cache included:
 
