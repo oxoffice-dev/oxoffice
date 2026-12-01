@@ -226,7 +226,13 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   modified" to everything; the old page says it is out of date), and that a
   390 px screen does not scroll sideways in any tab. `--browser webkit --smoke
   --install-browser` runs a short check in Playwright's WebKit (Safari's
-  engine), which CI does; run by hand it downloads that browser.
+  engine), which CI does in a job of its own on Ubuntu 24.04 (the newest runner image is not one
+  Playwright's WebKit supports), on the site the first job built; run by hand it downloads that browser. The page
+  has a dark theme: the colours are custom properties on `:root`, redefined under
+  `prefers-color-scheme: dark` and for `data-theme="dark"`; the switch in the header (System, Light, Dark) is
+  remembered in localStorage and applied by `site/theme.js`, a blocking script loaded first (an inline one is
+  not allowed by the content security policy), so there is no flash. The check runs the flow under a dark
+  system and with Light chosen, and asserts a token switched and the text keeps a contrast of 4.5.
 - The job "JavaScript package and demo" of CI builds the package, runs the
   smoke test against the CLI and the browser check. A pull request runs it
   when its change touches a crate the bindings are built from (the list is

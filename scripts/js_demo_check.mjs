@@ -507,6 +507,124 @@ for (const [format, name] of [["docx", "report"], ["pptx", "launch"], ["xlsx", "
 console.log("   a 390 px screen: no sideways scroll in any tab");
 await phone.close();
 
+// ---------------------------------------------------------------- the colour theme
+// The page follows the system's scheme unless the visitor chose Light or Dark (the switch in the header, remembered in
+// localStorage). The same flow runs under a dark system, and under a dark system with Light chosen; in each, a token
+// really has the value of the theme, nothing logs an error, and the text of the page keeps a contrast of 4.5 (WCAG AA).
+const THEMES = { light: "#f6f6fb", dark: "#12121c" };
+const token = (target) => target.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+
+// Text and its background, in the page as it is: every pair that shows must have a contrast of 4.5 or more.
+const lowContrast = (target) =>
+  target.evaluate(() => {
+    const channels = (color) => color.match(/[\d.]+/g).map(Number);
+    const luminance = ([r, g, b]) => {
+      const lin = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const backgroundOf = (element) => {
+      // The copy button sits on the code block, which is not its ancestor.
+      const start = element.matches(".copy") ? element.closest(".code").querySelector("pre") : element;
+      for (let node = start; node; node = node.parentElement) {
+        const color = channels(getComputedStyle(node).backgroundColor);
+        if (color.length < 4 || color[3] > 0.95) return color;
+      }
+      return [255, 255, 255];
+    };
+    const selectors = [
+      "h1", ".hero .sub", ".privacy", ".top-links a", ".version", '.tabs [aria-selected="true"]', '.tabs [role="tab"][aria-selected="false"]',
+      ".lead", ".status", ".filename strong", ".btn:not(.secondary):not(:disabled)", ".btn.secondary:not(:disabled)",
+      ".preview-bar .seg-btn[aria-pressed='true']", ".preview-bar .seg-btn[aria-pressed='false']", ".side-tabs .seg-btn[aria-selected='false']",
+      ".info-section h4", ".facts dt", ".facts dd", ".tag.insertion", ".tag.deletion", ".op h4", ".op-about", ".op-form label", ".op-form input",
+      ".op-form select", ".code code", ".copy", ".op-note:not([hidden])", ".group", ".foot", ".install p", ".sample-about", ".thumb span",
+    ];
+    const failures = [];
+    for (const selector of selectors) {
+      for (const element of [...document.querySelectorAll(selector)].slice(0, 3)) {
+        if (!element.offsetParent || !element.textContent.trim()) continue;
+        const style = getComputedStyle(element);
+        const text = channels(style.color);
+        const background = backgroundOf(element);
+        const alpha = text.length > 3 ? text[3] : 1;
+        const mixed = [0, 1, 2].map((at) => text[at] * alpha + background[at] * (1 - alpha));
+        const light = Math.max(luminance(mixed), luminance(background));
+        const dark = Math.min(luminance(mixed), luminance(background));
+        const ratio = (light + 0.05) / (dark + 0.05);
+        if (ratio < 4.5) failures.push(`${selector}: ${ratio.toFixed(2)} (${style.color} on rgb(${background.slice(0, 3)}))`);
+      }
+    }
+    return failures;
+  });
+
+async function themePass(label, forced) {
+  const scheme = await browser.newContext({ colorScheme: "dark" });
+  // A stored choice is there before the page loads, as it is for a visitor who chose it on an earlier visit.
+  if (forced) await scheme.addInitScript((choice) => { try { localStorage.setItem("oxoffice-theme", choice); } catch { /* no storage */ } }, forced);
+  const view = await scheme.newPage();
+  watch(view);
+  await view.goto(origin);
+  const chosen = forced ?? "dark";
+  assert.equal(await token(view), THEMES[chosen], `${label}: the tokens are the ${chosen} ones`);
+  assert.equal(await view.evaluate(() => document.documentElement.getAttribute("data-theme")), forced ?? null);
+  assert.equal(await view.getAttribute(sel("theme", forced ?? "system"), "aria-pressed"), "true");
+  // The flow: a sample, a call that makes tracked changes, a page drawn.
+  await view.click(sel("docx", "sample-report"));
+  await view.waitForFunction(() => /is open/.test(document.querySelector('[data-testid="docx-status"]').textContent), null, { timeout: 120_000 });
+  await view.click(sel("docx", "op-compare"));
+  await view.waitForFunction(() => /tracked changes/.test(document.querySelector('[data-testid="docx-status"]').textContent), null, { timeout: 60_000 });
+  assert.ok(await view.evaluate(() => document.querySelector('[data-testid="docx-page"]').naturalWidth > 0), "a page is drawn");
+  // The paper stays white, on a darker surround in the dark theme.
+  assert.equal(await view.evaluate(() => getComputedStyle(document.querySelector('[data-testid="docx-page"]')).backgroundColor), "rgb(255, 255, 255)");
+  assert.deepEqual(await lowContrast(view), [], `${label}: text with a contrast under 4.5`);
+  console.log(`   ${label}: the tokens of the ${chosen} theme, the text keeps a contrast of 4.5 or more`);
+  return { scheme, view };
+}
+
+{
+  // The script that applies a stored choice is the first of the head and blocks (no defer, no module): it runs before
+  // the first paint, so there is no flash of the other theme.
+  const probe = await browser.newPage();
+  await probe.goto(origin);
+  const first = await probe.evaluate(() => {
+    const script = document.head.querySelector("script");
+    return { src: script?.getAttribute("src"), type: script?.type, defer: script?.defer, async: script?.async };
+  });
+  assert.match(first.src, /^theme\.js/);
+  assert.ok(first.type !== "module" && !first.defer && !first.async, "theme.js blocks, so it runs before the first paint");
+  await probe.close();
+
+  // A dark system, nothing chosen: the dark tokens, and the switch walks through the three choices.
+  const { scheme, view } = await themePass("a dark system", null);
+  await view.click(sel("theme", "light"));
+  assert.equal(await token(view), THEMES.light);
+  assert.equal(await view.evaluate(() => localStorage.getItem("oxoffice-theme")), "light");
+  await view.reload();
+  assert.equal(await token(view), THEMES.light, "the choice is remembered");
+  await view.click(sel("theme", "system"));
+  assert.equal(await token(view), THEMES.dark, "System follows the dark system again");
+  assert.equal(await view.evaluate(() => localStorage.getItem("oxoffice-theme")), null);
+  await view.click(sel("theme", "dark"));
+  assert.equal(await token(view), THEMES.dark);
+  assert.equal(await view.evaluate(() => document.documentElement.getAttribute("data-theme")), "dark");
+  await scheme.close();
+
+  // The visitor chose Light on a dark system.
+  const forced = await themePass("Light chosen on a dark system", "light");
+  await forced.scheme.close();
+
+  // Without storage the page works: the switch holds for the visit.
+  const bare = await browser.newContext({ colorScheme: "light" });
+  await bare.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new Error("no storage"); } });
+  });
+  const plain = await bare.newPage();
+  watch(plain);
+  await plain.goto(origin);
+  await plain.click(sel("theme", "dark"));
+  assert.equal(await token(plain), THEMES.dark, "the switch works without storage");
+  await bare.close();
+}
+
 await browser.close();
 server.close();
 assert.deepEqual(problems, [], "no console error, no failed request, no request that leaves the site");

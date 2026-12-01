@@ -100,7 +100,7 @@ def stamp_references(out, identifier):
         path.write_text(text, encoding="utf-8")
     index = out / "index.html"
     text = index.read_text(encoding="utf-8")
-    text = re.sub(r'((?:src|href)="(?:app\.js|style\.css|logo\.svg))"', rf'\1?v={identifier}"', text)
+    text = re.sub(r'((?:src|href)="(?:app\.js|style\.css|logo\.svg|theme\.js))"', rf'\1?v={identifier}"', text)
     index.write_text(text, encoding="utf-8")
 
 

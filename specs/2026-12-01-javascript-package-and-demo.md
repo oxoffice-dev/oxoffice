@@ -417,6 +417,16 @@ milliseconds). A module that fails to load says which step failed (the code, the
 download, the start) with the browser's own words, on a line that is always in view.
 The footer shows the version and the commit (`build.json`).
 
+**Light and dark.** The colours are custom properties on `:root`; the dark ones
+apply under `prefers-color-scheme: dark` unless the visitor chose Light with the
+switch of the header (System, Light, Dark: `data-theme` on `<html>`, remembered
+in localStorage when the browser allows it, and applied before the first paint by
+`theme.js`, a small blocking script loaded first, because the content security
+policy forbids an inline one). The pages and slides stay white as the library
+renders them, on a darker surround; the check runs the flow under a dark system
+and with Light chosen, and asserts that a token switched and that the text keeps a
+contrast of 4.5 (WCAG AA).
+
 **A build never mixes with an older one.** A browser had kept the glue file of an
 earlier build while the server, answering "not modified" by date (npm pack dates
 every file 1985-10-26), kept it there, and the new `.wasm` ran under it: a failed

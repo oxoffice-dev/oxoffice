@@ -228,6 +228,32 @@ function showVersion() {
   document.querySelector('[data-role="install"]').textContent = `npm install ${file}`;
 }
 
+// The colour theme: System (no `data-theme`, the page follows the system), Light or Dark, remembered in localStorage
+// when the browser lets it (theme.js applies the choice before the first paint; here is the switch).
+function showTheme(choice) {
+  for (const button of document.querySelectorAll("[data-theme-choice]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.themeChoice === choice));
+  }
+}
+
+function setTheme(choice) {
+  const root = document.documentElement;
+  if (choice === "light" || choice === "dark") root.setAttribute("data-theme", choice);
+  else root.removeAttribute("data-theme");
+  try {
+    if (choice === "light" || choice === "dark") localStorage.setItem("oxoffice-theme", choice);
+    else localStorage.removeItem("oxoffice-theme");
+  } catch {
+    // No storage: the choice holds for this visit.
+  }
+  showTheme(choice);
+}
+
+showTheme(document.documentElement.getAttribute("data-theme") ?? "system");
+for (const button of document.querySelectorAll("[data-theme-choice]")) {
+  button.addEventListener("click", () => setTheme(button.dataset.themeChoice));
+}
+
 showVersion();
 select(location.hash.slice(1));
 
