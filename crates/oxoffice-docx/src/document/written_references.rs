@@ -565,6 +565,44 @@ impl Document {
         search.raw_hit
     }
 
+    /// Whether a story part besides the main part (a header, a footer, the
+    /// comments, the footnotes or the endnotes) holds an element of `elements`
+    /// with `id` attribute equal to `id`, read from its bytes: `None` when
+    /// such a part is missing. A part costs its own length, not the body's.
+    pub(crate) fn story_parts_hold_element_id(&self, elements: &[&[u8]], id: i32) -> Option<bool> {
+        let Some(relationships) = self.package.get_part_rels(&self.doc_part_name) else {
+            return Some(false);
+        };
+        for relationship in &relationships.items {
+            if !matches!(
+                relationship.rel_type.as_str(),
+                rel_types::HEADER
+                    | rel_types::FOOTER
+                    | rel_types::COMMENTS
+                    | rel_types::FOOTNOTES
+                    | rel_types::ENDNOTES
+            ) || !relationship_is_internal(relationship)
+            {
+                continue;
+            }
+            let part_name =
+                OpcPackage::resolve_rel_target(&self.doc_part_name, &relationship.target);
+            let bytes = self.package.get_part(&part_name)?;
+            if raw_attribute_values(bytes, elements, b"id", &mut |value| {
+                value.trim().parse::<i32>() == Ok(id)
+            }) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Whether a story part besides the main part holds a comment range or
+    /// reference mark for comment `id`.
+    pub(crate) fn story_parts_hold_comment_id(&self, id: i32) -> Option<bool> {
+        self.story_parts_hold_element_id(COMMENT_ELEMENTS, id)
+    }
+
     /// Debug proof of a slot query: the blocks of the serialized main part
     /// whose bytes hold a WordprocessingML element of `elements` with an
     /// accepted `w:id` are the slots found, and a block whose bytes hold

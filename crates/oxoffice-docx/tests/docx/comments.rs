@@ -358,7 +358,7 @@ fn a_reply_in_one_body_paragraph_writes_its_marks_in_place() {
         );
     }
     assert_eq!(comment(&doc, reply).parent_id(), Some(root));
-    assert_eq!(comment(&doc, nested).parent_id(), Some(reply));
+    assert_eq!(comment(&doc, nested).parent_id(), Some(root));
     // Each start follows its parent's; each end and reference follows the
     // parent's reference.
     assert_eq!(
@@ -1921,28 +1921,41 @@ fn a_comment_moved_onto_its_own_range_changes_nothing() {
     let saved = doc.to_bytes().unwrap();
     assert_eq!(
         doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
-        Some(vec![1])
+        Some(vec![])
     );
     assert!(move_in_place(&mut doc, id, range, 1).is_empty());
     assert_eq!(doc.to_bytes().unwrap(), saved);
 }
 
 #[test]
-fn a_comment_move_out_of_its_paragraph_or_its_story_takes_the_staged_route() {
-    // To another body paragraph.
-    let (mut doc, id) = comment_on_beta();
-    let range = story_range(&body_paragraph(&doc, 2), 0, 1);
-    assert_eq!(
-        doc.move_comment_in_place_slots(id, &range, paragraph_block(2)),
-        None
-    );
-    assert!(move_in_place(&mut doc, id, range, 2).is_empty());
-    let reopened = reopen(&mut doc);
-    assert_eq!(
-        reopened.comment_anchor_text(id).unwrap().as_deref(),
-        Some("after")
-    );
+fn a_comment_moved_to_another_body_paragraph_is_moved_in_place() {
+    // Forward (slot 1 -> slot 2) and backward (slot 1 -> slot 0).
+    for (dest, expected_slots, anchored) in [(2, vec![1, 2], "after"), (0, vec![0, 1], "before")] {
+        let (mut doc, id) = comment_on_beta();
+        let range = story_range(&body_paragraph(&doc, dest), 0, 1);
+        assert_eq!(
+            doc.move_comment_in_place_slots(id, &range, paragraph_block(dest)),
+            Some(expected_slots.clone()),
+            "dest={dest}"
+        );
+        assert_eq!(
+            move_in_place(&mut doc, id, range, dest),
+            expected_slots,
+            "dest={dest}"
+        );
+        let reopened = reopen(&mut doc);
+        assert_eq!(texts(&reopened), ["before", "alpha beta gamma", "after"]);
+        assert_eq!(
+            reopened.comment_anchor_text(id).unwrap().as_deref(),
+            Some(anchored),
+            "dest={dest}"
+        );
+        assert_eq!(comment_marks(&reopened), [id, id, id]);
+    }
+}
 
+#[test]
+fn a_comment_move_out_of_its_story_takes_the_staged_route() {
     // To a header.
     let (mut doc, id) = comment_on_beta();
     doc.set_header("Header words");

@@ -16,9 +16,9 @@ use oxoffice_docx_oxml::text::{CommentRangeMarker, RangeAnchor};
 impl Document {
     /// The direct body slots that moving comment `id` onto `range` edits in
     /// place, `block` being the direct body block the caller found for the
-    /// range's paragraph: `Some` when [`Self::move_comment_in_block`] moves
-    /// it in place, decided before any edit, `None` for the staged route of
-    /// [`Self::move_comment`].
+    /// range's paragraph: `Some` (in ascending slot order) when
+    /// [`Self::move_comment_in_block`] moves it in place, decided before any
+    /// edit, `None` for the staged route of [`Self::move_comment`].
     #[doc(hidden)]
     pub fn move_comment_in_place_slots(
         &self,
@@ -26,22 +26,29 @@ impl Document {
         range: &StoryRunRange,
         block: crate::ControlBlock,
     ) -> Option<Vec<usize>> {
-        self.comment_moved_in_block(id, range, block)
-            .map(|_| vec![block.slot])
+        self.comment_moved_in_block(id, range, block).map(|moved| {
+            moved
+                .blocks
+                .into_iter()
+                .map(|(slot, _)| slot)
+                .collect::<Vec<_>>()
+        })
     }
 
     /// [`Self::move_comment`] for a root comment without replies whose
-    /// start, end and reference run are direct children of the direct body
-    /// paragraph at `block` (found by the caller for the range's paragraph,
-    /// as [`Self::add_story_permission_range_in_block`] takes it), moved to
-    /// a range of that same paragraph: the marks and the reference run are
-    /// removed from the typed paragraph, the range anchored again on the
-    /// accepted run axis and the original reference run put back in place
-    /// of the one anchoring wrote, as the staged route does on the bytes;
-    /// the paragraph is swapped in place. `Ok(Some(()))` when moved or
-    /// already on the range. `Ok(None)`, changing nothing, for every other
-    /// shape (decided before the edit, [`Self::move_comment_in_place_slots`]):
-    /// the caller then takes [`Self::move_comment`].
+    /// start, end and reference run are direct children of one direct body
+    /// paragraph, moved to a range of one direct body paragraph at `block`
+    /// (the same paragraph or another one, found by the caller as
+    /// [`Self::add_story_permission_range_in_block`] takes it): the marks
+    /// and the reference run are removed from the typed source paragraph,
+    /// the range anchored again on the accepted run axis of the destination
+    /// paragraph and the original reference run put back in place of the
+    /// one anchoring wrote, as the staged route does on the bytes; the
+    /// edited paragraph(s) are swapped in place. `Ok(Some(()))` when moved
+    /// or already on the range. `Ok(None)`, changing nothing, for every
+    /// other shape (decided before the edit,
+    /// [`Self::move_comment_in_place_slots`]): the caller then takes
+    /// [`Self::move_comment`].
     #[doc(hidden)]
     pub fn move_comment_in_block(
         &mut self,
@@ -54,15 +61,24 @@ impl Document {
         };
         #[cfg(debug_assertions)]
         let before = self.clone_for_staging();
-        let result = match moved {
+        let result = if moved.blocks.is_empty() {
             // Already on the range: the staged route publishes nothing.
-            None => Ok(()),
-            Some(paragraph) => self
-                .replace_body_block_in_place(
-                    block.slot,
-                    BodyContent::Paragraph(Box::new(paragraph)),
-                )
-                .map(|_| ()),
+            Ok(())
+        } else {
+            let units = moved
+                .blocks
+                .iter()
+                .map(|(slot, _)| EditUnit::BodyBlocks {
+                    slot: *slot,
+                    count: 1,
+                })
+                .collect::<Vec<_>>();
+            let blocks = moved
+                .blocks
+                .into_iter()
+                .map(|(slot, paragraph)| (slot, BodyContent::Paragraph(Box::new(paragraph))))
+                .collect::<Vec<_>>();
+            self.edit_in_place_with_body_blocks(&units, blocks, |_| Ok(()))
         };
         #[cfg(debug_assertions)]
         self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
@@ -74,17 +90,17 @@ impl Document {
         result.map(Some)
     }
 
-    /// The paragraph at `block` with comment `id` moved onto `range`
-    /// (`Some(None)` when the comment already has that range), or `None`
-    /// for the staged route: see [`Self::move_comment_in_block`]. A
-    /// destination the staged route refuses is the staged route's to
-    /// refuse.
+    /// The paragraph(s) with comment `id` moved onto `range` in `block`
+    /// (`blocks` empty when the comment already has that range, else sorted
+    /// by ascending slot), or `None` for the staged route: see
+    /// [`Self::move_comment_in_block`]. A destination the staged route
+    /// refuses is the staged route's to refuse.
     fn comment_moved_in_block(
         &self,
         id: i32,
         range: &StoryRunRange,
         block: crate::ControlBlock,
-    ) -> Option<Option<CT_P>> {
+    ) -> Option<MovedComment> {
         // Pending notes or comments the staged route's flush would write, or
         // a comparison record its reopening reads.
         if self.footnotes_dirty
@@ -93,34 +109,42 @@ impl Document {
                 .package
                 .contains_part(crate::comparison::COMMENT_COMPARISON_PART)
             || range.start.location != range.end.location
+            || self.unsavable_body_edit().is_some()
         {
             return None;
         }
-        let paragraph = self.direct_body_paragraph_at(&range.start.location, block)?;
-        if !self.comment_is_root_without_replies(id) {
+        let dest_paragraph = self.direct_body_paragraph_at(&range.start.location, block)?;
+        if !self.comment_is_root_without_replies(id) || self.story_parts_hold_comment_id(id)? {
             return None;
         }
-        // The comment's three marks, all in this paragraph, as its direct
-        // children.
+        // The comment's three marks, all in one direct body paragraph, as
+        // its direct children.
         let hits = self.body_slots_counting_comment_references(&HashSet::from([id]));
         let [(hit, typed)] = hits.as_slice() else {
             return None;
         };
-        if hit.raw || hit.slot != block.slot || *typed != 3 {
+        if hit.raw || *typed != 3 {
             return None;
         }
-        let starts = paragraph
+        let source_slot = hit.slot;
+        let dest_slot = block.slot;
+        let BodyContent::Paragraph(source_paragraph) =
+            self.document.body.content.get(source_slot)?
+        else {
+            return None;
+        };
+        let starts = source_paragraph
             .comment_ranges
             .iter()
             .filter(|marker| matches!(marker, CommentRangeMarker::Start { id: found, .. } if *found == id))
             .count();
-        let ends = paragraph
+        let ends = source_paragraph
             .comment_ranges
             .iter()
             .filter(|marker| matches!(marker, CommentRangeMarker::End { id: found, .. } if *found == id))
             .count();
         let is_reference = |content: &RunContent| matches!(content, RunContent::CommentReference { id: found, .. } if *found == id);
-        let references = paragraph
+        let references = source_paragraph
             .runs
             .iter()
             .enumerate()
@@ -136,7 +160,7 @@ impl Document {
         // The reference run travels whole: it holds the reference alone,
         // its properties and the attributes of its root aside (else the
         // staged route keeps the rest).
-        let transported = paragraph.runs[*reference_run].clone();
+        let transported = source_paragraph.runs[*reference_run].clone();
         if transported.content.len() != 1
             || transported.extra_xml_positions.len() != transported.extra_xml.len()
             || !transported
@@ -147,21 +171,25 @@ impl Document {
         {
             return None;
         }
-        // The current range on the accepted run axis: already there, the
-        // staged route publishes nothing.
-        let (_, false, Some(current_start), Some(current_end)) =
-            paragraph.accepted_comment_projection(id, false).ok()?
+        // The current range on the accepted run axis: validates the source
+        // projection (and detects a same-paragraph no-op move).
+        let (_, false, Some(current_start), Some(current_end)) = source_paragraph
+            .accepted_comment_projection(id, false)
+            .ok()?
         else {
             return None;
         };
-        if (current_start, current_end) == (range.start.run_index, range.end.run_index) {
-            return Some(None);
+        if source_slot == dest_slot
+            && (current_start, current_end) == (range.start.run_index, range.end.run_index)
+        {
+            return Some(MovedComment { blocks: Vec::new() });
         }
-        // The accepted index of the reference run, which the staged route
-        // takes out of the destination's run boundaries after it.
+        // The accepted index of the reference run: proves it sits on the
+        // accepted run axis, and lets a same-paragraph move rebase the
+        // destination's run boundaries after it.
         let mut reference_index = None;
-        for (index, path) in paragraph.accepted_run_paths().iter().enumerate() {
-            if paragraph
+        for (index, path) in source_paragraph.accepted_run_paths().iter().enumerate() {
+            if source_paragraph
                 .accepted_run(path)?
                 .content
                 .iter()
@@ -171,45 +199,53 @@ impl Document {
             }
         }
         let reference_index = reference_index?;
-        let mut moved = paragraph.clone();
+        let mut source_moved = source_paragraph.as_ref().clone();
         // Without its root's attributes the emptied run goes whole, as the
         // staged route removes it.
-        let emptied = &mut moved.runs[*reference_run];
+        let emptied = &mut source_moved.runs[*reference_run];
         emptied.extra_xml.clear();
         emptied.extra_xml_positions.clear();
-        moved.remove_comment_anchors(&[id]);
-        let left = moved.comment_ranges.iter().any(|marker| {
+        source_moved.remove_comment_anchors(&[id]);
+        let left = source_moved.comment_ranges.iter().any(|marker| {
             let (CommentRangeMarker::Start { id: found, .. }
             | CommentRangeMarker::End { id: found, .. }) = marker;
             *found == id
-        }) || moved
+        }) || source_moved
             .runs
             .iter()
             .any(|run| run.content.iter().any(is_reference));
-        if left || moved.runs.len() + 1 != paragraph.runs.len() {
+        if left || source_moved.runs.len() + 1 != source_paragraph.runs.len() {
             return None;
         }
-        let rebased = |run_index: usize| run_index - usize::from(run_index > reference_index);
-        let (start, end) = (rebased(range.start.run_index), rebased(range.end.run_index));
-        if start > end {
+        if source_slot == dest_slot {
+            let rebased = |run_index: usize| run_index - usize::from(run_index > reference_index);
+            let (start, end) = (rebased(range.start.run_index), rebased(range.end.run_index));
+            if start > end {
+                return None;
+            }
+            source_moved
+                .anchor_accepted_range(Some(start), Some(end), RangeAnchor::Comment(id))
+                .ok()?;
+            replace_written_comment_reference(&mut source_moved, is_reference, transported)?;
+            return Some(MovedComment {
+                blocks: vec![(source_slot, source_moved)],
+            });
+        }
+        if range.start.run_index > range.end.run_index || source_moved.runs.is_empty() {
             return None;
         }
-        moved
-            .anchor_accepted_range(Some(start), Some(end), RangeAnchor::Comment(id))
+        let mut dest_moved = dest_paragraph.clone();
+        dest_moved
+            .anchor_accepted_range(
+                Some(range.start.run_index),
+                Some(range.end.run_index),
+                RangeAnchor::Comment(id),
+            )
             .ok()?;
-        // Put the original reference run in place of the one anchoring wrote.
-        let written = moved
-            .runs
-            .iter()
-            .enumerate()
-            .filter(|(_, run)| run.content.iter().any(is_reference))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        let [written] = written.as_slice() else {
-            return None;
-        };
-        moved.runs[*written] = transported;
-        Some(Some(moved))
+        replace_written_comment_reference(&mut dest_moved, is_reference, transported)?;
+        let mut blocks = vec![(source_slot, source_moved), (dest_slot, dest_moved)];
+        blocks.sort_by_key(|(slot, _)| *slot);
+        Some(MovedComment { blocks })
     }
 
     /// Whether comment `id` is defined, is the root of its thread and has
@@ -236,4 +272,31 @@ impl Document {
                 && !parent.is_some_and(|parent| own.contains(parent))
         })
     }
+}
+
+/// The direct body paragraph(s) edited by moving a comment in place, sorted by
+/// ascending slot; empty when the comment already sits on the target range.
+struct MovedComment {
+    blocks: Vec<(usize, CT_P)>,
+}
+
+/// Put the original reference run `transported` in place of the reference run
+/// anchoring just wrote into `paragraph`.
+fn replace_written_comment_reference(
+    paragraph: &mut CT_P,
+    is_reference: impl Fn(&RunContent) -> bool,
+    transported: CT_R,
+) -> Option<()> {
+    let written = paragraph
+        .runs
+        .iter()
+        .enumerate()
+        .filter(|(_, run)| run.content.iter().any(&is_reference))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let [written] = written.as_slice() else {
+        return None;
+    };
+    paragraph.runs[*written] = transported;
+    Some(())
 }

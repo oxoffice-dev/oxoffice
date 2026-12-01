@@ -117,3 +117,48 @@ def test_a_revision_id_in_a_header_is_resolved_and_saved(saved, tmp_path, accept
     again = oxdocx.Document.from_bytes(doc.to_bytes())
     assert again.section(0).header.paragraphs[0].text == text
     assert "w:ins" in tracked(again, 0).xml
+
+
+def with_two_body_paragraph_revisions(source, target):
+    """`source` with two direct body paragraphs both holding revision id 960."""
+    with zipfile.ZipFile(source) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    body = parts["word/document.xml"]
+    body = body.replace(
+        b'w:id="901"',
+        b'w:id="960"',
+        1,
+    ).replace(
+        b'w:id="902"',
+        b'w:id="960"',
+        1,
+    )
+    parts["word/document.xml"] = body
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    return target
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_one_revision_id_across_two_paragraphs_keeps_every_other_handle(saved, tmp_path, accept):
+    doc = oxdocx.Document.open(with_two_body_paragraph_revisions(saved, tmp_path / f"two-{accept}.docx"))
+    taken = handles_taken(doc)
+    first = tracked(doc, 0)
+    second = tracked(doc, 1)
+    first_run = first.runs[0]
+    second_run = second.runs[0]
+
+    count = (doc.accept_revision_id if accept else doc.reject_revision_id)(960)
+
+    assert count == 2
+    assert reads(taken) == before(taken)
+    assert outcome(lambda: first_run.text) == STALE
+    assert outcome(lambda: second_run.text) == STALE
+    expected0 = "tracked 0 inserted 0" if accept else "tracked 0 "
+    expected1 = "tracked 1 inserted 1" if accept else "tracked 1 "
+    assert first.text == expected0
+    assert second.text == expected1
+    again = oxdocx.Document.from_bytes(doc.to_bytes())
+    assert tracked(again, 0).text == expected0
+    assert tracked(again, 1).text == expected1

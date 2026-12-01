@@ -329,9 +329,9 @@ fn an_in_place_resolution_leaves_an_undo_the_binding_takes() {
 }
 
 #[test]
-fn a_main_part_another_producer_framed_keeps_the_staged_route() {
-    // The XML declaration as python-docx writes it: a typed edit would
-    // write the frame again, the staged route keeps it.
+fn a_main_part_another_producer_framed_resolves_in_place() {
+    // The XML declaration as python-docx writes it: resolved in place and
+    // checked against the staged route under oracle_normal_form.
     let body = three_paragraphs(&[run("keep "), ins(5, "added")].concat());
     let bytes = crate::support::docx_with_body(&body);
     let mut package =
@@ -350,7 +350,7 @@ fn a_main_part_another_producer_framed_keeps_the_staged_route() {
         .expect("package saves");
     for accept in [true, false] {
         let mut doc = Document::from_bytes(&saved).unwrap();
-        assert_eq!(doc.revision_id_in_place_slots(5, accept), None);
+        assert_eq!(doc.revision_id_in_place_slots(5, accept), Some(vec![1]));
         let count = if accept {
             doc.accept_revision_id(5)
         } else {

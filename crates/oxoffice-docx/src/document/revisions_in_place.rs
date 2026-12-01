@@ -8,7 +8,7 @@
 //! resolved alone, written in the frame of the main part, and swapped in
 //! place under one `BodyBlocks` unit each.
 
-use super::written_references::{REVISION_ELEMENTS, raw_attribute_values};
+use super::written_references::REVISION_ELEMENTS;
 use super::*;
 use crate::revision::{Resolution, body_paragraph_resolves_alone, resolve_body_paragraph_alone};
 
@@ -25,11 +25,8 @@ impl Document {
     /// saved, each paragraph resolves alone
     /// (`revision::body_paragraph_resolves_alone`: no paragraph mark of the
     /// id, no section break, comment mark, note reference, field or custody
-    /// pair in it), each resolved paragraph writes back the bytes the
-    /// resolver gave it, which the staged route saves as they are, and the
-    /// main part's bytes start and end with the frame a typed edit writes
-    /// (else the staged route keeps a frame a typed save would not write).
-    /// It costs
+    /// pair in it), and each resolved paragraph writes back the bytes the
+    /// resolver gave it, which the staged route saves as they are. It costs
     /// those paragraphs and the parts of the other stories, not the body.
     #[doc(hidden)]
     pub fn revision_id_in_place_slots(&self, id: i32, accept: bool) -> Option<Vec<usize>> {
@@ -66,7 +63,9 @@ impl Document {
         if self.unsavable_body_edit().is_some() {
             return None;
         }
-        if self.main_part_frame_has_revision_id(id) || self.story_parts_hold_revision_id(id)? {
+        if self.main_part_frame_has_revision_id(id)
+            || self.story_parts_hold_element_id(REVISION_ELEMENTS, id)?
+        {
             return None;
         }
         let mut resolved = ResolvedBlocks {
@@ -80,14 +79,6 @@ impl Document {
                 return None;
             }
             let (xml, head, tail) = self.body_block_in_frame(block).ok()?;
-            // The staged route renders the main part from its bytes, which
-            // keep the frame (the declaration, the root, the final section)
-            // as its producer wrote it, while a typed edit writes the frame
-            // from the model: in place only when the two agree.
-            let source = self.package.get_part(&self.doc_part_name)?;
-            if !source.starts_with(&xml[..head]) || !source.ends_with(&xml[xml.len() - tail..]) {
-                return None;
-            }
             if !body_paragraph_resolves_alone(&xml, id).ok()? {
                 return None;
             }
@@ -118,39 +109,6 @@ impl Document {
         Some(resolved)
     }
 
-    /// Whether a story part the staged route resolves besides the main
-    /// part (a header, a footer, the comments, the footnotes or the
-    /// endnotes) holds a revision element of `id`, read from its bytes:
-    /// `None` when such a part is missing. A part costs its own length, not
-    /// the body's.
-    fn story_parts_hold_revision_id(&self, id: i32) -> Option<bool> {
-        let Some(relationships) = self.package.get_part_rels(&self.doc_part_name) else {
-            return Some(false);
-        };
-        for relationship in &relationships.items {
-            if !matches!(
-                relationship.rel_type.as_str(),
-                rel_types::HEADER
-                    | rel_types::FOOTER
-                    | rel_types::COMMENTS
-                    | rel_types::FOOTNOTES
-                    | rel_types::ENDNOTES
-            ) || !relationship_is_internal(relationship)
-            {
-                continue;
-            }
-            let part_name =
-                OpcPackage::resolve_rel_target(&self.doc_part_name, &relationship.target);
-            let bytes = self.package.get_part(&part_name)?;
-            if raw_attribute_values(bytes, REVISION_ELEMENTS, b"id", &mut |value| {
-                value.trim().parse::<i32>() == Ok(id)
-            }) {
-                return Some(true);
-            }
-        }
-        Some(false)
-    }
-
     /// Accept or reject revision `id`: in place in the body paragraphs that
     /// hold it when [`Self::revision_id_in_place_slots`] allows it, else by
     /// the staged route.
@@ -162,7 +120,7 @@ impl Document {
         let before = self.clone_for_staging();
         let result = self.resolve_revision_id_in_place(resolved);
         #[cfg(debug_assertions)]
-        self.assert_in_place_matches_staged(before, &result, |staged| {
+        self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
             staged.resolve_revision_id_staged(resolution, id)
         });
         result
@@ -182,25 +140,14 @@ impl Document {
         if blocks.is_empty() {
             return Ok(0);
         }
-        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
-        let slots = blocks.iter().map(|(slot, _)| *slot).collect::<Vec<_>>();
-        let units = slots
+        let units = blocks
             .iter()
-            .map(|slot| EditUnit::BodyBlocks {
+            .map(|(slot, _)| EditUnit::BodyBlocks {
                 slot: *slot,
                 count: 1,
             })
             .collect::<Vec<_>>();
-        self.edit_in_place(&units, |document| {
-            for (slot, block) in blocks {
-                document.document.body.content[slot] = block;
-            }
-            document.invalidate_layout();
-            Ok(())
-        })?;
-        if self.take_last_edit_changed() {
-            self.keep_body_savable_after_typed_edits(slots, savable_before);
-        }
+        self.edit_in_place_with_body_blocks(&units, blocks, |_| Ok(()))?;
         Ok(count)
     }
 }

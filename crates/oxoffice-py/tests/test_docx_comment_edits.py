@@ -311,14 +311,55 @@ def test_a_comment_moved_within_its_paragraph_keeps_every_handle_outside_it(save
     assert again.paragraphs[5].text == text
 
 
-def test_a_comment_moved_to_another_paragraph_is_moved_and_saved(saved):
+@pytest.mark.parametrize("dest", [7, 2])
+def test_a_comment_moved_to_another_paragraph_keeps_every_other_handle(saved, dest):
     doc = oxdocx.Document.open(saved)
+    taken = handles_taken(doc)
     comment = the_comment(doc)
+    source = doc.paragraphs[5]
+    source_text = source.text
+    source_run = source.runs[0]
+    target = doc.paragraphs[dest]
+    target_text = target.text
+    target_run = target.runs[0]
+    moved_onto = target_run.text
 
-    doc.move_comment(comment.id, commented_range(doc, 0, 1, paragraph=7))
+    doc.move_comment(comment.id, commented_range(doc, 0, 1, paragraph=dest))
 
+    del taken["commented paragraph"]
+    assert reads(taken) == before(taken)
+    assert comment.text == "a remark"
+    assert the_comment(doc).anchor_text == moved_onto
+    assert source.text == source_text
+    assert target.text == target_text
+    assert outcome(lambda: source_run.text) == STALE
+    assert outcome(lambda: target_run.text) == STALE
+    taken["run"][0].text = "edited run"
     again = oxdocx.Document.from_bytes(doc.to_bytes())
-    assert the_comment(again).anchor_text == again.paragraphs[7].runs[0].text
+    assert again.paragraphs[3].runs[2].text == "edited run"
+    assert the_comment(again).anchor_text == moved_onto
+
+
+def test_a_reply_across_two_paragraphs_keeps_every_other_handle(saved):
+    doc = oxdocx.Document.open(saved)
+    parent = doc.add_comment(body_range(doc, 0, 1, last=7), author="Reviewer", text="two paragraphs")
+    taken = handles_taken(doc)
+    first = doc.paragraphs[6]
+    second = doc.paragraphs[7]
+    first_run = first.runs[0]
+    second_run = second.runs[0]
+
+    reply = doc.reply_to(parent, author="Ben", text="agreed", date="2026-11-25T10:00:00Z")
+
+    assert reads(taken) == before(taken)
+    assert outcome(lambda: first_run.text) == STALE
+    assert outcome(lambda: second_run.text) == STALE
+    assert f'w:commentRangeStart w:id="{reply}"' in first.xml
+    assert f'w:commentReference w:id="{reply}"' in second.xml
+    again = oxdocx.Document.from_bytes(doc.to_bytes())
+    by_id = {comment.id: comment for comment in again.comments}
+    assert by_id[reply].parent_id == parent
+    assert by_id[reply].anchor_text == by_id[parent].anchor_text
 
 
 @pytest.mark.parametrize("refused", ["unknown comment", "past the last run", "reversed"])

@@ -671,6 +671,150 @@ impl PyDocument {
         Ok(BlocksPublication::Published)
     }
 
+    /// Publish an in-place edit that changed one or more direct body
+    /// paragraphs `blocks` (each a slot and the paragraph it held before,
+    /// one paragraph for one) and, with `story`, added that story in a
+    /// related part (a note or a comment, the last entry of its part): each
+    /// paragraph keeps its owner and properties states and its runs are born
+    /// again, and the added story's owners are born, all under one revision;
+    /// every other owner keeps its states.
+    ///
+    /// [`BlocksPublication::WholeRoute`] when any half cannot be taken, with
+    /// nothing published. Under debug assertions the whole edit is checked
+    /// once published against `before`, the document before the edit.
+    pub(crate) fn publish_body_paragraphs_and_optional_story(
+        &mut self,
+        py: Python<'_>,
+        blocks: &[(usize, &oxoffice_docx_oxml::BodyContent)],
+        story: Option<&oxoffice_docx::StoryId>,
+        operation: &'static str,
+        #[cfg(debug_assertions)] before: &oxoffice_docx::Document,
+    ) -> PyResult<BlocksPublication> {
+        if blocks.is_empty() {
+            return Ok(BlocksPublication::WholeRoute);
+        }
+        for &(slot, _) in blocks {
+            if !self.reread_inserted_blocks(slot, 1) {
+                return Ok(BlocksPublication::WholeRoute);
+            }
+        }
+        self.ensure_word_authority(py)?;
+        let mut targets = Vec::new();
+        targets
+            .try_reserve(blocks.len())
+            .map_err(allocation_failed)?;
+        for &(slot, previous) in blocks {
+            match self.inner.body_children().get(slot) {
+                Some(new) if new != previous => {}
+                _ => return Ok(BlocksPublication::WholeRoute),
+            }
+            let Some(target) = self.replaced_block(slot, previous) else {
+                return Ok(BlocksPublication::WholeRoute);
+            };
+            targets.push(target);
+        }
+        let splice = match story {
+            Some(story) => {
+                let Some(splice) = self.read_story_splice(py, story).ok().flatten() else {
+                    return Ok(BlocksPublication::WholeRoute);
+                };
+                Some((story, splice))
+            }
+            None => None,
+        };
+        let mut plans = Vec::new();
+        plans
+            .try_reserve(targets.len())
+            .map_err(allocation_failed)?;
+        for target in &targets {
+            let Some(plan) = self.plan_paragraph_owners(target)? else {
+                return Ok(BlocksPublication::WholeRoute);
+            };
+            plans.push(plan);
+        }
+        // A paragraph that changes its body item count moves the items of
+        // the later ones, which their plans read before it: one at most.
+        if plans.len() > 1 && plans.iter().any(|plan| plan.items != 0) {
+            return Ok(BlocksPublication::WholeRoute);
+        }
+        // Each paragraph's owner and runs, by generation: applying one
+        // plan removes owners by swap, which moves the keys of the others.
+        let generations = targets
+            .iter()
+            .map(|target| {
+                (
+                    self.owners[target.selected].owner.generation(),
+                    target
+                        .runs
+                        .iter()
+                        .map(|&run| self.owners[run].owner.generation())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        #[cfg(debug_assertions)]
+        let old_owners = self.owners.clone();
+        let mut retired = Vec::new();
+        let mut births = Vec::new();
+        for plan in &plans {
+            retired.extend(plan.retired.iter().cloned());
+            births.extend_from_slice(&plan.births);
+        }
+        if let Some((story, splice)) = &splice {
+            let (story_retired, story_births) = self.story_splice_scopes(story, splice);
+            retired.extend(story_retired);
+            births.extend(story_births);
+        }
+        retired.push(
+            self.snapshot_scope
+                .as_ref()
+                .expect("active Word authority")
+                .clone(),
+        );
+        births.push(RevisionScope::Text);
+        let revision = self
+            .revisions
+            .prepare_local_scopes(operation, &retired, &births)
+            .map_err(revision_to_pyerr)?;
+        let states = (0..births.len())
+            .map(|index| revision.born(index).expect("prepared birth"))
+            .collect::<Vec<_>>();
+        self.reserve_paragraph_owners(&plans)?;
+        if let Some((_, splice)) = &splice {
+            self.reserve_story_splice(splice)?;
+        }
+        debug_fail_paragraph_splice()?;
+        self.revisions
+            .commit_scopes(revision)
+            .map_err(revision_to_pyerr)?;
+        // The commit: nothing below fails.
+        let (snapshot, mut states) = states.split_last().expect("snapshot birth");
+        for ((target, plan), (owner, runs)) in targets.iter().zip(plans).zip(&generations) {
+            let (plan_states, rest) = states.split_at(plan.births.len());
+            states = rest;
+            let by_generation = &self.indexes.by_generation;
+            let target = ReplacedBlock {
+                selected: by_generation[owner],
+                runs: runs.iter().map(|run| by_generation[run]).collect(),
+                location: target.location.clone(),
+                ..*target
+            };
+            self.apply_paragraph_owners(&target, plan, plan_states);
+        }
+        if let Some((story, splice)) = splice {
+            self.apply_story_splice(story, splice, states);
+        }
+        self.snapshot_scope = Some(snapshot.clone());
+        #[cfg(debug_assertions)]
+        {
+            self.assert_removal_publication(before, old_owners, &generations);
+            for &(slot, _) in blocks {
+                self.assert_blocks_read_as_their_bytes(slot, 1);
+            }
+        }
+        Ok(BlocksPublication::Published)
+    }
+
     /// Under debug assertions, after [`Self::publish_body_blocks_and_removed_stories`]:
     /// the inventory equals its rebuild from the whole document, every kept
     /// owner but the edited paragraphs names its own element, and each

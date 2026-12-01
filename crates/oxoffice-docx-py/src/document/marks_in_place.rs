@@ -21,51 +21,43 @@ impl Drop for HeldEdit<'_> {
 }
 
 impl PyDocument {
-    /// Publish an in-place edit that changed the direct body paragraphs at
-    /// the slots of `previous` (each was the block beside its slot, one
-    /// paragraph for one) and, with `story`, added that story in a related
-    /// part (a note or a comment, the last entry of its part): the
-    /// paragraphs keep their owners and properties states and their runs
-    /// are born again, then the story's owners are born; every other owner
-    /// keeps its states.
+    /// Publish an in-place edit that changed one or more direct body
+    /// paragraphs at the slots of `previous` (each was the block beside its
+    /// slot, one paragraph for one) and, with `story`, added that story in a
+    /// related part (a note or a comment, the last entry of its part): each
+    /// paragraph keeps its owner and properties states and its runs are born
+    /// again, then the story's owners are born; every other owner keeps its
+    /// states, all under one revision.
     ///
     /// [`BlocksPublication::WholeRoute`] with nothing published when any
-    /// half cannot be taken. One paragraph, with or without a story, is
-    /// published under one revision
-    /// ([`Self::publish_body_paragraph_and_story`],
-    /// [`Self::publish_body_blocks_replaced`]). Several paragraphs answer
-    /// the whole route: their plans would have to be read before one
-    /// commit, which the paragraph publication does not expose yet.
+    /// half cannot be taken.
     pub(crate) fn publish_body_paragraphs_and_story(
         &mut self,
         py: Python<'_>,
         previous: &[(usize, oxoffice_docx_oxml::BodyContent)],
         story: Option<&oxoffice_docx::StoryId>,
         operation: &'static str,
+        #[cfg(debug_assertions)] before: &oxoffice_docx::Document,
     ) -> PyResult<BlocksPublication> {
-        let [(slot, block)] = previous else {
-            return Ok(BlocksPublication::WholeRoute);
-        };
-        match story {
-            Some(story) => {
-                self.publish_body_paragraph_and_story(py, *slot, block, story, operation)
-            }
-            None => self.publish_body_blocks_replaced(
-                py,
-                *slot,
-                std::slice::from_ref(block),
-                1,
-                operation,
-                paragraph_in_place::BlockRetention::EditedParagraphKeepsItsOwner,
-            ),
-        }
+        let blocks = previous
+            .iter()
+            .map(|(slot, block)| (*slot, block))
+            .collect::<Vec<_>>();
+        self.publish_body_paragraphs_and_optional_story(
+            py,
+            &blocks,
+            story,
+            operation,
+            #[cfg(debug_assertions)]
+            before,
+        )
     }
 
     /// Whether [`Self::publish_body_paragraphs_and_story`] can take an
     /// edit of the direct body paragraphs at `slots`, from the inventory
     /// alone, before the edit runs. The caller ensured the Word authority.
     fn body_paragraphs_publishable(&self, slots: &[usize]) -> bool {
-        slots.len() == 1 && slots.iter().all(|slot| self.publishable_body_slot(*slot))
+        !slots.is_empty() && slots.iter().all(|slot| self.publishable_body_slot(*slot))
     }
 
     /// Add the reply of `Document.reply_to` on the live document when the
@@ -98,6 +90,8 @@ impl PyDocument {
         {
             return Ok(None);
         }
+        #[cfg(debug_assertions)]
+        let before = self.inner.clone_for_staging();
         self.inner.hold_edit_undo();
         let replied = self
             .inner
@@ -132,6 +126,8 @@ impl PyDocument {
             &previous,
             Some(&story),
             OPERATION,
+            #[cfg(debug_assertions)]
+            &before,
         )?;
         if published != BlocksPublication::Published {
             return Ok(None);
@@ -141,15 +137,14 @@ impl PyDocument {
     }
 
     /// Accept (`accept`) or reject revision `id` on the live document when
-    /// the facade resolves it in place in one direct body paragraph
+    /// the facade resolves it in place in direct body paragraphs
     /// ([`oxoffice_docx::Document::revision_id_in_place_slots`]) that a
-    /// block replacement publishes: that paragraph is published alone
+    /// block replacement publishes: those paragraphs are published alone
     /// ([`Self::publish_body_paragraphs_and_story`]), every other handle
     /// stays, and a resolution that changes nothing keeps every handle.
     /// `Ok(None)` leaves the document and every handle as they were, for
-    /// the whole route, decided before the edit (no slot, or several). A
-    /// refusal of the facade leaves them as they were too, and is the
-    /// answer.
+    /// the whole route, decided before the edit. A refusal of the facade
+    /// leaves them as they were too, and is the answer.
     pub(super) fn revision_id_in_place(
         &mut self,
         py: Python<'_>,
@@ -160,13 +155,12 @@ impl PyDocument {
         let Some(slots) = self.inner.revision_id_in_place_slots(id, accept) else {
             return Ok(None);
         };
-        if slots.len() != 1 {
-            return Ok(None);
-        }
         self.ensure_word_authority(py)?;
         if !self.body_paragraphs_publishable(&slots) {
             return Ok(None);
         }
+        #[cfg(debug_assertions)]
+        let before = self.inner.clone_for_staging();
         self.inner.hold_edit_undo();
         let resolved = if accept {
             self.inner.accept_revision_id(id)
@@ -189,7 +183,7 @@ impl PyDocument {
         };
         let report = undo.report();
         let previous = undo
-            .previous_body_block_units()
+            .previous_body_units()
             .filter(|(slot, _)| report.body_blocks.iter().any(|change| change.slot == *slot))
             .map(|(slot, blocks)| blocks.first().cloned().map(|block| (slot, block)))
             .collect::<Option<Vec<_>>>();
@@ -200,10 +194,14 @@ impl PyDocument {
         let Some(previous) = previous else {
             return Ok(None);
         };
-        match held
-            .document
-            .publish_body_paragraphs_and_story(py, &previous, None, operation)?
-        {
+        match held.document.publish_body_paragraphs_and_story(
+            py,
+            &previous,
+            None,
+            operation,
+            #[cfg(debug_assertions)]
+            &before,
+        )? {
             BlocksPublication::Published | BlocksPublication::Unchanged => {
                 held.undo = None;
                 Ok(Some(count))
@@ -213,9 +211,9 @@ impl PyDocument {
     }
 
     /// Move comment `id` onto `range` on the live document when the facade
-    /// moves it in place within one direct body paragraph
+    /// moves it in place within one or between two direct body paragraphs
     /// ([`oxoffice_docx::Document::move_comment_in_block`], the range's
-    /// paragraph found from the inventory's pieces): that paragraph is
+    /// paragraph found from the inventory's pieces): those paragraph(s) are
     /// published alone, every other handle kept, and a move onto the
     /// comment's own range keeps every handle. `Ok(false)` leaves the
     /// document and every handle as they were, for the whole route, decided
@@ -252,15 +250,60 @@ impl PyDocument {
         let Some(slots) = self.inner.move_comment_in_place_slots(id, &native, block) else {
             return Ok(false);
         };
-        if !self.body_paragraphs_publishable(&slots) {
+        self.ensure_word_authority(py)?;
+        if !slots.is_empty() && !self.body_paragraphs_publishable(&slots) {
             return Ok(false);
         }
-        let moved = self.publish_blocks_edited_in_place(
+        #[cfg(debug_assertions)]
+        let before = self.inner.clone_for_staging();
+        self.inner.hold_edit_undo();
+        let moved = self.inner.move_comment_in_block(id, &native, block);
+        let undo = self.inner.take_edit_undo();
+        match moved {
+            Ok(Some(())) => {}
+            Ok(None) => {
+                if let Some(undo) = undo {
+                    self.inner.undo_edit(undo);
+                }
+                return Ok(false);
+            }
+            Err(error) => {
+                if let Some(undo) = undo {
+                    self.inner.undo_edit(undo);
+                }
+                return Err(docx_to_pyerr(py, error));
+            }
+        }
+        // Already on the target range: nothing changed, every handle stays.
+        let Some(undo) = undo else {
+            return Ok(true);
+        };
+        let report = undo.report();
+        let previous = undo
+            .previous_body_units()
+            .filter(|(slot, _)| report.body_blocks.iter().any(|change| change.slot == *slot))
+            .map(|(slot, blocks)| blocks.first().cloned().map(|block| (slot, block)))
+            .collect::<Option<Vec<_>>>();
+        let mut held = HeldEdit {
+            document: self,
+            undo: Some(undo),
+        };
+        let Some(previous) = previous else {
+            return Ok(false);
+        };
+        match held.document.publish_body_paragraphs_and_story(
             py,
+            &previous,
+            None,
             OPERATION,
-            paragraph_in_place::BlockRetention::EditedParagraphKeepsItsOwner,
-            |document| document.move_comment_in_block(id, &native, block),
-        )?;
-        Ok(moved.is_some())
+            #[cfg(debug_assertions)]
+            &before,
+        )? {
+            BlocksPublication::Published | BlocksPublication::Unchanged => {
+                held.undo = None;
+                Ok(true)
+            }
+            BlocksPublication::WholeRoute => Ok(false),
+        }
     }
 }

@@ -2800,10 +2800,10 @@ impl Document {
         let Some(marks) = self.reply_marks_in_body(parent_id) else {
             return self.reply_to_with_initials_staged(parent_id, author, initials, text, date);
         };
-        let mut units = marks
-            .slots()
-            .into_iter()
-            .map(|slot| crate::EditUnit::BodyBlocks { slot, count: 1 })
+        let slots = marks.slots();
+        let mut units = slots
+            .iter()
+            .map(|&slot| crate::EditUnit::BodyBlocks { slot, count: 1 })
             .collect::<Vec<_>>();
         // The flush of pending typed notes and comments writes their parts.
         units.extend([
@@ -2812,6 +2812,7 @@ impl Document {
             crate::EditUnit::Styles,
             crate::EditUnit::Parts,
         ]);
+        let savable_before = self.body_known_savable();
         #[cfg(debug_assertions)]
         let before = self.clone_for_staging();
         let result = self.edit_in_place(&units, |document| {
@@ -2819,6 +2820,9 @@ impl Document {
             document.flush_dirty_related_story_models()?;
             Ok(id)
         });
+        if result.is_ok() {
+            self.keep_body_savable_after_typed_edits(slots, savable_before);
+        }
         #[cfg(debug_assertions)]
         self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
             staged.reply_to_with_initials_staged(parent_id, author, initials, text, date)
@@ -2853,6 +2857,9 @@ impl Document {
             .iter()
             .any(|comment| comment.id == parent_id)
             .then_some(())?;
+        if self.unsavable_body_edit().is_some() || self.story_parts_hold_comment_id(parent_id)? {
+            return None;
+        }
         let hits = self.body_slots_counting_comment_references(&HashSet::from([parent_id]));
         if hits.is_empty() || hits.len() > 2 || hits.iter().any(|(hit, _)| hit.raw) {
             return None;
