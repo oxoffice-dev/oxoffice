@@ -1191,6 +1191,14 @@ fn each_chart_kind_reads_back_with_its_kind_and_data() {
         .map(|(_, code, data)| (Some(*code), (*data).clone()))
         .collect();
     assert_eq!(doc.charts().unwrap(), expected);
+
+    // The kind alone, read from the chart's own part, agrees; a paragraph
+    // that holds no chart is refused.
+    let mut doc = doc;
+    for (index, (kind, _, _)) in cases.iter().enumerate() {
+        assert_eq!(doc.chart_kind(index + 1).unwrap(), *kind);
+    }
+    assert!(doc.chart_kind(0).is_err());
 }
 
 #[test]

@@ -448,6 +448,22 @@ impl Document {
         .map_err(|e| Error::Other(format!("invalid chart data: {e}")))
     }
 
+    /// The kind of the chart in a direct body paragraph, read as
+    /// [`Self::chart_data`] does but, for a chart in one direct body block,
+    /// from that block and its chart part alone, so the cost does not grow
+    /// with the body. Any other paragraph takes the route of `chart_data`,
+    /// which reports the refusal.
+    #[doc(hidden)]
+    pub fn chart_kind(&mut self, paragraph: usize) -> Result<oxoffice_chart::ChartKind> {
+        if let Ok(Some((_, _, part))) = self.unshared_chart_target(paragraph)
+            && let Some(source) = self.package.get_part(&part)
+            && let Ok((kind, _)) = oxoffice_chart::read_chart_data(source)
+        {
+            return Ok(kind);
+        }
+        self.chart_data(paragraph).map(|(kind, _)| kind)
+    }
+
     /// Replace the data of one chart and of its embedded workbook together,
     /// keeping the series formatting and isolating a chart another drawing
     /// shares. A chart whose data is linked outside the document is refused.
