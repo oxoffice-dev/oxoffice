@@ -31,3 +31,14 @@ default-filter = '''
   | (binary_id(oxoffice-xlsx::xlsx) & test(/^(saving|signatures)::/))
   | (binary_id(oxoffice-docx::docx) & test(/^(mail_merge_and_templates::(a_dotx_template_filled|a_document_with_a_vba)|pictures::a_removed_picture_leaves)/))
 '''
+
+# What the nextest shards of Linux run (`--profile no-render`): everything
+# but the tests whose name holds `render::`. Those render the corpus (the
+# docx, xlsx and pptx binaries each hold a module that does), and one
+# process per test renders it once per test: nine to eleven times what a
+# single process does, which is most of the time of a shard. The `render`
+# leg of ci.yml runs them in one libtest process (`cargo test ... -- render::`,
+# the same substring as `test(~render::)`), where the corpus is rendered
+# once; the union of the two is every test (specs/2026-11-28-faster-pull-request-ci.md).
+[profile.no-render]
+default-filter = 'not test(~render::)'
