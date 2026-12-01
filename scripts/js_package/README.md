@@ -99,7 +99,10 @@ const pngs = book.renderAllPages(96);
 
 A bundler such as Vite finds the `.wasm` files and the fonts by URLs the modules build from their own; with Vite,
 leave the package out of dependency pre-bundling (`optimizeDeps: { exclude: ["oxoffice"] }`). From a page with no
-bundler, import the modules from a URL that sends CORS headers, such as the versioned build on the project's GitHub
-Pages site. The fonts are fetched from the same place as the `fonts/index.js` module.
+bundler, unpack the tarball (`tar -xzf oxoffice-@VERSION@.tgz`) and serve its `package` folder with your page: the
+modules import from there with a plain `import("./oxoffice/docx/index.js")`, and the fonts are fetched from the same
+place as the `fonts/index.js` module. The release URL itself cannot be imported by a page, release assets send no CORS
+headers. The [demo page](https://oxoffice-dev.github.io/oxoffice/) is built that way: its
+[source](https://github.com/oxoffice-dev/oxoffice/tree/main/site) is a small example of a page with no bundler.
 
 Licence: MIT. See LICENSE and NOTICE; the fonts keep their own licences, in `fonts/`.

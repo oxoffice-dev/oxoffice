@@ -1,0 +1,78 @@
+name: Pages
+
+# The demo page (site/), with the JavaScript package of a release inside it, deployed to GitHub Pages. Pages hosts
+# the demo only: the package is distributed as the tarball a release attaches (`oxoffice-X.Y.Z.tgz`), and the copy in
+# the site is an internal path of the demo, not an address to import from.
+# - The release workflow calls it once the GitHub release is published: the site files of the version's tag, the
+#   tarball of that release.
+# - A dispatch redeploys the demo without a new release: the site files of the ref it is run on (main by default, so
+#   that a fix of the page ships on its own), the tarball of the release named by `tag` (the latest by default).
+# Each deployment replaces the whole site. The browser check runs on the assembled site first, so a page that does not
+# work with the tarball it was given is not deployed. See specs/2026-12-01-javascript-package-and-demo.md.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release whose tarball is embedded, e.g. v0.12.0"
+        required: true
+        type: string
+      site_ref:
+        description: "Ref the page files (site/) come from, e.g. v0.12.0"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release whose tarball is embedded, e.g. v0.12.0 (empty: the latest release)"
+        required: false
+        type: string
+        default: ""
+
+# One deployment at a time, none cancelled half-way.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy the demo
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Empty on a dispatch: the ref it runs on.
+          ref: ${{ inputs.site_ref }}
+          persist-credentials: false
+      - name: Get the tarball of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          fi
+          echo "release $TAG"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'oxoffice-*.tgz' --dir "$RUNNER_TEMP/release"
+          ls -l "$RUNNER_TEMP/release"
+          test "$(ls "$RUNNER_TEMP/release" | wc -l)" -eq 1 || { echo "::error::$TAG has no single oxoffice-X.Y.Z.tgz asset: a release made before the JavaScript package has none"; exit 1; }
+      - name: Assemble the site
+        run: python3 scripts/js_site.py --package "$RUNNER_TEMP"/release/oxoffice-*.tgz --out "$RUNNER_TEMP/site"
+      - name: Check the page in a browser
+        run: python3 scripts/js_demo_check.py --site "$RUNNER_TEMP/site" --channel chrome
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -27,8 +27,14 @@ One manual workflow, no manual tags, no hand-edited changelog.
    installed on its platform and opens, edits, saves, reopens and renders
    four corpus files on the main thread (`scripts/wheel_smoke.py --files`,
    about a minute), and each conda package is built and tested into a local
-   channel. The stack a script needs is measured by the full checks, not
-   here.
+   channel. The JavaScript package is built too (`scripts/build_js_package.py`,
+   with `wasm-bindgen` of the version in `Cargo.lock` and binaryen 132's
+   `wasm-opt`, both pinned in `.github/actions/js-tools`), its tarball is
+   installed into an empty project and used from Node.js, its PDFs are
+   compared byte for byte with the ones the Linux CLI of the same run makes
+   (`scripts/js_package_smoke.py --reference-cli`), and the demo page with the
+   package inside is used in a browser (`scripts/js_demo_check.py`). The stack
+   a script needs is measured by the full checks, not here.
 3. Only once all of that is green, the last job sets the version again on
    the dispatched commit, prepends the release's section to `CHANGELOG.md`
    with git-cliff, commits
@@ -36,7 +42,7 @@ One manual workflow, no manual tags, no hand-edited changelog.
    exactly the tree every job built, plus the version and the changelog. It
    builds the remaining assets and the release notes, then pushes `main` and
    the tag in one atomic push (both land or neither does), and publishes the
-   GitHub release, then PyPI and prefix.dev.
+   GitHub release, then the demo page on GitHub Pages, PyPI and prefix.dev.
 
 If `main` did not move during the run, it is fast-forwarded to the version
 commit. If pull requests merged meanwhile, they are not in the release:
@@ -72,6 +78,12 @@ is done: the push is the last step but the GitHub release.
   `git push --delete origin vX.Y.Z` when no release was made), fix the cause
   on `main` and run the same version again; the version commit already
   merged into `main` stays.
+- **The Pages deployment fails** after the GitHub release: **Re-run failed
+  jobs**, or run **Pages** (`pages.yml`) from Actions: it redeploys the demo
+  from the tarball of a release (`tag`, the latest by default) without a new
+  release, with the page files of the ref it runs on. A fix of the page ships
+  that way, once it is on `main`. The site has no state: each deployment
+  replaces all of it.
 - **PyPI or prefix.dev fails** after the GitHub release: **Re-run failed
   jobs**: both skip files already uploaded.
 
@@ -91,6 +103,7 @@ that is not marked latest, which the installers would otherwise pick.
 | `oxoffice-X.Y.Z-<target>.tar.gz` / `.zip` | the `oxoffice` binary for Linux (x86_64, aarch64, glibc 2.28+), macOS (arm64, x86_64), Windows (x86_64) |
 | `oxoffice-X.Y.Z-cp310-abi3-*.whl` | the Python package with the `oxoffice` command, Python 3.10+ |
 | `oxoffice-X.Y.Z.tar.gz` | the source distribution |
+| `oxoffice-X.Y.Z.tgz` | the JavaScript package (`npm install <asset URL>`): a WebAssembly module per format, the shared fonts, types |
 | `install.sh`, `install.ps1` | the one-line installers of the CLI |
 | `oxoffice-X.Y.Z-limitations.md` | the known limitations of this release, as `oxoffice limitations` lists them |
 | `oxoffice-X.Y.Z.spdx.json` | the SBOM |
@@ -103,6 +116,11 @@ Check a downloaded file with `sha256sum -c SHA256SUMS --ignore-missing` and
 The same wheels and the sdist go to PyPI, and the wheels are repackaged for
 conda and uploaded to the `hadim/oxoffice` channel on prefix.dev, both through
 trusted publishers (environments `pypi` and `conda`) with attestations.
+The JavaScript package is published nowhere else: the release asset is the
+distribution (npm publish, and with it jsDelivr and unpkg, only if people ask).
+GitHub Pages (<https://oxoffice-dev.github.io/oxoffice/>, source "GitHub
+Actions") hosts the demo page only, with the release's package inside it at an
+internal path; it is not an address to import from.
 crates.io and conda-forge are not published yet. How users install each
 channel is in [INSTALL.md](INSTALL.md).
 

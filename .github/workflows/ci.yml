@@ -110,6 +110,64 @@ jobs:
         run: cargo test --profile ci --locked -p oxoffice-pptx --no-default-features --features default-template --test pptx
 
 
+  # The JavaScript package and the demo page. The build is slow (three WebAssembly modules, wasm-opt, the CLI for the
+  # reference PDFs), so it runs only when the change touches the bindings (crates/*-wasm), the package scripts
+  # (scripts/*js*), the page (site/) or what deploys it, and on a dispatch: the smoke test of the packed tarball
+  # against the CLI, then the demo page in a browser (specs/2026-12-01-javascript-package-and-demo.md). The
+  # release runs the same checks. A change that touches none of these still gets `cargo check` of the bindings in
+  # lint above.
+  js:
+    name: JavaScript package and demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # A pull request is checked out as a merge commit (HEAD^ is the base) and a push to main is one commit (HEAD^ is
+      # the previous main): the files of the change are the diff with HEAD^.
+      - name: Does the change touch the package or the page
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          touched=false
+          if [ "$EVENT" = workflow_dispatch ]; then
+            touched=true
+          else
+            for file in $(git diff --name-only HEAD^ HEAD); do
+              case "$file" in
+                crates/*-wasm/*|scripts/*js*|site/*|.github/actions/js-tools/*|.github/workflows/pages.yml) touched=true ;;
+              esac
+            done
+          fi
+          echo "touched=$touched" >> "$GITHUB_OUTPUT"
+          echo "touches the JavaScript package or the page: $touched"
+      - if: steps.scope.outputs.touched == 'true'
+        run: rustup show active-toolchain
+      - if: steps.scope.outputs.touched == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: js-package
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: steps.scope.outputs.touched == 'true'
+        uses: ./.github/actions/js-tools
+      - name: Build the package
+        if: steps.scope.outputs.touched == 'true'
+        run: python3 scripts/build_js_package.py
+      # The native CLI has the fonts embedded: the PDF of each format must be byte for byte the one the package makes.
+      - name: Build the CLI for the reference PDFs
+        if: steps.scope.outputs.touched == 'true'
+        run: cargo build --locked --profile scaling -p oxoffice-cli
+      - name: Smoke test
+        if: steps.scope.outputs.touched == 'true'
+        run: python3 scripts/js_package_smoke.py --reference-cli target/scaling/oxoffice
+      - name: Demo page in a browser
+        if: steps.scope.outputs.touched == 'true'
+        run: |
+          python3 scripts/js_site.py
+          python3 scripts/js_demo_check.py --channel chrome
+
   # What each platform runs, by event. Linux runs the whole suites on every
   # run, split into shards that run side by side. macOS and Windows run the
   # whole suites, sharded the same way, on every push to main and every

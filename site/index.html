@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>oxoffice in your browser</title>
+  <meta name="description" content="Make, edit, read, convert and render Word, PowerPoint and Excel files in your browser. Nothing is uploaded.">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="https://github.com/oxoffice-dev/oxoffice">
+        <img src="logo.svg" alt="" width="36" height="36">
+        <span>oxoffice</span>
+      </a>
+      <span class="version" data-testid="version" title="The version of the build running on this page">v&hellip;</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <h1>Word, PowerPoint and Excel files, in your browser</h1>
+      <p>
+        oxoffice is a Rust library for <code>.docx</code>, <code>.pptx</code> and <code>.xlsx</code> files, compiled to
+        WebAssembly. Everything below runs in this page: make a file, edit it, read it, convert it to PDF, draw its
+        pages as images and save it. No Office, no server, no upload.
+      </p>
+      <p class="privacy" data-testid="privacy">
+        <strong>Your files never leave your browser.</strong> A file you choose is read by this page and by the
+        WebAssembly module it loaded, and by nothing else.
+      </p>
+    </section>
+
+    <div class="tabs" role="tablist" aria-label="File format">
+      <button type="button" role="tab" id="tab-docx" aria-controls="panel-docx" data-format="docx" data-testid="tab-docx">Word</button>
+      <button type="button" role="tab" id="tab-pptx" aria-controls="panel-pptx" data-format="pptx" data-testid="tab-pptx">PowerPoint</button>
+      <button type="button" role="tab" id="tab-xlsx" aria-controls="panel-xlsx" data-format="xlsx" data-testid="tab-xlsx">Excel</button>
+    </div>
+    <div id="panels"></div>
+
+    <section class="card use">
+      <h2>Use it in your code</h2>
+      <p>
+        The same build is a JavaScript package, with one WebAssembly module per format, loaded when you import it. It
+        is attached to every release and is not on npm; install it from there:
+      </p>
+      <pre data-testid="install"><code data-role="install">npm install https://github.com/oxoffice-dev/oxoffice/releases/download/v&lt;version&gt;/oxoffice-&lt;version&gt;.tgz</code></pre>
+      <pre><code>import init, { WasmDocument } from "oxoffice/docx";
+import { loadFonts } from "oxoffice/fonts";
+
+await init();
+const doc = new WasmDocument();
+doc.addHeading("Quarterly report", 1);
+await loadFonts(); // before the first render
+const pdf = doc.toPdf();</code></pre>
+      <p>
+        <a href="https://github.com/oxoffice-dev/oxoffice#javascript">Documentation</a> &middot;
+        <a href="https://github.com/oxoffice-dev/oxoffice/releases/latest">Releases</a> &middot;
+        <a href="https://github.com/oxoffice-dev/oxoffice">Source</a>
+      </p>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    oxoffice <span data-role="version-foot">&hellip;</span>, MIT licence. Rendering uses the fonts shipped with the
+    package, so the output is the same on every machine.
+  </footer>
+
+  <noscript><p class="wrap">This demo needs JavaScript and WebAssembly.</p></noscript>
+</body>
+</html>

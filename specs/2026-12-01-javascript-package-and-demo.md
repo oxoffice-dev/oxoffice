@@ -1,6 +1,6 @@
 ---
 date: 2026-12-01
-status: accepted
+status: shipped
 scope: js
 ---
 
@@ -11,8 +11,8 @@ scope: js
 Issue [#826](https://github.com/oxoffice-dev/oxoffice/issues/826) asks for the
 library in a browser and in Node.js. The maintainer's scope of 2026-12-01: each
 release attaches one npm package as a tarball (`npm pack`), installed by URL;
-the same build is served per version on GitHub Pages, because release asset
-URLs send no CORS headers and a page cannot import them; no npm publish for
+release asset URLs send no CORS headers, so a page cannot import them, and
+GitHub Pages hosts the demo only (see "How a release ships it"); no npm publish for
 now, no `github:` installs (they would need the `.wasm` committed or a Rust
 toolchain on the user's machine); a smoke test installs the tarball into an
 empty project and runs one call per format.
@@ -103,8 +103,8 @@ A user installs once and imports the same way in Vite, in a script tag and in
 `node`. Vite's dev server pre-bundles dependencies in a way that breaks the
 `new URL(..., import.meta.url)` of the module: the README says to put
 `optimizeDeps: { exclude: ["oxoffice"] }` in the config. Not tried: webpack,
-Rollup alone, Deno, Bun. The smoke test runs Node.js only (the browser
-demo, PR 2, is the browser test).
+Rollup alone, Deno, Bun. The smoke test runs Node.js only (the demo
+page, `scripts/js_demo_check.py`, is the browser test).
 
 ### The API
 
@@ -258,12 +258,17 @@ workbook edit and calculation 0.13 s against 0.09 s. The download dominates
 and the speed is enough; the profile is one line to change if the demo feels
 slow.
 
-### How a release ships it (PR 3)
+### How a release ships it
 
 - `scripts/build_js_package.py` is what the release workflow runs: it builds
   the three modules, writes the package and `npm pack` writes
   `oxoffice-<version>.tgz`. It needs `wasm-bindgen` of the version in
-  `Cargo.lock` and `wasm-opt`; neither is a dependency of the repository.
+  `Cargo.lock` and `wasm-opt`; neither is a dependency of the repository. The
+  workflows install them with the composite action
+  `.github/actions/js-tools`: a prebuilt `wasm-bindgen` of the version found
+  in `Cargo.lock` (so a bump of the crate needs no edit of the workflow) and
+  binaryen 132 from its GitHub release, checked against its published
+  SHA-256, the version the size budgets were measured with.
 - `scripts/js_package_smoke.py` runs on the tarball before it is attached:
   it installs the tarball into an empty project, as the release URL would be,
   and runs `scripts/js_package_smoke.mjs` in Node.js: for each format, make or
@@ -279,15 +284,72 @@ slow.
   executable makes with `--bundled-fonts-only` for the same file. A second
   script, `scripts/js_package_smoke_browser.mjs`, runs the browser entries
   (the default export condition) in Node.js with a `fetch` that serves the
-  package, and counts the fetches. A real browser check is the demo's.
-- The release attaches the tarball and publishes the same `package` folder
-  under the Pages site, in a folder per version (PR 3 fixes the path), so a
-  page imports `.../v<version>/xlsx/index.js` from its URL with no install.
-  Pages sends CORS headers and a module can be loaded by `fetch`; whether it
-  serves `.wasm` as `application/wasm` (streaming compilation) is checked in
-  PR 3, `init` falls back to the bytes when it does not.
-- `npm install https://github.com/oxoffice-dev/oxoffice/releases/download/v<version>/oxoffice-<version>.tgz`
+  package, and counts the fetches.
+- The **release asset is the distribution**: the `js` job of `release.yml`
+  builds the package once, runs the smoke test against the Linux CLI the same
+  run built (the reference PDFs), runs the demo check (below), and uploads
+  `oxoffice-<version>.tgz`; the `release` job attaches it with the other assets,
+  so it is in `SHA256SUMS` and covered by the build provenance.
+  `npm install https://github.com/oxoffice-dev/oxoffice/releases/download/v<version>/oxoffice-<version>.tgz`
   works with npm, pnpm, yarn and bun.
+- **GitHub Pages hosts the demo only.** The first design of this spec served
+  the package itself on Pages, a folder per version and a `latest/`, so that
+  a page could `import` it from a URL. It was dropped (maintainer's decision,
+  2026-12-01): a versioned copy of 37 MB per release is a second distribution
+  channel to keep, to trim and to explain, next to the one that exists; a page
+  that wants the package serves it with the page, as the demo does; and a
+  direct import from a URL waits for an npm publish, when jsDelivr and unpkg
+  serve the package from npm with the right headers and nothing on our side.
+  The site is the page of `site/` with the package of the release unpacked
+  under `oxoffice/`, an internal path of the demo that the documentation does
+  not offer as an import URL. `scripts/js_site.py` assembles it (the same
+  command for a local preview and for the deployment), 36 MiB, far under the
+  1 GiB Pages allows. Each deployment replaces the whole site.
+- **Deployment** is `.github/workflows/pages.yml`, with the Pages source set
+  to "GitHub Actions" (no `gh-pages` branch): it takes the tarball of a
+  release (`gh release download`), assembles the site, runs the browser check
+  on it and only then deploys it (`configure-pages`, `upload-pages-artifact`,
+  `deploy-pages`, pinned by SHA; `pages: write` and `id-token: write` on that
+  job alone, environment `github-pages`). The release workflow calls it after
+  the GitHub release is published, with the tag's page files and the release's
+  tarball; a `workflow_dispatch` redeploys the demo without a new release, from
+  the latest release's tarball (or the `tag` input) and the page files of the
+  ref it runs on, so a fix of the page ships on its own and the browser
+  check refuses a page that does not work with the package it is given. A
+  release made before this one has no tarball and cannot be deployed.
+- **Pages serves `.wasm`** as `application/wasm` with
+  `access-control-allow-origin: *` (checked on a Pages site that hosts a
+  `.wasm`); the demo fetches the module itself to count the bytes and starts
+  it from them, so it does not depend on that, and `init` falls back to the
+  bytes anyway.
+
+### The demo page
+
+`site/`: one page, plain ES modules, no framework and no build step, nothing
+from another origin (the check fails on a request that leaves the site). A tab
+for each format; in each, the module is loaded on the first visit, with a
+byte counter, and a sample is made with the library itself, or the visitor
+chooses a file, which is read in the browser and goes nowhere (the page says
+so). Then: edit (replace a text, add a paragraph, a slide or a sheet, set a
+cell and recalculate), read (text, Markdown or HTML; the text of each slide;
+the cells), convert to PDF (previewed in a frame from a blob URL, and
+downloadable), draw the pages, slides or sheets as images (the first twelve,
+at 96 dpi: the calls run on the page's own thread), and download the edited
+file. `await loadFonts()` runs before the first render, with a progress bar
+counted from the font manifest. The version shown is the package's own
+`package.json`. Light, phone-width layout.
+
+`scripts/js_demo_check.py` (with `js_demo_check.mjs`) is the check: it serves
+the assembled site, opens it in Chromium through Playwright, and in each tab
+edits the sample, reads it back, converts it to PDF (a blob that starts with
+`%PDF`, the same bytes in the download), draws the pages (every image decoded
+and the first a PNG), saves the file and opens the saved file again, and
+fails on a console error, an uncaught error, a failed request or a request
+that leaves the site; it also checks that a 390 px screen does not scroll
+sideways. Pull requests run it, with the package build and the smoke test,
+only when they touch `crates/*-wasm`, `scripts/*js*`, `site/` or the workflow
+that deploys the page (a build is minutes of wasm compilation); the release
+runs it on every release; `cargo check` of the bindings stays in lint.
 
 ### Not in scope
 
@@ -297,11 +359,12 @@ slow.
 - Fonts split in their own npm package (only if npm publishing ever needs
   it), fonts fetched by script, diagnostics from a render, password-protected
   files, signatures, comparison, the CLI's other commands.
-- A "What it does" row in the README: it comes with the demo and the release.
+- A "What it does" row in the README: the README has a JavaScript section and
+  an install row instead.
 
 ## Plan
 
-Four pull requests, in this order (the first is merged).
+Four pull requests, in this order (all merged).
 
 1. **This one**: the spec; `oxoffice-xlsx-wasm`; the Word and PowerPoint
    bindings to the same surface (the PowerPoint `render` feature on by
@@ -315,10 +378,29 @@ Four pull requests, in this order (the first is merged).
    the smoke checks of the fonts. Checked by the layout tests with and without
    the feature, the native render tests, the wasm checks, and the smoke test
    against a native build.
-3. **The demo page**: open or make a file in the browser, edit it, render it,
-   download it, from the Pages build.
-4. **The workflows**: build and deploy Pages per release, attach the tarball,
-   run the smoke test in the release and, if cheap, in a browser.
+3. **The demo page and the workflows** (the last two pull requests of the
+   first plan, made as one): the page, the browser check, the release job
+   that attaches the tarball and runs the smoke test and the check, the Pages
+   deployment, the path-filtered job of the pull request CI, the README.
+
+## Outcome
+
+Shipped in four pull requests: the package, the shared fonts, then the demo
+page with the workflows.
+
+- `oxoffice-<version>.tgz` is attached to every release, and installed by its
+  URL it gives `oxoffice/docx`, `oxoffice/pptx`, `oxoffice/xlsx` and
+  `oxoffice/fonts`; the release runs the smoke test against the CLI of the same
+  run before it attaches it.
+- The demo is at <https://oxoffice-dev.github.io/oxoffice/>, deployed after
+  every release and redeployable on its own; Pages hosts nothing else, and the
+  package is not importable from a URL until it is published to npm.
+- The package of this commit measured (binaryen 132): `docx` 11.27 MiB, `pptx`
+  7.98, `xlsx` 7.18, fonts 9.01, all inside their budgets; the site is 36 MiB.
+- Not done, as the spec said: `npm publish`, a bundler other than Vite
+  (tried), Deno and Bun, a worker for the heavy calls (the demo's renders
+  hold the page's thread for the length of the call, and show at most twelve
+  images), a hosted copy of earlier versions of the demo.
 
 ## Links
 
