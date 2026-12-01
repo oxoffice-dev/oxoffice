@@ -444,7 +444,7 @@ merge variant).
     id's checksum picks). Every Python shard builds the wheel itself.
     The number of shards is in the `plan` job of `ci.yml`.
   - **On a pull request, Linux runs the whole suites** (the Rust jobs
-    take 3 to 4 minutes, the Python shards about 3 to 4), **macOS and Windows a
+    take 3 to 5 minutes, the Python shards about 3 to 4), **macOS and Windows a
     smoke** each: the Rust tests of the code that touches
     the operating system (`cargo nextest run --profile smoke`, the profile
     is in `.config/nextest.toml`: files written in place, paths, the

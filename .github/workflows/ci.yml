@@ -376,7 +376,7 @@ jobs:
             count="$(awk '/^test result: ok\./ { n += $4 } END { print n + 0 }' "$RUNNER_TEMP/render.txt")"
             echo "render tests: $count (floor $RENDER_FLOOR)"
             if [ "$count" -lt "$RENDER_FLOOR" ]; then
-              echo "::error::the render leg ran $count tests, under its floor of $RENDER_FLOOR: a rename of the render:: modules left them out of the Linux shards"
+              echo "::error::the render leg ran $count tests, under its floor of $RENDER_FLOOR: render:: tests were renamed (they then run, slowly, in the Linux shards) or removed; move them back, or lower RENDER_FLOOR"
               exit 1
             fi
             exit 0

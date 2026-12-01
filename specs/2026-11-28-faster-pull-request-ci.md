@@ -205,7 +205,9 @@ fourth leg, `render`, runs them in one process with
 107 tests, 2231 in all, checked by listing). Same build as the shards, same
 `OXOFFICE_RENDER=subset`, `--no-fail-fast` so that every failure shows. The
 leg has no `--no-tests=fail`, so it counts the tests that ran and fails
-under `RENDER_FLOOR` (105), as the smoke job does. The shards stay three
+under `RENDER_FLOOR` (105), as the smoke job does: a render test renamed out of
+`render::` runs again in the shards (slowly, never lost), and removing render
+tests means lowering the floor. The shards stay three
 (`hash:N/3` of what is left): the writings walk (one test, 54 s here) is
 the floor of its shard, and three shards meet it where two would not. macOS
 and Windows are unchanged: the render tests are off there, they cost
