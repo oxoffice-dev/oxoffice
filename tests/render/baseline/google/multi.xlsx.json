@@ -1,14 +1,14 @@
 {
   "file": "google/multi.xlsx",
-  "reason": "rows with no ht are fitted to their text on a sheet whose default height is its own (customHeight)",
-  "resources": "a0502ab75db461f4fe09283381858f688a2143ce675a1349a4290b7f83f7b49b",
+  "reason": "Arabic and Hebrew text is drawn in visual order with joined letters (shared bidi shaping path), right-to-left sheets are mirrored",
+  "resources": "adaecc4681fdbb97be557530d94e01900d12c29be15e5911b1d506eadd2f7fd1",
   "outline_and_tags": "3cb7f7e709e5743a54db0a3e519ba1c45ad2173e9717a1536b9bb234f8c84d85",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
     {"page": 1, "pixels": "81bcb1d10022b6c618b587183345e50e62681534386b08b0e9970dbf37c35fb4", "content": "7850441fe97056592b0d69539357816d573b2e8f30ebc459c52da133fc36edc1", "annotations": "271987483175b02a8cfdf5994fe433c9bc54c8636350a9aacbdc1f42e743e41f", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
     {"page": 2, "pixels": "f469013fa20b9d9918d312f1990a81325dc7a2c9fcd347bbb555207077a4e792", "content": "4271a31e1723216a6f3d6905cc710257f02f5b17175613c6c27410f7159007ea", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
-    {"page": 3, "pixels": "4b40687729626e563d4ba6d4ce55cd67ca542e3966fe57d99fe9df8ce46af67c", "content": "12249db2d029e19f0bf72e216d1ec3a6c6fc14a13fcfe0c7460758572b50f851", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
+    {"page": 3, "pixels": "4b40687729626e563d4ba6d4ce55cd67ca542e3966fe57d99fe9df8ce46af67c", "content": "d10d9922a3293adff0b534875539adba6086d4ce341db072bedf53522f2b7c18", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
     {"page": 4, "pixels": "c2970ec5193768c66abe3f90c194c5337a71bf623fbf549efcdfad16cd943621", "content": "1c5bd60a3942a06accb9440f19d5cb1393f7088df9451a542fc3d0432845d027", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"},
-    {"page": 5, "pixels": "18167e05c56e4d311702c408bb119bd13cf9f26483f53e23513b349a618922d3", "content": "8295cb17064d05c4bb6557513f25b165a39ec3c780d7f4a40cb6abcd5a02cbf5", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"}
+    {"page": 5, "pixels": "940eee549ee078f0935d90d9808ae45dcc1c84ca8d24d4b043f181161d2682c6", "content": "6389678a20ab2e9975f994999c047d09b2506feb519c4db96def308f99d6658c", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7be402f60584dd71f39b44a1c251fa1c1db766ff250934e92e6df17c2d75ec35"}
   ]
 }
