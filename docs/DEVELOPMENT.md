@@ -233,14 +233,14 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   remembered in localStorage and applied by `site/theme.js`, a blocking script loaded first (an inline one is
   not allowed by the content security policy), so there is no flash. The check runs the flow under a dark
   system and with Light chosen, and asserts a token switched and the text keeps a contrast of 4.5.
-- The job "JavaScript package and demo" of CI builds the package, runs the
-  smoke test against the CLI and the browser check. A pull request runs it
+- CI builds the package, runs the smoke test against the CLI and the browser
+  checks in four jobs (see the CI section below). A pull request runs them
   when its change touches a crate the bindings are built from (the list is
   `scripts/js_package_inputs.py`: the three `*-wasm` crates and the workspace
   crates they depend on), `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
   `scripts/*js*`, `site/`, the `js-tools` action, or `ci.yml`, `pages.yml` or
-  `release.yml`; every push to `main` and every dispatch runs it, and so does
-  the release ([RELEASE.md](RELEASE.md)).
+  `release.yml`; every push to `main` and every dispatch runs them, and the
+  release runs the same checks in one job ([RELEASE.md](RELEASE.md)).
 - Never `cargo clean` the shared target directory. Use one target
   directory per worktree.
 - Rendering checks use the bundled fonts only (the `*_deterministic`
@@ -455,6 +455,16 @@ merge variant).
     cap on concurrent macOS jobs): a failure that only one platform shows
     outside the smoke shows there, after the merge. No test run is
     scheduled.
+  - **The JavaScript package and the demo page** run when the `plan` job's
+    `js` output says so (the paths above, every push to `main`): two builds
+    side by side, `js-package` (the WebAssembly modules, its own cache) and
+    `js-native` (the CLI for the reference PDFs, the font list, the wheel and
+    the samples of the page, on the `test` cache it only reads), then "JavaScript package and
+    demo" (the smoke test of the tarball against that CLI, the site, the
+    Chrome check), then "Demo page in WebKit". The builds hand their output
+    on as artifacts; the CLI and the wheel share one job because together
+    they are shorter than the package build. See
+    [the spec](../specs/2026-12-01-parallel-javascript-builds.md).
   A push to `main` runs in full, beside the runs before it, so every merge
   has its own verdict. See
   [the spec](../specs/2026-11-28-faster-pull-request-ci.md) and

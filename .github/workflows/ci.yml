@@ -110,18 +110,149 @@ jobs:
         run: cargo test --profile ci --locked -p oxoffice-pptx --no-default-features --features default-template --test pptx
 
 
-  # The JavaScript package and the demo page. The build is slow (three WebAssembly modules, wasm-opt, the CLI for the
-  # reference PDFs, the Python wheel for the samples), so a pull request runs it only when its change can break the
-  # package: a crate the bindings are built from (scripts/js_package_inputs.py lists them), the lock file, the
-  # toolchain, the package scripts (scripts/*js*), the page (site/), the tools and workflows that build and deploy it,
-  # and this file. Every push to main and every dispatch runs it. It builds the package, runs the smoke test of the
-  # packed tarball against the CLI, then the demo page in a browser (specs/2026-12-01-javascript-package-and-demo.md).
-  # The release runs the same checks.
+  # The JavaScript package and the demo page. The build is slow, so a pull request runs these jobs only when its change
+  # can break the package (the `js` output of `plan`, below); every push to main and every dispatch runs them. Two
+  # builds side by side: the package (three WebAssembly modules and wasm-opt) and the native side (the CLI for the
+  # reference PDFs, the Python package that makes the samples of the page). Then one job runs the smoke test of the
+  # packed tarball against that CLI and the demo page in Chrome, and the last one the page in WebKit
+  # (specs/2026-12-01-javascript-package-and-demo.md, specs/2026-12-01-parallel-javascript-builds.md). The release
+  # runs the same checks, in one job.
+  js-package:
+    name: JavaScript package build
+    needs: plan
+    if: needs.plan.outputs.js == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      # The WebAssembly build only (the native one has its own job and cache).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: js-package
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/js-tools
+      - name: Build the package
+        run: python3 scripts/build_js_package.py
+      # The tarball is compressed already.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-package
+          path: target/js-package/oxoffice-*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # The native side of the checks, in one job: the CLI and the wheel share most of their build (the same profile, the
+  # same workspace crates), and together they take less than the package build beside them. The wheel is built as the
+  # Python test jobs build it, with their Python and their cache (`test`, saved by main), which this job only reads.
+  js-native:
+    name: JavaScript reference CLI and samples
+    needs: plan
+    if: needs.plan.outputs.js == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+      # The native CLI has the fonts embedded: the PDF of each format must be byte for byte the one the package makes.
+      # The smoke test also holds the packed fonts to the native list, which the example prints.
+      - name: Build the CLI for the reference PDFs
+        run: |
+          cargo build --locked --profile scaling -p oxoffice-cli
+          mkdir -p target/js-native
+          cp target/scaling/oxoffice target/js-native/oxoffice
+          cargo run --quiet --locked --profile scaling -p oxoffice-layout --example bundled_font_files > target/js-native/native-fonts.json
+      # The samples of the page are made with the Python package.
+      - name: Build the Python package and make the samples
+        run: |
+          python -m pip install --require-hashes -r .github/requirements/ci.txt
+          maturin build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml -o dist
+          python -m pip install --no-index dist/*.whl
+          python -I scripts/js_demo_samples.py target/js-native/samples
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-native
+          path: target/js-native
+          if-no-files-found: error
+          retention-days: 1
+
+  # A job skipped above skips this one and the next. The name is the one the single job had.
   js:
     name: JavaScript package and demo
+    needs: [js-package, js-native]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-package
+          path: target/js-package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-native
+          path: target/js-native
+      # An artifact does not keep the executable bit.
+      - run: chmod +x target/js-native/oxoffice
+      - name: Smoke test
+        run: python3 scripts/js_package_smoke.py --reference-cli target/js-native/oxoffice --native-fonts target/js-native/native-fonts.json
+      - name: Demo page in a browser
+        run: |
+          python3 scripts/js_site.py --samples target/js-native/samples --commit "$GITHUB_SHA"
+          python3 scripts/js_demo_check.py --channel chrome
+      - name: Keep the site for the WebKit check
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-site
+          path: target/site
+          retention-days: 1
+
+  # Safari's engine: the page must start and work in WebKit too (a short check: a sample of each format, a call), on the
+  # site the job above built. Playwright downloads its WebKit, at the version the lock file pins, with the libraries it
+  # needs; it supports Ubuntu 24.04 and not the newest image, so the job is pinned to 24.04.
+  webkit:
+    name: Demo page in WebKit
+    needs: js
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: demo-site
+          path: target/site
+      - run: python3 scripts/js_demo_check.py --browser webkit --smoke --install-browser
+
+  # What each platform runs, by event. Linux runs the whole suites on every
+  # run, split into shards that run side by side. macOS and Windows run the
+  # whole suites, sharded the same way, on every push to main and every
+  # dispatch, and a smoke of each on a pull request: the Rust tests of the
+  # code that touches the operating system (.config/nextest.toml, profile
+  # `smoke`) and a few Python test files, on a wheel built there.
+  # specs/2026-11-28-faster-pull-request-ci.md.
+  # It also says whether the JavaScript jobs run (`js`): on a pull request, only when its change can break the package
+  # or the page: a crate the bindings are built from (scripts/js_package_inputs.py lists them), the lock file, the
+  # toolchain, the package scripts (scripts/*js*), the page (site/), the tools and workflows that build and deploy it,
+  # and this file; on every push to main and every dispatch, always.
+  plan:
+    name: Plan
     runs-on: ubuntu-latest
     outputs:
-      touched: ${{ steps.scope.outputs.touched }}
+      rust: ${{ steps.plan.outputs.rust }}
+      python: ${{ steps.plan.outputs.python }}
+      js: ${{ steps.scope.outputs.touched }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,7 +260,7 @@ jobs:
           persist-credentials: false
       # A pull request is checked out as a merge commit (HEAD^ is the base): the files of the change are the diff with
       # HEAD^.
-      - name: Does the change touch the package or the page
+      - name: Does the change touch the JavaScript package or the page
         id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -151,78 +282,6 @@ jobs:
           fi
           echo "touched=$touched" >> "$GITHUB_OUTPUT"
           echo "touches the JavaScript package or the page: $touched"
-      - if: steps.scope.outputs.touched == 'true'
-        run: rustup show active-toolchain
-      - if: steps.scope.outputs.touched == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: js-package
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: steps.scope.outputs.touched == 'true'
-        uses: ./.github/actions/js-tools
-      - name: Build the package
-        if: steps.scope.outputs.touched == 'true'
-        run: python3 scripts/build_js_package.py
-      # The native CLI has the fonts embedded: the PDF of each format must be byte for byte the one the package makes.
-      - name: Build the CLI for the reference PDFs
-        if: steps.scope.outputs.touched == 'true'
-        run: cargo build --locked --profile scaling -p oxoffice-cli
-      - name: Smoke test
-        if: steps.scope.outputs.touched == 'true'
-        run: python3 scripts/js_package_smoke.py --reference-cli target/scaling/oxoffice
-      # The samples of the page are made with the Python package, built here (a virtual environment of its own).
-      - name: Build the Python package for the samples
-        if: steps.scope.outputs.touched == 'true'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --require-hashes -r .github/requirements/ci.txt
-          "$RUNNER_TEMP/venv/bin/maturin" build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml -o "$RUNNER_TEMP/dist"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --no-index "$RUNNER_TEMP"/dist/*.whl
-      - name: Demo page in a browser
-        if: steps.scope.outputs.touched == 'true'
-        run: |
-          python3 scripts/js_site.py --python "$RUNNER_TEMP/venv/bin/python" --commit "$GITHUB_SHA"
-          python3 scripts/js_demo_check.py --channel chrome
-      - name: Keep the site for the WebKit check
-        if: steps.scope.outputs.touched == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: demo-site
-          path: target/site
-          retention-days: 1
-
-  # Safari's engine: the page must start and work in WebKit too (a short check: a sample of each format, a call), on the
-  # site the job above built. Playwright downloads its WebKit, at the version the lock file pins, with the libraries it
-  # needs; it supports Ubuntu 24.04 and not the newest image, so the job is pinned to 24.04.
-  webkit:
-    name: Demo page in WebKit
-    needs: js
-    if: needs.js.outputs.touched == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: demo-site
-          path: target/site
-      - run: python3 scripts/js_demo_check.py --browser webkit --smoke --install-browser
-
-  # What each platform runs, by event. Linux runs the whole suites on every
-  # run, split into shards that run side by side. macOS and Windows run the
-  # whole suites, sharded the same way, on every push to main and every
-  # dispatch, and a smoke of each on a pull request: the Rust tests of the
-  # code that touches the operating system (.config/nextest.toml, profile
-  # `smoke`) and a few Python test files, on a wheel built there.
-  # specs/2026-11-28-faster-pull-request-ci.md.
-  plan:
-    name: Plan
-    runs-on: ubuntu-latest
-    outputs:
-      rust: ${{ steps.plan.outputs.rust }}
-      python: ${{ steps.plan.outputs.python }}
-    steps:
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
