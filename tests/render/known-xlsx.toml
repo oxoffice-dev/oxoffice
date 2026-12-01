@@ -62,31 +62,31 @@ issue = 725 # text wider than its cell is placed by its alignment and clipped, n
 file = "authored/multi.xlsx"
 check = "missing-glyph"
 pages = [7]
-issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font)
 
 [[known]]
 file = "authored/render-text.xlsx"
 check = "missing-glyph"
 pages = [6]
-issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font)
 
 [[known]]
 file = "excel/multi.xlsx"
 check = "missing-glyph"
 pages = [7]
-issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font)
 
 [[known]]
 file = "google/multi.xlsx"
 check = "missing-glyph"
 pages = [5]
-issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font)
 
 [[known]]
 file = "libreoffice/multi.xlsx"
 check = "missing-glyph"
 pages = [7]
-issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font); Arabic needs its shaping (RTL, Q19)
+issue = 725 # Chinese, Japanese and emoji are boxes with the bundled fonts the render tests use (the default render takes a system font)
 
 
 # ---- Pages (piece 4): headers and footers, headings ----
@@ -259,8 +259,8 @@ issue = 725 # a $ of a currency format starts a point from Excel's (its advance)
 file = "authored/multi.xlsx"
 check = "reference-words"
 pages = [7]
-finding = "388 words, Excel has 389; only ours [\"بالعالم، 392,674\", \"ذص 445,674\", \"عربي 462,674\", \"مرحبا 370,674\", \"هذا 432,674\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 423,674\", \"اﺬﻫ 408,674\", \"✅ 126,688\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 452,674\", \"ﺺﻧ 391,674\", \"���ﺮﻋ 376,674\"]; 6 of 380 shared words off by over a point [\", 147,221 Excel 149,221\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,688\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\"]"
-issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
+finding = "388 words, Excel has 389; only ours [\"بالعالم، NaN,674\", \"عربي NaN,674\", \"مرحبا NaN,674\", \"نص NaN,674\", \"هذا NaN,674\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 423,674\", \"اﺬﻫ 408,674\", \"✅ 126,688\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 452,674\", \"ﺺﻧ 391,674\", \"���ﺮﻋ 376,674\"]; 6 of 380 shared words off by over a point [\", 147,221 Excel 149,221\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,688\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\"]"
+issue = 725 # Excel's text layer holds Arabic and Hebrew as visual presentation forms where ours holds the logical text, so those words never pair (a shaped run has no x either), the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
 
 [[known]]
 file = "google/multi.xlsx"
@@ -287,8 +287,8 @@ issue = 725 # Google caches the formula errors of Values as strings (`t="str"`):
 file = "google/multi.xlsx"
 check = "reference-words"
 pages = [5]
-finding = "376 words, Excel has 377; only ours [\"بالعالم، 540,503\", \"ذص 593,503\", \"عربي 610,503\", \"مرحبا 518,503\", \"هذا 580,503\", \"日日日 390,489\", \"日日日日日日日日、中日日日、日日日 201,489\", \"🚀 269,517\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 571,503\", \"اﺬﻫ 556,503\", \"✅ 274,517\", \"日本語のテキスト、中文文本、 201,489\", \"텍스트 390,489\", \"한국어 355,489\", \"ﺎﺒﺣﺮﻣ 600,503\", \"ﺺﻧ 539,503\", \"���ﺮﻋ 524,503\"]; 1 of 368 shared words off by over a point [\"done 244,517 Excel 249,517\"]"
-issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19); the emoji advance is 5 points shorter than Excel's
+finding = "376 words, Excel has 377; only ours [\"بالعالم، NaN,503\", \"عربي NaN,503\", \"مرحبا NaN,503\", \"نص NaN,503\", \"هذا NaN,503\", \"日日日 390,489\", \"日日日日日日日日、中日日日、日日日 201,489\", \"🚀 269,517\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 571,503\", \"اﺬﻫ 556,503\", \"✅ 274,517\", \"日本語のテキスト、中文文本、 201,489\", \"텍스트 390,489\", \"한국어 355,489\", \"ﺎﺒﺣﺮﻣ 600,503\", \"ﺺﻧ 539,503\", \"���ﺮﻋ 524,503\"]; 1 of 368 shared words off by over a point [\"done 244,517 Excel 249,517\"]"
+issue = 725 # Excel's text layer holds Arabic and Hebrew as visual presentation forms where ours holds the logical text, so those words never pair (a shaped run has no x either), the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19); the emoji advance is 5 points shorter than Excel's
 
 [[known]]
 file = "authored/render-anchors.xlsx"
@@ -623,15 +623,15 @@ issue = 725 # pagination of this workbook: Excel's pages hold words ours put on 
 file = "authored/render-text.xlsx"
 check = "reference-words"
 pages = [7]
-finding = "11 words, Excel has 11; only ours [\"بالعالم، 75,79\", \"ذص 128,79\", \"عربي 145,79\", \"مرحبا 53,79\", \"هذا 115,79\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 510,79\", \"اﺬﻫ 495,79\", \"ﺎﺒﺣﺮﻣ 539,79\", \"ﺺﻧ 478,79\", \"���ﺮﻋ 463,79\"]; 6 of 6 shared words off by over a point [\"1 130,93 Excel 553,93\", \"2 218,93 Excel 465,93\", \"3 306,93 Excel 377,93\", \"one 53,65 Excel 476,65\", \"three 229,65 Excel 300,65\", \"two 141,65 Excel 388,65\"]"
-issue = 725 # right-to-left text is not shaped (Q19)
+finding = "11 words, Excel has 11; only ours [\"بالعالم، NaN,79\", \"عربي NaN,79\", \"مرحبا NaN,79\", \"نص NaN,79\", \"هذا NaN,79\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 510,79\", \"اﺬﻫ 495,79\", \"ﺎﺒﺣﺮﻣ 539,79\", \"ﺺﻧ 478,79\", \"���ﺮﻋ 463,79\"]; 0 of 6 shared words off by over a point []"
+issue = 725 # Excel's text layer holds Arabic and Hebrew as visual presentation forms where ours holds the logical text, so those words never pair (a shaped run has no x either) (Q19)
 
 [[known]]
 file = "authored/render-text.xlsx"
 check = "reference-words"
 pages = [6]
-finding = "43 words, Excel has 44; only ours [\"שולם 328,285\", \"שלום 303,285\", \"بالعالم، 272,271\", \"بالعالم، 75,299\", \"ذص 128,299\", \"ذص 325,271\", \"عربي 145,299\", \"عربي 342,271\", \"مرحبا 250,271\", \"مرحبا 53,299\", \"هذا 115,299\", \"هذا 312,271\"]; only in Excel [\"םולש 330,289\", \"םלוע 308,289\", \"،ﻢﻟﺎﻌﻟﺎﺑ 303,275\", \"،ﻢﻟﺎﻌﻟﺎﺑ 303,303\", \"اﺬﻫ 288,275\", \"اﺬﻫ 288,303\", \"日本語のテキスト、中文文本、 53,261\", \"텍스트 242,261\", \"한국어 207,261\", \"ﺎﺒﺣﺮﻣ 332,275\", \"ﺎﺒﺣﺮﻣ 332,303\", \"ﺺﻧ 271,275\"]; 18 of 29 shared words off by over a point [\"A 53,229 Excel 53,233\", \"An 53,187 Excel 53,191\", \"An 53,201 Excel 53,205\", \"big 144,73 Excel 146,73\", \"double 122,103 Excel 122,105\", \"double 53,131 Excel 53,133\", \"external 67,187 Excel 67,191\", \"internal 67,201 Excel 67,205\", \"link 105,201 Excel 105,205\", \"link 106,187 Excel 106,191\", \"link 97,229 Excel 97,233\", \"merged 61,229 Excel 61,233\"]"
-issue = 725 # right-to-left text is not shaped (Q19)
+finding = "43 words, Excel has 44; only ours [\"עולם NaN,285\", \"שלום NaN,285\", \"بالعالم، NaN,271\", \"بالعالم، NaN,299\", \"عربي NaN,271\", \"عربي NaN,299\", \"مرحبا NaN,271\", \"مرحبا NaN,299\", \"نص NaN,271\", \"نص NaN,299\", \"هذا NaN,271\", \"هذا NaN,299\"]; only in Excel [\"םולש 330,289\", \"םלוע 308,289\", \"،ﻢﻟﺎﻌﻟﺎﺑ 303,275\", \"،ﻢﻟﺎﻌﻟﺎﺑ 303,303\", \"اﺬﻫ 288,275\", \"اﺬﻫ 288,303\", \"日本語のテキスト、中文文本、 53,261\", \"텍스트 242,261\", \"한국어 207,261\", \"ﺎﺒﺣﺮﻣ 332,275\", \"ﺎﺒﺣﺮﻣ 332,303\", \"ﺺﻧ 271,275\"]; 18 of 29 shared words off by over a point [\"A 53,229 Excel 53,233\", \"An 53,187 Excel 53,191\", \"An 53,201 Excel 53,205\", \"big 144,73 Excel 146,73\", \"double 122,103 Excel 122,105\", \"double 53,131 Excel 53,133\", \"external 67,187 Excel 67,191\", \"internal 67,201 Excel 67,205\", \"link 105,201 Excel 105,205\", \"link 106,187 Excel 106,191\", \"link 97,229 Excel 97,233\", \"merged 61,229 Excel 61,233\"]"
+issue = 725 # Excel's text layer holds Arabic and Hebrew as visual presentation forms where ours holds the logical text, so those words never pair (a shaped run has no x either) (Q19)
 
 [[known]]
 file = "authored/render-text.xlsx"
@@ -672,8 +672,8 @@ issue = 725 # the text of the chart: its axis labels and number formats (piece 5
 file = "excel/multi.xlsx"
 check = "reference-words"
 pages = [7]
-finding = "388 words, Excel has 389; only ours [\"بالعالم، 392,674\", \"ذص 445,674\", \"عربي 462,674\", \"مرحبا 370,674\", \"هذا 432,674\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 423,674\", \"اﺬﻫ 408,674\", \"✅ 126,688\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 452,674\", \"ﺺﻧ 391,674\", \"���ﺮﻋ 376,674\"]; 6 of 380 shared words off by over a point [\", 147,221 Excel 149,221\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,688\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\"]"
-issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
+finding = "388 words, Excel has 389; only ours [\"بالعالم، NaN,674\", \"عربي NaN,674\", \"مرحبا NaN,674\", \"نص NaN,674\", \"هذا NaN,674\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"،ﻢﻟﺎﻌﻟﺎﺑ 423,674\", \"اﺬﻫ 408,674\", \"✅ 126,688\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 452,674\", \"ﺺﻧ 391,674\", \"���ﺮﻋ 376,674\"]; 6 of 380 shared words off by over a point [\", 147,221 Excel 149,221\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,688\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\"]"
+issue = 725 # Excel's text layer holds Arabic and Hebrew as visual presentation forms where ours holds the logical text, so those words never pair (a shaped run has no x either), the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
 
 [[known]]
 file = "excel/stream.xlsx"
@@ -721,8 +721,8 @@ issue = 725 # rows of Arabic and emoji text are taller in Excel (its fallback fo
 file = "libreoffice/multi.xlsx"
 check = "reference-words"
 pages = [7]
-finding = "388 words, Excel has 389; only ours [\"#NAME? 244,121\", \"#VALUE! 244,107\", \"بالعالم، 392,673\", \"ذص 445,673\", \"عربي 462,673\", \"مرحبا 370,673\", \"هذا 432,673\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"#NUM! 247,149\", \"#REF! 250,121\", \"،ﻢﻟﺎﻌﻟﺎﺑ 423,676\", \"اﺬھ 409,676\", \"✅ 126,690\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 451,676\", \"ﺺﻧ 391,676\", \"ﻲﺑﺮﻋ 368,676\"]; 9 of 378 shared words off by over a point [\"#VALUE! 244,149 Excel 244,107\", \", 147,221 Excel 149,221\", \"Launch 53,688 Excel 53,690\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,690\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\", \"🚀 88,688 Excel 88,690\"]"
-issue = 725 # right-to-left text is not shaped, the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
+finding = "388 words, Excel has 389; only ours [\"#NAME? 244,121\", \"#VALUE! 244,107\", \"بالعالم، NaN,673\", \"عربي NaN,673\", \"مرحبا NaN,673\", \"نص NaN,673\", \"هذا NaN,673\", \"日日日 242,660\", \"日日日日日日日日、中日日日、日日日 53,660\", \"🚀 121,688\"]; only in Excel [\"#NUM! 247,149\", \"#REF! 250,121\", \"،ﻢﻟﺎﻌﻟﺎﺑ 423,676\", \"اﺬھ 409,676\", \"✅ 126,690\", \"日本語のテキスト、中文文本、 53,660\", \"텍스트 242,660\", \"한국어 207,660\", \"ﺎﺒﺣﺮﻣ 451,676\", \"ﺺﻧ 391,676\", \"ﻲﺑﺮﻋ 368,676\"]; 9 of 378 shared words off by over a point [\"#VALUE! 244,149 Excel 244,107\", \", 147,221 Excel 149,221\", \"Launch 53,688 Excel 53,690\", \"and 198,221 Excel 200,221\", \"done 96,688 Excel 101,690\", \"large 224,221 Excel 226,221\", \"red 175,221 Excel 177,221\", \"then 152,221 Excel 154,221\", \"🚀 88,688 Excel 88,690\"]"
+issue = 725 # Excel's text layer holds Arabic and Hebrew as visual presentation forms where ours holds the logical text, so those words never pair (a shaped run has no x either), the bundled fonts have no Chinese, Japanese, Korean or emoji glyph (Q19), and Excel recalculates the error cells
 
 [[known]]
 file = "libreoffice/stream.xlsx"

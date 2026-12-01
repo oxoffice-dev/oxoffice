@@ -3,7 +3,10 @@
 //! size, rounded, no kerning), cut into lines where the Unicode line-break
 //! rules allow when the cell wraps.
 
-use oxoffice_layout::{Color, FontId, FontManager};
+use oxoffice_layout::{
+    Color, FontId, FontManager, GlyphCluster, GlyphRun, MultilingualGlyphRun, Point,
+    PositionedElement, TextDirection, TextScript, TextSegment,
+};
 use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
 
 use crate::ink::color_of;
@@ -17,10 +20,30 @@ pub(crate) enum Script {
     Sub,
 }
 
+/// What a piece shaped as a right-to-left or mixed span carries beyond its
+/// glyphs: the positions and the clusters that tie them to the characters.
+#[derive(Clone, Debug)]
+pub(crate) struct Visual {
+    pub y_advances: Vec<f64>,
+    pub x_offsets: Vec<f64>,
+    pub y_offsets: Vec<f64>,
+    pub clusters: Vec<GlyphCluster>,
+    pub script: TextScript,
+    pub language: Option<String>,
+    pub direction: TextDirection,
+    pub bidi_level: u8,
+    pub logical_index: usize,
+}
+
 /// A run of text in one font, shaped: one glyph and one advance for each
-/// character.
+/// character. The pieces of a line that [`visual`] has put in visual order
+/// are spans instead: their glyphs are joined and ordered as drawn, and
+/// `visual` holds what ties them to their characters.
 #[derive(Clone, Debug)]
 pub(crate) struct Piece {
+    /// The family the run asked for (its glyphs may come from another font).
+    pub family: String,
+    pub visual: Option<Box<Visual>>,
     pub chars: Vec<char>,
     pub glyphs: Vec<u16>,
     pub advances: Vec<f64>,
@@ -50,6 +73,7 @@ impl Piece {
     }
 
     pub fn slice(&self, from: usize, to: usize) -> Piece {
+        debug_assert!(self.visual.is_none(), "a visual span is not cut");
         Piece {
             chars: self.chars[from..to].to_vec(),
             glyphs: self.glyphs[from..to].to_vec(),
@@ -60,6 +84,9 @@ impl Piece {
 
     /// The width without the spaces that end the text.
     pub fn trimmed_width(&self) -> f64 {
+        if self.visual.is_some() {
+            return self.width();
+        }
         let end = self
             .chars
             .iter()
@@ -178,7 +205,19 @@ pub(crate) fn shape(
     let chars: Vec<char> = text.chars().collect();
     let mut glyphs = Vec::with_capacity(chars.len());
     let mut advances = Vec::with_capacity(chars.len());
+    let joined = if oxoffice_layout::has_right_to_left(text) {
+        joined_advances(fonts, family, font, size, text, chars.len())
+    } else {
+        None
+    };
     match fonts.shape_text_with_kerning(font_id, text, size, false) {
+        // A right-to-left run measures by its joined forms: the advance of
+        // each cluster goes to its characters.
+        Ok(shaped) if joined.is_some() => {
+            advances = joined.unwrap_or_default();
+            glyphs = shaped.glyph_ids;
+            glyphs.resize(chars.len(), 0);
+        }
         Ok(shaped) if shaped.glyph_ids.len() == chars.len() => {
             glyphs = shaped.glyph_ids;
             advances = shaped
@@ -201,6 +240,8 @@ pub(crate) fn shape(
         }
     }
     Some(Piece {
+        family: family.to_owned(),
+        visual: None,
         chars,
         glyphs,
         advances,
@@ -221,6 +262,245 @@ pub(crate) fn shape(
         height,
         rise,
     })
+}
+
+/// A piece as drawn from `(x, baseline)`: a glyph run, or for a span of a line
+/// in visual order a run that keeps its clusters and positions.
+pub(crate) fn glyph_run(piece: &Piece, x: f64, baseline: f64) -> PositionedElement {
+    let origin = Point { x, y: baseline };
+    let Some(visual) = &piece.visual else {
+        return PositionedElement::Text(GlyphRun {
+            origin,
+            font_id: piece.font_id,
+            font_size: piece.size,
+            glyph_ids: piece.glyphs.clone(),
+            advances: piece.advances.clone(),
+            text: piece.text(),
+            source: None,
+            color: piece.color,
+            bold: piece.bold,
+            italic: piece.italic,
+            field_kind: None,
+            field_source: None,
+            note: None,
+            note_reference_source: None,
+            tab_aligned: None,
+        });
+    };
+    PositionedElement::MultilingualText(MultilingualGlyphRun {
+        origin,
+        font_id: piece.font_id,
+        font_size: piece.size,
+        glyph_ids: piece.glyphs.clone(),
+        x_advances: piece.advances.clone(),
+        y_advances: visual.y_advances.clone(),
+        x_offsets: visual.x_offsets.clone(),
+        y_offsets: visual.y_offsets.clone(),
+        clusters: visual.clusters.clone(),
+        logical_text: piece.text(),
+        logical_index: visual.logical_index,
+        source: None,
+        script: visual.script,
+        language: visual.language.clone(),
+        direction: visual.direction,
+        bidi_level: visual.bidi_level,
+        color: piece.color,
+        bold: piece.bold,
+        italic: piece.italic,
+        field_kind: None,
+        field_source: None,
+        note: None,
+        note_reference_source: None,
+    })
+}
+
+/// A segment of `text` for the shared bidi shaping: the run's own font, size
+/// and colour, no glyphs yet.
+fn segment(
+    text: String,
+    font_id: FontId,
+    size: f64,
+    color: Color,
+    bold: bool,
+    italic: bool,
+) -> TextSegment {
+    TextSegment {
+        text,
+        direction: TextDirection::Auto,
+        source: None,
+        font_id,
+        measure_font: None,
+        font_size: size,
+        glyph_ids: Vec::new(),
+        advances: Vec::new(),
+        width: 0.0,
+        ascent: 0.0,
+        descent: 0.0,
+        line_gap: 0.0,
+        color,
+        bold,
+        italic,
+        underline: None,
+        strike: false,
+        dstrike: false,
+        highlight: None,
+        baseline_offset: 0.0,
+        hyperlink_url: None,
+        field_kind: None,
+        field_source: None,
+        note: None,
+        note_reference_source: None,
+        form_mark: None,
+    }
+}
+
+/// The advance of each character of a right-to-left `text`, from its joined
+/// shaping: a cluster's advance goes to its first character, the rest take 0.
+/// `None` when the text cannot be shaped.
+fn joined_advances(
+    fonts: &mut FontManager,
+    family: &str,
+    font: &Font,
+    size: f64,
+    text: &str,
+    count: usize,
+) -> Option<Vec<f64>> {
+    let font_id = fonts
+        .resolve_font_for_split_text(Some(family), font.bold, font.italic, text)
+        .ok()?;
+    let spans = oxoffice_layout::shape_visual_line(
+        fonts,
+        vec![(
+            segment(
+                text.to_owned(),
+                font_id,
+                size,
+                Color::BLACK,
+                font.bold,
+                font.italic,
+            ),
+            None,
+        )],
+        TextDirection::Auto,
+    )
+    .ok()?;
+    let mut advances = vec![0.0; count];
+    let mut start = 0usize;
+    let mut logical: Vec<_> = spans.iter().collect();
+    logical.sort_by_key(|span| span.logical_index());
+    for span in logical {
+        for cluster in span.clusters() {
+            let glyphs = cluster.glyph_start as usize..cluster.glyph_end as usize;
+            let advance: f64 = span.x_advances().get(glyphs)?.iter().sum();
+            *advances.get_mut(start + cluster.char_start as usize)? += advance;
+        }
+        start += span.text().chars().count();
+    }
+    Some(advances)
+}
+
+/// A line in the order it is drawn: its text is one bidi paragraph of the
+/// given `direction`, shaped with joined letters, and each of its spans is
+/// a piece of its own, from left to right. Spaces that end the line are left
+/// off when `trim` (a wrapped line's end hangs). `None` when the line has
+/// nothing to reorder or a font cannot shape it: it is then drawn in
+/// logical order.
+pub(crate) fn visual(
+    metrics: &mut Metrics<'_>,
+    line: &Line,
+    direction: TextDirection,
+    trim: bool,
+) -> Option<Line> {
+    let mut pieces: Vec<&Piece> = line
+        .pieces
+        .iter()
+        .filter(|piece| !piece.chars.is_empty())
+        .collect();
+    let mut texts: Vec<String> = pieces.iter().map(|piece| piece.text()).collect();
+    if trim {
+        while let Some(last) = texts.last_mut() {
+            let kept = last.trim_end_matches(char::is_whitespace).len();
+            last.truncate(kept);
+            if !last.is_empty() {
+                break;
+            }
+            texts.pop();
+            pieces.pop();
+        }
+    }
+    if pieces.is_empty() {
+        return None;
+    }
+    let fonts = metrics.fonts();
+    let mut segments = Vec::with_capacity(pieces.len());
+    let mut starts = Vec::with_capacity(pieces.len());
+    let mut offset = 0usize;
+    for (piece, text) in pieces.iter().zip(&texts) {
+        let font_id = fonts
+            .resolve_font_for_split_text(Some(&piece.family), piece.bold, piece.italic, text)
+            .ok()?;
+        starts.push(offset);
+        offset += text.chars().count();
+        segments.push((
+            segment(
+                text.clone(),
+                font_id,
+                piece.size,
+                piece.color,
+                piece.bold,
+                piece.italic,
+            ),
+            None,
+        ));
+    }
+    let spans = oxoffice_layout::shape_visual_line(fonts, segments, direction).ok()?;
+    // Where each span starts in the logical text, to find the run it came from.
+    let mut logical: Vec<(usize, usize)> = spans
+        .iter()
+        .enumerate()
+        .map(|(at, span)| (span.logical_index(), at))
+        .collect();
+    logical.sort_unstable();
+    let mut owner_of = vec![0usize; spans.len()];
+    let mut at = 0usize;
+    for (_, span) in &logical {
+        owner_of[*span] = starts.iter().rposition(|start| *start <= at).unwrap_or(0);
+        at += spans[*span].text().chars().count();
+    }
+    let mut out = Line {
+        pieces: Vec::with_capacity(spans.len()),
+        height: line.height,
+        descent: line.descent,
+    };
+    for (span, owner) in spans.iter().zip(owner_of) {
+        let from = pieces[owner];
+        // A right-to-left span keeps the advances the shaping gave, so the
+        // joined forms meet; a left-to-right one advances by whole points.
+        let advances = if span.bidi_level() % 2 == 1 {
+            span.x_advances().to_vec()
+        } else {
+            span.x_advances().iter().map(|a| a.round()).collect()
+        };
+        out.pieces.push(Piece {
+            chars: span.text().chars().collect(),
+            glyphs: span.glyph_ids().to_vec(),
+            advances,
+            font_id: span.font_id(),
+            visual: Some(Box::new(Visual {
+                y_advances: span.y_advances().to_vec(),
+                x_offsets: span.x_offsets().to_vec(),
+                y_offsets: span.y_offsets().to_vec(),
+                clusters: span.clusters().to_vec(),
+                script: span.script(),
+                language: span.language().map(str::to_owned),
+                direction: span.direction(),
+                bidi_level: span.bidi_level(),
+                logical_index: span.logical_index(),
+            })),
+            ..from.clone()
+        });
+    }
+    Some(out)
 }
 
 /// The pieces of a text as lines: the whole text on one line when it does

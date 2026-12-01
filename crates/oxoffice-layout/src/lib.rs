@@ -21,7 +21,8 @@ pub use glyph_coverage::{draws_a_glyph, glyph_coverage_diagnostics, missing_glyp
 pub use line::{
     Align, ForcedBreakKind, FormMark, InlineItem, LayoutLine, LineBreakParams, LineClear, LineItem,
     LineSpacing, NoteRef, NoteStream, PositionalTab, TabAlign, TabLeader, TabStop, TextSegment,
-    Underline, break_into_lines, break_multilingual_into_lines,
+    Underline, break_into_lines, break_multilingual_into_lines, first_strong_direction,
+    has_right_to_left, shape_visual_line,
 };
 pub use output::{
     ChoiceOption, Color, Diagnostic, DocumentMetadata, DocumentStructure, Effect, FieldAlignment,

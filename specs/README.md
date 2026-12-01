@@ -129,3 +129,4 @@ dependency bumps and documentation.
 | 2026-11-29 | [Workbooks: anchor colour scales and data bars on values, and size a note](2026-11-29-xlsx-scale-thresholds-note-size.md) | accepted |
 | 2026-11-30 | [Date controls: names in more languages, and an explicit fallback](2026-11-30-docx-date-control-names.md) | accepted |
 | 2026-11-30 | [Workbooks: calculate EXPAND, TEXTSPLIT, the LAMBDA family, GROUPBY and PIVOTBY](2026-11-30-xlsx-calc-lambda-and-grouping.md) | accepted |
+| 2026-12-01 | [Workbook render: right-to-left text and right-to-left sheets](2026-12-01-xlsx-render-right-to-left.md) | accepted |

@@ -11,13 +11,13 @@
 use std::collections::HashMap;
 
 use oxoffice_layout::{
-    Color, GlyphRun, GroupElement, Path, Point, PositionedElement, Rect, Transform,
+    Color, GroupElement, Path, Point, PositionedElement, Rect, TextDirection, Transform,
 };
 use oxoffice_numfmt::{DateSystem, FormatOptions, NumberFormat};
 use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
-use crate::cell_text::{Line, Piece, lines, resolved, shape};
+use crate::cell_text::{Line, Piece, glyph_run, lines, resolved, shape, visual};
 use crate::input::{CellInput, LinkTarget, ValueKind, WorkbookInput};
 use crate::items::{Diagnostics, ItemSource, Services, SheetItem};
 use crate::metrics::Metrics;
@@ -41,7 +41,27 @@ pub(crate) enum Side {
     Distributed,
 }
 
-pub(crate) fn side_of(style: &ResolvedStyle, kind: ValueKind) -> Side {
+/// Which way the text of a cell reads: its `readingOrder` (1 left to right, 2
+/// right to left), else, for the context order, the direction of its first
+/// character that has one, else the sheet's.
+pub(crate) fn direction_of(
+    style: &ResolvedStyle,
+    text: &str,
+    sheet_right_to_left: bool,
+) -> TextDirection {
+    match style.alignment.reading_order {
+        1 => TextDirection::LeftToRight,
+        2 => TextDirection::RightToLeft,
+        _ => oxoffice_layout::first_strong_direction(text).unwrap_or(if sheet_right_to_left {
+            TextDirection::RightToLeft
+        } else {
+            TextDirection::LeftToRight
+        }),
+    }
+}
+
+/// `rtl`: the text reads right to left, so a General text starts at the right.
+pub(crate) fn side_of(style: &ResolvedStyle, kind: ValueKind, rtl: bool) -> Side {
     match style.alignment.horizontal.as_str() {
         "right" => Side::Right,
         "center" | "centerContinuous" => Side::Center,
@@ -53,7 +73,7 @@ pub(crate) fn side_of(style: &ResolvedStyle, kind: ValueKind) -> Side {
             ValueKind::Number if style.number_format.trim() == "@" => Side::Left,
             ValueKind::Number => Side::Right,
             ValueKind::Boolean | ValueKind::Error => Side::Center,
-            _ if style.alignment.reading_order == 2 => Side::Right,
+            _ if rtl => Side::Right,
             _ => Side::Left,
         },
         _ => Side::Left,
@@ -450,11 +470,13 @@ impl TextSource {
         if shown.pieces.is_empty() {
             return;
         }
-        let mut side = side_of(style, cell.kind);
         let textual = !matches!(
             cell.kind,
             ValueKind::Number | ValueKind::Boolean | ValueKind::Error
         );
+        let direction = direction_of(style, &cell.text, sheet.input.right_to_left);
+        let right_to_left = textual && direction == TextDirection::RightToLeft;
+        let mut side = side_of(style, cell.kind, right_to_left);
         let wrap = alignment.wrap_text && textual && alignment.text_rotation == 0;
         let indent = f64::from(alignment.indent) * self.digit;
         let inner = bounds.width - PADDING - if wrap { indent } else { 0.0 };
@@ -471,6 +493,20 @@ impl TextSource {
             pieces = smaller;
             text_lines = lines(&pieces, inner, false);
             shrunk = true;
+        }
+        // Right-to-left text, and text with some in it, is drawn in visual
+        // order with joined letters (not a stacked one: it stands upright).
+        if textual
+            && alignment.text_rotation != 255
+            && (right_to_left
+                || pieces
+                    .iter()
+                    .any(|piece| oxoffice_layout::has_right_to_left(&piece.text())))
+        {
+            text_lines = text_lines
+                .into_iter()
+                .map(|line| visual(services.metrics, &line, direction, wrap).unwrap_or(line))
+                .collect();
         }
         // `#`, and a number that fits no column, are centred.
         if !textual
@@ -500,6 +536,14 @@ impl TextSource {
                 Side::Left => (0.0, extra),
                 Side::Right => (extra, 0.0),
                 _ => (extra / 2.0 + 1.0, extra / 2.0 + 1.0),
+            };
+            // On a sheet set right to left the sides are what the page shows,
+            // and the columns run the other way: a left text spills into the
+            // columns before its own.
+            let (left_need, right_need) = if sheet.input.right_to_left {
+                (right_need, left_need)
+            } else {
+                (left_need, right_need)
             };
             if right_need > 0.0 {
                 let (reached, _) = Self::spill(
@@ -535,7 +579,14 @@ impl TextSource {
                 &text_lines,
                 side,
                 wrap,
-                place,
+                // On a sheet set right to left the box is mirrored whole, so
+                // the text is placed in the box it spilled into, from the
+                // side its cell is on.
+                if sheet.input.right_to_left {
+                    bounds
+                } else {
+                    place
+                },
                 bounds,
                 cell.row,
                 style,
@@ -686,6 +737,7 @@ impl TextSource {
                 || (matches!(side, Side::Justify) && index < last))
                 && words > 0
                 && line.pieces.len() == 1
+                && line.pieces[0].visual.is_none()
             {
                 gaps = Some((inner - width) / words as f64);
             }
@@ -764,23 +816,7 @@ impl TextSource {
         }
         let baseline = baseline + piece.shift;
         let width = piece.width();
-        out.push(PositionedElement::Text(GlyphRun {
-            origin: Point { x, y: baseline },
-            font_id: piece.font_id,
-            font_size: piece.size,
-            glyph_ids: piece.glyphs.clone(),
-            advances: piece.advances.clone(),
-            text: piece.text(),
-            source: None,
-            color: piece.color,
-            bold: piece.bold,
-            italic: piece.italic,
-            field_kind: None,
-            field_source: None,
-            note: None,
-            note_reference_source: None,
-            tab_aligned: None,
-        }));
+        out.push(glyph_run(piece, x, baseline));
         let mut line = |y: f64| {
             out.push(PositionedElement::FilledRect {
                 rect: Rect {

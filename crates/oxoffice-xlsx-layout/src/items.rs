@@ -253,6 +253,15 @@ fn translated(element: &PositionedElement, dx: f64, dy: f64) -> PositionedElemen
             run.origin = shift(run.origin);
             PositionedElement::Text(run)
         }
+        PositionedElement::MultilingualText(run) => {
+            let mut run = run.clone();
+            run.origin = shift(run.origin);
+            PositionedElement::MultilingualText(run)
+        }
+        PositionedElement::Destination { name, point } => PositionedElement::Destination {
+            name: name.clone(),
+            point: shift(*point),
+        },
         PositionedElement::Image {
             rect,
             data,
@@ -276,6 +285,17 @@ fn translated(element: &PositionedElement, dx: f64, dy: f64) -> PositionedElemen
             children: vec![other.clone()],
         }),
     }
+}
+
+/// An item of a sheet set right to left, moved to where it lies when column A
+/// is on the right: the sheet's x runs the other way, so an item at `x` lies
+/// at `-x` (its box, not its parts, is mirrored: the text of a cell keeps its
+/// letters and its place in the cell's box, which the layout made for the
+/// cell's own sides).
+pub fn mirrored(item: &mut SheetItem) {
+    let dx = -(2.0 * item.bounds.x + item.bounds.width);
+    item.bounds.x += dx;
+    item.element = translated(&item.element, dx, 0.0);
 }
 
 /// An item as the page shows it, in paper coordinates: for each part of the

@@ -141,7 +141,7 @@ pub fn fit_columns(
         };
         if alignment.text_rotation == 0
             && matches!(
-                side_of(style, cell.kind),
+                side_of(style, cell.kind, false),
                 Side::Left | Side::Right | Side::Distributed
             )
         {

@@ -1546,6 +1546,67 @@ pub fn break_multilingual_into_lines(
     Ok(lines)
 }
 
+/// Shape the styled runs of one line and return its spans in visual order.
+///
+/// The runs are one bidi paragraph, resolved with `base_direction`; each span
+/// has one script, font and bidi level, with joined (shaped) glyphs, and the
+/// spans come back left to right as they are drawn. It is the path of
+/// [`break_multilingual_into_lines`] for a line that needs no breaking, for
+/// producers that cut their lines themselves.
+pub fn shape_visual_line(
+    fm: &mut FontManager,
+    segments: Vec<(TextSegment, Option<String>)>,
+    base_direction: TextDirection,
+) -> Result<Vec<MultilingualTextSegment>> {
+    let spans = fm.shape_multilingual_paragraph(segments, base_direction, true)?;
+    let mut lines = [LayoutLine {
+        items: spans.into_iter().map(LineItem::MultilingualText).collect(),
+        width: 0.0,
+        ascent: 0.0,
+        descent: 0.0,
+        line_gap: 0.0,
+        height: 0.0,
+        indent_left: 0.0,
+        available_width: 0.0,
+        is_last: true,
+        forced_break_after: None,
+    }];
+    reorder_multilingual_lines(&mut lines, base_direction, None)?;
+    let [line] = lines;
+    Ok(line
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            LineItem::MultilingualText(span) => Some(span),
+            _ => None,
+        })
+        .collect())
+}
+
+/// Whether a text holds a character that reads right to left (Hebrew, Arabic,
+/// and the other scripts of the bidirectional classes R and AL).
+pub fn has_right_to_left(text: &str) -> bool {
+    text.chars().any(|character| {
+        matches!(
+            unicode_bidi::bidi_class(character),
+            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
+        )
+    })
+}
+
+/// The direction of the first character of a text that has one (UAX 9, rules
+/// P2 and P3): `None` for a text of neutrals and digits only.
+pub fn first_strong_direction(text: &str) -> Option<TextDirection> {
+    text.chars()
+        .find_map(|character| match unicode_bidi::bidi_class(character) {
+            unicode_bidi::BidiClass::L => Some(TextDirection::LeftToRight),
+            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => {
+                Some(TextDirection::RightToLeft)
+            }
+            _ => None,
+        })
+}
+
 fn reorder_multilingual_lines(
     lines: &mut [LayoutLine],
     base_direction: TextDirection,

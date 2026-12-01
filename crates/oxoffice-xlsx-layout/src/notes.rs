@@ -9,11 +9,11 @@
 //! and footers. Proposed from what Excel and LibreOffice print: no Excel
 //! export with notes at the end has been read (the render spec lists it).
 
-use oxoffice_layout::{GlyphRun, Point, PositionedElement};
+use oxoffice_layout::{PositionedElement, TextDirection};
 use oxoffice_xlsx_oxml::CellRef;
 use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
 
-use crate::cell_text::{Line, line_of, lines, shape};
+use crate::cell_text::{Line, glyph_run, line_of, lines, shape, visual};
 use crate::input::NoteInput;
 use crate::items::Diagnostics;
 use crate::metrics::Metrics;
@@ -91,10 +91,17 @@ pub(crate) fn pages(
             let Some(piece) = shape(metrics, normal, &font, None, &text, diagnostics) else {
                 continue;
             };
+            let right_to_left = oxoffice_layout::has_right_to_left(&text);
             rows.extend(
                 lines(&[piece], page.printable_width, true)
                     .into_iter()
-                    .map(Row::Text),
+                    .map(|line| {
+                        // Arabic and Hebrew are drawn in visual order, joined.
+                        let drawn = right_to_left
+                            .then(|| visual(metrics, &line, TextDirection::Auto, true))
+                            .flatten();
+                        Row::Text(drawn.unwrap_or(line))
+                    }),
             );
         }
     }
@@ -125,23 +132,7 @@ pub(crate) fn pages(
                 if piece.chars.is_empty() {
                     continue;
                 }
-                elements.push(PositionedElement::Text(GlyphRun {
-                    origin: Point { x, y: baseline },
-                    font_id: piece.font_id,
-                    font_size: piece.size,
-                    glyph_ids: piece.glyphs.clone(),
-                    advances: piece.advances.clone(),
-                    text: piece.text(),
-                    source: None,
-                    color: piece.color,
-                    bold: piece.bold,
-                    italic: piece.italic,
-                    field_kind: None,
-                    field_source: None,
-                    note: None,
-                    note_reference_source: None,
-                    tab_aligned: None,
-                }));
+                elements.push(glyph_run(piece, x, baseline));
                 x += piece.width();
             }
         }

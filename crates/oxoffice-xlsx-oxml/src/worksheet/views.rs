@@ -111,6 +111,15 @@ pub fn read_show_gridlines(views: &Element) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether the first `sheetView` is set right to left (`rightToLeft`): column
+/// A on the right. False unless it says so.
+pub fn read_right_to_left(views: &Element) -> bool {
+    views
+        .child("sheetView")
+        .and_then(|view| view.tag.bool("rightToLeft"))
+        .unwrap_or(false)
+}
+
 fn named(node: &Node, local: &str) -> bool {
     matches!(node, Node::Element(element) if element.tag.is(local))
 }

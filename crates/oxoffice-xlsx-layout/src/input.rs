@@ -177,6 +177,9 @@ pub struct SheetInput {
     /// The notes and comment threads, in reading order: read only when the
     /// page setup prints comments (`cellComments`).
     pub notes: Vec<NoteInput>,
+    /// The sheet is set right to left (`sheetView rightToLeft`): it prints
+    /// with column A on the right.
+    pub right_to_left: bool,
 }
 
 /// The workbook, as far as the layout reads it.

@@ -42,8 +42,8 @@ pub use row::{
     ROW_ATTRIBUTES, RowChild, TextElement, fixed_attributes,
 };
 pub use views::{
-    PaneRead, read_pane, read_show_gridlines, remove_panes, set_frozen_panes, set_show_gridlines,
-    set_tab_selected, split_panes,
+    PaneRead, read_pane, read_right_to_left, read_show_gridlines, remove_panes, set_frozen_panes,
+    set_show_gridlines, set_tab_selected, split_panes,
 };
 
 use crate::namespaces::MAIN_NAMESPACES;
