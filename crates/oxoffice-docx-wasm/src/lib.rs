@@ -7,12 +7,17 @@
 //! the same document gives the same PDF and images everywhere.
 
 use js_sys::{Array, Uint8Array};
+use oxoffice_wasm_support::chart_series;
 use wasm_bindgen::prelude::*;
 
 /// A Word document (.docx) that can be created, modified, and exported.
 #[wasm_bindgen]
 pub struct WasmDocument {
     inner: oxoffice_docx::Document,
+    /// How the render calls show tracked changes: the same defaults as the Rust, command line and Python renders
+    /// (the accepted view, the plain style), changed by `setRevisionView` and `setRevisionStyle`.
+    view: oxoffice_docx::RevisionView,
+    style: oxoffice_docx::RevisionStyle,
 }
 
 impl Default for WasmDocument {
@@ -28,6 +33,8 @@ impl WasmDocument {
     pub fn new() -> Self {
         Self {
             inner: oxoffice_docx::Document::new(),
+            view: Default::default(),
+            style: Default::default(),
         }
     }
 
@@ -35,7 +42,11 @@ impl WasmDocument {
     #[wasm_bindgen(js_name = "fromBytes")]
     pub fn from_bytes(data: &[u8]) -> Result<WasmDocument, JsValue> {
         let inner = oxoffice_docx::Document::from_bytes(data).map_err(to_js_error)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            view: Default::default(),
+            style: Default::default(),
+        })
     }
 
     /// Add a paragraph with the given text.
@@ -100,6 +111,251 @@ impl WasmDocument {
         Ok(())
     }
 
+    /// Redline this document against `edited`: the differences, word by word,
+    /// become tracked changes by `author`, dated `timestamp` (an RFC 3339 date and time, from
+    /// the caller: a module has no clock). Returns the number of notes the
+    /// comparison made about what it could not carry over exactly.
+    pub fn compare(
+        &mut self,
+        edited: &WasmDocument,
+        author: &str,
+        timestamp: &str,
+    ) -> Result<u32, JsValue> {
+        check_review_text("the author", author, MAX_REVIEW_TEXT)?;
+        check_review_text("the timestamp", timestamp, MAX_REVIEW_TEXT)?;
+        let options = oxoffice_docx::ComparisonOptions {
+            granularity: oxoffice_docx::ComparisonGranularity::Word,
+            ..Default::default()
+        };
+        let notes = self
+            .inner
+            .compare_with_options(&edited.inner, author, timestamp, &options)
+            .map_err(to_js_error)?;
+        Ok(notes.len() as u32)
+    }
+
+    /// How the render calls (`toPdf`, `pageCount`, `renderPage`, `renderAllPages`) show tracked changes:
+    /// `"accepted"` (the default, as every other surface of the library renders: the document as if every change
+    /// were accepted) or `"tracked"` (insertions and deletions drawn). A tracked view lays the document out again for
+    /// every call, so it costs more on a long document than the accepted one, which is cached.
+    #[wasm_bindgen(js_name = "setRevisionView")]
+    pub fn set_revision_view(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "'accepted' | 'tracked'")] view: &str,
+    ) -> Result<(), JsValue> {
+        self.view = match view {
+            "accepted" => oxoffice_docx::RevisionView::Accepted,
+            "tracked" => oxoffice_docx::RevisionView::Tracked,
+            other => {
+                return Err(js_error(format!(
+                    "a revision view is \"accepted\" or \"tracked\", not \"{other}\""
+                )));
+            }
+        };
+        Ok(())
+    }
+
+    /// The view the render calls use, `"accepted"` or `"tracked"`.
+    #[wasm_bindgen(
+        js_name = "revisionView",
+        unchecked_return_type = "'accepted' | 'tracked'"
+    )]
+    pub fn revision_view(&self) -> String {
+        match self.view {
+            oxoffice_docx::RevisionView::Tracked => "tracked",
+            _ => "accepted",
+        }
+        .to_owned()
+    }
+
+    /// How a tracked view marks the changes: `"plain"` (the default: insertions underlined, deletions struck through,
+    /// in the colour of the text) or `"legal"` (insertions blue and double underlined, deletions red and struck
+    /// through, a change bar in each one's colour). The accepted view shows none.
+    #[wasm_bindgen(js_name = "setRevisionStyle")]
+    pub fn set_revision_style(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "'plain' | 'legal'")] style: &str,
+    ) -> Result<(), JsValue> {
+        self.style = match style {
+            "plain" => oxoffice_docx::RevisionStyle::Plain,
+            "legal" => oxoffice_docx::RevisionStyle::Legal,
+            other => {
+                return Err(js_error(format!(
+                    "a revision style is \"plain\" or \"legal\", not \"{other}\""
+                )));
+            }
+        };
+        Ok(())
+    }
+
+    /// The style a tracked view uses, `"plain"` or `"legal"`.
+    #[wasm_bindgen(js_name = "revisionStyle", unchecked_return_type = "'plain' | 'legal'")]
+    pub fn revision_style(&self) -> String {
+        match self.style {
+            oxoffice_docx::RevisionStyle::Legal => "legal",
+            _ => "plain",
+        }
+        .to_owned()
+    }
+
+    /// The tracked changes, in document order.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ id: number, author: string, kind: string, text: string }[]"
+    )]
+    pub fn revisions(&self) -> Result<Array, JsValue> {
+        Ok(self
+            .inner
+            .story_revisions()
+            .map_err(to_js_error)?
+            .iter()
+            .map(|revision| {
+                let item = js_sys::Object::new();
+                set(&item, "id", revision.id());
+                set(&item, "author", revision.author());
+                // The name the command line and Python give the kind: `insertion`, `deletion`, `move_from`... `cell_deletion`.
+                set(&item, "kind", revision.kind().name());
+                set(&item, "text", revision.text());
+                JsValue::from(item)
+            })
+            .collect())
+    }
+
+    /// Accept every tracked change; returns how many were accepted.
+    #[wasm_bindgen(js_name = "acceptAll")]
+    pub fn accept_all(&mut self) -> Result<u32, JsValue> {
+        Ok(self.inner.accept_all().map_err(to_js_error)? as u32)
+    }
+
+    /// Reject every tracked change; returns how many were rejected.
+    #[wasm_bindgen(js_name = "rejectAll")]
+    pub fn reject_all(&mut self) -> Result<u32, JsValue> {
+        Ok(self.inner.reject_all().map_err(to_js_error)? as u32)
+    }
+
+    /// The comments, with the text each one sits on (`null` when it sits on
+    /// none).
+    #[wasm_bindgen(
+        unchecked_return_type = "{ id: number, author: string, text: string, anchor: string | null }[]"
+    )]
+    pub fn comments(&self) -> Array {
+        self.inner
+            .comments()
+            .iter()
+            .map(|comment| {
+                let item = js_sys::Object::new();
+                set(&item, "id", comment.id());
+                set(&item, "author", comment.author().unwrap_or(""));
+                set(&item, "text", comment.text());
+                let anchor = match comment.anchor_text() {
+                    Ok(Some(text)) => JsValue::from_str(&text),
+                    _ => JsValue::NULL,
+                };
+                let _ = js_sys::Reflect::set(&item, &"anchor".into(), &anchor);
+                JsValue::from(item)
+            })
+            .collect()
+    }
+
+    /// Add a comment by `author` on the first occurrence of the text
+    /// `anchor`, dated `timestamp` (RFC 3339, from the caller); returns its
+    /// id. A text that is not in the document is an error.
+    #[wasm_bindgen(js_name = "addComment")]
+    pub fn add_comment(
+        &mut self,
+        anchor: &str,
+        text: &str,
+        author: &str,
+        timestamp: &str,
+    ) -> Result<i32, JsValue> {
+        check_review_text("the anchor text", anchor, MAX_REVIEW_TEXT)?;
+        check_review_text("the comment", text, MAX_COMMENT_TEXT)?;
+        check_review_text("the author", author, MAX_REVIEW_TEXT)?;
+        let options = oxoffice_docx::TextCommentOptions {
+            date: oxoffice_docx::RevisionDate::At(timestamp),
+            ..Default::default()
+        };
+        self.inner
+            .add_comment_on_text(anchor, author, text, options)
+            .map_err(to_js_error)
+    }
+
+    /// The charts of the document, in order: their categories and series.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ categories: string[], series: { name: string, values: number[] }[] }[]"
+    )]
+    pub fn charts(&self) -> Result<Array, JsValue> {
+        Ok(self
+            .inner
+            .charts()
+            .map_err(to_js_error)?
+            .into_iter()
+            .map(|(_, data)| {
+                let item = js_sys::Object::new();
+                set(
+                    &item,
+                    "categories",
+                    data.categories
+                        .iter()
+                        .map(|c| JsValue::from_str(c))
+                        .collect::<Array>(),
+                );
+                let series: Array = data
+                    .series
+                    .iter()
+                    .map(|(name, values)| {
+                        let line = js_sys::Object::new();
+                        set(&line, "name", name.as_str());
+                        set(
+                            &line,
+                            "values",
+                            values
+                                .iter()
+                                .map(|v| JsValue::from_f64(*v))
+                                .collect::<Array>(),
+                        );
+                        JsValue::from(line)
+                    })
+                    .collect();
+                set(&item, "series", series);
+                JsValue::from(item)
+            })
+            .collect())
+    }
+
+    /// Replace the data of chart number `chart` (0-based, as `charts()` lists
+    /// them): the categories and, for each series, its name and its values
+    /// (`values[series][category]`). The chart keeps its formatting.
+    #[wasm_bindgen(js_name = "replaceChartData")]
+    pub fn replace_chart_data(
+        &mut self,
+        chart: u32,
+        categories: Vec<String>,
+        names: Vec<String>,
+        #[wasm_bindgen(unchecked_param_type = "number[][]")] values: &Array,
+    ) -> Result<(), JsValue> {
+        let series = chart_series(&categories, names, values)?;
+        // The facade addresses a chart by the index of its paragraph.
+        let mut seen = 0;
+        let mut found = None;
+        for paragraph in 0..self.inner.paragraph_count() {
+            if self.inner.chart_data(paragraph).is_ok() {
+                if seen == chart {
+                    found = Some(paragraph);
+                    break;
+                }
+                seen += 1;
+            }
+        }
+        let paragraph =
+            found.ok_or_else(|| js_error(format!("the document has no chart {chart}")))?;
+        let (_, mut data) = self.inner.chart_data(paragraph).map_err(to_js_error)?;
+        data.categories = categories;
+        data.series = series;
+        self.inner
+            .replace_chart_data(paragraph, &data)
+            .map_err(to_js_error)
+    }
+
     /// Get the text content of the entire document.
     #[wasm_bindgen(js_name = "getText")]
     pub fn get_text(&self) -> String {
@@ -160,7 +416,9 @@ impl WasmDocument {
     #[wasm_bindgen(js_name = "toPdf")]
     pub fn to_pdf(&self) -> Result<Vec<u8>, JsValue> {
         need_fonts()?;
-        self.inner.to_pdf_deterministic().map_err(to_js_error)
+        self.inner
+            .to_pdf_deterministic_with_options(self.render_options())
+            .map_err(to_js_error)
     }
 
     /// The number of pages the document lays out to.
@@ -169,7 +427,7 @@ impl WasmDocument {
         need_fonts()?;
         let layout = self
             .inner
-            .layout_with_options(bundled_fonts())
+            .layout_with_options(self.render_options())
             .map_err(to_js_error)?;
         Ok(layout.layout.pages.len() as u32)
     }
@@ -185,7 +443,11 @@ impl WasmDocument {
         oxoffice_pdf::check_image_budget([(index as usize, size.0, size.1)], dpi)
             .map_err(js_error)?;
         self.inner
-            .render_page_to_png_deterministic(index as usize, dpi)
+            .render_page_to_png_deterministic_with_options(
+                index as usize,
+                dpi,
+                self.render_options(),
+            )
             .map_err(to_js_error)?
             .ok_or_else(|| js_error(format!("page {index} could not be drawn")))
     }
@@ -207,7 +469,7 @@ impl WasmDocument {
         for index in 0..sizes.len() {
             let png = self
                 .inner
-                .render_page_to_png_deterministic(index, dpi)
+                .render_page_to_png_deterministic_with_options(index, dpi, self.render_options())
                 .map_err(to_js_error)?
                 .ok_or_else(|| js_error(format!("page {index} could not be drawn")))?;
             pages.push(&Uint8Array::from(png.as_slice()));
@@ -235,13 +497,26 @@ impl WasmDocument {
 }
 
 impl WasmDocument {
+    /// The render options of every render call: the bundled fonts only (a browser has no system fonts), and the
+    /// revision view and style this document was given (`setRevisionView`, `setRevisionStyle`).
+    fn render_options(&self) -> oxoffice_docx::RenderOptions {
+        oxoffice_docx::RenderOptions::default()
+            .with_bundled_fonts_only(true)
+            .with_revision_view(self.view)
+            // The style is how a tracked view marks the changes: the accepted view has none, and refuses a style.
+            .with_revision_style(match self.view {
+                oxoffice_docx::RevisionView::Tracked => self.style,
+                _ => oxoffice_docx::RevisionStyle::Plain,
+            })
+    }
+
     /// The size in points of each page, once the resolution is a valid one.
     fn checked_page_sizes(&self, dpi: f64) -> Result<Vec<(f64, f64)>, JsValue> {
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
         need_fonts()?;
         let layout = self
             .inner
-            .layout_with_options(bundled_fonts())
+            .layout_with_options(self.render_options())
             .map_err(to_js_error)?;
         Ok(layout
             .layout
@@ -297,8 +572,22 @@ fn need_fonts() -> Result<(), JsValue> {
 /// The most cells a table made from JavaScript may have.
 const MAX_TABLE_CELLS: u64 = 100_000;
 
-fn bundled_fonts() -> oxoffice_docx::RenderOptions {
-    oxoffice_docx::RenderOptions::default().with_bundled_fonts_only(true)
+/// The longest author, timestamp or anchor text, and the longest comment, in characters.
+const MAX_REVIEW_TEXT: usize = 1_000;
+const MAX_COMMENT_TEXT: usize = 100_000;
+
+fn check_review_text(what: &str, text: &str, max: usize) -> Result<(), JsValue> {
+    if text.is_empty() || text.chars().count() > max {
+        return Err(js_error(format!(
+            "{what} is at least one character and at most {max}, not {}",
+            text.chars().count()
+        )));
+    }
+    Ok(())
+}
+
+fn set(object: &js_sys::Object, key: &str, value: impl Into<JsValue>) {
+    let _ = js_sys::Reflect::set(object, &key.into(), &value.into());
 }
 
 fn js_error(message: String) -> JsValue {

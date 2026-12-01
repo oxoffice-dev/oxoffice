@@ -231,6 +231,141 @@ check("sizes that would exhaust memory are refused", () => {
   assert.throws(() => doc.renderPage(0, Infinity), refusal(/not Infinity$/));
 });
 
+const STAMP = "2026-12-01T10:00:00Z";
+
+check("docx review: compare, revisions, comments, accept and reject", () => {
+  const original = () => {
+    const doc = new WasmDocument();
+    doc.addParagraph("The price is 10 euros, paid within 30 days.");
+    return doc;
+  };
+  const edited = () => {
+    const copy = WasmDocument.fromBytes(original().toBytes());
+    copy.replacePlaceholder("10 euros", "12 euros");
+    copy.addParagraph("A new paragraph.");
+    return copy;
+  };
+
+  const doc = original();
+  assert.deepEqual(doc.revisions(), [], "a new document has no tracked change");
+  assert.ok(Number.isInteger(doc.compare(edited(), "Reviewer", STAMP)));
+  const revisions = doc.revisions();
+  assert.ok(revisions.length >= 2, "the differences became tracked changes");
+  assert.ok(revisions.every((r) => r.author === "Reviewer" && typeof r.id === "number" && typeof r.text === "string"));
+  assert.ok(revisions.some((r) => r.kind === "insertion") && revisions.some((r) => r.kind === "deletion"));
+  // The render draws the tracked changes, and still renders.
+  assert.ok(isPdf(doc.toPdf()));
+  assert.ok(isPng(doc.renderPage(0, 72)));
+
+  // A comment sits on a text, by an author, dated by the caller; it is listed with that text.
+  const id = doc.addComment("paid within", "Is 30 days agreed?", "Alex", STAMP);
+  assert.ok(Number.isInteger(id));
+  assert.deepEqual(doc.comments().map(({ author, text, anchor }) => ({ author, text, anchor })), [
+    { author: "Alex", text: "Is 30 days agreed?", anchor: "paid within" },
+  ]);
+  assert.throws(() => doc.addComment("nowhere in the document", "x", "Alex", STAMP), Error);
+  assert.throws(() => doc.addComment("paid", "x", "", STAMP), refusal(/the author is at least one character and at most 1000, not 0/));
+  assert.throws(() => doc.addComment("paid", "x", "a".repeat(1001), STAMP), refusal(/at most 1000, not 1001/));
+  assert.throws(() => doc.compare(edited(), "", STAMP), refusal(/the author is at least one character/));
+
+  // Accepting gives the edited text, rejecting gives the original one.
+  const accepted = WasmDocument.fromBytes(doc.toBytes());
+  assert.equal(accepted.acceptAll(), revisions.length);
+  assert.deepEqual(accepted.revisions(), []);
+  assert.match(accepted.getText(), /12 euros/);
+  assert.doesNotMatch(accepted.getText(), /10 euros/);
+  const rejected = WasmDocument.fromBytes(doc.toBytes());
+  assert.equal(rejected.rejectAll(), revisions.length);
+  assert.match(rejected.getText(), /10 euros/);
+  assert.doesNotMatch(rejected.getText(), /12 euros|A new paragraph/);
+  // Saved and opened again, the review is still there.
+  assert.equal(WasmDocument.fromBytes(doc.toBytes()).revisions().length, revisions.length);
+});
+
+check("docx: the render shows the accepted view unless asked, and a revision is named as the other surfaces name it", () => {
+  const base = new WasmDocument();
+  base.addParagraph("The price is 10 euros.");
+  const edited = WasmDocument.fromBytes(base.toBytes());
+  edited.replacePlaceholder("10 euros", "12 euros");
+  base.compare(edited, "Reviewer", STAMP);
+
+  // The defaults are the library's own (the accepted view, the plain style), as in Rust, the CLI and Python.
+  assert.equal(base.revisionView(), "accepted");
+  assert.equal(base.revisionStyle(), "plain");
+  const accepted = Buffer.from(base.renderPage(0, 72));
+  base.setRevisionView("tracked");
+  assert.equal(base.revisionView(), "tracked");
+  const tracked = Buffer.from(base.renderPage(0, 72));
+  assert.notDeepEqual(tracked, accepted, "a tracked view draws the changes");
+  base.setRevisionStyle("legal");
+  assert.equal(base.revisionStyle(), "legal");
+  assert.notDeepEqual(Buffer.from(base.renderPage(0, 72)), tracked, "a style changes how they are drawn");
+  assert.ok(isPdf(base.toPdf()) && base.pageCount() >= 1);
+  base.setRevisionView("accepted");
+  assert.deepEqual(Buffer.from(base.renderPage(0, 72)), accepted, "back to the accepted view, the same image");
+  assert.throws(() => base.setRevisionView("all"), refusal(/a revision view is "accepted" or "tracked", not "all"/));
+  assert.throws(() => base.setRevisionStyle("fancy"), refusal(/a revision style is "plain" or "legal", not "fancy"/));
+
+  // The kinds are the names the command line and Python use (`RevisionKind::name`): lower case, with underscores.
+  const kinds = base.revisions().map((revision) => revision.kind);
+  assert.deepEqual([...new Set(kinds)].sort(), ["deletion", "insertion"]);
+  assert.ok(kinds.every((kind) => /^[a-z]+(_[a-z]+)*$/.test(kind)));
+});
+
+check("docx charts: listed, and refused with a message when there is none or the data is wrong", () => {
+  const doc = new WasmDocument();
+  doc.addParagraph("no chart here");
+  assert.deepEqual(doc.charts(), []);
+  assert.throws(() => doc.replaceChartData(0, ["a"], ["s"], [[1]]), refusal(/the document has no chart 0/));
+  assert.throws(() => doc.replaceChartData(0, [], ["s"], [[]]), refusal(/1 to 1000 categories and 1 to 50 series, not 0 and 1/));
+  assert.throws(() => doc.replaceChartData(0, ["a", "b"], ["s"], [[1]]), refusal(/the series s has 1 values for 2 categories/));
+  assert.throws(() => doc.replaceChartData(0, ["a"], ["s"], [[NaN]]), refusal(/not a finite number/));
+  assert.throws(() => doc.replaceChartData(0, ["a"], ["s", "t"], [[1]]), refusal(/one list of numbers for each series/));
+});
+
+check("pptx charts, slide order and hidden slides", () => {
+  const deck = new WasmPresentation();
+  const blank = deck.layoutCount() - 1;
+  deck.addSlide(blank);
+  deck.addSlide(blank);
+  deck.addTextBox(0, "first slide", 1, 1, 6, 1);
+  deck.addTextBox(1, "second slide", 1, 1, 6, 1);
+  deck.addChart(0, "bar", ["Q1", "Q2"], ["Sales"], [[1, 2]], 1, 2, 6, 4);
+  deck.replaceChartData(0, ["Q1", "Q2", "Q3"], ["Sales", "Costs"], [[1, 2, 3], [3, 2, 1]]);
+  assert.throws(() => deck.replaceChartData(1, ["a"], ["s"], [[1]]), refusal(/the slide 1 has no chart/));
+  assert.throws(() => deck.addChart(0, "cube", ["a"], ["s"], [[1]], 1, 1, 6, 4), refusal(/a chart is "bar", "line"/));
+  assert.throws(() => deck.addChart(0, "bar", ["a"], ["s"], [[1, 2]], 1, 1, 6, 4), refusal(/the series s has 2 values for 1 categories/));
+  assert.throws(() => deck.addChart(0, "bar", ["a"], ["s"], [[1]], 1, 1, -6, 4), refusal(/width and the height of a chart are above 0/));
+  assert.throws(() => deck.addChart(0, "bar", ["a"], ["s"], [[1]], NaN, 1, 6, 4), refusal(/left of a chart.*not NaN$/));
+  assert.throws(() => deck.addChart(9, "bar", ["a"], ["s"], [[1]], 1, 1, 6, 4), refusal(/slide index 9 is out of range for 2 slides/));
+
+  deck.moveSlide(0, 1);
+  assert.match(deck.slideText(1), /first slide/);
+  assert.match(deck.slideText(0), /second slide/);
+  assert.throws(() => deck.moveSlide(5, 0), Error);
+  deck.setSlideHidden(0, true);
+  assert.equal(deck.slideHidden(0), true);
+  assert.equal(deck.slideHidden(1), false);
+  assert.throws(() => deck.setSlideHidden(7, true), refusal(/no slide 7/));
+  assert.ok(isPdf(deck.toPdf()));
+
+  // Saved and opened again, the chart is still one the call can change.
+  const again = WasmPresentation.fromBytes(deck.toBytes());
+  again.replaceChartData(1, ["x", "y"], ["Sales"], [[5, 6]]);
+  assert.equal(again.slideHidden(0), true);
+});
+
+check("xlsx dynamic arrays spill over their cells", () => {
+  const book = new WasmWorkbook();
+  [3, 1, 2].forEach((value, row) => book.setValue("Sheet1", `A${row + 1}`, value));
+  book.setSpillFormula("Sheet1", "C1", "SORT(A1:A3)");
+  book.recalculate();
+  assert.deepEqual([1, 2, 3].map((row) => book.getValue("Sheet1", `C${row}`)), [1, 2, 3]);
+  assert.throws(() => book.setSpillFormula("Sheet1", "E1", "SORT("), Error);
+  assert.throws(() => book.setSpillFormula("Nope", "E1", "SORT(A1:A3)"), refusal(/no sheet/));
+  assert.deepEqual([1, 2, 3].map((row) => WasmWorkbook.fromBytes(book.toBytes()).getValue("Sheet1", `C${row}`)), [1, 2, 3]);
+});
+
 // A Word file with one page of 22 inches by 22 inches (the largest Word draws), built by hand: a zip of stored
 // parts. At 600 dpi its image would be about 700 MB, which the module must refuse by name, not try to allocate.
 function storedZip(parts) {

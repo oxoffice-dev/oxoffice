@@ -3,8 +3,10 @@
 //! Rendering uses the bundled fonts only: a browser has no system fonts, and
 //! the same presentation gives the same PDF and images everywhere.
 
+use js_sys::Array;
 #[cfg(feature = "render")]
-use js_sys::{Array, Uint8Array};
+use js_sys::Uint8Array;
+use oxoffice_wasm_support::chart_series;
 use wasm_bindgen::prelude::*;
 
 /// A PowerPoint-compatible presentation that can be opened, edited, and saved.
@@ -119,6 +121,120 @@ impl WasmPresentation {
     #[wasm_bindgen(js_name = "replaceText")]
     pub fn replace_text(&mut self, placeholder: &str, value: &str) -> u32 {
         self.inner.replace_text(placeholder, value) as u32
+    }
+
+    /// Adds a chart to a slide: `kind` is `"bar"`, `"line"`, `"pie"`,
+    /// `"doughnut"`, `"area"` or `"radar"`, the data is the categories and,
+    /// for each series, its name and its values (`values[series][category]`),
+    /// and the position and size are in inches. The chart is a live one, with
+    /// its data in an embedded workbook, as PowerPoint makes it.
+    #[wasm_bindgen(js_name = "addChart")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_chart(
+        &mut self,
+        slide_index: u32,
+        kind: &str,
+        categories: Vec<String>,
+        names: Vec<String>,
+        #[wasm_bindgen(unchecked_param_type = "number[][]")] values: &Array,
+        left: f64,
+        top: f64,
+        width: f64,
+        height: f64,
+    ) -> Result<(), JsValue> {
+        let kind = match kind {
+            "bar" => oxoffice_pptx::ChartKind::Bar,
+            "line" => oxoffice_pptx::ChartKind::Line,
+            "pie" => oxoffice_pptx::ChartKind::Pie,
+            "doughnut" => oxoffice_pptx::ChartKind::Doughnut,
+            "area" => oxoffice_pptx::ChartKind::Area,
+            "radar" => oxoffice_pptx::ChartKind::Radar,
+            other => {
+                return Err(js_error(format!(
+                    "a chart is \"bar\", \"line\", \"pie\", \"doughnut\", \"area\" or \"radar\", not \"{other}\""
+                )));
+            }
+        };
+        let series = chart_series(&categories, names, values)?;
+        check_box(left, top, width, height)?;
+        let inches = oxoffice_pptx::Emu::from_inches;
+        let data = oxoffice_pptx::ChartData {
+            categories,
+            series,
+            ..Default::default()
+        };
+        self.inner
+            .add_chart(
+                slide_index as usize,
+                kind,
+                inches(left),
+                inches(top),
+                inches(width),
+                inches(height),
+                &data,
+            )
+            .map(|_| ())
+            .map_err(to_js_error)
+    }
+
+    /// Replaces the data of the first chart of a slide (categories, and for
+    /// each series its name and its values), keeping its formatting.
+    #[wasm_bindgen(js_name = "replaceChartData")]
+    pub fn replace_chart_data(
+        &mut self,
+        slide_index: u32,
+        categories: Vec<String>,
+        names: Vec<String>,
+        #[wasm_bindgen(unchecked_param_type = "number[][]")] values: &Array,
+    ) -> Result<(), JsValue> {
+        let series = chart_series(&categories, names, values)?;
+        let slide = self
+            .inner
+            .slide(slide_index as usize)
+            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))?;
+        // The facade addresses a chart by the id of its shape: the first graphic frame that is a chart.
+        let found = slide
+            .shapes()
+            .filter(|shape| shape.kind() == oxoffice_pptx::ShapeKind::GraphicFrame)
+            .filter_map(|shape| shape.non_visual_id())
+            .find(|id| self.inner.chart_data(slide_index as usize, *id).is_ok());
+        let id = found.ok_or_else(|| js_error(format!("the slide {slide_index} has no chart")))?;
+        let (_, mut data) = self
+            .inner
+            .chart_data(slide_index as usize, id)
+            .map_err(to_js_error)?;
+        data.categories = categories;
+        data.series = series;
+        self.inner
+            .replace_chart_data(slide_index as usize, id, &data)
+            .map_err(to_js_error)
+    }
+
+    /// Moves a slide to a new position, both 0-based.
+    #[wasm_bindgen(js_name = "moveSlide")]
+    pub fn move_slide(&mut self, from: u32, to: u32) -> Result<(), JsValue> {
+        self.inner
+            .move_slide(from as usize, to as usize)
+            .map_err(to_js_error)
+    }
+
+    /// Hides a slide from the slideshow, or shows it again.
+    #[wasm_bindgen(js_name = "setSlideHidden")]
+    pub fn set_slide_hidden(&mut self, slide_index: u32, hidden: bool) -> Result<(), JsValue> {
+        self.inner
+            .slide_mut(slide_index as usize)
+            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))?
+            .set_hidden(hidden);
+        Ok(())
+    }
+
+    /// Whether a slide is hidden from the slideshow.
+    #[wasm_bindgen(js_name = "slideHidden")]
+    pub fn slide_hidden(&self, slide_index: u32) -> Result<bool, JsValue> {
+        self.inner
+            .slide(slide_index as usize)
+            .map(|slide| slide.hidden())
+            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))
     }
 
     /// Returns the text of one slide, 0-based.
@@ -247,6 +363,31 @@ fn need_fonts() -> Result<(), JsValue> {
 
 /// The farthest, in inches, a text box may be placed or sized.
 const MAX_INCHES: f64 = 1000.0;
+
+/// A position and a size in inches that are finite, at most `MAX_INCHES` and not negative as a size.
+fn check_box(left: f64, top: f64, width: f64, height: f64) -> Result<(), JsValue> {
+    for (name, value) in [
+        ("left", left),
+        ("top", top),
+        ("width", width),
+        ("height", height),
+    ] {
+        if !value.is_finite() || value.abs() > MAX_INCHES {
+            return Err(js_error(format!(
+                "the {name} of a chart is a number of inches between -{MAX_INCHES} and {MAX_INCHES}, not {}",
+                show_number(value)
+            )));
+        }
+    }
+    if width <= 0.0 || height <= 0.0 {
+        return Err(js_error(format!(
+            "the width and the height of a chart are above 0, not {} and {}",
+            show_number(width),
+            show_number(height)
+        )));
+    }
+    Ok(())
+}
 
 /// A number as JavaScript writes it (`Infinity`, not `inf`).
 fn show_number(value: f64) -> String {

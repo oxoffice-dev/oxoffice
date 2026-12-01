@@ -104,6 +104,25 @@ impl WasmWorkbook {
             .map_err(to_js_error)
     }
 
+    /// Write a dynamic array formula that spills from a cell, as Excel 365
+    /// writes `SORT`, `FILTER`, `UNIQUE` or `GROUPBY`: `"SORT(A2:A10)"`. The
+    /// cells it spills over must be empty; `recalculate` fills them.
+    #[wasm_bindgen(js_name = "setSpillFormula")]
+    pub fn set_spill_formula(
+        &mut self,
+        sheet: &str,
+        cell: &str,
+        formula: &str,
+    ) -> Result<(), JsValue> {
+        let options = FormulaOptions {
+            spill: Some(oxoffice_xlsx::Spill::Anchor),
+            ..FormulaOptions::default()
+        };
+        self.sheet_mut(sheet)?
+            .set_formula(cell, formula, options)
+            .map_err(to_js_error)
+    }
+
     /// Read the value of a cell: a number, a text, a boolean, or `null` when
     /// it is empty. A formula gives its last calculated value (see
     /// `recalculate`); an error value gives its code, such as `"#DIV/0!"`.

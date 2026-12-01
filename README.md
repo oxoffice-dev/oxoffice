@@ -47,6 +47,7 @@
 | 🟢 conda | `pixi global install -c https://prefix.dev/hadim/oxoffice -c conda-forge oxoffice` |
 | 📦 GitHub release | binaries, wheels and checksums on the [releases page](https://github.com/oxoffice-dev/oxoffice/releases) |
 | 🦀 Rust | `oxoffice-docx = { git = "https://github.com/oxoffice-dev/oxoffice", tag = "v0.1.0" }` |
+| 🟨 JavaScript | `npm install https://github.com/oxoffice-dev/oxoffice/releases/download/v<version>/oxoffice-<version>.tgz`, see [JavaScript](#javascript) |
 
 The installers and the Python channels all give you the `oxoffice` command, and the Python channels also give
 you the `oxoffice` package. Every release ships `SHA256SUMS`, an SBOM and a signed build provenance: check any
@@ -101,6 +102,37 @@ let mut doc = Document::new();
 doc.add_paragraph("Hello from Rust");
 doc.save("hello.docx")?;
 ```
+
+### JavaScript
+
+Word, PowerPoint and Excel files in the browser and in Node.js, from WebAssembly built from the same code, with nothing
+uploaded anywhere. **[Try it in your browser](https://oxoffice-dev.github.io/oxoffice/)** (it goes live with the first release
+that carries the package): load a sample or a file, see it, and run the calls that change it.
+
+Each release attaches the package as `oxoffice-<version>.tgz`; install it by that URL with npm, pnpm, yarn or bun (it is
+not published to npm):
+
+```bash
+npm install https://github.com/oxoffice-dev/oxoffice/releases/download/v<version>/oxoffice-<version>.tgz
+```
+
+```js
+import init, { WasmDocument } from "oxoffice/docx";
+import { loadFonts } from "oxoffice/fonts";
+
+await init();
+const doc = new WasmDocument();
+doc.addHeading("Quarterly report", 1);
+doc.addParagraph("Revenue grew by 12 %.");
+
+await loadFonts(); // the fonts a render needs, loaded once
+const pdf = doc.toPdf(); // a Uint8Array
+```
+
+`oxoffice/docx`, `oxoffice/pptx` and `oxoffice/xlsx` are separate modules, loaded when imported. A page cannot import
+the package from a release URL (release assets send no CORS headers), so a page bundles it or serves the files itself,
+as the demo does; importing from a CDN has to wait for an npm publish. The package's own
+[README](scripts/js_package/README.md) has the API for each format and the notes for Vite.
 
 ## 🧰 What it does
 

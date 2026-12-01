@@ -95,11 +95,55 @@ const pdf = book.toPdf();
 const pngs = book.renderAllPages(96);
 ```
 
+## Review, charts and the render view
+
+Word, PowerPoint and Excel have calls beyond editing a text. They are as thin as the others: an error is an `Error`
+with the library's message, the lists are bounded, and nothing reads a clock (a date is an argument, as an RFC 3339
+text such as `new Date().toISOString()`).
+
+```js
+// Word: compare, comment, accept, reject.
+const edited = WasmDocument.fromBytes(doc.toBytes()); // a copy to change
+edited.replacePlaceholder("10 euros", "12 euros");
+doc.compare(edited, "Reviewer", new Date().toISOString()); // the differences, word by word, as tracked changes
+doc.revisions(); // [{ id, author, kind: "insertion", text }, ...]; kind is a name the command line and Python use too:
+                 // insertion, deletion, move_from, move_to, run_property_change... cell_deletion
+doc.addComment("12 euros", "Is this agreed?", "Alex", new Date().toISOString()); // on the first occurrence of the text
+doc.comments(); // [{ id, author, text, anchor }, ...], anchor is the text the comment sits on
+doc.acceptAll(); // or doc.rejectAll(); both give the number of changes settled
+
+// Word: the data of the charts of the document (`charts()` lists them in order), formatting kept.
+doc.charts(); // [{ categories, series: [{ name, values }] }, ...]
+doc.replaceChartData(0, ["Q1", "Q2"], ["Sales"], [[1, 2]]); // chart, categories, series names, values[series][category]
+
+// PowerPoint: a chart on a slide, its data, the order of the slides, a hidden slide.
+deck.addChart(0, "bar", ["Q1", "Q2"], ["Sales"], [[1, 2]], 1, 1.5, 6, 4); // slide, kind, data, left, top, width, height (inches)
+deck.replaceChartData(0, ["Q1", "Q2", "Q3"], ["Sales"], [[1, 2, 3]]); // the first chart of slide 0
+deck.moveSlide(3, 1);
+deck.setSlideHidden(1, true); // deck.slideHidden(1) reads it
+
+// Excel: a dynamic array formula that spills over its cells (SORT, FILTER, UNIQUE, GROUPBY).
+book.setSpillFormula("Sheet1", "C1", "SORT(A1:A10)");
+book.recalculate();
+```
+
+**What a render draws.** The render calls of a Word document (`toPdf`, `pageCount`, `renderPage`, `renderAllPages`)
+show the document as if every tracked change were accepted, as every other surface of the library does. To draw the
+changes, ask for the tracked view: `doc.setRevisionView("tracked")` (back with `"accepted"`; `doc.revisionView()` reads
+it), and choose how they look with `doc.setRevisionStyle("plain")` (insertions underlined, deletions struck through, in
+the colour of the text, the default) or `"legal"` (insertions blue and double underlined, deletions red and struck
+through, a change bar in each one's colour). The tracked view lays the document out again for each render call, where
+the accepted view is cached: on a long document, draw the pages you need. Comments are not drawn; `comments()` lists
+them.
+
 ## In a browser
 
 A bundler such as Vite finds the `.wasm` files and the fonts by URLs the modules build from their own; with Vite,
 leave the package out of dependency pre-bundling (`optimizeDeps: { exclude: ["oxoffice"] }`). From a page with no
-bundler, import the modules from a URL that sends CORS headers, such as the versioned build on the project's GitHub
-Pages site. The fonts are fetched from the same place as the `fonts/index.js` module.
+bundler, unpack the tarball (`tar -xzf oxoffice-@VERSION@.tgz`) and serve its `package` folder with your page: the
+modules import from there with a plain `import("./oxoffice/docx/index.js")`, and the fonts are fetched from the same
+place as the `fonts/index.js` module. The release URL itself cannot be imported by a page, release assets send no CORS
+headers. The [demo page](https://oxoffice-dev.github.io/oxoffice/) is built that way: its
+[source](https://github.com/oxoffice-dev/oxoffice/tree/main/site) is a small example of a page with no bundler.
 
 Licence: MIT. See LICENSE and NOTICE; the fonts keep their own licences, in `fonts/`.

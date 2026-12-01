@@ -1,0 +1,46 @@
+name: JavaScript package tools
+description: >
+  wasm-bindgen of the version in Cargo.lock and binaryen's wasm-opt, the two tools scripts/build_js_package.py needs
+  (specs/2026-12-01-javascript-package-and-demo.md), each a release archive checked against a pinned SHA-256. The Rust
+  toolchain, with the wasm32-unknown-unknown target, comes from rust-toolchain.toml: run `rustup show
+  active-toolchain` before this.
+
+runs:
+  using: composite
+  steps:
+    # The command-line tool must be the version of the crate in the lock file (wasm-bindgen refuses a module written
+    # by another one), and a prebuilt binary is only trusted by its checksum: the version and the checksum are
+    # pinned here, and a bump of the crate in Cargo.lock fails this step until both are updated together.
+    - name: Install wasm-bindgen
+      shell: bash
+      env:
+        WASM_BINDGEN: 0.2.126
+        SHA256: 064948d58e2d6c0a745216477a639ba696216d6309aaa902939d1b865b1d869d
+      run: |
+        locked="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, "", $0); print; exit }' Cargo.lock)"
+        if [ "$locked" != "$WASM_BINDGEN" ]; then
+          echo "::error::Cargo.lock has wasm-bindgen $locked, .github/actions/js-tools pins $WASM_BINDGEN: update the version and the SHA-256 of wasm-bindgen-$locked-x86_64-unknown-linux-musl.tar.gz there"
+          exit 1
+        fi
+        archive="wasm-bindgen-$WASM_BINDGEN-x86_64-unknown-linux-musl.tar.gz"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN/$archive"
+        echo "$SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+        mkdir -p "$RUNNER_TEMP/wasm-bindgen"
+        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/wasm-bindgen"
+        echo "$RUNNER_TEMP/wasm-bindgen/wasm-bindgen-$WASM_BINDGEN-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/wasm-bindgen/wasm-bindgen-$WASM_BINDGEN-x86_64-unknown-linux-musl/wasm-bindgen" --version
+    # Binaryen from its GitHub release, the version the sizes and budgets of the spec were measured with
+    # (WASM_OPT_VERSION of scripts/build_js_package.py), checked against its published checksum.
+    - name: Install wasm-opt (binaryen 132)
+      shell: bash
+      env:
+        BINARYEN: version_132
+        SHA256: 195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572
+      run: |
+        archive="binaryen-$BINARYEN-x86_64-linux.tar.gz"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/$archive"
+        echo "$SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+        mkdir -p "$RUNNER_TEMP/binaryen"
+        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/binaryen"
+        echo "$RUNNER_TEMP/binaryen/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/binaryen/binaryen-$BINARYEN/bin/wasm-opt" --version
