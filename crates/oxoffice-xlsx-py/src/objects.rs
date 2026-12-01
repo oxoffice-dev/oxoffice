@@ -231,7 +231,7 @@ impl<'py> IntoPyObject<'py> for StyleValue {
 #[pymethods]
 impl PyConditionalFormat {
     /// What the rule changes, `{"bold": True, "fill": "FFC7CE"}`: only the
-    /// parts it sets.
+    /// parts it sets, under the names `add_conditional_format` takes.
     #[getter]
     fn style<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(py);
@@ -358,6 +358,14 @@ impl From<&ConditionalFormat> for PyConditionalFormat {
         for (key, text) in [
             ("font_color", &style.font_color),
             ("fill", &style.fill),
+            ("border_left", &style.border_left),
+            ("border_left_color", &style.border_left_color),
+            ("border_right", &style.border_right),
+            ("border_right_color", &style.border_right_color),
+            ("border_top", &style.border_top),
+            ("border_top_color", &style.border_top_color),
+            ("border_bottom", &style.border_bottom),
+            ("border_bottom_color", &style.border_bottom_color),
             ("number_format", &style.number_format),
         ] {
             if let Some(text) = text {

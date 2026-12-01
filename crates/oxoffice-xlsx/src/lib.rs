@@ -132,7 +132,7 @@ use thiserror::Error;
 
 pub use cell::{Cell, CellError, FormulaKind, Value};
 pub use comments::{Comment, CommentKind, Reply};
-pub use cond_format::{ConditionalFormat, Rule, TextMatch};
+pub use cond_format::{ConditionalFormat, ConditionalFormatOptions, Rule, TextMatch};
 pub use csv_import::CsvImport;
 pub use diff::{
     Align, CellChange, CellChangeKind, CommentChange, CommentChangeKind, Diff, DiffOptions,
@@ -146,6 +146,7 @@ pub use filter::{
     Target,
 };
 pub use format::{StylePart, StylePatch};
+pub use grid_ops::CopyRowsOptions;
 pub use hyperlinks::Hyperlink;
 pub use layout::{Autofit, AutofitOptions, AutofitRows, Merged, Panes};
 pub use names::{DefinedName, NameOptions, NameScope};

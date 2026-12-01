@@ -89,7 +89,7 @@ fn child_bytes<'b>(bytes: &'b [u8], index: &SheetIndex, name: &str) -> Option<&'
 }
 
 /// The spans of `cols` that have a style.
-fn styles_of(cols: &Element) -> Vec<(u32, u32, u32)> {
+pub(super) fn styles_of(cols: &Element) -> Vec<(u32, u32, u32)> {
     cols.elements_named("col")
         .filter_map(|col| {
             let style = col.tag.u32("style").filter(|style| *style != 0)?;

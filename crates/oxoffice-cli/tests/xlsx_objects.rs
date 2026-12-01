@@ -66,7 +66,7 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
           {"table_total": "Sales", "column": "Quantity", "function": "average"},
           {"validation": "D2:D9", "type": "whole", "between": [0, 500], "error_title": "Range"},
           {"conditional_format": "B2:B3", "rule": "cellIs", "operator": "lessThan",
-           "value": "0", "style": {"bold": true, "fill": "FFC7CE",
+           "value": "0", "stop_if_true": true, "style": {"bold": true, "fill": "FFC7CE",
                                    "border_bottom": "thin", "border_bottom_color": "C00000"}},
           {"conditional_format": "B2:B3", "rule": "iconSet", "icons": "3Arrows", "thresholds": [40, 70]},
           {"conditional_format": "B2:B3", "rule": "colorScale", "colors": ["63BE7B", "FFFFFF", "F8696B"],
@@ -108,6 +108,8 @@ fn names_tables_validations_and_formats_are_written_from_the_edit_map_and_listed
     assert_eq!(objects["conditional_formats"][1]["icons"], "3Arrows");
     assert_eq!(objects["conditional_formats"][1]["thresholds"][1], "70");
     assert_eq!(objects["conditional_formats"][0]["style"]["fill"], "FFC7CE");
+    assert_eq!(objects["conditional_formats"][0]["stop_if_true"], true);
+    assert_eq!(objects["conditional_formats"][1]["stop_if_true"], false);
     let scale = &objects["conditional_formats"][2];
     assert_eq!(
         (&scale["threshold_type"], &scale["thresholds"]),

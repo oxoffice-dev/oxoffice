@@ -9,7 +9,8 @@
 //! position with `at`), `rename_sheet`, `remove_sheet`, `move_sheet` (to a
 //! position with `to`) and `sheet_state`; and the grid of a sheet:
 //! `insert_rows`, `delete_rows`, `insert_columns` and `delete_columns` (`"5:6"`,
-//! `"C:D"`); and the sheet the workbook opens on, `active_sheet`. An entry names the sheet it edits with `sheet`, a
+//! `"C:D"`), and `copy_rows` (rows copied as a block, `"to"` the first row
+//! of the copy); and the sheet the workbook opens on, `active_sheet`. An entry names the sheet it edits with `sheet`, a
 //! name or a number from 1; without it, it edits the sheet of the entry
 //! before it, and the first entry the first visible worksheet. A refusal
 //! names the entry, counted from 0.
@@ -122,6 +123,8 @@ enum Operation {
     Setup(crate::sheet_setup::SetupOp),
     /// The style of a cell given to other cells.
     CopyStyle(crate::style_copy::CopyStyle),
+    /// Rows copied as a block.
+    CopyRows(crate::copy_rows::CopyRows),
 }
 
 /// What an entry does to the rows or columns it names.
@@ -260,6 +263,12 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
             operation: Operation::CopyStyle(operation),
         });
     }
+    if let Some(operation) = crate::copy_rows::parse(entry)? {
+        return Ok(Edit {
+            sheet: entry_sheet()?,
+            operation: Operation::CopyRows(operation),
+        });
+    }
     let named: Vec<&str> = OPERATIONS
         .into_iter()
         .filter(|key| entry.contains_key(*key))
@@ -267,7 +276,7 @@ fn parse_entry(entry: &Value) -> std::result::Result<Edit, String> {
     let (operation, allowed): (Operation, &[&str]) = match named.as_slice() {
         [] => {
             return Err(
-                "an entry names its operation: a cell and its value, formula, date or rich_text; a range and its style, number_format or clear; copy_style and its to; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, freeze, or insert_rows, delete_rows, insert_columns, delete_columns"
+                "an entry names its operation: a cell and its value, formula, date or rich_text; a range and its style, number_format or clear; copy_style and its to; add_sheet, rename_sheet, remove_sheet, move_sheet, sheet_state, columns and width, rows and height, freeze, or insert_rows, delete_rows, insert_columns, delete_columns, copy_rows and its to"
                     .to_owned(),
             );
         }
@@ -974,6 +983,7 @@ pub(crate) fn apply(workbook: &mut Workbook, edits: &[Edit]) -> Result<()> {
                     Operation::Sort(sort) => sort.apply(&mut sheet),
                     Operation::Setup(setup) => setup.apply(&mut sheet),
                     Operation::CopyStyle(copy) => copy.apply(&mut sheet),
+                    Operation::CopyRows(copy) => copy.apply(&mut sheet),
                     _ => unreachable!("a sheet's own operations are made above"),
                 }
                 .map_err(|e| refused(e.to_string()))?;

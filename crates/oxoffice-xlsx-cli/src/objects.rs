@@ -7,8 +7,9 @@ use std::path::Path;
 
 use oxoffice_cli_support::json_envelope;
 use oxoffice_xlsx::{
-    ConditionalFormat, DefinedName, ErrorStyle, NameOptions, NameScope, Operator, Rule, StylePatch,
-    Table, TableOptions, TextMatch, Validation, ValidationKind, Workbook,
+    ConditionalFormat, ConditionalFormatOptions, DefinedName, ErrorStyle, NameOptions, NameScope,
+    Operator, Rule, StylePatch, Table, TableOptions, TextMatch, Validation, ValidationKind,
+    Workbook,
 };
 use serde_json::{Map, Value, json};
 
@@ -92,6 +93,7 @@ pub(crate) enum ObjectOp {
         range: String,
         rule: Rule,
         style: Box<StylePatch>,
+        options: ConditionalFormatOptions,
     },
     RemoveConditionalFormat {
         range: String,
@@ -357,7 +359,7 @@ fn allowed(operation: &str, rule: Option<&str>) -> Vec<&'static str> {
         ]),
         "remove_conditional_format" => keys.push("priority"),
         "conditional_format" => {
-            keys.extend(["rule", "style"]);
+            keys.extend(["rule", "style", "stop_if_true"]);
             keys.extend(match rule {
                 Some("cellIs") => &["operator", "value", "value2"][..],
                 Some("expression") => &["formula"][..],
@@ -478,6 +480,9 @@ pub(crate) fn parse(
             range: text(entry, "conditional_format")?,
             rule: conditional_rule(entry)?,
             style: Box::new(style(entry)?),
+            options: ConditionalFormatOptions {
+                stop_if_true: flag(entry, "stop_if_true", false)?,
+            },
         },
         _ => ObjectOp::RemoveConditionalFormat {
             range: text(entry, "remove_conditional_format")?,
@@ -554,8 +559,13 @@ impl ObjectOp {
             ObjectOp::RemoveTable(name) => sheet.remove_table(name),
             ObjectOp::SetValidation { range, rule } => sheet.set_validation(range, rule.clone()),
             ObjectOp::RemoveValidation(range) => sheet.remove_validation(range),
-            ObjectOp::AddConditionalFormat { range, rule, style } => {
-                sheet.add_conditional_format(range, rule.clone(), (**style).clone())
+            ObjectOp::AddConditionalFormat {
+                range,
+                rule,
+                style,
+                options,
+            } => {
+                sheet.add_conditional_format_with(range, rule.clone(), (**style).clone(), *options)
             }
             ObjectOp::RemoveConditionalFormat { range, priority } => {
                 sheet.remove_conditional_format(range, *priority)
@@ -677,6 +687,14 @@ pub fn conditional_format(format: &ConditionalFormat) -> Value {
             "strike": style.strike,
             "font_color": style.font_color,
             "fill": style.fill,
+            "border_left": style.border_left,
+            "border_left_color": style.border_left_color,
+            "border_right": style.border_right,
+            "border_right_color": style.border_right_color,
+            "border_top": style.border_top,
+            "border_top_color": style.border_top_color,
+            "border_bottom": style.border_bottom,
+            "border_bottom_color": style.border_bottom_color,
             "number_format": style.number_format,
         }),
     );

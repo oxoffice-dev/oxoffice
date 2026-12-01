@@ -22,8 +22,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
 use oxoffice_xlsx::{
-    Clear, CsvImport, CsvOptions, Error, HeaderFooterPatch, MAX_BULK_CELLS, Orientation,
-    PageSetupPatch, SaveOptions, StylePart, StylePatch, Target,
+    Clear, ConditionalFormatOptions, CopyRowsOptions, CsvImport, CsvOptions, Error,
+    HeaderFooterPatch, MAX_BULK_CELLS, Orientation, PageSetupPatch, SaveOptions, StylePart,
+    StylePatch, Target,
 };
 
 use crate::cell::{PyCell, PyComment, Values};
@@ -1134,6 +1135,23 @@ impl PyWorksheet {
     /// reference follows; the new rows take the formats of the row above.
     fn insert_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.insert_rows(rows))
+    }
+
+    /// Copies the rows `rows` (`"5:9"`) as a block to the row `to` (`"20"`, A1
+    /// text): inserted before it as `insert_rows` inserts, or written over the
+    /// rows from it with `insert=False`; `contents=False` copies the formats
+    /// only (rows written over keep their values and formulas).
+    #[pyo3(signature = (rows, to, *, insert = true, contents = true))]
+    fn copy_rows(
+        &self,
+        py: Python<'_>,
+        rows: &str,
+        to: &str,
+        insert: bool,
+        contents: bool,
+    ) -> PyResult<()> {
+        let options = CopyRowsOptions { insert, contents };
+        self.edit(py, |sheet| sheet.copy_rows(rows, to, options))
     }
 
     /// Deletes the rows `rows` names; references to them become `#REF!`.
@@ -2436,7 +2454,8 @@ impl PyWorksheet {
     /// `bottom`), `aboveAverage` (`below`, `equal`), `colorScale` (`colors`,
     /// `thresholds`, `threshold_type`), `dataBar` (`color`, `thresholds`,
     /// `threshold_type`) or `iconSet` (`icons`, `thresholds`,
-    /// `threshold_type`, `reverse`, `show_value`); the style parts say what it changes.
+    /// `threshold_type`, `reverse`, `show_value`); the style parts say what it changes,
+    /// and `stop_if_true` stops the rules after it where it holds.
     #[pyo3(signature = (
         range, rule, *, operator = None, value = None, value2 = None, formula = None,
         text = None, rank = 10, percent = false, bottom = false, below = false,
@@ -2446,7 +2465,7 @@ impl PyWorksheet {
         border = None, border_color = None, border_left = None, border_right = None,
         border_top = None, border_bottom = None, border_left_color = None,
         border_right_color = None, border_top_color = None, border_bottom_color = None,
-        number_format = None
+        number_format = None, stop_if_true = false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn add_conditional_format(
@@ -2488,6 +2507,7 @@ impl PyWorksheet {
         border_top_color: Option<String>,
         border_bottom_color: Option<String>,
         number_format: Option<String>,
+        stop_if_true: bool,
     ) -> PyResult<()> {
         let rule = objects::RuleArgs {
             rule,
@@ -2537,7 +2557,10 @@ impl PyWorksheet {
             },
             number_format,
         );
-        self.edit(py, |sheet| sheet.add_conditional_format(range, rule, style))
+        let options = ConditionalFormatOptions { stop_if_true };
+        self.edit(py, |sheet| {
+            sheet.add_conditional_format_with(range, rule, style, options)
+        })
     }
 
     /// Removes the conditional formats of exactly the cells of `range`, or

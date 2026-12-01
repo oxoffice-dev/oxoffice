@@ -44,7 +44,32 @@ def test_names_tables_validations_and_formats_are_written_and_read_back():
     assert '<border><bottom style="thin"><color rgb="FFC00000"/></bottom></border>' in styles
     cf = sheet.conditional_formats[0]
     assert (cf.range, cf.rule, cf.operator, cf.value, cf.priority) == ("B2:B3", "cellIs", "lessThan", "0", 1)
-    assert cf.style == {"bold": True, "fill": "FFC7CE"}
+    # Read as it was written, so that the rule can be written again from it.
+    assert cf.style == {
+        "bold": True,
+        "fill": "FFC7CE",
+        "border_bottom": "thin",
+        "border_bottom_color": "C00000",
+    }
+    wb2, ws2 = workbook()
+    ws2.add_conditional_format("B2:B3", cf.rule, operator=cf.operator, value=cf.value, **cf.style)
+    assert ws2.conditional_formats[0].style == cf.style
+
+
+def test_stop_if_true_is_written_and_refused_for_the_rules_that_cannot_stop():
+    wb, ws = workbook()
+    ws.add_conditional_format("B2:B3", "cellIs", operator="lessThan", value=0, fill="D9D9D9", stop_if_true=True)
+    ws.add_conditional_format("B2:B3", "cellIs", operator="greaterThan", value=100, fill="C6EFCE")
+    stopping, plain = oxlsx.Workbook.from_bytes(wb.to_bytes()).sheet("Data").conditional_formats
+    assert (stopping.stop_if_true, plain.stop_if_true) == (True, False)
+    for rule, options in [
+        ("colorScale", {"colors": ["FFFFFF", "F8696B"]}),
+        ("dataBar", {"color": "8EA9DB"}),
+        ("iconSet", {"icons": "3Arrows"}),
+    ]:
+        with pytest.raises(oxlsx.XlsxError, match="cannot stop the rules after them"):
+            ws.add_conditional_format("B2:B3", rule, stop_if_true=True, **options)
+    assert len(ws.conditional_formats) == 2
 
 
 def test_each_refusal_raises_its_error_class():

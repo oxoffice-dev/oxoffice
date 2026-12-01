@@ -134,3 +134,4 @@ dependency bumps and documentation.
 | 2026-12-01 | [A JavaScript package at every release, and a web demo](2026-12-01-javascript-package-and-demo.md) | accepted |
 | 2026-12-01 | [Workbooks: compact style records, `Style.to_dict()` and `copy_style` from a range](2026-12-01-xlsx-style-records.md) | accepted |
 | 2026-12-01 | [The JavaScript checks of CI: two builds side by side](2026-12-01-parallel-javascript-builds.md) | accepted |
+| 2026-12-01 | [Workbooks: copy rows like a block, and write stop_if_true on conditional formats](2026-12-01-xlsx-copy-rows.md) | accepted |

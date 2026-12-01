@@ -1,6 +1,7 @@
 //! `oxoffice xlsx insert-rows`, `delete-rows`, `insert-columns` and
 //! `delete-columns` change the grid of a sheet, every reference following,
-//! and so does `edit`; a refusal writes nothing.
+//! and so does `edit`; `copy-rows` (and the `copy_rows` entry) copies rows as
+//! a block; a refusal writes nothing.
 
 use std::fs;
 use std::path::PathBuf;
@@ -125,6 +126,69 @@ fn an_edit_map_inserts_and_deletes_rows_and_columns() {
     assert!(edited.status.success(), "{}", stderr(&edited));
     // The cell with the formula went with the first row.
     assert!(formulas(&out).is_empty());
+}
+
+#[test]
+fn rows_are_copied_by_the_command_and_by_an_edit_map_entry_and_a_refusal_writes_nothing() {
+    let dir = scratch("copy");
+    let path = |name: &str| dir.join(name);
+    let edit = |input: &str, output: &str, map: Value| {
+        let file = path("map.json");
+        fs::write(&file, map.to_string()).unwrap();
+        let out = oxoffice(&[
+            "edit",
+            path(input).to_str().unwrap(),
+            "--map",
+            file.to_str().unwrap(),
+            "-o",
+            path(output).to_str().unwrap(),
+        ]);
+        assert!(out.status.success(), "{}", stderr(&out));
+    };
+    let new = oxoffice(&["new", "-o", path("0.xlsx").to_str().unwrap()]);
+    assert!(new.status.success(), "{}", stderr(&new));
+    edit(
+        "0.xlsx",
+        "1.xlsx",
+        json!([
+            {"cell": "A1", "value": 2}, {"cell": "B1", "formula": "A1*2"},
+            {"cell": "A2", "value": 5}, {"cell": "B2", "formula": "A2*2"},
+            {"cell": "B3", "formula": "A1+1"},
+        ]),
+    );
+    let copy = |input: &str, to: &str, flags: &[&str], output: &str| {
+        let (input, output) = (path(input), path(output));
+        let mut args = vec!["copy-rows", input.to_str().unwrap(), "1:2", "--to", to];
+        args.extend(flags);
+        args.extend(["-o", output.to_str().unwrap()]);
+        oxoffice(&args)
+    };
+    // Inserted before row 3: the copy of rows 1 and 2, then the old row 3 pushed down.
+    let inserted = copy("1.xlsx", "3", &[], "2.xlsx");
+    assert!(inserted.status.success(), "{}", stderr(&inserted));
+    assert_eq!(
+        formulas(&path("2.xlsx")),
+        ["B1=A1*2", "B2=A2*2", "B3=A3*2", "B4=A4*2", "B5=A1+1"]
+    );
+    // Written over rows 3 and 4, formats only: the formula there stays.
+    let formats = copy("1.xlsx", "3", &["--overwrite", "--formats-only"], "3.xlsx");
+    assert!(formats.status.success(), "{}", stderr(&formats));
+    assert_eq!(formulas(&path("3.xlsx")), ["B1=A1*2", "B2=A2*2", "B3=A1+1"]);
+    // The same as an entry of the edit map, on a numbered sheet, with contents.
+    edit(
+        "1.xlsx",
+        "4.xlsx",
+        json!([{"sheet": 1, "copy_rows": "1:2", "to": "3", "insert": false}]),
+    );
+    assert_eq!(
+        formulas(&path("4.xlsx")),
+        ["B1=A1*2", "B2=A2*2", "B3=A3*2", "B4=A4*2"]
+    );
+    // Refused: rows to overwrite that overlap the rows copied, and nothing is written.
+    let refused = copy("1.xlsx", "2", &["--overwrite"], "5.xlsx");
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("overlap"), "{}", stderr(&refused));
+    assert!(!path("5.xlsx").exists());
 }
 
 #[test]

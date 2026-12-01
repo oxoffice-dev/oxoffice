@@ -94,7 +94,8 @@ crates/
                          assets/default/, sheets added, renamed, removed,
                          moved, hidden and shown (every reference following,
                          driven by the registry of holders, holders.toml),
-                         rows and columns inserted and deleted (grid_ops.rs),
+                         rows and columns inserted and deleted (grid_ops/),
+                         rows copied as a block (grid_ops/copy_rows.rs),
                          column widths, row heights and frozen panes
   oxoffice-xlsx-cli      the `oxoffice xlsx` commands (library)
   oxoffice-xlsx-py       the `oxoffice.xlsx` bindings (library)
@@ -208,6 +209,11 @@ workbook: the workbook part read at open; a sheet indexed at its first read
   (`vml`), pivot tables, charts, names (a relative reference of a name is an
   offset and stays), links. The geometry (a cell, an area, the row before a
   row, which cells read alike) is the formula crate's `GridChange`.
+  Rows copied as a block (`copy_rows`) plan the insertion as above, then
+  plan the copy on the sheet as that plan leaves it (the target rows built
+  from the source rows, formulas moved as `sort` moves them, the merges,
+  validations and conditional formats that cover the source rows extended
+  over the copy), and write both in one commit.
   new workbook: Workbook::new assembles a package from text files and the
   package writer's sorted entries and fixed ZIP date give the same bytes
   every time
