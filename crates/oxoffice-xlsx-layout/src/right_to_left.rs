@@ -426,3 +426,290 @@ fn the_headings_and_gridlines_of_a_right_to_left_sheet_are_mirrored_with_it() {
     assert!((reach(&ltr).0 - 50.0).abs() < 0.01);
     assert!((reach(&rtl).1 - 562.0).abs() <= 1.0, "{:?}", reach(&rtl));
 }
+
+/// A layout of one sheet as it stands (Letter, default margins, no frame).
+fn laid(sheet: SheetInput) -> LayoutResult {
+    let input = WorkbookInput {
+        sheets: vec![sheet],
+        normal: Arc::new(crate::tests::blank_style()),
+        ..WorkbookInput::default()
+    };
+    let mut fonts = FontManager::new_deterministic().unwrap();
+    layout(&input, &mut fonts).unwrap()
+}
+
+fn columns(count: u32, width: f64) -> Vec<ColumnRecord> {
+    vec![ColumnRecord {
+        first: 0,
+        last: count - 1,
+        width: Some(width),
+        ..ColumnRecord::default()
+    }]
+}
+
+fn number(at: &str, value: f64) -> CellInput {
+    CellInput {
+        kind: ValueKind::Number,
+        number: Some(value),
+        ..cell(at, &value.to_string(), &style(|_| {}))
+    }
+}
+
+/// What a page draws: the rectangles of its images and of its paths, and the
+/// runs of text with where each starts, the translations of the groups added.
+type Shapes = (Vec<Rect>, Vec<Rect>, Vec<(String, f64)>);
+
+fn drawn_shapes(result: &LayoutResult, page: usize) -> Shapes {
+    let (mut images, mut paths, mut texts) = (Vec::new(), Vec::new(), Vec::new());
+    oxoffice_layout::walk(
+        &result.pages[page].elements,
+        &mut |element, to_page| match element {
+            PositionedElement::Image { rect, .. } => images.push(Rect {
+                x: rect.x + to_page.e,
+                ..*rect
+            }),
+            PositionedElement::Path(path) => {
+                if let Some(bounds) = path.path.bounds() {
+                    paths.push(Rect {
+                        x: bounds.x + to_page.e,
+                        ..bounds
+                    });
+                }
+            }
+            PositionedElement::Text(run) => {
+                texts.push((run.text.clone(), run.origin.x + to_page.e));
+            }
+            _ => {}
+        },
+    );
+    (images, paths, texts)
+}
+
+#[test]
+fn a_data_bar_an_icon_and_a_picture_are_mirrored_with_their_sheet_and_the_icon_clears_the_number() {
+    use oxoffice_xlsx_oxml::conditional::{
+        BarAxis, CfKind, CfRule, CfValue, Cfvo, ConditionalFormat, DataBar, IconSet,
+    };
+    use oxoffice_xlsx_oxml::drawing::{Anchor, EMU_PER_POINT, Marker, ObjectKind, Placement};
+    let cfvo = |value| Cfvo { value, gte: true };
+    let rule = |kind| CfRule {
+        kind,
+        priority: 1,
+        stop_if_true: false,
+        dxf: None,
+    };
+    let colour = |hex: &str| StyleColor {
+        rgb: Some(hex.to_owned()),
+        source: ColorSource::Rgb,
+        tint: 0.0,
+    };
+    let sheet = |right_to_left: bool| SheetInput {
+        name: "S".to_owned(),
+        columns: columns(4, COLUMN),
+        cells: vec![
+            number("A1", 10.0),
+            number("A2", 50.0),
+            number("B1", 10.0),
+            number("B2", 50.0),
+            number("B3", 90.0),
+        ],
+        conditional_formats: vec![
+            ConditionalFormat {
+                ranges: vec![CellRange::parse("A1:A2").unwrap()],
+                rules: vec![rule(CfKind::DataBar(Box::new(DataBar {
+                    min: cfvo(CfValue::Min),
+                    max: cfvo(CfValue::Max),
+                    color: colour("638EC6"),
+                    min_length: 10.0,
+                    max_length: 90.0,
+                    show_value: true,
+                    gradient: false,
+                    border: None,
+                    negative_fill: None,
+                    negative_border: None,
+                    axis: BarAxis::None,
+                    axis_color: None,
+                    // Starts from the right: in a left to right sheet that is
+                    // the cell's right edge; a mirrored sheet starts its bars
+                    // from the right anyway.
+                    right_to_left: true,
+                })))],
+            },
+            ConditionalFormat {
+                ranges: vec![CellRange::parse("B1:B3").unwrap()],
+                rules: vec![rule(CfKind::IconSet(IconSet {
+                    name: "3Arrows".to_owned(),
+                    values: vec![
+                        cfvo(CfValue::Percent(0.0)),
+                        cfvo(CfValue::Percent(33.0)),
+                        cfvo(CfValue::Percent(67.0)),
+                    ],
+                    reverse: false,
+                    show_value: true,
+                }))],
+            },
+        ],
+        drawings: vec![crate::input::DrawingInput {
+            anchor: Anchor {
+                placement: Placement::OneCell {
+                    from: Marker {
+                        column: 2,
+                        column_offset: 0.0,
+                        row: 5,
+                        row_offset: 0.0,
+                    },
+                    width: 40.0 * EMU_PER_POINT,
+                    height: 20.0 * EMU_PER_POINT,
+                },
+                edit_as: "oneCell".into(),
+                kind: ObjectKind::Picture {
+                    embed: "rId1".into(),
+                },
+                name: "Picture 1".into(),
+                prints: true,
+                hidden: false,
+                crop: [0.0; 4],
+                rotation: 0.0,
+                flip_horizontal: false,
+                flip_vertical: false,
+            },
+            content: crate::input::DrawingContent::Picture {
+                data: Arc::new(vec![0x89, b'P', b'N', b'G']),
+                content_type: "image/png".into(),
+            },
+        }],
+        right_to_left,
+        ..SheetInput::default()
+    };
+    let (plain, mirrored) = (laid(sheet(false)), laid(sheet(true)));
+    // The picture starts at the left of column C: C is 178 to 242 on the
+    // page, and 370 to 434 mirrored, where the picture is at its right end.
+    assert_eq!(drawn_shapes(&plain, 0).0[0].x, 178.0);
+    assert_eq!(drawn_shapes(&mirrored, 0).0[0].x, 434.0 - 40.0);
+    // The first bar ends two points before its cell's right edge: A is 50 to
+    // 114 on the page, and 498 to 562 mirrored.
+    let bar_end = |result: &LayoutResult| {
+        let mut ends = Vec::new();
+        oxoffice_layout::walk(&result.pages[0].elements, &mut |element, to_page| {
+            if let PositionedElement::FilledRect { rect, color } = element
+                && color.to_hex() == "638EC6"
+            {
+                ends.push(rect.x + rect.width + to_page.e);
+            }
+        });
+        ends[0]
+    };
+    assert_eq!(bar_end(&plain), 112.0);
+    assert_eq!(bar_end(&mirrored), 560.0);
+    // An icon stands clear of the number of its cell, on either sheet: it
+    // ends before the number starts (B is 114 to 178, or 434 to 498).
+    for (result, mirrored, from) in [(&plain, false, 114.0), (&mirrored, true, 434.0)] {
+        let (_, paths, texts) = drawn_shapes(result, 0);
+        let number = texts
+            .iter()
+            .find(|(text, x)| text == "10" && *x > from && *x < from + 64.0)
+            .unwrap();
+        let icons: Vec<&Rect> = paths
+            .iter()
+            .filter(|rect| rect.y < 66.0 && rect.x > from)
+            .collect();
+        assert!(!icons.is_empty(), "mirrored {mirrored}: an icon");
+        for icon in icons {
+            assert!(
+                icon.x + icon.width <= number.1 + 0.01,
+                "mirrored {mirrored}: {icon:?} {number:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn print_titles_repeat_on_the_right_of_the_body_of_a_mirrored_sheet() {
+    let sheet = |right_to_left: bool| {
+        let mut page_setup = crate::tests::blank_setup();
+        page_setup.print_titles = Some("S!$A:$A".into());
+        SheetInput {
+            name: "S".to_owned(),
+            columns: columns(4, 33.5),
+            cells: vec![
+                cell("A1", "titleA", &style(|_| {})),
+                cell("C1", "bodyC", &style(|_| {})),
+            ],
+            page_setup,
+            right_to_left,
+            ..SheetInput::default()
+        }
+    };
+    // Two 200 point columns fill a page: the second page holds the titles and C.
+    for (right_to_left, titles_right) in [(false, false), (true, true)] {
+        let result = laid(sheet(right_to_left));
+        let (_, _, texts) = drawn_shapes(&result, 1);
+        let at = |name: &str| texts.iter().find(|(text, _)| text == name).unwrap().1;
+        assert_eq!(at("titleA") > at("bodyC"), titles_right, "{texts:?}");
+    }
+}
+
+#[test]
+fn a_cell_forced_left_to_right_starts_at_the_left_even_with_arabic_letters() {
+    let forced = style(|s| s.alignment.reading_order = 1);
+    let context = style(|_| {});
+    let page = page(
+        vec![cell("A1", ARABIC, &forced), cell("A2", ARABIC, &context)],
+        &[],
+        false,
+        COLUMN,
+    );
+    // Forced left to right: the letters are still joined and ordered as
+    // Arabic, but the General text starts at the left (50 and 3 in).
+    let first = page.runs.iter().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    assert_eq!(first.level, Some(1));
+    assert_eq!(first.x, 53.0);
+    // The context order reads Arabic right to left: it ends at the right.
+    let second = page.runs.iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    assert!((second.x + second.width - 112.0).abs() < 0.01);
+}
+
+#[test]
+fn a_text_the_mirrored_page_cannot_hold_whole_is_cut_at_its_edge_not_left_out() {
+    // The export's pages are the first sheet's paper (A4 upright here); a sheet
+    // on a wider one (Letter, 17 points wider) is cut at the frame's edge, and a text that crosses
+    // it is left out when the sheet runs left to right (Excel draws a text
+    // whole or not at all). On a mirrored sheet, whose text Excel was not
+    // read for, it is cut at the edge, not left out: column A's text has no
+    // column to spill into, and Letter's width is the frame's plus 17 points.
+    let title = "Ledger, fourth quarter 2026";
+    let sheet = |right_to_left: bool, paper: u32| {
+        let mut page_setup = crate::tests::blank_setup();
+        page_setup.paper_size = paper;
+        SheetInput {
+            name: "S".to_owned(),
+            columns: columns(4, COLUMN),
+            cells: vec![cell("A1", title, &style(|_| {}))],
+            page_setup,
+            right_to_left,
+            ..SheetInput::default()
+        }
+    };
+    let input = |right_to_left: bool| WorkbookInput {
+        sheets: vec![sheet(false, 9), {
+            let mut second = sheet(right_to_left, 1);
+            second.name = "T".to_owned();
+            second
+        }],
+        normal: Arc::new(crate::tests::blank_style()),
+        ..WorkbookInput::default()
+    };
+    for right_to_left in [false, true] {
+        let mut fonts = FontManager::new_deterministic().unwrap();
+        let result = layout(&input(right_to_left), &mut fonts).unwrap();
+        let mut kept = 0;
+        oxoffice_layout::walk(&result.pages[1].elements, &mut |element, _| {
+            if let PositionedElement::Text(run) = element
+                && run.text == title
+            {
+                kept += 1;
+            }
+        });
+        assert_eq!(kept, 1, "right_to_left {right_to_left}");
+    }
+}

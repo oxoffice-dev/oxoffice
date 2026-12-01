@@ -1468,6 +1468,34 @@ fn decimal_alignment_offset(
     Ok(None)
 }
 
+/// Whether a letter is Hebrew, Arabic or of the other right-to-left blocks.
+fn is_right_to_left_letter(character: char) -> bool {
+    character.is_alphabetic()
+        && matches!(
+            character as u32,
+            0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff
+        )
+}
+
+/// Whether a text holds a letter that reads right to left.
+pub fn has_right_to_left(text: &str) -> bool {
+    text.chars().any(is_right_to_left_letter)
+}
+
+/// The direction of the first letter of a text: `None` for a text with no
+/// letter (digits and other weak characters read with their surroundings).
+pub fn first_strong_direction(text: &str) -> Option<TextDirection> {
+    text.chars()
+        .find(|character| character.is_alphabetic())
+        .map(|character| {
+            if is_right_to_left_letter(character) {
+                TextDirection::RightToLeft
+            } else {
+                TextDirection::LeftToRight
+            }
+        })
+}
+
 /// Whether an item's text reads right to left: its first strong character
 /// is Hebrew or Arabic. Digits and other weak characters read left to right.
 fn reads_right_to_left(item: &InlineItem) -> bool {
@@ -1476,14 +1504,7 @@ fn reads_right_to_left(item: &InlineItem) -> bool {
         InlineItem::MultilingualText(segment) => segment.text(),
         _ => return false,
     };
-    text.chars()
-        .find(|character| character.is_alphabetic())
-        .is_some_and(|character| {
-            matches!(
-                character as u32,
-                0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff
-            )
-        })
+    first_strong_direction(text) == Some(TextDirection::RightToLeft)
 }
 
 /// Whether an item reads against a mirrored line: text whose first strong
@@ -1581,30 +1602,6 @@ pub fn shape_visual_line(
             _ => None,
         })
         .collect())
-}
-
-/// Whether a text holds a character that reads right to left (Hebrew, Arabic,
-/// and the other scripts of the bidirectional classes R and AL).
-pub fn has_right_to_left(text: &str) -> bool {
-    text.chars().any(|character| {
-        matches!(
-            unicode_bidi::bidi_class(character),
-            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
-        )
-    })
-}
-
-/// The direction of the first character of a text that has one (UAX 9, rules
-/// P2 and P3): `None` for a text of neutrals and digits only.
-pub fn first_strong_direction(text: &str) -> Option<TextDirection> {
-    text.chars()
-        .find_map(|character| match unicode_bidi::bidi_class(character) {
-            unicode_bidi::BidiClass::L => Some(TextDirection::LeftToRight),
-            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => {
-                Some(TextDirection::RightToLeft)
-            }
-            _ => None,
-        })
 }
 
 fn reorder_multilingual_lines(

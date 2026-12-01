@@ -845,7 +845,12 @@ pub fn layout_with(
             let elements: Vec<PositionedElement> = if cropped {
                 elements
                     .into_iter()
-                    .filter(|element| !cut_off(element, window))
+                    // Excel's rule that a text is drawn whole or not at all is
+                    // read from left to right sheets: on a mirrored one a text
+                    // is never left out, it is cut at the page's edge.
+                    .filter(|element| {
+                        !cut_off(element, window) || (sheet.right_to_left && has_text(element))
+                    })
                     .collect()
             } else {
                 elements

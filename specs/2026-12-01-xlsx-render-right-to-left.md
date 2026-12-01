@@ -68,8 +68,9 @@ its way to the paper:
   where the columns before it are;
 - print titles repeat on the right of the body, headings and the row numbers
   are on the right;
-- data bars start from the right for `context` and `rightToLeft`, icons are on
-  the right of their cell;
+- data bars start from the right for `context` and `rightToLeft`; icons stay
+  at the left of their cell, where its number is not (numbers stay right
+  aligned), so an icon never lies over its value;
 - headers and footers, which are not the sheet's, keep their sides.
 
 The reflected box of an item is its bounds (the extended box of a text that
@@ -84,10 +85,25 @@ physical (not start and end); General numbers stay right aligned; the page
 order of a mirrored sheet is the columns' order; the insets of a text (3
 points on its left, 2 on its right) do not move; a data bar's direction
 `leftToRight` is not told apart from the default, so it is drawn as a
-`context` one. If a right-to-left
+`context` one.
+
+The edge of the sheet: a left text in column A of a mirrored sheet has no
+column to spill into (they would lie right of A), so it is cut at A's box, as a
+right text in column A of a left to right sheet is. Excel's export draws a text
+whole or not at all when a sheet's paper is wider than the export's page; that
+was read from left to right sheets, and a mirrored sheet's text is never left
+out by it: it is cut at the page's edge. What Excel does with the overflow
+direction of explicit alignments on a right-to-left sheet is not documented. If a right-to-left
 workbook from Excel shows otherwise, it is a one-place change each.
 
 ## Left
+
+The corpus checks read a shaped run (Arabic, Hebrew) from the PDF without a
+position for each word: the reader maps glyphs to characters one to one only
+for plain runs, so a shaped word has no x (`NaN` in the recorded findings), and
+the invariants that need a word's place (inside its page, no text over text)
+do not see Arabic or Hebrew words; their baselines (pixels) do. The entries of
+`known-xlsx.toml` say so.
 
 Excel's Arabic is drawn with a narrower face (Geeza on the Mac): ours uses the
 bundled Noto Sans Arabic, so a line is up to 15 % wider than Excel's, as the

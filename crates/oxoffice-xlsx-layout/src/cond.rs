@@ -671,8 +671,15 @@ impl ItemSource for CondSource {
             if cell.width < 14.0 || cell.height <= 0.0 {
                 continue;
             }
+            // An icon stands at the cell's left, where the number does not
+            // (it is right aligned): on a mirrored sheet, which is reflected
+            // whole, that is the cell's right end.
             let at = Rect {
-                x: cell.x + 1.0,
+                x: if sheet.input.right_to_left {
+                    cell.x + cell.width - 13.0
+                } else {
+                    cell.x + 1.0
+                },
                 y: cell.y + cell.height - 13.0,
                 width: 12.0,
                 height: 12.0,
