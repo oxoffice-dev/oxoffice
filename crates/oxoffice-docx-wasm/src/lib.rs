@@ -2,7 +2,11 @@
 //!
 //! Provides JavaScript-friendly API for creating, opening, and converting
 //! DOCX documents entirely in the browser or Node.js — no server needed.
+//!
+//! Rendering uses the bundled fonts only: a browser has no system fonts, and
+//! the same document gives the same PDF and images everywhere.
 
+use js_sys::{Array, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 /// A Word document (.docx) that can be created, modified, and exported.
@@ -55,10 +59,45 @@ impl WasmDocument {
         self.inner.add_paragraph("").add_run(text).set_bold(true);
     }
 
-    /// Add a simple table with the given number of rows and columns.
+    /// Add a simple table with the given number of rows and columns: at least
+    /// one of each, and no more than 100,000 cells.
     #[wasm_bindgen(js_name = "addTable")]
-    pub fn add_table(&mut self, rows: u32, cols: u32) {
+    pub fn add_table(&mut self, rows: u32, cols: u32) -> Result<(), JsValue> {
+        if rows == 0 || cols == 0 || u64::from(rows) * u64::from(cols) > MAX_TABLE_CELLS {
+            return Err(js_error(format!(
+                "a table has at least one row and one column and at most {MAX_TABLE_CELLS} cells, not {rows} by {cols}"
+            )));
+        }
         self.inner.add_table(rows as usize, cols as usize);
+        Ok(())
+    }
+
+    /// Replace all occurrences of a placeholder with a value.
+    #[wasm_bindgen(js_name = "replacePlaceholder")]
+    pub fn replace_placeholder(&mut self, placeholder: &str, value: &str) -> u32 {
+        self.inner.replace_text(placeholder, value) as u32
+    }
+
+    /// Set the text of one table cell. Table, row and column are 0-based.
+    #[wasm_bindgen(js_name = "setTableCellText")]
+    pub fn set_table_cell_text(
+        &mut self,
+        table: u32,
+        row: u32,
+        column: u32,
+        text: &str,
+    ) -> Result<(), JsValue> {
+        let mut table = self
+            .inner
+            .table_mut(table as usize)
+            .ok_or_else(|| js_error(format!("the document has no table {table}")))?;
+        let mut cell = table.cell(row as usize, column as usize).ok_or_else(|| {
+            js_error(format!(
+                "the table has no cell at row {row}, column {column}"
+            ))
+        })?;
+        cell.set_text(text);
+        Ok(())
     }
 
     /// Get the text content of the entire document.
@@ -73,16 +112,105 @@ impl WasmDocument {
         self.inner.paragraph_count() as u32
     }
 
+    /// Get the text of one paragraph, 0-based, as the paragraph count counts.
+    #[wasm_bindgen(js_name = "paragraphText")]
+    pub fn paragraph_text(&self, index: u32) -> Result<String, JsValue> {
+        self.inner
+            .paragraph(index as usize)
+            .map(|paragraph| paragraph.text())
+            .ok_or_else(|| js_error(format!("the document has no paragraph {index}")))
+    }
+
+    /// Get the number of tables in the document.
+    #[wasm_bindgen(js_name = "tableCount")]
+    pub fn table_count(&self) -> u32 {
+        self.inner.table_count() as u32
+    }
+
+    /// Get the text of one table cell. Table, row and column are 0-based.
+    #[wasm_bindgen(js_name = "tableCellText")]
+    pub fn table_cell_text(&self, table: u32, row: u32, column: u32) -> Result<String, JsValue> {
+        let table = self
+            .inner
+            .table(table as usize)
+            .ok_or_else(|| js_error(format!("the document has no table {table}")))?;
+        table
+            .cell(row as usize, column as usize)
+            .map(|cell| cell.text())
+            .ok_or_else(|| {
+                js_error(format!(
+                    "the table has no cell at row {row}, column {column}"
+                ))
+            })
+    }
+
     /// Export as DOCX bytes.
-    #[wasm_bindgen(js_name = "toDocxBytes")]
-    pub fn to_docx_bytes(&mut self) -> Result<Vec<u8>, JsValue> {
+    #[wasm_bindgen(js_name = "toBytes")]
+    pub fn to_bytes(&mut self) -> Result<Vec<u8>, JsValue> {
         self.inner.to_bytes().map_err(to_js_error)
     }
 
-    /// Render the document as PDF bytes.
+    /// Export as DOCX bytes. The same as `toBytes`, under its earlier name.
+    #[wasm_bindgen(js_name = "toDocxBytes")]
+    pub fn to_docx_bytes(&mut self) -> Result<Vec<u8>, JsValue> {
+        self.to_bytes()
+    }
+
+    /// Render the document as PDF bytes, with the bundled fonts.
     #[wasm_bindgen(js_name = "toPdf")]
     pub fn to_pdf(&self) -> Result<Vec<u8>, JsValue> {
-        self.inner.to_pdf().map_err(to_js_error)
+        self.inner.to_pdf_deterministic().map_err(to_js_error)
+    }
+
+    /// The number of pages the document lays out to.
+    #[wasm_bindgen(js_name = "pageCount")]
+    pub fn page_count(&self) -> Result<u32, JsValue> {
+        let layout = self
+            .inner
+            .layout_with_options(bundled_fonts())
+            .map_err(to_js_error)?;
+        Ok(layout.layout.pages.len() as u32)
+    }
+
+    /// Render one page, 0-based, as PNG bytes at `dpi`: above 0 and at most
+    /// 600 (72 is one pixel per point, 150 is a good screen size).
+    #[wasm_bindgen(js_name = "renderPage")]
+    pub fn render_page(&self, index: u32, dpi: f64) -> Result<Vec<u8>, JsValue> {
+        let pages = self.checked_page_sizes(dpi)?;
+        let Some(size) = pages.get(index as usize) else {
+            return Err(js_error(format!("the document has no page {index}")));
+        };
+        oxoffice_pdf::check_image_budget([(index as usize, size.0, size.1)], dpi)
+            .map_err(js_error)?;
+        self.inner
+            .render_page_to_png_deterministic(index as usize, dpi)
+            .map_err(to_js_error)?
+            .ok_or_else(|| js_error(format!("page {index} could not be drawn")))
+    }
+
+    /// Render every page as PNG bytes at `dpi` (above 0, at most 600): an
+    /// array of `Uint8Array`.
+    #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
+    pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
+        let sizes = self.checked_page_sizes(dpi)?;
+        oxoffice_pdf::check_image_budget(
+            sizes
+                .iter()
+                .enumerate()
+                .map(|(index, size)| (index, size.0, size.1)),
+            dpi,
+        )
+        .map_err(js_error)?;
+        let pages = Array::new();
+        for index in 0..sizes.len() {
+            let png = self
+                .inner
+                .render_page_to_png_deterministic(index, dpi)
+                .map_err(to_js_error)?
+                .ok_or_else(|| js_error(format!("page {index} could not be drawn")))?;
+            pages.push(&Uint8Array::from(png.as_slice()));
+        }
+        Ok(pages)
     }
 
     /// Convert to a complete HTML document string.
@@ -102,14 +230,36 @@ impl WasmDocument {
     pub fn to_markdown(&self) -> String {
         self.inner.to_markdown()
     }
+}
 
-    /// Replace all occurrences of a placeholder with a value.
-    #[wasm_bindgen(js_name = "replacePlaceholder")]
-    pub fn replace_placeholder(&mut self, placeholder: &str, value: &str) -> u32 {
-        self.inner.replace_text(placeholder, value) as u32
+impl WasmDocument {
+    /// The size in points of each page, once the resolution is a valid one.
+    fn checked_page_sizes(&self, dpi: f64) -> Result<Vec<(f64, f64)>, JsValue> {
+        oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
+        let layout = self
+            .inner
+            .layout_with_options(bundled_fonts())
+            .map_err(to_js_error)?;
+        Ok(layout
+            .layout
+            .pages
+            .iter()
+            .map(|page| (page.width, page.height))
+            .collect())
     }
 }
 
+/// The most cells a table made from JavaScript may have.
+const MAX_TABLE_CELLS: u64 = 100_000;
+
+fn bundled_fonts() -> oxoffice_docx::RenderOptions {
+    oxoffice_docx::RenderOptions::default().with_bundled_fonts_only(true)
+}
+
+fn js_error(message: String) -> JsValue {
+    js_sys::Error::new(&message).into()
+}
+
 fn to_js_error(error: oxoffice_docx::Error) -> JsValue {
-    JsValue::from_str(&error.to_string())
+    js_error(error.to_string())
 }

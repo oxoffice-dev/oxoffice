@@ -783,24 +783,48 @@ impl Walk<'_> {
     }
 }
 
+static CLOCK: std::sync::OnceLock<fn() -> f64> = std::sync::OnceLock::new();
+
+/// Gives the calculation a clock, as seconds since 1970-01-01 UTC, for the
+/// platforms that have none of their own: a browser's WebAssembly cannot read
+/// the system time (`SystemTime::now` panics there), so its bindings pass the
+/// page's. It is used wherever a calculation reads the time without
+/// [`CalcOptions::now`] or [`CalcOptions::seed`], which includes the
+/// recalculation after each edit. Only the first call counts.
+pub fn set_clock(clock: fn() -> f64) {
+    let _ = CLOCK.set(clock);
+}
+
+/// Seconds since 1970-01-01 UTC: the clock set with [`set_clock`], else the
+/// system's; `None` where there is neither (WebAssembly in a browser, before
+/// a clock is set), and the epoch and a fixed seed stand in.
+fn unix_seconds() -> Option<f64> {
+    if let Some(clock) = CLOCK.get() {
+        return Some(clock());
+    }
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        return None;
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs_f64())
+}
+
 fn environment(source: &dyn Source, options: &CalcOptions) -> Env {
     let now = options
         .now
         .unwrap_or_else(|| system_time(options.utc_offset_minutes));
-    let seed = options.seed.unwrap_or_else(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |d| d.as_nanos() as u64)
-    });
+    let seed = options
+        .seed
+        .unwrap_or_else(|| unix_seconds().map_or(1, |seconds| (seconds * 1e9) as u64));
     Env::new(source.date_system(), now, seed)
 }
 
 /// The system clock as a date and time, shifted by `offset_minutes` from UTC.
 pub fn system_time(offset_minutes: i32) -> DateTime {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-        + i64::from(offset_minutes) * 60;
+    let seconds =
+        unix_seconds().map_or(0, |seconds| seconds as i64) + i64::from(offset_minutes) * 60;
     let (days, within) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;

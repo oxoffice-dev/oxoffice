@@ -21,9 +21,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 oxoffice-docx = { workspace = true, default-features = false }
+js-sys = { workspace = true }
+oxoffice-pdf = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [dev-dependencies]
-js-sys = { workspace = true }
 oxoffice-opc = { workspace = true }
 wasm-bindgen-test = { workspace = true }

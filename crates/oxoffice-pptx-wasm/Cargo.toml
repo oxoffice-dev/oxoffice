@@ -20,14 +20,16 @@ wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
-render = ["oxoffice-pptx/render"]
+# The JavaScript package renders: PDF and one image per slide.
+default = ["render"]
+render = ["oxoffice-pptx/render", "dep:oxoffice-pdf"]
 
 [dependencies]
 oxoffice-pptx = { workspace = true, default-features = false, features = ["default-template"] }
+js-sys.workspace = true
+oxoffice-pdf = { workspace = true, optional = true }
 wasm-bindgen.workspace = true
 
 [dev-dependencies]
-js-sys.workspace = true
 oxoffice-opc.workspace = true
 wasm-bindgen-test.workspace = true

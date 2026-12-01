@@ -159,6 +159,8 @@ cargo clippy --workspace --all-targets --all-features --profile scaling -- -D wa
 cargo fmt --all
 cargo build -p oxoffice-cli               # the `oxoffice` binary
 maturin develop -m crates/oxoffice-py/Cargo.toml   # the Python package, in a venv
+python3 scripts/build_js_package.py       # the JavaScript package: target/js-package/oxoffice-<version>.tgz
+python3 scripts/js_package_smoke.py       # install that tarball in an empty project, run it in Node.js
 ```
 
 - **Exclude the Python crates from `cargo test` on the workspace**
@@ -179,6 +181,11 @@ maturin develop -m crates/oxoffice-py/Cargo.toml   # the Python package, in a ve
   tests in `src/` too). CI runs the unit tests (`--lib`), the integration
   tests (`--test '*'`) and the Python tests; the unit tests gated on debug
   assertions run in the full checks.
+- The JavaScript package (`oxoffice-{docx,pptx,xlsx}-wasm`, built for
+  `wasm32-unknown-unknown`) needs `wasm-bindgen-cli` of the version in
+  `Cargo.lock`, `wasm-opt` (binaryen) and `npm` on PATH; the build takes
+  several minutes (`--no-opt` skips `wasm-opt`). The bindings only call the
+  facades. See [the spec](../specs/2026-12-01-javascript-package-and-demo.md).
 - Never `cargo clean` the shared target directory. Use one target
   directory per worktree.
 - Rendering checks use the bundled fonts only (the `*_deterministic`

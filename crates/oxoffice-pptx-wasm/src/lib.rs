@@ -1,5 +1,10 @@
 //! WebAssembly bindings for oxoffice-pptx.
+//!
+//! Rendering uses the bundled fonts only: a browser has no system fonts, and
+//! the same presentation gives the same PDF and images everywhere.
 
+#[cfg(feature = "render")]
+use js_sys::{Array, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 /// A PowerPoint-compatible presentation that can be opened, edited, and saved.
@@ -36,6 +41,27 @@ impl WasmPresentation {
         self.inner.len() as u32
     }
 
+    /// Returns the number of slide layouts the presentation offers.
+    #[wasm_bindgen(js_name = "layoutCount")]
+    pub fn layout_count(&self) -> u32 {
+        self.inner.layout_count() as u32
+    }
+
+    /// Returns the name of a layout, 0-based, or an empty string when it has none.
+    #[wasm_bindgen(js_name = "layoutName")]
+    pub fn layout_name(&self, layout_index: u32) -> Result<String, JsValue> {
+        if layout_index as usize >= self.inner.layout_count() {
+            return Err(js_error(format!(
+                "the presentation has no layout {layout_index}"
+            )));
+        }
+        Ok(self
+            .inner
+            .layout_name(layout_index as usize)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
     /// Adds a slide from the zero-based layout index.
     #[wasm_bindgen(js_name = "addSlide")]
     pub fn add_slide(&mut self, layout_index: u32) -> Result<(), JsValue> {
@@ -45,14 +71,150 @@ impl WasmPresentation {
             .map_err(to_js_error)
     }
 
-    /// Renders the presentation to a deterministic PDF.
+    /// Adds a text box with `text` to a slide, 0-based. Position and size are
+    /// in inches from the slide's top left corner.
+    #[wasm_bindgen(js_name = "addTextBox")]
+    pub fn add_text_box(
+        &mut self,
+        slide_index: u32,
+        text: &str,
+        left: f64,
+        top: f64,
+        width: f64,
+        height: f64,
+    ) -> Result<(), JsValue> {
+        for (name, value) in [
+            ("left", left),
+            ("top", top),
+            ("width", width),
+            ("height", height),
+        ] {
+            if !value.is_finite() || value.abs() > MAX_INCHES {
+                return Err(js_error(format!(
+                    "the {name} of a text box is a number of inches between -{MAX_INCHES} and {MAX_INCHES}, not {}",
+                    show_number(value)
+                )));
+            }
+        }
+        if width < 0.0 || height < 0.0 {
+            return Err(js_error(format!(
+                "the width and the height of a text box are not negative, not {} and {}",
+                show_number(width),
+                show_number(height)
+            )));
+        }
+        let inches = oxoffice_pptx::Emu::from_inches;
+        let mut slide = self
+            .inner
+            .slide_mut(slide_index as usize)
+            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))?;
+        let mut shape = slide
+            .add_textbox(inches(left), inches(top), inches(width), inches(height))
+            .map_err(to_js_error)?;
+        shape.set_text(text).map_err(to_js_error)
+    }
+
+    /// Replaces a literal text in every slide, keeping the formatting of the
+    /// first run it starts in, and returns how many replacements were made.
+    #[wasm_bindgen(js_name = "replaceText")]
+    pub fn replace_text(&mut self, placeholder: &str, value: &str) -> u32 {
+        self.inner.replace_text(placeholder, value) as u32
+    }
+
+    /// Returns the text of one slide, 0-based.
+    #[wasm_bindgen(js_name = "slideText")]
+    pub fn slide_text(&self, slide_index: u32) -> Result<String, JsValue> {
+        self.inner
+            .slide(slide_index as usize)
+            .map(|slide| slide.text())
+            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))
+    }
+
+    /// Returns the text of every slide, one slide after the other, separated by a line break.
+    #[wasm_bindgen(js_name = "getText")]
+    pub fn get_text(&self) -> String {
+        self.inner
+            .slides()
+            .map(|slide| slide.text())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The number of pages a render makes: one for each slide.
+    #[wasm_bindgen(js_name = "pageCount")]
+    pub fn page_count(&self) -> u32 {
+        self.slide_count()
+    }
+
+    /// Renders the presentation to a deterministic PDF, with the bundled fonts.
     #[cfg(feature = "render")]
     #[wasm_bindgen(js_name = "toPdf")]
     pub fn to_pdf(&self) -> Result<Vec<u8>, JsValue> {
         self.inner.to_pdf_deterministic().map_err(to_js_error)
     }
+
+    /// Renders one slide, 0-based, as PNG bytes at `dpi`: above 0 and at most
+    /// 600 (72 is one pixel per point, 150 is a good screen size).
+    #[cfg(feature = "render")]
+    #[wasm_bindgen(js_name = "renderPage")]
+    pub fn render_page(&self, slide_index: u32, dpi: f64) -> Result<Vec<u8>, JsValue> {
+        oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
+        let (_, layout) = self.inner.render_deterministic().map_err(to_js_error)?;
+        let index = slide_index as usize;
+        let page = layout
+            .pages
+            .get(index)
+            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))?;
+        oxoffice_pdf::check_image_budget([(index, page.width, page.height)], dpi)
+            .map_err(js_error)?;
+        oxoffice_pdf::render_page_to_png(&layout, index, dpi)
+            .ok_or_else(|| js_error(format!("slide {slide_index} could not be drawn")))
+    }
+
+    /// Renders every slide as PNG bytes at `dpi` (above 0, at most 600): an
+    /// array of `Uint8Array`. The slides are drawn one at a time.
+    #[cfg(feature = "render")]
+    #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
+    pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
+        oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
+        let (_, layout) = self.inner.render_deterministic().map_err(to_js_error)?;
+        oxoffice_pdf::check_image_budget(
+            layout
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(index, page)| (index, page.width, page.height)),
+            dpi,
+        )
+        .map_err(js_error)?;
+        let pages = Array::new();
+        for index in 0..layout.pages.len() {
+            let png = oxoffice_pdf::render_page_to_png(&layout, index, dpi)
+                .ok_or_else(|| js_error(format!("slide {index} could not be drawn")))?;
+            pages.push(&Uint8Array::from(png.as_slice()));
+        }
+        Ok(pages)
+    }
+}
+
+/// The farthest, in inches, a text box may be placed or sized.
+const MAX_INCHES: f64 = 1000.0;
+
+/// A number as JavaScript writes it (`Infinity`, not `inf`).
+fn show_number(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else {
+        value.to_string()
+    }
+}
+
+fn js_error(message: String) -> JsValue {
+    js_sys::Error::new(&message).into()
 }
 
 fn to_js_error(error: oxoffice_pptx::Error) -> JsValue {
-    JsValue::from_str(&error.to_string())
+    js_error(error.to_string())
 }

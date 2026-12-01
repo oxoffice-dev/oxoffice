@@ -107,6 +107,71 @@ impl fmt::Display for RasterError {
 
 impl Error for RasterError {}
 
+/// The highest resolution, in dots per inch, a page image is made at.
+pub const MAX_IMAGE_DPI: f64 = 600.0;
+
+/// The most bytes (four for each pixel) one page's image may hold while it is
+/// drawn. Pages are drawn one at a time, so a document of any length passes.
+pub const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A number as a JavaScript caller wrote it: `NaN`, `Infinity`, `-Infinity`,
+/// not Rust's `inf`.
+pub fn show_number(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else {
+        value.to_string()
+    }
+}
+
+/// Checks the resolution of a page image: finite, above 0 and at most
+/// [`MAX_IMAGE_DPI`]. The refusal is a sentence that names the range and the
+/// value, the same in every format that offers images (the WebAssembly
+/// bindings call it before anything is laid out).
+pub fn check_image_dpi(dpi: f64) -> Result<(), String> {
+    if dpi.is_finite() && dpi > 0.0 && dpi <= MAX_IMAGE_DPI {
+        Ok(())
+    } else {
+        Err(format!(
+            "the resolution is a number of dots per inch from above 0 to {MAX_IMAGE_DPI}, not {}",
+            show_number(dpi)
+        ))
+    }
+}
+
+/// Checks the resolution ([`check_image_dpi`]) and the size of the image of
+/// each of `pages`, given as the 0-based page index and the width and height
+/// in points: one image may hold [`MAX_IMAGE_BYTES`] at most, so that a page
+/// of an unusual size cannot ask for more memory than a program has. The
+/// refusal names the page and the way out, a lower resolution.
+pub fn check_image_budget(
+    pages: impl IntoIterator<Item = (usize, f64, f64)>,
+    dpi: f64,
+) -> Result<(), String> {
+    check_image_dpi(dpi)?;
+    let scale = dpi / 72.0;
+    for (index, width, height) in pages {
+        let (width, height) = ((width * scale).ceil(), (height * scale).ceil());
+        let bytes = if width.is_finite() && height.is_finite() {
+            (width as u64)
+                .checked_mul(height as u64)
+                .and_then(|pixels| pixels.checked_mul(4))
+        } else {
+            None
+        };
+        if bytes.is_none_or(|bytes| bytes > MAX_IMAGE_BYTES) {
+            return Err(format!(
+                "page {} is too large to draw at {} dots per inch: its image would be over {MAX_IMAGE_BYTES} bytes, lower the resolution",
+                index + 1,
+                show_number(dpi)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Render a single page to PNG bytes.
 ///
 /// # Arguments
@@ -1282,4 +1347,50 @@ fn decode_jpeg_pixmap(data: &[u8], width: u32, height: u32) -> Option<Pixmap> {
     }
     let size = tiny_skia::IntSize::from_wh(width, height)?;
     Pixmap::from_vec(rgba, size)
+}
+
+#[cfg(test)]
+mod image_budget_tests {
+    use super::*;
+
+    #[test]
+    fn a_resolution_outside_the_range_is_refused_with_the_range() {
+        for dpi in [0.0, -5.0, f64::NAN, f64::INFINITY, 600.5, 3000.0] {
+            let message = check_image_dpi(dpi).unwrap_err();
+            assert!(message.contains("from above 0 to 600"), "{dpi}: {message}");
+        }
+        for dpi in [0.5, 72.0, 600.0] {
+            assert!(check_image_dpi(dpi).is_ok(), "{dpi}");
+        }
+    }
+
+    #[test]
+    fn each_pages_image_has_its_own_budget() {
+        let a4 = (595.0, 842.0);
+        let pages = |count: usize| (0..count).map(move |index| (index, a4.0, a4.1));
+        // A long document passes: pages are drawn one at a time.
+        assert!(check_image_budget(pages(1), 600.0).is_ok());
+        assert!(check_image_budget(pages(500), 150.0).is_ok());
+        // A page too large for its image is refused, and named.
+        let message =
+            check_image_budget([(0, 595.0, 842.0), (6, 14_400.0, 14_400.0)], 300.0).unwrap_err();
+        assert!(
+            message.contains("page 7") && message.contains("lower the resolution"),
+            "{message}"
+        );
+        assert!(check_image_budget([(0, f64::NAN, 10.0)], 72.0).is_err());
+    }
+
+    #[test]
+    fn a_number_is_shown_as_javascript_writes_it() {
+        assert_eq!(show_number(f64::INFINITY), "Infinity");
+        assert_eq!(show_number(f64::NEG_INFINITY), "-Infinity");
+        assert_eq!(show_number(f64::NAN), "NaN");
+        assert_eq!(show_number(2.5), "2.5");
+        assert!(
+            check_image_dpi(f64::INFINITY)
+                .unwrap_err()
+                .ends_with("not Infinity")
+        );
+    }
 }
