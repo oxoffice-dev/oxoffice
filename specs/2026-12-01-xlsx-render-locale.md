@@ -88,13 +88,16 @@ the characters written change:
   resolution to the render. A file's own `numFmt` for id 14 (as the test
   `a_file_number_format_overrides_the_built_in_id` has) and a custom
   `m/d/yy` are the file's code, shown as written, in every locale.
+- A conditional format (`dxf`) that writes a code shows it as written in every
+  locale; one that names built-in id 14 with no `formatCode` (Excel always
+  writes one) reads as the en-US code and does not follow the locale.
 - TRUE, FALSE and the error codes keep their English names in every locale:
   out of scope (Excel in French shows `VRAI` and `FAUX`).
 
 **Where the locale reaches.** Every number the workbook render draws:
 
 - the cells: `oxoffice-xlsx-layout` reads `WorkbookInput.locale` into its
-  `Display` (the one `FormatOptions` of the render path), and it also decides
+  `Display` (its `FormatOptions`), and it also decides
   a built-in id's code (above);
 - the headers and footers: `&D` prints the locale's short date (`04/03/2027`
   in fr-FR; en-US stays `m/d/yy`, byte for byte) and `&T` its short time
@@ -107,9 +110,10 @@ the characters written change:
   they name; the format code it takes from a cell that names built-in id 14 is
   the locale's.
 
-The render path holds two `FormatOptions::default()` sites (`text.rs` of the
-layout and `render.rs` of the chart), both now take the locale; the header
-dates go through the same short-date code. Not changed,
+The render path builds `FormatOptions` in three places (`text.rs` of the
+layout for cells, `headers.rs` for the header dates, `render.rs` of the chart),
+and all three take the locale; the texts an uncached chart reads from number
+cells (series titles, categories read as strings) are formatted with it too. Not changed,
 and said so:
 
 - `text`, `csv`, `cells`, `cell.text` and `to_markdown` stay en-US: what

@@ -5,11 +5,11 @@
 //! What the export shows (`render-headers`): `&P` and `&N` count the pages of
 //! the whole export, not of the sheet, and `firstPageNumber` does not move
 //! them; the odd and even header follow that number, and the "first page" is
-//! the export's first; the date is `M/D/YY` and the time `H:MM` (the short date and time of the
-//! render's locale in another one); the text is
-//! 14 points of line for Calibri 11 with its first baseline 10 below the
-//! header margin, a footer's last baseline 4 above its margin. A header
-//! taller than the margin sits on the body's top edge. What the PDFs leave
+//! the export's first; the date is `M/D/YY` and the time `H:MM` (the short
+//! date and time of the render's locale in another one); the text is 14
+//! points of line for Calibri 11 with its first baseline 10 below the header
+//! margin, a footer's last baseline 4 above its margin. A header taller than
+//! the margin sits on the body's top edge. What the PDFs leave
 //! open is proposed, with its question (Q29).
 
 use oxoffice_layout::{GlyphRun, Point, PositionedElement, Rect};

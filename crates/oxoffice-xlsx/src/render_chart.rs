@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxoffice_chart::{CT_ChartSpace, ReferencedCell};
-use oxoffice_numfmt::{Locale, builtin_code};
+use oxoffice_numfmt::{FormatOptions, Locale, NumberFormat, builtin_code};
 use oxoffice_xlsx_formula::{AreaRef, Expr, Formula, Scope, Whole};
 use oxoffice_xlsx_layout::ValueKind;
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
@@ -58,6 +58,12 @@ impl Worksheet<'_> {
             }
             areas.insert(formula, found);
         }
+        let options = FormatOptions::default()
+            .with_date_system(match self.workbook.date_system() {
+                crate::DateSystem::Date1900 => oxoffice_numfmt::DateSystem::Date1900,
+                crate::DateSystem::Date1904 => oxoffice_numfmt::DateSystem::Date1904,
+            })
+            .with_locale(locale);
         // One read of each sheet, whatever the number of references.
         let mut cells: BTreeMap<(usize, u32, u32), ReferencedCell> = BTreeMap::new();
         let mut unread: BTreeSet<usize> = BTreeSet::new();
@@ -74,15 +80,28 @@ impl Worksheet<'_> {
                 let referenced = match cell.kind {
                     ValueKind::Empty | ValueKind::Error => continue,
                     ValueKind::Number => match cell.number {
-                        Some(value) => ReferencedCell::Number {
-                            value,
-                            text: cell.text,
-                            format_code: cell
+                        Some(value) => {
+                            let format_code = cell
                                 .style
                                 .built_in_format
                                 .and_then(|id| builtin_code(id, locale))
-                                .map_or_else(|| cell.style.number_format.clone(), str::to_owned),
-                        },
+                                .map_or_else(|| cell.style.number_format.clone(), str::to_owned);
+                            // The text a title or a category reads is the cell's
+                            // as the locale shows it (the cell's own text is en-US).
+                            let text = if locale == Locale::default() {
+                                cell.text
+                            } else {
+                                NumberFormat::parse(&format_code)
+                                    .unwrap_or_else(|_| NumberFormat::general())
+                                    .format_number(value, &options)
+                                    .text
+                            };
+                            ReferencedCell::Number {
+                                value,
+                                text,
+                                format_code,
+                            }
+                        }
                         None => continue,
                     },
                     ValueKind::Text | ValueKind::Boolean => ReferencedCell::Text(cell.text),

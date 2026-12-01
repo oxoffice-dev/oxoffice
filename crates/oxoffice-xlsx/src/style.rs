@@ -779,4 +779,24 @@ mod tests {
             assert_eq!(resolver.number_format(id), code, "{id}");
         }
     }
+
+    #[test]
+    fn only_a_built_in_id_the_file_writes_no_code_for_follows_the_locale() {
+        let styles = StylesXml::parse(Arc::new(
+            concat!(
+                r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+                r#"<numFmts count="1"><numFmt numFmtId="22" formatCode="dd-mm-yy"/></numFmts></styleSheet>"#
+            )
+            .as_bytes()
+            .to_vec(),
+        ))
+        .unwrap();
+        let palette = Palette::new(&styles, &[None; 12]);
+        let resolver = Resolver::new(&styles, &palette);
+        // 14 follows the system's short date; 22 is the file's own code; 4 and
+        // 164 are the same in every locale.
+        for (id, follows) in [(14, Some(14)), (22, None), (4, None), (164, None)] {
+            assert_eq!(resolver.built_in_format(id), follows, "{id}");
+        }
+    }
 }

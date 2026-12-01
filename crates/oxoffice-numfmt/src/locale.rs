@@ -109,7 +109,13 @@ impl Locale {
     pub fn decimal_separator(self) -> char {
         match self {
             Locale::EnUs | Locale::EnGb => '.',
-            _ => ',',
+            Locale::FrFr
+            | Locale::DeDe
+            | Locale::EsEs
+            | Locale::ItIt
+            | Locale::NlNl
+            | Locale::PtPt
+            | Locale::PtBr => ',',
         }
     }
 
@@ -122,7 +128,7 @@ impl Locale {
             Locale::EnUs | Locale::EnGb => ',',
             Locale::FrFr => '\u{202F}',
             Locale::PtPt => '\u{A0}',
-            _ => '.',
+            Locale::DeDe | Locale::EsEs | Locale::ItIt | Locale::NlNl | Locale::PtBr => '.',
         }
     }
 
@@ -149,7 +155,16 @@ impl Locale {
             }
             (SystemFormat::Time, Locale::EnUs) => "h:mm:ss AM/PM",
             (SystemFormat::Time, Locale::EsEs) => "h:mm:ss",
-            (SystemFormat::Time, _) => "hh:mm:ss",
+            (
+                SystemFormat::Time,
+                Locale::EnGb
+                | Locale::FrFr
+                | Locale::DeDe
+                | Locale::ItIt
+                | Locale::NlNl
+                | Locale::PtPt
+                | Locale::PtBr,
+            ) => "hh:mm:ss",
         }
     }
 
@@ -159,7 +174,12 @@ impl Locale {
             Locale::EnUs => "m/d/yy",
             Locale::DeDe => "dd.mm.yyyy",
             Locale::NlNl => "d-m-yyyy",
-            _ => "dd/mm/yyyy",
+            Locale::EnGb
+            | Locale::FrFr
+            | Locale::EsEs
+            | Locale::ItIt
+            | Locale::PtPt
+            | Locale::PtBr => "dd/mm/yyyy",
         }
     }
 
@@ -167,7 +187,13 @@ impl Locale {
     pub fn short_time(self) -> &'static str {
         match self {
             Locale::EnUs | Locale::EsEs => "h:mm",
-            _ => "hh:mm",
+            Locale::EnGb
+            | Locale::FrFr
+            | Locale::DeDe
+            | Locale::ItIt
+            | Locale::NlNl
+            | Locale::PtPt
+            | Locale::PtBr => "hh:mm",
         }
     }
 
@@ -179,7 +205,9 @@ impl Locale {
             Locale::DeDe => "dd.mm.yyyy hh:mm",
             Locale::NlNl => "d-m-yyyy hh:mm",
             Locale::EsEs => "dd/mm/yyyy h:mm",
-            _ => "dd/mm/yyyy hh:mm",
+            Locale::EnGb | Locale::FrFr | Locale::ItIt | Locale::PtPt | Locale::PtBr => {
+                "dd/mm/yyyy hh:mm"
+            }
         }
     }
 }
