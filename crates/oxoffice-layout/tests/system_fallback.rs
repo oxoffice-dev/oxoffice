@@ -1,3 +1,4 @@
+#![cfg(feature = "bundled-fonts")]
 //! The system-font fallback: bundled fonts first, a system font only for the
 //! characters they cannot draw.
 //!

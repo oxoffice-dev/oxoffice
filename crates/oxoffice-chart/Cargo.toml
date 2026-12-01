@@ -20,3 +20,7 @@ oxoffice-layout.workspace = true
 oxoffice-numfmt.workspace = true
 oxoffice-sml.workspace = true
 quick-xml.workspace = true
+
+[dev-dependencies]
+# The tests draw with the bundled fonts, which the library leaves to its caller's features.
+oxoffice-layout = { workspace = true, features = ["bundled-fonts"] }

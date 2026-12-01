@@ -20,5 +20,7 @@ crate-type = ["cdylib", "rlib"]
 # No system fonts: a browser has none, and a render must not depend on them.
 oxoffice-xlsx = { workspace = true, default-features = false, features = ["render"] }
 js-sys.workspace = true
+# No bundled-fonts feature: the fonts come from the JavaScript package.
+oxoffice-layout = { workspace = true }
 oxoffice-pdf.workspace = true
 wasm-bindgen.workspace = true

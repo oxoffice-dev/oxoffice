@@ -13,8 +13,9 @@ categories.workspace = true
 readme = "README.md"
 
 [features]
-default = ["system-fonts"]
+default = ["system-fonts", "bundled-fonts"]
 system-fonts = ["oxoffice-layout/system-fonts", "oxoffice-docx-layout/system-fonts"]
+bundled-fonts = ["oxoffice-layout/bundled-fonts"]
 agile-encryption = ["oxoffice-opc/agile-encryption"]
 digital-signatures = ["oxoffice-opc/digital-signatures"]
 

@@ -29,4 +29,6 @@ jpeg-encoder = { workspace = true }
 tiff = { workspace = true }
 
 [dev-dependencies]
+# The tests draw with the bundled fonts, which the library leaves to its caller's features.
+oxoffice-layout = { workspace = true, features = ["bundled-fonts"] }
 lopdf = { workspace = true }

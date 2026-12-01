@@ -240,7 +240,10 @@ that name, or "Chart Title" over several series; `c:autoTitleDeleted` stops
 both. Every chart element is read by namespace and local name, whatever prefix
 the file spells. A Word render resolves
 every font family in the embedded, caller and bundled fonts, so a document
-they cover is the same on every machine. With the default `system-fonts` feature, a
+they cover is the same on every machine. The bundled fonts are compiled in by the default
+`bundled-fonts` feature of `oxoffice-layout` (`bundled_fonts.rs`, one table of
+the files); a build without it, the WebAssembly modules, is given the same files
+with `register_bundled_fonts` and builds the same font database. With the default `system-fonts` feature, a
 character none of them can draw, such as most Chinese, Japanese or Korean
 text, takes a system font found by its glyph coverage (`FontManager::
 new_with_system_fallback`: the host's fonts are scanned once per process, at

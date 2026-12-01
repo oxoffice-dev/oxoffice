@@ -1200,6 +1200,12 @@ impl FontManager {
     ///
     /// This mode makes font resolution reproducible across machines.
     pub fn new_deterministic() -> Result<Self> {
+        if !crate::bundled_fonts::bundled_fonts_available() {
+            return Err(LayoutError::FontNotFound(
+                "the bundled fonts are not loaded: this build is given them with register_bundled_fonts"
+                    .to_owned(),
+            ));
+        }
         Ok(Self::from_base_database(bundled_font_database()))
     }
 

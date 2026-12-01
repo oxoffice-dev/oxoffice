@@ -14,7 +14,7 @@ categories = ["parser-implementations", "text-processing"]
 publish = true
 
 [features]
-default = ["default-template", "render", "system-fonts"]
+default = ["default-template", "render", "system-fonts", "bundled-fonts"]
 agile-encryption = ["oxoffice-opc/agile-encryption"]
 default-template = ["dep:scraper"]
 digital-signatures = ["oxoffice-opc/digital-signatures"]
@@ -28,6 +28,7 @@ render = [
     "dep:oxoffice-pptx-render",
 ]
 system-fonts = ["oxoffice-layout/system-fonts", "oxoffice-pptx-render?/system-fonts"]
+bundled-fonts = ["oxoffice-layout/bundled-fonts"]
 
 [dependencies]
 oxoffice-core.workspace = true

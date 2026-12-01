@@ -13,11 +13,16 @@ keywords = ["docx", "pptx", "xlsx", "office", "cli"]
 categories = ["command-line-utilities", "parser-implementations"]
 
 [features]
-default = ["system-fonts"]
+default = ["system-fonts", "bundled-fonts"]
 system-fonts = [
     "oxoffice-docx-cli/system-fonts",
     "oxoffice-pptx-cli/system-fonts",
     "oxoffice-xlsx-cli/system-fonts",
+]
+bundled-fonts = [
+    "oxoffice-docx-cli/bundled-fonts",
+    "oxoffice-pptx-cli/bundled-fonts",
+    "oxoffice-xlsx-cli/bundled-fonts",
 ]
 
 [lib]

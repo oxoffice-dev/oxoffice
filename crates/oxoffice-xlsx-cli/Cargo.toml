@@ -14,8 +14,9 @@ categories = ["command-line-utilities", "parser-implementations"]
 publish = true
 
 [features]
-default = ["system-fonts"]
+default = ["system-fonts", "bundled-fonts"]
 system-fonts = ["oxoffice-xlsx/system-fonts"]
+bundled-fonts = ["oxoffice-xlsx/bundled-fonts"]
 
 [dependencies]
 clap.workspace = true

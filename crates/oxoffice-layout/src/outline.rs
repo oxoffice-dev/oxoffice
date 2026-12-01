@@ -51,6 +51,7 @@ pub(crate) fn face_draws_char(face: &ttf_parser::Face<'_>, ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "bundled-fonts")]
     use crate::{FontFile, FontManager};
 
     const CARLITO: &[u8] = include_bytes!("../fonts/Carlito-Regular.ttf");
@@ -137,6 +138,7 @@ mod tests {
 
     // A text face that carries an emoji strike keeps its text: nothing else is
     // asked to draw it.
+    #[cfg(feature = "bundled-fonts")]
     #[test]
     fn a_text_face_with_an_emoji_strike_keeps_drawing_its_text() {
         let mut fonts = FontManager::new_deterministic().unwrap();

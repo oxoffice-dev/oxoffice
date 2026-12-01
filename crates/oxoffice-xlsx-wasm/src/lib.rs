@@ -164,6 +164,7 @@ impl WasmWorkbook {
     /// The number of pages a render makes.
     #[wasm_bindgen(js_name = "pageCount")]
     pub fn page_count(&self) -> Result<u32, JsValue> {
+        need_fonts()?;
         let count = self
             .inner
             .page_count(&bundled_fonts())
@@ -174,6 +175,7 @@ impl WasmWorkbook {
     /// Render the workbook as PDF bytes, with the bundled fonts.
     #[wasm_bindgen(js_name = "toPdf")]
     pub fn to_pdf(&self) -> Result<Vec<u8>, JsValue> {
+        need_fonts()?;
         self.inner.to_pdf(&bundled_fonts()).map_err(to_js_error)
     }
 
@@ -182,6 +184,7 @@ impl WasmWorkbook {
     #[wasm_bindgen(js_name = "renderPage")]
     pub fn render_page(&self, index: u32, dpi: f64) -> Result<Vec<u8>, JsValue> {
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
+        need_fonts()?;
         let layout = self
             .inner
             .render_layout(&[], &bundled_fonts())
@@ -201,6 +204,7 @@ impl WasmWorkbook {
     #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
     pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
+        need_fonts()?;
         let layout = self
             .inner
             .render_layout(&[], &bundled_fonts())
@@ -239,6 +243,48 @@ impl WasmWorkbook {
 
     fn read(&self, sheet: &str, cell: &str) -> Result<oxoffice_xlsx::Cell, JsValue> {
         self.sheet(sheet)?.cell(cell).map_err(to_js_error)
+    }
+}
+
+/// Gives the module the bundled fonts, which are not compiled into it: the
+/// `families` and the font files `fonts` (`Uint8Array`s) in the order of the
+/// package's `fonts/manifest.json`. The `oxoffice/fonts` module calls it; the
+/// render functions need it.
+#[wasm_bindgen(js_name = "registerFonts")]
+pub fn register_fonts(families: &Array, fonts: &Array) -> Result<(), JsValue> {
+    if families.length() != fonts.length() {
+        return Err(js_error(
+            "registerFonts takes one font file for each family".to_owned(),
+        ));
+    }
+    let fonts = families
+        .iter()
+        .zip(fonts.iter())
+        .map(|(family, data)| {
+            (
+                family.as_string().unwrap_or_default(),
+                Uint8Array::new(&data).to_vec(),
+            )
+        })
+        .collect();
+    oxoffice_layout::bundled_fonts::register_bundled_fonts(fonts).map_err(js_error)
+}
+
+/// Whether the fonts a render needs were given to the module.
+#[wasm_bindgen(js_name = "fontsLoaded")]
+pub fn fonts_loaded() -> bool {
+    oxoffice_layout::bundled_fonts::bundled_fonts_available()
+}
+
+/// A render needs the fonts, which come from `oxoffice/fonts`.
+fn need_fonts() -> Result<(), JsValue> {
+    if fonts_loaded() {
+        Ok(())
+    } else {
+        Err(js_error(
+            "the fonts are not loaded: call `await loadFonts()` from \"oxoffice/fonts\" before the first render"
+                .to_owned(),
+        ))
     }
 }
 

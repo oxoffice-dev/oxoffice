@@ -13,8 +13,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = ["system-fonts"]
+default = ["system-fonts", "bundled-fonts"]
 system-fonts = ["oxoffice-docx/system-fonts"]
+bundled-fonts = ["oxoffice-docx/bundled-fonts"]
 
 [dependencies]
 oxoffice-docx = { workspace = true, features = ["agile-encryption", "digital-signatures"] }
