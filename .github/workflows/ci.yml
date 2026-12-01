@@ -50,9 +50,11 @@ env:
 
 # Every job has a timeout well above its longest normal run (a cold cache
 # included), so that a stall (a download that crawls, a test that never
-# ends) fails within minutes instead of the default six hours: 30 minutes
-# for the builds and the tests, 10 for the check of the package and the
-# page, 5 for the plan (specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
+# ends) fails well before the default six hours: 60 minutes for the Rust and
+# Python tests (a macOS shard on main once took 31 building its wheel cold),
+# 30 for lint, the timings and the JavaScript builds, 10 for the check of the
+# package and the page, 5 for the plan
+# (specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
 jobs:
   lint:
     name: Format, clippy, licences, WebAssembly
@@ -263,7 +265,7 @@ jobs:
             for file in $(git diff --name-only HEAD^ HEAD); do
               case "$file" in
                 Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|scripts/*js*|site/*|assets/logo.svg) touched=true ;;
-                .github/actions/js-tools/*|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/release.yml) touched=true ;;
+                .github/actions/js-tools/*|.github/actions/pinned-rust/*|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/release.yml) touched=true ;;
                 *) while read -r crate; do
                      case "$file" in "$crate"/*) touched=true ;; esac
                    done < "$RUNNER_TEMP/inputs.txt" ;;
@@ -315,7 +317,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.rust) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -370,7 +372,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.python) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

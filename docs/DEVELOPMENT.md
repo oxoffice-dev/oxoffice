@@ -239,7 +239,7 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   when its change touches a crate the bindings are built from (the list is
   `scripts/js_package_inputs.py`: the three `*-wasm` crates and the workspace
   crates they depend on), `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
-  `scripts/*js*`, `site/`, the `js-tools` action, or `ci.yml`, `pages.yml` or
+  `scripts/*js*`, `site/`, the `js-tools` or `pinned-rust` action, or `ci.yml`, `pages.yml` or
   `release.yml`; every push to `main` and every dispatch runs them, and the
   release runs the same checks in one job ([RELEASE.md](RELEASE.md)).
 - Never `cargo clean` the shared target directory. Use one target
@@ -530,8 +530,10 @@ merge variant).
   update. See
   [the spec](../specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
 - **Every job of `ci.yml` has a timeout** well above its longest normal
-  run: a stalled download or a hung test fails within minutes, not after
-  the default six hours. Run it again when the cause is the network.
+  run, a cold cache included (60 minutes for the Rust and Python tests, 30
+  for the other builds, less for the short jobs): a stalled download or a
+  hung test fails well before the default six hours. Run it again when the
+  cause is the network.
 - **Lint runs clippy without debug assertions** too (`cargo clippy
   --workspace --all-targets --all-features --profile scaling -- -D
   warnings`), on every pull request, drafts and stacked ones included:
