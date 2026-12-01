@@ -2532,7 +2532,8 @@ fn a_legacy_form_field_is_found_among_the_fields_of_its_block() {
         ),
     ];
     for (layout, xml) in &layouts {
-        let header_text_box = anchored_text_box(&format!("<w:p>{other}{target}</w:p><w:p>{after}</w:p>"));
+        let header_text_box =
+            anchored_text_box(&format!("<w:p>{other}{target}</w:p><w:p>{after}</w:p>"));
         for (place, mut doc) in [
             ("body", doc_with_body(xml)),
             ("header", doc_with_raw_header(xml)),
