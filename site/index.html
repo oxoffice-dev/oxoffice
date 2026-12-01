@@ -3,8 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!--
+    The page talks to nothing but its own site: no connection, script, style, font or image from anywhere else. The
+    calls of each card are run as they are shown (a function made from their text), which is why script-src allows
+    'unsafe-eval'; connect-src is what keeps anything they could do inside the page.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob:; frame-src blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>oxoffice in your browser</title>
-  <meta name="description" content="Make, edit, read, convert and render Word, PowerPoint and Excel files in your browser. Nothing is uploaded.">
+  <meta name="description" content="oxoffice is a library for programs and AI agents to read, edit, create and convert Office files without Office. This page runs it in your browser.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
@@ -13,25 +19,21 @@
   <header class="top">
     <div class="wrap">
       <a class="brand" href="https://github.com/oxoffice-dev/oxoffice">
-        <img src="logo.svg" alt="" width="36" height="36">
+        <img src="logo.svg" alt="" width="32" height="32">
         <span>oxoffice</span>
       </a>
-      <span class="version" data-testid="version" title="The version of the build running on this page">v&hellip;</span>
+      <nav class="top-links">
+        <a href="#install">Install the package</a>
+        <span class="version" data-testid="version" title="The version of the build running on this page">v&hellip;</span>
+      </nav>
     </div>
   </header>
 
   <main class="wrap">
     <section class="hero">
-      <h1>Word, PowerPoint and Excel files, in your browser</h1>
-      <p>
-        oxoffice is a Rust library for <code>.docx</code>, <code>.pptx</code> and <code>.xlsx</code> files, compiled to
-        WebAssembly. Everything below runs in this page: make a file, edit it, read it, convert it to PDF, draw its
-        pages as images and save it. No Office, no server, no upload.
-      </p>
-      <p class="privacy" data-testid="privacy">
-        <strong>Your files never leave your browser.</strong> A file you choose is read by this page and by the
-        WebAssembly module it loaded, and by nothing else.
-      </p>
+      <h1>A library for programs and AI agents to read, edit, create and convert Office files, without Office.</h1>
+      <p class="sub">This page runs it in your browser. Pick a file, see it, then see the code that changes it.</p>
+      <p class="privacy" data-testid="privacy">Your files never leave your browser: nothing is uploaded.</p>
     </section>
 
     <div class="tabs" role="tablist" aria-label="File format">
@@ -41,32 +43,17 @@
     </div>
     <div id="panels"></div>
 
-    <section class="card use">
+    <section class="install" id="install">
       <h2>Use it in your code</h2>
-      <p>
-        The same build is a JavaScript package, with one WebAssembly module per format, loaded when you import it. It
-        is attached to every release and is not on npm; install it from there:
-      </p>
+      <p>One package, a WebAssembly module for each format, for Node.js and browsers. It is attached to every release; install it from there.</p>
       <pre data-testid="install"><code data-role="install">npm install https://github.com/oxoffice-dev/oxoffice/releases/download/v&lt;version&gt;/oxoffice-&lt;version&gt;.tgz</code></pre>
-      <pre><code>import init, { WasmDocument } from "oxoffice/docx";
-import { loadFonts } from "oxoffice/fonts";
-
-await init();
-const doc = new WasmDocument();
-doc.addHeading("Quarterly report", 1);
-await loadFonts(); // before the first render
-const pdf = doc.toPdf();</code></pre>
-      <p>
-        <a href="https://github.com/oxoffice-dev/oxoffice#javascript">Documentation</a> &middot;
-        <a href="https://github.com/oxoffice-dev/oxoffice/releases/latest">Releases</a> &middot;
-        <a href="https://github.com/oxoffice-dev/oxoffice">Source</a>
-      </p>
+      <p><a href="https://github.com/oxoffice-dev/oxoffice#javascript">Documentation</a> &middot; <a href="https://github.com/oxoffice-dev/oxoffice/releases/latest">Releases</a> &middot; <a href="https://github.com/oxoffice-dev/oxoffice">Source</a></p>
     </section>
   </main>
 
   <footer class="wrap foot">
-    oxoffice <span data-role="version-foot">&hellip;</span>, MIT licence. Rendering uses the fonts shipped with the
-    package, so the output is the same on every machine.
+    oxoffice <span data-role="version-foot">&hellip;</span> <span data-role="build-foot" data-testid="build"></span>, MIT licence.
+    Pages are drawn with the fonts shipped in the package, so the output is the same on every machine.
   </footer>
 
   <noscript><p class="wrap">This demo needs JavaScript and WebAssembly.</p></noscript>

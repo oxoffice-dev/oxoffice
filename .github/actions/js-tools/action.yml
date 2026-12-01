@@ -1,25 +1,34 @@
 name: JavaScript package tools
 description: >
   wasm-bindgen of the version in Cargo.lock and binaryen's wasm-opt, the two tools scripts/build_js_package.py needs
-  (specs/2026-12-01-javascript-package-and-demo.md). The Rust toolchain, with the wasm32-unknown-unknown target,
-  comes from rust-toolchain.toml: run `rustup show active-toolchain` before this.
+  (specs/2026-12-01-javascript-package-and-demo.md), each a release archive checked against a pinned SHA-256. The Rust
+  toolchain, with the wasm32-unknown-unknown target, comes from rust-toolchain.toml: run `rustup show
+  active-toolchain` before this.
 
 runs:
   using: composite
   steps:
-    - name: Version of wasm-bindgen in Cargo.lock
-      id: lock
+    # The command-line tool must be the version of the crate in the lock file (wasm-bindgen refuses a module written
+    # by another one), and a prebuilt binary is only trusted by its checksum: the version and the checksum are
+    # pinned here, and a bump of the crate in Cargo.lock fails this step until both are updated together.
+    - name: Install wasm-bindgen
       shell: bash
+      env:
+        WASM_BINDGEN: 0.2.126
+        SHA256: 064948d58e2d6c0a745216477a639ba696216d6309aaa902939d1b865b1d869d
       run: |
-        version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, "", $0); print; exit }' Cargo.lock)"
-        test -n "$version"
-        echo "wasm-bindgen $version"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-    # The command-line tool must be the version of the crate in the lock file (wasm-bindgen refuses a module
-    # written by another one): a prebuilt binary of exactly that version.
-    - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-      with:
-        tool: wasm-bindgen@${{ steps.lock.outputs.version }}
+        locked="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, "", $0); print; exit }' Cargo.lock)"
+        if [ "$locked" != "$WASM_BINDGEN" ]; then
+          echo "::error::Cargo.lock has wasm-bindgen $locked, .github/actions/js-tools pins $WASM_BINDGEN: update the version and the SHA-256 of wasm-bindgen-$locked-x86_64-unknown-linux-musl.tar.gz there"
+          exit 1
+        fi
+        archive="wasm-bindgen-$WASM_BINDGEN-x86_64-unknown-linux-musl.tar.gz"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN/$archive"
+        echo "$SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+        mkdir -p "$RUNNER_TEMP/wasm-bindgen"
+        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/wasm-bindgen"
+        echo "$RUNNER_TEMP/wasm-bindgen/wasm-bindgen-$WASM_BINDGEN-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/wasm-bindgen/wasm-bindgen-$WASM_BINDGEN-x86_64-unknown-linux-musl/wasm-bindgen" --version
     # Binaryen from its GitHub release, the version the sizes and budgets of the spec were measured with
     # (WASM_OPT_VERSION of scripts/build_js_package.py), checked against its published checksum.
     - name: Install wasm-opt (binaryen 132)

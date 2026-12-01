@@ -8,14 +8,15 @@ back, converts it to a PDF, draws the pages, saves the file and opens it again, 
 request or a request that leaves the site. The release workflow runs it before it deploys the site, and the pull
 requests that touch the page or the package run it too (.github/workflows/ci.yml).
 
-Playwright is installed from npm into a temporary folder (`playwright-core`, the version pinned below, no install
-scripts, no browser download). It needs a Chromium: Playwright's own (`npx playwright install chromium`), or an
+Playwright is installed from npm into a temporary copy of scripts/js_demo_check/ (`playwright-core`, locked by its
+package-lock.json with the integrity hash of every file, `npm ci --ignore-scripts`, no browser download). It needs a Chromium: Playwright's own (`npx playwright install chromium`), or an
 installed Chrome (`--channel chrome`, which the GitHub runners have) or any Chromium executable (`--executable`).
 With --playwright, the folder of an existing project that has `playwright` or `playwright-core` installed is used
 instead of installing it. The script is Python's standard library only.
 """
 
 import argparse
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,8 +24,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The version of Playwright the check was written against.
-PLAYWRIGHT_VERSION = "1.57.0"
+# package.json and package-lock.json of the check's tools (Playwright), locked.
+TOOLS = ROOT / "scripts" / "js_demo_check"
 
 
 def main():
@@ -47,12 +48,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="oxoffice-js-demo-") as folder:
         project = args.playwright.resolve() if args.playwright else Path(folder)
         if not args.playwright:
-            (project / "package.json").write_text('{"name": "demo-check", "private": true}\n', encoding="utf-8")
-            subprocess.run(
-                ["npm", "install", "--no-audit", "--no-fund", "--ignore-scripts", "--save-exact", f"playwright-core@{PLAYWRIGHT_VERSION}"],
-                cwd=project,
-                check=True,
-            )
+            for name in ("package.json", "package-lock.json"):
+                shutil.copy(TOOLS / name, project / name)
+            subprocess.run(["npm", "ci", "--no-audit", "--no-fund", "--ignore-scripts"], cwd=project, check=True)
         # Run from the project: the script looks for Playwright from the working directory.
         runner = Path(folder) / "js_demo_check.mjs"
         runner.write_text(script, encoding="utf-8")

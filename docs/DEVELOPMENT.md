@@ -162,7 +162,7 @@ maturin develop -m crates/oxoffice-py/Cargo.toml   # the Python package, in a ve
 python3 scripts/build_js_package.py       # the JavaScript package: target/js-package/oxoffice-<version>.tgz
 python3 scripts/js_package_smoke.py       # install that tarball in an empty project, run it in Node.js
                                           # (--reference-cli target/debug/oxoffice also compares the PDFs with the native build)
-python3 scripts/js_site.py                # the demo page (site/) with that tarball inside: target/site
+python3 scripts/js_site.py --python .venv/bin/python   # the demo page (site/) with that tarball and its samples: target/site
 python3 -m http.server -d target/site     # preview it at http://localhost:8000
 python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and use every button (see below)
 ```
@@ -191,22 +191,40 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   several minutes (`--no-opt` skips `wasm-opt`). The bindings only call the
   facades. See [the spec](../specs/2026-12-01-javascript-package-and-demo.md).
 - The demo page is `site/`: plain ES modules, no framework and no build step.
-  `scripts/js_site.py` copies it, with the tarball unpacked under
-  `oxoffice/`, into `target/site`, which is what GitHub Pages serves; edit the
-  page, reload, and run `scripts/js_site.py` again only when the package
-  changes. `scripts/js_demo_check.py` serves that folder, opens it in
-  Chromium through Playwright (`playwright-core`, installed from npm into a
-  temporary folder; it needs a Chromium: `--channel chrome` for an installed
-  Chrome, `--executable PATH`, or Playwright's own after
-  `npx playwright install chromium`) and, in each tab, edits the sample,
-  reads it, converts it to a PDF, draws the pages, saves the file and opens it
-  again. It fails on a console error, a failed request or a request that
-  leaves the site. Nothing of the page may come from a CDN.
-- CI runs the package build, the smoke test against the CLI and the browser
-  check (job "JavaScript package and demo") only when a change touches
-  `crates/*-wasm`, `scripts/*js*`, `site/` or the workflow that deploys the
-  page, and on a dispatch; the release runs them on every release
-  ([RELEASE.md](RELEASE.md)).
+  It is a library for programs and AI agents shown in a browser: pick a
+  sample (or your own file), see it rendered with what the library knows
+  about it, and run the calls of the cards; the code of a card is the text
+  that runs (a function made from it), so it cannot drift from what the page
+  does. `scripts/js_site.py` assembles it into `target/site`, which is what
+  GitHub Pages serves: the page, the package unpacked under `oxoffice/`, and
+  the sample files, which `scripts/js_demo_samples.py` makes with the Python
+  package (`--python` names an interpreter that has `oxoffice`:
+  `maturin develop` in a virtual environment, or a release wheel; no sample
+  is committed). Edit the page, reload, and run `scripts/js_site.py` again only
+  when the package or a sample changes. Preview: `python3 -m http.server -d
+  target/site`.
+- `scripts/js_demo_check.py` serves that folder and opens it in Chromium
+  through Playwright (`playwright-core`, locked by
+  `scripts/js_demo_check/package-lock.json` and installed with `npm ci
+  --ignore-scripts`; it needs a Chromium: `--channel chrome` for an installed
+  Chrome, `--executable PATH`, or Playwright's own after `npx playwright
+  install chromium`). In each tab it loads every sample, runs every card (the
+  preview is drawn again, the info follows), downloads the file and the PDF
+  and opens the file again. It fails on a console error, a failed request or a
+  request that leaves the site (nothing of the page may come from a CDN), and
+  it checks the progress of the downloads, the busy state of each action, that
+  text from a document is shown as text and never as HTML, that the content
+  security policy of the page refuses a connection outside the site, that a
+  module that does not load says so, and that a 390 px screen does not scroll
+  sideways in any tab.
+- The job "JavaScript package and demo" of CI builds the package, runs the
+  smoke test against the CLI and the browser check. A pull request runs it
+  when its change touches a crate the bindings are built from (the list is
+  `scripts/js_package_inputs.py`: the three `*-wasm` crates and the workspace
+  crates they depend on), `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
+  `scripts/*js*`, `site/`, the `js-tools` action, or `ci.yml`, `pages.yml` or
+  `release.yml`; every push to `main` and every dispatch runs it, and so does
+  the release ([RELEASE.md](RELEASE.md)).
 - Never `cargo clean` the shared target directory. Use one target
   directory per worktree.
 - Rendering checks use the bundled fonts only (the `*_deterministic`

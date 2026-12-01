@@ -219,12 +219,15 @@ files of `fonts/`, each gzipped on its own as a server sends it.
 
 | | raw | gzip | budget raw / gzip | before (fonts in the module) |
 | --- | --- | --- | --- | --- |
-| `docx` module | 11.27 MiB | 5.34 MiB | 11.5 / 5.5 MiB | 20.03 / 9.96 MiB |
-| `pptx` module | 7.98 MiB | 4.10 MiB | 8.2 / 4.3 MiB | 16.75 / 8.72 MiB |
+| `docx` module | 13.43 MiB | 6.16 MiB | 13.7 / 6.3 MiB | 20.03 / 9.96 MiB |
+| `pptx` module | 8.25 MiB | 4.20 MiB | 8.4 / 4.3 MiB | 16.75 / 8.72 MiB |
 | `xlsx` module | 7.18 MiB | 3.79 MiB | 7.4 / 4.0 MiB | 15.94 / 8.41 MiB |
 | `fonts/` (shared, once) | 9.01 MiB | 4.62 MiB | 9.2 / 4.8 MiB | in each module |
 
-The package tarball is 18.7 MB, 37 MB unpacked (it was 28.5 MB and 55 MB: the
+The Word module is 2.2 MiB larger than it was in the first pull request: the review
+calls of the demo (the comparison engine, comments, charts) are compiled into it;
+PowerPoint grew by 0.3 MiB (chart authoring and replacement). The budgets follow.
+The package tarball is about 19 MB, 40 MB unpacked (it was 28.5 MB and 55 MB: the
 fonts are in it once, not three times). A page that imports one format
 downloads that module and, at its first render, the fonts: Word 20.3 MiB
 raw and 10.0 MiB gzipped in all (the same as before), PowerPoint 17.0 and
@@ -307,10 +310,16 @@ slow.
   1 GiB Pages allows. Each deployment replaces the whole site.
 - **Deployment** is `.github/workflows/pages.yml`, with the Pages source set
   to "GitHub Actions" (no `gh-pages` branch): it takes the tarball of a
-  release (`gh release download`), assembles the site, runs the browser check
-  on it and only then deploys it (`configure-pages`, `upload-pages-artifact`,
-  `deploy-pages`, pinned by SHA; `pages: write` and `id-token: write` on that
-  job alone, environment `github-pages`). The release workflow calls it after
+  release (`gh release download`, checked against the release's `SHA256SUMS`;
+  only the tag of an existing release is accepted, logged with the commit the
+  page files come from), makes the samples with the release's Linux wheel,
+  assembles the site, runs the browser check on it and only then deploys it
+  (`configure-pages`, `upload-pages-artifact`, `deploy-pages`, pinned by SHA).
+  Two jobs, so that nothing that installs tools holds a write token: `build`
+  has read-only permissions (the tarball, the wheel, Playwright from a locked
+  `package-lock.json`, Chrome) and uploads the site as the Pages artifact;
+  `deploy` only deploys it, with `pages: write` and `id-token: write`, in the
+  environment `github-pages`. The release workflow calls it after
   the GitHub release is published, with the tag's page files and the release's
   tarball; a `workflow_dispatch` redeploys the demo without a new release, from
   the latest release's tarball (or the `tag` input) and the page files of the
@@ -325,44 +334,98 @@ slow.
 
 ### The demo page
 
-`site/`: one page, plain ES modules, no framework and no build step, nothing
-from another origin (the check fails on a request that leaves the site). A tab
-for each format; in each, the module is loaded on the first visit, with a
-byte counter, and a sample is made with the library itself, or the visitor
-chooses a file, which is read in the browser and goes nowhere (the page says
-so). Then: edit (replace a text, add a paragraph, a slide or a sheet, set a
-cell and recalculate), read (text, Markdown or HTML; the text of each slide;
-the cells), convert to PDF (previewed in a frame from a blob URL, and
-downloadable), draw the pages, slides or sheets as images (the first twelve,
-at 96 dpi: the calls run on the page's own thread), and download the edited
-file. The downloads are shown: the page streams the `.wasm` of a format and
-the font files (bytes received, total, percentage; a bar for each, left on the
-page when done) and gives the bytes to `init({ module_or_path })` and to the
-font loader (`loadFontsWith` of `fonts/core.js`, the module `oxoffice/fonts`
-is built on, so no change of the package was needed). The total is the
-`Content-Length` when the response is not compressed, else the size that
-`scripts/js_site.py` records in `sizes.json` (GitHub Pages compresses, and its
-`Content-Length` counts the compressed bytes). Every action that runs
-disables the controls, shows a spinner on the control and by the status, and
-waits two animation frames before the synchronous call of the module, so the
-spinner is on the screen; no worker (the model would have to live in it, and
-the calls of the sample take milliseconds). `await loadFonts()` runs before
-the first render. The version shown is the package's own `package.json`.
-Light, phone-width layout.
+oxoffice is not a live editor: it is a library that programs and AI agents call.
+The page shows that, in the order a visitor needs it. `site/`: one page, plain
+ES modules, no framework and no build step, nothing from another origin.
 
-`scripts/js_demo_check.py` (with `js_demo_check.mjs`) is the check: it serves
-the assembled site, opens it in Chromium through Playwright, and in each tab
-edits the sample, reads it back, converts it to PDF (a blob that starts with
-`%PDF`, the same bytes in the download), draws the pages (every image decoded
-and the first a PNG), saves the file and opens the saved file again, and
-fails on a console error, an uncaught error, a failed request or a request
-that leaves the site; it also checks that a 390 px screen does not scroll
-sideways, that each module's bar and the fonts' bar rise to 100 % without going
-back or over (its server is slow, and compresses the Word module like Pages
-does), and that every action showed its busy state and cleared it. Pull requests run it, with the package build and the smoke test,
-only when they touch `crates/*-wasm`, `scripts/*js*`, `site/` or the workflow
-that deploys the page (a build is minutes of wasm compilation); the release
-runs it on every release; `cargo check` of the bindings stays in lint.
+1. **A choice of file, and nothing else.** Two or three samples for each format,
+   made by the library (`scripts/js_demo_samples.py`, with the Python package,
+   run by `scripts/js_site.py`: none is committed), or a file of your own,
+   dropped or picked, which is read in the browser and goes nowhere (the page
+   says so). Word: a quarterly report (table, bullets, a chart, a header and a
+   footer), a service agreement with `{{fields}}`, a contract that already holds
+   tracked changes and comments. PowerPoint: a launch deck and a quarter review,
+   with charts, a table and bullets. Excel: a budget (two sheets, formulas,
+   colours, data bars), a sales sheet to summarise, and an Arabic sheet that
+   reads from the right.
+2. **The document, big.** A preview of its pages, slides or sheets (the first
+   twelve, 110 dpi), with a pager, thumbnails and a PDF view, drawn as soon as
+   the file is open and drawn again after every call. One compact indicator
+   in the preview shows the work: the byte count of the module and of the fonts
+   (streamed by the page, with a total and a percentage), then the drawing.
+3. **What the library knows about it**, beside it: pages, words, headings,
+   charts and the title and author for Word, with the tracked changes (author,
+   kind, text) and the comments (author, text, the text they sit on); the slide
+   titles and the hidden slides for PowerPoint; the sheets with their used
+   range and some formulas with what they calculated for Excel. An export (Markdown, HTML,
+   CSV) shows in a second tab of the same panel.
+4. **The calls**, each a card with its arguments as labelled fields, the code,
+   a "Copy code" button and a Run button. Word: fill a template, change the
+   chart's data, export to Markdown or HTML; and, as review, compare with an
+   edited version (the redline is drawn in the preview), add a comment, accept
+   or reject every change. PowerPoint: build a slide from data (title, points
+   and a chart), change the chart's data, reorder and hide slides. Excel:
+   change an input and watch every formula follow, dynamic array formulas
+   (`GROUPBY`, `FILTER`, `SORT`) spilling over their cells, a line added to a
+   right-to-left sheet; and a CSV export.
+
+**The code is what runs.** A card's code is generated from its fields, shown,
+and executed as it is shown (a function made from its text, which the content
+security policy allows with `'unsafe-eval'`; `connect-src 'self' blob:` is what
+keeps anything it could do inside the site). A `result` it declares is what the
+page reports. The copy button gives the same code inside a script that imports
+the package, opens the file and saves it. Nothing is editable by hand: no
+`contenteditable`, no cursor in the preview, the fields are the arguments of a
+call. Text that comes from a document (a title, a comment, a file name) is
+written with `textContent` or escaped, and a check feeds it HTML.
+
+**The review calls need three bindings that the first plan did not have**:
+`compare(edited, author, timestamp)` (word by word), `revisions()`,
+`acceptAll()`, `rejectAll()`, `comments()` and `addComment(anchor, text, author,
+timestamp)` on the Word document, `charts()` and `replaceChartData(...)` for its
+charts; `addChart`, `replaceChartData`, `moveSlide`, `setSlideHidden` and
+`slideHidden` on the presentation; `setSpillFormula` on the workbook. They are as
+thin as the others: the facade's message on an error, bounds on the lists, no
+clock (the page gives the date). The render calls of Word now draw tracked
+changes the way a comparison tool does (insertions blue and double underlined,
+deletions red and struck through, a change bar), which is what Word shows by
+default; a document with no tracked change renders as before. Comments are not
+drawn by the render: the info panel lists them with the text they sit on.
+Comments of PowerPoint and Excel are not exposed: a deck needs an author record
+before a comment, a workbook has notes and threads, and the cost was not small;
+the facades have them. The review calls add 2.2 MiB to the Word module (the
+comparison engine), see the size budget.
+
+**Downloads and work are shown.** The `.wasm` and the font files are streamed
+and the bytes given to `init({ module_or_path })` and to the font loader
+(`loadFontsWith` of `fonts/core.js`, the module `oxoffice/fonts` is built on, so
+no change of the package was needed). The total is the `Content-Length` when
+the response is not compressed, else the size `scripts/js_site.py` records in
+`sizes.json` (GitHub Pages compresses, and its `Content-Length` counts the
+compressed bytes). Every action disables the controls, shows a spinner on the
+control and by the status, and waits two animation frames before the
+synchronous call of the library, so the spinner is on the screen; no worker (the
+document would have to live in it, and the calls of the samples take
+milliseconds). A module that fails to load says which one. The footer shows the
+version and the commit (`build.json`).
+
+`scripts/js_demo_check.py` (with `js_demo_check.mjs`) is the check, in a real
+browser (Playwright, locked by `scripts/js_demo_check/package-lock.json`). It
+loads every sample, runs every card and, after each, that the preview was drawn
+again and the info followed; opens the pager, the thumbnails and the PDF view;
+downloads the file and the PDF (they start with `PK` and `%PDF`) and opens the
+saved file again; and checks the copied script. It fails on a console error, an
+uncaught error, a failed request or a request that leaves the site, and checks:
+that each module's bar and the fonts' bar rise to 100 % without going back or
+over (its server is slow, and compresses the Word module as Pages does); that
+every action showed its busy state and cleared it; that HTML in a comment or in
+a file name is shown as text; that the page's policy refuses a request to
+another origin; that a module that does not load gives a clear message; and that
+a 390 px screen does not scroll sideways in any tab. A pull request runs it,
+with the package build and the smoke test, when its change can break the
+package (the crates the bindings are built from, the lock file, the toolchain,
+the scripts, the page, the workflows that build and deploy it); every push to
+`main` and the release run it.
 
 ### Not in scope
 
@@ -377,7 +440,7 @@ runs it on every release; `cargo check` of the bindings stays in lint.
 
 ## Plan
 
-Four pull requests, in this order (all merged).
+Three pull requests, in this order (all merged).
 
 1. **This one**: the spec; `oxoffice-xlsx-wasm`; the Word and PowerPoint
    bindings to the same surface (the PowerPoint `render` feature on by
@@ -408,8 +471,8 @@ page with the workflows.
 - The demo is at <https://oxoffice-dev.github.io/oxoffice/>, deployed after
   every release and redeployable on its own; Pages hosts nothing else, and the
   package is not importable from a URL until it is published to npm.
-- The package of this commit measured (binaryen 132): `docx` 11.27 MiB, `pptx`
-  7.98, `xlsx` 7.18, fonts 9.01, all inside their budgets; the site is 36 MiB.
+- The package of this commit measured (binaryen 132): `docx` 13.43 MiB, `pptx`
+  8.25, `xlsx` 7.18, fonts 9.01, all inside their budgets; the site is 38 MiB.
 - Not done, as the spec said: `npm publish`, a bundler other than Vite
   (tried), Deno and Bun, a worker for the heavy calls (the demo's renders
   hold the page's thread for the length of the call, and show at most twelve

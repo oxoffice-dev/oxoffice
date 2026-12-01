@@ -1,11 +1,16 @@
-// The Excel tab: a small sales workbook with formulas, a cell set and recalculated, the cells read back.
+// The Excel tab: what the page reads from a workbook (info) and the calls it offers.
 
-const MAX_ROWS = 60;
-const MAX_COLUMNS = 26;
+import { empty, facts, needs, propertyFacts, scriptFor, section } from "./common.js";
+import { escapeHtml, literal } from "./workspace.js";
 
-function columnNumber(letters) {
-  return [...letters].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0);
-}
+const DEFAULTS = {
+  budget: { sheet: "Assumptions", cell: "B2", value: "0.15" },
+  sales: { sheet: "Analysis", cell: "B1", value: "5000" },
+  rtl: { sheet: "Sheet1", cell: "B2", value: "20" },
+};
+const d = (ws, key, fallback = "") => DEFAULTS[ws.sampleId]?.[key] ?? fallback;
+
+const columnNumber = (letters) => [...letters].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0);
 
 function columnLetters(number) {
   let letters = "";
@@ -21,6 +26,31 @@ function parseRange(range) {
   return [columnNumber(c1), Number(r1), columnNumber(c2), Number(r2)];
 }
 
+// A few formulas of the workbook, with what they calculated: the first ones, sheet by sheet.
+const MAX_FORMULAS = 8;
+const MAX_SCANNED = 800;
+
+function formulaCells(book) {
+  const found = [];
+  let scanned = 0;
+  for (const sheet of book.sheetNames()) {
+    const range = parseRange(book.usedRange(sheet));
+    if (!range) continue;
+    const [c1, r1, c2, r2] = range;
+    for (let row = r1; row <= r2 && found.length < MAX_FORMULAS && scanned < MAX_SCANNED; row++) {
+      for (let column = c1; column <= c2 && found.length < MAX_FORMULAS && scanned < MAX_SCANNED; column++, scanned++) {
+        const cell = `${columnLetters(column)}${row}`;
+        const formula = book.getFormula(sheet, cell);
+        if (formula) found.push({ sheet, cell, formula, shown: book.getDisplayText(sheet, cell) });
+      }
+    }
+  }
+  return found;
+}
+
+/** A number as the field is typed: a number when it is one, else the text. */
+const input = (text) => (text.trim() !== "" && Number.isFinite(Number(text)) ? String(Number(text)) : literal(text));
+
 export default {
   id: "xlsx",
   label: "Excel",
@@ -28,117 +58,112 @@ export default {
   accept: ".xlsx",
   mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pageName: "Page",
-  imagesLabel: "Draw the sheets as images",
-  intro:
-    "An <code>.xlsx</code> workbook: make one with formulas, set a cell and let it recalculate, read the cells, " +
-    "convert the workbook to PDF and draw its printed pages.",
-
-  editHtml: `
-    <form class="row" data-role="set-form">
-      <label>Sheet <select name="sheet" data-role="sheet-edit" data-testid="xlsx-sheet-edit"></select></label>
-      <label>Cell <input type="text" name="cell" value="B2" autocomplete="off" spellcheck="false"></label>
-      <label>Value, or a formula starting with = <input type="text" name="value" value="500" autocomplete="off" spellcheck="false"></label>
-      <button type="submit" class="btn" data-testid="xlsx-set">Set the cell</button>
-    </form>
-    <form class="row" data-role="add-form">
-      <label>New sheet <input type="text" name="name" value="Notes" autocomplete="off"></label>
-      <button type="submit" class="btn secondary" data-testid="xlsx-add">Add a sheet</button>
-    </form>`,
-
-  readHtml: `
-    <div class="row">
-      <label>Sheet <select data-role="sheet-read" data-testid="xlsx-sheet-read"></select></label>
-    </div>
-    <div class="grid-wrap" data-role="read-out" data-testid="xlsx-read"></div>`,
-
-  make(mod) {
-    const book = new mod.WasmWorkbook();
-    const sheet = "Sheet1";
-    const rows = [
-      ["Region", "Q1", "Q2", "Total"],
-      ["North", 120, 135],
-      ["South", 98, 110],
-      ["East", 143, 128],
-      ["West", 87, 95],
-    ];
-    rows.forEach((cells, row) =>
-      cells.forEach((value, column) => book.setValue(sheet, `${columnLetters(column + 1)}${row + 1}`, value)),
-    );
-    for (let row = 2; row <= 5; row++) book.setFormula(sheet, `D${row}`, `B${row}+C${row}`);
-    book.setValue(sheet, "A6", "Total");
-    for (const column of "BCD") book.setFormula(sheet, `${column}6`, `SUM(${column}2:${column}5)`);
-    book.recalculate();
-    return book;
-  },
+  viewName: "Sheets",
+  modelName: "book",
+  className: "WasmWorkbook",
+  intro: "Change inputs, run formulas and render the sheets of an <code>.xlsx</code> workbook from code.",
 
   open: (mod, bytes) => mod.WasmWorkbook.fromBytes(bytes),
   save: (book) => book.toBytes(),
   pdf: (book) => book.toPdf(),
   pageCount: (book) => book.pageCount(),
   renderPage: (book, index, dpi) => book.renderPage(index, dpi),
+  script: scriptFor({ module: "xlsx", className: "WasmWorkbook", modelName: "book", ext: "xlsx" }),
 
-  bind(panel) {
-    panel.onSubmit("set-form", "Setting the cell", ({ sheet, cell, value }) => {
-      const book = panel.model;
-      const at = cell.trim().toUpperCase();
-      if (!/^[A-Z]{1,3}[1-9]\d*$/.test(at)) throw new Error(`"${cell}" is not a cell name, such as B2.`);
-      const text = value.trim();
-      if (text.startsWith("=")) book.setFormula(sheet, at, text.slice(1));
-      else if (text === "") book.setValue(sheet, at, null);
-      else if (Number.isFinite(Number(text))) book.setValue(sheet, at, Number(text));
-      else book.setValue(sheet, at, value);
-      const changed = book.recalculate();
-      panel.$("sheet-read").value = sheet;
-      return `${sheet}!${at} is ${book.getDisplayText(sheet, at) || "empty"}; ${changed} cell${changed === 1 ? "" : "s"} recalculated.`;
-    });
-    panel.onSubmit("add-form", "Adding the sheet", ({ name }) => {
-      panel.model.addSheet(name.trim());
-      return `Sheet ${name.trim()} added.`;
-    });
-    panel.$("sheet-read").addEventListener("change", () => this.read(panel));
-  },
-
-  read(panel) {
-    const book = panel.model;
+  async renderInfo(ws, box, bytes) {
+    const book = ws.model;
     const names = book.sheetNames();
-    for (const role of ["sheet-read", "sheet-edit"]) {
-      const select = panel.$(role);
-      const keep = names.includes(select.value) ? select.value : names[0];
-      select.replaceChildren(...names.map((name) => new Option(name, name)));
-      select.value = keep;
-    }
-    const sheet = panel.$("sheet-read").value;
-    const out = panel.$("read-out");
-    const range = parseRange(book.usedRange(sheet));
-    if (!range) {
-      out.textContent = "This sheet is empty.";
-      return;
-    }
-    const [c1, r1, c2, r2] = range;
-    const lastRow = Math.min(r2, r1 + MAX_ROWS - 1);
-    const lastColumn = Math.min(c2, c1 + MAX_COLUMNS - 1);
-    const table = document.createElement("table");
-    table.className = "cells";
-    const head = table.createTHead().insertRow();
-    head.append(document.createElement("th"));
-    for (let c = c1; c <= lastColumn; c++) head.lastChild.after(Object.assign(document.createElement("th"), { textContent: columnLetters(c) }));
-    const body = table.createTBody();
-    for (let r = r1; r <= lastRow; r++) {
-      const row = body.insertRow();
-      row.append(Object.assign(document.createElement("th"), { textContent: String(r) }));
-      for (let c = c1; c <= lastColumn; c++) {
-        const cell = `${columnLetters(c)}${r}`;
-        const td = row.insertCell();
-        td.textContent = book.getDisplayText(sheet, cell);
-        const value = book.getValue(sheet, cell);
-        if (typeof value === "number") td.className = "num";
-        const formula = book.getFormula(sheet, cell);
-        if (formula) {
-          td.dataset.formula = formula;
-          td.title = `=${formula}`;
-        }
-      }
-    }
-    out.replaceChildren(table);
+    const formulas = formulaCells(book);
+    box.innerHTML =
+      section(
+        "The workbook",
+        facts([
+          ["Sheets", String(names.length), "xlsx-sheets"],
+          ["Printed pages", String(book.pageCount())],
+        ]) + (await propertyFacts(bytes)),
+      ) +
+      section(
+        "Sheets",
+        `<ul class="review">${names
+          .map((name) => `<li><b>${escapeHtml(name)}</b> <span class="muted">${escapeHtml(book.usedRange(name) ?? "empty")}</span></li>`)
+          .join("")}</ul>`,
+        "xlsx-sheet-list",
+      ) +
+      section(
+        "Formulas, calculated",
+        formulas.length
+          ? `<ul class="review formulas">${formulas
+              .map(
+                (f) =>
+                  `<li><code>${escapeHtml(f.sheet)}!${escapeHtml(f.cell)}</code> <span class="muted">=${escapeHtml(f.formula)}</span> <b>${escapeHtml(f.shown)}</b></li>`,
+              )
+              .join("")}</ul>`
+          : empty("No formulas."),
+        "xlsx-formulas",
+      );
   },
+
+  operations: [
+    {
+      id: "input",
+      group: "Calculate",
+      title: "Change an input",
+      about: "Set one cell; every formula that depends on it is calculated again.",
+      args: [
+        { name: "sheet", value: (ws) => d(ws, "sheet", "Sheet1") },
+        { name: "cell", value: (ws) => d(ws, "cell", "A1") },
+        { name: "value", value: (ws) => d(ws, "value", "1") },
+      ],
+      code: (a) => [`book.setValue(${literal(a.sheet)}, ${literal(a.cell.trim().toUpperCase())}, ${input(a.value)});`, `const result = book.recalculate();`].join("\n"),
+      message: () => "Cell set, every formula calculated again, drawn in the preview.",
+    },
+    {
+      id: "spill",
+      group: "Calculate",
+      title: "Dynamic array formulas",
+      about: "GROUPBY, FILTER and SORT write a whole table from one formula.",
+      args: [{ name: "formula", value: "all three", options: ["all three", "GROUPBY", "FILTER", "SORT"] }],
+      applies: (ws) => needs(ws, ["sales"], "Load the Sales sample, which has the data to summarise."),
+      code: (a) => {
+        const calls = {
+          GROUPBY: `book.setSpillFormula("Analysis", "A4", "GROUPBY(Sales!A2:A13,Sales!D2:D13,SUM)");`,
+          FILTER: `book.setSpillFormula("Analysis", "D4", "FILTER(Sales!A2:D13,Sales!D2:D13>=B1)");`,
+          SORT: `book.setSpillFormula("Analysis", "I4", "SORT(Sales!D2:D13,1,-1)");`,
+        };
+        const chosen = a.formula in calls ? [calls[a.formula]] : Object.values(calls);
+        return [...chosen, `const result = book.recalculate();`].join("\n");
+      },
+      message: () => "The formulas spilled over their cells, drawn in the preview. Change the input of the Sales sample to see FILTER follow.",
+    },
+    {
+      id: "line",
+      group: "Calculate",
+      title: "Add a line to a right-to-left sheet",
+      about: "The sheet reads from the right; the new line and its total follow.",
+      args: [
+        { name: "name", value: "حواسيب" },
+        { name: "quantity", value: "7" },
+        { name: "price", value: "95" },
+      ],
+      applies: (ws) => needs(ws, ["rtl"], "Load the Right to left sample, an Arabic sheet."),
+      code: (a) =>
+        [
+          `book.setValue("Sheet1", "A6", ${literal(a.name)});`,
+          `book.setValue("Sheet1", "B6", ${input(a.quantity)});`,
+          `book.setValue("Sheet1", "C6", ${input(a.price)});`,
+          `book.setFormula("Sheet1", "D6", "B6*C6");`,
+          `const result = book.recalculate();`,
+        ].join("\n"),
+      message: () => "Line added; the total follows.",
+    },
+    {
+      id: "csv",
+      group: "Export",
+      title: "Export a sheet as CSV",
+      about: "The cells as text, for a program that does not read Excel.",
+      args: [{ name: "sheet", value: (ws) => d(ws, "sheet", "Sheet1") }],
+      showsResult: true,
+      code: (a) => `const result = book.toCsv(${literal(a.sheet)});`,
+    },
+  ],
 };

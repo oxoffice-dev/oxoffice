@@ -1,7 +1,7 @@
 // The demo page: tabs, and the loading of the package that sits in ./oxoffice/ (the build the release attached as a
 // tarball, copied here by scripts/js_site.py). Plain ES modules, no framework, nothing fetched from another origin.
 
-import { Panel } from "./panel.js";
+import { Workspace } from "./workspace.js";
 import docx from "./docx.js";
 import pptx from "./pptx.js";
 import xlsx from "./xlsx.js";
@@ -46,6 +46,8 @@ function expectedBytes(response, recorded) {
 const app = {
   version: "unknown",
   sizes: null, // { modules: { docx: bytes, ... }, fonts: bytes }, written by scripts/js_site.py
+  build: null, // { version, commit }, written by scripts/js_site.py
+  samples: null, // { docx: [{ file, title, about }], ... }, written by scripts/js_demo_samples.py
   modules: new Map(),
   fonts: null,
   fontState: { received: 0, total: null },
@@ -64,6 +66,16 @@ const app = {
     } catch {
       // Without sizes, a gzipped download shows its bytes and no percentage.
     }
+    try {
+      this.build = await (await fetch(new URL("./build.json", import.meta.url))).json();
+    } catch {
+      // The footer shows the version alone.
+    }
+    try {
+      this.samples = await (await fetch(new URL("./samples/index.json", import.meta.url))).json();
+    } catch {
+      // Without samples, the page offers the choice of a file alone.
+    }
   },
 
   /**
@@ -76,17 +88,22 @@ const app = {
         id,
         (async () => {
           await this.meta;
-          const [mod, response] = await Promise.all([
-            import(new URL(`${id}/index.js`, PACKAGE)),
-            fetch(new URL(`${id}/glue_bg.wasm`, PACKAGE)),
-          ]);
-          if (!response.ok) throw new Error(`could not load the ${id} module: ${response.status} ${response.statusText}`);
-          const total = expectedBytes(response, this.sizes?.modules?.[id]);
-          onProgress(0, total);
-          const bytes = await readWithProgress(response, (received) => onProgress(received, total));
-          onProgress(bytes.length, bytes.length);
-          await mod.default({ module_or_path: bytes });
-          return mod;
+          // A network failure or a refused request says which module, not only what the browser calls it.
+          try {
+            const [mod, response] = await Promise.all([
+              import(new URL(`${id}/index.js`, PACKAGE)),
+              fetch(new URL(`${id}/glue_bg.wasm`, PACKAGE)),
+            ]);
+            if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+            const total = expectedBytes(response, this.sizes?.modules?.[id]);
+            onProgress(0, total);
+            const bytes = await readWithProgress(response, (received) => onProgress(received, total));
+            onProgress(bytes.length, bytes.length);
+            await mod.default({ module_or_path: bytes });
+            return mod;
+          } catch (error) {
+            throw new Error(`could not load the ${id} module (${error.message}): check the connection and choose the file again`);
+          }
         })(),
       );
       this.modules.get(id).catch(() => this.modules.delete(id));
@@ -144,10 +161,12 @@ const app = {
 };
 app.meta = app.loadMeta();
 
+await app.meta;
+
 const panels = new Map();
 const panelsRoot = document.getElementById("panels");
 for (const format of [docx, pptx, xlsx]) {
-  const panel = new Panel(format, app);
+  const panel = new Workspace(format, app);
   panels.set(format.id, panel);
   panelsRoot.append(panel.root);
 }
@@ -161,7 +180,6 @@ function select(id) {
   }
   for (const [name, panel] of panels) panel.root.hidden = name !== id;
   history.replaceState(null, "", `#${id}`);
-  panels.get(id).show();
 }
 
 for (const tab of document.querySelectorAll('[role="tab"]')) {
@@ -177,11 +195,11 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
 }
 
 // The version of the build in this page: written beside the modules by the package, and shown everywhere.
-async function showVersion() {
-  await app.meta;
+function showVersion() {
   if (app.version === "unknown") return;
   document.querySelector('[data-testid="version"]').textContent = `v${app.version}`;
   document.querySelector('[data-role="version-foot"]').textContent = `v${app.version}`;
+  if (app.build?.commit) document.querySelector('[data-role="build-foot"]').textContent = `(commit ${String(app.build.commit).slice(0, 7)})`;
   const file = `https://github.com/oxoffice-dev/oxoffice/releases/download/v${app.version}/oxoffice-${app.version}.tgz`;
   document.querySelector('[data-role="install"]').textContent = `npm install ${file}`;
 }

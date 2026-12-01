@@ -32,7 +32,7 @@ FORMATS = ("docx", "pptx", "xlsx")
 
 # The size a module may reach, in MiB, raw and gzipped, by the spec; over it, the script fails. "fonts" is the
 # folder of font files, each gzipped on its own as a server sends it.
-BUDGET_MIB = {"docx": (11.5, 5.5), "pptx": (8.2, 4.3), "xlsx": (7.4, 4.0), "fonts": (9.2, 4.8)}
+BUDGET_MIB = {"docx": (13.7, 6.3), "pptx": (8.4, 4.3), "xlsx": (7.4, 4.0), "fonts": (9.2, 4.8)}
 
 JS = ROOT / "scripts" / "js_package"
 LAYOUT_FONTS = ROOT / "crates" / "oxoffice-layout" / "fonts"

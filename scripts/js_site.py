@@ -1,19 +1,24 @@
 """Assemble the demo site: the page of site/ with the JavaScript package inside it.
 
-    python3 scripts/js_site.py [--package TARBALL_OR_FOLDER] [--out DIR]
+    python3 scripts/js_site.py [--package TARBALL_OR_FOLDER] [--out DIR] [--python PYTHON] [--commit SHA]
 
 The package is the build a release attaches (`oxoffice-<version>.tgz`, from scripts/build_js_package.py) or its
 `package` folder; by default the newest tarball in target/js-package. The site is written to DIR (target/site by
 default), the page and its files at the root, the package under `oxoffice/`, which is the path the page imports from
 (site/app.js). That folder is an internal path of the demo, not an address to import from. `sizes.json` beside the page
-holds the size of each `.wasm` and of the fonts, for the progress bars of the downloads. Serve it with
+holds the size of each `.wasm` and of the fonts, for the progress bars of the downloads, and `build.json` the version
+and the commit the page shows in its footer. The sample files of the page are made here, with the oxoffice Python
+package (scripts/js_demo_samples.py, run by the interpreter of --python, which must have `oxoffice` installed: the
+wheel of the release, or `maturin develop`), and none is committed. Serve it with
 `python3 -m http.server -d target/site`. GitHub Pages serves the same folder (.github/workflows/pages.yml), so what
 the maintainer previews is what is deployed. The script is Python's standard library only.
 """
 
 import argparse
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -60,10 +65,22 @@ def write_sizes(out):
     (out / "sizes.json").write_text(json.dumps(sizes, indent=1) + "\n", encoding="utf-8")
 
 
+def write_samples(out, python):
+    """The samples the page offers, made by the library into out/samples."""
+    subprocess.run([python, "-I", str(ROOT / "scripts" / "js_demo_samples.py"), str(out / "samples")], check=True)
+
+
+def write_build(out, commit):
+    version = json.loads((out / "oxoffice" / "package.json").read_text(encoding="utf-8"))["version"]
+    (out / "build.json").write_text(json.dumps({"version": version, "commit": commit}, indent=1) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--package", type=Path, help="the tarball of a release, or a package folder (default: the newest in target/js-package)")
     parser.add_argument("--out", type=Path, default=ROOT / "target" / "site", help="where the site goes (default: target/site)")
+    parser.add_argument("--python", default=sys.executable, help="the interpreter that has `oxoffice` installed, for the samples (default: this one)")
+    parser.add_argument("--commit", default=os.environ.get("GITHUB_SHA", "local"), help="the commit the page files come from, shown in the footer")
     args = parser.parse_args()
     package = (args.package or default_package()).resolve()
     out = args.out.resolve()
@@ -79,6 +96,8 @@ def main():
         shutil.copy(LOGO, out / "logo.svg")
         shutil.copytree(folder, out / "oxoffice")
     write_sizes(out)
+    write_build(out, args.commit)
+    write_samples(out, args.python)
     size = sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
     print(f"{out}: {size / (1024 * 1024):.1f} MiB (Pages limits a site to 1 GiB)")
 

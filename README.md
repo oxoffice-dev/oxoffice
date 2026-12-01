@@ -106,8 +106,8 @@ doc.save("hello.docx")?;
 ### JavaScript
 
 Word, PowerPoint and Excel files in the browser and in Node.js, from WebAssembly built from the same code, with nothing
-uploaded anywhere. **[Try it in your browser](https://oxoffice-dev.github.io/oxoffice/)**: make a file or choose one,
-edit it, read it, convert it to PDF, draw its pages and save it.
+uploaded anywhere. **[Try it in your browser](https://oxoffice-dev.github.io/oxoffice/)** (it goes live with the first release
+that carries the package): load a sample or a file, see it, and run the calls that change it.
 
 Each release attaches the package as `oxoffice-<version>.tgz`; install it by that URL with npm, pnpm, yarn or bun (it is
 not published to npm):

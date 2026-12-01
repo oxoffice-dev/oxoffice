@@ -1,20 +1,19 @@
-// The PowerPoint tab: a small deck made with the library, a replace, a new slide, the text of every slide.
+// The PowerPoint tab: what the page reads from a deck (info) and the calls it offers.
 
-// The layout to put a new slide on: the blank one if the template has it, else the last.
-function blankLayout(deck) {
-  const count = deck.layoutCount();
-  for (let index = 0; index < count; index++) {
-    if (/blank/i.test(deck.layoutName(index))) return index;
-  }
-  return count - 1;
-}
+import { clip, empty, facts, numbers, propertyFacts, scriptFor, section, words } from "./common.js";
+import { escapeHtml, literal } from "./workspace.js";
 
-function addTitled(deck, title, body) {
-  deck.addSlide(blankLayout(deck));
-  const slide = deck.slideCount() - 1;
-  deck.addTextBox(slide, title, 1, 2.2, 11.3, 1);
-  deck.addTextBox(slide, body, 1, 3.4, 11.3, 2);
-}
+const DEFAULTS = {
+  launch: { slide: "3", categories: "Q1, Q2, Q3, Q4", names: "Current, With launch", values: "3.2, 3.8, 4.1, 4.6; 3.2, 4.2, 5.6, 7.5", from: "5", to: "2", hide: "2" },
+  quarter: { slide: "2", categories: "North, South, East, West", names: "Q2, Q3", values: "310, 280, 265, 245; 420, 330, 290, 270", from: "4", to: "2", hide: "3" },
+};
+const d = (ws, key, fallback = "") => DEFAULTS[ws.sampleId]?.[key] ?? fallback;
+
+/** The text of a slide's first line: its title in the decks the page makes. */
+const slideTitle = (deck, index) => deck.slideText(index).split(/\r?\n/).find((line) => line.trim()) ?? "(no text)";
+
+/** "1, 2; 3, 4" as [[1, 2], [3, 4]]. */
+const series = (text) => text.split(";").map((part) => numbers(part, "values"));
 
 export default {
   id: "pptx",
@@ -23,64 +22,118 @@ export default {
   accept: ".pptx",
   mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   pageName: "Slide",
-  imagesLabel: "Draw the slides as images",
-  intro:
-    "A <code>.pptx</code> deck: make one, replace a text on every slide, add a slide, read the text of each slide, " +
-    "convert the deck to PDF and draw its slides.",
-
-  editHtml: `
-    <form class="row" data-role="replace-form">
-      <label>Find <input type="text" name="find" value="{name}" autocomplete="off"></label>
-      <label>Replace with <input type="text" name="value" value="Ada" autocomplete="off"></label>
-      <button type="submit" class="btn" data-testid="pptx-replace">Replace on every slide</button>
-    </form>
-    <form class="row" data-role="add-form">
-      <label>Text of a new slide <input type="text" name="text" value="A slide added in the browser." autocomplete="off"></label>
-      <button type="submit" class="btn secondary" data-testid="pptx-add">Add a slide</button>
-    </form>`,
-
-  readHtml: `<div class="slides" data-role="read-out" data-testid="pptx-read"></div>`,
-
-  make(mod) {
-    const deck = new mod.WasmPresentation();
-    addTitled(deck, "Hello {name}", "A deck made on this page, from WebAssembly.");
-    addTitled(deck, "What it does", "Make, edit, read, render and save a .pptx. Nothing is uploaded.");
-    addTitled(deck, "Thank you, {name}", "Questions?");
-    return deck;
-  },
+  viewName: "Slides",
+  modelName: "deck",
+  className: "WasmPresentation",
+  intro: "Build, change and reorder the slides of a <code>.pptx</code> deck from code.",
 
   open: (mod, bytes) => mod.WasmPresentation.fromBytes(bytes),
   save: (deck) => deck.toBytes(),
   pdf: (deck) => deck.toPdf(),
   pageCount: (deck) => deck.pageCount(),
   renderPage: (deck, index, dpi) => deck.renderPage(index, dpi),
+  script: scriptFor({ module: "pptx", className: "WasmPresentation", modelName: "deck", ext: "pptx" }),
 
-  bind(panel) {
-    panel.onSubmit("replace-form", "Replacing", ({ find, value }) => {
-      if (!find) throw new Error("Type the text to find.");
-      const count = panel.model.replaceText(find, value);
-      return count === 0 ? `"${find}" was not found.` : `Replaced ${count} time${count === 1 ? "" : "s"}.`;
-    });
-    panel.onSubmit("add-form", "Adding", ({ text }) => {
-      const deck = panel.model;
-      deck.addSlide(blankLayout(deck));
-      deck.addTextBox(deck.slideCount() - 1, text, 1, 3, 11.3, 1.5);
-      return `Slide ${deck.slideCount()} added.`;
-    });
-  },
-
-  read(panel) {
-    const deck = panel.model;
-    const cards = [];
-    for (let index = 0; index < deck.slideCount(); index++) {
-      const card = document.createElement("article");
-      const title = document.createElement("h4");
-      title.textContent = `Slide ${index + 1}`;
-      const text = document.createElement("pre");
-      text.textContent = deck.slideText(index);
-      card.append(title, text);
-      cards.push(card);
+  async renderInfo(ws, box, bytes) {
+    const deck = ws.model;
+    const count = deck.slideCount();
+    const rows = [];
+    let hidden = 0;
+    for (let index = 0; index < count; index++) {
+      const isHidden = deck.slideHidden(index);
+      if (isHidden) hidden++;
+      rows.push(
+        `<li><span class="num">${index + 1}</span> <span>${escapeHtml(clip(slideTitle(deck, index), 70))}</span>${isHidden ? ' <span class="tag hidden">hidden</span>' : ""}</li>`,
+      );
     }
-    panel.$("read-out").replaceChildren(...cards);
+    box.innerHTML =
+      section(
+        "The deck",
+        facts([
+          ["Slides", String(count), "pptx-slides"],
+          ["Hidden", String(hidden)],
+          ["Layouts", String(deck.layoutCount())],
+        ]) + (await propertyFacts(bytes)),
+      ) + section("Slide titles", rows.length ? `<ol class="titles">${rows.join("")}</ol>` : empty("No slides."), "pptx-titles");
   },
+
+  operations: [
+    {
+      id: "build",
+      group: "Edit",
+      title: "Build a slide from data",
+      about: "Add a slide with a title, some points and a chart.",
+      args: [
+        { name: "title", value: "Revenue by region" },
+        { name: "points", value: "North leads, South is steady" },
+        { name: "categories", value: "North, South, East, West" },
+        { name: "values", value: "384, 301, 271, 262" },
+      ],
+      code: (a) => {
+        const points = words(a.points);
+        return [
+          `const layout = [...Array(deck.layoutCount()).keys()].findIndex((i) => /blank/i.test(deck.layoutName(i)));`,
+          `deck.addSlide(layout);`,
+          `const slide = deck.slideCount() - 1;`,
+          `deck.addTextBox(slide, ${literal(a.title)}, 0.8, 0.5, 11.7, 1);`,
+          points.length ? `deck.addTextBox(slide, ${literal(points.map((p) => `• ${p}`).join("\n"))}, 0.8, 1.8, 5, 4.5);` : null,
+          `deck.addChart(slide, "bar", ${literal(words(a.categories))}, ["Revenue"], [[${numbers(a.values, "values").join(", ")}]], 6.2, 1.8, 6.3, 4.8);`,
+        ]
+          .filter(Boolean)
+          .join("\n");
+      },
+      message: (_, ws) => `Slide ${ws.model.slideCount()} added.`,
+    },
+    {
+      id: "chart",
+      group: "Edit",
+      title: "Change the chart's data",
+      about: "Give the chart on a slide new numbers. Its formatting stays.",
+      args: [
+        { name: "slide", value: (ws) => d(ws, "slide", "1") },
+        { name: "categories", value: (ws) => d(ws, "categories", "Q1, Q2, Q3, Q4") },
+        { name: "names", value: (ws) => d(ws, "names", "Series 1, Series 2") },
+        { name: "values", value: (ws) => d(ws, "values", "1, 2, 3, 4; 4, 3, 2, 1") },
+      ],
+      code: (a) => {
+        const slide = Number(a.slide);
+        if (!Number.isInteger(slide) || slide < 1) throw new Error("slide is a number from 1");
+        return `deck.replaceChartData(${slide - 1}, ${literal(words(a.categories))}, ${literal(words(a.names))}, ${literal(series(a.values))});`;
+      },
+      message: () => "The chart has new data.",
+    },
+    {
+      id: "reorder",
+      group: "Order",
+      title: "Reorder the slides",
+      about: "Move a slide to another position; the thumbnails follow.",
+      args: [
+        { name: "from", value: (ws) => d(ws, "from", "2") },
+        { name: "to", value: (ws) => d(ws, "to", "1") },
+      ],
+      code: (a) => {
+        const from = Number(a.from);
+        const to = Number(a.to);
+        if (![from, to].every((n) => Number.isInteger(n) && n >= 1)) throw new Error("from and to are slide numbers, from 1");
+        return `deck.moveSlide(${from - 1}, ${to - 1});`;
+      },
+      message: () => "The slide moved.",
+    },
+    {
+      id: "hide",
+      group: "Order",
+      title: "Hide a slide",
+      about: "Keep a slide in the file but out of the slideshow.",
+      args: [
+        { name: "slide", value: (ws) => d(ws, "hide", "2") },
+        { name: "hidden", value: "true", options: ["true", "false"] },
+      ],
+      code: (a) => {
+        const slide = Number(a.slide);
+        if (!Number.isInteger(slide) || slide < 1) throw new Error("slide is a number from 1");
+        return `deck.setSlideHidden(${slide - 1}, ${a.hidden === "false" ? "false" : "true"});`;
+      },
+      message: () => "Done. A hidden slide is tagged in the list.",
+    },
+  ],
 };

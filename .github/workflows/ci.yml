@@ -111,11 +111,12 @@ jobs:
 
 
   # The JavaScript package and the demo page. The build is slow (three WebAssembly modules, wasm-opt, the CLI for the
-  # reference PDFs), so it runs only when the change touches the bindings (crates/*-wasm), the package scripts
-  # (scripts/*js*), the page (site/) or what deploys it, and on a dispatch: the smoke test of the packed tarball
-  # against the CLI, then the demo page in a browser (specs/2026-12-01-javascript-package-and-demo.md). The
-  # release runs the same checks. A change that touches none of these still gets `cargo check` of the bindings in
-  # lint above.
+  # reference PDFs, the Python wheel for the samples), so a pull request runs it only when its change can break the
+  # package: a crate the bindings are built from (scripts/js_package_inputs.py lists them), the lock file, the
+  # toolchain, the package scripts (scripts/*js*), the page (site/), the tools and workflows that build and deploy it,
+  # and this file. Every push to main and every dispatch runs it. It builds the package, runs the smoke test of the
+  # packed tarball against the CLI, then the demo page in a browser (specs/2026-12-01-javascript-package-and-demo.md).
+  # The release runs the same checks.
   js:
     name: JavaScript package and demo
     runs-on: ubuntu-latest
@@ -124,20 +125,25 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      # A pull request is checked out as a merge commit (HEAD^ is the base) and a push to main is one commit (HEAD^ is
-      # the previous main): the files of the change are the diff with HEAD^.
+      # A pull request is checked out as a merge commit (HEAD^ is the base): the files of the change are the diff with
+      # HEAD^.
       - name: Does the change touch the package or the page
         id: scope
         env:
           EVENT: ${{ github.event_name }}
         run: |
           touched=false
-          if [ "$EVENT" = workflow_dispatch ]; then
+          if [ "$EVENT" != pull_request ]; then
             touched=true
           else
+            python3 scripts/js_package_inputs.py > "$RUNNER_TEMP/inputs.txt"
             for file in $(git diff --name-only HEAD^ HEAD); do
               case "$file" in
-                crates/*-wasm/*|scripts/*js*|site/*|.github/actions/js-tools/*|.github/workflows/pages.yml) touched=true ;;
+                Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|scripts/*js*|site/*|assets/logo.svg) touched=true ;;
+                .github/actions/js-tools/*|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/release.yml) touched=true ;;
+                *) while read -r crate; do
+                     case "$file" in "$crate"/*) touched=true ;; esac
+                   done < "$RUNNER_TEMP/inputs.txt" ;;
               esac
             done
           fi
@@ -162,10 +168,18 @@ jobs:
       - name: Smoke test
         if: steps.scope.outputs.touched == 'true'
         run: python3 scripts/js_package_smoke.py --reference-cli target/scaling/oxoffice
+      # The samples of the page are made with the Python package, built here (a virtual environment of its own).
+      - name: Build the Python package for the samples
+        if: steps.scope.outputs.touched == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --require-hashes -r .github/requirements/ci.txt
+          "$RUNNER_TEMP/venv/bin/maturin" build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml -o "$RUNNER_TEMP/dist"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --no-index "$RUNNER_TEMP"/dist/*.whl
       - name: Demo page in a browser
         if: steps.scope.outputs.touched == 'true'
         run: |
-          python3 scripts/js_site.py
+          python3 scripts/js_site.py --python "$RUNNER_TEMP/venv/bin/python" --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
 
   # What each platform runs, by event. Linux runs the whole suites on every

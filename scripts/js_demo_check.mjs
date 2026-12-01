@@ -1,8 +1,11 @@
 // The browser check of the demo page, run by scripts/js_demo_check.py in a folder that has playwright-core installed:
 // it serves the assembled site (scripts/js_site.py) from a local server, opens it in a real browser, and in each tab
-// edits the sample, reads it back, converts it to a PDF, draws the pages, saves the file and opens the saved file.
-// It fails on any console error, uncaught error, failed or error response, and on any request that leaves the site (no
-// CDN). Plain Node.js, no test framework.
+// loads the samples (the preview is drawn, the info is filled), runs each call of the cards (the preview is drawn
+// again, the info follows), downloads the edited file and the PDF and opens the file again. It fails on any console
+// error, uncaught error, failed or error response, and on any request that leaves the site (no CDN); it checks that
+// the page shows its downloads and its work, that text from a document is shown as text and not as HTML, that the
+// content security policy keeps the page's connections inside the site, that a module that fails to load says so,
+// and that a phone-width screen does not scroll sideways in any tab. Plain Node.js, no test framework.
 
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
@@ -98,14 +101,18 @@ const PDF = [...Buffer.from("%PDF-")];
 const ZIP = [0x50, 0x4b];
 
 // What the page shows while it works, recorded as it changes (a poll would miss a spinner that lasts 50 ms): the
-// percentages of each progress bar, and, for each control, whether it was ever busy and whether it stopped.
+// percentages of the download bar for each task (module, fonts), and, for each control, whether it was ever busy and
+// whether it stopped.
 const recorder = () => {
   window.__seen = { percent: {}, busy: {} };
   new MutationObserver((records) => {
     for (const record of records) {
       const element = record.target;
       const id = element.getAttribute("data-testid");
-      if (record.attributeName === "data-percent") (window.__seen.percent[id] ??= []).push(Number(element.getAttribute("data-percent")));
+      if (record.attributeName === "data-percent") {
+        const key = `${id}:${element.getAttribute("data-task")}`;
+        (window.__seen.percent[key] ??= []).push(Number(element.getAttribute("data-percent")));
+      }
       if (record.attributeName === "aria-busy") {
         const busy = (window.__seen.busy[id] ??= { on: false, off: false });
         if (element.getAttribute("aria-busy") === "true") busy.on = true;
@@ -115,14 +122,19 @@ const recorder = () => {
   }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-percent", "aria-busy"] });
 };
 
-const context = await browser.newContext({ acceptDownloads: true });
+const context = await browser.newContext({ acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"] });
 await context.addInitScript(recorder);
 const page = await context.newPage();
 watch(page);
 await page.goto(origin);
 
+const sel = (format, what) => `[data-testid="${format}-${what}"]`;
+const seen = () => page.evaluate(() => window.__seen);
+const pageSrc = (format) => page.getAttribute(sel(format, "page"), "src");
+const infoText = (format) => page.textContent(sel(format, "info"));
+
 async function status(format, pattern, timeout = 120_000) {
-  const selector = `[data-testid="${format}-status"]`;
+  const selector = sel(format, "status");
   await page.waitForFunction(
     ([selector, source]) => new RegExp(source).test(document.querySelector(selector).textContent) && document.querySelector(selector).dataset.kind !== "work",
     [selector, pattern.source],
@@ -133,155 +145,260 @@ async function status(format, pattern, timeout = 120_000) {
   return text;
 }
 
-const text = (format, what) => page.textContent(`[data-testid="${format}-${what}"]`);
-
 async function download(click) {
   const [saved] = await Promise.all([page.waitForEvent("download"), click()]);
   return readFileSync(await saved.path());
 }
 
-const seen = () => page.evaluate(() => window.__seen);
-
-/** A download bar went from a part to the whole: never back, never over 100, ends at 100, was seen in between. */
-async function checkDownload(id, what) {
-  const { percent } = await seen();
-  const steps = percent[id];
-  assert.ok(steps?.length, `${what}: the bar was never updated`);
-  assert.ok(steps.every((value, at) => value <= 100 && (at === 0 || value >= steps[at - 1])), `${what}: ${steps.join(", ")}`);
-  assert.equal(steps.at(-1), 100, `${what} ends at 100 %`);
-  assert.ok(steps.some((value) => value > 0 && value < 100), `${what}: a bar seen part-way (${steps.join(", ")})`);
-  const row = `[data-testid="${id}"]`;
-  assert.match(await page.textContent(row), /\d+\.\d \/ \d+\.\d MB \(100 %\)/);
-  assert.equal(await page.getAttribute(`${row} progress`, "value"), "100");
-  console.log(`   ${what}: ${steps.length} steps, ${await page.textContent(`${row} [data-role="count"]`)}`);
+/** The tab is shown with its choice of files and nothing else. */
+async function openTab(format, label, samples) {
+  console.log(`-- ${label}`);
+  await page.click(sel("tab", format));
+  assert.equal(await page.locator(`[data-testid^="${format}-sample-"]`).count(), samples, `${samples} samples`);
+  assert.ok(await page.isVisible(sel(format, "drop")), "a file can be dropped");
+  assert.ok(await page.isHidden(`#panel-${format} [data-role="workspace"]`), "nothing but the choice before a file is loaded");
 }
 
-/** A control showed its busy state and cleared it. */
+/** One sample is loaded: the preview is drawn, the info is filled, the loading indicator is gone. */
+async function loadSample(format, name) {
+  await page.click(sel(format, `sample-${name}`));
+  await status(format, /is open/);
+  await page.waitForFunction((selector) => {
+    const image = document.querySelector(selector);
+    return image && !image.hidden && image.complete && image.naturalWidth > 0;
+  }, sel(format, "page"));
+  assert.match(await pageSrc(format), /^blob:/);
+  assert.ok(await page.isHidden(sel(format, "loading")), "the loading indicator is gone");
+  assert.ok((await infoText(format)).length > 50, "the info is filled");
+  assert.equal(await page.getAttribute(`#panel-${format}`, "data-sample"), name);
+}
+
+/** A download bar rose from a part to the whole: never back, never over 100, ends at 100, was seen in between. */
+async function checkDownload(format, task) {
+  const { percent } = await seen();
+  const steps = percent[`${format}-loading:${task}`];
+  assert.ok(steps?.length, `${format} ${task}: the bar was never updated`);
+  assert.ok(steps.every((value, at) => value <= 100 && (at === 0 || value >= steps[at - 1])), `${format} ${task}: ${steps.join(", ")}`);
+  assert.equal(steps.at(-1), 100, `${format} ${task} ends at 100 %`);
+  assert.ok(steps.some((value) => value > 0 && value < 100), `${format} ${task}: seen part-way (${steps.join(", ")})`);
+  console.log(`   ${task}: ${steps.length} steps up to 100 %`);
+}
+
+/** Controls showed their busy state and cleared it. */
 async function checkBusy(...ids) {
   const { busy } = await seen();
   for (const id of ids) assert.ok(busy[id]?.on && busy[id]?.off, `${id} showed a busy state and cleared it (${JSON.stringify(busy[id])})`);
   assert.equal(await page.locator("[aria-busy=true]").count(), 0, "nothing is left busy");
 }
 
-async function checkFormat(format, ext, label, edit) {
-  console.log(`-- ${label}`);
-  await page.click(`[data-testid="tab-${format}"]`);
-  console.log(`   ${await status(format, /module is ready/)}`);
-  await checkDownload(`${format}-download-module`, `the ${label} module`);
+/** Runs one card, with fields filled; the preview is drawn again; gives the status text. */
+async function runOp(format, op, { fill = {}, expect = /./, redraws = true } = {}) {
+  const card = `#panel-${format} [data-op="${op}"]`;
+  for (const [name, value] of Object.entries(fill)) {
+    if (["format", "action", "formula", "hidden"].includes(name)) await page.selectOption(`${card} [name="${name}"]`, value);
+    else await page.fill(`${card} [name="${name}"]`, value);
+  }
+  const before = await pageSrc(format);
+  await page.click(sel(format, `op-${op}`));
+  const text = await status(format, expect);
+  if (redraws) {
+    await page.waitForFunction(([selector, old]) => document.querySelector(selector).getAttribute("src") !== old, [sel(format, "page"), before]);
+    await page.waitForFunction((selector) => document.querySelector(selector).complete, sel(format, "page"));
+  }
+  console.log(`   ${op}: ${text}`);
+  return text;
+}
 
-  // Edit, then read what the edit made.
-  await edit();
+const count = async (format, title) => Number(new RegExp(`${title} \\((\\d+)\\)`).exec(await infoText(format))?.[1]);
 
-  // PDF: a blob in the preview frame and a download that is the same file.
-  await page.click(`[data-testid="${format}-pdf"]`);
-  console.log(`   ${await status(format, /^PDF made/)}`);
-  if (format === "docx") await checkDownload("docx-download-fonts", "the fonts");
-  else assert.equal(await page.locator(`[data-testid="${format}-download-fonts"]`).count(), 0, "the fonts are downloaded once");
-  const frame = `[data-testid="${format}-pdf-frame"]`;
-  const src = await page.getAttribute(frame, "src");
-  assert.match(src, /^blob:/, "the preview is a blob URL");
+/** Preview: the pager and the thumbnails, the PDF view, the downloads, the saved file opened again. */
+async function checkFiles(format, ext, label) {
+  const thumbs = await page.locator(sel(format, "thumb")).count();
+  if (thumbs > 1) {
+    await page.locator(sel(format, "thumb")).nth(1).click();
+    assert.match(await page.textContent(sel(format, "where")), /Page 2|Slide 2/);
+    await page.click(`#panel-${format} [data-role="prev"]`);
+    assert.match(await page.textContent(sel(format, "where")), /(Page|Slide) 1/);
+  }
+  await page.click(sel(format, "view-pdf"));
+  const src = await page.getAttribute(sel(format, "frame"), "src");
+  assert.match(src, /^blob:/, "the PDF view is a blob URL");
   const pdf = Buffer.from(await page.evaluate(async (url) => [...new Uint8Array(await (await fetch(url)).arrayBuffer())], src));
-  assert.ok(startsWith(pdf, PDF), "the blob is a PDF");
-  assert.equal(Number(await page.getAttribute(frame, "data-bytes")), pdf.length);
-  const downloaded = await download(() => page.click(`[data-testid="${format}-pdf-link"]`));
+  assert.ok(startsWith(pdf, PDF), "the PDF view is a PDF");
+  await page.click(sel(format, "view-pages"));
+  assert.ok(await page.isVisible(sel(format, "page")));
+  const downloaded = await download(() => page.click(sel(format, "pdf")));
   assert.ok(startsWith(downloaded, PDF), "the downloaded PDF starts with %PDF");
-  assert.equal(downloaded.length, pdf.length);
-
-  // Images: every one decoded by the browser, and the first is a PNG.
-  await page.click(`[data-testid="${format}-images"]`);
-  console.log(`   ${await status(format, /image/)}`);
-  const gallery = `[data-testid="${format}-gallery"] img`;
-  const images = await page.locator(gallery).count();
-  assert.ok(images >= 1, "at least one image");
-  await page.waitForFunction((selector) => [...document.querySelectorAll(selector)].every((img) => img.complete && img.naturalWidth > 0), gallery);
-  const first = Buffer.from(
-    await page.evaluate(async (selector) => [...new Uint8Array(await (await fetch(document.querySelector(selector).src)).arrayBuffer())], gallery),
-  );
-  assert.ok(startsWith(first, PNG), "an image is a PNG");
-
-  // Save the edited file, open it again: the edit survived.
-  const saved = await download(() => page.click(`[data-testid="${format}-save"]`));
+  await status(format, /\.pdf saved/);
+  const saved = await download(() => page.click(sel(format, "save")));
   assert.ok(startsWith(saved, ZIP), `a .${ext} is a zip`);
-  await status(format, /saved/);
-  await page.setInputFiles(`[data-testid="${format}-file"]`, { name: `edited.${ext}`, mimeType: "application/octet-stream", buffer: saved });
-  console.log(`   ${await status(format, /edited\.\w+ is open/)}`);
-  await checkBusy(`${format}-pdf`, `${format}-images`, `${format}-save`, `${format}-open`);
-  console.log(`   a PDF of ${(pdf.length / 1024).toFixed(0)} KB, ${images} image(s), a saved file of ${(saved.length / 1024).toFixed(0)} KB`);
-  return images;
+  await status(format, /edited\.\w+ saved/);
+  await page.click(sel(format, "change"));
+  await page.setInputFiles(sel(format, "file"), { name: `edited.${ext}`, mimeType: "application/octet-stream", buffer: saved });
+  await status(format, /edited\.\w+ is open/);
+  assert.equal(await page.textContent(sel(format, "name")), `edited.${ext}`);
+  console.log(`   ${label}: a PDF of ${(pdf.length / 1024).toFixed(0)} KB, a saved file of ${(saved.length / 1024).toFixed(0)} KB, opened again`);
+  return saved;
 }
 
 assert.match(await page.textContent('[data-testid="privacy"]'), /never leave your browser/);
+assert.match(await page.textContent("h1"), /programs and AI agents/);
+assert.ok(await page.isVisible('a[href="#install"]'), "a link to install the package");
 
-await checkFormat("docx", "docx", "Word", async () => {
-  assert.match(await text("docx", "read"), /Quarterly report/);
-  await page.click('[data-testid="docx-replace"]');
-  assert.match(await status("docx", /^Replaced 2 times/), /Replaced 2 times/);
-  await checkBusy("docx-replace");
-  const read = await text("docx", "read");
-  assert.match(read, /Prepared for Acme Ltd/);
-  assert.ok(!read.includes("{client}"));
-  await page.selectOption('[data-testid="docx-as"]', "markdown");
-  assert.match(await text("docx", "read"), /# Quarterly report/);
-  await page.click('[data-testid="docx-add"]');
-  await status("docx", /^Paragraph added/);
-  assert.match(await text("docx", "read"), /Added in the browser\./);
-});
-// After the saved file is opened, the edits are in it.
-assert.match(await text("docx", "read"), /Acme Ltd/);
+// ---------------------------------------------------------------- Word
+await openTab("docx", "Word", 3);
+await loadSample("docx", "report");
+await checkDownload("docx", "module");
+await checkDownload("docx", "fonts");
+assert.match(await infoText("docx"), /Summary[\s\S]*Results by region[\s\S]*Revenue trend/, "the outline lists the headings");
+assert.match(await infoText("docx"), /Finance team/, "the properties come from the file");
+assert.equal(await page.locator(sel("docx", "thumb")).count(), 2, "a thumbnail for each page");
 
-const slides = await checkFormat("pptx", "pptx", "PowerPoint", async () => {
-  assert.match(await text("pptx", "read"), /Hello \{name\}/);
-  await page.click('[data-testid="pptx-replace"]');
-  await status("pptx", /^Replaced 2 times/);
-  assert.match(await text("pptx", "read"), /Hello Ada/);
-  await page.click('[data-testid="pptx-add"]');
-  await status("pptx", /^Slide 4 added/);
-  assert.match(await text("pptx", "read"), /A slide added in the browser\./);
-});
-assert.match(await text("pptx", "read"), /Hello Ada/);
-assert.equal(await page.locator('[data-testid="pptx-read"] article').count(), 4);
-assert.equal(slides, 4, "one image per slide");
+// The code of a card is what it runs: the fields are written into it.
+await page.fill('#panel-docx [data-op="compare"] [name="find"]', "13 %");
+assert.match(await page.textContent('#panel-docx [data-op="compare"] [data-role="code"]'), /replacePlaceholder\("13 %"/);
+await page.fill('#panel-docx [data-op="compare"] [name="find"]', "12 %");
+assert.ok(await page.isDisabled(sel("docx", "op-fill")), "a template card waits for a template");
+assert.ok(await page.isVisible('#panel-docx [data-op="fill"] [data-role="note"]'));
 
-await checkFormat("xlsx", "xlsx", "Excel", async () => {
-  assert.match(await text("xlsx", "read"), /Region/);
-  const cell = (at) => page.locator('[data-testid="xlsx-read"] tbody tr').nth(Number(at.slice(1)) - 1).locator("td").nth(at.charCodeAt(0) - 65);
-  assert.equal(await cell("D2").textContent(), "255");
-  await page.click('[data-testid="xlsx-set"]'); // B2 = 500, the default of the form
-  assert.match(await status("xlsx", /recalculated/), /recalculated/);
-  await checkBusy("xlsx-set");
-  assert.equal(await cell("B2").textContent(), "500");
-  assert.equal(await cell("D2").textContent(), "635", "the formula was recalculated");
-  assert.equal(await cell("D6").textContent(), "1296", "the total of the column");
-  assert.equal(await page.getAttribute('[data-testid="xlsx-read"] tbody tr:nth-child(2) td:nth-child(5)', "data-formula"), "B2+C2");
-  await page.click('[data-testid="xlsx-add"]');
-  await status("xlsx", /^Sheet Notes added/);
-  assert.deepEqual(await page.locator('[data-testid="xlsx-sheet-read"] option').allTextContents(), ["Sheet1", "Notes"]);
-});
-assert.equal(await page.locator('[data-testid="xlsx-read"] tbody tr').nth(1).locator("td").nth(1).textContent(), "500");
+await runOp("docx", "chart", { expect: /new data/ });
+await runOp("docx", "export", { fill: { format: "HTML" }, expect: /characters/ });
+assert.equal(await page.getAttribute(sel("docx", "tab-result"), "aria-selected"), "true", "an export is shown beside the preview");
+assert.match(await page.textContent(sel("docx", "result")), /<h1|<p/);
+await runOp("docx", "compare", { expect: /tracked changes/ });
+assert.ok((await count("docx", "Tracked changes")) > 0, "the comparison made tracked changes");
+await runOp("docx", "comment", { expect: /Comment added/ });
+assert.equal(await count("docx", "Comments"), 1);
+// Text from a document is shown as text: a comment that is HTML does not become HTML.
+await runOp("docx", "comment", { fill: { text: '<img src=x onerror="window.__pwned=1"> <b>bold</b>' }, expect: /Comment added/ });
+assert.equal(await count("docx", "Comments"), 2);
+assert.match(await infoText("docx"), /<img src=x onerror="window.__pwned=1">/, "the HTML is shown as text");
+assert.equal(await page.locator(`${sel("docx", "info")} img`).count(), 0, "no image made from a comment");
+assert.equal(await page.locator(`${sel("docx", "info")} b`, { hasText: /^bold$/ }).count(), 0, "no bold made from a comment");
+assert.equal(await page.evaluate(() => window.__pwned), undefined, "nothing ran");
+await runOp("docx", "resolve", { fill: { action: "accept" }, expect: /settled/ });
+assert.equal(await count("docx", "Tracked changes"), 0, "accepted");
+// The copy button gives a script that runs on its own: the package, the file, the call, the save.
+await page.click(sel("docx", "copy-compare"));
+const script = await page.evaluate(() => navigator.clipboard.readText());
+assert.match(script, /from "oxoffice\/docx"[\s\S]*WasmDocument\.fromBytes\(await readFile\("report\.docx"\)\)[\s\S]*doc\.compare\([\s\S]*writeFile\("edited\.docx"/);
+await checkBusy("docx-op-chart", "docx-op-compare", "docx-op-resolve", "docx-sample-report");
+const savedDocx = await checkFiles("docx", "docx", "Word");
 
-// A file the library cannot open says why, and the page goes on with the file it had.
-await page.setInputFiles('[data-testid="xlsx-file"]', { name: "broken.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("not a workbook") });
-await page.waitForFunction(() => document.querySelector('[data-testid="xlsx-status"]').dataset.kind === "error");
-await page.click('[data-testid="xlsx-sample"]');
-await status("xlsx", /sample is ready/);
+await page.click(sel("docx", "change"));
+await loadSample("docx", "contract");
+assert.ok((await count("docx", "Tracked changes")) >= 4, "the contract starts with tracked changes");
+assert.equal(await count("docx", "Comments"), 2, "and comments");
+assert.match(await infoText("docx"), /Sam Rivera[\s\S]*12,000 euros/, "a comment says who and on what text");
+await page.click(sel("docx", "change"));
+await loadSample("docx", "agreement");
+assert.match(await runOp("docx", "fill", { expect: /fields filled/ }), /5 fields/);
+await runOp("docx", "export", { fill: { format: "Markdown" }, expect: /characters/ });
+assert.match(await page.textContent(sel("docx", "result")), /Globex Corp/);
+// A file name is text too.
+await page.click(sel("docx", "change"));
+await page.setInputFiles(sel("docx", "file"), { name: "<img src=x onerror=window.__pwned=2>.docx", mimeType: "application/octet-stream", buffer: savedDocx });
+await status("docx", /is open/);
+assert.equal(await page.textContent(sel("docx", "name")), "<img src=x onerror=window.__pwned=2>.docx");
+assert.equal(await page.evaluate(() => window.__pwned), undefined);
 
-// The page's version is the package's.
-const version = JSON.parse(readFileSync(path.join(site, "oxoffice", "package.json"), "utf8")).version;
-assert.equal(await page.textContent('[data-testid="version"]'), `v${version}`);
-assert.match(await page.textContent('[data-testid="install"]'), new RegExp(`releases/download/v${version}/oxoffice-${version}\\.tgz`));
+// ---------------------------------------------------------------- PowerPoint
+await openTab("pptx", "PowerPoint", 2);
+await loadSample("pptx", "launch");
+await checkDownload("pptx", "module");
+assert.match(await infoText("pptx"), /Slides\s*5/);
+assert.equal(await page.locator(sel("pptx", "thumb")).count(), 5, "a thumbnail for each slide");
+const titles = () => page.locator(`${sel("pptx", "info")} ol.titles li span:nth-child(2)`).allTextContents();
+const before = await titles();
+await runOp("pptx", "build", { expect: /Slide 6 added/ });
+assert.equal((await titles()).length, 6);
+assert.equal(await page.locator(sel("pptx", "thumb")).count(), 6);
+await runOp("pptx", "chart", { expect: /new data/ });
+await runOp("pptx", "reorder", { expect: /moved/ });
+assert.equal((await titles())[1], before[4], "the fifth slide is now the second");
+await runOp("pptx", "hide", { expect: /Done/ });
+assert.equal(await page.locator(`${sel("pptx", "info")} .tag.hidden`).count(), 1, "a hidden slide is tagged");
+await checkBusy("pptx-op-build", "pptx-op-reorder");
+await checkFiles("pptx", "pptx", "PowerPoint");
+await page.click(sel("pptx", "change"));
+await loadSample("pptx", "quarter");
+
+// ---------------------------------------------------------------- Excel
+await openTab("xlsx", "Excel", 3);
+await loadSample("xlsx", "budget");
+await checkDownload("xlsx", "module");
+assert.match(await infoText("xlsx"), /Budget[\s\S]*A1:F9[\s\S]*Assumptions/);
+assert.match(await infoText("xlsx"), /SUM\(B3:E3\)/, "formulas are listed with their result");
+const firstFormula = await page.locator(`${sel("xlsx", "formulas")} li b`).first().textContent();
+await runOp("xlsx", "input", { expect: /calculated again/ });
+assert.notEqual(await page.locator(`${sel("xlsx", "formulas")} li b`).first().textContent(), firstFormula, "the formulas were calculated again");
+await checkBusy("xlsx-op-input");
+await checkFiles("xlsx", "xlsx", "Excel");
+await page.click(sel("xlsx", "change"));
+await loadSample("xlsx", "sales");
+assert.ok(await page.isDisabled(sel("xlsx", "op-line")), "the Arabic card waits for the Arabic sheet");
+await runOp("xlsx", "spill", { expect: /spilled/ });
+assert.match(await infoText("xlsx"), /Analysis\s*A1:I\d+/, "the formulas spilled over cells");
+await runOp("xlsx", "input", { fill: { value: "9000" }, expect: /calculated again/ });
+await runOp("xlsx", "csv", { expect: /characters/, redraws: false });
+assert.match(await page.textContent(sel("xlsx", "result")), /,/);
+await page.click(sel("xlsx", "change"));
+await loadSample("xlsx", "rtl");
+await runOp("xlsx", "line", { expect: /Line added/ });
+
+// The page's connections stay inside the site: a call to another origin is refused by the content security policy.
+const mark = problems.length;
+const refused = await page.evaluate(() => fetch("https://example.com/").then(() => "reached", () => "refused"));
+assert.equal(refused, "refused", "connect-src keeps connections inside the site");
+await sleep(200);
+// The browser reports the refusal on its console: that is this probe, and nothing else.
+const reported = problems.splice(mark);
+assert.ok(reported.length > 0 && reported.every((line) => /Content Security Policy/.test(line)), `the refusal is the policy's: ${reported.join(" | ")}`);
+
+// The version and the commit are in the page.
+const build = JSON.parse(readFileSync(path.join(site, "build.json"), "utf8"));
+assert.equal(await page.textContent('[data-testid="version"]'), `v${build.version}`);
+assert.ok((await page.textContent('[data-testid="build"]')).includes(String(build.commit).slice(0, 7)), "the commit is in the footer");
+assert.match(await page.textContent('[data-testid="install"]'), new RegExp(`releases/download/v${build.version}/oxoffice-${build.version}\\.tgz`));
 await context.close();
 
-// A phone: the page does not scroll sideways.
+// ---------------------------------------------------------------- a module that does not load
+{
+  const broken = await browser.newContext();
+  const failing = await broken.newPage();
+  const failures = [];
+  failing.on("pageerror", (error) => failures.push(error.message));
+  await failing.route("**/docx/glue_bg.wasm", (route) => route.abort());
+  await failing.goto(origin);
+  await failing.click(sel("docx", "sample-report"));
+  await failing.waitForFunction(() => document.querySelector('[data-testid="docx-status"]').dataset.kind === "error");
+  const message = await failing.textContent(sel("docx", "status"));
+  assert.ok(!/TypeError|undefined|null/.test(message), `a clear message, not a TypeError: ${message}`);
+  assert.ok(await failing.isVisible(sel("docx", "drop")), "the choice is still there to try again");
+  assert.deepEqual(failures, [], "no uncaught error");
+  console.log(`   a module that does not load: "${message}"`);
+  await broken.close();
+}
+
+// ---------------------------------------------------------------- a phone, in every tab
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const small = await phone.newPage();
 watch(small);
 await small.goto(origin);
-await small.waitForFunction(() => /module is ready/.test(document.querySelector('[data-testid="docx-status"]').textContent));
-const [wide, narrow] = await small.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-assert.ok(wide <= narrow, `the page is ${wide} px wide on a ${narrow} px screen`);
+for (const [format, name] of [["docx", "report"], ["pptx", "launch"], ["xlsx", "budget"]]) {
+  await small.click(sel("tab", format));
+  const narrow = await small.evaluate(() => window.innerWidth);
+  const wideChoice = await small.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(wideChoice <= narrow, `${format}: the choice is ${wideChoice} px wide on a ${narrow} px screen`);
+  await small.click(sel(format, `sample-${name}`));
+  await small.waitForFunction((id) => /is open/.test(document.querySelector(`[data-testid="${id}-status"]`).textContent), format, { timeout: 120_000 });
+  const wide = await small.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(wide <= narrow, `${format}: the page is ${wide} px wide on a ${narrow} px screen`);
+}
+console.log("   a 390 px screen: no sideways scroll in any tab");
 await phone.close();
 
 await browser.close();
 server.close();
 assert.deepEqual(problems, [], "no console error, no failed request, no request that leaves the site");
-console.log("ok  the demo page: three formats, each edited, read, converted to PDF, drawn, saved and opened again");
+console.log("ok  the demo page: samples, preview, info, every call, downloads, and the checks of its safety");

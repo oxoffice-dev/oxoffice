@@ -143,7 +143,7 @@ jobs:
   # binaryen of the spec's size budgets (.github/actions/js-tools).
   js:
     name: JavaScript package
-    needs: [check, cli]
+    needs: [check, cli, wheels]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,9 +166,17 @@ jobs:
           tar -xzf "cli/oxoffice-$VERSION-x86_64-unknown-linux-gnu.tar.gz" -C cli
           python3 scripts/js_package_smoke.py "target/js-package/oxoffice-$VERSION.tgz" \
             --reference-cli "cli/oxoffice-$VERSION-x86_64-unknown-linux-gnu/oxoffice"
+      # The samples of the page are made with the library: the Linux wheel this run built, in a virtual environment.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel-ubuntu-latest-x86_64
+          path: wheel
       - name: Demo page in a browser
         run: |
-          python3 scripts/js_site.py --package "target/js-package/oxoffice-$VERSION.tgz"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --no-index wheel/*.whl
+          python3 scripts/js_site.py --package "target/js-package/oxoffice-$VERSION.tgz" \
+            --python "$RUNNER_TEMP/venv/bin/python" --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

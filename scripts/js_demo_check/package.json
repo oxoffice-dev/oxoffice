@@ -1,0 +1,8 @@
+{
+  "name": "oxoffice-demo-check",
+  "private": true,
+  "description": "The tools of scripts/js_demo_check.py: Playwright, locked by package-lock.json",
+  "dependencies": {
+    "playwright-core": "1.57.0"
+  }
+}

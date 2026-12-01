@@ -80,8 +80,11 @@ is done: the push is the last step but the GitHub release.
   merged into `main` stays.
 - **The Pages deployment fails** after the GitHub release: **Re-run failed
   jobs**, or run **Pages** (`pages.yml`) from Actions: it redeploys the demo
-  from the tarball of a release (`tag`, the latest by default) without a new
-  release, with the page files of the ref it runs on. A fix of the page ships
+  from the tarball and the Linux wheel of an existing release (`tag`, the
+  latest by default; anything but the tag of a release is refused) without a
+  new release, with the page files of the ref it runs on. The wheel makes the
+  sample files of the page; the build job is read-only and the deploy job only
+  deploys. A fix of the page ships
   that way, once it is on `main`. The site has no state: each deployment
   replaces all of it.
 - **PyPI or prefix.dev fails** after the GitHub release: **Re-run failed

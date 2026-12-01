@@ -5,10 +5,14 @@ name: Pages
 # the site is an internal path of the demo, not an address to import from.
 # - The release workflow calls it once the GitHub release is published: the site files of the version's tag, the
 #   tarball of that release.
-# - A dispatch redeploys the demo without a new release: the site files of the ref it is run on (main by default, so
-#   that a fix of the page ships on its own), the tarball of the release named by `tag` (the latest by default).
-# Each deployment replaces the whole site. The browser check runs on the assembled site first, so a page that does not
-# work with the tarball it was given is not deployed. See specs/2026-12-01-javascript-package-and-demo.md.
+# - A dispatch redeploys the demo without a new release: the site files of the ref it runs on (main by default, so
+#   that a fix of the page ships on its own), the tarball of the release named by `tag` (the latest by default). Only
+#   an existing release is accepted.
+# Two jobs, so that what installs tools holds no write token: `build` (read-only) assembles the site with the
+# Python package of the release for the samples, runs the browser check on it (Playwright from a locked package-lock,
+# the runner's Chrome) and uploads the site as the Pages artifact; `deploy` only deploys that artifact, with the
+# permissions Pages needs. Each deployment replaces the whole site. See
+# specs/2026-12-01-javascript-package-and-demo.md.
 
 on:
   workflow_call:
@@ -38,23 +42,21 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-    name: Deploy the demo
+  build:
+    name: Build the site
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Empty on a dispatch: the ref it runs on.
           ref: ${{ inputs.site_ref }}
           persist-credentials: false
-      - name: Get the tarball of the release
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Get the tarball and the wheel of the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -62,17 +64,43 @@ jobs:
           if [ -z "$TAG" ]; then
             TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
           fi
-          echo "release $TAG"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'oxoffice-*.tgz' --dir "$RUNNER_TEMP/release"
-          ls -l "$RUNNER_TEMP/release"
-          test "$(ls "$RUNNER_TEMP/release" | wc -l)" -eq 1 || { echo "::error::$TAG has no single oxoffice-X.Y.Z.tgz asset: a release made before the JavaScript package has none"; exit 1; }
-      - name: Assemble the site
-        run: python3 scripts/js_site.py --package "$RUNNER_TEMP"/release/oxoffice-*.tgz --out "$RUNNER_TEMP/site"
+          # Only a release that exists, by its tag: nothing else is downloaded or deployed.
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::'$TAG' is not the tag of an existing release (vX.Y.Z)"; exit 1
+          fi
+          echo "release $TAG, page files from $(git rev-parse HEAD)"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'oxoffice-*.tgz' --pattern 'oxoffice-*-manylinux*x86_64.whl' --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          ls -l
+          test "$(ls oxoffice-*.tgz | wc -l)" -eq 1 || { echo "::error::$TAG has no single oxoffice-X.Y.Z.tgz asset: a release made before the JavaScript package has none"; exit 1; }
+          test "$(ls oxoffice-*.whl | wc -l)" -eq 1 || { echo "::error::$TAG has no single Linux x86_64 wheel"; exit 1; }
+          # What was downloaded is what the release says it published.
+          sha256sum --check --ignore-missing SHA256SUMS
+      # The samples of the page are made with the library, by the wheel of the release, in a virtual environment of
+      # their own.
+      - name: Make the samples and assemble the site
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --no-index "$RUNNER_TEMP"/release/oxoffice-*.whl
+          python scripts/js_site.py --package "$RUNNER_TEMP"/release/oxoffice-*.tgz --out "$RUNNER_TEMP/site" \
+            --python "$RUNNER_TEMP/venv/bin/python" --commit "$(git rev-parse HEAD)"
       - name: Check the page in a browser
-        run: python3 scripts/js_demo_check.py --site "$RUNNER_TEMP/site" --channel chrome
+        run: python scripts/js_demo_check.py --site "$RUNNER_TEMP/site" --channel chrome
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/site
+
+  deploy:
+    name: Deploy the demo
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
