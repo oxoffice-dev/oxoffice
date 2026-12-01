@@ -617,7 +617,7 @@ impl ItemSource for CondSource {
                 continue;
             }
             let range = single(bar.row, bar.column);
-            draw_bar(bar, cell, range, out);
+            draw_bar(bar, cell, range, sheet.input.right_to_left, out);
             if bar.negatives && bar.rule.axis != BarAxis::None {
                 axes.insert((bar.column, bar.rows.0, bar.rows.1));
             }
@@ -671,8 +671,15 @@ impl ItemSource for CondSource {
             if cell.width < 14.0 || cell.height <= 0.0 {
                 continue;
             }
+            // An icon stands at the cell's left, where the number does not
+            // (it is right aligned): on a mirrored sheet, which is reflected
+            // whole, that is the cell's right end.
             let at = Rect {
-                x: cell.x + 1.0,
+                x: if sheet.input.right_to_left {
+                    cell.x + cell.width - 13.0
+                } else {
+                    cell.x + 1.0
+                },
                 y: cell.y + cell.height - 13.0,
                 width: 12.0,
                 height: 12.0,
@@ -705,8 +712,12 @@ fn axis_position(bar: &Bar, cell: Rect) -> f64 {
     }
 }
 
-fn draw_bar(bar: &Bar, cell: Rect, range: CellRange, out: &mut Vec<SheetItem>) {
+/// `mirrored`: the sheet is set right to left, so its layout is mirrored whole
+/// at the end: a bar that starts from the right (what `context` gives there,
+/// and `rightToLeft`) is drawn as a left to right one.
+fn draw_bar(bar: &Bar, cell: Rect, range: CellRange, mirrored: bool, out: &mut Vec<SheetItem>) {
     let rule = &bar.rule;
+    let from_right = rule.right_to_left && !mirrored;
     let (left, right) = (cell.x + 2.0, cell.x + cell.width - 2.0);
     let (top, height) = (cell.y + 2.0, cell.height - 4.0);
     if height <= 0.0 || right <= left {
@@ -751,7 +762,7 @@ fn draw_bar(bar: &Bar, cell: Rect, range: CellRange, out: &mut Vec<SheetItem>) {
         let max = rule.max_length / 100.0;
         let length = (right - left) * (min + (max - min) * bar.value);
         // Excel's bars end on a whole point.
-        if rule.right_to_left {
+        if from_right {
             ((right - length).floor(), right, false)
         } else {
             (left, (left + length).ceil(), false)

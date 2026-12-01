@@ -1468,6 +1468,34 @@ fn decimal_alignment_offset(
     Ok(None)
 }
 
+/// Whether a letter is Hebrew, Arabic or of the other right-to-left blocks.
+fn is_right_to_left_letter(character: char) -> bool {
+    character.is_alphabetic()
+        && matches!(
+            character as u32,
+            0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff
+        )
+}
+
+/// Whether a text holds a letter that reads right to left.
+pub fn has_right_to_left(text: &str) -> bool {
+    text.chars().any(is_right_to_left_letter)
+}
+
+/// The direction of the first letter of a text: `None` for a text with no
+/// letter (digits and other weak characters read with their surroundings).
+pub fn first_strong_direction(text: &str) -> Option<TextDirection> {
+    text.chars()
+        .find(|character| character.is_alphabetic())
+        .map(|character| {
+            if is_right_to_left_letter(character) {
+                TextDirection::RightToLeft
+            } else {
+                TextDirection::LeftToRight
+            }
+        })
+}
+
 /// Whether an item's text reads right to left: its first strong character
 /// is Hebrew or Arabic. Digits and other weak characters read left to right.
 fn reads_right_to_left(item: &InlineItem) -> bool {
@@ -1476,14 +1504,7 @@ fn reads_right_to_left(item: &InlineItem) -> bool {
         InlineItem::MultilingualText(segment) => segment.text(),
         _ => return false,
     };
-    text.chars()
-        .find(|character| character.is_alphabetic())
-        .is_some_and(|character| {
-            matches!(
-                character as u32,
-                0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff
-            )
-        })
+    first_strong_direction(text) == Some(TextDirection::RightToLeft)
 }
 
 /// Whether an item reads against a mirrored line: text whose first strong
@@ -1544,6 +1565,43 @@ pub fn break_multilingual_into_lines(
     let mut lines = break_into_lines(items, params, fm)?;
     reorder_multilingual_lines(&mut lines, base_direction, None)?;
     Ok(lines)
+}
+
+/// Shape the styled runs of one line and return its spans in visual order.
+///
+/// The runs are one bidi paragraph, resolved with `base_direction`; each span
+/// has one script, font and bidi level, with joined (shaped) glyphs, and the
+/// spans come back left to right as they are drawn. It is the path of
+/// [`break_multilingual_into_lines`] for a line that needs no breaking, for
+/// producers that cut their lines themselves.
+pub fn shape_visual_line(
+    fm: &mut FontManager,
+    segments: Vec<(TextSegment, Option<String>)>,
+    base_direction: TextDirection,
+) -> Result<Vec<MultilingualTextSegment>> {
+    let spans = fm.shape_multilingual_paragraph(segments, base_direction, true)?;
+    let mut lines = [LayoutLine {
+        items: spans.into_iter().map(LineItem::MultilingualText).collect(),
+        width: 0.0,
+        ascent: 0.0,
+        descent: 0.0,
+        line_gap: 0.0,
+        height: 0.0,
+        indent_left: 0.0,
+        available_width: 0.0,
+        is_last: true,
+        forced_break_after: None,
+    }];
+    reorder_multilingual_lines(&mut lines, base_direction, None)?;
+    let [line] = lines;
+    Ok(line
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            LineItem::MultilingualText(span) => Some(span),
+            _ => None,
+        })
+        .collect())
 }
 
 fn reorder_multilingual_lines(

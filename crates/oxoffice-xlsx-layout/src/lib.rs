@@ -28,6 +28,8 @@ mod paginate;
 mod paper;
 mod printgrid;
 mod registry;
+#[cfg(test)]
+mod right_to_left;
 mod table_style;
 mod text;
 mod view;
@@ -331,6 +333,15 @@ fn box_of(element: &PositionedElement, own_clip: bool) -> Option<oxoffice_layout
                 height: run.font_size * 1.3,
             })
         }
+        PositionedElement::MultilingualText(run) => {
+            let width: f64 = run.x_advances.iter().sum();
+            Some(Rect {
+                x: run.origin.x,
+                y: run.origin.y - run.font_size,
+                width,
+                height: run.font_size * 1.3,
+            })
+        }
         PositionedElement::Line { start, end, .. } => Some(Rect {
             x: start.x.min(end.x),
             y: start.y.min(end.y),
@@ -392,7 +403,7 @@ fn box_of(element: &PositionedElement, own_clip: bool) -> Option<oxoffice_layout
 /// Whether an element holds text.
 fn has_text(element: &PositionedElement) -> bool {
     match element {
-        PositionedElement::Text(_) => true,
+        PositionedElement::Text(_) | PositionedElement::MultilingualText(_) => true,
         PositionedElement::Group(group) => group.children.iter().any(has_text),
         _ => false,
     }
@@ -731,14 +742,33 @@ pub fn layout_with(
                             Some((w, h)) => (width.min(w), height.min(h)),
                             None => (width, height),
                         };
+                        let clip = oxoffice_layout::Rect {
+                            x: x - 2.0,
+                            y: y - 2.0,
+                            width: width + 5.0,
+                            height: height + 5.0,
+                        };
+                        if sheet.right_to_left {
+                            // Column A on the right: the block goes where the
+                            // page's middle mirrors it, and its sheet x runs
+                            // from `-x`.
+                            let middle = page.left + page.printable_width / 2.0;
+                            let left = 2.0 * middle - part.origin.0 - plan.scale * width;
+                            return PagePart {
+                                cells,
+                                clip: oxoffice_layout::Rect {
+                                    x: -(clip.x + clip.width),
+                                    ..clip
+                                },
+                                offset: (
+                                    left + plan.scale * (x + width),
+                                    part.origin.1 - plan.scale * y,
+                                ),
+                            };
+                        }
                         PagePart {
                             cells,
-                            clip: oxoffice_layout::Rect {
-                                x: x - 2.0,
-                                y: y - 2.0,
-                                width: width + 5.0,
-                                height: height + 5.0,
-                            },
+                            clip,
                             offset: (
                                 part.origin.0 - plan.scale * x,
                                 part.origin.1 - plan.scale * y,
@@ -772,6 +802,9 @@ pub fn layout_with(
                     }
                     items.clear();
                     source.items(&view, &mut services, &part.cells, &mut items);
+                    if sheet.right_to_left {
+                        items.iter_mut().for_each(items::mirrored);
+                    }
                     elements.extend(items.iter().flat_map(|item| clip_to_page(item, block)));
                 }
             }
@@ -812,7 +845,12 @@ pub fn layout_with(
             let elements: Vec<PositionedElement> = if cropped {
                 elements
                     .into_iter()
-                    .filter(|element| !cut_off(element, window))
+                    // Excel's rule that a text is drawn whole or not at all is
+                    // read from left to right sheets: on a mirrored one a text
+                    // is never left out, it is cut at the page's edge.
+                    .filter(|element| {
+                        !cut_off(element, window) || (sheet.right_to_left && has_text(element))
+                    })
                     .collect()
             } else {
                 elements

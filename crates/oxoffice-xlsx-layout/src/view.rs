@@ -83,7 +83,18 @@ impl<'a> SheetView<'a> {
     /// The style a cell is drawn with: its base style, changed by the
     /// overlays. Everything that draws a cell reads its style here.
     pub fn style_at(&self, row: u32, column: u32) -> Option<Cow<'a, ResolvedStyle>> {
-        overlaid(self.overlays, row, column, self.base_style_at(row, column))
+        let style = overlaid(self.overlays, row, column, self.base_style_at(row, column));
+        if !self.input.right_to_left {
+            return style;
+        }
+        // The layout of a sheet set right to left runs its columns the other
+        // way and is mirrored whole at the end, so a border the file puts on
+        // the left of a cell (as the page shows it) is laid on its right.
+        style.map(|style| {
+            let mut mirrored = style.into_owned();
+            std::mem::swap(&mut mirrored.border.left, &mut mirrored.border.right);
+            Cow::Owned(mirrored)
+        })
     }
 
     /// The visible rows of `cells`, in order.

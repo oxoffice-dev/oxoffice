@@ -164,17 +164,23 @@ impl PageDecorator for HeadingsDecorator {
         };
         let (hw, hh) = headings_of(info.view, body.cells.first.row);
         let (hw, hh) = (hw * s, hh * s);
+        // On a sheet set right to left, a block's sheet x runs from `-x` and
+        // the row numbers stand on the right of the cells.
+        let mirrored = info.view.input.right_to_left;
         // The paper position of a sheet x and y, in a part.
         let to_paper = |part: usize, x: f64, y: f64| {
             let (dx, dy) = info.region.parts[part].offset;
+            let x = if mirrored { -x } else { x };
             (s * x + dx, s * y + dy)
         };
-        let min_x = info
-            .plan
-            .parts
-            .iter()
-            .map(|part| part.origin.0)
-            .fold(f64::INFINITY, f64::min);
+        // The block's paper extent across, from its parts.
+        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (at, part) in info.plan.parts.iter().enumerate() {
+            let a = to_paper(at, g.x(part.cells.first.column), 0.0).0;
+            let b = to_paper(at, g.x(part.cells.last.column + 1), 0.0).0;
+            min_x = min_x.min(a.min(b));
+            max_x = max_x.max(a.max(b));
+        }
         let min_y = info
             .plan
             .parts
@@ -191,17 +197,25 @@ impl PageDecorator for HeadingsDecorator {
             color: Color::BLACK,
         };
         // The block's extent on paper.
-        let (mut right, mut bottom) = (min_x, min_y);
+        let mut bottom = min_y;
         for (at, part) in info.plan.parts.iter().enumerate() {
-            let (px1, py1) = to_paper(
-                at,
-                g.x(part.cells.last.column + 1),
-                g.y(part.cells.last.row + 1),
-            );
-            right = right.max(px1);
+            let (_, py1) = to_paper(at, 0.0, g.y(part.cells.last.row + 1));
             bottom = bottom.max(py1);
         }
-        let (left, top) = (min_x - hw, min_y - hh);
+        // The frame's sides: the heading column is on the left, or on the
+        // right of a mirrored sheet.
+        let (left, right) = if mirrored {
+            (min_x, max_x + hw)
+        } else {
+            (min_x - hw, max_x)
+        };
+        // Where the heading column starts, and the line that closes it.
+        let (heading_x, closing_x) = if mirrored {
+            (max_x, max_x)
+        } else {
+            (left, min_x)
+        };
+        let top = min_y - hh;
         for (at, part) in info.plan.parts.iter().enumerate() {
             if part.origin.1 == min_y {
                 for column in part.cells.first.column..=part.cells.last.column {
@@ -210,6 +224,7 @@ impl PageDecorator for HeadingsDecorator {
                     }
                     let (x0, _) = to_paper(at, g.x(column), 0.0);
                     let (x1, _) = to_paper(at, g.x(column + 1), 0.0);
+                    let x0 = x0.min(x1);
                     out.push(black(x0, top, 1.0, hh + 1.0));
                     Self::label(
                         info,
@@ -221,19 +236,21 @@ impl PageDecorator for HeadingsDecorator {
                     );
                 }
             }
-            if part.origin.0 == min_x {
+            // The parts on the heading column's side show the row numbers.
+            let outer = to_paper(at, g.x(part.cells.first.column), 0.0).0;
+            if (outer - if mirrored { max_x } else { min_x }).abs() < 1e-6 {
                 for row in part.cells.first.row..=part.cells.last.row {
                     if g.row_height(row) <= 0.0 {
                         continue;
                     }
                     let (_, y0) = to_paper(at, 0.0, g.y(row));
                     let (_, y1) = to_paper(at, 0.0, g.y(row + 1));
-                    out.push(black(left, y0, hw + 1.0, 1.0));
+                    out.push(black(heading_x, y0, hw + 1.0, 1.0));
                     Self::label(
                         info,
                         services,
                         &(row + 1).to_string(),
-                        left + hw / 2.0,
+                        heading_x + hw / 2.0,
                         y1,
                         out,
                     );
@@ -247,7 +264,7 @@ impl PageDecorator for HeadingsDecorator {
         out.push(black(right, top, 1.0, bottom - top + 1.0));
         // The heading row's and column's closing lines.
         out.push(black(left, min_y, right - left + 1.0, 1.0));
-        out.push(black(min_x, top, 1.0, bottom - top + 1.0));
+        out.push(black(closing_x, top, 1.0, bottom - top + 1.0));
     }
 }
 

@@ -230,6 +230,9 @@ impl Worksheet<'_> {
             conditional_formats: self.render_conditional_formats()?,
             tables: self.render_tables()?,
             notes,
+            right_to_left: self
+                .render_child("sheetViews")?
+                .is_some_and(|views| oxoffice_xlsx_oxml::worksheet::read_right_to_left(&views)),
             ..SheetInput::default()
         })
     }

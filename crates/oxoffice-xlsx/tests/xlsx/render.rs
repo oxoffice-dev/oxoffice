@@ -642,3 +642,36 @@ fn a_sheet_is_laid_out_on_its_own_paper_and_cut_to_the_first_sheets_page() {
         .collect();
     assert_eq!(sizes, [(842, 595), (595, 842), (595, 842), (595, 842)]);
 }
+
+#[test]
+fn a_sheet_view_set_right_to_left_prints_column_a_on_the_right() {
+    // `review`: "Item" is column A's header, "Unit price" column E's.
+    let x_of = |layout: &oxoffice_layout::LayoutResult, text: &str| {
+        let mut found = Vec::new();
+        oxoffice_layout::walk(&layout.pages[0].elements, &mut |element, to_page| {
+            let (run_text, x) = match element {
+                oxoffice_layout::PositionedElement::Text(run) => (&run.text, run.origin.x),
+                oxoffice_layout::PositionedElement::MultilingualText(run) => {
+                    (&run.logical_text, run.origin.x)
+                }
+                _ => return,
+            };
+            if run_text == text {
+                found.push(x + to_page.e);
+            }
+        });
+        found[0]
+    };
+    let plain = corpus_workbook("excel/review.xlsx")
+        .render_layout(&[], &options())
+        .unwrap();
+    let mirrored = crate::support::edited(
+        "excel/review.xlsx",
+        "xl/worksheets/sheet1.xml",
+        &[("<sheetView ", "<sheetView rightToLeft=\"1\" ")],
+    )
+    .render_layout(&[], &options())
+    .unwrap();
+    assert!(x_of(&plain, "Item") < x_of(&plain, "Unit price"));
+    assert!(x_of(&mirrored, "Item") > x_of(&mirrored, "Unit price"));
+}
