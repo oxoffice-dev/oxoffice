@@ -177,6 +177,74 @@ tests together in one shard that runs by libtest filter (`render::`, as
 `full-checks.yml` does), the writings walk in a shard of its own, nextest
 partitions for the rest (expected: about 4.5 min for the Rust shards).
 
+## Update 2026-12-01: the render tests leave the nextest shards
+
+Four recent pull request runs (46751528939, 46750574988, 46748394275,
+46740243052), "Rust tests" step of the Linux shards (compile, 1.4 to 3.4
+min, included): shard 1/3 took 7.3 to 7.9 min every time, shard 2/3 3.5 to
+5.7 and shard 3/3 4.8 to 6.2, so the run waited for 1/3 and the three never
+met. The spread is the tests, not the runners: `hash` puts the `render::`
+tests wherever their names fall. In run 46751528939 shard 1 held five of the
+docx binary's render tests (351 s of nextest time, four of them past 120
+s), shard 2 three (135 s), shard 3 two and the writings walk (129 s).
+
+Why a render test is expensive under nextest: each of the 33 `render::`
+tests of the docx binary (24 in xlsx, 36 in pptx) reads the corpus through
+a `OnceLock` that renders it once per process. One process per test renders
+it once per test. Measured on one machine pinned to 4 cores, the whole
+suite: 2231 tests, 1028 s of test time, 462 s of it the docx render tests
+(44 to 53 s each, contending for the cores), 84 s xlsx and 67 s pptx
+renders; the same 107 tests (docx 33, pptx 36, xlsx 24, chart 14) in one
+libtest process: 26 s wall, as `full-checks.yml` already runs them.
+
+Decision: on Linux the shards' profile `no-render` (`.config/nextest.toml`,
+`default-filter = 'not test(~render::)'`) leaves those tests out, and a
+fourth leg, `render`, runs them in one process with
+`cargo test ... -- render::` (libtest's substring filter is nextest's
+`test(~render::)`: the two sets are the complement of each other, 2124 and
+107 tests, 2231 in all, checked by listing). Same build as the shards, same
+`OXOFFICE_RENDER=subset`, `--no-fail-fast` so that every failure shows. The
+leg has no `--no-tests=fail`, so it counts the tests that ran and fails
+under `RENDER_FLOOR` (105), as the smoke job does: a render test renamed out of
+`render::` runs again in the shards (slowly, never lost), and removing render
+tests means lowering the floor. The shards stay three
+(`hash:N/3` of what is left): the writings walk (one test, 54 s here) is
+the floor of its shard, and three shards meet it where two would not. macOS
+and Windows are unchanged: the render tests are off there, they cost
+nothing, and the macOS cap on concurrent jobs holds.
+
+| 4 cores, one machine | Before (hash:N/3) | After |
+| --- | --- | --- |
+| Shard 1 | 129 s | 53 s |
+| Shard 2 | 74 s | 24 s |
+| Shard 3 | 82 s | 43 s |
+| Render leg | in the shards | 26 s |
+
+On the runners (about 2.2 times slower: 615 s of shard test time against
+275 s here) the longest shard should run about 2 minutes instead of 6 and
+the job, with its 1.4 to 2 minute compile, about 3.5 minutes instead of 7.3
+to 7.9.
+
+Measured on the pull request's own run (46758645336, warm cache, one run):
+
+| Linux Rust job | Before (runs of 2026-12-01) | After |
+| --- | --- | --- |
+| 1/3 | 7.7 to 8.3 min | 4.2 min (114 s of tests) |
+| 2/3 | 3.9 to 6.0 | 2.9 (55 s) |
+| 3/3 | 5.2 to 6.6 | 3.5 (100 s) |
+| render | in the shards | 2.9 (107 tests, 2.5 min with the compile) |
+| Run, wall time | 8.9 to 12.2 min | 5.8 min |
+
+Every test still runs once: 730 + 663 + 731 = 2124 in the shards, 107 in the
+render leg. The longest job is now lint (5.5 min), then the Windows smoke
+(5.2).
+
+Not part of this change: the 4 to 4.3 min wheel build that one Python shard
+(and one Rust compile) of a run pays at random is a cold cache, not the
+shards: the jobs that landed on a newer runner image restored no cache,
+because rust-cache hashes the image's own Rust (1.100.0 against 1.100.1)
+into its key. Pull request #854 fixes that.
+
 ## Plan
 
 One pull request: `ci.yml`, `.config/nextest.toml`, the shard hook in

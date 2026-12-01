@@ -279,7 +279,11 @@ jobs:
                   python.append({"os": runner, "label": "smoke", "shard": "", "fill": False})
                   continue
               for i in range(1, rust_shards + 1):
-                  rust.append({"os": runner, "label": f"{i}/{rust_shards}", "args": f"--partition hash:{i}/{rust_shards}"})
+                  # Linux: the render tests leave the nextest shards (profile no-render) for a leg of their own.
+                  profile = "--profile no-render " if runner == "ubuntu-latest" else ""
+                  rust.append({"os": runner, "label": f"{i}/{rust_shards}", "args": f"{profile}--partition hash:{i}/{rust_shards}"})
+              if runner == "ubuntu-latest":
+                  rust.append({"os": runner, "label": "render", "args": ""})
               for i in range(1, python_shards + 1):
                   python.append({"os": runner, "label": f"{i}/{python_shards}", "shard": f"{i}/{python_shards}", "fill": i == 1})
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -289,7 +293,10 @@ jobs:
   # `--lib` adds the unit tests in `src/`; oxoffice-py-support has no tests
   # and its test binary needs libpython to link. The shards split the tests
   # by a hash of their names (cargo-nextest, one process per test), the
-  # tests of one binary included.
+  # tests of one binary included. On Linux the tests named `render::` are
+  # not in those shards: they render the corpus, once per test under
+  # nextest, so they run together in one libtest process, in the `render`
+  # leg (specs/2026-11-28-faster-pull-request-ci.md).
   # The render tests (specs/2026-11-21-render-fidelity.md) render the
   # corpus without its long files on Linux and skip it on macOS and
   # Windows (the render is the same bytes on every platform); the full
@@ -334,8 +341,22 @@ jobs:
         env:
           OXOFFICE_RENDER: ${{ matrix.os == 'ubuntu-latest' && 'subset' || 'off' }}
           SMOKE_FLOOR: "205"
+          RENDER_FLOOR: "105"
         run: |
           set -euo pipefail
+          if [ "${{ matrix.label }}" = render ]; then
+            # One process per test binary, so that each renders the corpus once. libtest has no
+            # `--no-tests=fail`: the leg counts the tests that ran and fails under a floor (107
+            # when it was written: docx 33, pptx 36, xlsx 24, chart 14).
+            cargo test --profile scaling --locked --workspace $PY_CRATES --exclude oxoffice-py-support --lib --test '*' --no-fail-fast -- render:: | tee "$RUNNER_TEMP/render.txt"
+            count="$(awk '/^test result: ok\./ { n += $4 } END { print n + 0 }' "$RUNNER_TEMP/render.txt")"
+            echo "render tests: $count (floor $RENDER_FLOOR)"
+            if [ "$count" -lt "$RENDER_FLOOR" ]; then
+              echo "::error::the render leg ran $count tests, under its floor of $RENDER_FLOOR: render:: tests were renamed (they then run, slowly, in the Linux shards) or removed; move them back, or lower RENDER_FLOOR"
+              exit 1
+            fi
+            exit 0
+          fi
           select=(--cargo-profile scaling --locked --workspace $PY_CRATES --exclude oxoffice-py-support --lib --test '*')
           if [ "${{ matrix.label }}" = smoke ]; then
             count="$(cargo nextest list "${select[@]}" ${{ matrix.args }} --message-format oneline | grep -c . || true)"
