@@ -28,6 +28,10 @@ pub struct Drawn {
     /// `glyphs` when the font maps one glyph to one character (empty for a
     /// shaped run read through its ActualText).
     pub glyph_x: Vec<f64>,
+    /// Where each glyph starts, as `glyph_x` but up the page: the same for
+    /// every glyph of horizontal text, and moving with the glyphs of text
+    /// turned by a right angle.
+    pub glyph_y: Vec<f64>,
 }
 
 /// A font of a page: its map back to text and its glyph widths.
@@ -194,6 +198,9 @@ impl Pdf {
         // Along the baseline, in points from the current text matrix: the
         // start of the text line, the pen, and the furthest glyph edge.
         let (mut line_start, mut pen, mut reach) = (0.0, 0.0, f64::NEG_INFINITY);
+        // The same along the page's y axis, for text whose baseline is not
+        // horizontal.
+        let (mut line_start_y, mut pen_y) = (0.0, 0.0);
         let mut char_space = 0.0;
         let finish = |piece: Option<Drawn>, reach: f64, drawn: &mut Vec<Drawn>| {
             drawn.extend(piece.map(|mut piece| {
@@ -215,9 +222,11 @@ impl Pdf {
                 mcid,
                 notdef: 0,
                 glyph_x: Vec::new(),
+                glyph_y: Vec::new(),
             };
             // Text space to user space, along the baseline.
             let along = text_matrix[0] * ctm[0] + text_matrix[1] * ctm[2];
+            let across = text_matrix[0] * ctm[1] + text_matrix[1] * ctm[3];
             match operation.operator.as_str() {
                 "q" => saved.push(ctm),
                 "Q" => ctm = saved.pop().expect("balanced q and Q"),
@@ -265,6 +274,7 @@ impl Pdf {
                 "Tm" => {
                     text_matrix = matrix(operands);
                     (line_start, pen) = (0.0, 0.0);
+                    (line_start_y, pen_y) = (0.0, 0.0);
                     if let Some(piece) = current.as_mut().filter(|piece| piece.x.is_nan()) {
                         let [.., x, y] = multiply(text_matrix, ctm);
                         (piece.x, piece.y) = (x, y);
@@ -274,10 +284,13 @@ impl Pdf {
                 "Td" => {
                     line_start += f64::from(operands[0].as_float().expect("Td x")) * along;
                     pen = line_start;
+                    line_start_y += f64::from(operands[0].as_float().expect("Td x")) * across;
+                    pen_y = line_start_y;
                 }
                 "Tj" | "TJ" => {
                     let (font, size) = font.expect("a font is set before text");
                     let scale = along * size / 1000.0;
+                    let scale_y = across * size / 1000.0;
                     let piece = current.as_mut().expect("text is shown inside BT and ET");
                     piece.size = piece.size.max(along.abs() * size);
                     let items: Vec<&Object> = match &operands[0] {
@@ -286,7 +299,9 @@ impl Pdf {
                     };
                     for item in items {
                         let Ok(string) = item.as_str() else {
-                            pen -= f64::from(item.as_float().expect("TJ number")) * scale;
+                            let kern = f64::from(item.as_float().expect("TJ number"));
+                            pen -= kern * scale;
+                            pen_y -= kern * scale_y;
                             continue;
                         };
                         // Two-byte glyph identifiers (Identity-H), or one byte for
@@ -299,10 +314,12 @@ impl Pdf {
                             };
                             if !in_span {
                                 piece.glyph_x.push(piece.x + pen);
+                                piece.glyph_y.push(piece.y + pen_y);
                             }
                             piece.notdef += usize::from(glyph == 0);
-                            pen += font.widths.get(&glyph).copied().unwrap_or(0.0) * scale
-                                + char_space * along;
+                            let width = font.widths.get(&glyph).copied().unwrap_or(0.0);
+                            pen += width * scale + char_space * along;
+                            pen_y += width * scale_y + char_space * across;
                             reach = reach.max(pen);
                         }
                         let text = lopdf::Document::decode_text(&font.encoding, string)

@@ -499,6 +499,10 @@ pub struct CT_Shape {
     /// Whether the text runs vertically (`wps:bodyPr@vert` other than
     /// `horz`).
     pub vertical_text: bool,
+    /// The turn in degrees, clockwise, a right-angle text direction gives
+    /// the text: 90 for `vert` and -90 for `vert270`. `None` for horizontal
+    /// text and for the stacked and other forms, which are not turned.
+    pub text_rotation: Option<f64>,
     /// Authoritative parsed block body, including tables and modeled controls.
     /// The paragraph-only projection is used for authored legacy shapes when absent.
     pub text_body: Option<crate::document::CT_Body>,
@@ -540,8 +544,13 @@ fn read_body_properties(element: &BytesStart<'_>, shape: &mut CT_Shape) {
             b"rIns" => &mut insets.right,
             b"bIns" => &mut insets.bottom,
             b"vert" => {
-                shape.vertical_text = oxoffice_core::xml::attribute_text(&attribute)
-                    .map_or(true, |value| value != "horz");
+                let value = oxoffice_core::xml::attribute_text(&attribute).ok();
+                shape.vertical_text = value.as_deref() != Some("horz");
+                shape.text_rotation = match value.as_deref() {
+                    Some("vert") => Some(90.0),
+                    Some("vert270") => Some(-90.0),
+                    _ => None,
+                };
                 continue;
             }
             _ => continue,

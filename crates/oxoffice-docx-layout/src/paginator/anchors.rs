@@ -65,6 +65,7 @@ pub(super) fn anchored_elements(
                 text,
                 fixed_height,
                 insets,
+                text_rotation,
             },
             owner @ (AnchorPaintOwner::Neutral
             | AnchorPaintOwner::Word(WordAnchorPaint::Shape { .. })),
@@ -99,21 +100,25 @@ pub(super) fn anchored_elements(
                 }
                 _ => None,
             };
-            let [left, top, right, bottom] = *insets;
-            let text_rect = Rect {
-                x: rect.x + left,
-                y: rect.y + top,
-                width: (rect.width - left - right).max(0.0),
-                height: (rect.height - top - bottom).max(0.0),
-            };
-            produced.append(&mut render_shape_text(
+            let (text_rect, turn) = shape_text_frame(rect, *insets, *text_rotation);
+            let mut painted = render_shape_text(
                 text,
                 paragraphs,
                 geometry,
                 text_rect,
                 fixed_height.then_some(text_rect.height),
                 media,
-            )?)?;
+            )?;
+            if let Some(transform) = turn {
+                painted = painted.wrap(PositionedElement::Group(GroupElement {
+                    transform,
+                    clip: None,
+                    opacity: 1.0,
+                    effects: Vec::new(),
+                    children: Vec::new(),
+                }))?;
+            }
+            produced.append(&mut painted)?;
         }
         _ => {
             return Err(oxoffice_layout::LayoutError::Layout(
@@ -330,6 +335,7 @@ pub(crate) fn inline_shape_elements(
     (width, height): (f64, f64),
     insets: [f64; 4],
     fixed_height: bool,
+    text_rotation: Option<f64>,
     geometry: &PageGeometry,
     media: &HashMap<MediaId, ImageData>,
 ) -> oxoffice_layout::Result<Vec<PositionedElement>> {
@@ -356,13 +362,16 @@ pub(crate) fn inline_shape_elements(
         }),
         _ => {}
     }
-    let [left, top, right, bottom] = insets;
-    let text_rect = Rect {
-        x: left,
-        y: top,
-        width: (width - left - right).max(0.0),
-        height: (height - top - bottom).max(0.0),
-    };
+    let (text_rect, turn) = shape_text_frame(
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        },
+        insets,
+        text_rotation,
+    );
     let (mut painted, _) = render_shape_text(
         text,
         None,
@@ -372,8 +381,77 @@ pub(crate) fn inline_shape_elements(
         media,
     )?
     .into_parts()?;
-    elements.append(&mut painted);
+    match turn {
+        // The text is laid out in the transposed box and turned about its
+        // centre, as a rotated cell's is.
+        Some(transform) => elements.push(PositionedElement::Group(GroupElement {
+            transform,
+            clip: None,
+            opacity: 1.0,
+            effects: Vec::new(),
+            children: painted,
+        })),
+        None => elements.append(&mut painted),
+    }
     Ok(elements)
+}
+
+/// The width and height text is laid out at in a shape of this size: the
+/// shape less its insets, or, for text turned by a right angle, the same
+/// with width and height swapped, since its lines run along the shape's
+/// height.
+pub(crate) fn shape_text_extent(
+    (width, height): (f64, f64),
+    insets: [f64; 4],
+    text_rotation: Option<f64>,
+) -> (f64, f64) {
+    let (rect, _) = shape_text_frame(
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        },
+        insets,
+        text_rotation,
+    );
+    (rect.width, rect.height)
+}
+
+/// The rectangle text is laid out in for a shape at `rect`, and the turn
+/// that draws it. The text area is the shape less its insets, which stay on
+/// the shape's own sides as a PowerPoint text body's do. Text turned by a
+/// right angle is laid out in that area transposed about its centre and
+/// turned about the same centre, which lands it back in the area.
+fn shape_text_frame(
+    rect: Rect,
+    [left, top, right, bottom]: [f64; 4],
+    text_rotation: Option<f64>,
+) -> (Rect, Option<Transform>) {
+    let area = Rect {
+        x: rect.x + left,
+        y: rect.y + top,
+        width: (rect.width - left - right).max(0.0),
+        height: (rect.height - top - bottom).max(0.0),
+    };
+    let Some(degrees) = text_rotation else {
+        return (area, None);
+    };
+    let (x, y, width, height) =
+        crate::table::transposed_box(area.x, area.y, area.width, area.height);
+    (
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+        Some(Transform::rotate_about(
+            degrees,
+            area.x + area.width / 2.0,
+            area.y + area.height / 2.0,
+        )),
+    )
 }
 
 fn frame_h(rel: ST_RelativeFromH, g: &PageGeometry, indent_left: f64) -> (f64, f64) {

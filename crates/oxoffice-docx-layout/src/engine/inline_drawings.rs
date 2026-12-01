@@ -94,8 +94,16 @@ fn inline_shape_group(
     form_box: Option<(crate::forms::FormParagraph, crate::forms::BoxKey)>,
 ) -> Result<GroupElement> {
     let insets = shape.text_insets;
-    let text_width = (width - insets.left.to_pt() - insets.right.to_pt()).max(0.0);
-    let text_height = (height - insets.top.to_pt() - insets.bottom.to_pt()).max(0.0);
+    let (text_width, text_height) = paginator::shape_text_extent(
+        (width, height),
+        [
+            insets.left.to_pt(),
+            insets.top.to_pt(),
+            insets.right.to_pt(),
+            insets.bottom.to_pt(),
+        ],
+        shape.text_rotation,
+    );
     let mut text = Vec::new();
     if let Some(body) = &shape.text_body {
         // The paragraphs of a box the form inventory walks draw marks, under
@@ -202,9 +210,11 @@ fn inline_shape_group(
             insets.right.to_pt(),
             insets.bottom.to_pt(),
         ],
-        // Vertical text is still laid out across the box, so its lines are
-        // not measured against the box's height.
-        !shape.grows_to_fit_text && !shape.vertical_text,
+        // Text turned by a right angle is measured against the box in its
+        // own frame; the other vertical forms are still laid out across the
+        // box, so their lines are not measured against its height.
+        !shape.grows_to_fit_text && (shape.text_rotation.is_some() || !shape.vertical_text),
+        shape.text_rotation,
         &geometry,
         media.media(),
     )?;

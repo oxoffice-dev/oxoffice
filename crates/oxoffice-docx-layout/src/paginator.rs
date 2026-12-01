@@ -54,11 +54,11 @@ mod sections;
 mod table_rows;
 mod wraps;
 
-pub(crate) use anchors::inline_shape_elements;
 use anchors::{
     AnchorPaintOwner, anchored_elements, anchored_rect, resolve_anchor_h, resolve_anchor_v,
     translate_element_tree,
 };
+pub(crate) use anchors::{inline_shape_elements, shape_text_extent};
 use borders::{render_border_edges, render_cell_borders, render_paragraph_border_edges};
 pub use endnotes::append_endnote_pages;
 pub(crate) use endnotes::{
