@@ -134,9 +134,10 @@ impl Job {
         if kept == areas {
             return None;
         }
-        // A rule's relative references are read from the top-left cell of its
-        // first area (the render, `add_conditional_format`) or of all of them
-        // (`insert_rows`): the first area has that corner, so that both agree.
+        // A rule's relative references are read from the top-left cell of all
+        // its areas together, whatever their order (Excel, and every reader
+        // here): the areas are written in reading order when the copy would
+        // come last, so that the first one shows that corner.
         let corner = top_left(&kept);
         if kept.first().map(|area| (area.first.row, area.first.column)) != Some(corner) {
             kept.sort_by_key(|area| (area.first.row, area.first.column));
