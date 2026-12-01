@@ -180,7 +180,8 @@ impl WasmDocument {
         let Some(size) = pages.get(index as usize) else {
             return Err(js_error(format!("the document has no page {index}")));
         };
-        oxoffice_pdf::check_image_budget([*size], dpi).map_err(js_error)?;
+        oxoffice_pdf::check_image_budget([(index as usize, size.0, size.1)], dpi)
+            .map_err(js_error)?;
         self.inner
             .render_page_to_png_deterministic(index as usize, dpi)
             .map_err(to_js_error)?
@@ -192,7 +193,14 @@ impl WasmDocument {
     #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
     pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
         let sizes = self.checked_page_sizes(dpi)?;
-        oxoffice_pdf::check_image_budget(sizes.iter().copied(), dpi).map_err(js_error)?;
+        oxoffice_pdf::check_image_budget(
+            sizes
+                .iter()
+                .enumerate()
+                .map(|(index, size)| (index, size.0, size.1)),
+            dpi,
+        )
+        .map_err(js_error)?;
         let pages = Array::new();
         for index in 0..sizes.len() {
             let png = self

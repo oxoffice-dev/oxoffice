@@ -121,14 +121,19 @@ value as its code (`"#DIV/0!"`).
 
 Input that would exhaust the module's memory is refused with a message, never
 left to abort it (a trap in WebAssembly is a `RuntimeError` that leaves
-nothing usable). The resolution of an image is above 0 and at most 600 dpi, and
-the images of one call hold at most 256 MiB together: one check,
-`oxoffice_pdf::check_image_dpi` (and `check_image_budget` for the pages of a
-Word document, whose size the document decides), called by the three bindings
-so that the message is the same in every format. A table made from JavaScript
-has at most 100,000 cells, and the position and size of a text box are finite
-numbers of inches, at most 1,000 either way. The smoke test calls each format
-with a bad resolution and with these sizes.
+nothing usable). The resolution of an image is above 0 and at most 600 dpi,
+and the image of one page holds at most 256 MiB (four bytes a pixel): pages
+are drawn one at a time, so a document of any length passes, and a page of an
+unusual size at a high resolution is refused by its number, with a lower
+resolution as the way out. The check is one function,
+`oxoffice_pdf::check_image_dpi` with `check_image_budget`, called by the three
+bindings, so that both messages are the same in every format (the bindings of
+PowerPoint and Excel draw from the layout page by page for that; the facades
+keep their own, summed limit for the Rust, CLI and Python callers). A table
+made from JavaScript has at most 100,000 cells, and the position and size of a
+text box are finite numbers of inches, at most 1,000 either way. The smoke test
+calls each format with a bad resolution and with these sizes, a 22-inch page
+at 600 dpi, and renders 40 slides and 40 pages at 150 dpi.
 
 The bindings stay thin: each call is a facade call, an error is mapped to a
 JS `Error`, nothing else. A JS-side API beyond that (a document builder, a
@@ -161,9 +166,9 @@ from npm; the speed below is a native Linux Node.js 26 run).
 | --- | --- | --- | --- | --- | --- |
 | `docx` | 20.03 MiB | 9.96 MiB | 7.7 MiB | 12.3 MiB | 21 / 10.5 MiB |
 | `pptx` | 16.75 MiB | 8.72 MiB | 4.3 MiB | 12.5 MiB | 17.5 / 9 MiB |
-| `xlsx` | 15.99 MiB | 8.43 MiB | 4.1 MiB | 11.9 MiB | 16.5 / 8.8 MiB |
+| `xlsx` | 15.94 MiB | 8.41 MiB | 4.1 MiB | 11.9 MiB | 16.5 / 8.8 MiB |
 
-The package tarball is 28.5 MB (the three modules gzipped together, once; 55 MB unpacked). The workbook module grew by 2.3 MiB of data (13.64 to 15.99 MiB raw) when this branch was rebased onto the right-to-left render of the workbook; the cause was not investigated here.
+The package tarball is 28.5 MB (the three modules gzipped together, once; 55 MB unpacked). The workbook module grew by 2.3 MiB of data (13.64 to 15.94 MiB raw) when this branch was rebased onto the right-to-left render of the workbook; the cause was not investigated here.
 
 These are large, and the budget says so: it is the ceiling of today, so that
 the build fails when a change makes a module bigger, not a size we call

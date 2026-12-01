@@ -136,17 +136,103 @@ check("a resolution the images cannot be made at is refused in every format", ()
   assert.ok(isPng(doc.renderPage(0, 600)));
 });
 
+// An `Error` that says what was asked wrong, never the trap of the module (a `RuntimeError`, which is an `Error` too).
+const refusal = (pattern) => (error) =>
+  error instanceof Error && !(error instanceof WebAssembly.RuntimeError) && pattern.test(error.message);
+
 check("sizes that would exhaust memory are refused", () => {
   const doc = new WasmDocument();
-  assert.throws(() => doc.addTable(100000, 100000), (error) => error instanceof Error && /at most 100000 cells/.test(error.message));
-  assert.throws(() => doc.addTable(0, 3), Error);
+  assert.throws(() => doc.addTable(100000, 100000), refusal(/at most 100000 cells, not 100000 by 100000/));
+  assert.throws(() => doc.addTable(0, 3), refusal(/at least one row and one column/));
   const deck = new WasmPresentation();
   deck.addSlide(deck.layoutCount() - 1);
-  for (const bad of [NaN, Infinity, 1e30, -1e30]) {
-    assert.throws(() => deck.addTextBox(0, "x", bad, 1, 1, 1), (error) => error instanceof Error && /inches/.test(error.message), `left ${bad}`);
-    assert.throws(() => deck.addTextBox(0, "x", 1, 1, bad, 1), Error, `width ${bad}`);
+  for (const [bad, shown] of [[NaN, "NaN"], [Infinity, "Infinity"], [1e30, "1000000000000000000000000000000"], [-1e30, "-1000000000000000000000000000000"]]) {
+    assert.throws(() => deck.addTextBox(0, "x", bad, 1, 1, 1), refusal(new RegExp(`left of a text box is a number of inches.*not ${shown}$`)));
+    assert.throws(() => deck.addTextBox(0, "x", 1, 1, bad, 1), refusal(new RegExp(`width of a text box is a number of inches.*not ${shown}$`)));
   }
-  assert.throws(() => deck.addTextBox(0, "x", 1, 1, -2, 1), Error);
+  assert.throws(() => deck.addTextBox(0, "x", 1, 1, -2, 1), refusal(/not negative, not -2 and 1/));
+  assert.throws(() => doc.renderPage(0, Infinity), refusal(/not Infinity$/));
+});
+
+// A Word file with one page of 22 inches by 22 inches (the largest Word draws), built by hand: a zip of stored
+// parts. At 600 dpi its image would be about 700 MB, which the module must refuse by name, not try to allocate.
+function storedZip(parts) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes) => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(parts)) {
+    const nameBytes = Buffer.from(name);
+    const data = Buffer.from(text);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    local.copy(central, 16, 14, 26);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBytes, data);
+    centrals.push(central, nameBytes);
+    offset += local.length + nameBytes.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(parts).length, 8);
+  end.writeUInt16LE(Object.keys(parts).length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...locals, directory, end]));
+}
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const hugePage = storedZip({
+  "[Content_Types].xml":
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+  "_rels/.rels":
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+  "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body><w:p><w:r><w:t>A large page</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="31680" w:h="31680"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+});
+
+check("an image too large for the memory is refused at a resolution that is accepted", () => {
+  const doc = WasmDocument.fromBytes(hugePage);
+  assert.match(doc.getText(), /A large page/);
+  assert.throws(() => doc.renderPage(0, 600), refusal(/page 1 is too large to draw at 600 dots per inch.*lower the resolution/));
+  assert.throws(() => doc.renderAllPages(600), refusal(/page 1 is too large to draw at 600 dots per inch/));
+  // The same page at a lower resolution is drawn, and the module is still usable.
+  assert.ok(isPng(doc.renderPage(0, 72)));
+});
+
+check("a long document is drawn at a resolution that suits a screen, page after page", () => {
+  const doc = new WasmDocument();
+  for (let i = 0; i < 400; i++) doc.addParagraph("Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt. ".repeat(6));
+  assert.ok(doc.pageCount() > 40, `${doc.pageCount()} pages`);
+  assert.equal(doc.renderAllPages(150).length, doc.pageCount());
+
+  const deck = new WasmPresentation();
+  for (let i = 0; i < 40; i++) deck.addSlide(deck.layoutCount() - 1);
+  assert.equal(deck.renderAllPages(150).length, 40);
+
+  const book = new WasmWorkbook();
+  for (let row = 1; row <= 3000; row++) book.setValue("Sheet1", `A${row}`, row);
+  assert.ok(book.pageCount() > 40, `${book.pageCount()} pages`);
+  assert.equal(book.renderAllPages(150).length, book.pageCount());
 });
 
 console.log("the packed package works in Node.js", process.version);

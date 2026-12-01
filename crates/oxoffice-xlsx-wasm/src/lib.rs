@@ -182,23 +182,42 @@ impl WasmWorkbook {
     #[wasm_bindgen(js_name = "renderPage")]
     pub fn render_page(&self, index: u32, dpi: f64) -> Result<Vec<u8>, JsValue> {
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
-        self.inner
-            .render_page_to_png(index as usize, dpi, &bundled_fonts())
-            .map_err(to_js_error)?
-            .ok_or_else(|| js_error(format!("the workbook has no page {index}")))
+        let layout = self
+            .inner
+            .render_layout(&[], &bundled_fonts())
+            .map_err(to_js_error)?;
+        let page = layout
+            .pages
+            .get(index as usize)
+            .ok_or_else(|| js_error(format!("the workbook has no page {index}")))?;
+        oxoffice_pdf::check_image_budget([(index as usize, page.width, page.height)], dpi)
+            .map_err(js_error)?;
+        oxoffice_pdf::render_page_to_png(&layout, index as usize, dpi)
+            .ok_or_else(|| js_error(format!("page {index} could not be drawn")))
     }
 
     /// Render every page as PNG bytes at `dpi` (above 0, at most 600): an
-    /// array of `Uint8Array`.
+    /// array of `Uint8Array`. The pages are drawn one at a time.
     #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
     pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
-        let pages = Array::new();
-        for png in self
+        let layout = self
             .inner
-            .render_all_pages(dpi, &bundled_fonts())
-            .map_err(to_js_error)?
-        {
+            .render_layout(&[], &bundled_fonts())
+            .map_err(to_js_error)?;
+        oxoffice_pdf::check_image_budget(
+            layout
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(index, page)| (index, page.width, page.height)),
+            dpi,
+        )
+        .map_err(js_error)?;
+        let pages = Array::new();
+        for index in 0..layout.pages.len() {
+            let png = oxoffice_pdf::render_page_to_png(&layout, index, dpi)
+                .ok_or_else(|| js_error(format!("page {index} could not be drawn")))?;
             pages.push(&Uint8Array::from(png.as_slice()));
         }
         Ok(pages)

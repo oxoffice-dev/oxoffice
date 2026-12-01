@@ -91,13 +91,16 @@ impl WasmPresentation {
         ] {
             if !value.is_finite() || value.abs() > MAX_INCHES {
                 return Err(js_error(format!(
-                    "the {name} of a text box is a number of inches between -{MAX_INCHES} and {MAX_INCHES}, not {value}"
+                    "the {name} of a text box is a number of inches between -{MAX_INCHES} and {MAX_INCHES}, not {}",
+                    show_number(value)
                 )));
             }
         }
         if width < 0.0 || height < 0.0 {
             return Err(js_error(format!(
-                "the width and the height of a text box are not negative, not {width} and {height}"
+                "the width and the height of a text box are not negative, not {} and {}",
+                show_number(width),
+                show_number(height)
             )));
         }
         let inches = oxoffice_pptx::Emu::from_inches;
@@ -156,24 +159,38 @@ impl WasmPresentation {
     #[wasm_bindgen(js_name = "renderPage")]
     pub fn render_page(&self, slide_index: u32, dpi: f64) -> Result<Vec<u8>, JsValue> {
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
-        self.inner
-            .slide_png_deterministic(slide_index as usize, dpi)
-            .map_err(to_js_error)?
-            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))
+        let (_, layout) = self.inner.render_deterministic().map_err(to_js_error)?;
+        let index = slide_index as usize;
+        let page = layout
+            .pages
+            .get(index)
+            .ok_or_else(|| js_error(format!("the presentation has no slide {slide_index}")))?;
+        oxoffice_pdf::check_image_budget([(index, page.width, page.height)], dpi)
+            .map_err(js_error)?;
+        oxoffice_pdf::render_page_to_png(&layout, index, dpi)
+            .ok_or_else(|| js_error(format!("slide {slide_index} could not be drawn")))
     }
 
     /// Renders every slide as PNG bytes at `dpi` (above 0, at most 600): an
-    /// array of `Uint8Array`.
+    /// array of `Uint8Array`. The slides are drawn one at a time.
     #[cfg(feature = "render")]
     #[wasm_bindgen(js_name = "renderAllPages", unchecked_return_type = "Uint8Array[]")]
     pub fn render_all_pages(&self, dpi: f64) -> Result<Array, JsValue> {
         oxoffice_pdf::check_image_dpi(dpi).map_err(js_error)?;
+        let (_, layout) = self.inner.render_deterministic().map_err(to_js_error)?;
+        oxoffice_pdf::check_image_budget(
+            layout
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(index, page)| (index, page.width, page.height)),
+            dpi,
+        )
+        .map_err(js_error)?;
         let pages = Array::new();
-        for png in self
-            .inner
-            .slide_pngs_deterministic(dpi)
-            .map_err(to_js_error)?
-        {
+        for index in 0..layout.pages.len() {
+            let png = oxoffice_pdf::render_page_to_png(&layout, index, dpi)
+                .ok_or_else(|| js_error(format!("slide {index} could not be drawn")))?;
             pages.push(&Uint8Array::from(png.as_slice()));
         }
         Ok(pages)
@@ -182,6 +199,17 @@ impl WasmPresentation {
 
 /// The farthest, in inches, a text box may be placed or sized.
 const MAX_INCHES: f64 = 1000.0;
+
+/// A number as JavaScript writes it (`Infinity`, not `inf`).
+fn show_number(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else {
+        value.to_string()
+    }
+}
 
 fn js_error(message: String) -> JsValue {
     js_sys::Error::new(&message).into()

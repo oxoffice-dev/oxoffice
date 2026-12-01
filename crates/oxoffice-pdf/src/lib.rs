@@ -19,7 +19,7 @@ pub use image::{ImageDrawClass, classify_image_draw};
 pub use conformance::{PdfConformance, PdfError, PdfOptions};
 pub use raster::{
     MAX_IMAGE_BYTES, MAX_IMAGE_DPI, RasterError, RasterFormat, RasterOptions, RasterOutput,
-    check_image_budget, check_image_dpi,
+    check_image_budget, check_image_dpi, show_number,
 };
 
 /// Render a laid-out document to PDF bytes.
