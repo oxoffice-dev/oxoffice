@@ -1752,9 +1752,9 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_style(range, &patch))
     }
 
-    /// Gives every cell of `to_range` the whole style of the cell `from_cell`
+    /// Gives every cell of `to_range` the whole style of `from_cell`: one cell
     /// (`"A1"`, or `"Template!A1"` and `"'My Sheet'!A1"` for another sheet of
-    /// this workbook).
+    /// this workbook), or a range the target tiles (`"A5:H5"` for `"A20:H22"`).
     fn copy_style(
         &self,
         py: Python<'_>,

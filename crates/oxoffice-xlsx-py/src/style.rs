@@ -319,23 +319,41 @@ pub struct PyProtection {
     name = "Style",
     module = "oxoffice.xlsx",
     frozen,
-    get_all,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyStyle {
+    #[pyo3(get)]
     number_format: String,
+    #[pyo3(get)]
     font: PyFont,
+    #[pyo3(get)]
     fill: PyFill,
+    #[pyo3(get)]
     border: PyBorder,
+    #[pyo3(get)]
     alignment: PyAlignment,
+    #[pyo3(get)]
     protection: PyProtection,
+    #[pyo3(get)]
     style_name: Option<String>,
+    /// What `to_dict` builds its records from.
+    resolved: ResolvedStyle,
 }
 
 #[pymethods]
 impl PyStyle {
+    /// The style as a dict: the `style` object of `oxoffice xlsx cells --json`,
+    /// or with `compact` the flat one of `--compact`.
+    #[pyo3(signature = (compact = false))]
+    fn to_dict<'py>(&self, py: Python<'py>, compact: bool) -> PyResult<Bound<'py, PyAny>> {
+        let record = oxoffice_xlsx::style_json::style(&self.resolved, compact);
+        let text = serde_json::to_string(&record)
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+        py.import("json")?.call_method1("loads", (text,))
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "<Style {:?} {} {}>",
@@ -359,6 +377,7 @@ impl From<&ResolvedStyle> for PyStyle {
                 hidden: style.protection.hidden,
             },
             style_name: style.style_name.clone(),
+            resolved: style.clone(),
         }
     }
 }

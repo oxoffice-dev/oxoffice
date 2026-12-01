@@ -218,6 +218,10 @@ enum Command {
         /// Output schema-1 JSON, each cell with its stored formula and resolved style
         #[arg(long)]
         json: bool,
+        /// With --json: only the keys that say something, the style one flat object of the parts
+        /// that differ from the default (the keywords of set_style), one cell per line
+        #[arg(long, requires = "json")]
+        compact: bool,
         /// List the cells the sheet writes with a style and no value too (a bordered empty
         /// table body); whole rows and columns are clipped to the used range with them.
         /// A styled row or column is not a cell: `grid` lists it
@@ -461,7 +465,9 @@ enum Command {
     /// "clear": "contents"} clears contents, formats or all; {"copy_style":
     /// "Template!A1", "to": "B2:B10"} gives the cells of "to" the whole style of
     /// a cell of this workbook (a sheet other than the entry's with its name
-    /// before "!"), the same record, no value touched. A style of a
+    /// before "!"), the same record, no value touched; a range as the source
+    /// ("A5:H5") needs a target of the same shape or a whole multiple of it
+    /// ("A20:H22"), each cell taking the style at its offset. A style of a
     /// range of cells writes at most 1,000,000 of them, of whole rows at most
     /// 100,000 rows; a clear of formats writes at most 1,000,000 cells under a
     /// styled row or column.
@@ -1090,8 +1096,9 @@ pub fn run(cli: Cli) {
             range,
             sheet,
             json,
+            compact,
             styled,
-        } => cells(&file, &range, sheet.as_deref(), json, styled),
+        } => cells(&file, &range, sheet.as_deref(), json, compact, styled),
         Command::Comments { file, sheet, json } => comments(&file, &sheet, json),
         Command::Grid { file, sheet, json } => grid(&file, &sheet, json),
         Command::Names { file, json } => objects::names_command(&file, json),
@@ -1838,7 +1845,14 @@ fn split_sheet(range: &str) -> (Option<String>, &str) {
     (Some(name), reference)
 }
 
-fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool, styled: bool) -> Result<()> {
+fn cells(
+    file: &Path,
+    range: &str,
+    spec: Option<&str>,
+    as_json: bool,
+    compact: bool,
+    styled: bool,
+) -> Result<()> {
     let workbook = crate::open_workbook(file)?;
     let (prefix, reference) = split_sheet(range);
     let sheet = match (prefix, spec) {
@@ -1866,16 +1880,45 @@ fn cells(file: &Path, range: &str, spec: Option<&str>, as_json: bool, styled: bo
             .filter(|merge| rectangle.is_some_and(|range| range.intersects(merge)))
             .map(ToString::to_string)
             .collect();
-        let record = json_envelope(json!({
+        let mut record = json_envelope(json!({
             "sheet": sheet.position() + 1,
             "name": sheet.name(),
             "range": reference,
             "cells": cells
                 .iter()
-                .map(|cell| rich_text::with_runs(cell, json::full_cell(cell)))
+                .map(|cell| {
+                    let record = if compact {
+                        json::compact_cell(cell)
+                    } else {
+                        json::full_cell(cell)
+                    };
+                    rich_text::with_runs(cell, record, compact)
+                })
                 .collect::<Vec<_>>(),
             "merged": merged,
         }))?;
+        if compact {
+            // One cell a line, inside the same pretty envelope.
+            let cells = record
+                .as_object_mut()
+                .and_then(|object| object.remove("cells"))
+                .unwrap_or_default();
+            let lines = cells
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|cell| Ok(format!("    {}", serde_json::to_string(cell)?)))
+                .collect::<Result<Vec<_>>>()?;
+            let list = if lines.is_empty() {
+                "[]".to_owned()
+            } else {
+                format!("[\n{}\n  ]", lines.join(",\n"))
+            };
+            let rest = serde_json::to_string_pretty(&record)?;
+            let rest = rest.strip_prefix("{\n").unwrap_or(&rest);
+            writeln!(out, "{{\n  \"cells\": {list},\n{rest}")?;
+            return Ok(());
+        }
         writeln!(out, "{}", serde_json::to_string_pretty(&record)?)?;
         return Ok(());
     }

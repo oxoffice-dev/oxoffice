@@ -694,14 +694,7 @@ impl<'a> Worksheet<'a> {
     /// The style record of a cell the sheet does not write: its row's when
     /// the row has one, else its column's, else record 0.
     pub(crate) fn absent_style(&self, row: Option<&CT_Row>, column: u32) -> Result<u32> {
-        if let Some(s) = row.filter(|row| row.custom_format()).and_then(CT_Row::s) {
-            return Ok(s);
-        }
-        Ok(self
-            .column_styles()?
-            .iter()
-            .find(|(min, max, _)| (*min..=*max).contains(&column))
-            .map_or(0, |(_, _, style)| *style))
+        Ok(absent_style_in(row, column, &self.column_styles()?))
     }
 
     /// The styles of the columns, as an edit staged them or as written:
@@ -968,6 +961,22 @@ impl<'a> Worksheet<'a> {
         };
         merge(notes, threads, persons)
     }
+}
+
+/// `absent_style` with the column styles (`column_styles`) read already, for a
+/// caller that asks for many cells.
+pub(crate) fn absent_style_in(
+    row: Option<&CT_Row>,
+    column: u32,
+    column_styles: &[(u32, u32, u32)],
+) -> u32 {
+    if let Some(s) = row.filter(|row| row.custom_format()).and_then(CT_Row::s) {
+        return s;
+    }
+    column_styles
+        .iter()
+        .find(|(min, max, _)| (*min..=*max).contains(&column))
+        .map_or(0, |(_, _, style)| *style)
 }
 
 #[cfg(test)]

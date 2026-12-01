@@ -67,6 +67,18 @@ fn rich_text_is_written_by_the_edit_map_and_read_as_runs_on_a_rich_cell_only() {
     assert!(runs[0]["family"].is_null() && runs[0]["charset"].is_null());
     assert!(cells["cells"][1].get("runs").is_none());
 
+    // Compact: a run is flat, under the keys of a rich_text entry's run.
+    let compact = oxoffice(&["cells", edited_arg, "A1:A2", "--json", "--compact"]);
+    let compact: Value = serde_json::from_slice(&compact.stdout).unwrap();
+    assert_eq!(
+        compact["cells"][0]["runs"],
+        serde_json::json!([
+            {"text": "plain "},
+            {"text": "bold red", "bold": true, "font_color": "C00000", "underline": "double",
+             "font_size": 12.0, "family": 2, "charset": 134, "scheme": "minor"},
+        ])
+    );
+
     // A run that is not one is refused, naming the entry, and nothing is written.
     fs::write(&map, r#"[{"cell": "A1", "rich_text": [{"bold": true}]}]"#).unwrap();
     let again = dir.join("again.xlsx");

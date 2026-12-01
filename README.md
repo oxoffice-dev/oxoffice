@@ -206,7 +206,7 @@ and columns, comments, tables and the render. Charts, pictures and pivot tables 
 
 ```bash
 oxoffice xlsx text review.xlsx --markdown                 # every sheet as a table, each value at its address
-oxoffice xlsx cells review.xlsx "Orders!F2:F5" --json     # values, formulas, number formats, styles
+oxoffice xlsx cells review.xlsx "Orders!F2:F5" --json     # values, formulas, number formats, styles (--compact: a tenth of the size)
 oxoffice xlsx csv review.xlsx --sheet Orders -o orders.csv
 oxoffice xlsx comments review.xlsx
 oxoffice xlsx grid review.xlsx --json                      # column widths (characters), row heights (points), hidden rows and who hid them

@@ -170,6 +170,9 @@ pub struct ResolvedStyle {
     pub protection: Protection,
     /// The name of the cell style the record follows (`Normal`).
     pub style_name: Option<String>,
+    /// Whether that cell style is the workbook's default one (the
+    /// `cellStyle` with `builtinId` 0, `Normal` or its local name).
+    pub style_name_is_default: bool,
 }
 
 impl Default for Fill {
@@ -246,6 +249,7 @@ impl Default for ResolvedStyle {
             alignment: Alignment::default(),
             protection: Protection::default(),
             style_name: None,
+            style_name_is_default: false,
         }
     }
 }

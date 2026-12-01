@@ -291,6 +291,9 @@ struct Palette {
     indexed: Vec<RgbColor>,
     /// The name of the first cell style of each cell style format.
     style_names: HashMap<u32, String>,
+    /// The cell style format of the default cell style (`builtinId` 0, else
+    /// the first), whatever its name says.
+    default_style_xf: u32,
     /// The file's own number format codes, the first of each id.
     number_formats: HashMap<u32, String>,
 }
@@ -321,6 +324,10 @@ impl Palette {
                 .entry(style.xf_id())
                 .or_insert_with(|| xstring::decode(&style.name()).into_owned());
         }
+        let default_style_xf = styles
+            .cell_styles()
+            .find(|style| style.builtin_id() == Some(0))
+            .map_or(0, |style| style.xf_id());
         let mut number_formats = HashMap::new();
         for format in styles.num_fmts() {
             if let Some(id) = format.id() {
@@ -333,6 +340,7 @@ impl Palette {
             theme: *theme,
             indexed,
             style_names,
+            default_style_xf,
             number_formats,
         }
     }
@@ -476,6 +484,7 @@ impl<'a> Resolver<'a> {
             style_name: xf
                 .xf_id()
                 .and_then(|xf_id| self.palette.style_names.get(&xf_id).cloned()),
+            style_name_is_default: xf.xf_id() == Some(self.palette.default_style_xf),
         }
     }
 
