@@ -178,6 +178,9 @@ jobs:
           python3 scripts/js_site.py --package "target/js-package/oxoffice-$VERSION.tgz" \
             --python "$RUNNER_TEMP/venv/bin/python" --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
+      # Safari's engine too: a short check (a sample of each format, a call) in Playwright's WebKit.
+      - name: Demo page in WebKit
+        run: python3 scripts/js_demo_check.py --browser webkit --smoke --install-browser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: js-package

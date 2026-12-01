@@ -106,6 +106,7 @@ export default {
   operations: [
     {
       id: "input",
+      icon: "calc",
       group: "Calculate",
       title: "Change an input",
       about: "Set one cell; every formula that depends on it is calculated again.",
@@ -119,6 +120,7 @@ export default {
     },
     {
       id: "spill",
+      icon: "spill",
       group: "Calculate",
       title: "Dynamic array formulas",
       about: "GROUPBY, FILTER and SORT write a whole table from one formula.",
@@ -137,6 +139,7 @@ export default {
     },
     {
       id: "line",
+      icon: "plus",
       group: "Calculate",
       title: "Add a line to a right-to-left sheet",
       about: "The sheet reads from the right; the new line and its total follow.",
@@ -158,6 +161,7 @@ export default {
     },
     {
       id: "csv",
+      icon: "export",
       group: "Export",
       title: "Export a sheet as CSV",
       about: "The cells as text, for a program that does not read Excel.",

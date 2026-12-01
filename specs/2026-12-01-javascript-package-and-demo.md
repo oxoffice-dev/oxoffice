@@ -304,7 +304,7 @@ slow.
   direct import from a URL waits for an npm publish, when jsDelivr and unpkg
   serve the package from npm with the right headers and nothing on our side.
   The site is the page of `site/` with the package of the release unpacked
-  under `oxoffice/`, an internal path of the demo that the documentation does
+  under `oxoffice-<id>/`, an internal path of the demo that the documentation does
   not offer as an import URL. `scripts/js_site.py` assembles it (the same
   command for a local preview and for the deployment), 36 MiB, far under the
   1 GiB Pages allows. Each deployment replaces the whole site.
@@ -406,8 +406,23 @@ compressed bytes). Every action disables the controls, shows a spinner on the
 control and by the status, and waits two animation frames before the
 synchronous call of the library, so the spinner is on the screen; no worker (the
 document would have to live in it, and the calls of the samples take
-milliseconds). A module that fails to load says which one. The footer shows the
-version and the commit (`build.json`).
+milliseconds). A module that fails to load says which step failed (the code, the
+download, the start) with the browser's own words, on a line that is always in view.
+The footer shows the version and the commit (`build.json`).
+
+**A build never mixes with an older one.** A browser had kept the glue file of an
+earlier build while the server, answering "not modified" by date (npm pack dates
+every file 1985-10-26), kept it there, and the new `.wasm` ran under it: a failed
+start, silently. Now every build has an id (a hash of everything it is made of),
+the package is the folder `oxoffice-<id>/`, the page's modules, its stylesheet and
+the files beside it are requested with `?v=<id>`, and each file's time is the
+time of the build, so a new deploy asks for URLs no earlier build used. A page
+older than the site (a browser that kept `index.html`) asks `build.json` without
+the cache, says that it is out of date and offers a reload; the files it asks for
+may be gone from the site (Pages replaces it whole), which it reports as a failed
+download, never as silence. The browser check serves the site, rebuilds it from a
+package whose glue and `.wasm` changed, and serves it under a server that answers
+"not modified" to everything, in the same browser.
 
 `scripts/js_demo_check.py` (with `js_demo_check.mjs`) is the check, in a real
 browser (Playwright, locked by `scripts/js_demo_check/package-lock.json`). It

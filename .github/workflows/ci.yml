@@ -181,6 +181,11 @@ jobs:
         run: |
           python3 scripts/js_site.py --python "$RUNNER_TEMP/venv/bin/python" --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
+      # Safari's engine: the page must start and work in WebKit too (a short check: a sample of each format, a call).
+      # Playwright downloads its WebKit, at the version the lock file pins, with the libraries it needs.
+      - name: Demo page in WebKit
+        if: steps.scope.outputs.touched == 'true'
+        run: python3 scripts/js_demo_check.py --browser webkit --smoke --install-browser
 
   # What each platform runs, by event. Linux runs the whole suites on every
   # run, split into shards that run side by side. macOS and Windows run the

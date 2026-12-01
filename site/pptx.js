@@ -60,6 +60,7 @@ export default {
   operations: [
     {
       id: "build",
+      icon: "plus",
       group: "Edit",
       title: "Build a slide from data",
       about: "Add a slide with a title, some points and a chart.",
@@ -86,6 +87,7 @@ export default {
     },
     {
       id: "chart",
+      icon: "chart",
       group: "Edit",
       title: "Change the chart's data",
       about: "Give the chart on a slide new numbers. Its formatting stays.",
@@ -104,6 +106,7 @@ export default {
     },
     {
       id: "reorder",
+      icon: "order",
       group: "Order",
       title: "Reorder the slides",
       about: "Move a slide to another position; the thumbnails follow.",
@@ -121,6 +124,7 @@ export default {
     },
     {
       id: "hide",
+      icon: "hide",
       group: "Order",
       title: "Hide a slide",
       about: "Keep a slide in the file but out of the slideshow.",

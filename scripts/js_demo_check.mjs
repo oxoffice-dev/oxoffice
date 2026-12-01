@@ -16,11 +16,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import zlib from "node:zlib";
 
 const require = createRequire(path.join(process.cwd(), "noop.js"));
-let chromium;
+let playwright;
 try {
-  ({ chromium } = require("playwright"));
+  playwright = require("playwright");
 } catch {
-  ({ chromium } = require("playwright-core"));
+  playwright = require("playwright-core");
 }
 
 const [site, ...flags] = process.argv.slice(2);
@@ -38,6 +38,14 @@ const TYPES = {
   ".md": "text/markdown; charset=utf-8",
 };
 
+// Which folder is served: the site, or (for the stale-cache scenario below) the same site rebuilt. In `frozen`
+// mode the server behaves like one that answers by file modification time when every file has the date npm pack
+// gives (1985): the same Last-Modified for every file, "not modified" to anyone who asks, and no validator at all for
+// a `.wasm`, so a browser that has an old copy of a file keeps it, and fetches a new `.wasm` beside it.
+let current = site;
+let frozen = false;
+const FROZEN_DATE = "Sat, 26 Oct 1985 08:15:00 GMT";
+
 // The server is slow on purpose for the big files (32 KB a millisecond), so that a progress bar has the time to be
 // seen between 0 and 100 %, and it compresses the Word module the way GitHub Pages does (Content-Encoding: gzip and a
 // Content-Length of the compressed bytes): the page must still get its total right, from sizes.json.
@@ -45,12 +53,24 @@ const CHUNK = 32 * 1024;
 const gzipped = new Map();
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
-  let file = path.join(site, decodeURIComponent(url.pathname));
-  if (!file.startsWith(path.resolve(site))) file = "/nonexistent";
+  let file = path.join(current, decodeURIComponent(url.pathname));
+  if (!file.startsWith(path.resolve(current))) file = "/nonexistent";
   try {
     if (statSync(file).isDirectory()) file = path.join(file, "index.html");
     let body = readFileSync(file);
     const headers = { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" };
+    if (frozen) {
+      if (file.endsWith(".wasm")) {
+        headers["cache-control"] = "no-cache";
+      } else {
+        headers["last-modified"] = FROZEN_DATE;
+        if (request.headers["if-modified-since"]) {
+          response.writeHead(304, { "last-modified": FROZEN_DATE });
+          response.end();
+          return;
+        }
+      }
+    }
     if (file.endsWith(path.join("docx", "glue_bg.wasm"))) {
       if (!gzipped.has(file)) gzipped.set(file, zlib.gzipSync(body));
       body = gzipped.get(file);
@@ -72,11 +92,19 @@ const server = http.createServer(async (request, response) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
+// The browser engine: chromium (the default), webkit (Safari's) or firefox. WebKit and Firefox run the short check
+// (--smoke): the page must start, open a sample of each format, draw it and run a call, with no error; the long one
+// uses what only Chromium offers (the clipboard, the browser's PDF viewer).
+const browserName = option("--browser") ?? "chromium";
+const rebuilt = option("--rebuilt"); // the site again, from a package whose glue and `.wasm` changed
+const smoke = flags.includes("--smoke");
 const launch = { headless: true };
-if (option("--executable")) launch.executablePath = option("--executable");
-if (option("--channel")) launch.channel = option("--channel");
-const browser = await chromium.launch(launch);
-console.log(`browser ${browser.version()}, site ${site}`);
+if (browserName === "chromium") {
+  if (option("--executable")) launch.executablePath = option("--executable");
+  if (option("--channel")) launch.channel = option("--channel");
+}
+const browser = await playwright[browserName].launch(launch);
+console.log(`${browserName} ${browser.version()}${smoke ? " (short check)" : ""}, site ${site}`);
 
 const problems = [];
 function watch(page) {
@@ -122,7 +150,10 @@ const recorder = () => {
   }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-percent", "aria-busy"] });
 };
 
-const context = await browser.newContext({ acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"] });
+const context = await browser.newContext({
+  acceptDownloads: true,
+  ...(browserName === "chromium" ? { permissions: ["clipboard-read", "clipboard-write"] } : {}),
+});
 await context.addInitScript(recorder);
 const page = await context.newPage();
 watch(page);
@@ -239,6 +270,28 @@ async function checkFiles(format, ext, label) {
   assert.equal(await page.textContent(sel(format, "name")), `edited.${ext}`);
   console.log(`   ${label}: a PDF of ${(pdf.length / 1024).toFixed(0)} KB, a saved file of ${(saved.length / 1024).toFixed(0)} KB, opened again`);
   return saved;
+}
+
+// The short check, for the browsers that are not Chromium: every format starts, opens a sample, draws it, reads it,
+// runs a call that draws it again, and the page says so.
+if (smoke) {
+  for (const [format, label, samples, name, op] of [
+    ["docx", "Word", 3, "report", "compare"],
+    ["pptx", "PowerPoint", 2, "launch", "reorder"],
+    ["xlsx", "Excel", 3, "budget", "input"],
+  ]) {
+    await openTab(format, label, samples);
+    await loadSample(format, name);
+    await checkDownload(format, "module");
+    await runOp(format, op, { expect: /./ });
+  }
+  await checkDownload("docx", "fonts");
+  await context.close();
+  await browser.close();
+  server.close();
+  assert.deepEqual(problems, [], "no console error, no failed request, no request that leaves the site");
+  console.log(`ok  the demo page starts and works in ${browserName}`);
+  process.exit(0);
 }
 
 assert.match(await page.textContent('[data-testid="privacy"]'), /never leave your browser/);
@@ -362,6 +415,51 @@ assert.ok((await page.textContent('[data-testid="build"]')).includes(String(buil
 assert.match(await page.textContent('[data-testid="install"]'), new RegExp(`releases/download/v${build.version}/oxoffice-${build.version}\\.tgz`));
 await context.close();
 
+// ---------------------------------------------------------------- a site rebuilt under a browser that kept the old one
+// What happened to a visitor: the files of the first build stayed in the browser, the server called a changed file "not
+// modified" (every file had the same date), and an old glue file ran against a new `.wasm`, with nothing on the page.
+// Now every build asks for URLs of its own, so this never mixes two builds, and a page older than the site says so.
+if (rebuilt) {
+  const buildOf = (dir) => JSON.parse(readFileSync(path.join(dir, "build.json"), "utf8"));
+  assert.notEqual(buildOf(site).id, buildOf(rebuilt).id, "the rebuilt site is another build");
+  frozen = true;
+  const keeper = await browser.newContext(); // one context: one HTTP cache, from the first visit to the last
+  const first = await keeper.newPage();
+  await first.goto(origin);
+  await first.click(sel("docx", "sample-report"));
+  await first.waitForFunction(() => /is open/.test(document.querySelector('[data-testid="docx-status"]').textContent), null, { timeout: 120_000 });
+  await first.close();
+
+  current = rebuilt; // the deploy: the same server, the next build
+  const old = await keeper.newPage();
+  const failures = [];
+  old.on("pageerror", (error) => failures.push(error.message));
+  await old.goto(origin); // the browser has index.html and the scripts of the first build: it is the first build's page
+  await old.waitForSelector(sel("docx", "notice"), { timeout: 30_000 });
+  assert.match(await old.textContent(sel("docx", "notice")), /out of date/);
+  await old.click(sel("docx", "sample-report"));
+  await old.waitForFunction(() => document.querySelector('[data-testid="docx-status"]').dataset.kind === "error", null, { timeout: 60_000 });
+  const gone = await old.textContent(sel("docx", "status"));
+  assert.match(gone, /could not (load the code of|download|start) the docx module/, `a message, not silence: ${gone}`);
+  assert.deepEqual(failures, [], "no uncaught error");
+  await old.close();
+
+  // A page of the new build, in the same browser with the old files in its cache: it works, with the new files only.
+  const fresh = await keeper.newPage();
+  watch(fresh);
+  const mark = problems.length;
+  await fresh.goto(`${origin}/index.html?after-the-deploy`);
+  await fresh.click(sel("docx", "sample-report"));
+  await fresh.waitForFunction(() => /is open/.test(document.querySelector('[data-testid="docx-status"]').textContent), null, { timeout: 120_000 });
+  assert.ok((await fresh.textContent('[data-testid="build"]')).includes("stale-t"), "the page is the rebuilt site's");
+  assert.equal(await fresh.locator(sel("docx", "notice")).count(), 0, "and not out of date");
+  assert.deepEqual(problems.slice(mark), [], "no error");
+  console.log(`   a rebuilt site under a browser that kept the old one: the old page says it is out of date ("${gone.slice(0, 60)}..."), the new one works`);
+  await keeper.close();
+  frozen = false;
+  current = site;
+}
+
 // ---------------------------------------------------------------- a module that does not load
 {
   const broken = await browser.newContext();
@@ -373,7 +471,7 @@ await context.close();
   await failing.click(sel("docx", "sample-report"));
   await failing.waitForFunction(() => document.querySelector('[data-testid="docx-status"]').dataset.kind === "error");
   const message = await failing.textContent(sel("docx", "status"));
-  assert.ok(!/TypeError|undefined|null/.test(message), `a clear message, not a TypeError: ${message}`);
+  assert.match(message, /^could not (load the code of|download|start) the docx module \(\w+: .+\)/, `which step failed, in the browser's words: ${message}`);
   assert.ok(await failing.isVisible(sel("docx", "drop")), "the choice is still there to try again");
   assert.deepEqual(failures, [], "no uncaught error");
   console.log(`   a module that does not load: "${message}"`);

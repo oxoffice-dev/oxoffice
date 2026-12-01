@@ -102,6 +102,7 @@ export default {
   operations: [
     {
       id: "fill",
+      icon: "template",
       group: "Edit",
       title: "Fill a template",
       about: "Replace the {{fields}} of a template with values.",
@@ -122,6 +123,7 @@ export default {
     },
     {
       id: "chart",
+      icon: "chart",
       group: "Edit",
       title: "Change the chart's data",
       about: "Give the chart new numbers. Its formatting stays.",
@@ -142,6 +144,7 @@ export default {
     },
     {
       id: "export",
+      icon: "export",
       group: "Edit",
       title: "Export as Markdown or HTML",
       about: "The same document as text, for a program that does not read Word.",
@@ -151,6 +154,7 @@ export default {
     },
     {
       id: "compare",
+      icon: "compare",
       group: "Review",
       title: "Compare with an edited version",
       about: "Make a changed copy, and record every difference as a tracked change.",
@@ -178,6 +182,7 @@ export default {
     },
     {
       id: "comment",
+      icon: "comment",
       group: "Review",
       title: "Add a comment",
       about: "Attach a comment to a piece of text.",
@@ -191,6 +196,7 @@ export default {
     },
     {
       id: "resolve",
+      icon: "check",
       group: "Review",
       title: "Accept or reject the changes",
       about: "Settle every tracked change at once.",

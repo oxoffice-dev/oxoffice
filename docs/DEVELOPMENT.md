@@ -196,12 +196,18 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   about it, and run the calls of the cards; the code of a card is the text
   that runs (a function made from it), so it cannot drift from what the page
   does. `scripts/js_site.py` assembles it into `target/site`, which is what
-  GitHub Pages serves: the page, the package unpacked under `oxoffice/`, and
+  GitHub Pages serves: the page, the package unpacked under `oxoffice-<id>/`, and
   the sample files, which `scripts/js_demo_samples.py` makes with the Python
   package (`--python` names an interpreter that has `oxoffice`:
   `maturin develop` in a virtual environment, or a release wheel; no sample
   is committed). Edit the page, reload, and run `scripts/js_site.py` again only
-  when the package or a sample changes. Preview: `python3 -m http.server -d
+  when the package or a sample changes. Every build has an id (a hash of what
+  it is made of), which is in the name of every file a browser could mix up
+  with one of an earlier build: the package folder, the page's modules and
+  stylesheet (`?v=<id>`) and the files beside the page; each file's
+  modification time is the time of the build (npm pack dates its files 1985,
+  and a server that answers "not modified" by date kept an old glue file
+  beside a new `.wasm`). Preview: `python3 -m http.server -d
   target/site`.
 - `scripts/js_demo_check.py` serves that folder and opens it in Chromium
   through Playwright (`playwright-core`, locked by
@@ -215,8 +221,12 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   it checks the progress of the downloads, the busy state of each action, that
   text from a document is shown as text and never as HTML, that the content
   security policy of the page refuses a connection outside the site, that a
-  module that does not load says so, and that a 390 px screen does not scroll
-  sideways in any tab.
+  module that does not load says so, that a site rebuilt under a browser that
+  kept the old one never mixes the two builds (the server answers "not
+  modified" to everything; the old page says it is out of date), and that a
+  390 px screen does not scroll sideways in any tab. `--browser webkit --smoke
+  --install-browser` runs a short check in Playwright's WebKit (Safari's
+  engine), which CI does; run by hand it downloads that browser.
 - The job "JavaScript package and demo" of CI builds the package, runs the
   smoke test against the CLI and the browser check. A pull request runs it
   when its change touches a crate the bindings are built from (the list is

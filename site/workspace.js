@@ -5,6 +5,9 @@
 //
 // What is specific to a format (the info, the calls) is in docx.js, pptx.js and xlsx.js.
 
+import { asset } from "./build.js";
+import { formatIcon, groupIcon, icon } from "./icons.js";
+
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 // A page of a document, a slide or a printed sheet is drawn at this resolution; only the first ones are drawn: the
@@ -58,13 +61,14 @@ export class Workspace {
     root.dataset.loaded = "false";
     root.innerHTML = `
       <p class="lead">${format.intro}</p>
+      <p class="status" role="status" data-role="status" data-testid="${id}-status"><span class="spinner" data-role="spinner" hidden></span><span data-role="status-text">&nbsp;</span></p>
 
       <section class="picker" data-role="picker">
-        <h2 class="step-title">Start with a ${escapeHtml(format.label)} file</h2>
+        <h2 class="step-title">${icon(formatIcon[id])}Start with a ${escapeHtml(format.label)} file</h2>
         <div class="samples" data-role="samples"></div>
         <label class="drop" data-role="drop" data-testid="${id}-drop">
           <input type="file" accept="${format.accept}" data-role="file" data-testid="${id}-file">
-          <strong>Drop your own file here</strong>
+          ${icon("upload")}<strong>Drop your own file here</strong>
           <span>or choose one. It stays in your browser.</span>
         </label>
       </section>
@@ -73,13 +77,11 @@ export class Workspace {
         <div class="filebar">
           <div class="filename"><strong data-role="name" data-testid="${id}-name"></strong> <span class="muted" data-role="size"></span></div>
           <div class="filebar-actions">
-            <button type="button" class="btn small" data-role="save" data-testid="${id}-save">Download edited file</button>
-            <button type="button" class="btn small secondary" data-role="pdf" data-testid="${id}-pdf">Download PDF</button>
-            <button type="button" class="btn small secondary" data-role="change" data-testid="${id}-change">Change file</button>
+            <button type="button" class="btn small" data-role="save" data-testid="${id}-save">${icon("download")}Download edited file</button>
+            <button type="button" class="btn small secondary" data-role="pdf" data-testid="${id}-pdf">${icon("pdf")}Download PDF</button>
+            <button type="button" class="btn small secondary" data-role="change" data-testid="${id}-change">${icon("folder")}Change file</button>
           </div>
         </div>
-        <p class="status" role="status" data-role="status" data-testid="${id}-status"><span class="spinner" data-role="spinner" hidden></span><span data-role="status-text">&nbsp;</span></p>
-
         <div class="stage">
           <div class="preview" data-role="preview" data-testid="${id}-preview">
             <div class="preview-bar">
@@ -168,7 +170,7 @@ export class Workspace {
       button.type = "button";
       button.className = "sample";
       button.dataset.testid = `${id}-sample-${sample.file.replace(/\.\w+$/, "")}`;
-      button.innerHTML = `<span class="sample-title">${escapeHtml(sample.title)}</span><span class="sample-about">${escapeHtml(sample.about)}</span>`;
+      button.innerHTML = `<span class="sample-title">${icon("play")}${escapeHtml(sample.title)}</span><span class="sample-about">${escapeHtml(sample.about)}</span>`;
       button.addEventListener("click", () => this.loadSample(sample, button));
       box.append(button);
     }
@@ -194,7 +196,7 @@ export class Workspace {
 
   async loadSample(sample, trigger) {
     await this.load(sample.title, async () => {
-      const response = await fetch(new URL(`./samples/${sample.file}`, import.meta.url));
+      const response = await fetch(asset(`./samples/${sample.file}`));
       if (!response.ok) throw new Error(`could not load the sample ${sample.file}: ${response.status} ${response.statusText}`);
       return new Uint8Array(await response.arrayBuffer());
     }, sample.file.replace(/\.\w+$/, ""), trigger, sample.file);
@@ -240,7 +242,24 @@ export class Workspace {
     this.$("status-text").textContent = text || " ";
     this.$("spinner").hidden = kind !== "work";
     this.$("status").dataset.kind = kind;
-    // Before the workspace shows, the message sits under the choice.
+  }
+
+  /** A line above the status, with a button: what the visitor should know, and what to do. */
+  notice(text, label, action) {
+    let box = this.$("notice");
+    if (!box) {
+      box = document.createElement("p");
+      box.className = "notice";
+      box.dataset.role = "notice";
+      box.dataset.testid = `${this.format.id}-notice`;
+      this.$("status").before(box);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn small";
+    button.textContent = label;
+    button.addEventListener("click", action);
+    box.replaceChildren(document.createTextNode(`${text} `), button);
   }
 
   setBusy(busy, trigger) {
@@ -429,7 +448,7 @@ export class Workspace {
     root.replaceChildren();
     const intro = document.createElement("div");
     intro.className = "ops-head";
-    intro.innerHTML = `<h2 class="step-title">What a program can do with it</h2>
+    intro.innerHTML = `<h2 class="step-title">${icon("edit")}What a program can do with it</h2>
       <p class="muted">Each card is a call of the library. The code is what runs; the arguments are the fields.</p>`;
     root.append(intro);
     let group = null;
@@ -439,7 +458,7 @@ export class Workspace {
         group = op.group;
         const title = document.createElement("h3");
         title.className = "group";
-        title.textContent = group;
+        title.innerHTML = `${icon(groupIcon[group] ?? "edit")}${escapeHtml(group)}`;
         grid = document.createElement("div");
         grid.className = "op-grid";
         root.append(title, grid);
@@ -455,7 +474,7 @@ export class Workspace {
     const args = op.args ?? [];
     const available = op.applies ? op.applies(this) : true;
     card.innerHTML = `
-      <h4>${escapeHtml(op.title)}</h4>
+      <h4>${icon(op.icon ?? "edit")}${escapeHtml(op.title)}</h4>
       <p class="op-about">${escapeHtml(op.about)}</p>
       <form class="op-form" data-role="form" autocomplete="off">
         ${args
@@ -468,11 +487,11 @@ export class Workspace {
             return `<label><code>${escapeHtml(arg.name)}</code>${field}</label>`;
           })
           .join("")}
-        <button type="submit" class="btn" data-testid="${id}-op-${op.id}">Run</button>
+        <button type="submit" class="btn" data-testid="${id}-op-${op.id}">${icon("play")}Run</button>
       </form>
       <div class="code">
         <pre><code data-role="code"></code></pre>
-        <button type="button" class="copy" data-role="copy" data-testid="${id}-copy-${op.id}">Copy code</button>
+        <button type="button" class="copy" data-role="copy" data-testid="${id}-copy-${op.id}">${icon("copy")}<span data-role="copy-label">Copy code</span></button>
       </div>
       <p class="op-note" data-role="note" hidden></p>`;
     const form = card.querySelector("form");
@@ -497,14 +516,14 @@ export class Workspace {
       card.dataset.unavailable = "true";
     }
     card.querySelector('[data-role="copy"]').addEventListener("click", async (event) => {
-      const button = event.currentTarget;
+      const label = event.currentTarget.querySelector('[data-role="copy-label"]');
       try {
         await navigator.clipboard.writeText(this.script(op.code(values(), this)));
-        button.textContent = "Copied";
+        label.textContent = "Copied";
       } catch {
-        button.textContent = "Select the code to copy it";
+        label.textContent = "Select the code to copy it";
       }
-      setTimeout(() => (button.textContent = "Copy code"), 1800);
+      setTimeout(() => (label.textContent = "Copy code"), 1800);
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
