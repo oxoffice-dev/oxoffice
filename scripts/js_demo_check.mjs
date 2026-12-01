@@ -159,6 +159,14 @@ const page = await context.newPage();
 watch(page);
 await page.goto(origin);
 
+/**
+ * The page is wired: app.js ends by selecting a tab (the HTML has none selected), after `await app.meta`, so it runs
+ * after the `load` event that `goto` waits for. What the module sets (the switch, the tabs, the samples) is read, and
+ * clicked, only after this.
+ */
+const wired = (target) => target.waitForFunction(() => document.querySelector('[role="tab"][aria-selected="true"]') !== null, null, { timeout: 30_000 });
+await wired(page);
+
 const sel = (format, what) => `[data-testid="${format}-${what}"]`;
 const seen = () => page.evaluate(() => window.__seen);
 const pageSrc = (format) => page.getAttribute(sel(format, "page"), "src");
@@ -437,6 +445,7 @@ if (rebuilt) {
   const keeper = await browser.newContext(); // one context: one HTTP cache, from the first visit to the last
   const first = await keeper.newPage();
   await first.goto(origin);
+  await wired(first);
   await first.click(sel("docx", "sample-report"));
   await first.waitForFunction(() => /is open/.test(document.querySelector('[data-testid="docx-status"]').textContent), null, { timeout: 120_000 });
   await first.close();
@@ -446,6 +455,7 @@ if (rebuilt) {
   const failures = [];
   old.on("pageerror", (error) => failures.push(error.message));
   await old.goto(origin); // the browser has index.html and the scripts of the first build: it is the first build's page
+  await wired(old);
   await old.waitForSelector(sel("docx", "notice"), { timeout: 30_000 });
   assert.match(await old.textContent(sel("docx", "notice")), /out of date/);
   await old.click(sel("docx", "sample-report"));
@@ -460,6 +470,7 @@ if (rebuilt) {
   watch(fresh);
   const mark = problems.length;
   await fresh.goto(`${origin}/index.html?after-the-deploy`);
+  await wired(fresh);
   await fresh.click(sel("docx", "sample-report"));
   await fresh.waitForFunction(() => /is open/.test(document.querySelector('[data-testid="docx-status"]').textContent), null, { timeout: 120_000 });
   assert.ok((await fresh.textContent('[data-testid="build"]')).includes("stale-t"), "the page is the rebuilt site's");
@@ -479,6 +490,7 @@ if (rebuilt) {
   failing.on("pageerror", (error) => failures.push(error.message));
   await failing.route("**/docx/glue_bg.wasm", (route) => route.abort());
   await failing.goto(origin);
+  await wired(failing);
   await failing.click(sel("docx", "sample-report"));
   await failing.waitForFunction(() => document.querySelector('[data-testid="docx-status"]').dataset.kind === "error");
   const message = await failing.textContent(sel("docx", "status"));
@@ -494,6 +506,7 @@ const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, 
 const small = await phone.newPage();
 watch(small);
 await small.goto(origin);
+await wired(small);
 for (const [format, name] of [["docx", "report"], ["pptx", "launch"], ["xlsx", "budget"]]) {
   await small.click(sel("tab", format));
   const narrow = await small.evaluate(() => window.innerWidth);
@@ -563,6 +576,7 @@ async function themePass(label, forced) {
   const view = await scheme.newPage();
   watch(view);
   await view.goto(origin);
+  await wired(view);
   const chosen = forced ?? "dark";
   assert.equal(await token(view), THEMES[chosen], `${label}: the tokens are the ${chosen} ones`);
   assert.equal(await view.evaluate(() => document.documentElement.getAttribute("data-theme")), forced ?? null);
@@ -599,6 +613,7 @@ async function themePass(label, forced) {
   assert.equal(await token(view), THEMES.light);
   assert.equal(await view.evaluate(() => localStorage.getItem("oxoffice-theme")), "light");
   await view.reload();
+  await wired(view);
   assert.equal(await token(view), THEMES.light, "the choice is remembered");
   await view.click(sel("theme", "system"));
   assert.equal(await token(view), THEMES.dark, "System follows the dark system again");
@@ -620,6 +635,7 @@ async function themePass(label, forced) {
   const plain = await bare.newPage();
   watch(plain);
   await plain.goto(origin);
+  await wired(plain);
   await plain.click(sel("theme", "dark"));
   assert.equal(await token(plain), THEMES.dark, "the switch works without storage");
   await bare.close();
