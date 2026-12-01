@@ -17,3 +17,4 @@ oxoffice-py-support = { workspace = true }
 oxoffice-layout = { workspace = true }
 oxoffice-xlsx = { workspace = true, features = ["agile-encryption", "digital-signatures", "render", "system-fonts", "bundled-fonts"] }
 pyo3 = { workspace = true }
+serde_json = { workspace = true }

@@ -34,6 +34,7 @@ mod sheet_ops;
 mod sheet_view_print;
 mod signatures;
 mod sort;
+mod style_records;
 mod style_reset_copy;
 mod style_sides;
 mod styled_cells;

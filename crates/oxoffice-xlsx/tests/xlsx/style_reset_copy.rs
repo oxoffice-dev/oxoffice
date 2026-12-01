@@ -748,10 +748,46 @@ fn a_style_is_copied_from_one_cell_of_this_workbook_and_the_rest_is_refused() {
             "sheet Chart is a chartsheet: it holds no cells",
         ),
         (
-            "a range as the source",
+            "a range as the source, a target of another shape",
             "A1:B2",
-            "B1",
-            "copies the style of one cell",
+            "B1:C1",
+            "A1:B2 (2 rows by 2 columns) a target of the same shape or a whole multiple of it, not B1:C1 (1 row by 2 columns)",
+        ),
+        (
+            "a range as the source, a target that is not a multiple",
+            "A1:B2",
+            "A5:C6",
+            "not A5:C6 (2 rows by 3 columns)",
+        ),
+        (
+            "a range as the source, one cell as the target",
+            "A1:B1",
+            "A5",
+            "name the whole target range",
+        ),
+        (
+            "whole rows as the source",
+            "1:2",
+            "A5:B6",
+            "not of whole rows or columns",
+        ),
+        (
+            "whole columns as the source",
+            "A:B",
+            "A5:B6",
+            "not of whole rows or columns",
+        ),
+        (
+            "whole columns as the target of a range",
+            "A1:B2",
+            "C:D",
+            "not to whole rows or columns",
+        ),
+        (
+            "a range past a million cells",
+            "A1:XFD1000",
+            "A1:XFD2000",
+            "at most 1000000 are styled at once",
         ),
         ("a source that is not a cell", "A0", "B1", "A0"),
         ("an unfinished sheet name", "'Sheet2!A1", "B1", "'Sheet2!A1"),
@@ -769,4 +805,155 @@ fn a_style_is_copied_from_one_cell_of_this_workbook_and_the_rest_is_refused() {
     let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
     sheet.copy_style("Nope!A1", "A1:B2").unwrap_err();
     assert_eq!(formats(&workbook), before);
+}
+
+/// The fill colour of a cell, `-` for none.
+fn fill_at(workbook: &Workbook, sheet: &str, cell: &str) -> String {
+    let style = style_at(workbook, sheet, cell);
+    match &style.fill {
+        Fill::Pattern {
+            pattern,
+            foreground: Some(color),
+            ..
+        } if pattern == "solid" => color.rgb.clone().unwrap(),
+        _ => "-".to_owned(),
+    }
+}
+
+#[test]
+fn a_range_of_styles_tiles_over_a_target_of_the_same_shape_or_a_multiple_and_overlap_is_read_first()
+{
+    let fills = |sheet: &str, cells: &[&str], workbook: &Workbook| -> Vec<String> {
+        cells
+            .iter()
+            .map(|cell| fill_at(workbook, sheet, cell))
+            .collect()
+    };
+    // (case, from, to, the cells read, the fills they hold)
+    let cases = vec![
+        (
+            "the same shape",
+            "A1:B2",
+            "D1:E2",
+            vec!["D1", "E1", "D2", "E2"],
+            vec!["111111", "222222", "333333", "444444"],
+        ),
+        (
+            "a multiple in each direction",
+            "A1:B2",
+            "A5:F8",
+            vec!["A5", "B5", "C5", "D5", "A6", "B6", "A7", "B8", "F8"],
+            vec![
+                "111111", "222222", "111111", "222222", "333333", "444444", "111111", "444444",
+                "444444",
+            ],
+        ),
+        (
+            "one row down a column",
+            "A1:B1",
+            "A10:B12",
+            vec!["A10", "B10", "A11", "B12"],
+            vec!["111111", "222222", "111111", "222222"],
+        ),
+        (
+            "overlap: the source as it was before the call",
+            "A1:B2",
+            "A2:B5",
+            vec!["A2", "B2", "A3", "B3", "A4", "B4", "A5", "B5"],
+            vec![
+                "111111", "222222", "333333", "444444", "111111", "222222", "333333", "444444",
+            ],
+        ),
+        (
+            "a range of another sheet",
+            "Sheet2!A1:B1",
+            "H1:K1",
+            vec!["H1", "I1", "J1", "K1"],
+            vec!["FFFF00", "-", "FFFF00", "-"],
+        ),
+        (
+            "a range of one cell is a cell",
+            "A1:A1",
+            "G1:H3",
+            vec!["G1", "H3"],
+            vec!["111111", "111111"],
+        ),
+    ];
+    for (case, from, to, read, expected) in cases {
+        let mut workbook = with_templates();
+        let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+        for (cell, color) in [
+            ("A1", "111111"),
+            ("B1", "222222"),
+            ("A2", "333333"),
+            ("B2", "444444"),
+        ] {
+            sheet
+                .set_style(cell, &patch(|p| p.fill = some(color)))
+                .unwrap();
+        }
+        let before = formats(&workbook);
+        let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+        sheet.copy_style(from, to).unwrap();
+        // No record is written for the copy.
+        assert_eq!(formats(&workbook), before, "{case}");
+        let saved = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+        assert_eq!(fills("Sheet1", &read, &saved), expected, "{case}");
+    }
+    // The values of the targets stay.
+    let mut workbook = with_templates();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    sheet.set_value("A5", Value::Number(7.0)).unwrap();
+    sheet.copy_style("Sheet2!A1:B1", "A5:B5").unwrap();
+    assert_eq!(
+        workbook.sheet("Sheet1").unwrap().cell("A5").unwrap().value,
+        Value::Number(7.0)
+    );
+}
+
+#[test]
+fn a_source_cell_the_sheet_does_not_write_tiles_with_its_row_or_column_style() {
+    // Sheet2 styles the column C (bold) and the row 7 (the named style Note),
+    // and writes none of the source cells below.
+    let (bold, note) = (
+        |s: &ResolvedStyle| s.font.bold,
+        |s: &ResolvedStyle| s.style_name.as_deref() == Some("Note"),
+    );
+    let cases = vec![
+        (
+            "a column",
+            "Sheet2!C1:D1",
+            "A10:D10",
+            vec!["A10", "B10", "C10", "D10"],
+            vec![true, false, true, false],
+        ),
+        (
+            "a row",
+            "Sheet2!B7:B8",
+            "A12:A15",
+            vec!["A12", "A13", "A14", "A15"],
+            vec![true, false, true, false],
+        ),
+    ];
+    for (case, from, to, read, expected) in cases {
+        let mut workbook = with_templates();
+        workbook
+            .sheet_mut("Sheet1")
+            .unwrap()
+            .copy_style(from, to)
+            .unwrap();
+        let saved = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+        let said: Vec<bool> = read
+            .iter()
+            .map(|cell| {
+                let style = style_at(&saved, "Sheet1", cell);
+                if case == "a row" {
+                    note(&style)
+                } else {
+                    bold(&style)
+                }
+            })
+            .collect();
+        assert_eq!(said, expected, "{case}");
+    }
 }

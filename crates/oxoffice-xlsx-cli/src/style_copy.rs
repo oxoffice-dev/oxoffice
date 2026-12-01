@@ -1,6 +1,7 @@
 //! `copy_style`: the entry of the edit map that gives the cells of `to` the
 //! whole style of one cell of the workbook, on another sheet too
-//! (`"Template!A1"`).
+//! (`"Template!A1"`), or of a range the target tiles (`"A5:H5"` for
+//! `"A20:H22"`).
 
 use oxoffice_xlsx::WorksheetMut;
 use serde_json::{Map, Value};
@@ -32,7 +33,7 @@ pub(crate) fn parse(entry: &Map<String, Value>) -> std::result::Result<Option<Co
     let text = |key: &str| match entry.get(key) {
         Some(Value::String(text)) => Ok(text.clone()),
         _ => Err(format!(
-            "{key} is a string: copy_style is the cell whose style is copied (\"A1\", \"Template!A1\"), to the range that takes it (\"B2:B10\")"
+            "{key} is a string: copy_style is the cell or range whose style is copied (\"A1\", \"Template!A5:H5\"), to the range that takes it (\"B2:B10\")"
         )),
     };
     Ok(Some(CopyStyle {

@@ -100,13 +100,17 @@ fn run(value: &Value) -> std::result::Result<RichRun, String> {
     Ok(run)
 }
 
-/// `record`, the JSON of `cell`, with its `runs` when it is rich text.
-pub(crate) fn with_runs(cell: &Cell, mut record: Value) -> Value {
+/// `record`, the JSON of `cell`, with its `runs` when it is rich text; with
+/// `compact` each run is flat, under the keys of a `rich_text` entry's run.
+pub(crate) fn with_runs(cell: &Cell, mut record: Value, compact: bool) -> Value {
     if !cell.runs.is_empty() {
         record["runs"] = cell
             .runs
             .iter()
             .map(|run| {
+                if compact {
+                    return compact_run(run);
+                }
                 json!({
                     "text": run.text,
                     "font": crate::json::font(&run.font),
@@ -118,4 +122,20 @@ pub(crate) fn with_runs(cell: &Cell, mut record: Value) -> Value {
             .collect();
     }
     record
+}
+
+fn compact_run(run: &oxoffice_xlsx::RichRun) -> Value {
+    let mut record = Map::new();
+    record.insert("text".to_owned(), json!(run.text));
+    oxoffice_xlsx::style_json::compact_run_font(&run.font, &mut record);
+    for (key, value) in [
+        ("family", json!(run.family)),
+        ("charset", json!(run.charset)),
+        ("scheme", json!(run.scheme)),
+    ] {
+        if !value.is_null() {
+            record.insert(key.to_owned(), value);
+        }
+    }
+    Value::Object(record)
 }
