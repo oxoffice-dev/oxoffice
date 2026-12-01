@@ -25,6 +25,7 @@ js-sys = { workspace = true }
 # No bundled-fonts feature: the fonts come from the JavaScript package.
 oxoffice-layout = { workspace = true }
 oxoffice-pdf = { workspace = true }
+oxoffice-wasm-support = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [dev-dependencies]

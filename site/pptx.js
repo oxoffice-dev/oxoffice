@@ -73,7 +73,7 @@ export default {
       code: (a) => {
         const points = words(a.points);
         return [
-          `const layout = [...Array(deck.layoutCount()).keys()].findIndex((i) => /blank/i.test(deck.layoutName(i)));`,
+          `const layout = Math.max(0, [...Array(deck.layoutCount()).keys()].findIndex((i) => /blank/i.test(deck.layoutName(i)))); // the blank layout, else the first`,
           `deck.addSlide(layout);`,
           `const slide = deck.slideCount() - 1;`,
           `deck.addTextBox(slide, ${literal(a.title)}, 0.8, 0.5, 11.7, 1);`,

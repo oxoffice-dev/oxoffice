@@ -1,0 +1,15 @@
+[package]
+name = "oxoffice-wasm-support"
+description = "What the WebAssembly bindings of the three formats share: the chart data a call gives"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }

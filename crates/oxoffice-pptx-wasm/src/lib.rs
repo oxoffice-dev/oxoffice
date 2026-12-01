@@ -6,6 +6,7 @@
 use js_sys::Array;
 #[cfg(feature = "render")]
 use js_sys::Uint8Array;
+use oxoffice_wasm_support::chart_series;
 use wasm_bindgen::prelude::*;
 
 /// A PowerPoint-compatible presentation that can be opened, edited, and saved.
@@ -363,10 +364,6 @@ fn need_fonts() -> Result<(), JsValue> {
 /// The farthest, in inches, a text box may be placed or sized.
 const MAX_INCHES: f64 = 1000.0;
 
-/// The most categories and series a chart made from JavaScript may have.
-const MAX_CHART_CATEGORIES: usize = 1_000;
-const MAX_CHART_SERIES: usize = 50;
-
 /// A position and a size in inches that are finite, at most `MAX_INCHES` and not negative as a size.
 fn check_box(left: f64, top: f64, width: f64, height: f64) -> Result<(), JsValue> {
     for (name, value) in [
@@ -390,60 +387,6 @@ fn check_box(left: f64, top: f64, width: f64, height: f64) -> Result<(), JsValue
         )));
     }
     Ok(())
-}
-
-/// The series of a chart from the names and the `values[series][category]` of a call.
-fn chart_series(
-    categories: &[String],
-    names: Vec<String>,
-    values: &Array,
-) -> Result<Vec<(String, Vec<f64>)>, JsValue> {
-    if categories.is_empty()
-        || categories.len() > MAX_CHART_CATEGORIES
-        || names.is_empty()
-        || names.len() > MAX_CHART_SERIES
-    {
-        return Err(js_error(format!(
-            "a chart has 1 to {MAX_CHART_CATEGORIES} categories and 1 to {MAX_CHART_SERIES} series, not {} and {}",
-            categories.len(),
-            names.len()
-        )));
-    }
-    if values.length() as usize != names.len() {
-        return Err(js_error(
-            "chart values take one list of numbers for each series".to_owned(),
-        ));
-    }
-    names
-        .into_iter()
-        .zip(values.iter())
-        .map(|(name, row)| {
-            let row: Array = row.dyn_into().map_err(|_| {
-                js_error("chart values take one list of numbers for each series".to_owned())
-            })?;
-            if row.length() as usize != categories.len() {
-                return Err(js_error(format!(
-                    "the series {name} has {} values for {} categories",
-                    row.length(),
-                    categories.len()
-                )));
-            }
-            let numbers = row
-                .iter()
-                .map(|value| {
-                    value
-                        .as_f64()
-                        .filter(|number| number.is_finite())
-                        .ok_or_else(|| {
-                            js_error(format!(
-                                "the series {name} has a value that is not a finite number"
-                            ))
-                        })
-                })
-                .collect::<Result<Vec<f64>, JsValue>>()?;
-            Ok((name, numbers))
-        })
-        .collect()
 }
 
 /// A number as JavaScript writes it (`Infinity`, not `inf`).

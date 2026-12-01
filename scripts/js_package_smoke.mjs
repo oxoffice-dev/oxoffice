@@ -282,6 +282,36 @@ check("docx review: compare, revisions, comments, accept and reject", () => {
   assert.equal(WasmDocument.fromBytes(doc.toBytes()).revisions().length, revisions.length);
 });
 
+check("docx: the render shows the accepted view unless asked, and a revision is named as the other surfaces name it", () => {
+  const base = new WasmDocument();
+  base.addParagraph("The price is 10 euros.");
+  const edited = WasmDocument.fromBytes(base.toBytes());
+  edited.replacePlaceholder("10 euros", "12 euros");
+  base.compare(edited, "Reviewer", STAMP);
+
+  // The defaults are the library's own (the accepted view, the plain style), as in Rust, the CLI and Python.
+  assert.equal(base.revisionView(), "accepted");
+  assert.equal(base.revisionStyle(), "plain");
+  const accepted = Buffer.from(base.renderPage(0, 72));
+  base.setRevisionView("tracked");
+  assert.equal(base.revisionView(), "tracked");
+  const tracked = Buffer.from(base.renderPage(0, 72));
+  assert.notDeepEqual(tracked, accepted, "a tracked view draws the changes");
+  base.setRevisionStyle("legal");
+  assert.equal(base.revisionStyle(), "legal");
+  assert.notDeepEqual(Buffer.from(base.renderPage(0, 72)), tracked, "a style changes how they are drawn");
+  assert.ok(isPdf(base.toPdf()) && base.pageCount() >= 1);
+  base.setRevisionView("accepted");
+  assert.deepEqual(Buffer.from(base.renderPage(0, 72)), accepted, "back to the accepted view, the same image");
+  assert.throws(() => base.setRevisionView("all"), refusal(/a revision view is "accepted" or "tracked", not "all"/));
+  assert.throws(() => base.setRevisionStyle("fancy"), refusal(/a revision style is "plain" or "legal", not "fancy"/));
+
+  // The kinds are the names the command line and Python use (`RevisionKind::name`): lower case, with underscores.
+  const kinds = base.revisions().map((revision) => revision.kind);
+  assert.deepEqual([...new Set(kinds)].sort(), ["deletion", "insertion"]);
+  assert.ok(kinds.every((kind) => /^[a-z]+(_[a-z]+)*$/.test(kind)));
+});
+
 check("docx charts: listed, and refused with a message when there is none or the data is wrong", () => {
   const doc = new WasmDocument();
   doc.addParagraph("no chart here");

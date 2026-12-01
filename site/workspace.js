@@ -337,6 +337,7 @@ export class Workspace {
   /** The document changed (or was just opened): draw it again and read it again. */
   async refresh() {
     this.invalidatePdf();
+    this.format.prepare?.(this.model);
     this.setLoading("render", `Drawing the ${this.format.pageName.toLowerCase()}s`, 0, null);
     await paint();
     this.renderPreview();
@@ -538,7 +539,14 @@ export class Workspace {
       const scope = { [this.format.modelName]: this.model, [this.format.className]: this.mod[this.format.className] };
       // The code of the card, run as it is shown; a `result` it declares is what it gives back.
       const body = `${code}\n;return typeof result === "undefined" ? undefined : result;`;
-      const result = await new AsyncFunction(...Object.keys(scope), body)(...Object.values(scope));
+      let result;
+      try {
+        result = await new AsyncFunction(...Object.keys(scope), body)(...Object.values(scope));
+      } catch (error) {
+        // The calls before the one that failed did change the document: show it as it is now, then the error.
+        await this.refresh().catch(() => {});
+        throw error;
+      }
       await this.refresh();
       if (typeof result === "string" && op.showsResult) {
         this.showResult(op.title, result);

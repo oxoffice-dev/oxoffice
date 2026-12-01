@@ -26,6 +26,15 @@ const d = (ws, key) => DEFAULTS[ws.sampleId]?.[key] ?? "";
 
 const stamp = `new Date().toISOString()`;
 
+/**
+ * Before each drawing: a document that has tracked changes is drawn with them (the legal style); one that has none is
+ * drawn in the library's default view, which is cached (a tracked view lays the document out again for every page).
+ */
+function prepare(doc) {
+  doc.setRevisionView(doc.revisions().length ? "tracked" : "accepted");
+  doc.setRevisionStyle("legal");
+}
+
 export default {
   id: "docx",
   label: "Word",
@@ -39,6 +48,7 @@ export default {
   intro: "Read, fill, compare and convert <code>.docx</code> files from code.",
 
   open: (mod, bytes) => mod.WasmDocument.fromBytes(bytes),
+  prepare,
   save: (doc) => doc.toBytes(),
   pdf: (doc) => doc.toPdf(),
   pageCount: (doc) => doc.pageCount(),
@@ -163,16 +173,17 @@ export default {
         { name: "replacement", value: (ws) => d(ws, "replacement") },
         { name: "remove", value: (ws) => d(ws, "remove") },
         { name: "added", value: "A new paragraph, added in the edited version." },
+        { name: "cell", value: (ws) => d(ws, "cell") },
         { name: "author", value: "Reviewer" },
       ],
       code: (a) => {
-        if (!a.find && !a.remove && !a.added) throw new Error("change something: find, remove or added");
+        if (!a.find && !a.remove && !a.added && !a.cell) throw new Error("change something: find, remove, added or cell");
         return [
           `const edited = WasmDocument.fromBytes(doc.toBytes()); // a copy to change`,
           a.find ? `edited.replacePlaceholder(${literal(a.find)}, ${literal(a.replacement)});` : null,
           a.remove ? `edited.replacePlaceholder(${literal(a.remove)}, "");` : null,
           a.added ? `edited.addParagraph(${literal(a.added)});` : null,
-          `if (edited.tableCount() > 0) edited.setTableCellText(0, 1, 1, "(changed)");`,
+          a.cell ? `edited.setTableCellText(0, 1, 1, ${literal(a.cell)}); // row 1, column 1 of the first table` : null,
           `const result = doc.compare(edited, ${literal(a.author || "Reviewer")}, ${stamp});`,
         ]
           .filter(Boolean)

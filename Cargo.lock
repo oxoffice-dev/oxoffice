@@ -1263,6 +1263,7 @@ dependencies = [
  "oxoffice-layout",
  "oxoffice-opc",
  "oxoffice-pdf",
+ "oxoffice-wasm-support",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -1441,6 +1442,7 @@ dependencies = [
  "oxoffice-opc",
  "oxoffice-pdf",
  "oxoffice-pptx",
+ "oxoffice-wasm-support",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -1485,6 +1487,14 @@ dependencies = [
  "oxoffice-opc",
  "quick-xml",
  "thiserror",
+]
+
+[[package]]
+name = "oxoffice-wasm-support"
+version = "0.12.0"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]

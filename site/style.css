@@ -160,7 +160,7 @@ ol.titles .num { display: inline-block; min-width: 1.6em; color: var(--muted); f
 .tag { display: inline-block; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; border-radius: 4px; padding: 0 6px; background: #eee; color: #444; }
 .tag.insertion { background: #dbe7ff; color: #1d4ed8; }
 .tag.deletion { background: #fde2e1; color: #b42318; }
-.tag.move-from, .tag.move-to { background: #dcf5e4; color: #157f3c; }
+.tag.move_from, .tag.move_to { background: #dcf5e4; color: #157f3c; }
 .tag.hidden { background: #fff3cd; color: #8a6100; }
 ul.formulas code { font-size: 0.8rem; }
 

@@ -343,6 +343,17 @@ await loadSample("docx", "contract");
 assert.ok((await count("docx", "Tracked changes")) >= 4, "the contract starts with tracked changes");
 assert.equal(await count("docx", "Comments"), 2, "and comments");
 assert.match(await infoText("docx"), /Sam Rivera[\s\S]*12,000 euros/, "a comment says who and on what text");
+// A card whose code throws midway: the error is shown, and the page is drawn again from the document as it is.
+{
+  await page.fill('#panel-docx [data-op="compare"] [name="cell"]', "(changed)"); // this document has no table
+  const drawn = await pageSrc("docx");
+  await page.click(sel("docx", "op-compare"));
+  await page.waitForFunction(() => document.querySelector('[data-testid="docx-status"]').dataset.kind === "error");
+  assert.match(await page.textContent(sel("docx", "status")), /no table|no cell|table/i, "the library's message is shown");
+  await page.waitForFunction(([selector, old]) => document.querySelector(selector).getAttribute("src") !== old, [sel("docx", "page"), drawn]);
+  assert.ok((await count("docx", "Tracked changes")) >= 4, "the document is as it was");
+  await page.fill('#panel-docx [data-op="compare"] [name="cell"]', "");
+}
 await page.click(sel("docx", "change"));
 await loadSample("docx", "agreement");
 assert.match(await runOp("docx", "fill", { expect: /fields filled/ }), /5 fields/);

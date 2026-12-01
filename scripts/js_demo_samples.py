@@ -354,7 +354,10 @@ def make_right_to_left(path):
     items["xl/worksheets/sheet1.xml"] = sheet.replace("<sheetView ", '<sheetView rightToLeft="1" ', 1).encode("utf-8")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as target:
         for name, data in items.items():
-            target.writestr(name, data)
+            # The date of every entry is fixed: the file is the same bytes each time it is made.
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            target.writestr(info, data)
 
 
 # ---------------------------------------------------------------- main

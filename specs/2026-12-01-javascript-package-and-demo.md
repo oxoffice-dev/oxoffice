@@ -386,11 +386,18 @@ timestamp)` on the Word document, `charts()` and `replaceChartData(...)` for its
 charts; `addChart`, `replaceChartData`, `moveSlide`, `setSlideHidden` and
 `slideHidden` on the presentation; `setSpillFormula` on the workbook. They are as
 thin as the others: the facade's message on an error, bounds on the lists, no
-clock (the page gives the date). The render calls of Word now draw tracked
-changes the way a comparison tool does (insertions blue and double underlined,
-deletions red and struck through, a change bar), which is what Word shows by
-default; a document with no tracked change renders as before. Comments are not
-drawn by the render: the info panel lists them with the text they sit on.
+clock (the page gives the date). The render calls of Word keep the library's own
+defaults, as the Rust, command line and Python renders have them: the accepted
+view (a tracked view lays the document out again for every call and bypasses the
+layout cache: ten `renderPage` calls of a 43-page document take 0.4 s accepted
+and 6.2 s tracked). `setRevisionView("accepted" | "tracked")` and
+`setRevisionStyle("plain" | "legal")` choose, and the demo opts in to the tracked
+view with the legal style (insertions blue and double underlined, deletions red
+and struck through, a change bar). A revision's `kind` is the name the other
+surfaces use (`RevisionKind::name()`: `insertion`, `move_from`...). Comments are not
+drawn by the render: the info panel lists them with the text they sit on. The
+chart data checks of Word and PowerPoint are one function, in the small crate
+`oxoffice-wasm-support`.
 Comments of PowerPoint and Excel are not exposed: a deck needs an author record
 before a comment, a workbook has notes and threads, and the cost was not small;
 the facades have them. The review calls add 2.2 MiB to the Word module (the
