@@ -4804,36 +4804,37 @@ impl CT_P {
 
     /// Insert a canonical bookmark start marker at a direct-run boundary.
     pub fn insert_bookmark_start(&mut self, run_index: usize, id: i32, name: &str) -> bool {
-        if run_index > self.runs.len() {
-            return false;
-        }
         let mut value = itoa::Buffer::new();
-        let mut element = BytesStart::new("w:bookmarkStart");
-        element.push_attribute(("w:id", value.format(id)));
-        element.push_attribute(("w:name", name));
-        let mut raw = Vec::new();
-        if Writer::new(&mut raw)
-            .write_event(Event::Empty(element))
-            .is_err()
-        {
-            return false;
-        }
-        self.extra_xml.push((run_index, raw));
-        let projected = self.refresh_bookmark_projection();
-        if !projected {
-            self.extra_xml.pop();
-        }
-        projected
+        self.insert_bookmark_marker(run_index, true, &[("id", value.format(id)), ("name", name)])
     }
 
     /// Insert a canonical bookmark end marker at a direct-run boundary.
     pub fn insert_bookmark_end(&mut self, run_index: usize, id: i32) -> bool {
+        let mut value = itoa::Buffer::new();
+        self.insert_bookmark_marker(run_index, false, &[("id", value.format(id))])
+    }
+
+    /// Insert a bookmark start or end marker at a direct-run boundary, with
+    /// the given attributes in the WordprocessingML namespace, by local name
+    /// and in order, such as `id`, `name`, `colFirst` or
+    /// `displacedByCustomXml`.
+    pub fn insert_bookmark_marker<N: AsRef<str>, V: AsRef<str>>(
+        &mut self,
+        run_index: usize,
+        start: bool,
+        attributes: &[(N, V)],
+    ) -> bool {
         if run_index > self.runs.len() {
             return false;
         }
-        let mut value = itoa::Buffer::new();
-        let mut element = BytesStart::new("w:bookmarkEnd");
-        element.push_attribute(("w:id", value.format(id)));
+        let mut element = BytesStart::new(if start {
+            "w:bookmarkStart"
+        } else {
+            "w:bookmarkEnd"
+        });
+        for (name, value) in attributes {
+            element.push_attribute((format!("w:{}", name.as_ref()).as_str(), value.as_ref()));
+        }
         let mut raw = Vec::new();
         if Writer::new(&mut raw)
             .write_event(Event::Empty(element))

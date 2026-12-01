@@ -2392,3 +2392,27 @@ fn a_written_revision_carries_its_utc_date_and_its_author_as_word_writes_them() 
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+#[test]
+fn a_tracked_text_edit_keeps_an_empty_heading_bookmark_empty_with_its_attributes() {
+    // A heading as Google Docs writes it, its text set as a tracked change.
+    let mut doc = doc_with_body(concat!(
+        r#"<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_Toc1" w:id="1"/>"#,
+        r#"<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
+        r#"<w:bookmarkEnd w:id="2"/><w:r><w:t>Old heading</w:t></w:r><w:bookmarkEnd w:id="1"/>"#,
+        r#"<w:r><w:rPr><w:rtl w:val="false"/></w:rPr></w:r></w:p>"#,
+    ));
+    let changes = changes();
+    doc.track_changes(&changes)
+        .edit_body_paragraph(0, |p| p.set_text("New heading"))
+        .unwrap();
+    let bytes = doc.to_bytes().unwrap();
+    let xml = String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
+        .unwrap();
+    let opening = concat!(
+        r#"<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
+        r#"<w:bookmarkEnd w:id="2"/><w:del "#,
+    );
+    let closing = r#"heading</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r>"#;
+    assert!(xml.contains(opening) && xml.contains(closing), "{xml}");
+}

@@ -9,7 +9,7 @@ use oxoffice_docx::{
     ReplacementCountMismatch, RunFontSlot, RunItemRef, StoryItemKind, StoryKind, UnderlineStyle,
 };
 
-use crate::support::{doc_with, doc_with_body, docx_with_body, reopen, texts};
+use crate::support::{doc_with, doc_with_body, docx_with_body, package_parts, reopen, texts};
 
 /// The texts of the runs of body paragraph `index`, in order.
 fn run_texts(doc: &Document, index: usize) -> Vec<String> {
@@ -225,6 +225,118 @@ fn paragraph_text_setter_turns_tabs_and_line_feeds_into_tab_and_break_items() {
     assert_eq!(
         run_items(&paragraph, 0),
         ["text:a", "tab", "text:b", "break:Line", "text:c"]
+    );
+}
+
+/// The body of `doc` once saved, between `w:body` and the section
+/// properties, without revision-save ids.
+fn saved_body(doc: &mut Document) -> String {
+    let bytes = doc.to_bytes().expect("document saves");
+    let xml = String::from_utf8(package_parts(&bytes)["word/document.xml"].clone()).unwrap();
+    let start = xml.find("<w:body>").expect("body start") + "<w:body>".len();
+    let end = xml.find("<w:sectPr").expect("section properties");
+    let mut body = xml[start..end].to_owned();
+    while let Some(at) = body.find(" w:rsid") {
+        let close = body[at + 1..].find('"').unwrap() + at + 1;
+        let close = body[close + 1..].find('"').unwrap() + close + 2;
+        body.replace_range(at..close, "");
+    }
+    body
+}
+
+/// Set the text of the paragraph `body` holds and return the saved body.
+fn body_after_set_text(body: &str, text: &str) -> String {
+    let mut doc = doc_with_body(body);
+    doc.paragraph_mut(0).unwrap().set_text(text).unwrap();
+    saved_body(&mut doc)
+}
+
+#[test]
+fn paragraph_text_setter_keeps_an_empty_heading_bookmark_empty_with_its_attributes() {
+    // A heading as Google Docs writes it: a table of contents bookmark from
+    // before the paragraph to after its text, an empty `_heading` bookmark
+    // at its start.
+    let body = body_after_set_text(
+        concat!(
+            r#"<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_Toc1" w:id="1"/>"#,
+            r#"<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
+            r#"<w:bookmarkEnd w:id="2"/><w:r><w:t>Old heading</w:t></w:r><w:bookmarkEnd w:id="1"/>"#,
+            r#"<w:r><w:rPr><w:rtl w:val="false"/></w:rPr></w:r></w:p>"#,
+        ),
+        "New heading",
+    );
+    assert_eq!(
+        body,
+        concat!(
+            r#"<w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_Toc1" w:id="1"/>"#,
+            r#"<w:p><w:bookmarkStart w:colFirst="0" w:colLast="0" w:name="_heading=h.x" w:id="2"/>"#,
+            r#"<w:bookmarkEnd w:id="2"/><w:r><w:t>New heading</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+        )
+    );
+}
+
+#[test]
+fn paragraph_text_setter_keeps_an_empty_bookmark_after_the_text_when_it_was_not_at_the_start() {
+    // Word's `_GoBack` between two runs, and an empty bookmark after the text.
+    let body = body_after_set_text(
+        concat!(
+            r#"<w:p><w:r><w:t>one </w:t></w:r><w:bookmarkStart w:id="0" w:name="_GoBack"/>"#,
+            r#"<w:bookmarkEnd w:id="0"/><w:r><w:t>two</w:t></w:r>"#,
+            r#"<w:bookmarkStart w:id="5" w:name="tail"/><w:bookmarkEnd w:id="5"/></w:p>"#,
+        ),
+        "three",
+    );
+    assert_eq!(
+        body,
+        concat!(
+            r#"<w:p><w:r><w:t>three</w:t></w:r><w:bookmarkStart w:id="0" w:name="_GoBack"/>"#,
+            r#"<w:bookmarkEnd w:id="0"/><w:bookmarkStart w:id="5" w:name="tail"/>"#,
+            r#"<w:bookmarkEnd w:id="5"/></w:p>"#,
+        )
+    );
+}
+
+#[test]
+fn paragraph_text_setter_keeps_a_bookmark_that_only_touches_the_paragraph_edge_off_the_text() {
+    // One range ends at the start of the paragraph, another starts after
+    // its text; both continue in the neighbouring paragraphs. The one that
+    // covers the text keeps covering it, with its own attributes.
+    let mut doc = doc_with_body(concat!(
+        r#"<w:p><w:r><w:t>before</w:t></w:r><w:bookmarkStart w:id="1" w:name="up"/></w:p>"#,
+        r#"<w:p><w:bookmarkEnd w:id="1"/><w:bookmarkStart w:id="3" w:name="inner"/>"#,
+        r#"<w:r><w:t>old</w:t></w:r><w:bookmarkEnd w:id="3" w:displacedByCustomXml="next"/>"#,
+        r#"<w:bookmarkStart w:id="2" w:name="down"/></w:p>"#,
+        r#"<w:p><w:r><w:t>after</w:t></w:r><w:bookmarkEnd w:id="2"/></w:p>"#,
+    ));
+    doc.paragraph_mut(1).unwrap().set_text("new").unwrap();
+    let body = saved_body(&mut doc);
+    assert!(
+        body.contains(concat!(
+            r#"<w:p><w:bookmarkEnd w:id="1"/><w:bookmarkStart w:id="3" w:name="inner"/>"#,
+            r#"<w:r><w:t>new</w:t></w:r><w:bookmarkEnd w:id="3" w:displacedByCustomXml="next"/>"#,
+            r#"<w:bookmarkStart w:id="2" w:name="down"/></w:p>"#,
+        )),
+        "{body}"
+    );
+}
+
+#[test]
+fn paragraph_text_setter_keeps_empty_comment_and_permission_ranges_empty() {
+    // The paragraph's own attributes, as Word writes them, come first.
+    let mut doc = doc_with_body(concat!(
+        r#"<w:p w:rsidR="00AB12CD" w:rsidRDefault="00AB12CD"><w:permStart w:id="4" w:edGrp="everyone"/>"#,
+        r#"<w:permEnd w:id="4"/><w:commentRangeStart w:id="7"/><w:commentRangeEnd w:id="7"/>"#,
+        r#"<w:r><w:commentReference w:id="7"/></w:r><w:r><w:t>old</w:t></w:r></w:p>"#,
+    ));
+    doc.paragraph_mut(0).unwrap().set_text("new").unwrap();
+    let body = saved_body(&mut doc);
+    assert!(
+        body.starts_with(concat!(
+            r#"<w:p><w:permStart w:id="4" w:edGrp="everyone"/>"#,
+            r#"<w:permEnd w:id="4"/><w:commentRangeStart w:id="7"/><w:commentRangeEnd w:id="7"/>"#,
+            r#"<w:r><w:t>new</w:t></w:r><w:r><w:commentReference w:id="7"/></w:r></w:p>"#,
+        )),
+        "{body}"
     );
 }
 
