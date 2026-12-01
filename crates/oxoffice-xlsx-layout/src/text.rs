@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use oxoffice_layout::{
     Color, GroupElement, Path, Point, PositionedElement, Rect, TextDirection, Transform,
 };
-use oxoffice_numfmt::{DateSystem, FormatOptions, NumberFormat};
+use oxoffice_numfmt::{DateSystem, FormatOptions, Locale, NumberFormat, builtin_code};
 use oxoffice_xlsx_oxml::resolved_style::{Font, ResolvedStyle};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 
@@ -102,6 +102,7 @@ pub(crate) struct Shown {
 pub(crate) struct Display {
     formats: HashMap<String, NumberFormat>,
     date_system: DateSystem,
+    locale: Locale,
     indexed: Vec<Color>,
 }
 
@@ -114,6 +115,7 @@ impl Display {
             } else {
                 DateSystem::Date1900
             },
+            locale: input.locale,
             indexed: input
                 .indexed_colors
                 .iter()
@@ -194,8 +196,15 @@ impl Display {
             .map_or(0.0, |piece| piece.width())
         };
         if let (ValueKind::Number, Some(number)) = (cell.kind, cell.number) {
-            let options = FormatOptions::default().with_date_system(self.date_system);
-            let format = self.format(&style.number_format).clone();
+            let options = FormatOptions::default()
+                .with_date_system(self.date_system)
+                .with_locale(self.locale);
+            // A built-in format that follows the system shows the locale's code.
+            let code = style
+                .built_in_format
+                .and_then(|id| builtin_code(id, self.locale))
+                .unwrap_or(&style.number_format);
+            let format = self.format(code).clone();
             let general = style.number_format.trim().eq_ignore_ascii_case("general");
             let characters = (available / digit).floor().max(1.0) as usize;
             // A number that shrinks to fit is not cut to the width.

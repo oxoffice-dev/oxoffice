@@ -23,6 +23,10 @@
 //! language, for the languages [`names`] holds; any other language shows
 //! English ones ([`NumberFormat::shows_unknown_names`]).
 //!
+//! With a [`Locale`] in the [`FormatOptions`] the characters written change
+//! (`135 425,43` in fr-FR), the code keeps its en-US syntax, and the built-in
+//! short dates and the system date and time codes take the locale's patterns.
+//!
 //! Booleans and error values are not formatted: Excel shows `TRUE`, `FALSE`
 //! and the error code (`#DIV/0!`) whatever the format, so the caller writes
 //! them as they are.
@@ -32,14 +36,16 @@ mod date;
 mod decimal;
 mod era;
 mod fitting;
+mod locale;
 pub mod names;
 mod number;
 mod parse;
 
 use parse::{Condition, Kind, Section, Token};
 
-pub use builtin::{builtin_code, is_locale_independent};
+pub use builtin::{builtin_code, follows_locale, is_locale_independent};
 pub use date::DateTime;
+pub use locale::{Locale, UnknownLocale};
 
 /// A format code Excel cannot read. Excel shows such a code as General
 /// ([`NumberFormat::general`]), and so should a caller.
@@ -61,20 +67,6 @@ pub enum DateSystem {
     Date1904,
 }
 
-/// The language and conventions of the displayed text.
-///
-/// A date code tagged with a language (`[$-40C]mmmm`) shows that language's
-/// names whatever the locale: see [`names`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Locale {
-    /// A decimal point, a comma between thousands, English month and day
-    /// names, `m/d/yy` for the short date, `dddd, mmmm d, yyyy` for the long
-    /// date and `h:mm:ss AM/PM` for the time.
-    #[default]
-    EnUs,
-}
-
 /// How a value is displayed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -86,6 +78,11 @@ pub struct FormatOptions {
 impl FormatOptions {
     pub fn with_date_system(mut self, date_system: DateSystem) -> Self {
         self.date_system = date_system;
+        self
+    }
+
+    pub fn with_locale(mut self, locale: Locale) -> Self {
+        self.locale = locale;
         self
     }
 }
@@ -344,15 +341,17 @@ impl NumberFormat {
         }
         let (section, sign) = match choose(self.number_sections(), value) {
             Choice::Section(section, sign) => (section, sign),
-            Choice::General => return number::general_section(value, true, &[], None),
+            Choice::General => {
+                return number::general_section(value, true, &[], None, options.locale);
+            }
             Choice::Overflow => return Formatted::overflow(None),
         };
         let formatted = match section.kind {
             Kind::Date => date::format(section, value, sign, options),
             // `@` in a section numbers take (`@;0`): General, as a code
             // with only a text section.
-            Kind::Text => number::general_section(value, sign, &[], section.color),
-            _ => number::format(section, value, sign),
+            Kind::Text => number::general_section(value, sign, &[], section.color, options.locale),
+            _ => number::format(section, value, sign, options.locale),
         };
         if !formatted.overflow && formatted.text.chars().count() > MAX_TEXT {
             return Formatted::overflow(section.color);
@@ -377,7 +376,7 @@ impl NumberFormat {
         if self.code.trim().eq_ignore_ascii_case("general") {
             for text in fitting::general_candidates(value) {
                 let candidate = Formatted {
-                    text,
+                    text: number::localized(&text, options.locale),
                     ..shown.clone()
                 };
                 if fits(&candidate) {

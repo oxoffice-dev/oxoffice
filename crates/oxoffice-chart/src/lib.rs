@@ -43,8 +43,8 @@ use authoring::{
     legend_settings_at,
 };
 pub use render::{
-    ChartGeometry, render_chart, render_chart_noted, render_chart_placeholder, render_geometry,
-    unsupported_number_formats,
+    ChartGeometry, render_chart, render_chart_noted, render_chart_noted_in,
+    render_chart_placeholder, render_geometry, unsupported_number_formats,
 };
 
 mod axis;
@@ -74,7 +74,7 @@ pub use data_labels::DataLabelPosition;
 pub use fill::ReferencedCell;
 pub use legend::{LegendPosition, LegendSettings};
 pub use number_format::NumberFormat;
-pub use oxoffice_numfmt::{DateSystem, FormatOptions};
+pub use oxoffice_numfmt::{DateSystem, FormatOptions, Locale};
 pub use plot::{BarDirection, BarGrouping, Grouping, Plot, RadarStyle, ScatterStyle};
 pub use plot_area::CT_PlotArea;
 use plot_parse::parse_plot;
