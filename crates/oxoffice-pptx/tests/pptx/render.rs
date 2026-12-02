@@ -18,7 +18,7 @@ use std::io::{Cursor, Read};
 use std::sync::OnceLock;
 
 use oxoffice_layout::{FontFile, FontManager, PositionedElement};
-use oxoffice_pptx::{Emu, PptxRenderOptions, Presentation};
+use oxoffice_pptx::{Emu, Fill, FillOwnerLocation, PptxRenderOptions, Presentation};
 use oxoffice_render_test::checks::{
     Check, Finding, Rendered, Set, all_words, assert_baselines, assert_check,
     assert_every_file_has_a_baseline, check_glyphs, check_off_page, check_overlap, drawn_lines,
@@ -28,7 +28,9 @@ use oxoffice_render_test::fingerprint::{Pixels, fingerprint, moved};
 use oxoffice_render_test::pdf::{Drawn, Pdf};
 use oxoffice_render_test::xml::{attribute, elements, elements_with_body, resolve, without};
 
-use crate::support::{CorpusFile, corpus_deck, corpus_files, corpus_manifest, map_in_parallel};
+use crate::support::{
+    CorpusFile, corpus_deck, corpus_files, corpus_manifest, map_in_parallel, new_deck,
+};
 
 /// Slide images are rendered at this resolution, as small as still shows a
 /// moved line.
@@ -956,6 +958,42 @@ fn check_dropped(diagnostics: &[String], find: &mut impl FnMut(Check, usize, Str
 #[test]
 fn every_corpus_render_matches_its_baseline() {
     assert_baselines(rendered(), "pptx", &pptx_corpus());
+}
+
+/// Measuring text reads no picture: a shape filled with one is as opaque as
+/// with a colour, which decides how the scale of a group applies to its text.
+#[test]
+fn text_is_measured_the_same_over_a_picture_as_over_a_colour() {
+    let mut pixmap = tiny_skia::Pixmap::new(2, 2).unwrap();
+    pixmap.fill(tiny_skia::Color::WHITE);
+    let image = pixmap.encode_png().unwrap();
+    let frames = |picture: bool| {
+        let mut prs = new_deck();
+        prs.add_slide(6).unwrap();
+        for _ in 0..2 {
+            let mut slide = prs.slide_mut(0).unwrap();
+            let mut shape = slide
+                .add_textbox(Emu(0), Emu(0), Emu(1_800_000), Emu(900_000))
+                .unwrap();
+            shape.set_text("a line long enough to wrap").unwrap();
+            shape.set_fill(Fill::Solid(Default::default())).unwrap();
+        }
+        prs.shapes_mut(0, &[]).unwrap().group(&[0, 1]).unwrap();
+        let mut slide = prs.slide_mut(0).unwrap();
+        let mut group = slide.shape_mut(0).unwrap();
+        group.set_size(Emu(3_600_000), Emu(900_000)).unwrap();
+        if picture {
+            let owner = FillOwnerLocation::Shape {
+                slide_index: 0,
+                shape_path: vec![0, 0],
+            };
+            prs.set_picture_fill(&owner, &image, "a.png").unwrap();
+        }
+        prs.text_layout_deterministic(1.0).unwrap()
+    };
+    let (colour, picture) = (frames(false), frames(true));
+    assert_eq!(colour.len(), 2);
+    assert_eq!(colour, picture);
 }
 
 /// A slide drawn or measured alone, which prepares only that slide, gives

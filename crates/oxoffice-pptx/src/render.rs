@@ -2625,7 +2625,7 @@ fn render_export_surface(
         [source_part, source_part, source_part],
         [&slide.common_slide_data.shape_tree.children, empty, empty],
         deck_media,
-        &mut MediaChecks::new(),
+        Some(&mut MediaChecks::new()),
     )?;
     let expansion = diagram::expand_tree(&mut slide.common_slide_data.shape_tree, &diagrams.slide);
     let mut context = ResolveCtx::new(
@@ -4433,8 +4433,10 @@ fn deck_language(style: &CT_TextListStyle) -> Option<String> {
 pub(super) struct PrepareScope<'a> {
     /// Zero-based slides, ascending and distinct; `None` for every slide.
     pub(super) slides: Option<&'a [usize]>,
-    /// Lay the prepared slides out into pages; text measurement lays out
-    /// only its own frames, and skips it.
+    /// Lay the prepared slides out into pages, and check the pictures they
+    /// draw. Text measurement lays out only its own frames and skips both: a
+    /// picture fill makes its shape opaque whether it draws or not, so no
+    /// text frame depends on the pictures.
     pub(super) lay_out: bool,
 }
 
@@ -4486,7 +4488,7 @@ pub(super) fn prepare_render_context(
     let mut text_directions = Vec::with_capacity(presentation.slide_ids.len());
     let mut prepared_slides = Vec::with_capacity(presentation.slide_ids.len());
     let mut slide_indices = Vec::with_capacity(presentation.slide_ids.len());
-    let mut media_checks = MediaChecks::new();
+    let mut media_checks = scope.lay_out.then(MediaChecks::new);
     for (slide_index, slide_id) in presentation.slide_ids.iter().enumerate() {
         if scope
             .slides
@@ -4544,7 +4546,7 @@ pub(super) fn prepare_render_context(
                     &master.common_slide_data.shape_tree.children,
                 ],
                 &mut media,
-                &mut media_checks,
+                media_checks.as_mut(),
             )?;
         let mut slide_expansion = diagram::expand_tree(
             &mut slide.common_slide_data.shape_tree,
@@ -4992,7 +4994,7 @@ fn render_table_styles(
 
 /// What [`render_compatible_media`] said of each picture part, by part name:
 /// its media identity when it draws, `None` when this renderer leaves it
-/// out, the reason when it fails.
+/// out, the reason when it fails. Without one, no picture is read.
 #[cfg(feature = "render")]
 type MediaChecks = HashMap<String, std::result::Result<Option<MediaId>, &'static str>>;
 
@@ -5002,7 +5004,7 @@ fn render_scoped_resources(
     parts: [&str; 3],
     shape_trees: [&[ShapeTreeChild]; 3],
     deck_media: &mut HashMap<MediaId, MediaData>,
-    media_checks: &mut MediaChecks,
+    mut media_checks: Option<&mut MediaChecks>,
 ) -> Result<(
     ScopedMediaIds,
     ScopedMediaFailures,
@@ -5010,9 +5012,20 @@ fn render_scoped_resources(
     ScopedChartResources,
     ScopedDiagramResources,
 )> {
-    let slide = render_part_resources(package, parts[0], shape_trees[0], deck_media, media_checks)?;
-    let layout =
-        render_part_resources(package, parts[1], shape_trees[1], deck_media, media_checks)?;
+    let slide = render_part_resources(
+        package,
+        parts[0],
+        shape_trees[0],
+        deck_media,
+        media_checks.as_deref_mut(),
+    )?;
+    let layout = render_part_resources(
+        package,
+        parts[1],
+        shape_trees[1],
+        deck_media,
+        media_checks.as_deref_mut(),
+    )?;
     let master =
         render_part_resources(package, parts[2], shape_trees[2], deck_media, media_checks)?;
     Ok((
@@ -5072,7 +5085,7 @@ fn render_part_resources(
     source_part: &str,
     shape_tree: &[ShapeTreeChild],
     deck_media: &mut HashMap<MediaId, MediaData>,
-    media_checks: &mut MediaChecks,
+    mut media_checks: Option<&mut MediaChecks>,
 ) -> Result<RenderPartResources> {
     let mut media_ids = HashMap::new();
     let mut media_failures = HashMap::new();
@@ -5113,6 +5126,9 @@ fn render_part_resources(
         if relationship.rel_type != rel_types::IMAGE || external {
             continue;
         }
+        let Some(media_checks) = media_checks.as_deref_mut() else {
+            continue;
+        };
         let target = OpcPackage::resolve_rel_target(source_part, &relationship.target);
         let Some(bytes) = package.get_part(&target) else {
             continue;
