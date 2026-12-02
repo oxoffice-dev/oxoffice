@@ -117,13 +117,19 @@ Finish what you start.
 - **One root cause, one issue.** When several issues share a cause (an
   escape, a measurement parser, a text decoder), open one issue for the
   cause, link the others to it, and fix the cause.
-- **Every issue says how bad it is and who meets it**: a severity label
-  (`S1 data loss`, `S2 wrong result`, `S3 rare or workaround`, `S4 polish`),
-  an area label (`area: docx`, `area: pptx`, `area: render`,
-  `area: python`, `area: ci`) and a "Seen with" line (which producer, which
-  kind of file, which system). Search for an existing issue first. A size
-  label says how big the fix is, rough figures to pick the next issue by,
-  set at triage and changed when the issue is updated with what remains:
+- **Every issue says how bad it is, who meets it and how big its fix is**:
+  a severity label (`S1 data loss`, `S2 wrong result`,
+  `S3 rare or workaround`, `S4 polish`), an area label (`area: docx`,
+  `area: pptx`, `area: render`, `area: python`, `area: ci`), a size label
+  and a "Seen with" line (which producer, which kind of file, which
+  system). Search for an existing issue first. The bug report form
+  (`.github/ISSUE_TEMPLATE/bug.yml`) asks for what happens, what it was seen
+  with, what was expected and, if known, an issue with the same cause;
+  labels are set at triage. An issue opened with `gh issue create
+  --body-file` skips the form: give it the same `###` headings (What
+  happens, Seen with, Expected, Same cause as). The size gives rough
+  figures to pick the next issue by, and changes when the issue is updated
+  with what remains:
   - `size: XS`: under 100 lines with tests, under an hour of agent work,
     about 0.5M tokens;
   - `size: S`: 100 to 400 lines, one to three hours, about 1 to 3M tokens,
@@ -134,13 +140,6 @@ Finish what you start.
     spec and possibly several pull requests;
   - `size: XL`: over 2500 lines, or open research (an oracle to build): a
     workstream of weeks, over 20M tokens.
-
-  The bug report form
-  (`.github/ISSUE_TEMPLATE/bug.yml`) asks for what happens, what it was seen
-  with, what was expected and, if known, an issue with the same cause;
-  labels are set at triage. An issue opened with `gh issue create
-  --body-file` skips the form: give it the same `###` headings (What
-  happens, Seen with, Expected, Same cause as).
 - **Order of work**: S1 at once, S2 next, S3 and S4 in batches by module,
   one pull request per batch, never one pull request per trivial issue.
 - **Test rounds are scheduled, not continuous.** A round that finds bugs
