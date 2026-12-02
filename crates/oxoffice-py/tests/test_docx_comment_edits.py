@@ -245,6 +245,24 @@ def test_a_reply_keeps_every_handle_outside_its_paragraph_and_its_story(saved):
     assert by_id[reply].anchor_text == by_id[parent.id].anchor_text
 
 
+@pytest.mark.parametrize("parent", [0, 1])
+def test_a_reply_to_a_comment_without_a_paragraph_id_keeps_the_handles_of_the_comments(saved, parent):
+    """python-docx writes no w14:paraId: the reply gives one to the comment it answers, and every handle on a
+    paragraph of a comment still edits that paragraph."""
+    doc = oxdocx.Document.open(saved)
+    texts = [comment.text for comment in doc.comments]
+    handles = [item.paragraph for item in doc.story_items if item.story.kind == "comment"]
+    assert [handle.text for handle in handles] == texts and texts[:2] == ["comment 0", "comment 1"]
+
+    doc.reply_to(doc.comments[parent].id, author="Ben", text="agreed", date="2026-11-25T10:00:00Z")
+
+    assert [handle.text for handle in handles] == texts
+    for handle in handles:
+        handle.text = f"{handle.text}, edited"
+    again = oxdocx.Document.from_bytes(doc.to_bytes())
+    assert [comment.text for comment in again.comments] == [f"{text}, edited" for text in texts] + ["agreed"]
+
+
 def test_a_reply_to_an_unknown_comment_leaves_the_document_and_every_handle_as_they_were(saved):
     doc = oxdocx.Document.open(saved)
     taken = handles_taken(doc)

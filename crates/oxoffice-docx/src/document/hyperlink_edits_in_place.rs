@@ -788,6 +788,40 @@ mod tests {
         assert!(doc.story_link_snapshots().unwrap().is_empty());
     }
 
+    // The save defines the Hyperlink style for the runs that name it: a link
+    // added and removed before any save leaves the styles as they were.
+    #[test]
+    fn a_link_removed_before_a_save_leaves_no_hyperlink_style() {
+        let mut doc = Document::new();
+        doc.add_paragraph("alpha ");
+        let mut doc = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+        let styles = |doc: &mut Document| {
+            let saved = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+            let part = saved.styles_part_name.clone().unwrap();
+            saved.package.get_part(&part).unwrap().to_vec()
+        };
+        let before = styles(&mut doc);
+        doc.append_external_hyperlink_in_block(0, "link", "https://example.com/link", None)
+            .unwrap()
+            .expect("the link is added in place");
+        assert_ne!(
+            styles(&mut doc),
+            before,
+            "a save defines the style of the link"
+        );
+        let (location, _) = doc.story_link_snapshots().unwrap()[0].clone();
+        let block = crate::ControlBlock {
+            slot: 0,
+            owner_index: 0,
+            item_index: 0,
+        };
+        doc.remove_hyperlink_in_block(&location, block, 0, 0)
+            .unwrap()
+            .expect("the link is removed in place");
+        assert!(doc.story_link_snapshots().unwrap().is_empty());
+        assert_eq!(styles(&mut doc), before);
+    }
+
     #[test]
     fn unwrap_story_hyperlink_preserves_custom_namespace_declaration() {
         let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:hyperlink xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:custom="urn:example:custom" r:id="rId1"><w:r custom:flag="1"><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>link</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#;

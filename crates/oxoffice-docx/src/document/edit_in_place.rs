@@ -957,6 +957,27 @@ impl Document {
         );
     }
 
+    /// This document as a save reopens it, its styles as they are now: what
+    /// the staged route of a link edit runs on as a debug oracle. The save
+    /// prunes the relationships earlier in-place edits left unused, which a
+    /// copy of the live document keeps. It also defines the built-in styles
+    /// the runs name at that moment (`ensure_referenced_character_styles`),
+    /// and the edit may leave one unused (the `Hyperlink` style of the link
+    /// it removes): the styles go back to the live document's, so that the
+    /// save after the edit decides alike on both routes.
+    pub(crate) fn reopened_with_live_styles(&mut self) -> Result<Self> {
+        let mut reopened = Self::from_bytes(&self.to_bytes()?)?;
+        reopened.styles = Arc::clone(&self.styles);
+        if let Some(part) = self.styles_part_name.as_deref()
+            && let Some(bytes) = self.package.get_part(part)
+        {
+            reopened.package.set_part(part, bytes.to_vec());
+            reopened.styles_part_cache = self.styles_part_cache.clone();
+            reopened.styles_part_name = Some(part.to_owned());
+        }
+        Ok(reopened)
+    }
+
     /// Debug proof that an in-place edit made what `staged`, today's staged
     /// route run on `before` (a copy taken before the edit), makes: the same
     /// answer or error text, and the same saved bytes; a refusal leaves the

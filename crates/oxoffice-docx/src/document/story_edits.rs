@@ -463,7 +463,7 @@ impl Document {
         // the namespaces they use again: those declarations are set aside.
         #[cfg(debug_assertions)]
         self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
-            *staged = Document::from_bytes(&staged.to_bytes()?)?;
+            *staged = staged.reopened_with_live_styles()?;
             let story = staged.fingerprinted(location).story;
             staged.set_hyperlink_url(&story, story_link, url)
         });
@@ -619,7 +619,7 @@ impl Document {
         }
         #[cfg(debug_assertions)]
         self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
-            *staged = Document::from_bytes(&staged.to_bytes()?)?;
+            *staged = staged.reopened_with_live_styles()?;
             let story = staged.fingerprinted(location).story;
             staged.remove_hyperlink(&story, story_link)
         });

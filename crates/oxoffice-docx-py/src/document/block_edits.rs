@@ -631,6 +631,37 @@ pub(super) fn assert_kept_owners_name_their_elements_but(
                     && new.get(at..at + edited_after.len()) == Some(edited_after.as_slice())
             })
     };
+    // A thread names a comment by the `w14:paraId` of its last paragraph: a
+    // reply gives one to a comment that has none (python-docx writes none).
+    // That paragraph alone is the same but for that attribute.
+    let gains_its_paragraph_id = |old: &[u8], new: &[u8]| {
+        const PARAGRAPH_ID: &[u8] =
+            b" http://schemas.microsoft.com/office/word/2010/wordml}paraId=";
+        let find = |event: &[u8]| {
+            event
+                .windows(PARAGRAPH_ID.len())
+                .position(|window| window == PARAGRAPH_ID)
+        };
+        let (old, mut new) = (events(old), events(new));
+        let (Some(before), Some(after)) = (old.first(), new.first_mut()) else {
+            return false;
+        };
+        let (None, Some(at)) = (find(before), find(after)) else {
+            return false;
+        };
+        // The attribute ends where the next one starts, or the event does.
+        let value = at + PARAGRAPH_ID.len();
+        let end = after[value..]
+            .iter()
+            .position(|byte| *byte == b' ')
+            .map_or(after.len(), |length| value + length);
+        let id = &after[value..end];
+        if id.len() != 8 || !id.iter().all(u8::is_ascii_hexdigit) {
+            return false;
+        }
+        after.drain(at..end);
+        old == new
+    };
     let same = |old: Option<&Vec<u8>>, new: Option<&Vec<u8>>, what: &str| {
         let (Some(old), Some(new)) = (old, new) else {
             panic!("kept {what} has no element before or after the edit");
@@ -647,6 +678,30 @@ pub(super) fn assert_kept_owners_name_their_elements_but(
             story.owner_index(),
         )
     };
+    // The last paragraph of each comment this edit answered.
+    let answered = after
+        .comments()
+        .iter()
+        .filter(|reply| {
+            before
+                .comments()
+                .iter()
+                .all(|known| known.id() != reply.id())
+        })
+        .filter_map(|reply| after.comment_story(reply.parent_id()?).ok().flatten())
+        .filter_map(|story| {
+            let story = story_key(&story);
+            new_read
+                .elements
+                .paragraphs
+                .keys()
+                .filter(|(kind, part, owner, path)| {
+                    (*kind, part, *owner) == (story.0, &story.1, story.2) && path.len() == 1
+                })
+                .max_by_key(|(_, _, _, path)| path[0])
+                .cloned()
+        })
+        .collect::<Vec<Key>>();
     let by_generation = old
         .iter()
         .enumerate()
@@ -676,11 +731,19 @@ pub(super) fn assert_kept_owners_name_their_elements_but(
             }
         }
         match (&*previous.location(), &*owner.location()) {
-            (WordOwnerLocation::Paragraph(a), WordOwnerLocation::Paragraph(b)) => same(
-                old_read.elements.paragraphs.get(&key(a)),
-                new_read.elements.paragraphs.get(&key(b)),
-                "paragraph",
-            ),
+            (WordOwnerLocation::Paragraph(a), WordOwnerLocation::Paragraph(b)) => {
+                let (old, new) = (
+                    old_read.elements.paragraphs.get(&key(a)),
+                    new_read.elements.paragraphs.get(&key(b)),
+                );
+                let gained_an_id = answered.contains(&key(b))
+                    && old
+                        .zip(new)
+                        .is_some_and(|(old, new)| gains_its_paragraph_id(old, new));
+                if !gained_an_id {
+                    same(old, new, "paragraph");
+                }
+            }
             (WordOwnerLocation::Table(a), WordOwnerLocation::Table(b)) => same(
                 old_read.elements.items.get(&key(a)),
                 new_read.elements.items.get(&key(b)),
