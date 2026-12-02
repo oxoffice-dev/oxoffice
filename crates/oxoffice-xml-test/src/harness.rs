@@ -192,12 +192,25 @@ fn names(entry: &HashMap<String, String>, input: &str) -> bool {
         .map_or(entry["input"] == input, |end| input.ends_with(end))
 }
 
-/// Runs `run` on each input and on each of its writings, and fails on a
-/// difference `known_list` does not hold, on one of its entries that did not
-/// happen (one for a kind of inputs only when `full`), or on a writing that
-/// changed no input. Prints the originals' own failures and every
-/// difference, tab-separated, for `--nocapture`.
+/// [`check_writings_in`] with each input in every writing.
 pub fn check_writings(known: &Path, inputs: Vec<Input>, full: bool, run: &Operations, save: &Save) {
+    let every = |_: usize| Writing::ALL.to_vec();
+    check_writings_in(known, inputs, &every, full, run, save);
+}
+
+/// Runs `run` on each input and on each of the writings `writings` gives for
+/// its index, and fails on a difference `known` does not hold, on one of its
+/// entries that did not happen (one for a kind of inputs only when `full`),
+/// or on a writing that changed no input. Prints the originals' own failures
+/// and every difference, tab-separated, for `--nocapture`.
+pub fn check_writings_in(
+    known: &Path,
+    inputs: Vec<Input>,
+    writings: &dyn Fn(usize) -> Vec<Writing>,
+    full: bool,
+    run: &Operations,
+    save: &Save,
+) {
     let originals = in_parallel(&inputs, |(_, bytes)| {
         let parts = package_parts(bytes).expect("an input is a package");
         (run(bytes), changed_by_save(&parts, save, bytes))
@@ -210,7 +223,11 @@ pub fn check_writings(known: &Path, inputs: Vec<Input>, full: bool, run: &Operat
         }
     }
     let cases: Vec<(usize, Writing)> = (0..inputs.len())
-        .flat_map(|index| Writing::ALL.map(|writing| (index, writing)))
+        .flat_map(|index| {
+            writings(index)
+                .into_iter()
+                .map(move |writing| (index, writing))
+        })
         .collect();
     let results = in_parallel(&cases, |&(index, writing)| {
         let (original, on_original) = originals[index].as_ref().expect("checked above");
@@ -269,7 +286,9 @@ pub fn check_writings(known: &Path, inputs: Vec<Input>, full: bool, run: &Operat
         }
     }
     for (entry, _) in known.iter().zip(&matched).filter(|(_, matched)| !**matched) {
-        let ran = inputs.iter().any(|(name, _)| names(entry, name));
+        let ran = cases.iter().any(|&(index, writing)| {
+            names(entry, &inputs[index].0) && entry["writing"] == writing.name()
+        });
         // An entry of this kind of input that the full run never takes.
         let kind = |name: &str| name.rsplit('.').next().unwrap_or_default().to_owned();
         let ours = inputs

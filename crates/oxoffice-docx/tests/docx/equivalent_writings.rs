@@ -1,11 +1,12 @@
 //! Equivalent writings of a Word document give the same result: open,
 //! validate, story texts, Markdown, save, an edit per story, compare, accept
 //! and reject (`specs/2026-11-25-equivalent-xml-writings.md`). Pull requests
-//! run the producer shapes and two copies; `OXOFFICE_WORKFLOWS=full` adds the
-//! small thesis and every copy but the long and thesis ones.
+//! run the producer shapes and two copies in every writing;
+//! `OXOFFICE_WORKFLOWS=full` adds the small thesis and every copy but the
+//! long and thesis ones, each in three writings ([`writings_of`]).
 
 use oxoffice_docx::{Document, StoryKind, StoryParagraph, validate_document_bytes};
-use oxoffice_xml_test::harness::{Input, Outcome, attempt, check_writings};
+use oxoffice_xml_test::harness::{Input, Outcome, attempt, check_writings_in};
 use oxoffice_xml_test::{Writing, canonical, package_parts, rewrite_package, write_package};
 
 use crate::support::{
@@ -86,22 +87,44 @@ fn producer_shapes() -> Vec<u8> {
     write_package(&parts.collect::<Vec<_>>())
 }
 
+/// Whether the full checks leave a corpus copy out: a long one repeats its
+/// family at minutes a writing, and the small thesis keeps the landmarks of
+/// the thesis copies.
+fn costly(path: &str) -> bool {
+    path.contains("/long-") || path.ends_with("/thesis.docx")
+}
+
 fn inputs() -> Vec<Input> {
     let mut inputs = vec![("built/producer-shapes.docx".into(), producer_shapes())];
-    // The small thesis costs a fifth of the walk: the full checks run it, a
-    // pull request does not (the producer shapes hold its table of contents).
+    // A pull request does not run the small thesis: the producer shapes hold
+    // its table of contents.
     if every_copy() {
         inputs.push(("built/small-thesis.docx".into(), small_thesis()));
     }
-    for file in corpus_files("docx") {
-        // A long copy repeats its family at minutes a writing; the small
-        // thesis keeps the landmarks of the thesis copies, a fifth of the rest.
-        let costly = file.path.contains("/long-") || file.path.ends_with("/thesis.docx");
-        if (every_copy() && !costly) || SAMPLE.contains(&file.path.as_str()) {
+    let mut files = corpus_files("docx");
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    for file in files {
+        if (every_copy() && !costly(&file.path)) || SAMPLE.contains(&file.path.as_str()) {
             inputs.push((file.path.clone(), file.bytes()));
         }
     }
     inputs
+}
+
+/// The writings the walk tries input `index`, `name`, in. What a pull
+/// request runs: all of them. Every other input of the full checks: other
+/// prefixes, whose differences so far depended on the document, and two of
+/// the eight others, taken in turn. Those met every document or none, but
+/// for one shape of `tag-spacing` that other prefixes met too
+/// (`specs/2026-11-25-full-checks-on-demand.md`, 2026-12-02).
+fn writings_of(index: usize, name: &str) -> Vec<Writing> {
+    if name == "built/producer-shapes.docx" || SAMPLE.contains(&name) {
+        return Writing::ALL.to_vec();
+    }
+    let others = Writing::ALL.map(|writing| (writing != Writing::OtherPrefixes).then_some(writing));
+    let others = others.into_iter().flatten().collect::<Vec<_>>();
+    let at = |step: usize| others[(index + step) % others.len()];
+    vec![Writing::OtherPrefixes, at(0), at(3)]
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -254,13 +277,40 @@ fn run(bytes: &[u8]) -> Outcome {
 
 #[test]
 fn every_equivalent_writing_of_a_document_gives_the_same_result() {
-    check_writings(
+    let inputs = inputs();
+    let names = inputs.iter().map(|(name, _)| name.clone());
+    let names = names.collect::<Vec<_>>();
+    check_writings_in(
         &corpus_root().join("writings-known.toml"),
-        inputs(),
+        inputs,
+        &|index| writings_of(index, &names[index]),
         every_copy(),
         &run,
         &save,
     );
+}
+
+// The full checks try each copy in three writings: a corpus that grows or
+// loses a file keeps every writing on the copies of each main producer.
+#[test]
+fn the_full_checks_try_every_writing_on_the_copies_of_each_producer() {
+    let mut names = corpus_files("docx")
+        .into_iter()
+        .map(|file| file.path)
+        .filter(|path| !costly(path))
+        .collect::<Vec<_>>();
+    names.sort();
+    for producer in ["authored/", "google/", "libreoffice/", "word/"] {
+        // After the two built inputs.
+        let copies = names.iter().enumerate().map(|(at, name)| (at + 2, name));
+        let tried = copies
+            .filter(|(_, name)| name.starts_with(producer))
+            .flat_map(|(index, name)| writings_of(index, name))
+            .collect::<Vec<_>>();
+        for writing in Writing::ALL {
+            assert!(tried.contains(&writing), "{producer} {writing:?}");
+        }
+    }
 }
 
 /// `bytes` compared with `edited`, then accepted and rejected: each gives its
