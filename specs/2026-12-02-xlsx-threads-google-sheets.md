@@ -42,6 +42,12 @@ of what was tried are in #878):
   sheet. Excel keeps an entry whose person is unknown, or has an empty name,
   with `personId` all zeros and no person: its own form for "nobody". A reply
   without a date is kept.
+- Google cuts a text at every line that is only `------` or `======`, whatever
+  follows; not when a space comes first. It takes the date from the first
+  bracket of the line: `Jane (QA) Doe` keeps its name but gets the time of the
+  import as its date. A date in the future becomes now.
+- Several `======` blocks in one note are several threads on that cell. An
+  ordinary note becomes a thread when Google saves.
 
 ## Decision
 
@@ -53,12 +59,18 @@ touches keeps its bytes. An entry the old copy already had keeps its `ID#`
 line; oxoffice makes no id. An entry without a known author is written
 `tc={id}`, as Google does; one without a date takes the date before it.
 
+In the copy only (the thread keeps the text and name as given), a line of a
+text that is only `------` or `======` takes one leading space, and the
+brackets of a name are written with their look-alikes `❨` and `❩`. Reading
+undoes both.
+
 **Read.** A note whose text is in Google's form reads as a thread: authors,
 dates (as `dT` is written), replies. `======` opens the text; an entry is an
 optional `ID#` line, then a line that ends with four spaces and a date between
 brackets (the last one of the line, so names may have brackets), then its
 text. A `------` or `======` line separates two entries only when an entry
-follows it; otherwise it is text. A note that does not match stays a note, word
+follows it; otherwise it is text. Several blocks on one cell read as one thread,
+by date, since a cell has one comment in oxoffice as in Excel. A note that does not match stays a note, word
 for word. `tc={GUID}` is nobody (`None`), and the notice of Excel (recognised
 by its link, not by its language) is taken apart into its comments, nobody's
 and without a date of their own.
@@ -84,6 +96,10 @@ still that note. Rows, columns and sort move comments by their cell and need
 nothing. When the last comment of a sheet goes, so does the private part Google
 hangs on the comments (`commentsmeta0`), which nothing would relate to.
 
+**Google's private data** (`commentsmeta0`, `xl/metadata`, the round-trip
+signatures) is kept as it is. Tried both ways on files replaced in place in
+Drive; see Learnings.
+
 **Not done**: converting every Google thread of a workbook at once; matching
 the authors of a thread Google saved with those of an older file.
 
@@ -102,6 +118,23 @@ One pull request: Rust, CLI, Python, the help texts, the limitation.
 4. Checks in Excel and Google Sheets, with the files replaced in place in
    Drive: comments answered, rows and columns inserted and deleted, sort,
    sheets added, renamed and removed.
+
+## Learnings
+
+- Threads that lose their cell in Google (#878) were not reproduced. The files
+  were commented and saved by Google, changed by oxoffice and written back over
+  the same Drive file. Changes: rows and a column inserted, a row deleted, a
+  sort, a sheet renamed, one added, one removed, a cell edited, a reply, a new
+  thread. Every comment was on its cell, and the threads of the deleted row and
+  sheet were gone from the panel.
+- The same held with the private data removed, but an untouched thread then
+  lost the account of its author (the picture, and "from an imported document"
+  shown instead). Stale private data did not win over the notes that changed.
+  So it is kept.
+- Excel kept the threads taken up from Google as threads, with authors and
+  replies, after a save.
+- A file changed by oxoffice then saved by Google again reads back the same,
+  with the dash line in a text and the brackets of a name.
 
 ## Links
 
