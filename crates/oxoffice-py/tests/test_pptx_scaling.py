@@ -560,10 +560,11 @@ WHOLE_DECK = {
     "Presentation.replace_text": "searches every slide",
     "Presentation.replace_all": "searches every slide",
     "Presentation.refresh_autofit": "lays out every text frame",
+    "Presentation.convert_comments": "converts the comments of every slide",
     "SlideTransition.apply_to_all": "applies to every slide",
 }
 # Public methods that change nothing in the deck.
-READS = {"Presentation.export_html", "Presentation.export_markdown", "Presentation.fit_report", "Presentation.save", "Presentation.save_encrypted",
+READS = {"Presentation.compatibility_report", "Presentation.export_html", "Presentation.export_markdown", "Presentation.fit_report", "Presentation.save", "Presentation.save_encrypted",
          "Presentation.save_html", "Presentation.save_markdown", "Presentation.save_odp", "Presentation.text_layout",
          "Presentation.validate", "Presentation.verify_signatures", "Slide.extract_media", "Shape.effective_geometry",
          "Table.cell", "ThemeColors.keys", "TextStyleList.level", "CustomProperties.get", "SlideLayoutCollection.index",

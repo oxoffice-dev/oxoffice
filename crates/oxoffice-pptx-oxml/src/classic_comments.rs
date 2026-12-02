@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use oxoffice_core::OxmlError;
 use oxoffice_core::xml::{escape_attribute_value, escape_text, reject_non_xml_characters};
+use oxoffice_core::xml_reader::Reader;
 use oxoffice_core::xml_text::read_element_text;
-use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::comments::{
@@ -137,7 +137,7 @@ fn classic_text_and_position(xml: &[u8]) -> Result<(String, (i64, i64))> {
                 if depth == 1 && local_name(start.name().as_ref()) == b"pos" {
                     for attribute in start.attributes() {
                         let attribute = attribute?;
-                        let value = std::str::from_utf8(&attribute.value)?
+                        let value = oxoffice_core::xml::attribute_text(&attribute)?
                             .parse::<i64>()
                             .map_err(|_| invalid("classic comment position is not an integer"))?;
                         match attribute.key.as_ref() {

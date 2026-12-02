@@ -322,7 +322,7 @@ impl Comment {
         let mut x = None;
         let mut y = None;
         for attribute in start.attributes().flatten() {
-            let value = std::str::from_utf8(&attribute.value)
+            let value = oxoffice_core::xml::attribute_text(&attribute)
                 .ok()?
                 .parse::<i64>()
                 .ok();
@@ -1961,7 +1961,8 @@ impl ClassicList {
         match &self.self_closed {
             Some((span, name)) => {
                 let tag = &xml[span.clone()];
-                let open = tag[..tag.len() - 2].trim_ascii_end();
+                let open = oxoffice_core::xml_element::element_span(tag)
+                    .map_or(tag, |element| &tag[..element.attributes_end()]);
                 let mut rewritten = Vec::with_capacity(tag.len() + fragment.len() + name.len() + 3);
                 rewritten.extend_from_slice(open);
                 rewritten.push(b'>');
@@ -2371,14 +2372,12 @@ fn classic_elements(
                         // empty element: a list holds nothing yet, and a
                         // child goes before its end tag. A self-closed root
                         // is an empty list too, rewritten open to take one.
-                        let raw = &xml[before..insert_at];
-                        if raw.ends_with(b"/>") {
-                            self_closed = Some((before..insert_at, start.name().as_ref().to_vec()));
-                        } else {
-                            insert_at = before
-                                + raw.windows(2).rposition(|pair| pair == b"</").ok_or_else(
-                                    || invalid("classic comment list root has no end tag".into()),
-                                )?;
+                        match reader.empty_end_tag_position() {
+                            Some(end_tag) => insert_at = end_tag as usize,
+                            None => {
+                                self_closed =
+                                    Some((before..insert_at, start.name().as_ref().to_vec()))
+                            }
                         }
                         continue;
                     }

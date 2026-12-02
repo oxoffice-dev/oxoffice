@@ -4,7 +4,7 @@
 //! Every item was checked in that consumer: a deck holding it was opened
 //! there and compared (see the corpus README, "Opened in Google Slides").
 
-use quick_xml::NsReader;
+use oxoffice_core::xml_reader::NsReader;
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 
