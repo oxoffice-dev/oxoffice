@@ -1,0 +1,142 @@
+# Testing
+
+The test switches and the suites that need more than `cargo test`. The everyday
+loop is in [DEVELOPMENT.md](DEVELOPMENT.md#inner-loop), what runs where in
+[CI.md](CI.md).
+
+## Test switches
+
+Environment variables the tests read. CI: `PR` is a pull request, `main` a
+push to main or a dispatch (both run the same jobs), `full` the full checks
+(`full-checks.yml`); `-` is never set in CI.
+
+| Variable | What it does | Values | CI |
+|---|---|---|---|
+| `OXOFFICE_RENDER` | Which corpus files the render tests check against the baselines | `off`, `subset` (no `long-*` files), `full`; unset skips locally and fails under CI | PR, main: `subset` on Linux, `off` elsewhere; full: `full` |
+| `OXOFFICE_RENDER_UPDATE` | Rewrites the render baselines that moved, over the whole corpus | the reason of the update (required) | - |
+| `OXOFFICE_WORKFLOWS` | Workflow, writings and snapshot tests read every producer's copy, not one each | `full` | full only (PR and main run the sample) |
+| `OXOFFICE_SCALING` | Which timed calls the scaling tests run (needs a wheel without debug assertions) | `quick` (one set per area), `full` (every call); unset checks only that every call is timed | PR, main: `quick`; full: `full` |
+| `OXOFFICE_SHARD` | Runs one shard of the Python tests (`conftest.py`) | `I/N` | PR, main: `N/4` per shard job |
+| `OXOFFICE_SNAPSHOTS_UPDATE` | Rewrites the CLI and deck snapshots a run reads; refused under CI; add `OXOFFICE_WORKFLOWS=full` to read them all | `1` | - |
+| `OXOFFICE_EXCEL_ANSWERS` | xlsx `rows_columns` test: reads the folder of Excel's answers | a folder | - |
+| `OXOFFICE_WRITE_TABLE` | xlsx `rows_columns` and `sheet_ops` tests: rewrite their table (with the answers) | any value | - |
+| `OXOFFICE_SHOW_TABLE` | xlsx `autofit` test: prints what each case gives | any value | - |
+| `OXOFFICE_GRID_CELL` | docx `block_locations` grid: lists the cells or runs one (`scripts/test_cover/`) | `list`, a cell index | - |
+
+## Scaling tests
+
+`crates/oxoffice-py/tests/test_{docx,pptx}_scaling.py` time every public
+mutating call in a document of N paragraphs and in one of 16N (a deck of N
+slides and one of 4N, or 16N for the calls that insert or move a slide
+before the others). `test_xlsx_scaling.py` times the reads of a workbook
+(bulk reads, the first read, single cells) and single-cell writes and style
+edits at N and 4N rows and cell styles: a read costs its cells, an edit its
+rows. The bodies of the Word documents carry the
+identifiers Word writes on every paragraph, run and row, so that each call
+takes the route a saved body takes. They need a build without debug assertions: debug builds
+check every edit against a copy of the whole document, so every call grows
+with it.
+
+```bash
+maturin build --profile scaling -m crates/oxoffice-py/Cargo.toml -o dist
+pip install --force-reinstall dist/*.whl
+OXOFFICE_SCALING=quick pytest crates/oxoffice-py/tests   # the QUICK sets (ci.yml)
+OXOFFICE_SCALING=full pytest crates/oxoffice-py/tests    # every call (full-checks.yml)
+```
+
+Without `OXOFFICE_SCALING`, only the check that every mutating call is timed
+runs, and every timed docx call is made once, untimed, on a small document,
+which is then saved and opened again (by the class matrix of
+`test_docx_tracked_changes.py` for the calls it names, by
+`test_every_timed_call_runs_once` for the others): on a debug build that puts
+each of them under the whole-document cross-checks.
+A docx call of `GROWING` is a strict xfail tied to its issue: when a fix
+makes it flat, the XPASS fails the run until the call leaves the set. A call
+outside the band it is expected in (under 2.5 times, or 1.5 to 24 times for a
+docx call of `GROWING`) is measured again, so that a load spike on a runner
+neither fails a flat call nor reads as a fix.
+
+The formula evaluator has its own scaling check, chains of a million formulas
+calculated in both directions (`#[ignore]`d in the unit tests, which run a chain
+of 100,000 read from its far end): `cargo test --release -p oxoffice-xlsx-calc
+-- --ignored`.
+
+## Render tests
+
+The `render` modules of the docx and pptx test binaries render every file
+of the corpus as `convert` and `render` do, with the bundled fonts, and
+check two things (see [the spec](../specs/2026-11-21-render-fidelity.md)).
+What they share (the PDF reader, the hashes, the baseline files and the
+checks) lives in the dev-only crate `oxoffice-render-test`.
+
+- **Invariants**, read from the PDF and the page images: page sizes in the
+  order of the sections (one page of the slide size per slide), no page
+  with only its header and footer, every word drawn and inside its page (a
+  slide's words on its own page), no empty-box glyph, no text over text,
+  every picture and table border drawn, no diagnostic but those known to
+  change nothing drawn. What fails today is listed in
+  `tests/render/known.toml` with its issue, and an entry fails the test once
+  its file passes, or, for a whole-document entry, once its finding
+  changes.
+- **The baseline**: one file per corpus file under `tests/render/baseline/`
+  with a hash per page of the pixels and of the PDF. The render is the same
+  bytes on Linux, macOS and Windows, so any change fails the test. A pull
+  request that changes the render on purpose rewrites the baselines, in a
+  commit of its own that says what changed:
+
+```bash
+OXOFFICE_RENDER=subset cargo test --profile ci -p oxoffice-docx --test docx render   # check
+OXOFFICE_RENDER_UPDATE="<reason>" cargo test --profile ci -p oxoffice-docx --test docx render
+# the same with -p oxoffice-pptx --test pptx for the decks
+```
+
+`OXOFFICE_RENDER` (values in [Test switches](#test-switches)): unset, the
+tests over the corpus skip, except under CI, where they fail: CI says which
+set it runs. The tests of the checks
+themselves, on a few built documents and corpus files, always run. The
+update always renders the whole corpus and only rewrites the files that
+moved.
+
+**Workbook render.** The `render` module of the xlsx test binary
+(`crates/oxoffice-xlsx/tests/xlsx/render.rs`) renders the corpus the same way
+and also compares each file with the PDF Excel for Mac exported from it
+(`tests/render/references/excel/`, listed by `tests/render/references.toml`):
+the pages and their sizes, then the grid (the distinct x and y of every rule and
+fill) of each page. Known failures are in `tests/render/known-xlsx.toml`, a
+block for each piece of the series; the baselines are
+`tests/render/baseline/<producer>/<name>.xlsx.json`. The header and footer
+codes `&D` and `&T` print the workbook's modified date, so the render is the
+same bytes on any day.
+
+**Deck text layout.** Tools check whether text fits its frame from
+`Presentation::text_layout_deterministic`, at the frame's width and at 95 %
+of it. Every frame of the training and pitch decks is pinned in
+`crates/oxoffice-pptx/tests/snapshots/text-layout/` (lines, text height,
+overflow, at both widths). A change that moves them rewrites those files
+(`OXOFFICE_SNAPSHOTS_UPDATE=1 cargo test --profile ci -p oxoffice-pptx
+--test pptx text_layout`) and its title says so, ending in `, deck text
+layout moves`: the changelog prints the squash titles only, and it tells
+the tools whose fit checks may change.
+
+## Writings tests
+
+The `equivalent_writings` modules of the docx, pptx and xlsx test binaries write
+each input again the way another producer may write the same XML (an empty
+element with an end tag or self-closed, other prefixes, the default
+namespace, indentation, attribute order, quotes and spacing, character
+references), prove each rewrite says the same through a canonical form, and
+check that open, validate, the text read, a save, an edit and (Word) a
+comparison with accept and reject give what they give on the original (see
+[the spec](../specs/2026-11-25-equivalent-xml-writings.md)). Pull requests
+run a sample, `OXOFFICE_WORKFLOWS=full` every corpus copy but the long Word
+ones and the thesis copies.
+A difference known today is listed in `tests/corpus/writings-known.toml`,
+strict like every known failure. Code that needs where an element's content
+or end tag is reads it with `oxoffice_core::xml_element`, never by searching
+for `</name>`, and where a tag or its attributes end with
+`xml_element::start_tag`, never by taking `/>` as its close:
+`crates/oxoffice-core/tests/xml_element.rs` refuses both in `crates/*/src`
+(an element written `<x></x>` has no `/>`). A reader of a document part goes
+through `oxoffice_core::xml_reader`, which reads `<x></x>` as `<x/>`; the
+same file refuses a quick-xml reader in the crates that read them.
+`--nocapture` prints every finding.

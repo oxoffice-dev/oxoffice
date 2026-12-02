@@ -5,11 +5,18 @@ read, edit and are made new), with a Rust API, one `oxoffice` CLI and one
 `oxoffice` Python package as equals.
 A friendly fork of rdocx, see [NOTICE](NOTICE).
 
-## Read first
+## Read when the task needs it
+
+Not all of it, and not again in the same session: `grep '^#'` the page, then
+read the section.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, dependency rule,
   model conventions, what is deliberately wrong.
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): the loop, commits, commands.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): the loop, reviews, issues,
+  commands.
+- [docs/TESTING.md](docs/TESTING.md): test switches, scaling, render and
+  writings tests. [docs/CI.md](docs/CI.md): the workflows.
+  [docs/JAVASCRIPT.md](docs/JAVASCRIPT.md): the npm package and the demo.
 - [specs/README.md](specs/README.md): when and how to write a spec.
 - Roadmap: the open issues labelled `roadmap`, one per workstream; the
   principles are in
@@ -61,6 +68,18 @@ A friendly fork of rdocx, see [NOTICE](NOTICE).
     (`S1`-`S4`), an area, a size (`size: XS`-`XL`) and a "Seen with"
     line. See
     [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#issues-and-fixes).
+
+## Spend few tokens
+
+Every call reads the whole conversation again: its length, times the number
+of calls, is the cost of a session.
+
+- One session per pull request or topic. A new topic starts a new session,
+  from a short written handover.
+- Exploring (more than about five files, a log, a long output) goes to a
+  subagent that returns the conclusion with `file:line`, not the text.
+- Find the item first (`grep -n 'fn name'`), read its lines once, and keep
+  command output short (`tail`, `grep`, `-q`).
 
 ## Commands
 

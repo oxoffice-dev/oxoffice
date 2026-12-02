@@ -1,0 +1,300 @@
+//! Differences of writing that are no change, and held paragraphs whose change is refused.
+
+use super::*;
+
+/// A document with one paragraph per id of `links`, each a hyperlink through
+/// that relationship id, the last one followed by the text `tail`, and one
+/// relationship to `address` per distinct id.
+fn doc_with_links(links: &[&str], address: &str, tail: &str) -> Document {
+    let body = links
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            format!(
+                r#"<w:p><w:hyperlink xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{id}"><w:r><w:t>site {index}</w:t></w:r></w:hyperlink>{}</w:p>"#,
+                if index + 1 == links.len() && !tail.is_empty() {
+                    format!(r#"<w:r><w:t xml:space="preserve">{tail}</w:t></w:r>"#)
+                } else {
+                    String::new()
+                }
+            )
+        })
+        .collect::<String>();
+    let mut doc = doc_with_body(&body);
+    let mut package =
+        oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(doc.to_bytes().unwrap()))
+            .unwrap();
+    let relationships = package.get_or_create_part_rels("/word/document.xml");
+    let mut ids = links.to_vec();
+    ids.dedup();
+    for id in ids {
+        relationships.items.push(oxoffice_opc::Relationship {
+            id: id.to_owned(),
+            rel_type:
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+                    .to_owned(),
+            target: address.to_owned(),
+            target_mode: Some("External".to_owned()),
+        });
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    Document::from_bytes(&out.into_inner()).unwrap()
+}
+
+#[test]
+fn links_reaching_one_address_through_other_relationships_are_no_change() {
+    const SITE: &str = "https://example.com/";
+    for (original, edited) in [
+        (
+            &["rIdShared", "rIdShared"][..],
+            &["rIdShared", "rIdOther"][..],
+        ),
+        (&["rIdA", "rIdB"][..], &["rIdC", "rIdC"][..]),
+    ] {
+        let mut doc = redline(
+            doc_with_links(original, SITE, ""),
+            &doc_with_links(edited, SITE, ""),
+        );
+        assert_eq!(kinds(&doc), [], "{original:?} against {edited:?}");
+        let urls = |doc: &Document| {
+            doc.links()
+                .into_iter()
+                .map(|link| link.url)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(urls(&doc), [Some(SITE.to_owned()), Some(SITE.to_owned())]);
+        assert_eq!(urls(&accepted(&mut doc)), urls(&rejected(&mut doc)));
+    }
+}
+
+// ---- Comparing editors' files ----
+// A comparison of the corpus report costs seconds in a debug build, so these
+// tests compare once and read the redline back through its resolved copy.
+
+#[test]
+fn a_held_paragraph_whose_dropped_value_changed_keeps_the_refusal() {
+    // Automatic spacing turned from on to off: the held paragraph changed,
+    // and the comparison may not replace it.
+    let body = |value: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Term.</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:beforeAutospacing="{}"/></w:pPr><w:r><w:t xml:space="preserve">Kept </w:t></w:r>"#,
+                r#"<w:ins w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:t>clause.</w:t></w:r></w:ins></w:p>"#,
+            ),
+            value
+        ))
+    };
+    let mut original = body("on");
+    let error = original.compare(&body("0"), AUTHOR, DATE).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("holds an existing tracked revision"),
+        "{error}"
+    );
+    // Two spellings of on are the same value: the held paragraph is unchanged.
+    let mut original = body("on");
+    original.compare(&body("1"), AUTHOR, DATE).unwrap();
+    // A value the reader drops by design: the residual keeps it.
+    let body = |properties: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Term.</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{}</w:pPr><w:r><w:t xml:space="preserve">Kept </w:t></w:r>"#,
+                r#"<w:ins w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:t>clause.</w:t></w:r></w:ins></w:p>"#,
+            ),
+            properties
+        ))
+    };
+    let mut original = body(r#"<w:jc w:val="bogus"/>"#);
+    let error = original.compare(&body(""), AUTHOR, DATE).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("holds an existing tracked revision"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_held_paragraph_whose_blank_math_text_changed_keeps_the_refusal() {
+    // Blank text is content in a math run: the held paragraph changed, and
+    // the comparison may not replace it.
+    let body = |text: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:p><w:ins w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z">"#,
+                r#"<w:r><w:t>Area </w:t></w:r></w:ins>"#,
+                r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+                r#"<m:r><m:t xml:space="preserve">{}</m:t></m:r></m:oMath></w:p>"#,
+            ),
+            text
+        ))
+    };
+    let mut original = body(" ");
+    let error = original.compare(&body("  "), AUTHOR, DATE).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("holds an existing tracked revision"),
+        "{error}"
+    );
+}
+
+// ---- LibreOffice files and final tables ----
+
+// A textless run whose properties are written `<w:rPr></w:rPr>`, as
+// LibreOffice writes its empty paragraphs, reads as the run the model writes
+// back.
+#[test]
+fn an_empty_run_written_by_libreoffice_does_not_block_the_comparison() {
+    let body = r#"<w:p><w:r><w:t>first</w:t></w:r></w:p><w:p><w:pPr><w:rPr></w:rPr></w:pPr><w:r><w:rPr></w:rPr></w:r></w:p>"#;
+    let mut edited = doc_with_body(body);
+    edited.add_paragraph("added");
+    let mut doc = redline(doc_with_body(body), &edited);
+    assert!(
+        kinds(&doc)
+            .iter()
+            .all(|kind| *kind == RevisionKind::Insertion),
+        "only the added paragraph is a change: {:?}",
+        kinds(&doc)
+    );
+    assert_eq!(texts(&accepted(&mut doc)), ["first", "", "added"]);
+}
+
+// LibreOffice writes `<w:rPr></w:rPr>` on its runs, here on the run that
+// closes its table of contents in the paragraph after the entries: it reads
+// as `<w:rPr/>`, which carries no formatting, so the field's end keeps its
+// place among the run's children.
+#[test]
+fn a_field_closed_by_a_run_with_empty_properties_does_not_block_the_comparison() {
+    let body = concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="TOC1"/><w:rPr></w:rPr></w:pPr>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"></w:fldChar></w:r>"#,
+        r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:instrText xml:space="preserve"> TOC \z \o &quot;1-3&quot; \u \h</w:instrText></w:r>"#,
+        r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:hyperlink w:anchor="_Toc217000001">"#,
+        r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:fldChar w:fldCharType="begin"></w:fldChar></w:r>"#,
+        r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:instrText xml:space="preserve">PAGEREF _Toc217000001 \h</w:instrText></w:r>"#,
+        r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:t>1</w:t><w:tab/><w:t>Introduction</w:t><w:tab/><w:t>1</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:hyperlink></w:p>"#,
+        r#"<w:p><w:pPr><w:rPr></w:rPr></w:pPr><w:r><w:rPr></w:rPr></w:r>"#,
+        r#"<w:r><w:rPr></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    for spelling in [
+        "<w:rPr></w:rPr>",
+        "<w:rPr>\n</w:rPr>",
+        "<w:rPr><w:rFonts/></w:rPr>",
+    ] {
+        let body = body.replace("<w:rPr></w:rPr>", spelling);
+        let original = texts(&doc_with_body(&body));
+        let mut edited = doc_with_body(&body);
+        edited.add_paragraph("Added");
+        let edited = reopen(&mut edited);
+        let mut doc = redline(doc_with_body(&body), &edited);
+        assert_eq!(revision_texts(&doc, RevisionKind::Insertion), ["Added"]);
+        assert!(
+            !kinds(&doc).contains(&RevisionKind::Deletion),
+            "{:?}",
+            kinds(&doc)
+        );
+        let mut expected = original.clone();
+        expected.push("Added".to_owned());
+        assert_eq!(texts(&accepted(&mut doc)), expected);
+        assert_eq!(texts(&rejected(&mut doc)), original);
+    }
+}
+
+// Google Docs writes `<w:tcPr/>` in every cell and LibreOffice
+// `<w:trPr></w:trPr>` in every row: empty properties are no formatting.
+#[test]
+fn empty_row_and_cell_properties_compare_as_no_formatting() {
+    let table = |row: &str, cell: &str| {
+        doc_with_body(&format!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr>{row}<w:tc>{cell}<w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"#
+        ))
+    };
+    for (original, edited) in [
+        (table("<w:trPr/>", "<w:tcPr/>"), table("", "")),
+        (
+            table("", ""),
+            table("<w:trPr></w:trPr>", "<w:tcPr></w:tcPr>"),
+        ),
+    ] {
+        let mut doc = original;
+        let diagnostics = doc.compare(&edited, AUTHOR, DATE).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(doc.revisions().is_empty());
+    }
+}
+
+// ---- Equations ----
+
+const MATH_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+
+/// The main story as saved.
+pub(super) fn main_xml(doc: &mut Document) -> String {
+    let bytes = doc.to_bytes().expect("document saves");
+    String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
+        .expect("main part is UTF-8")
+}
+
+/// The text of every `m:t` of the main story, in order.
+fn math_texts(doc: &mut Document) -> Vec<String> {
+    main_xml(doc)
+        .split("<m:t")
+        .skip(1)
+        .filter(|rest| rest.starts_with(['>', ' ']))
+        .map(|rest| {
+            let content = &rest[rest.find('>').map_or(rest.len(), |end| end + 1)..];
+            content
+                .split("</m:t>")
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+// Empty paragraph properties that hold only an attribute, then an equation
+// at the same run boundary: the equation still reads as itself once the
+// comparison's check leaves those properties out.
+#[test]
+fn an_equation_after_empty_paragraph_properties_is_no_change() {
+    let body = format!(
+        concat!(
+            r#"<w:p><w:pPr xmlns:x="urn:x" x:a="1"/><m:oMath xmlns:m="{}"><m:f><m:fPr><m:ctrlPr><w:rPr><w:i/></w:rPr></m:ctrlPr></m:fPr>"#,
+            r#"<m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p>"#,
+            r#"<w:p><w:r><w:t>small</w:t></w:r></w:p>"#,
+        ),
+        MATH_NS
+    );
+    let mut edited = doc_with_body(&body);
+    assert_eq!(edited.replace_all(&HashMap::from([("small", "large")])), 1);
+    let edited = reopen(&mut edited);
+    let mut doc = redline(doc_with_body(&body), &edited);
+    assert_eq!(revision_texts(&doc, RevisionKind::Deletion), ["small"]);
+    assert_eq!(math_texts(&mut accepted(&mut doc)), ["1", "2"]);
+}
+
+#[test]
+fn a_comparison_tracks_a_break_that_only_changes_where_its_text_restarts() {
+    // The clear is part of the break: a break that starts clearing the
+    // floats is a change, as a page break replacing a line break is.
+    let body = |br: &str| {
+        doc_with_body(&format!(
+            "<w:p><w:r><w:t>x</w:t>{br}<w:t>y</w:t></w:r></w:p>"
+        ))
+    };
+    let cleared = r#"<w:br w:type="textWrapping" w:clear="all"/>"#;
+    let doc = redline(body("<w:br/>"), &body(cleared));
+    let xml = doc.part_xml("word/document.xml").unwrap();
+    assert!(xml.contains("<w:delText>x</w:delText><w:br/>"), "{xml}");
+    assert!(xml.contains(&format!("<w:t>x</w:t>{cleared}")), "{xml}");
+    let doc = redline(body(cleared), &body(cleared));
+    let xml = doc.part_xml("word/document.xml").unwrap();
+    assert!(!xml.contains("<w:ins") && !xml.contains("<w:del"), "{xml}");
+}
