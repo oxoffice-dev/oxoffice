@@ -38,6 +38,8 @@ pub enum EditUnit {
     BodyBlocks { slot: usize, count: usize },
     /// The font table model, its part name and its dirty flag.
     FontTable,
+    /// The theme model, its part name and its dirty flag.
+    Theme,
     /// The section properties (`w:sectPr`) of section `index`, in document
     /// order: the one in a body paragraph's properties for an earlier
     /// section, the body's final one for the last. Only that `CT_SectPr`
@@ -161,6 +163,13 @@ struct FontTableCopy {
     dirty: bool,
 }
 
+#[derive(Clone, Debug)]
+struct ThemeCopy {
+    theme: Option<oxoffice_drawing::theme::CT_OfficeStyleSheet>,
+    part_name: Option<String>,
+    dirty: bool,
+}
+
 /// Where a section's properties live in the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SectionOwner {
@@ -223,6 +232,7 @@ pub struct EditUndo {
     /// The endnotes part's bytes before the edit, for its no-op answer.
     endnotes: Option<Option<Vec<u8>>>,
     font_table: Option<FontTableCopy>,
+    theme: Option<ThemeCopy>,
     sections: Vec<SectionCopy>,
     background: Option<BackgroundCopy>,
     scalars: ScalarCopy,
@@ -292,6 +302,7 @@ impl Document {
             body: Vec::new(),
             endnotes: None,
             font_table: None,
+            theme: None,
             sections: Vec::new(),
             background: None,
             scalars: ScalarCopy {
@@ -350,6 +361,13 @@ impl Document {
                         dirty: self.font_table_dirty,
                     });
                 }
+                EditUnit::Theme => {
+                    undo.theme = Some(ThemeCopy {
+                        theme: self.theme.clone(),
+                        part_name: self.theme_part_name.clone(),
+                        dirty: self.theme_dirty,
+                    });
+                }
                 EditUnit::SectionProperties { index } => {
                     if undo.sections.iter().all(|copy| copy.index != *index) {
                         let owner = self.section_owner(*index);
@@ -397,6 +415,7 @@ impl Document {
             section,
             body,
             font_table,
+            theme,
             sections,
             background,
             scalars,
@@ -446,6 +465,11 @@ impl Document {
             self.font_table = copy.font_table;
             self.font_table_part_name = copy.part_name;
             self.font_table_dirty = copy.dirty;
+        }
+        if let Some(copy) = theme {
+            self.theme = copy.theme;
+            self.theme_part_name = copy.part_name;
+            self.theme_dirty = copy.dirty;
         }
         for copy in sections.into_iter().rev() {
             self.restore_section_properties(copy.owner, copy.properties);
@@ -535,6 +559,11 @@ impl Document {
                         EditUnit::FontTable => undo.font_table.as_ref().is_some_and(|copy| {
                             copy.font_table != self.font_table
                                 || copy.part_name != self.font_table_part_name
+                        }),
+                        EditUnit::Theme => undo.theme.as_ref().is_some_and(|copy| {
+                            copy.theme != self.theme
+                                || copy.part_name != self.theme_part_name
+                                || copy.dirty != self.theme_dirty
                         }),
                         EditUnit::SectionProperties { index } => undo
                             .sections
@@ -800,6 +829,7 @@ impl EditUndo {
             body,
             endnotes,
             font_table,
+            theme,
             sections,
             background,
             parts,
@@ -817,6 +847,7 @@ impl EditUndo {
         self.styles = self.styles.take().or(styles);
         self.settings = self.settings.take().or(settings);
         self.font_table = self.font_table.take().or(font_table);
+        self.theme = self.theme.take().or(theme);
         self.background = self.background.take().or(background);
         for copy in sections {
             if self.sections.iter().all(|known| known.index != copy.index) {

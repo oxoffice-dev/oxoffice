@@ -2738,7 +2738,7 @@ impl PyDocument {
 }
 
 impl PyDocument {
-    pub(super) fn ensure_word_authority(&mut self, py: Python<'_>) -> PyResult<()> {
+    pub(crate) fn ensure_word_authority(&mut self, py: Python<'_>) -> PyResult<()> {
         if self.snapshot_scope.is_some() {
             return Ok(());
         }

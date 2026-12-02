@@ -174,6 +174,7 @@ pub use numbering::{ListItemKind, NumberingJournal};
 pub use replace::ReplacementCountMismatch;
 
 mod drawing_xml;
+mod hyperlink_edits_in_place;
 mod identifiers;
 mod main_part;
 mod namespace_replay;
@@ -370,6 +371,7 @@ mod staged_output;
 mod staging;
 use edit_in_place::InPlaceState;
 pub use edit_in_place::{BodyBlocksChange, EditReport, EditUndo, EditUnit};
+pub use hyperlink_edits_in_place::HeadingHyperlinkInPlace;
 pub use story_edits::{BodyBlockMove, MovedBodyBlock};
 mod story_edits;
 mod story_items;

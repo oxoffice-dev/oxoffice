@@ -841,6 +841,45 @@ two-range block publication.
   `record_body_unit_after` (`move_body_block_in_place`), and publish the
   removal and reinsertion halves under one revision (`publish_body_block_move`).
 
+#### As built (amended 2026-12-02, pictures, charts & hyperlinks)
+
+- **Keeping paragraph owners with hyperlinks (`BlocksSplice::keep_paragraph`)**:
+  `BlockRetention::EditedParagraphKeepsItsOwner` now falls back to a 1→1
+  `BlocksSplice` with `keep_paragraph: Some(old_key)` when the old or new
+  direct body paragraph holds hyperlinks (keeping the paragraph's `Owner` and
+  `Properties` states and the document epoch, retiring `Content`, runs and the
+  block's own hyperlink owners, and shifting later body items' `link_base`
+  through `WordBodyItems::replace`).
+- **`Run.add_picture (tracked)`**: `insert_picture_in_block_unchecked` redlines
+  the edited paragraph inside `edit_in_place` via `redline_edited_paragraph`
+  when `tracking` is active, and `PyRun::add_picture` takes the in-place route
+  under tracked sessions too.
+- **`Document.add_picture`**: direct body insertions (`after=None`,
+  `PyStoryItem`, or `PyPicture` checked in its own block via
+  `block_contains_picture`) run `insert_picture_paragraph_in_body` under
+  `EditUnit::BodyBlocks { slot, 0 }` + `EditUnit::Parts` without listing
+  `stories()`, publishing as `BlockRetention::Spliced`.
+- **`Document.add_chart`**: direct body insertions (`after=None` or direct body
+  `PyParagraph`) run `insert_chart_in_body` under `EditUnit::BodyBlocks`,
+  `EditUnit::Parts`, and `EditUnit::Theme` (with journaled
+  `ensure_authored_chart_theme_in_place` and without full-body `to_xml()`),
+  publishing as `BlockRetention::Spliced`.
+- **`Paragraph.add_hyperlink` (+ tracked)**, **`Paragraph.add_internal_hyperlink`**,
+  **`Document.add_heading_hyperlink`**, **`Document.add_hyperlink_to_story`**,
+  and **`Document.remove_hyperlink`**: direct body paragraphs edit in place
+  without cloning the body or calling `story_range_inventory()`/`stories()`.
+  Tracked `Paragraph.add_hyperlink` routes through `edit_body_paragraph_in_place`
+  (writing the styled `HYPERLINK` complex field); untracked external/internal
+  hyperlinks, heading hyperlinks (updating 1 or 2 blocks and refreshing the
+  heading block's cached piece when only a bookmark was added), and
+  `remove_hyperlink_in_block` (pruning unreferenced external hyperlink
+  relationships through the journal) publish with
+  `BlockRetention::EditedParagraphKeepsItsOwner`; `add_hyperlink_to_story` on
+  the body story publishes with `BlockRetention::Spliced`. `Document.add_bookmark`
+  preserves `unsavable_body_edit_cache` and refreshes the cached `WordBlockPiece`
+  of its 1–2 touched body slots so subsequent in-place edits on bookmarked
+  paragraphs stay aligned.
+
 ### What we do not do
 
 - No change to which handles of the touched story retire.

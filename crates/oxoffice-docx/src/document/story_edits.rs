@@ -470,6 +470,156 @@ impl Document {
         result.map(Some)
     }
 
+    /// [`Self::remove_hyperlink`] on a direct body paragraph hyperlink (held by
+    /// `block` at `location`, the `link`-th link of that paragraph and
+    /// `story_link`-th of the body story), in place under one `BodyBlocks` unit
+    /// + `Parts`. Returns `Ok(Some(()))` when removed in place, or `Ok(None)`
+    /// leaving the document unchanged so the caller falls back to
+    /// [`Self::remove_hyperlink`].
+    #[doc(hidden)]
+    pub fn remove_hyperlink_in_block(
+        &mut self,
+        location: &ContentLocation,
+        block: crate::ControlBlock,
+        link: usize,
+        story_link: usize,
+    ) -> Result<Option<()>> {
+        #[cfg(not(debug_assertions))]
+        let _ = story_link;
+        let story = &location.story;
+        if story.kind != StoryKind::Body
+            || story.owner_index != 0
+            || block.owner_index != 0
+            || block.item_index != 0
+            || story.part_name != self.doc_part_name
+            || location.index_path.len() != 1
+            || location.item_kind != StoryItemKind::Paragraph
+            || self.unsavable_body_edit().is_some()
+        {
+            return Ok(None);
+        }
+        let Some(existing) = self.document.body.content.get(block.slot) else {
+            return Ok(None);
+        };
+        if !matches!(existing, BodyContent::Paragraph(_))
+            || self.block_holds_nested_namespace_owner(existing)?
+        {
+            return Ok(None);
+        }
+        let Some(item) = self.framed_body_block_item(
+            block.slot,
+            (StoryKind::Body, 0),
+            block.item_index,
+            location.item_kind,
+        )?
+        else {
+            return Ok(None);
+        };
+        let owners = scan_story_owners(&item.xml, StoryKind::Body)?;
+        let Some(owner) = owners
+            .iter()
+            .find(|owner| owner.kind == StoryKind::Body && owner.owner_index == 0)
+        else {
+            return Ok(None);
+        };
+        let items = scan_story_items(&item.xml, owner, None)?;
+        let scopes =
+            story_namespace_scopes_at(&item.xml, items.iter().map(|item| item.scan.start))?;
+        let Some((_, found)) = ordered_story_link_spans(&item.xml, story, items, &scopes)?
+            .into_iter()
+            .filter(|(holder, _)| holder.index_path == [block.item_index])
+            .nth(link)
+        else {
+            return Ok(None);
+        };
+        let scope = story_namespace_scope_at(&item.xml, found.full.start)?;
+        let styles = self.hyperlink_character_style_ids();
+        let updated = unwrap_story_hyperlink(&item.xml, &found.full, &scope, &styles)?;
+        if updated.len() < item.head.len() + item.tail
+            || updated[..item.head.len()] != item.head[..]
+            || updated[updated.len() - item.tail..] != *item.tail_bytes()
+        {
+            return Ok(None);
+        }
+        let item_scope = story_namespace_scope_at(&item.xml, item.item.start)?;
+        let Some(block_bytes) = super::element_routes_in_place::without_declarations_in_scope(
+            item.block_of(&updated),
+            &item_scope,
+        ) else {
+            return Ok(None);
+        };
+        let Some(parsed) = Self::reparse_body_block(&item.head, item.tail_bytes(), &block_bytes)
+        else {
+            return Ok(None);
+        };
+        if !matches!(parsed, BodyContent::Paragraph(_))
+            || self.block_holds_nested_namespace_owner(&parsed)?
+        {
+            return Ok(None);
+        }
+        let same_declarations = crate::content_control::declares_only_word_extensions(
+            item.block_of(&item.xml),
+            &block_bytes,
+        );
+        let prune_rel = match found.rel_id.as_deref() {
+            Some(old) => {
+                let still_in_block = xml_relationship_ids_in_order(&block_bytes)?
+                    .iter()
+                    .any(|id| id == old);
+                if !still_in_block && self.main_part_relationship_references(old) == 1 {
+                    Some(old.to_owned())
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+        let part = self.doc_part_name.clone();
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.edit_in_place(
+            &[
+                EditUnit::BodyBlocks {
+                    slot: block.slot,
+                    count: 1,
+                },
+                EditUnit::Parts,
+            ],
+            |document| {
+                document.document.body.content[block.slot] = parsed;
+                if let Some(old) = prune_rel.as_deref() {
+                    let removed = document.package.remove_relationships_where(&part, |item| {
+                        item.id == old && item.rel_type == rel_types::HYPERLINK
+                    });
+                    if !removed.is_empty() {
+                        if document
+                            .package
+                            .get_part_rels(&part)
+                            .is_some_and(|rels| rels.items.is_empty())
+                        {
+                            document.package.remove_part_rels(&part);
+                        }
+                        document
+                            .identifiers
+                            .retire_authored_story_relationships(&part, [old.to_owned()]);
+                    }
+                }
+                Ok(())
+            },
+        );
+        if result.is_ok() && self.take_last_edit_changed() && savable_before && same_declarations {
+            self.keep_body_savable_after_swap();
+        }
+        #[cfg(debug_assertions)]
+        self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
+            *staged = Document::from_bytes(&staged.to_bytes()?)?;
+            let story = staged.fingerprinted(location).story;
+            staged.remove_hyperlink(&story, story_link)
+        });
+        result.map(Some)
+    }
+
     /// Remove one story hyperlink and keep its content in place.
     ///
     /// `link_index` indexes [`Self::story_links`] for `story`. The runs keep

@@ -84,7 +84,7 @@ fn same_paragraph_identities(previous: &[u8], incoming: &[u8]) -> bool {
 /// bind a prefix to the namespace `scope`, the bindings in force around the
 /// block, already binds it to: the same element in the same namespaces.
 /// `None` when the block does not start with a start tag.
-fn without_declarations_in_scope(
+pub(super) fn without_declarations_in_scope(
     block: &[u8],
     scope: &BTreeMap<String, String>,
 ) -> Option<Vec<u8>> {

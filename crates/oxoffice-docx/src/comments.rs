@@ -1876,6 +1876,7 @@ impl Document {
         }) {
             return Err(Error::Other(format!("bookmark name {name} already exists")));
         }
+        let savable_before = self.body_known_savable();
         let mut identifiers = self.identifiers.clone();
         let id = identifiers.reserve_bookmark_id()?;
         anchor_body_range(
@@ -1886,6 +1887,16 @@ impl Document {
         )?;
         self.identifiers = identifiers;
         self.invalidate_layout();
+        if savable_before {
+            if range.start.body_index == range.end.body_index {
+                self.keep_body_savable_after_typed_insert(range.start.body_index, savable_before);
+            } else {
+                self.keep_body_savable_after_typed_edits(
+                    [range.start.body_index, range.end.body_index],
+                    savable_before,
+                );
+            }
+        }
         Ok(id)
     }
 

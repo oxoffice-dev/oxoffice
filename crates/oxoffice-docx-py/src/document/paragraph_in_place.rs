@@ -69,14 +69,14 @@ impl BlocksPlan {
     /// Whether the document epoch survives (a revision prepared local): an
     /// edit keeps it, a splice that removes or inserts blocks retires it.
     pub(crate) fn keeps_epoch(&self) -> bool {
-        !matches!(self, Self::Spliced(_))
+        !matches!(self, Self::Spliced(plan) if plan.keep_paragraph.is_none())
     }
 
     /// Debug builds fail or panic before the commit on request, so that tests
     /// see the old blocks put back.
     pub(crate) fn debug_fail(&self) -> PyResult<()> {
         match self {
-            Self::Spliced(_) => debug_fail_block_splice(),
+            Self::Spliced(plan) if plan.keep_paragraph.is_none() => debug_fail_block_splice(),
             _ => debug_fail_paragraph_splice(),
         }
     }
@@ -90,17 +90,18 @@ pub(crate) enum BlocksSummary {
     Paragraph(ReplacedBlock),
     /// A paragraph whose runs kept their owners.
     RunsKept(ReplacedBlock),
-    /// The owners retired and born.
+    /// The owners retired and born, and any kept edited paragraph's generation.
     Spliced {
         retired: usize,
         born: usize,
+        kept_paragraph: Option<u64>,
     },
 }
 
 #[cfg(debug_assertions)]
 impl BlocksPlan {
     /// What the debug oracle needs, taken before the commit consumes the plan.
-    pub(crate) fn summary(&self) -> BlocksSummary {
+    pub(crate) fn summary(&self, owners: &[WordOwner]) -> BlocksSummary {
         match self {
             Self::Unchanged => BlocksSummary::Unchanged,
             Self::Paragraph(target, plan) if plan.keeps_runs => {
@@ -108,8 +109,12 @@ impl BlocksPlan {
             }
             Self::Paragraph(target, _) => BlocksSummary::Paragraph(target.clone()),
             Self::Spliced(plan) => {
-                let (retired, born) = plan.counts();
-                BlocksSummary::Spliced { retired, born }
+                let (retired, born, kept_paragraph) = plan.counts(owners);
+                BlocksSummary::Spliced {
+                    retired,
+                    born,
+                    kept_paragraph,
+                }
             }
         }
     }
@@ -197,10 +202,14 @@ impl PyDocument {
         let Some(slot) = self.inner.content_index_of_paragraph(index) else {
             return Ok(None);
         };
-        if self
-            .replaced_block(slot, &self.inner.body_children()[slot])
-            .is_none()
-        {
+        let block = &self.inner.body_children()[slot];
+        let allowed = match retention {
+            BlockRetention::EditedParagraphKeepsItsOwner => {
+                self.publishable_paragraph_block(slot, block)
+            }
+            _ => self.replaced_block(slot, block).is_some(),
+        };
+        if !allowed {
             return Ok(None);
         }
         let Some((value, old)) = self
@@ -242,15 +251,16 @@ impl PyDocument {
     ///
     /// Shapes taken: with [`BlockRetention::EditedParagraphKeepsItsOwner`],
     /// one block replaced by one (`previous.len() == 1`, `inserted == 1`),
-    /// both direct body paragraphs holding no table, cell story, text box or
-    /// hyperlink; with [`BlockRetention::Spliced`], any number of direct body
-    /// paragraphs, tables and block content controls replaced by any number
-    /// of them, none holding a text box or a section break. Any other shape, an
-    /// inventory whose body records are not anchored, pieces not aligned with
-    /// `previous`, or a change in body story items when a later item holds
-    /// a hyperlink answers [`BlocksPublication::WholeRoute`] with nothing
-    /// changed: the caller puts `previous` back and takes the whole route.
-    /// An error leaves the inventory unchanged too.
+    /// both direct body paragraphs holding no table, cell story or text box
+    /// (paragraphs holding hyperlinks splice through [`BlocksSplice`] while
+    /// keeping the paragraph owner); with [`BlockRetention::Spliced`], any
+    /// number of direct body paragraphs, tables and block content controls
+    /// replaced by any number of them, none holding a text box or a section
+    /// break. Any other shape, an inventory whose body records are not
+    /// anchored, or pieces not aligned with `previous` answers
+    /// [`BlocksPublication::WholeRoute`] with nothing changed: the caller
+    /// puts `previous` back and takes the whole route. An error leaves the
+    /// inventory unchanged too.
     pub(crate) fn publish_body_blocks_replaced(
         &mut self,
         py: Python<'_>,
@@ -259,6 +269,29 @@ impl PyDocument {
         inserted: usize,
         operation: &'static str,
         retention: BlockRetention,
+    ) -> PyResult<BlocksPublication> {
+        self.publish_body_blocks_replaced_with_debug_before(
+            py,
+            slot,
+            previous,
+            inserted,
+            operation,
+            retention,
+            #[cfg(debug_assertions)]
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn publish_body_blocks_replaced_with_debug_before(
+        &mut self,
+        py: Python<'_>,
+        slot: usize,
+        previous: &[oxoffice_docx_oxml::BodyContent],
+        inserted: usize,
+        operation: &'static str,
+        retention: BlockRetention,
+        #[cfg(debug_assertions)] before_document: Option<oxoffice_docx::Document>,
     ) -> PyResult<BlocksPublication> {
         self.ensure_word_authority(py)?;
         if !self.reread_inserted_blocks(slot, inserted) {
@@ -271,8 +304,11 @@ impl PyDocument {
         };
         #[cfg(debug_assertions)]
         let (before, summary) = (
-            self.blocks_replaced_debug_copy(slot, previous, inserted),
-            plan.summary(),
+            match before_document {
+                Some(document) => (document, self.owners.clone()),
+                None => self.blocks_replaced_debug_copy(slot, previous, inserted),
+            },
+            plan.summary(&self.owners),
         );
         // One revision retires and gives birth for the blocks and the
         // snapshot; a caller composing another splice adds its own scopes
@@ -376,7 +412,50 @@ impl PyDocument {
         self.inner
             .body_children()
             .get(slot)
-            .is_some_and(|block| self.replaced_block(slot, block).is_some())
+            .is_some_and(|block| self.publishable_paragraph_block(slot, block))
+    }
+
+    /// Whether `block` at `slot` is a direct body paragraph that
+    /// [`BlockRetention::EditedParagraphKeepsItsOwner`] can publish (either as
+    /// a plain paragraph or via `BlocksSplice` with `keep_paragraph` when it
+    /// holds hyperlinks).
+    fn publishable_paragraph_block(
+        &self,
+        slot: usize,
+        block: &oxoffice_docx_oxml::BodyContent,
+    ) -> bool {
+        if self.replaced_block(slot, block).is_some() {
+            return true;
+        }
+        let oxoffice_docx_oxml::BodyContent::Paragraph(paragraph) = block else {
+            return false;
+        };
+        if paragraph
+            .properties
+            .as_ref()
+            .is_some_and(|properties| properties.sect_pr.is_some())
+        {
+            return false;
+        }
+        let Some(pieces) = self.pieces.as_ref() else {
+            return false;
+        };
+        let blocks = self.inner.body_children();
+        if !self.indexes.items.ready()
+            || pieces.context.as_ref() != Some(&self.inner.body_item_context())
+            || pieces.blocks.len() != blocks.len()
+        {
+            return false;
+        }
+        let Some(piece) = pieces.blocks.get(slot) else {
+            return false;
+        };
+        aligned_block(piece, block)
+            && piece
+                .owners
+                .as_ref()
+                .is_some_and(paragraph_block_without_nested)
+            && self.indexes.direct_body_paragraph(slot).is_some()
     }
 
     /// Publish an in-place edit that changed the direct body paragraph at
@@ -426,7 +505,7 @@ impl PyDocument {
         #[cfg(debug_assertions)]
         let (before, summary) = (
             self.blocks_replaced_debug_copy(slot, std::slice::from_ref(previous), 1),
-            plan.summary(),
+            plan.summary(&self.owners),
         );
         // One revision retires and gives birth for both halves: whatever can
         // fail comes before its commit, so both halves publish or neither.
@@ -510,13 +589,20 @@ impl PyDocument {
         if new == old {
             return Ok(Some(BlocksPlan::Unchanged));
         }
-        let Some(target) = self.replaced_block(slot, old) else {
-            return Ok(None);
-        };
         let keeps_runs = matches!(retention, BlockRetention::EditedRunsKeepTheirOwners);
-        Ok(self
-            .plan_paragraph_owners(&target, keeps_runs)?
-            .map(|plan| BlocksPlan::Paragraph(target, Box::new(plan))))
+        if let Some(target) = self.replaced_block(slot, old)
+            && let Some(plan) = self.plan_paragraph_owners(&target, keeps_runs)?
+        {
+            return Ok(Some(BlocksPlan::Paragraph(target, Box::new(plan))));
+        }
+        if !keeps_runs
+            && let Some(plan) = self.plan_blocks_splice_keeping_paragraph(slot, previous, inserted)
+        {
+            #[cfg(debug_assertions)]
+            self.assert_old_owners_are_the_blocks_closure(&plan);
+            return Ok(Some(BlocksPlan::Spliced(Box::new(plan))));
+        }
+        Ok(None)
     }
 
     /// Reserve what [`Self::apply_blocks_replaced`] adds, so that nothing
@@ -571,8 +657,12 @@ impl PyDocument {
             BlocksSummary::Unchanged => {}
             BlocksSummary::Paragraph(target) => self.assert_paragraph_replacement(before, target),
             BlocksSummary::RunsKept(target) => self.assert_runs_kept(before, target),
-            BlocksSummary::Spliced { retired, born } => {
-                self.assert_blocks_splice(before, *retired, *born);
+            BlocksSummary::Spliced {
+                retired,
+                born,
+                kept_paragraph,
+            } => {
+                self.assert_blocks_splice(before, *retired, *born, *kept_paragraph);
             }
         }
     }
@@ -1284,15 +1374,18 @@ impl PyDocument {
 
 /// Whether the owner facts of a body block are those of one paragraph with
 /// runs alone: no table, cell story, text box or hyperlink.
-fn plain_block(owners: &WordBlockOwners) -> bool {
+fn paragraph_block_without_nested(owners: &WordBlockOwners) -> bool {
     owners.tables == 0
         && owners.cell_stories == 0
         && owners.text_boxes == 0
         && owners.body_items >= 1
-        && owners.facts.links.is_empty()
         && owners.facts.cells.is_empty()
         && owners.facts.paragraphs.len() == 1
         && owners.facts.paragraphs[0].0.index_path() == [0]
+}
+
+fn plain_block(owners: &WordBlockOwners) -> bool {
+    paragraph_block_without_nested(owners) && owners.facts.links.is_empty()
 }
 
 impl PyDocument {
