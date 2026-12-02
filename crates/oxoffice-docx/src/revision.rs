@@ -5556,15 +5556,31 @@ fn rename_element(raw: &[u8], qualified_name: &str, local: &str) -> Vec<u8> {
         .map(|(prefix, _)| format!("{prefix}:{local}"))
         .unwrap_or_else(|| local.to_owned());
     let mut output = raw.to_vec();
-    if let Some(position) = raw
+    let Some(position) = raw
         .windows(qualified_name.len())
         .position(|window| window == qualified_name.as_bytes())
+    else {
+        return output;
+    };
+    // An element read empty may be written `<w:t></w:t>`: its raw then ends
+    // with its own end tag, renamed with its start tag.
+    if let Some(close) = raw.iter().rposition(|byte| *byte == b'<')
+        && close > position
+        && raw[close..].starts_with(b"</")
+        && raw[close + 2..].starts_with(qualified_name.as_bytes())
+        && raw[close + 2 + qualified_name.len()..]
+            .iter()
+            .all(|byte| byte.is_ascii_whitespace() || *byte == b'>')
     {
         output.splice(
-            position..position + qualified_name.len(),
+            close + 2..close + 2 + qualified_name.len(),
             replacement.as_bytes().iter().copied(),
         );
     }
+    output.splice(
+        position..position + qualified_name.len(),
+        replacement.as_bytes().iter().copied(),
+    );
     output
 }
 

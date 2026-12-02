@@ -5158,6 +5158,39 @@ fn an_empty_text_box_comment_or_note_written_self_closing_is_compared_around() {
     }
 }
 
+// ---- Empty texts written with an end tag ----
+// A producer can write an empty text `<w:t></w:t>`, which reads as `<w:t/>`
+// does. A deletion renames it `w:delText` and a rejection back `w:t`: its
+// end tag with its start tag.
+
+#[test]
+fn an_empty_deleted_text_written_with_an_end_tag_is_rejected_as_text() {
+    let mut doc = doc_with_body(concat!(
+        r#"<w:p><w:r><w:t>Kept</w:t></w:r>"#,
+        r#"<w:del w:id="1" w:author="Ada" w:date="2026-01-01T00:00:00Z"><w:r><w:delText></w:delText></w:r></w:del></w:p>"#,
+    ));
+    let mut doc = rejected(&mut doc);
+    assert!(doc.revisions().is_empty());
+    let xml = main_xml(&mut doc);
+    assert!(xml.contains("<w:r><w:t></w:t></w:r>"), "{xml}");
+}
+
+#[test]
+fn a_paragraph_holding_an_empty_text_written_with_an_end_tag_is_compared() {
+    let before = r#"<w:p><w:r><w:t>Before</w:t></w:r></w:p>"#;
+    let holding = |word: &str| {
+        format!(r#"<w:p><w:r><w:t></w:t></w:r><w:r><w:t>Alpha {word}</w:t></w:r></w:p>"#)
+    };
+    // The paragraph deleted, or inserted.
+    check_paragraphs_both_ways(&format!("{before}{}", holding("beta")), before, |_, _| {});
+    // A paragraph inserted before it while its text changes.
+    check_paragraphs_both_ways(
+        &format!("{before}{}", holding("beta")),
+        &format!("{before}{before}{}", holding("gamma")),
+        |_, _| {},
+    );
+}
+
 // ---- Hyperlinks of whole paragraphs ----
 //
 // A hyperlink of a paragraph inserted or deleted whole is written as one
