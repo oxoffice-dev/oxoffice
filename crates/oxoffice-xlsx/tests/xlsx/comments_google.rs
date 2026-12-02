@@ -413,6 +413,115 @@ fn the_same_thread_taken_up_twice_has_an_id_of_its_own() {
     ws.remove_comment("B2").unwrap();
     let expected = "B4 thread Jane Doe 09:00:00: Price? / Ann 08:00:00: OK";
     assert_eq!(lines(&workbook)[0], expected);
+
+    let mut workbook = open();
+    for _ in 0..2 {
+        let mut ws = workbook.sheet_mut("Orders").unwrap();
+        ws.insert_rows("1:2").unwrap();
+        ws.add_note("B2", "x", text).unwrap();
+        workbook.repair_threads().unwrap();
+    }
+    let mut ws = workbook.sheet_mut("Orders").unwrap();
+    ws.reply("B2", "Bob", "OK", at(8)).unwrap();
+    assert_eq!(lines(&workbook)[1], "B4 thread Jane Doe 09:00:00: Price?");
+}
+
+/// A workbook with a thread on E5 and two replies, the later one first in the
+/// file, its parts changed by `change`.
+fn threaded(change: impl Fn(&str, String) -> String) -> Workbook {
+    let mut workbook = Workbook::from_bytes(&corpus_bytes("excel/review.xlsx")).unwrap();
+    let mut ws = workbook.sheet_mut("Orders").unwrap();
+    for cell in ["E5", "G9", "A14"] {
+        ws.remove_comment(cell).unwrap();
+    }
+    ws.add_thread("E5", "Jane Doe", "Why?", at(8)).unwrap();
+    ws.reply("E5", "John Roe", "Late", at(12)).unwrap();
+    ws.reply("E5", "Ann", "Early", at(9)).unwrap();
+    let mut parts = package_parts(&workbook.to_bytes().unwrap());
+    for (name, bytes) in &mut parts {
+        if name.contains("omment") && name.ends_with(".xml") {
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            *bytes = change(name, text).into_bytes();
+        }
+    }
+    let entries: Vec<(&str, &[u8])> = (parts.iter())
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    Workbook::from_bytes(&zip_of(&entries)).unwrap()
+}
+
+#[test]
+fn replies_are_numbered_by_date_whatever_their_order_in_the_file() {
+    let mut workbook = threaded(|_, text| text);
+    let mut ws = workbook.sheet_mut("Orders").unwrap();
+    ws.remove_reply("E5", 0).unwrap();
+    let left = "E5 thread Jane Doe 08:00:00: Why? / John Roe 12:00:00: Late";
+    assert_eq!(lines(&workbook), [left]);
+}
+
+#[test]
+fn a_copy_is_found_by_its_author_or_its_uid_in_any_case() {
+    // The id of the thread in the copy: `{...}` after `tc=` and after `xr:uid="`.
+    let after = |text: &str, before: &str| {
+        let start = text.find(before).unwrap() + before.len();
+        text[start..start + 38].to_owned()
+    };
+    for by_author in [true, false] {
+        let mut workbook = threaded(|name, text| {
+            if !name.starts_with("xl/comments") {
+                return text;
+            }
+            let id = after(&text, "xr:uid=\"");
+            assert_eq!(id, after(&text, "<author>tc="));
+            let (uid, author) = (format!(" xr:uid=\"{id}\""), format!("<author>tc={id}"));
+            if by_author {
+                text.replace(&uid, "")
+                    .replace(&author, &author.to_lowercase())
+            } else {
+                text.replace(&uid, &uid.to_lowercase())
+                    .replace(&author, "<author>Ann")
+            }
+        });
+        let mut ws = workbook.sheet_mut("Orders").unwrap();
+        ws.reply("E5", "Bob", "Thanks", at(13)).unwrap();
+        let comments = &parts_of(&workbook)["xl/comments1.xml"];
+        assert_eq!(comments.matches("<comment ").count(), 1, "{comments}");
+        assert!(comments.contains("Thanks"), "{comments}");
+    }
+}
+
+#[test]
+fn repair_settles_on_threads_that_share_an_id_or_lost_their_first_comment() {
+    // The same thread written twice, on two cells.
+    let mut workbook = threaded(|name, text| {
+        if name.starts_with("xl/comments") {
+            return text;
+        }
+        let start = text.find("<threadedComment ").unwrap();
+        let end = text.find("</threadedComment>").unwrap() + "</threadedComment>".len();
+        let second = text[start..end]
+            .replace("\"E5\"", "\"G9\"")
+            .replace("Why?", "Other");
+        text.replace(
+            "</ThreadedComments>",
+            &format!("{second}</ThreadedComments>"),
+        )
+    });
+    assert_eq!(workbook.repair_threads().unwrap(), 0);
+    let comments = &parts_of(&workbook)["xl/comments1.xml"];
+    assert!(comments.contains("Why?") && !comments.contains("Other"));
+
+    // Replies without their thread, and a note Google saved a thread in.
+    let mut workbook = threaded(|name, text| {
+        if name.starts_with("xl/comments") {
+            return text;
+        }
+        let start = text.find("<threadedComment ").unwrap();
+        let end = text.find("</threadedComment>").unwrap() + "</threadedComment>".len();
+        text.replace(&text[start..end], "")
+    });
+    assert_eq!(workbook.repair_threads().unwrap(), 1);
+    assert_eq!(workbook.repair_threads().unwrap(), 0);
 }
 
 #[test]

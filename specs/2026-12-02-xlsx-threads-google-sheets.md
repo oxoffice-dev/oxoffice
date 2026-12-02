@@ -110,7 +110,9 @@ written. It returns how many it changed; a second call changes nothing. Not at
 each save: an edit writes only what it was asked to. A thread without a copy
 gets one (Excel drops such a thread); beside a note that is not its copy it
 is left alone. The indexes are read once, so the cost follows the number of
-threads (4,000 in half a second).
+threads (4,000 in half a second), except for threads without a copy: each one
+added reads the notes and their drawing again (1,000 in four seconds), which no
+known producer leaves in number.
 
 **Not done**: matching the authors of a thread Google saved with those of an
 older file.

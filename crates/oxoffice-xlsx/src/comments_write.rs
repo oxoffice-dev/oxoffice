@@ -1138,6 +1138,7 @@ impl Operation<'_> {
     fn repair_threads(&mut self) -> Result<usize> {
         let held: HashSet<CellRef> = (self.parts.threads.iter())
             .flat_map(|threads| threads.root.elements_named("threadedComment"))
+            .filter(|entry| entry.tag.get("parentId").is_none())
             .filter_map(|entry| CellRef::parse(&entry.tag.get("ref")?))
             .collect();
         let notes = (self.parts.comments.as_ref())
@@ -1174,7 +1175,12 @@ impl Operation<'_> {
             .collect();
         let mut index = self.thread_index();
         let mut repaired = 0;
+        let mut seen = HashSet::new();
         for (root, cell, id) in threads {
+            // A second thread of the same id has no copy of its own to write.
+            if !seen.insert(id_key(&id)) {
+                continue;
+            }
             let copied = index.copies.contains_key(&id_key(&id));
             // A note that is not the copy of the thread on its cell: no copy
             // can be added beside it, and nothing says which of them is meant.
