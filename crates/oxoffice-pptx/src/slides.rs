@@ -760,16 +760,25 @@ impl Presentation {
             shape_tree.children.push(ShapeTreeChild::Shape(shape));
         }
 
-        for shape in self.new_slide_latent_shapes(layout_index, &mut shape_ids)? {
-            shape_tree.children.push(shape);
-        }
-
         let slide_part = MediaNamer::scan(
             "/ppt/slides",
             "slide",
             self.package.parts.keys().map(String::as_str),
         )
         .next_part_name("xml");
+        let mut slide_relationships = Relationships::new();
+        slide_relationships.add(
+            rel_types::SLIDE_LAYOUT,
+            &relative_part_target(&slide_part, &layout_part),
+        );
+        for shape in self.new_slide_latent_shapes(
+            layout_index,
+            &mut shape_ids,
+            &slide_part,
+            &mut slide_relationships,
+        )? {
+            shape_tree.children.push(shape);
+        }
         let slide = CT_Slide::new(shape_tree);
         let slide_xml = slide.to_xml().map_err(|error| Error::MalformedPart {
             part_name: slide_part.clone(),
@@ -787,11 +796,6 @@ impl Presentation {
             .checked_add(1)
             .ok_or(Error::SlideIdExhausted)?;
 
-        let mut slide_relationships = Relationships::new();
-        slide_relationships.add(
-            rel_types::SLIDE_LAYOUT,
-            &relative_part_target(&slide_part, &layout_part),
-        );
         let mut presentation_relationships = self
             .package
             .get_part_rels(&self.presentation_part)

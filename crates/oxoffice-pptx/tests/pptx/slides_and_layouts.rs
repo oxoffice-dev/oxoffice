@@ -2055,3 +2055,95 @@ fn a_new_slide_never_fails_on_the_footers_it_inherits() {
         );
     }
 }
+
+#[test]
+fn a_footer_that_links_is_copied_with_its_link() {
+    const MASTER: &str = "/ppt/slideMasters/slideMaster1.xml";
+    const LAYOUT: &str = "/ppt/slideLayouts/slideLayout2.xml";
+    const SITE: &str = "https://example.com/";
+    // (case, whether the layout holds the link its footer names)
+    for (case, held) in [
+        ("a link the layout holds", true),
+        ("a dangling link", false),
+    ] {
+        let bytes = deck_with_titles(&["One"]).to_bytes().unwrap();
+        let mut package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+        let xml = String::from_utf8(package.get_part(MASTER).unwrap().to_vec()).unwrap();
+        let xml = xml.replacen("<p:txStyles>", "<p:hf hdr=\"0\"/><p:txStyles>", 1);
+        package.set_part(MASTER, xml.into_bytes());
+        let mut rels = package.get_part_rels(LAYOUT).cloned().unwrap();
+        let link = if held {
+            rels.add_external(oxoffice_opc::relationship::rel_types::HYPERLINK, SITE)
+        } else {
+            "rId99".to_owned()
+        };
+        package.set_part_rels(LAYOUT, rels);
+        let mut xml = String::from_utf8(package.get_part(LAYOUT).unwrap().to_vec()).unwrap();
+        let at = xml.find("type=\"ftr\"").expect("a footer placeholder");
+        let open = xml[..at].rfind("<p:cNvPr ").unwrap();
+        let close = open + xml[open..].find("/>").unwrap();
+        xml.replace_range(
+            close..close + 2,
+            &format!("><a:hlinkClick r:id=\"{link}\"/></p:cNvPr>"),
+        );
+        package.set_part(LAYOUT, xml.into_bytes());
+        let mut out = Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        let mut prs = Presentation::from_bytes(&out.into_inner()).unwrap();
+
+        // A new slide takes the footer with its link, made its own; one its
+        // layout does not hold leaves the footer off.
+        prs.add_slide(1)
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let slide_links = |prs: &Presentation| {
+            let bytes = prs.to_bytes().unwrap();
+            let package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+            let xml =
+                String::from_utf8(package.get_part("/ppt/slides/slide2.xml").unwrap().to_vec())
+                    .unwrap();
+            let rels = package.get_part_rels("/ppt/slides/slide2.xml").unwrap();
+            let footers = xml.matches("type=\"ftr\"").count();
+            let linked = xml
+                .split("r:id=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .filter_map(|id| rels.get_by_id(id))
+                .filter(|rel| rel.target == SITE && rel.target_mode.as_deref() == Some("External"))
+                .count();
+            (footers, linked)
+        };
+        let has_footer = |prs: &Presentation| prs.slide_header_footer(1).unwrap().footer.is_some();
+        assert_eq!(has_footer(&prs), held, "{case}");
+        if held {
+            assert_eq!(slide_links(&prs), (1, 1), "{case}");
+            let issues = reopen(&prs).validate();
+            assert!(issues.is_empty(), "{case}: {issues:?}");
+        }
+
+        // Asked for, it is copied the same way, or refused for a link the
+        // layout does not hold; switched off, it takes its link with it.
+        let footer = |text: Option<&str>| HeaderFooter {
+            slide_number: false,
+            footer: text.map(str::to_owned),
+            date: HeaderFooterDate::Off,
+        };
+        prs.set_slide_header_footer(1, &footer(None)).unwrap();
+        assert!(!has_footer(&prs), "{case}");
+        assert_eq!(
+            prs.set_slide_header_footer(1, &footer(Some("Draft")))
+                .is_ok(),
+            held,
+            "{case}"
+        );
+        assert_eq!(has_footer(&prs), held, "{case}");
+        if held {
+            assert_eq!(slide_links(&prs), (1, 1), "{case}");
+            let issues = reopen(&prs).validate();
+            assert!(issues.is_empty(), "{case}: {issues:?}");
+            prs.set_slide_header_footer(1, &footer(None)).unwrap();
+            assert_eq!(slide_links(&prs), (0, 0), "{case}");
+            let issues = reopen(&prs).validate();
+            assert!(issues.is_empty(), "{case}: {issues:?}");
+        }
+    }
+}

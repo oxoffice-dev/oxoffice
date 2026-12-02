@@ -79,7 +79,6 @@ impl Presentation {
         const OPERATION: &str = "remove shape";
         self.owner_data(owner)?;
         let mut staged = self.clone();
-        let slide_part = staged.owner_part_name(owner)?.to_owned();
         let children = &staged.owner_data(owner)?.shape_tree.children;
         let child = children
             .get(shape_index)
@@ -164,24 +163,7 @@ impl Presentation {
             .shape_tree
             .remove_child_by_id(shape_id)
             .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?;
-        let after = staged.owner_relationship_ids(owner)?;
-        let mut candidates = HashSet::new();
-        if let Some(relationships) = staged.package.get_part_rels_mut(&slide_part) {
-            relationships.items.retain(|relationship| {
-                if !before.contains(&relationship.id) || after.contains(&relationship.id) {
-                    return true;
-                }
-                if !relationship_is_external(relationship) {
-                    candidates.insert(OpcPackage::resolve_rel_target(
-                        &slide_part,
-                        &relationship.target,
-                    ));
-                }
-                false
-            });
-        }
-        prune_unreachable_parts(&mut staged.package, &candidates);
-        staged.media_store = staged.media_store.rescan(&staged.package);
+        staged.release_owner_relationships(owner, &before)?;
         if matches!(owner, ShapeOwner::Slide(_)) {
             self.commit_candidate(staged)
         } else {

@@ -600,16 +600,98 @@ fn copy_footer_template(
     Ok(None)
 }
 
+/// The parts a footer copy comes from and goes to, to carry the
+/// relationships it names (a hyperlink, a picture) to its new owner.
+struct FooterOwners<'a> {
+    package: &'a OpcPackage,
+    layout_part: &'a str,
+    master_part: Option<&'a str>,
+    slide_part: &'a str,
+}
+
+/// Makes the relationships a footer copied from the layout, or the master,
+/// names the slide's own: each is added to `slide_rels` under a fresh id,
+/// with its type, target and mode (an internal target made relative to the
+/// slide), and the copy names those ids. `None`, with `slide_rels` as it
+/// was, when the source does not hold one of them.
+fn rehome_footer_copy(
+    copy: ShapeTreeChild,
+    owners: &FooterOwners<'_>,
+    from_master: bool,
+    slide_rels: &mut Relationships,
+) -> Result<Option<ShapeTreeChild>> {
+    let failed = |error: String| invalid_slide_mutation("copy a footer placeholder", error);
+    let xml = match &copy {
+        ShapeTreeChild::Shape(shape) => shape.to_xml(),
+        ShapeTreeChild::GroupShape(group) => group.to_xml(),
+        _ => unreachable!(),
+    }
+    .map_err(|error| failed(error.to_string()))?;
+    let names = relationship_ids(&xml).map_err(|error| failed(error.to_string()))?;
+    if names.is_empty() {
+        return Ok(Some(copy));
+    }
+    let source_part = if from_master {
+        owners.master_part
+    } else {
+        Some(owners.layout_part)
+    };
+    let Some((source_part, source_rels)) =
+        source_part.and_then(|part| owners.package.get_part_rels(part).map(|rels| (part, rels)))
+    else {
+        return Ok(None);
+    };
+    let mut rels = slide_rels.clone();
+    let mut map = HashMap::new();
+    for name in names {
+        if map.contains_key(&name) {
+            continue;
+        }
+        let Some(relationship) = source_rels.get_by_id(&name) else {
+            return Ok(None);
+        };
+        let id = if relationship
+            .target_mode
+            .as_deref()
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("External"))
+        {
+            rels.add_external(&relationship.rel_type, &relationship.target)
+        } else {
+            let target = OpcPackage::resolve_rel_target(source_part, &relationship.target);
+            rels.add(
+                &relationship.rel_type,
+                &relative_part_target(owners.slide_part, &target),
+            )
+        };
+        map.insert(name, id);
+    }
+    let xml = rewrite_exact_rel_ids(&xml, &map).map_err(|error| failed(error.to_string()))?;
+    let copy = match copy {
+        ShapeTreeChild::Shape(_) => ShapeTreeChild::Shape(
+            CT_Shape::from_xml(&xml).map_err(|error| failed(error.to_string()))?,
+        ),
+        ShapeTreeChild::GroupShape(_) => ShapeTreeChild::GroupShape(Box::new(
+            CT_GroupShape::from_xml(&xml).map_err(|error| failed(error.to_string()))?,
+        )),
+        _ => unreachable!(),
+    };
+    *slide_rels = rels;
+    Ok(Some(copy))
+}
+
 /// Gives a slide exactly the date, footer and slide-number placeholders
-/// `settings` asks for, copying missing ones from its layout or master.
+/// `settings` asks for, copying missing ones from its layout or master,
+/// with the relationships they name.
 fn apply_to_slide(
     slide: &mut CT_Slide,
     layout: &CT_SlideLayout,
     master: &CT_SlideMaster,
-    layout_name: &str,
     settings: &HeaderFooter,
     field_ids: &mut HashSet<String>,
+    owners: &FooterOwners<'_>,
+    slide_rels: &mut Relationships,
 ) -> Result<()> {
+    let layout_name = layout.common_slide_data.name.clone().unwrap_or_default();
     let mut ids = ShapeIdAllocator::scan(&slide.common_slide_data.shape_tree);
     for kind in LATENT_KINDS {
         let content = match (&kind, settings) {
@@ -645,6 +727,7 @@ fn apply_to_slide(
             ));
         }
         let children = &mut slide.common_slide_data.shape_tree.children;
+        let mut copied_from = None;
         let Some(content) = content else {
             remove_latent(children, &kind);
             continue;
@@ -662,20 +745,7 @@ fn apply_to_slide(
                 })?;
             // A template with two placeholders of a kind gives its first.
             validate_footer_geometry(template, layout, Some(master))?;
-            let source_xml = template.to_xml().map_err(|error| {
-                invalid_slide_mutation("set the header and footer", error.to_string())
-            })?;
-            if !relationship_ids(&source_xml)
-                .map_err(|error| {
-                    invalid_slide_mutation("set the header and footer", error.to_string())
-                })?
-                .is_empty()
-            {
-                return Err(invalid_slide_mutation(
-                    "set the header and footer",
-                    "relationship-bearing footer template requires owner remapping",
-                ));
-            }
+            copied_from = Some(from_master);
             let source = if from_master {
                 &master.common_slide_data.shape_tree.children
             } else {
@@ -688,27 +758,28 @@ fn apply_to_slide(
                         "missing qualified template",
                     )
                 })?;
-            let copied_xml = match &copy {
-                ShapeTreeChild::Shape(shape) => shape.to_xml(),
-                ShapeTreeChild::GroupShape(group) => group.to_xml(),
-                _ => unreachable!(),
-            }
-            .map_err(|e| invalid_slide_mutation("set the header and footer", e.to_string()))?;
-            if !relationship_ids(&copied_xml)
-                .map_err(|e| invalid_slide_mutation("set the header and footer", e.to_string()))?
-                .is_empty()
-            {
-                return Err(invalid_slide_mutation(
-                    "set the header and footer",
-                    "relationship-bearing footer group requires owner remapping",
-                ));
-            }
             children.push(copy);
         }
         let shape = find_latent_mut(children, &kind).expect("the placeholder exists");
         validate_footer_geometry(shape, layout, Some(master))?;
         let body = shape.text_body.get_or_insert_with(CT_TextBody::new);
         fill_latent_body(body, &content, field_ids)?;
+        // Once filled: the template text it replaced names nothing more.
+        if let Some(from_master) = copied_from {
+            let copy = children.pop().expect("the copy was pushed last");
+            let copy = rehome_footer_copy(copy, owners, from_master, slide_rels)?.ok_or_else(
+                || {
+                    invalid_slide_mutation(
+                        "set the header and footer",
+                        format!(
+                            "the {} placeholder names a relationship its layout or master does not hold",
+                            latent_label(&kind)
+                        ),
+                    )
+                },
+            )?;
+            children.push(copy);
+        }
     }
     Ok(())
 }
@@ -856,6 +927,8 @@ impl Presentation {
         &self,
         layout_index: usize,
         ids: &mut ShapeIdAllocator,
+        slide_part: &str,
+        slide_rels: &mut Relationships,
     ) -> Result<Vec<ShapeTreeChild>> {
         let layout = &self.layouts[layout_index].layout;
         if layout.layout_type() == Some("title")
@@ -870,25 +943,26 @@ impl Presentation {
         // A layout reached without a master relationship has no master flags
         // or placeholders to fall back on.
         let layout_part = &self.layouts[layout_index].part_name;
-        let master =
-            match related_internal_part(&self.package, layout_part, rel_types::SLIDE_MASTER)? {
-                Some(master_part) => Some(
-                    self.masters
-                        .iter()
-                        .find(|record| record.part_name == master_part)
-                        .ok_or_else(|| {
-                            footer_malformed(
-                                &master_part,
-                                "master is absent from the presentation inventory",
-                            )
-                        })?
-                        .master
-                        .as_ref()
-                        .map_err(|error| footer_malformed(&master_part, error))?
-                        .clone(),
-                ),
-                None => None,
-            };
+        let master_part =
+            related_internal_part(&self.package, layout_part, rel_types::SLIDE_MASTER)?;
+        let master = match &master_part {
+            Some(master_part) => Some(
+                self.masters
+                    .iter()
+                    .find(|record| &record.part_name == master_part)
+                    .ok_or_else(|| {
+                        footer_malformed(
+                            master_part,
+                            "master is absent from the presentation inventory",
+                        )
+                    })?
+                    .master
+                    .as_ref()
+                    .map_err(|error| footer_malformed(master_part, error))?
+                    .clone(),
+            ),
+            None => None,
+        };
         let Some(header_footer) = layout.header_footer.clone().or_else(|| {
             master
                 .as_ref()
@@ -933,21 +1007,6 @@ impl Presentation {
                     .ok_or_else(|| {
                         invalid_slide_mutation("add slide", "missing qualified footer template")
                     })?;
-                let xml = match &copy {
-                    ShapeTreeChild::Shape(shape) => shape.to_xml(),
-                    ShapeTreeChild::GroupShape(group) => group.to_xml(),
-                    _ => unreachable!(),
-                }
-                .map_err(|error| invalid_slide_mutation("add slide", error.to_string()))?;
-                if !relationship_ids(&xml)
-                    .map_err(|error| invalid_slide_mutation("add slide", error.to_string()))?
-                    .is_empty()
-                {
-                    return Err(invalid_slide_mutation(
-                        "add slide",
-                        "relationship-bearing footer template requires owner remapping",
-                    ));
-                }
                 if kind == PhType::SlideNumber {
                     let body = match &mut copy {
                         ShapeTreeChild::Shape(shape) => {
@@ -963,7 +1022,17 @@ impl Presentation {
                     };
                     fill_latent_body(body, &LatentContent::SlideNumber, &mut field_ids)?;
                 }
-                shapes.push(copy);
+                // With the relationships it names, or left off when its
+                // layout or master does not hold them.
+                let owners = FooterOwners {
+                    package: &self.package,
+                    layout_part,
+                    master_part: master_part.as_deref(),
+                    slide_part,
+                };
+                if let Some(copy) = rehome_footer_copy(copy, &owners, from_master, slide_rels)? {
+                    shapes.push(copy);
+                }
             }
         }
         Ok(shapes)
@@ -1046,24 +1115,39 @@ impl Presentation {
                     index: slide_index,
                     slide_count,
                 })?;
-        let (_, master) = self.layout_master_part(layout_index)?;
+        let (master_part, master) = self.layout_master_part(layout_index)?;
         let layout = &self.layouts[layout_index].layout;
-        let layout_name = layout.common_slide_data.name.clone().unwrap_or_default();
         let mut field_ids = self.field_identity_inventory()?;
         let mut staged = self.clone();
         let mut slide = staged.slides[slide_index].slide.clone();
+        let slide_part = &self.slides[slide_index].part_name;
+        let mut slide_rels = self
+            .package
+            .get_part_rels(slide_part)
+            .cloned()
+            .unwrap_or_default();
         apply_to_slide(
             &mut slide,
             layout,
             &master,
-            &layout_name,
             settings,
             &mut field_ids,
+            &FooterOwners {
+                package: &self.package,
+                layout_part: &self.layouts[layout_index].part_name,
+                master_part: Some(&master_part),
+                slide_part,
+            },
+            &mut slide_rels,
         )?;
         if slide == self.slides[slide_index].slide {
             return Ok(false);
         }
+        let before = self.owner_relationship_ids(ShapeOwner::Slide(slide_index))?;
         Arc::make_mut(&mut staged.slides[slide_index]).slide = slide;
+        staged.package.set_part_rels(slide_part, slide_rels);
+        // A placeholder switched off takes its links with it.
+        staged.release_owner_relationships(ShapeOwner::Slide(slide_index), &before)?;
         self.commit_candidate(staged)?;
         Ok(true)
     }
@@ -1113,25 +1197,40 @@ impl Presentation {
                 .expect("every layout master was collected")
                 .1;
             let layout = &staged.layouts[layout_index].layout;
-            let layout_name = layout.common_slide_data.name.clone().unwrap_or_default();
             let effective = if title_layouts[layout_index] {
                 &hidden
             } else {
                 settings
             };
             let mut slide = staged.slides[slide_index].slide.clone();
+            let slide_part = staged.slides[slide_index].part_name.clone();
+            let mut slide_rels = staged
+                .package
+                .get_part_rels(&slide_part)
+                .cloned()
+                .unwrap_or_default();
             apply_to_slide(
                 &mut slide,
                 layout,
                 master,
-                &layout_name,
                 effective,
                 &mut field_ids,
+                &FooterOwners {
+                    package: &staged.package,
+                    layout_part: &staged.layouts[layout_index].part_name,
+                    master_part: Some(&master_part),
+                    slide_part: &slide_part,
+                },
+                &mut slide_rels,
             )?;
             // An unchanged slide keeps its shared record.
             if slide != staged.slides[slide_index].slide {
                 changed = true;
+                let before = staged.owner_relationship_ids(ShapeOwner::Slide(slide_index))?;
+                staged.package.set_part_rels(&slide_part, slide_rels);
                 Arc::make_mut(&mut staged.slides[slide_index]).slide = slide;
+                // A placeholder switched off takes its links with it.
+                staged.release_owner_relationships(ShapeOwner::Slide(slide_index), &before)?;
             }
         }
         for (layout_index, record) in staged.layouts.iter_mut().enumerate() {
