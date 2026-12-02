@@ -355,7 +355,7 @@ impl Presentation {
     ) -> Result<LayoutResult> {
         let slides = self.checked_slide_selection(slide_indices, "render")?;
         let mut layout = prepare_render_context(
-            &self.staged_package(false)?,
+            &self.staged_package_for_slides(&slides)?,
             false,
             font_files,
             system_fallback,
@@ -1309,7 +1309,10 @@ impl Presentation {
                 "text layout width factor must be finite and positive, found {width_factor}"
             )));
         }
-        let package = self.staged_package(false)?;
+        let package = match slides {
+            Some(slides) => self.staged_package_for_slides(slides)?,
+            None => self.staged_package(false)?,
+        };
         // Each frame is laid out below on its own: the slides' pages are not.
         let mut assembly = prepare_render_context(
             &package,

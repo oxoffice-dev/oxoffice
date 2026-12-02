@@ -41,6 +41,12 @@ A profile of `ox pptx render --slide 1` shows where it goes:
   pages are opaque, so the answer is the same; only the encoding goes.
 - Each picture part is checked once per preparation (`MediaChecks`, by
   part name).
+- A one-slide read stages the package for its slides only
+  (`staged_package_for_slides`): the other slides keep the bytes the
+  package holds, and the document properties and the thumbnail, which no
+  render reads, are not brought up to date. Staging the whole deck wrote
+  every slide again and, after a slide was added, recounted the text of
+  every slide.
 - `prepare_render_context` takes a `PrepareScope`: the slides to prepare
   (ascending, distinct) and whether to lay them out. A slide prepared alone
   keeps its place in the deck: its displayed number (`first_slide_number +
@@ -80,8 +86,9 @@ One pull request, checked by:
 - `a_slide_drawn_alone_keeps_its_number_and_place_in_the_deck`: slide
   numbers from a first number of 10, page numbers, caller order, refused
   selections;
-- the Python scaling test: `text_layout(slides=[0])` and
-  `render_slides(slides=[0])` cost the same at N and 4N slides;
+- the Python scaling test: `text_layout(slides=[0])`,
+  `render_slides(slides=[0])` and `render_slide_to_png(0)` cost the same at
+  N and 4N slides, in a deck with a slide added since it was opened;
 - the deck above, before and after.
 
 ## Links

@@ -669,7 +669,22 @@ def test_every_mutating_call_is_timed():
 
 
 # Reads that look at one slide: they prepare that slide only, so they cost the same in a deck of N slides and in one of
-# 4N, pictures included.
+# 4N, pictures included, in a deck changed since it was opened. They read the first slide of decks of their own: the
+# edits above leave the probe decks in states that differ from one size to the other.
+class OpenedDeck:
+    def __init__(self, path):
+        self.prs = oxpptx.Presentation(path)
+        self.prs.slides.add_slide(self.prs.slide_layouts[6])
+
+    def probe(self):
+        return self.prs, None
+
+
+@pytest.fixture(scope="module")
+def opened_decks(decks):
+    return tuple(OpenedDeck(deck.path) for deck in decks)
+
+
 ONE_SLIDE = {
     "Presentation.text_layout(slides=[0])": lambda prs: prs.text_layout(slides=[0]),
     "Presentation.render_slides(slides=[0])": lambda prs: prs.render_slides(slides=[0], dpi=36),
@@ -678,13 +693,13 @@ ONE_SLIDE = {
 
 
 @pytest.mark.parametrize("name", list(ONE_SLIDE))
-def test_one_slide_read_cost_does_not_grow_with_the_deck(decks, name):
+def test_one_slide_read_cost_does_not_grow_with_the_deck(opened_decks, name):
     read = ONE_SLIDE[name]
     setup = lambda prs, slide: (lambda k: (lambda: read(prs)))
-    small, large = costs_ms(decks, setup)
+    small, large = costs_ms(opened_decks, setup)
     for _ in range(REMEASURE):
         if large < RATIO * small + FLOOR_MS:
             break
-        again = costs_ms(decks, setup)
+        again = costs_ms(opened_decks, setup)
         small, large = min(small, again[0]), min(large, again[1])
     assert large < RATIO * small + FLOOR_MS, f"{name}: {large:.1f} ms at {4 * N} slides, {small:.1f} ms at {N}"

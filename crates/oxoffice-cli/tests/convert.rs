@@ -190,7 +190,9 @@ fn a_render_names_the_system_font_it_took_or_says_none_was_found() {
 
 // The deck's image commands take the same switch and say the same: with it
 // the deck's Han text is boxes that name the switch; without it, it is drawn
-// with a system font that a line names, or boxes on a machine with none.
+// with a system font that a line names, or boxes on a machine with none. A
+// thumbnail draws slide one only, which has no Han text: it says nothing of
+// the slides it does not draw.
 #[test]
 fn the_deck_image_commands_take_the_bundled_fonts_only_switch() {
     for command in ["render", "thumbnail"] {
@@ -217,8 +219,12 @@ fn the_deck_image_commands_take_the_bundled_fonts_only_switch() {
             let stderr = stderr(&output);
             let han = stderr
                 .lines()
-                .find(|line| line.starts_with("Chinese, Japanese or Korean ideograph (Han) text"))
-                .unwrap_or_else(|| panic!("{command} {bundled}: {stderr}"));
+                .find(|line| line.starts_with("Chinese, Japanese or Korean ideograph (Han) text"));
+            if command == "thumbnail" {
+                assert_eq!(han, None, "{command} {bundled}: {stderr}");
+                continue;
+            }
+            let han = han.unwrap_or_else(|| panic!("{command} {bundled}: {stderr}"));
             if bundled {
                 assert!(
                     han.contains("drop --bundled-fonts-only"),

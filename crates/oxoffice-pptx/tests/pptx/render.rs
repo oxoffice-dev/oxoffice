@@ -2012,6 +2012,23 @@ fn a_slide_drawn_alone_keeps_its_number_and_place_in_the_deck() {
     );
     assert_eq!(prs.slide_png_deterministic(3, DPI).unwrap(), None);
 
+    // A slide changed since it was last drawn is drawn as it now stands,
+    // and a slide added after it changes nothing on it.
+    prs.slide_mut(0)
+        .unwrap()
+        .add_textbox(Emu(914_400), Emu(3 * 914_400), Emu(914_400), Emu(914_400))
+        .unwrap()
+        .set_text("changed")
+        .unwrap();
+    prs.add_slide(1).expect("a slide is added after the others");
+    let changed = prs.slide_png_deterministic(0, DPI).unwrap();
+    assert_ne!(changed.as_ref(), Some(&whole[0]));
+    assert_eq!(
+        changed.as_ref(),
+        prs.slide_pngs_deterministic(DPI).unwrap().first()
+    );
+    prs.remove_slide(3).expect("the added slide is removed");
+
     let layout = prs
         .render_slides_layout_with_options(&[2, 0], &[], PptxRenderOptions::default())
         .unwrap();
@@ -2028,6 +2045,36 @@ fn a_slide_drawn_alone_keeps_its_number_and_place_in_the_deck() {
     );
     assert_eq!(slides.first(), Some(&1));
     assert_eq!(slides.last(), Some(&2));
+
+    // A slide drawn alone names itself by its place in the deck: here, a
+    // shape of slide 3 whose line style the theme does not have.
+    let mut package =
+        oxoffice_opc::OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    let part = "/ppt/slides/slide3.xml";
+    let xml = String::from_utf8(package.get_part(part).unwrap().to_vec()).unwrap();
+    let style = "<p:style><a:lnRef idx=\"99\"><a:schemeClr val=\"accent1\"/></a:lnRef><a:fillRef \
+                 idx=\"0\"><a:schemeClr val=\"accent1\"/></a:fillRef><a:effectRef idx=\"0\"><a:schemeClr \
+                 val=\"accent1\"/></a:effectRef><a:fontRef idx=\"minor\"/></p:style>";
+    let at = xml.find("three").unwrap();
+    let body = xml[..at]
+        .rfind("<p:txBody")
+        .unwrap_or_else(|| panic!("{xml}"));
+    let xml = format!("{}{style}{}", &xml[..body], &xml[body..]);
+    package.set_part(part, xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let styled = Presentation::from_bytes(&out.into_inner()).unwrap();
+    let (_, diagnostics) = styled
+        .render_slide_to_png_with_diagnostics(2, DPI, &[], PptxRenderOptions::default())
+        .unwrap();
+    let messages: Vec<&str> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert!(
+        messages.contains(&"slide 3 incomplete: 1 unresolved members"),
+        "{messages:?}"
+    );
 
     for selection in [&[][..], &[1, 1], &[3]] {
         assert!(
