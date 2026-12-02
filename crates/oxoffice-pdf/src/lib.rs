@@ -68,6 +68,12 @@ pub fn render_page_to_png(layout: &LayoutResult, page_index: usize, dpi: f64) ->
     raster::render_page_to_png(layout, page_index, dpi)
 }
 
+/// Render a single page to its RGBA pixels (premultiplied, row by row),
+/// without encoding them: two renders compare as their PNGs would.
+pub fn render_page_to_rgba(layout: &LayoutResult, page_index: usize, dpi: f64) -> Option<Vec<u8>> {
+    raster::render_page_to_rgba(layout, page_index, dpi)
+}
+
 /// Render all pages to PNG bytes.
 pub fn render_all_pages(layout: &LayoutResult, dpi: f64) -> Vec<Vec<u8>> {
     raster::render_all_pages(layout, dpi)

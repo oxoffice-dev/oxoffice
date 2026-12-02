@@ -542,27 +542,31 @@ pub fn convert(
             if presentation.is_empty() {
                 return Err("cannot convert a presentation with no slides to an image".into());
             }
-            let (_, layout) =
-                presentation.render_with_options(&font_refs, render_options(&image))?;
-            if layout.pages.len() != presentation.len() {
+            let selected = selected_zero_based_slides(presentation.len(), image.slides)?;
+            // Only the selected slides are laid out: page k is slide selected[k].
+            let layout = presentation.render_slides_layout_with_options(
+                &selected,
+                &font_refs,
+                render_options(&image),
+            )?;
+            if layout.pages.len() != selected.len() {
                 return Err(format!(
                     "rendered {} image pages for {} slides",
                     layout.pages.len(),
-                    presentation.len()
+                    selected.len()
                 )
                 .into());
             }
-            let selected = selected_zero_based_slides(presentation.len(), image.slides)?;
-            for index in &selected {
-                let page = &layout.pages[*index];
+            for page in &layout.pages {
                 validate_raster_dimensions(page.width, page.height, dpi)?;
             }
+            let positions = (0..selected.len()).collect::<Vec<_>>();
             let (format, extension) = image_format?;
             match format {
                 RasterFormat::Tiff => {
                     let output_bytes = oxoffice_pdf::render_pages(
                         &layout,
-                        &selected,
+                        &positions,
                         RasterOptions { dpi, format },
                     )?;
                     let RasterOutput::MultiPageTiff(tiff) = output_bytes else {
@@ -584,9 +588,14 @@ pub fn convert(
                     // as `docx convert` numbers pages; each line names the
                     // slide its file holds.
                     let mut rendered = Vec::with_capacity(selected.len());
-                    for (index, path) in selected.iter().zip(output_paths.iter()) {
-                        let image =
-                            render_one_raster_page(&layout, *index, RasterOptions { dpi, format })?;
+                    for ((position, index), path) in
+                        positions.iter().zip(&selected).zip(output_paths.iter())
+                    {
+                        let image = render_one_raster_page(
+                            &layout,
+                            *position,
+                            RasterOptions { dpi, format },
+                        )?;
                         staged.stage_bytes(path, &image)?;
                         written.push(written_json(path, Some(&[index + 1]), image.len()));
                         rendered.push((index + 1, path.clone()));
@@ -887,14 +896,20 @@ pub fn render(
     let selected = selected_zero_based_slides(presentation.len(), image.slides)?;
     let output = output.unwrap_or_else(|| Path::new("."));
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let (_, layout) = presentation.render_with_options(&font_refs, render_options(&image))?;
-    for index in &selected {
+    // Only the selected slides are laid out: page k is slide selected[k].
+    let layout = presentation.render_slides_layout_with_options(
+        &selected,
+        &font_refs,
+        render_options(&image),
+    )?;
+    for (position, index) in selected.iter().enumerate() {
         let page = layout
             .pages
-            .get(*index)
+            .get(position)
             .ok_or_else(|| format!("slide {} has no rendered page", index + 1))?;
         validate_raster_dimensions(page.width, page.height, dpi)?;
     }
+    let positions = (0..selected.len()).collect::<Vec<_>>();
     let mut written = Vec::new();
     let mut stdout = io::stdout().lock();
     match format {
@@ -902,7 +917,7 @@ pub fn render(
             let path = output.join(format!("{stem}.tiff"));
             ensure_output_paths_allowed(std::slice::from_ref(&path), file, force)?;
             let output_bytes =
-                oxoffice_pdf::render_pages(&layout, &selected, RasterOptions { dpi, format })?;
+                oxoffice_pdf::render_pages(&layout, &positions, RasterOptions { dpi, format })?;
             let RasterOutput::MultiPageTiff(tiff) = output_bytes else {
                 return Err("TIFF render did not produce one stream".into());
             };
@@ -926,9 +941,12 @@ pub fn render(
             ensure_output_paths_allowed(&output_paths, file, force)?;
             let mut staged = StagedOutputSet::with_replace_existing(force);
             let mut rendered = Vec::with_capacity(selected.len());
-            for (index, path) in selected.iter().zip(output_paths.iter()) {
+            for ((position, index), path) in
+                positions.iter().zip(&selected).zip(output_paths.iter())
+            {
                 let one_based = index + 1;
-                let image = render_one_raster_page(&layout, *index, RasterOptions { dpi, format })?;
+                let image =
+                    render_one_raster_page(&layout, *position, RasterOptions { dpi, format })?;
                 staged.stage_bytes(path, &image)?;
                 written.push(written_json(path, Some(&[one_based]), image.len()));
                 rendered.push((one_based, path.clone()));
@@ -979,7 +997,8 @@ pub fn thumbnail(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| default_output_path(file, "png"));
     ensure_output_paths_allowed(std::slice::from_ref(&output), file, force)?;
-    let (_, layout) = presentation.render_with_options(
+    let layout = presentation.render_slides_layout_with_options(
+        &[0],
         &font_refs,
         PptxRenderOptions::default().with_bundled_fonts_only(bundled_fonts_only),
     )?;

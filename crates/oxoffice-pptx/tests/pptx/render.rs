@@ -958,6 +958,56 @@ fn every_corpus_render_matches_its_baseline() {
     assert_baselines(rendered(), "pptx", &pptx_corpus());
 }
 
+/// A slide drawn or measured alone, which prepares only that slide, gives
+/// what the whole deck gives for it: the same image and the same text frames.
+#[test]
+fn a_slide_drawn_or_measured_alone_matches_the_whole_deck() {
+    let Some(set) = render_set() else {
+        return;
+    };
+    let files: Vec<CorpusFile> = corpus_files("pptx")
+        .into_iter()
+        .filter(|file| set == Set::Full || !is_long(&file.path))
+        .collect();
+    let results = map_in_parallel(&files, |file| {
+        // A deck the whole-deck render refuses is the baseline test's.
+        let deck = Presentation::from_bytes(&file.bytes()).ok()?;
+        let whole = deck.slide_pngs_deterministic(DPI).ok()?;
+        let frames = deck.text_layout_deterministic(1.0).ok()?;
+        let mut differences = Vec::new();
+        for (index, page) in whole.iter().enumerate() {
+            let alone = deck.slide_png_deterministic(index, DPI);
+            if alone.as_ref().ok().and_then(Option::as_ref) != Some(page) {
+                differences.push(format!("{}: slide {} image", file.path, index + 1));
+            }
+            let measured = deck.text_layout_slides_with_fonts(&[index], 1.0, &[]);
+            let expected: Vec<_> = frames
+                .iter()
+                .filter(|frame| frame.slide_index == index)
+                .cloned()
+                .collect();
+            if measured.as_ref().ok() != Some(&expected) {
+                differences.push(format!("{}: slide {} text frames", file.path, index + 1));
+            }
+        }
+        Some((whole.len(), differences))
+    });
+    let compared: usize = results
+        .iter()
+        .flatten()
+        .flatten()
+        .map(|(slides, _)| slides)
+        .sum();
+    let differences: Vec<String> = results
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|(_, differences)| differences)
+        .collect();
+    assert!(compared > 0, "no corpus slide was compared");
+    assert!(differences.is_empty(), "{differences:#?}");
+}
+
 #[test]
 fn every_corpus_file_has_a_baseline_and_every_baseline_a_corpus_file() {
     assert_every_file_has_a_baseline("pptx", &pptx_corpus());
@@ -1922,6 +1972,73 @@ fn a_run_keeps_its_family_for_the_text_it_draws_beside_a_symbol_it_lacks() {
             family_of("\u{2611}"),
             Some("Noto Sans Symbols 2"),
             "{drawn:?}"
+        );
+    }
+}
+
+/// A slide drawn alone keeps its place in the deck: the slide number it
+/// shows (from the deck's first number), its page number, and its frames'
+/// slide index; a selection comes back in the caller's order, and an empty,
+/// repeated or unknown one is refused.
+#[test]
+fn a_slide_drawn_alone_keeps_its_number_and_place_in_the_deck() {
+    let mut prs = Presentation::new().expect("the default template opens");
+    for text in ["one", "two", "three"] {
+        let index = prs.len();
+        prs.add_slide(1)
+            .expect("a title and content slide is added");
+        prs.slide_mut(index)
+            .unwrap()
+            .add_textbox(Emu(914_400), Emu(914_400), Emu(6 * 914_400), Emu(914_400))
+            .unwrap()
+            .set_text(text)
+            .unwrap();
+    }
+    prs.set_slide_number_start(Some(10)).unwrap();
+    prs.set_header_footer(
+        &oxoffice_pptx::HeaderFooter {
+            slide_number: true,
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+
+    let whole = prs.slide_pngs_deterministic(DPI).unwrap();
+    assert_eq!(
+        prs.slide_png_deterministic(2, DPI).unwrap().as_ref(),
+        Some(&whole[2]),
+        "slide 3 alone shows 12, as in the deck"
+    );
+    assert_eq!(prs.slide_png_deterministic(3, DPI).unwrap(), None);
+
+    let layout = prs
+        .render_slides_layout_with_options(&[2, 0], &[], PptxRenderOptions::default())
+        .unwrap();
+    let pages: Vec<usize> = layout.pages.iter().map(|page| page.page_number).collect();
+    assert_eq!(pages, [3, 1]);
+
+    let frames = prs
+        .text_layout_slides_with_fonts(&[2, 1], 1.0, &[])
+        .unwrap();
+    let slides: Vec<usize> = frames.iter().map(|frame| frame.slide_index).collect();
+    assert!(
+        slides.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{slides:?}"
+    );
+    assert_eq!(slides.first(), Some(&1));
+    assert_eq!(slides.last(), Some(&2));
+
+    for selection in [&[][..], &[1, 1], &[3]] {
+        assert!(
+            prs.render_slides_layout_with_options(selection, &[], PptxRenderOptions::default())
+                .is_err(),
+            "{selection:?}"
+        );
+        assert!(
+            prs.text_layout_slides_with_fonts(selection, 1.0, &[])
+                .is_err(),
+            "{selection:?}"
         );
     }
 }

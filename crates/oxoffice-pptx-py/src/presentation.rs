@@ -1312,11 +1312,12 @@ impl PyPresentation {
             messages,
         ))
     }
-    #[pyo3(signature = (*, width_factor = 1.0, fonts = None, font_dir = None, font_dirs = None))]
+    #[pyo3(signature = (*, width_factor = 1.0, slides = None, fonts = None, font_dir = None, font_dirs = None))]
     fn text_layout<'py>(
         &self,
         py: Python<'py>,
         width_factor: f64,
+        slides: Option<Vec<usize>>,
         fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
         font_dir: Option<PathBuf>,
         font_dirs: Option<Bound<'py, PyAny>>,
@@ -1330,11 +1331,17 @@ impl PyPresentation {
         });
 
         let frames = py
-            .detach(|| match &font_refs {
-                None => self.inner.text_layout_deterministic(width_factor),
-                Some(fonts) => self
-                    .inner
-                    .text_layout_deterministic_with_fonts(width_factor, fonts),
+            .detach(|| {
+                let fonts = font_refs.as_deref().unwrap_or(&[]);
+                match &slides {
+                    None => self
+                        .inner
+                        .text_layout_deterministic_with_fonts(width_factor, fonts),
+                    Some(slides) => {
+                        self.inner
+                            .text_layout_slides_with_fonts(slides, width_factor, fonts)
+                    }
+                }
             })
             .map_err(|error| pptx_to_pyerr(py, error))?;
         PyTuple::new(py, frames.iter().map(PyTextFrameLayout::from))

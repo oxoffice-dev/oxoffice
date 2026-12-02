@@ -666,3 +666,25 @@ def test_every_mutating_call_is_timed():
     timed = {name.split(" (")[0] for name in TIMED}
     assert sorted(mutating_surface() - timed - set(WHOLE_DECK)) == []
     assert sorted((timed | set(WHOLE_DECK)) - mutating_surface()) == []
+
+
+# Reads that look at one slide: they prepare that slide only, so they cost the same in a deck of N slides and in one of
+# 4N, pictures included.
+ONE_SLIDE = {
+    "Presentation.text_layout(slides=[0])": lambda prs: prs.text_layout(slides=[0]),
+    "Presentation.render_slides(slides=[0])": lambda prs: prs.render_slides(slides=[0], dpi=36),
+    "Presentation.render_slide_to_png(0)": lambda prs: prs.render_slide_to_png(0, 36),
+}
+
+
+@pytest.mark.parametrize("name", list(ONE_SLIDE))
+def test_one_slide_read_cost_does_not_grow_with_the_deck(decks, name):
+    read = ONE_SLIDE[name]
+    setup = lambda prs, slide: (lambda k: (lambda: read(prs)))
+    small, large = costs_ms(decks, setup)
+    for _ in range(REMEASURE):
+        if large < RATIO * small + FLOOR_MS:
+            break
+        again = costs_ms(decks, setup)
+        small, large = min(small, again[0]), min(large, again[1])
+    assert large < RATIO * small + FLOOR_MS, f"{name}: {large:.1f} ms at {4 * N} slides, {small:.1f} ms at {N}"

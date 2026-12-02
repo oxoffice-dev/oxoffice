@@ -276,13 +276,12 @@ impl Presentation {
                 "raster selection exceeds the decoded-output limit",
             ));
         }
-        let (_, layout) = self.render_with_options(font_files, render_options)?;
-        let pages = slide_indices
-            .iter()
-            .map(|index| layout.pages[*index].clone())
-            .collect::<Vec<_>>();
-        validate_export_png_pages(&pages, options.dpi)?;
-        let output = oxoffice_pdf::render_pages(&layout, slide_indices, options)
+        // Only the slides asked for are prepared: the pages follow their order.
+        let layout =
+            self.render_slides_layout_with_options(slide_indices, font_files, render_options)?;
+        validate_export_png_pages(&layout.pages, options.dpi)?;
+        let positions = (0..layout.pages.len()).collect::<Vec<_>>();
+        let output = oxoffice_pdf::render_pages(&layout, &positions, options)
             .map_err(|error| render_failure(error.to_string()))?;
         Ok((output, layout.diagnostics))
     }
@@ -307,6 +306,9 @@ impl Presentation {
     }
 
     /// Paint one slide and retain the same successful bundle's facts.
+    ///
+    /// Only that slide is prepared, with its layout and master: the
+    /// diagnostics are its own. An unknown index gives `None`.
     #[cfg(feature = "render")]
     pub fn render_slide_to_png_with_diagnostics(
         &self,
@@ -315,9 +317,65 @@ impl Presentation {
         font_files: &[(&str, &[u8])],
         options: PptxRenderOptions,
     ) -> Result<(Option<Vec<u8>>, Vec<oxoffice_layout::Diagnostic>)> {
-        let (_, layout) = self.render_with_options(font_files, options)?;
-        let bytes = render_export_png(&layout, slide_index, dpi)?;
+        if slide_index >= self.slides.len() {
+            validate_export_png_pages(&[], dpi)?;
+            return Ok((None, Vec::new()));
+        }
+        let layout = self.render_slides_layout_with_options(&[slide_index], font_files, options)?;
+        let bytes = render_export_png(&layout, 0, dpi)?;
         Ok((bytes, layout.diagnostics))
+    }
+
+    /// Lays out the zero-based `slide_indices` only, as
+    /// [`Self::render_with_options`] lays out every slide: page `k` of the
+    /// result is slide `slide_indices[k]` (its page number is the slide's
+    /// one-based position in the deck), and the other slides are not read,
+    /// so the cost follows the slides asked for. An empty, repeated or
+    /// unknown index is refused.
+    #[cfg(feature = "render")]
+    pub fn render_slides_layout_with_options(
+        &self,
+        slide_indices: &[usize],
+        font_files: &[(&str, &[u8])],
+        options: PptxRenderOptions,
+    ) -> Result<LayoutResult> {
+        self.selected_slides_layout(
+            slide_indices,
+            &caller_font_files(font_files),
+            !options.bundled_fonts_only,
+        )
+    }
+
+    #[cfg(feature = "render")]
+    fn selected_slides_layout(
+        &self,
+        slide_indices: &[usize],
+        font_files: &[oxoffice_layout::FontFile],
+        system_fallback: bool,
+    ) -> Result<LayoutResult> {
+        let slides = self.checked_slide_selection(slide_indices, "render")?;
+        let mut layout = prepare_render_context(
+            &self.staged_package(false)?,
+            false,
+            font_files,
+            system_fallback,
+            PrepareScope {
+                slides: Some(&slides),
+                lay_out: true,
+            },
+        )?
+        .layout;
+        // Prepared in deck order; handed back in the caller's.
+        layout.pages = slide_indices
+            .iter()
+            .map(|index| {
+                slides
+                    .binary_search(index)
+                    .map(|position| layout.pages[position].clone())
+                    .map_err(|_| render_failure("selected slide has no page"))
+            })
+            .collect::<Result<_>>()?;
+        Ok(layout)
     }
 
     /// Paint all slides once with owned ordered diagnostics.
@@ -371,8 +429,13 @@ impl Presentation {
         dpi: f64,
         font_files: &[(&str, &[u8])],
     ) -> Result<Option<Vec<u8>>> {
-        let (_, layout) = self.render_deterministic_with_fonts(font_files)?;
-        render_export_png(&layout, slide_index, dpi)
+        if slide_index >= self.slides.len() {
+            validate_export_png_pages(&[], dpi)?;
+            return Ok(None);
+        }
+        let layout =
+            self.selected_slides_layout(&[slide_index], &caller_font_files(font_files), false)?;
+        render_export_png(&layout, 0, dpi)
     }
 
     /// Rasterize all slides from one caller-selected bundle.
@@ -587,8 +650,13 @@ impl Presentation {
         font_files: &[oxoffice_layout::FontFile],
     ) -> Result<(DeterministicTimelineFrame, Vec<EvaluatedMediaState>)> {
         let package = self.staged_package(false)?;
-        let mut assembly =
-            prepare_render_context(&package, fallback_policy.is_some(), font_files, false)?;
+        let mut assembly = prepare_render_context(
+            &package,
+            fallback_policy.is_some(),
+            font_files,
+            false,
+            PrepareScope::DECK,
+        )?;
         // A detached sample starts with fresh glyph identities, unlike an animation sequence.
         assembly.font_manager = configured_font_manager(
             &package,
@@ -1155,8 +1223,7 @@ impl Presentation {
     /// Renders one deterministic slide PNG at `dpi` by zero-based index.
     #[cfg(feature = "render")]
     pub fn slide_png_deterministic(&self, slide_index: usize, dpi: f64) -> Result<Option<Vec<u8>>> {
-        let (_, layout) = self.render_deterministic()?;
-        render_export_png(&layout, slide_index, dpi)
+        self.slide_png_deterministic_with_fonts(slide_index, dpi, &[])
     }
 
     /// Renders one deterministic PNG per slide at `dpi`.
@@ -1187,22 +1254,81 @@ impl Presentation {
         width_factor: f64,
         font_files: &[(&str, &[u8])],
     ) -> Result<Vec<TextFrameLayout>> {
+        self.text_layout_in_scope(None, width_factor, font_files)
+    }
+
+    /// Measures the text of the zero-based `slide_indices` only, as
+    /// [`Self::text_layout_deterministic_with_fonts`] does for every slide:
+    /// the other slides are not read, so the cost follows the slides asked
+    /// for, not the deck. Frames come in slide order whatever the order of
+    /// `slide_indices`; an empty, repeated or unknown index is refused.
+    #[cfg(feature = "render")]
+    pub fn text_layout_slides_with_fonts(
+        &self,
+        slide_indices: &[usize],
+        width_factor: f64,
+        font_files: &[(&str, &[u8])],
+    ) -> Result<Vec<TextFrameLayout>> {
+        let slides = self.checked_slide_selection(slide_indices, "text layout")?;
+        self.text_layout_in_scope(Some(&slides), width_factor, font_files)
+    }
+
+    /// Ascending distinct slide indices of a non-empty caller selection.
+    #[cfg(feature = "render")]
+    pub(super) fn checked_slide_selection(
+        &self,
+        slide_indices: &[usize],
+        what: &str,
+    ) -> Result<Vec<usize>> {
+        if slide_indices.is_empty() {
+            return Err(render_failure(format!("{what} slide selection is empty")));
+        }
+        for &index in slide_indices {
+            self.require_slide_index(index)?;
+        }
+        let mut slides = slide_indices.to_vec();
+        slides.sort_unstable();
+        slides.dedup();
+        if slides.len() != slide_indices.len() {
+            return Err(render_failure(format!(
+                "{what} slide selection contains duplicate indices"
+            )));
+        }
+        Ok(slides)
+    }
+
+    #[cfg(feature = "render")]
+    fn text_layout_in_scope(
+        &self,
+        slides: Option<&[usize]>,
+        width_factor: f64,
+        font_files: &[(&str, &[u8])],
+    ) -> Result<Vec<TextFrameLayout>> {
         if !width_factor.is_finite() || width_factor <= 0.0 {
             return Err(render_failure(format!(
                 "text layout width factor must be finite and positive, found {width_factor}"
             )));
         }
         let package = self.staged_package(false)?;
-        let mut assembly =
-            prepare_render_context(&package, false, &caller_font_files(font_files), false)?;
+        // Each frame is laid out below on its own: the slides' pages are not.
+        let mut assembly = prepare_render_context(
+            &package,
+            false,
+            &caller_font_files(font_files),
+            false,
+            PrepareScope {
+                slides,
+                lay_out: false,
+            },
+        )?;
         let mut frames = Vec::new();
-        for (slide_index, ((prepared, slide), directions)) in assembly
-            .slides
-            .iter()
-            .zip(&assembly.input.slides)
-            .zip(&assembly.text_directions)
-            .enumerate()
-        {
+        for (&slide_index, ((prepared, slide), directions)) in assembly.slide_indices.iter().zip(
+            assembly
+                .slides
+                .iter()
+                .zip(&assembly.input.slides)
+                .zip(&assembly.text_directions),
+        ) {
             let context = ResolveCtx::new(
                 &prepared.theme,
                 render_effective_color_map(&prepared.master, &prepared.layout, &prepared.slide),
@@ -1585,7 +1711,13 @@ fn assemble_render_input(
     font_files: &[oxoffice_layout::FontFile],
     system_fallback: bool,
 ) -> Result<(RenderInput, LayoutResult)> {
-    let assembly = prepare_render_context(package, false, font_files, system_fallback)?;
+    let assembly = prepare_render_context(
+        package,
+        false,
+        font_files,
+        system_fallback,
+        PrepareScope::DECK,
+    )?;
     Ok((assembly.input, assembly.layout))
 }
 
@@ -1682,7 +1814,13 @@ fn render_notes_pages(
     font_files: &[oxoffice_layout::FontFile],
     system_fallback: bool,
 ) -> Result<LayoutResult> {
-    let mut assembly = prepare_render_context(package, false, font_files, system_fallback)?;
+    let mut assembly = prepare_render_context(
+        package,
+        false,
+        font_files,
+        system_fallback,
+        PrepareScope::DECK,
+    )?;
     if assembly.slides.is_empty() {
         return Ok(LayoutResult::new(
             Vec::new(),
@@ -1943,7 +2081,13 @@ fn render_handout_pages(
     font_files: &[oxoffice_layout::FontFile],
     system_fallback: bool,
 ) -> Result<LayoutResult> {
-    let mut assembly = prepare_render_context(package, false, font_files, system_fallback)?;
+    let mut assembly = prepare_render_context(
+        package,
+        false,
+        font_files,
+        system_fallback,
+        PrepareScope::DECK,
+    )?;
     if assembly.slides.is_empty() {
         return Ok(LayoutResult::new(
             Vec::new(),
@@ -2478,6 +2622,7 @@ fn render_export_surface(
         [source_part, source_part, source_part],
         [&slide.common_slide_data.shape_tree.children, empty, empty],
         deck_media,
+        &mut MediaChecks::new(),
     )?;
     let expansion = diagram::expand_tree(&mut slide.common_slide_data.shape_tree, &diagrams.slide);
     let mut context = ResolveCtx::new(
@@ -4278,11 +4423,33 @@ fn deck_language(style: &CT_TextListStyle) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Which slides [`prepare_render_context`] prepares, and whether it lays
+/// them out.
+#[cfg(feature = "render")]
+#[derive(Clone, Copy)]
+pub(super) struct PrepareScope<'a> {
+    /// Zero-based slides, ascending and distinct; `None` for every slide.
+    pub(super) slides: Option<&'a [usize]>,
+    /// Lay the prepared slides out into pages; text measurement lays out
+    /// only its own frames, and skips it.
+    pub(super) lay_out: bool,
+}
+
+#[cfg(feature = "render")]
+impl PrepareScope<'static> {
+    /// Every slide, laid out.
+    pub(super) const DECK: Self = Self {
+        slides: None,
+        lay_out: true,
+    };
+}
+
 pub(super) fn prepare_render_context(
     package: &OpcPackage,
     collect_media_diagnostics: bool,
     font_files: &[oxoffice_layout::FontFile],
     system_fallback: bool,
+    scope: PrepareScope<'_>,
 ) -> Result<PreparedRenderAssembly> {
     let presentation_part = package
         .main_document_part()
@@ -4315,7 +4482,15 @@ pub(super) fn prepare_render_context(
     let mut resolved_slides = Vec::with_capacity(presentation.slide_ids.len());
     let mut text_directions = Vec::with_capacity(presentation.slide_ids.len());
     let mut prepared_slides = Vec::with_capacity(presentation.slide_ids.len());
+    let mut slide_indices = Vec::with_capacity(presentation.slide_ids.len());
+    let mut media_checks = MediaChecks::new();
     for (slide_index, slide_id) in presentation.slide_ids.iter().enumerate() {
+        if scope
+            .slides
+            .is_some_and(|slides| slides.binary_search(&slide_index).is_err())
+        {
+            continue;
+        }
         let slide_relationship = presentation_relationships
             .get_by_id(&slide_id.relationship_id)
             .ok_or_else(|| Error::MissingRelationship {
@@ -4366,6 +4541,7 @@ pub(super) fn prepare_render_context(
                     &master.common_slide_data.shape_tree.children,
                 ],
                 &mut media,
+                &mut media_checks,
             )?;
         let mut slide_expansion = diagram::expand_tree(
             &mut slide.common_slide_data.shape_tree,
@@ -4439,6 +4615,7 @@ pub(super) fn prepare_render_context(
         }
         resolved_slides.push(resolved);
         text_directions.push(slide_text_directions);
+        slide_indices.push(slide_index);
         prepared_slides.push(PreparedSlideAssembly {
             slide_part,
             slide,
@@ -4465,40 +4642,45 @@ pub(super) fn prepare_render_context(
             }
         }),
     };
-    let mut layout = layout_presentation_with_displayed_numbers(
-        &input,
-        &mut font_manager,
-        Some(&text_directions),
-        presentation
-            .first_slide_number()
-            .map_err(|error| render_failure(error.to_string()))?
-            .unwrap_or(1) as usize,
-    )
-    .map_err(|error| render_failure(error.to_string()))?;
-    if layout.pages.len() != input.slides.len() {
-        return Err(render_failure(format!(
-            "rendered {} pages for {} slides",
-            layout.pages.len(),
-            input.slides.len()
-        )));
-    }
-    for ((page, slide), prepared) in layout
-        .pages
-        .iter_mut()
-        .zip(&input.slides)
-        .zip(&prepared_slides)
-    {
-        apply_smartart_clips(
-            std::sync::Arc::make_mut(page),
-            slide,
-            &prepared.smartart_clips,
-        )?;
-    }
+    let first_slide_number = presentation
+        .first_slide_number()
+        .map_err(|error| render_failure(error.to_string()))?
+        .unwrap_or(1) as usize;
+    let layout = if scope.lay_out {
+        let mut layout = layout_selected_slides(
+            &input,
+            &mut font_manager,
+            Some(&text_directions),
+            first_slide_number,
+            &slide_indices,
+        )
+        .map_err(|error| render_failure(error.to_string()))?;
+        if layout.pages.len() != input.slides.len() {
+            return Err(render_failure(format!(
+                "rendered {} pages for {} slides",
+                layout.pages.len(),
+                input.slides.len()
+            )));
+        }
+        for ((page, slide), prepared) in layout
+            .pages
+            .iter_mut()
+            .zip(&input.slides)
+            .zip(&prepared_slides)
+        {
+            apply_smartart_clips(
+                std::sync::Arc::make_mut(page),
+                slide,
+                &prepared.smartart_clips,
+            )?;
+        }
+        layout
+    } else {
+        LayoutResult::new(Vec::new(), Vec::new(), input.metadata.clone(), Vec::new())
+    };
     Ok(PreparedRenderAssembly {
-        first_slide_number: presentation
-            .first_slide_number()
-            .map_err(|error| render_failure(error.to_string()))?
-            .unwrap_or(1) as usize,
+        first_slide_number,
+        slide_indices,
         input,
         layout,
         font_manager,
@@ -4805,12 +4987,19 @@ fn render_table_styles(
         })
 }
 
+/// What [`render_compatible_media`] said of each picture part, by part name:
+/// its media identity when it draws, `None` when this renderer leaves it
+/// out, the reason when it fails.
+#[cfg(feature = "render")]
+type MediaChecks = HashMap<String, std::result::Result<Option<MediaId>, &'static str>>;
+
 #[cfg(feature = "render")]
 fn render_scoped_resources(
     package: &OpcPackage,
     parts: [&str; 3],
     shape_trees: [&[ShapeTreeChild]; 3],
     deck_media: &mut HashMap<MediaId, MediaData>,
+    media_checks: &mut MediaChecks,
 ) -> Result<(
     ScopedMediaIds,
     ScopedMediaFailures,
@@ -4818,9 +5007,11 @@ fn render_scoped_resources(
     ScopedChartResources,
     ScopedDiagramResources,
 )> {
-    let slide = render_part_resources(package, parts[0], shape_trees[0], deck_media)?;
-    let layout = render_part_resources(package, parts[1], shape_trees[1], deck_media)?;
-    let master = render_part_resources(package, parts[2], shape_trees[2], deck_media)?;
+    let slide = render_part_resources(package, parts[0], shape_trees[0], deck_media, media_checks)?;
+    let layout =
+        render_part_resources(package, parts[1], shape_trees[1], deck_media, media_checks)?;
+    let master =
+        render_part_resources(package, parts[2], shape_trees[2], deck_media, media_checks)?;
     Ok((
         ScopedMediaIds {
             slide: slide.media_ids,
@@ -4878,6 +5069,7 @@ fn render_part_resources(
     source_part: &str,
     shape_tree: &[ShapeTreeChild],
     deck_media: &mut HashMap<MediaId, MediaData>,
+    media_checks: &mut MediaChecks,
 ) -> Result<RenderPartResources> {
     let mut media_ids = HashMap::new();
     let mut media_failures = HashMap::new();
@@ -4927,15 +5119,25 @@ fn render_part_resources(
             .content_type_for(&target)
             .unwrap_or("application/octet-stream")
             .to_owned();
-        match render_compatible_media(bytes, &content_type) {
-            Ok(true) => {}
-            Ok(false) => continue,
+        // A picture of the master or the layout is met again on every slide
+        // that uses them: check each part once per preparation.
+        let check = match media_checks.get(&target) {
+            Some(check) => *check,
+            None => {
+                let check = render_compatible_media(bytes, &content_type)
+                    .map(|drawn| drawn.then(|| MediaId::from_bytes(bytes)));
+                media_checks.insert(target.clone(), check);
+                check
+            }
+        };
+        let media_id = match check {
+            Ok(Some(media_id)) => media_id,
+            Ok(None) => continue,
             Err(message) => {
                 media_failures.insert(relationship.id.clone(), message.to_owned());
                 continue;
             }
-        }
-        let media_id = MediaId::from_bytes(bytes);
+        };
         deck_media.entry(media_id).or_insert_with(|| MediaData {
             bytes: bytes.to_vec(),
             content_type,
@@ -5104,8 +5306,10 @@ fn render_compatible_media(
             None,
             Vec::new(),
         );
-        oxoffice_pdf::render_page_to_png(&baseline, 0, 72.0)
-            .zip(oxoffice_pdf::render_page_to_png(&candidate, 0, 72.0))
+        // The pixels, not their PNG: the page is opaque, so the two differ
+        // exactly when their PNGs would, without the cost of encoding them.
+        oxoffice_pdf::render_page_to_rgba(&baseline, 0, 72.0)
+            .zip(oxoffice_pdf::render_page_to_rgba(&candidate, 0, 72.0))
             .is_some_and(|(baseline, candidate)| baseline != candidate)
     }))
 }
