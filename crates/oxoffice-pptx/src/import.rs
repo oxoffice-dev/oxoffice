@@ -359,6 +359,7 @@ impl Presentation {
             &source_package,
             &font_names,
             &mut part_copies,
+            &mut diagnostics,
         )?;
         staged.import_classic_comment_graphs(
             &source.slides,
