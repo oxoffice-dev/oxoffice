@@ -15,7 +15,7 @@ push to main or a dispatch (both run the same jobs), `full` the full checks
 | `OXOFFICE_RENDER` | Which corpus files the render tests check against the baselines | `off`, `subset` (no `long-*` files), `full`; unset skips locally and fails under CI | PR, main: `subset` on Linux, `off` elsewhere; full: `full` |
 | `OXOFFICE_RENDER_UPDATE` | Rewrites the render baselines that moved, over the whole corpus | the reason of the update (required) | - |
 | `OXOFFICE_WORKFLOWS` | Workflow, writings and snapshot tests read every producer's copy, not one each | `full` | full only (PR and main run the sample) |
-| `OXOFFICE_SCALING` | Which timed calls the scaling tests run (needs a wheel without debug assertions) | `quick` (one set per area), `full` (every call); unset checks only that every call is timed | PR, main: `quick`; full: `full` |
+| `OXOFFICE_SCALING` | Which timed calls the scaling tests run (needs a wheel without debug assertions) | `quick` (one set per area), `full` (every call); unset checks only that every call is timed | PR, main: `quick`; full: `full` on Linux, `quick` on Windows |
 | `OXOFFICE_SHARD` | Runs one shard of the Python tests (`conftest.py`) | `I/N` | PR, main: `N/4` per shard job |
 | `OXOFFICE_SNAPSHOTS_UPDATE` | Rewrites the CLI and deck snapshots a run reads; refused under CI; add `OXOFFICE_WORKFLOWS=full` to read them all | `1` | - |
 | `OXOFFICE_EXCEL_ANSWERS` | xlsx `rows_columns` test: reads the folder of Excel's answers | a folder | - |
@@ -129,7 +129,10 @@ check that open, validate, the text read, a save, an edit and (Word) a
 comparison with accept and reject give what they give on the original (see
 [the spec](../specs/2026-11-25-equivalent-xml-writings.md)). Pull requests
 run a sample, `OXOFFICE_WORKFLOWS=full` every corpus copy but the long Word
-ones and the thesis copies.
+ones and the thesis copies. There, each Word document outside the pull
+requests' sample is tried in three writings (`writings_of`): other prefixes,
+and two of the eight others in turn, so that the copies of each producer
+still meet all nine.
 A difference known today is listed in `tests/corpus/writings-known.toml`,
 strict like every known failure. Code that needs where an element's content
 or end tag is reads it with `oxoffice_core::xml_element`, never by searching

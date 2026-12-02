@@ -93,7 +93,52 @@ keeps `rust` (debug assertions + `OXOFFICE_RENDER=full` +
 `OXOFFICE_WORKFLOWS=full`), `scaling` (Linux and Windows, `OXOFFICE_SCALING=full`),
 and `stack` (release fat-LTO `< 1 MiB`).
 
+## Amendment 2026-12-02: fewer combinations, and debug assertions for Python
+
+The run 46952401280 took 28 minutes, 7 jobs. The longest was `writings`, 24
+minutes of it in one test; and nothing ran the Python tests under debug
+assertions, where two of them failed on `main` unseen (#887). The plan was to
+split `writings` in two shards. The maintainer asked to reduce what the tests
+compute instead.
+
+- **Writings: three per Word document, not nine.** The walk tried 49
+  documents in 9 writings, 441 pairs, and `writings-known.toml` has been
+  empty since #689. The differences it listed before were of two kinds: in
+  `default-namespace` and `empty-with-end-tag`, every document showed them;
+  in `other-prefixes`, only some documents did (the contracts, the manual,
+  the newsletters), with one shape of `tag-spacing` of the same cause. So
+  each document keeps `other-prefixes` and two of the eight others, taken in
+  turn; what a pull request runs (the producer shapes, two copies) keeps all
+  nine. 165 pairs run, and a test fails if the copies of a main producer
+  no longer meet every writing. Given up: a difference in one of the eight
+  that a single document shows, unless its turn falls on it. Presentations
+  and workbooks keep every pair (two minutes in all).
+- **One job for the Rust tests under debug assertions**, in place of
+  `render`, `compare` and `rest`, which each built the same binaries. It
+  builds at `opt-level` 1, set in the workflow alone: the build takes 9
+  minutes in place of 4, and the 110 comparison tests 5 in place of 19.
+  `writings` stays at 0: its build would take 9 minutes in place of 2, for 11
+  minutes of test in place of 24 before the sampling.
+- **Windows times the quick scaling set** (one call per area), not every
+  call: 7 minutes in place of 23. Given up, knowingly: the slower runner has
+  caught growths that the 5 ms floor of the check hides on Linux
+  (`Run.add_tab` and `Run.add_break` on Windows alone, #859, fixed by #863;
+  `Settings.track_revisions` on macOS alone, #623). Such a growth now shows
+  only if its call is in `QUICK`. The full set took 18 to 33 minutes on
+  Windows over six runs of 2026-12-02, over the budget in three of them.
+- **New: the Python tests of the Word edits made in place, under debug
+  assertions**, on Linux. The bindings check there
+  that each in-place edit saves what the staged route saves and that every
+  kept handle names its element, and the tests that make a publication fail
+  on request are skipped on any other wheel. A sample, as the whole Word
+  suite takes more than 25 minutes: `test_docx_block_handles.py`,
+  `test_docx_tracked_changes.py`, `test_docx_comment_edits.py` and every
+  `test_docx_*_in_place.py`.
+- Budget: about 23 minutes, the longest job, not an hour.
+
+The timings before and after are in the pull request.
+
 ## Links
 
 - [One CI for pull requests and main](2026-11-22-one-ci-for-pull-requests-and-main.md)
-- #650, #653, #654, #859
+- #650, #653, #654, #859, #887

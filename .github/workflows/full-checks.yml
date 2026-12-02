@@ -92,8 +92,9 @@ jobs:
 
   # Every mutating call timed at N and 16N (docx) or 4N (pptx), sequential:
   # the timings need a quiet runner. Windows stands for the platforms other
-  # than Linux and times the quick set, one call per area: a growth that only
-  # Windows shows in another call is not seen.
+  # than Linux and times the quick set, one call per area: a growth of another
+  # call that the 5 ms floor of the check hides on the faster Linux runner is
+  # not seen.
   scaling:
     name: Full scaling (${{ matrix.os }})
     strategy:
