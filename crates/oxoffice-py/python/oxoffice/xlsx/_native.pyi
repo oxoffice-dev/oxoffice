@@ -858,8 +858,9 @@ class Worksheet:
         height: float | None = None,
     ) -> None:
         """Starts a comment thread, with a person for ``author`` and the note copy that older Excel and Google Sheets
-        read. ``at`` (UTC) dates it; without it the clock is read, so only a call that passes ``at`` writes the same
-        bytes twice. ``width`` and ``height`` size the box of the note copy, as for ``add_note``.
+        read. ``at`` dates it, in UTC: a ``datetime`` with a time zone is converted, one without is taken as UTC.
+        Without ``at`` the clock is read, so only a call that passes it writes the same bytes twice. ``width`` and
+        ``height`` size the box of the note copy, as for ``add_note``.
 
         Excel shows the thread. Google Sheets, on an ``.xlsx`` it did not convert, shows the copy, whose text is
         written so that it reads the authors, the dates and the replies. When Excel saves the file it writes its own

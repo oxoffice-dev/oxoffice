@@ -93,3 +93,14 @@ def test_a_thread_google_sheets_saved_as_a_note_is_read_and_answered():
     ]
     with pytest.raises(oxlsx.XlsxError, match="holds a note"):
         ws.reply("D4", "John Roe", "no")
+
+
+def test_the_date_of_a_comment_is_utc_whatever_the_time_zone_given():
+    paris = datetime.timezone(datetime.timedelta(hours=1))
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    ws.add_thread("B2", "Jane Doe", "Why?", datetime.datetime(2026, 12, 2, 0, 30, tzinfo=paris))
+    ws.reply("B2", "John Roe", "Because", datetime.datetime(2026, 12, 2, 10, 0))
+    (thread,) = ws.comments
+    dates = [str(thread.date), str(thread.replies[0].date)]
+    assert [date[:16].replace("T", " ") for date in dates] == ["2026-12-01 23:30", "2026-12-02 10:00"]

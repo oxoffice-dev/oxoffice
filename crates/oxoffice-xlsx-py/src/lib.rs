@@ -85,12 +85,26 @@ fn number_argument(value: &Bound<'_, PyAny>, name: &str, unit: &str) -> PyResult
         .map_err(|_| PyTypeError::new_err(format!("{name} is a number of {unit}")))
 }
 
-/// A `datetime` argument, or none.
+/// A `datetime` argument in UTC, or none: one with a time zone is converted,
+/// one without is taken as UTC.
 fn datetime_argument(
     value: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<oxoffice_xlsx::DateTime>> {
     let Some(value) = value.filter(|value| !value.is_none()) else {
         return Ok(None);
+    };
+    let offset = value.getattr_opt("utcoffset")?;
+    let aware = match offset {
+        Some(offset) => !offset.call0()?.is_none(),
+        None => false,
+    };
+    let value = if aware {
+        let utc = (value.py().import("datetime")?)
+            .getattr("timezone")?
+            .getattr("utc")?;
+        value.call_method1("astimezone", (utc,))?
+    } else {
+        value.clone()
     };
     let part = |name: &str| value.getattr(name)?.extract::<u32>();
     Ok(Some(oxoffice_xlsx::DateTime {

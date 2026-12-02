@@ -12,7 +12,7 @@ use oxoffice_xlsx_formula::{Change, Order, rewrite, rewrite_area};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 use serde_json::{Map, Value as Json, json};
 
-use crate::comments_google::to_the_second;
+use crate::comments_google::{to_the_second, unix_lines};
 use crate::diff_align::{self, Alignment, RowOp};
 use crate::{Cell, Error, Reply, Result, SheetKind, SheetState, Value, Workbook, Worksheet};
 
@@ -723,15 +723,43 @@ fn cell_changes(
     }
 }
 
-/// Whether a reply is the same one in both versions. Google Sheets keeps its
-/// date to the second, and loses the author and the date of one typed in
-/// Excel: what one side does not say is no difference.
-fn same_reply(a: &Reply, b: &Reply) -> bool {
-    let agree = |a: Option<&str>, b: Option<&str>| a.is_none() || b.is_none() || a == b;
-    let second = |reply: &Reply| reply.date.as_deref().map(to_the_second).map(str::to_owned);
-    a.text == b.text
-        && agree(a.author.as_deref(), b.author.as_deref())
-        && agree(second(a).as_deref(), second(b).as_deref())
+/// The replies of one version the other one does not have: those of `old`,
+/// then those of `new`. Google Sheets keeps a date to the second and a text
+/// without its carriage returns, and loses the author and the date of a reply
+/// typed in Excel: what one side does not say is no difference. A reply is the
+/// same as one other at most, the one that says the most of it.
+fn other_replies<'a>(old: &'a [Reply], new: &'a [Reply]) -> (Vec<&'a Reply>, Vec<&'a Reply>) {
+    let said = |reply: &'a Reply| {
+        (
+            reply,
+            unix_lines(&reply.text),
+            reply.author.as_deref(),
+            reply.date.as_deref().map(to_the_second),
+        )
+    };
+    let mut old: Vec<_> = old.iter().map(said).collect();
+    let mut new: Vec<_> = new.iter().map(said).collect();
+    // Whether the author, then the date, may be missing on one side.
+    for (any_author, any_date) in [(false, false), (false, true), (true, false), (true, true)] {
+        let agree = |a: Option<&str>, b: Option<&str>, missing: bool| {
+            a == b || (missing && (a.is_none() || b.is_none()))
+        };
+        old.retain(|(_, text, author, date)| {
+            let same = new
+                .iter()
+                .position(|(_, other_text, other_author, other_date)| {
+                    text == other_text
+                        && agree(*author, *other_author, any_author)
+                        && agree(*date, *other_date, any_date)
+                });
+            if let Some(at) = same {
+                new.remove(at);
+            }
+            same.is_none()
+        });
+    }
+    let replies = |left: Vec<(&'a Reply, _, _, _)>| left.into_iter().map(|said| said.0).collect();
+    (replies(old), replies(new))
 }
 
 fn comment_changes(
@@ -792,7 +820,7 @@ fn comment_changes(
             )),
             (Some(old), Some(new)) => {
                 let by = (&new.author, &new.date);
-                if old.text != new.text {
+                if unix_lines(&old.text) != unix_lines(&new.text) {
                     out.comment(change(
                         address,
                         CommentChangeKind::Text,
@@ -801,14 +829,12 @@ fn comment_changes(
                         by,
                     ));
                 }
-                for (kind, from, to) in [
-                    (CommentChangeKind::ReplyRemoved, &old.replies, &new.replies),
-                    (CommentChangeKind::ReplyAdded, &new.replies, &old.replies),
+                let (removed, added) = other_replies(&old.replies, &new.replies);
+                for (kind, replies) in [
+                    (CommentChangeKind::ReplyRemoved, removed),
+                    (CommentChangeKind::ReplyAdded, added),
                 ] {
-                    for reply in from
-                        .iter()
-                        .filter(|reply| !to.iter().any(|other| same_reply(reply, other)))
-                    {
+                    for reply in replies {
                         let text = Some(reply.text.as_str());
                         let (old_text, new_text) = if kind == CommentChangeKind::ReplyAdded {
                             (None, text)

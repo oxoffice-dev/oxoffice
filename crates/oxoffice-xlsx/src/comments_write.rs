@@ -320,8 +320,8 @@ fn guid(name: &str) -> String {
     )
 }
 
-/// `dT` as Excel writes it: `2026-11-23T09:10:00.00`.
-fn days_in(year: i32, month: u32) -> u32 {
+/// The days of a month.
+pub(crate) fn days_in(year: i32, month: u32) -> u32 {
     match month {
         2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
         2 => 28,
@@ -330,6 +330,7 @@ fn days_in(year: i32, month: u32) -> u32 {
     }
 }
 
+/// `dT` as Excel writes it: `2026-11-23T09:10:00.00`.
 fn date_text(at: DateTime) -> Result<String> {
     let valid = (1..=9999).contains(&at.year)
         && (1..=12).contains(&at.month)
@@ -583,8 +584,12 @@ impl Operation<'_> {
     fn author_index(&mut self, name: &str) -> usize {
         let comments = self.comments_mut();
         let prefix = prefix_of(&comments.root);
-        let authors =
-            child_mut(&mut comments.root, "authors").expect("a comments part has authors");
+        // The schema asks for the element; a file without it gets it.
+        if child_mut(&mut comments.root, "authors").is_none() {
+            let authors = Element::new(&qualified(&prefix, "authors"));
+            comments.root.children.insert(0, Node::Element(authors));
+        }
+        let authors = child_mut(&mut comments.root, "authors").expect("authors just made");
         let known = authors
             .elements_named("author")
             .position(|author| xstring::decode(&author.text()) == name);
@@ -825,6 +830,27 @@ impl Operation<'_> {
         id
     }
 
+    /// A [`guid`] no entry of the threads has.
+    fn entry_id(&self, name: &str) -> String {
+        let threads = self.parts.threads.as_ref();
+        let mut name = name.to_owned();
+        loop {
+            let id = guid(&name);
+            let taken = threads.is_some_and(|threads| {
+                (threads.root.elements()).any(|entry| {
+                    entry
+                        .tag
+                        .get("id")
+                        .is_some_and(|known| same_id(&known, &id))
+                })
+            });
+            if !taken {
+                return id;
+            }
+            name.push('\0');
+        }
+    }
+
     fn push_thread_entry(
         &mut self,
         cell: CellRef,
@@ -929,7 +955,7 @@ impl Operation<'_> {
             .enumerate()
             .map(|(number, entry)| {
                 let (author, date) = (&entry.author, &entry.date);
-                guid(&format!(
+                self.entry_id(&format!(
                     "google\0{part}\0{cell}\0{number}\0{author:?}\0{date:?}\0{}",
                     entry.text
                 ))
@@ -1129,7 +1155,7 @@ impl Operation<'_> {
             .threads
             .as_ref()
             .map_or(0, |threads| threads.root.elements().count());
-        let id = guid(&format!(
+        let id = self.entry_id(&format!(
             "thread\0{author}\0{cell}\0{when}\0{text}\0{count}"
         ));
         self.push_thread_entry(cell, &person, Some(&when), &id, None, text);
@@ -1153,7 +1179,7 @@ impl Operation<'_> {
             .threads
             .as_ref()
             .map_or(0, |threads| threads.root.elements().count());
-        let reply = guid(&format!("reply\0{author}\0{cell}\0{when}\0{text}\0{count}"));
+        let reply = self.entry_id(&format!("reply\0{author}\0{cell}\0{when}\0{text}\0{count}"));
         self.push_thread_entry(cell, &person, Some(&when), &reply, Some(&id), text);
         self.refresh_copy(cell, root, &id)
     }

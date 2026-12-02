@@ -27,6 +27,8 @@
 //! - several threads on one cell are written one after the other, each with
 //!   its `======`, the newest first.
 
+use crate::comments_write::days_in;
+
 const OPENING: &str = "======";
 const REPLY: &str = "------";
 /// What a bracket in a name is written as: ornaments that names do not have.
@@ -39,6 +41,55 @@ const THREAD_ID: &str = "tc=";
 /// The address in the notice Excel writes in the copy of a thread, the same in
 /// every language.
 const NOTICE_LINK: &str = "https://go.microsoft.com/fwlink/?linkid=870924";
+/// What Excel writes in the copy of a thread in each of its languages: the
+/// title, the labels of the comment and of a reply, and whether the text of a
+/// reply is indented. Read from a file Excel for Mac 16.115 saved in each; a
+/// no-break space is a space here.
+const LANGUAGES: [(&str, &str, &str, bool); 28] = [
+    ("[Threaded comment]", "Comment:", "Reply:", true),
+    ("[Commentaire à thread]", "Commentaire :", "Réponse :", true),
+    (
+        "[Commentaire lié à un fil de discussion]",
+        "Commentaire :",
+        "Réponse :",
+        true,
+    ),
+    ("[Kommentarthread]", "Kommentar:", "Antwort:", true),
+    ("[Comentario encadenado]", "Comentario:", "Respuesta:", true),
+    ("[Commento in thread]", "Commento:", "Rispondi:", false),
+    ("[Comentário encadeado]", "Comentário:", "Responder:", true),
+    ("[Comentário por tópicos]", "Comentário:", "Resposta:", true),
+    ("[Opmerkingenthread]", "Opmerking:", "Beantwoorden:", true),
+    ("[Trådet kommentar]", "Kommentar:", "Besvar:", true),
+    ("[Kommentartråd]", "Kommentar:", "Svar:", true),
+    ("[Trådad kommentar]", "Kommentar:", "Svar:", true),
+    ("[Kommenttiketju]", "Kommentti:", "Vastaus:", true),
+    (
+        "[Komentarz podzielony na wątki]",
+        "Komentarz:",
+        "Odpowiedź:",
+        true,
+    ),
+    ("[Komentář ve vlákně]", "Komentář:", "Odpověď:", true),
+    ("[Zreťazený komentár]", "Komentár:", "Odpovedať:", true),
+    (
+        "[Témakörökbe rendezett megjegyzés]",
+        "Megjegyzés:",
+        "Válasz:",
+        true,
+    ),
+    ("[Σχόλιο σε νήμα]", "Σχόλιο:", "Απάντηση:", true),
+    ("[Цепочка примечаний]", "Комментарий:", "Ответить:", true),
+    ("[Yorum yazışması]", "Açıklama:", "Yanıtla:", true),
+    ("[تعليق مترابط]", "التعليق:", "الرد:", true),
+    ("[הערה משורשרת]", "הערה:", "תשובה:", true),
+    ("[ข้อคิดเห็นแบบเธรด]", "ข้อคิดเห็น:", "ตอบกลับ:", true),
+    ("[Komentar beralur]", "Komentar:", "Balas:", false),
+    ("[スレッド化されたコメント]", "コメント:", "返信:", false),
+    ("[스레드 댓글]", "댓글:", "답글:", true),
+    ("[线程批注]", "注释:", "答复:", true),
+    ("[對話串註解]", "註解:", "回覆:", true),
+];
 /// The date of an entry when neither it nor one before it has one.
 const NO_DATE: &str = "1970-01-01T00:00:00.00";
 
@@ -72,8 +123,10 @@ fn stored_date(shown: &str) -> Option<String> {
         return None;
     }
     let number = |range: std::ops::Range<usize>| shown[range].parse::<u32>().unwrap_or(u32::MAX);
-    let valid = (1..=12).contains(&number(5..7))
-        && (1..=31).contains(&number(8..10))
+    let (year, month) = (number(0..4), number(5..7));
+    let valid = year >= 1
+        && (1..=12).contains(&month)
+        && (1..=days_in(year as i32, month)).contains(&number(8..10))
         && number(11..13) < 24
         && number(14..16) < 60
         && number(17..19) < 60;
@@ -91,9 +144,14 @@ fn is_rule(line: &str) -> bool {
     [OPENING, REPLY].contains(&line.trim_matches(' '))
 }
 
+/// A text with the line ends of the form, whatever wrote it.
+pub(crate) fn unix_lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// A text as a copy has it: no line of it separates two comments.
 fn guarded(text: &str) -> String {
-    let lines: Vec<String> = text
+    let lines: Vec<String> = unix_lines(text)
         .split('\n')
         .map(|line| {
             let space = if is_rule(line) { " " } else { "" };
@@ -119,7 +177,9 @@ fn unguarded(lines: &[&str]) -> String {
 /// An entry that starts at `at`, without its text, and the line after its
 /// name.
 fn entry_at(lines: &[&str], at: usize) -> Option<(Entry, usize)> {
-    let id = lines.get(at)?.strip_prefix("ID#");
+    // A line with a date is the name, whatever it starts with.
+    let line = lines.get(at)?;
+    let id = line.strip_prefix("ID#").filter(|_| header(line).is_none());
     let at = at + usize::from(id.is_some());
     let (name, date) = header(lines.get(at)?)?;
     let name = BRACKETS
@@ -139,7 +199,7 @@ fn entry_at(lines: &[&str], at: usize) -> Option<(Entry, usize)> {
 /// The entries of a text in Google's form, as written, thread by thread;
 /// `None` for any other text.
 fn threads(text: &str) -> Option<Vec<Vec<Entry>>> {
-    let text = text.replace("\r\n", "\n");
+    let text = unix_lines(text);
     let lines: Vec<&str> = text.split('\n').collect();
     if lines[0] != OPENING {
         return None;
@@ -172,8 +232,10 @@ fn threads(text: &str) -> Option<Vec<Vec<Entry>>> {
 /// thread, the first one first; `None` for any other text.
 ///
 /// The notice is in the language of the Excel that saved it: it is known by
-/// its link. Each comment follows a label that ends with a colon, its first
-/// line indented (four spaces by Excel, a tab by Google).
+/// its link. Each comment follows a label on its own line, its first line
+/// indented in most languages (four spaces by Excel, a tab by Google). In a
+/// language whose labels are not known, nothing says which line is a label:
+/// the replies stay in the text of the first comment.
 fn notice_comments(text: &str) -> Option<Vec<String>> {
     let lines: Vec<&str> = text.split('\n').collect();
     if !lines[0].starts_with('[') {
@@ -185,44 +247,46 @@ fn notice_comments(text: &str) -> Option<Vec<String>> {
             .or_else(|| line.strip_prefix('\t'))
             .map(str::to_owned)
     };
-    // The label in one spacing: French puts a no-break space before the colon.
-    let label = |at: usize| -> Option<String> {
-        let line = lines.get(at)?.trim_end();
-        let known = line.ends_with([':', '\u{ff1a}']) && !line.starts_with([' ', '\t']);
-        (known
-            && lines
-                .get(at + 1)
-                .is_some_and(|next| indented(next).is_some()))
-        .then(|| line.split_whitespace().collect::<Vec<_>>().join(" "))
-    };
+    // In one spacing: French puts a no-break space before the colon.
+    let spaced = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     let first = (notice + 1..lines.len()).find(|at| !lines[*at].trim().is_empty())?;
-    let candidates: Vec<(usize, String)> = (first + 2..lines.len())
-        .filter_map(|at| Some((at, label(at)?)))
-        .collect();
-    let reply = match label(first)?.as_str() {
-        "Comment:" => Some("Reply:".to_owned()),
-        "Commentaire :" => Some("Réponse :".to_owned()),
-        // Another language: the one label there is. With several, one is a
-        // line of a comment, and nothing says which.
-        _ => candidates
-            .first()
-            .map(|(_, label)| label.clone())
-            .filter(|label| candidates.iter().all(|(_, other)| other == label)),
-    };
+    let (title, label) = (spaced(lines[0]), spaced(lines[first]));
+    let text_after = lines.get(first + 1)?;
+    // The language by its title, else by the label when only one reply goes
+    // with it (another version of Excel may have another title).
+    let by_title = LANGUAGES
+        .iter()
+        .find(|language| language.0 == title && language.1 == label);
+    let language = by_title.or_else(|| {
+        let mut same = LANGUAGES.iter().filter(|language| language.1 == label);
+        let found = same.next()?;
+        same.all(|other| other.2 == found.2).then_some(found)
+    });
+    if language.is_none() && !(label.ends_with([':', '\u{ff1a}']) && indented(text_after).is_some())
+    {
+        return None;
+    }
     let mut starts = vec![first];
-    starts.extend(
-        candidates
-            .iter()
-            .filter(|(_, label)| Some(label) == reply.as_ref())
-            .map(|(at, _)| *at),
-    );
+    if let Some((_, _, reply, reply_indented)) = language {
+        // The line after a label is a text, whatever it says.
+        let mut at = first + 2;
+        while let Some(next) = lines.get(at + 1) {
+            let label = !lines[at].starts_with([' ', '\t']) && spaced(lines[at]) == *reply;
+            if label && (!reply_indented || indented(next).is_some()) {
+                starts.push(at);
+                at += 1;
+            }
+            at += 1;
+        }
+    }
     let ends = starts[1..].iter().copied().chain([lines.len()]);
     Some(
         starts
             .iter()
             .zip(ends)
             .map(|(start, end)| {
-                let mut comment = indented(lines[start + 1]).unwrap_or_default();
+                let text = lines[start + 1];
+                let mut comment = indented(text).unwrap_or_else(|| text.to_owned());
                 for line in &lines[start + 2..end] {
                     comment.push('\n');
                     comment.push_str(line);
@@ -361,9 +425,22 @@ mod tests {
                 entry("", DATE, "Nobody's"),
                 entry("John Roe", late, "Reply"),
             ],
+            vec![
+                entry("ID#7 Jane", DATE, "Hello"),
+                entry("ID#8 John", late, "Reply"),
+            ],
         ];
         for entries in threads {
             assert_eq!(thread(&write(ID, &entries)), Some(entries));
+        }
+    }
+
+    #[test]
+    fn a_line_of_dashes_is_text_whatever_the_line_ends() {
+        let text = "a\n------\nJohn Roe    (2026-12-01 09:15:00)\nquoted";
+        for end in ["\r\n", "\r"] {
+            let written = write(ID, &[entry("Jane Doe", DATE, &text.replace('\n', end))]);
+            assert_eq!(thread(&written), Some(vec![entry("Jane Doe", DATE, text)]));
         }
     }
 
@@ -380,7 +457,10 @@ mod tests {
         entries.remove(0);
         entries[0].text = "Changed".to_owned();
         entries.push(entry("Jane Doe", "2026-12-03T08:00:00.12", "New"));
+        // The same second as Jane's, but not hers.
+        entries.push(entry("Ann", DATE, "At the same time"));
         keep_ids(&mut entries, before);
+        assert_eq!(entries.pop().unwrap().id, None);
         assert_eq!(
             write(ID, &entries),
             "======\nID#doco.B\nJohn Roe    (2026-12-02 15:21:55)\nChanged\n------\nJane Doe    (2026-12-03 08:00:00)\nNew"
@@ -392,7 +472,7 @@ mod tests {
         let entries = [
             entry("", "", "First"),
             entry("Jane\nDoe", DATE, "Second"),
-            entry("John Roe", "", "Third"),
+            entry("John Roe", "noon", "Third"),
         ];
         assert_eq!(
             write(ID, &entries),
@@ -438,6 +518,8 @@ mod tests {
             "======\nTitle\n------\nBody",
             "======\nJane Doe (2026-12-02 15:15:40)\nthree spaces are missing",
             "======\nJane Doe    (2026-13-02 15:15:40)\nno such month",
+            "======\nJane Doe    (2026-02-29 15:15:40)\nno such day",
+            "======\nJane Doe    (0000-01-01 00:00:00)\nno such year",
             "======\nJane Doe    (2026-12-02)\nno time",
             "======\nID#doco.A\nJane Doe\nno date",
             "Jane Doe    (2026-12-02 15:15:40)\nno line before",
@@ -482,16 +564,38 @@ mod tests {
             ),
             ["First", "One"]
         );
-        // A language whose labels are not known: the one label there is, and no
-        // guess between several.
+        // Each language by its own labels; some do not indent every text.
+        for (title, comment, reply, reply_indented) in LANGUAGES {
+            let gap = if reply_indented { GAP } else { "" };
+            let body = format!(
+                "{comment}\n    First\nconfig:\n    key: 1\n{reply}\n{gap}One\n{reply}\n{gap}Two"
+            );
+            let title = title.trim_matches(['[', ']']);
+            let expected = ["First\nconfig:\n    key: 1", "One", "Two"];
+            assert_eq!(texts(&body, title), expected, "{title}");
+        }
         assert_eq!(
-            texts("Kommentar:\n    First\nSvar:\n    One\nSvar:\n    Two", "x"),
-            ["First", "One", "Two"]
+            texts("Commento:\nFirst\nRispondi:\nOne", "Commento in thread"),
+            ["First", "One"]
         );
+        // Another title: the label says the language when it is of one only.
         assert_eq!(
-            texts("Kommentar:\n    First\nNote:\n    x\nSvar:\n    One", "x"),
-            ["First\nNote:\n    x\nSvar:\n    One"]
+            texts("Commento:\nFirst\nRispondi:\nOne", "x"),
+            ["First", "One"]
         );
+        // A text that is the label itself.
+        assert_eq!(
+            texts("コメント:\n    返信:\n返信:\n返信:\n返信:\nOne\n返信:", "x"),
+            ["返信:", "返信:", "One\n返信:"]
+        );
+        // No guess otherwise: every line stays.
+        for body in [
+            "Kommentar:\n    First\nAntwort:\n    One",
+            "Label:\n    First\nconfig:\n    key: 1",
+        ] {
+            let whole = body.split_once("\n    ").unwrap().1;
+            assert_eq!(texts(body, "x"), [whole]);
+        }
         // As Google writes the notice: no empty line, a tab.
         assert_eq!(
             texts("Comment:\n\tFirst\nReply:\n\tOne", "Threaded comment"),
@@ -500,5 +604,9 @@ mod tests {
         // A text of nobody's that is no notice is the comment.
         let plain = format!("======\ntc={ID}    (2026-12-02 15:15:40)\nPlain");
         assert_eq!(thread(&plain), Some(vec![entry("", DATE, "Plain")]));
+        // Nor is the notice somebody quotes.
+        let quote = format!("[x]\n{NOTICE_LINK}\nComment:\n    First");
+        let quoted = format!("======\nJane Doe    (2026-12-02 15:15:40)\n{quote}");
+        assert_eq!(thread(&quoted), Some(vec![entry("Jane Doe", DATE, &quote)]));
     }
 }

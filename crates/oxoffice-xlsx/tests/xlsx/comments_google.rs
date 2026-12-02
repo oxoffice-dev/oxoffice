@@ -219,6 +219,12 @@ fn a_google_thread_is_edited_resolved_shortened_and_removed() {
     let mut workbook = open();
     let mut ws = workbook.sheet_mut("Orders").unwrap();
     ws.resolve("E5", true).unwrap();
+    ws.resolve("G9", true).unwrap();
+    // The copy is the thread in Google's form, no longer Excel's notice.
+    let comments = &parts_of(&workbook)["xl/comments1.xml"];
+    assert!(!comments.contains("fwlink"), "{comments}");
+    assert!(comments.contains("(2026-12-02 09:30:00)\nTyped in Excel\n------\ntc={"));
+    let mut ws = workbook.sheet_mut("Orders").unwrap();
     ws.remove_comment("G9").unwrap();
     assert_eq!(
         lines(&workbook),
@@ -315,6 +321,116 @@ fn a_save_by_google_alone_is_no_change_of_the_replies() {
         .map(|change| (change.kind.as_str(), change.new.as_deref()))
         .collect();
     assert_eq!(replies, [("reply_added", Some("Answered in Google"))]);
+}
+
+/// The comment changes between two versions of a thread on E5 whose replies
+/// are `(author, date, text)`; `None` is what Google lost.
+fn reply_changes(old: &[Said<'_>], new: &[Said<'_>]) -> Vec<String> {
+    let version = |replies: &[Said<'_>]| {
+        let mut text = "======\nJane Doe    (2026-12-02 09:00:00)\nPrice?".to_owned();
+        for (author, minute, reply) in replies {
+            let author = author.unwrap_or("tc={94CFD93F-3127-4648-97F1-7FC2760A76D5}");
+            text.push_str(&format!(
+                "\n------\n{author}    (2026-12-02 09:{minute}:00)\n{reply}"
+            ));
+        }
+        let mut workbook = Workbook::new();
+        let name = workbook.sheets().next().unwrap().name().to_owned();
+        workbook
+            .sheet_mut(&name)
+            .unwrap()
+            .add_note("E5", "x", &text)
+            .unwrap();
+        workbook
+    };
+    let found = diff(&version(old), &version(new), &DiffOptions::default()).unwrap();
+    (found.comments.iter())
+        .map(|change| {
+            format!(
+                "{} {} {}",
+                change.kind.as_str(),
+                change.author.as_deref().unwrap_or("-"),
+                change.date.as_deref().map_or("-", |date| &date[14..16])
+            )
+        })
+        .collect()
+}
+
+type Said<'a> = (Option<&'a str>, u32, &'a str);
+
+#[test]
+fn replies_with_the_same_text_are_told_apart_by_author_date_and_number() {
+    let nobody = (None, 10, "OK");
+    let jane = (Some("Jane Doe"), 10, "OK");
+    // One old reply stands for one new reply, the one closest to it.
+    assert_eq!(
+        reply_changes(&[nobody], &[nobody, jane]),
+        ["reply_added Jane Doe 10"]
+    );
+    assert_eq!(
+        reply_changes(&[jane, nobody], &[nobody]),
+        ["reply_removed Jane Doe 10"]
+    );
+    assert_eq!(reply_changes(&[nobody], &[jane]), [""; 0]);
+    let john = (Some("John Roe"), 10, "OK");
+    assert_eq!(
+        reply_changes(&[jane], &[john]),
+        ["reply_removed Jane Doe 10", "reply_added John Roe 10"]
+    );
+    let later = (Some("Jane Doe"), 20, "OK");
+    assert_eq!(
+        reply_changes(&[jane], &[later]),
+        ["reply_removed Jane Doe 10", "reply_added Jane Doe 20"]
+    );
+}
+
+#[test]
+fn line_ends_that_google_changed_are_no_change() {
+    let version = |end: &str| {
+        let mut workbook = Workbook::new();
+        let name = workbook.sheets().next().unwrap().name().to_owned();
+        let mut ws = workbook.sheet_mut(&name).unwrap();
+        ws.add_thread("B2", "Jane Doe", &format!("One{end}two"), at(8))
+            .unwrap();
+        ws.reply("B2", "John Roe", &format!("Three{end}four"), at(9))
+            .unwrap();
+        workbook
+    };
+    let found = diff(&version("\r\n"), &version("\n"), &DiffOptions::default()).unwrap();
+    assert!(found.comments.is_empty(), "{:?}", found.comments);
+}
+
+#[test]
+fn the_same_thread_taken_up_twice_has_an_id_of_its_own() {
+    let text = "======\nJane Doe    (2026-12-02 09:00:00)\nPrice?";
+    let mut workbook = open();
+    let mut ws = workbook.sheet_mut("Orders").unwrap();
+    for author in ["Ann", "Bob"] {
+        ws.insert_rows("1:2").unwrap();
+        ws.add_note("B2", "x", text).unwrap();
+        ws.reply("B2", author, "OK", at(8)).unwrap();
+    }
+    ws.remove_comment("B2").unwrap();
+    let expected = "B4 thread Jane Doe 09:00:00: Price? / Ann 08:00:00: OK";
+    assert_eq!(lines(&workbook)[0], expected);
+}
+
+#[test]
+fn a_comments_part_without_authors_is_answered() {
+    let mut parts = package_parts(&google_saved());
+    let comments = String::from_utf8(parts["xl/comments1.xml"].clone()).unwrap();
+    let authors = "<authors><author></author><author>Jane Doe</author></authors>";
+    let without = comments.replace(authors, "");
+    assert_ne!(comments, without);
+    parts.insert("xl/comments1.xml".to_owned(), without.into_bytes());
+    let entries: Vec<(&str, &[u8])> = (parts.iter())
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    let mut ws = workbook.sheet_mut("Orders").unwrap();
+    ws.reply("E5", "Ann", "Thanks", at(8)).unwrap();
+    assert_eq!(lines(&workbook)[0], format!("{E5} / Ann 08:00:00: Thanks"));
+    assert!(parts_of(&workbook)["xl/comments1.xml"].contains("<authors><author>tc={"));
 }
 
 #[test]

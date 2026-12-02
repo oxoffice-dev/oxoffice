@@ -55,14 +55,14 @@ of what was tried are in #878):
 notice, whenever an operation writes the copy (`add_thread`, `reply`,
 `edit_comment`, `remove_reply`). Dates are UTC, as `dT`. Its author, `xr:uid`,
 `threadedComments` and `persons` do not change. The copy of a thread nobody
-touches keeps its bytes. An entry the old copy already had keeps its `ID#`
+touches keeps its text. An entry the old copy already had keeps its `ID#`
 line; oxoffice makes no id. An entry without a known author is written
 `tc={id}`, as Google does; one without a date takes the date before it.
 
-In the copy only (the thread keeps the text and name as given), a line of a
-text that is only `------` or `======` takes one leading space, and the
-brackets of a name are written with their look-alikes `❨` and `❩`. Reading
-undoes both.
+In the copy only (the thread keeps the text and name as given), the line ends
+are those of the form, a line of a text that is only `------` or `======` takes
+one leading space, and the brackets of a name are written with their
+look-alikes `❨` and `❩`. Reading undoes the last two.
 
 **Read.** A note whose text is in Google's form reads as a thread: authors,
 dates (as `dT` is written), replies. `======` opens the text; an entry is an
@@ -70,10 +70,12 @@ optional `ID#` line, then a line that ends with four spaces and a date between
 brackets (the last one of the line, so names may have brackets), then its
 text. A `------` or `======` line separates two entries only when an entry
 follows it; otherwise it is text. Several blocks on one cell read as one thread,
-by date, since a cell has one comment in oxoffice as in Excel. A note that does not match stays a note, word
-for word. `tc={GUID}` is nobody (`None`), and the notice of Excel (recognised
+by date, since a cell has one comment in oxoffice as in Excel. A note that does
+not match stays a note, word for word. `tc={GUID}` is nobody (`None`), and the notice of Excel (recognised
 by its link, not by its language) is taken apart into its comments, nobody's
-and without a date of their own.
+and without a date of their own. Where a reply starts is said by a label in the
+language of that Excel: the 28 of Excel for Mac are known; with any other, the
+replies stay in the text of the first comment, so that no line is lost.
 
 **Answer such a thread.** Compared:
 
@@ -89,9 +91,9 @@ threads of the sheet stay as Google wrote them until touched.
 
 **Elsewhere.** `add_note` on a cell that reads as a thread is refused, as on any
 thread. The comparison of two workbooks takes a reply as the same when its
-text is, its author is (or is unknown on one side) and its date is to the
-second (or is missing on one side), so that a save by Google does not report
-every reply. The render draws what Excel prints: a note in Google's form is
+text is (whatever its line ends), its author is (or is unknown on one side) and
+its date is to the second (or is missing on one side), so that a save by Google
+does not report every reply; one reply is the same as one other at most. The render draws what Excel prints: a note in Google's form is
 still that note. Rows, columns and sort move comments by their cell and need
 nothing. When the last comment of a sheet goes, so does the private part Google
 hangs on the comments (`commentsmeta0`), which nothing would relate to.
@@ -143,6 +145,11 @@ One pull request: Rust, CLI, Python, the help texts, the limitation.
   its own data, `Jane ❨QA❩ Doe`. oxoffice and the thread in Excel have the real
   brackets. (Earlier tries had a date in the future, which proves nothing:
   Google makes it now.)
+- Excel for Mac 16.115 was run in each of its languages on one thread with a
+  reply (`-AppleLanguages`). The title, the two labels and the indentation
+  differ: Italian indents neither text, Japanese and Indonesian not the reply.
+  "Kommentar:" is German, Danish, Norwegian and Swedish, with three labels for
+  a reply, so the title says the language first.
 - A thread marked resolved in Google was in no part of the file Google then
   saved: not among the notes, their shapes or the private data. Neither Excel
   nor oxoffice can know it was there.
