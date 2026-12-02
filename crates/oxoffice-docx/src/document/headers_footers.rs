@@ -1910,6 +1910,7 @@ impl Document {
         let xml = self
             .identifiers
             .reserve_drawing_ids(|occupied| rewrite_authored_doc_pr_ids(&xml, occupied))?;
+        self.identifiers.hold_story_xml_identifiers(&xml)?;
         let part_name =
             self.install_hdr_ftr_target(part_name, section, xml, is_header, hdr_type)?;
 
