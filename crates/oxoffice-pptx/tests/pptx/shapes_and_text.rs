@@ -1961,4 +1961,35 @@ fn removing_a_trigger_shape_removes_the_sequence_it_starts() {
 
     let (removed, empty) = timing.remove_shape_effects(&HashSet::from([3])).unwrap();
     assert_eq!((removed, empty), (1, true));
+
+    // A build list left empty goes, the main sequence stays; a sequence that
+    // a shape starts and animates goes as one.
+    let starts_itself = interactive
+        .replace("spid=\"2\"", "spid=\"4\"")
+        .replace(&entrance(3, 21), &entrance(4, 21));
+    let xml = format!(
+        "<p:timing xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:tnLst><p:par>\
+         <p:cTn id=\"1\" dur=\"indefinite\" restart=\"never\" nodeType=\"tmRoot\"><p:childTnLst><p:seq \
+         concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\">\
+         <p:childTnLst>{}{}</p:childTnLst></p:cTn></p:seq>{starts_itself}</p:childTnLst></p:cTn></p:par>\
+         </p:tnLst><p:bldLst><p:bldP spid=\"2\" grpId=\"0\"/></p:bldLst></p:timing>",
+        entrance(2, 3),
+        entrance(3, 7)
+    );
+    let mut timing = CT_Timing::from_xml(xml.as_bytes()).unwrap();
+    let (removed, empty) = timing.remove_shape_effects(&HashSet::from([2])).unwrap();
+    assert_eq!((removed, empty), (1, false));
+    let raw = String::from_utf8(timing.to_xml()).unwrap();
+    assert!(
+        !raw.contains("bldLst") && !raw.contains("spid=\"2\""),
+        "{raw}"
+    );
+    assert!(raw.contains("spid=\"3\""), "{raw}");
+    let (removed, empty) = timing.remove_shape_effects(&HashSet::from([4])).unwrap();
+    assert_eq!((removed, empty), (1, false));
+    let raw = String::from_utf8(timing.to_xml()).unwrap();
+    assert!(
+        !raw.contains("interactiveSeq") && raw.contains("spid=\"3\""),
+        "{raw}"
+    );
 }

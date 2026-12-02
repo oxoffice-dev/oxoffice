@@ -104,4 +104,32 @@ fn slides_imported_with_their_formatting_follow_the_destinations_font_embedding(
             .expect("the import saves and reopens");
         assert!(reopened.validate().is_empty(), "{flag:?}");
     }
+
+    // Left open, with faces it holds unused, a destination does not embed
+    // either: it keeps those faces and takes no other.
+    let mut destination = new_deck();
+    destination.add_slide(0).unwrap();
+    let unused = EmbeddedFont::new(
+        EmbeddedFontKind::Regular,
+        NOTO_SYMBOLS_2.to_vec(),
+        FontEmbeddingLicense::new(true, "SIL Open Font License 1.1"),
+    );
+    destination.embed_font("Unused Face", unused).unwrap();
+    destination.set_embed_true_type_fonts(None).unwrap();
+    let (_, diagnostics) = destination
+        .import_slides(&source, &[0], &options, &[])
+        .unwrap();
+    let faces: Vec<String> = destination
+        .embedded_fonts()
+        .unwrap()
+        .iter()
+        .map(|font| font.typeface.clone())
+        .collect();
+    assert_eq!(faces, ["Unused Face"]);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|message| message.contains("Noto Sans Symbols 2")),
+        "{diagnostics:?}"
+    );
 }
