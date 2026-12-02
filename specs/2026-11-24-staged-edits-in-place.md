@@ -956,7 +956,9 @@ body block that holds the table; `GROWING` is empty.
   | `Cell.text` (tracked, or not one plain cell) | the table, the cell, the other cells and what they hold | retires |
   | other cell edits | the same | kept |
 
-  Every owner outside the table keeps its states. The epoch retires where the
+  Every owner outside the table keeps its states, the links of later cells
+  included: `Cell.add_table` adds cell stories before theirs, and the splice
+  moves them where the staged publication retired them. The epoch retires where the
   staged publication retired it, so run handles, which read it, go stale there
   as before. Before, `insert_column`, `delete_column`, `clone_row`, `split`,
   `replace_text`, `add_picture` and a span change made every handle stale.

@@ -4,8 +4,8 @@ runs, tables, cells, text boxes, headers and footers, sections, and the hyperlin
 A hyperlink is found by its story, the smallest story item that holds it and its index in that item, so an edit that
 changes how many items its story holds retires the hyperlinks of the later items, and one that adds or removes a link
 in a block content control retires the later links of that control; a text box or a table cell story is found by its
-ordinal in its part, so removing a text box retires the later ones, and adding a table in a cell retires the
-hyperlinks of the later cells. An edit that leaves the element as it was keeps every handle."""
+ordinal in its part, so removing a text box retires the later ones. Adding a table in a cell of a body table moves the
+hyperlinks of the later cells with their cells. An edit that leaves the element as it was keeps every handle."""
 import io
 import itertools
 import re
@@ -307,7 +307,7 @@ def test_a_text_box_removed_retires_the_boxes_after_it_only(removed, ids):
 
 @IDS
 @pytest.mark.parametrize("insertion", ["Cell.add_table", "Cell.add_paragraph"])
-def test_an_insertion_in_a_cell_retires_its_content_and_the_links_of_later_cells_only(insertion, ids):
+def test_an_insertion_in_a_cell_retires_its_content_only(insertion, ids):
     doc = document(
         table(p("a"), p("b", link(1, "in next cell")))
         + table(p("c", link(2, "in next table")))
@@ -339,14 +339,8 @@ def test_an_insertion_in_a_cell_retires_its_content_and_the_links_of_later_cells
         "paragraph after": (lambda: after.text, lambda: doc.paragraphs[0].text),
         "run after": (lambda: after_run.text, lambda: doc.paragraphs[0].runs[0].text),
     }
-    # A nested table adds cell stories after this cell's: the links of the later cell stories are renumbered.
-    renumbered = {"in next cell", "in next table"} if insertion == "Cell.add_table" else set()
-    check(
-        doc,
-        handles,
-        [link for name, link in hyperlinks.items() if name not in renumbered],
-        [link for name, link in hyperlinks.items() if name in renumbered],
-    )
+    # A nested table adds cell stories after this cell's: the links of the later cell stories move with their cells.
+    check(doc, handles, list(hyperlinks.values()), [])
 
 
 @IDS
