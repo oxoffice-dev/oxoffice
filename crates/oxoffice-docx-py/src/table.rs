@@ -632,6 +632,23 @@ impl PyTable {
             .map_err(|error| docx_to_pyerr(py, error))
     }
 
+    /// The direct body slot of this table when it is a direct body child,
+    /// read without scanning stories. `None` for nested or related-story tables.
+    pub(crate) fn direct_body_slot(&self, py: Python<'_>) -> PyResult<Option<usize>> {
+        let index = self.validate(py)?;
+        if self.current_related(py)?.is_some() {
+            return Ok(None);
+        }
+        let document = self.document.borrow(py);
+        if let Some(owner) = self.owner.as_ref()
+            && let Some((_, entry)) = document.indexed_owner(owner)
+            && let Some(slot) = entry.body_slot()
+        {
+            return Ok(Some(slot));
+        }
+        Ok(document.inner.content_index_of_table(index))
+    }
+
     pub(crate) fn direct_body_index(&self, py: Python<'_>) -> PyResult<usize> {
         let index = self.validate(py)?;
         let document = self.document.borrow(py);

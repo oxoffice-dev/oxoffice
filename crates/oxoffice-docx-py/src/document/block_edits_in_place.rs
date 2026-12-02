@@ -521,6 +521,177 @@ impl PyDocument {
             });
         }
     }
+
+    /// The location of the direct body paragraph whose owner state is
+    /// `state`, for an in-place route, read from the inventory alone: `None`
+    /// for a paragraph anywhere else, which keeps its route.
+    pub(crate) fn in_place_paragraph_location(
+        &mut self,
+        py: Python<'_>,
+        state: &RevisionState,
+    ) -> PyResult<Option<oxoffice_docx::ContentLocation>> {
+        self.ensure_word_authority(py)?;
+        let Some((selected, _)) = self.plain_paragraph_owner(state) else {
+            return Ok(None);
+        };
+        let WordOwnerLocation::Paragraph(location) = &*self.owners[selected].location() else {
+            return Ok(None);
+        };
+        Ok(Some(location.clone()))
+    }
+
+    /// Replace the XML of the direct body paragraph at `location` in place
+    /// (`Document::replace_paragraph_xml_in_block`) and publish it as
+    /// `Paragraph.text` publishes its paragraph: the paragraph's handle
+    /// stays, its runs retire, every other handle stays. `false`, with
+    /// nothing changed, when the in-place route does not take it: the
+    /// caller takes the staged route. A refusal leaves the document and
+    /// every handle as they were.
+    pub(crate) fn replace_paragraph_xml_in_place(
+        &mut self,
+        py: Python<'_>,
+        location: &oxoffice_docx::ContentLocation,
+        xml: &str,
+    ) -> PyResult<bool> {
+        let Some(block) = self.story_item_block(py, location)? else {
+            return Ok(false);
+        };
+        Ok(self
+            .publish_blocks_edited_in_place(
+                py,
+                "Paragraph.replace_xml",
+                BlockRetention::EditedParagraphKeepsItsOwner,
+                |document| document.replace_paragraph_xml_in_block(location, block, xml),
+            )?
+            .is_some())
+    }
+
+    /// Replace literal text in the direct body paragraph at `location` in
+    /// place (`Document::replace_text_in_block`) and publish it as
+    /// `Paragraph.text` publishes its paragraph: the paragraph keeps its
+    /// handle, its runs retire, and every other handle stays. `None`, with
+    /// nothing changed, when the in-place route does not take it.
+    pub(crate) fn replace_text_in_place(
+        &mut self,
+        py: Python<'_>,
+        location: &oxoffice_docx::ContentLocation,
+        operation: &'static str,
+        old: &str,
+        new: &str,
+        expect: Option<usize>,
+    ) -> PyResult<Option<usize>> {
+        let Some(block) = self.story_item_block(py, location)? else {
+            return Ok(None);
+        };
+        let Some(replaced) = self.publish_blocks_edited_in_place(
+            py,
+            operation,
+            BlockRetention::EditedParagraphKeepsItsOwner,
+            |document| document.replace_text_in_block(location, block, old, new, expect),
+        )?
+        else {
+            return Ok(None);
+        };
+        replaced
+            .map(Some)
+            .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, false))
+    }
+
+    /// `Run.text` on a run of the direct body paragraph at facade index
+    /// `index`, in place: untracked edits publish with
+    /// [`BlockRetention::EditedRunsKeepTheirOwners`] (the paragraph and its
+    /// runs keep their handles); tracked edits split runs into revisions and
+    /// publish with [`BlockRetention::EditedParagraphKeepsItsOwner`]. `false`,
+    /// with nothing changed, when the in-place route does not take it.
+    pub(crate) fn set_run_text_in_place(
+        &mut self,
+        py: Python<'_>,
+        index: usize,
+        path: &oxoffice_docx::AcceptedRunPath,
+        text: &str,
+    ) -> PyResult<bool> {
+        let retention = if self.inner.tracks_changes() {
+            BlockRetention::EditedParagraphKeepsItsOwner
+        } else {
+            BlockRetention::EditedRunsKeepTheirOwners
+        };
+        Ok(self
+            .edit_body_paragraph_in_place_with(py, index, "Run.text", retention, |paragraph| {
+                paragraph.edit_run(path, |run| run.set_text(text))
+            })?
+            .is_some())
+    }
+
+    /// The position of the run whose owner state is `state` in its direct
+    /// body paragraph, read from the inventory and that paragraph alone:
+    /// `None` for a run anywhere else, which keeps its route.
+    pub(crate) fn in_place_run_position(
+        &mut self,
+        py: Python<'_>,
+        state: &RevisionState,
+    ) -> PyResult<Option<oxoffice_docx::StoryRunPosition>> {
+        self.ensure_word_authority(py)?;
+        let Some(&key) = self.indexes.by_generation.get(&state.generation()) else {
+            return Ok(None);
+        };
+        let owner = &self.owners[key];
+        let (true, WordOwnerLocation::Run(_, path), Some(parent)) = (
+            owner.owner.same_state(state),
+            owner.route_shape(),
+            owner.parent,
+        ) else {
+            return Ok(None);
+        };
+        let Some(slot) = self.owners[parent].body_slot() else {
+            return Ok(None);
+        };
+        if self.indexes.direct_body_paragraph(slot) != Some(parent) {
+            return Ok(None);
+        }
+        let WordOwnerLocation::Paragraph(location) = &*self.owners[parent].location() else {
+            return Ok(None);
+        };
+        let Some(oxoffice_docx_oxml::BodyContent::Paragraph(paragraph)) =
+            self.inner.body_children().get(slot)
+        else {
+            return Ok(None);
+        };
+        let Some(run_index) = paragraph
+            .accepted_run_paths()
+            .iter()
+            .position(|candidate| candidate == path)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(oxoffice_docx::StoryRunPosition {
+            location: location.clone(),
+            run_index,
+        }))
+    }
+
+    /// `Run.replace_xml` on the run at `position` of a direct body
+    /// paragraph, in place (`Document::replace_run_xml_in_block`), published
+    /// as [`Self::set_run_text_in_place`] publishes. `false`, with nothing
+    /// changed, when the in-place route does not take it. A refusal leaves
+    /// the document and every handle as they were.
+    pub(crate) fn replace_run_xml_in_place(
+        &mut self,
+        py: Python<'_>,
+        position: &oxoffice_docx::StoryRunPosition,
+        xml: &str,
+    ) -> PyResult<bool> {
+        let Some(block) = self.story_item_block(py, &position.location)? else {
+            return Ok(false);
+        };
+        Ok(self
+            .publish_blocks_edited_in_place(
+                py,
+                "Run.replace_xml",
+                BlockRetention::EditedRunsKeepTheirOwners,
+                |document| document.replace_run_xml_in_block(position, block, xml),
+            )?
+            .is_some())
+    }
 }
 
 /// The owners of edited blocks read again, kept in their pieces by

@@ -121,6 +121,131 @@ impl PyDocument {
     /// location of that block in its story, at any depth of block content
     /// controls; an int, a direct body index whose item count is the body's
     /// end; a `Story`, its end.
+    /// Resolve `value` to a direct body block slot (or `content_count()` when
+    /// `allow_end` is true) without scanning stories. Returns `Ok(None)` for
+    /// non-body targets, nested content controls, or unvalidated/out-of-range
+    /// selectors so the caller falls back to [`Self::location_argument`].
+    pub(crate) fn direct_body_slot_argument(
+        slf: &Py<Self>,
+        py: Python<'_>,
+        value: &Bound<'_, PyAny>,
+        allow_end: bool,
+    ) -> PyResult<Option<usize>> {
+        if let Ok(paragraph) = value.cast::<PyParagraph>() {
+            let paragraph = paragraph.borrow();
+            if !paragraph.belongs_to(py, slf) {
+                return Err(PyValueError::new_err(
+                    "content handle belongs to a different document",
+                ));
+            }
+            let location = paragraph.validate(py)?;
+            if let ParagraphLocation::Body(index) = location {
+                return Ok(slf.borrow(py).inner.content_index_of_paragraph(index));
+            }
+            return Ok(None);
+        }
+        if let Ok(table) = value.cast::<PyTable>() {
+            let table = table.borrow();
+            if !table.belongs_to(py, slf) {
+                return Err(PyValueError::new_err(
+                    "content handle belongs to a different document",
+                ));
+            }
+            return table.direct_body_slot(py);
+        }
+        let slot_matches_kind =
+            |document: &PyDocument, slot: usize, kind: oxoffice_docx::StoryItemKind| {
+                matches!(
+                    (document.inner.body_children().get(slot), kind),
+                    (
+                        Some(oxoffice_docx_oxml::BodyContent::Paragraph(_)),
+                        oxoffice_docx::StoryItemKind::Paragraph
+                    ) | (
+                        Some(oxoffice_docx_oxml::BodyContent::Table(_)),
+                        oxoffice_docx::StoryItemKind::Table
+                    ) | (
+                        Some(oxoffice_docx_oxml::BodyContent::ContentControl(_)),
+                        oxoffice_docx::StoryItemKind::ContentControl
+                    )
+                )
+            };
+        if let Ok(item) = value.cast::<PyStoryItem>() {
+            let item = item.borrow();
+            if item.binding.is_some() && item.story.kind == "body" && item.index_path.len() == 1 {
+                let mut document = slf.borrow_mut(py);
+                if let Some(location) = document.in_place_location(py, &item)?
+                    && let Some(block) = document.story_item_block(py, &location)?
+                    && block.item_index == 0
+                    && slot_matches_kind(&document, block.slot, location.item_kind())
+                {
+                    return Ok(Some(block.slot));
+                }
+            }
+            return Ok(None);
+        }
+        if let Ok(story) = value.cast::<PyStory>() {
+            let story = story.borrow();
+            if allow_end
+                && story.binding.is_some()
+                && story.kind == "body"
+                && story.owner_index == 0
+            {
+                let document = slf.borrow(py);
+                document.validate_owned_story(py, &story)?;
+                if story.part_name == document.inner.body_item_context().part_name() {
+                    return Ok(Some(document.inner.content_count()));
+                }
+            }
+            return Ok(None);
+        }
+        if let Ok(location) = value.cast::<PyContentLocation>() {
+            let location = location.borrow();
+            if location.story.binding.is_some()
+                && location.story.kind == "body"
+                && location.story.owner_index == 0
+            {
+                let mut document = slf.borrow_mut(py);
+                document.validate_owned_story(py, &location.story)?;
+                if location.story.part_name != document.inner.body_item_context().part_name() {
+                    return Ok(None);
+                }
+                if location.is_end {
+                    return Ok((allow_end && location.index_path.is_empty())
+                        .then_some(document.inner.content_count()));
+                }
+                if location.index_path.len() == 1 {
+                    let kind = story_item_kind_from_name(&location.kind)?;
+                    let native = oxoffice_docx::ContentLocation::new(
+                        oxoffice_docx::StoryId::new(
+                            oxoffice_docx::StoryKind::Body,
+                            location.story.part_name.clone(),
+                            0,
+                        ),
+                        kind,
+                        location.index_path.clone(),
+                    );
+                    if let Some(block) = document.story_item_block(py, &native)?
+                        && block.item_index == 0
+                        && slot_matches_kind(&document, block.slot, kind)
+                    {
+                        return Ok(Some(block.slot));
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        if !value.is_instance_of::<PyBool>()
+            && value.is_instance_of::<pyo3::types::PyInt>()
+            && let Ok(index) = value.extract::<usize>()
+        {
+            let count = slf.borrow(py).inner.content_count();
+            if index < count || (allow_end && index == count) {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn location_argument(
         slf: &Py<Self>,
         py: Python<'_>,

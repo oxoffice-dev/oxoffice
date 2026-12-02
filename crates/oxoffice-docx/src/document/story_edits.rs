@@ -1259,6 +1259,219 @@ impl Document {
         self.commit_staged_mutation(reopened);
         Ok(())
     }
+
+    /// Move the direct body block at `from_slot` (with the bookmark markers it
+    /// owns) to before `to_slot` (`content.len()` for the end of the body), in
+    /// place under two disjoint `BodyBlocks` units.
+    ///
+    /// Returns `Ok(None)` without changing anything when tracked changes are
+    /// active, the body cannot be saved after a typed edit, a slot is out of
+    /// bounds or does not name a direct body block, the owned bookmark markers
+    /// are not contiguous around `from_slot`, or the block holds an unpaired
+    /// complex field marker (so the staged route formats the exact path error).
+    #[doc(hidden)]
+    pub fn move_body_block_in_place(
+        &mut self,
+        from_slot: usize,
+        to_slot: usize,
+    ) -> Result<Option<MovedBodyBlock>> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.move_body_block_in_place_unchecked(from_slot, to_slot);
+        #[cfg(debug_assertions)]
+        if !matches!(result, Ok(None)) {
+            let source_loc = before
+                .direct_body_item_location(from_slot)
+                .expect("source direct body block has a checked location")
+                .expect("source direct body block has a location");
+            let dest_loc = if to_slot == before.document.body.content.len() {
+                let body = before
+                    .stories()
+                    .expect("stories list")
+                    .into_iter()
+                    .find(|story| story.kind == StoryKind::Body && story.owner_index == 0)
+                    .expect("body story exists");
+                ContentLocation::end(body)
+            } else {
+                before
+                    .direct_body_item_location(to_slot)
+                    .expect("destination direct body block has a checked location")
+                    .expect("destination direct body block has a location")
+            };
+            let oracle_result = match &result {
+                Ok(_) => Ok(()),
+                Err(error) => Err(Error::Other(error.to_string())),
+            };
+            self.assert_in_place_matches_staged_declarations_aside(
+                before,
+                &oracle_result,
+                |staged| staged.move_content(&source_loc, &dest_loc),
+            );
+        }
+        result
+    }
+
+    fn move_body_block_in_place_unchecked(
+        &mut self,
+        from_slot: usize,
+        to_slot: usize,
+    ) -> Result<Option<MovedBodyBlock>> {
+        if self.tracking.is_some() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        let len = self.document.body.content.len();
+        if from_slot >= len || to_slot > len {
+            return Ok(None);
+        }
+        let is_direct_block = |block: &BodyContent| {
+            matches!(
+                block,
+                BodyContent::Paragraph(_) | BodyContent::Table(_) | BodyContent::ContentControl(_)
+            )
+        };
+        if !is_direct_block(&self.document.body.content[from_slot]) {
+            return Ok(None);
+        }
+        if to_slot < len && !is_direct_block(&self.document.body.content[to_slot]) {
+            return Ok(None);
+        }
+        let story = StoryId::new(StoryKind::Body, self.doc_part_name.clone(), 0);
+        let part = self
+            .document
+            .standalone_body_item_xml(&self.document.body.content[from_slot])?;
+        let owner = scan_story_owners(&part, StoryKind::Body)?
+            .into_iter()
+            .find(|owner| owner.kind == StoryKind::Body)
+            .ok_or_else(|| Error::Other("standalone body item has no body owner".into()))?;
+        let items = direct_story_content_items(&part, &owner)?;
+        let [item] = items.as_slice() else {
+            return Ok(None);
+        };
+        let fragment = ContentFragment {
+            kind: item.kind,
+            xml: part[item.full.clone()].to_vec(),
+            source_part_name: Some(self.doc_part_name.clone()),
+            source_story_kind: Some(StoryKind::Body),
+            source_owner_index: Some(0),
+            namespace_scope: story_namespace_scope_at(&part, item.full.start)?,
+            relationships: Vec::new(),
+            markers: FragmentMarkers::default(),
+        };
+        reject_section_owning_content_fragment(&fragment)?;
+        validate_fragment_relationships(self, &story, &fragment)?;
+        let owned = self.owned_bookmark_markers(from_slot, from_slot..from_slot + 1)?;
+        let first = from_slot - owned.before.len();
+        let last_end = from_slot + 1 + owned.after.len();
+        if !owned.before.iter().copied().eq(first..from_slot)
+            || !owned.after.iter().copied().eq(from_slot + 1..last_end)
+        {
+            return Ok(None);
+        }
+        let leading_first = self.block_insertion_index(from_slot);
+        let dest_slot = if to_slot == len {
+            len
+        } else {
+            self.block_insertion_index(to_slot)
+        };
+        if (leading_first..=last_end).contains(&dest_slot) {
+            return Ok(Some(MovedBodyBlock::Unchanged));
+        }
+        if super::block_locations::unpaired_complex_field_marker(
+            &part,
+            std::slice::from_ref(&item.full),
+        )?
+        .is_some()
+        {
+            return Ok(None);
+        }
+        let count = last_end - first;
+        for block in &self.document.body.content[first..last_end] {
+            if self.block_holds_nested_namespace_owner(block)? {
+                return Ok(None);
+            }
+        }
+        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+        let (units, insert_at, moving_earlier) = if dest_slot < first {
+            (
+                [
+                    EditUnit::BodyBlocks {
+                        slot: dest_slot,
+                        count: 0,
+                    },
+                    EditUnit::BodyBlocks { slot: first, count },
+                ],
+                dest_slot,
+                true,
+            )
+        } else {
+            (
+                [
+                    EditUnit::BodyBlocks { slot: first, count },
+                    EditUnit::BodyBlocks {
+                        slot: dest_slot,
+                        count: 0,
+                    },
+                ],
+                dest_slot - count,
+                false,
+            )
+        };
+        self.edit_in_place(&units, |document| {
+            let moved: Vec<BodyContent> = document
+                .document
+                .body
+                .content
+                .drain(first..last_end)
+                .collect();
+            document
+                .document
+                .body
+                .content
+                .splice(insert_at..insert_at, moved);
+            if moving_earlier {
+                document.record_body_unit_after(0, count);
+                document.record_body_unit_after(1, 0);
+            } else {
+                document.record_body_unit_after(0, 0);
+                document.record_body_unit_after(1, count);
+            }
+            Ok(())
+        })?;
+        if savable_before {
+            self.keep_body_savable_after_swap();
+        }
+        Ok(Some(MovedBodyBlock::Moved(BodyBlockMove {
+            removed_slot: first,
+            count,
+            dest_slot,
+            insert_at,
+        })))
+    }
+}
+
+/// The direct body slots of a block move made in place by
+/// [`Document::move_body_block_in_place`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodyBlockMove {
+    /// First body slot removed (including leading owned bookmark starts).
+    pub removed_slot: usize,
+    /// Number of body blocks removed and reinserted.
+    pub count: usize,
+    /// Pre-move body slot boundary where the blocks were inserted.
+    pub dest_slot: usize,
+    /// Post-removal body slot where the moved blocks now start.
+    pub insert_at: usize,
+}
+
+/// Outcome of [`Document::move_body_block_in_place`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovedBodyBlock {
+    /// Destination fell on the block or its owned bookmark markers: no-op.
+    Unchanged,
+    /// The block (and its owned bookmark markers) moved in place.
+    Moved(BodyBlockMove),
 }
 
 /// The local name of the root element of `xml`.

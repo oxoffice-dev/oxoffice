@@ -31,8 +31,10 @@ pub enum EditUnit {
     /// The `count` direct body blocks from `slot` (0 for an insertion at
     /// `slot`): the edit may replace them with any number of blocks, and
     /// change no other block. They are copied, at the cost of these blocks.
-    /// An edit may name several, disjoint and in slot order: then only the
-    /// last may change its number of blocks, each other one keeps it.
+    /// An edit may name several, disjoint and in slot order: any unit before
+    /// the last that changes its number of blocks records its new count with
+    /// [`Document::record_body_unit_after`]; otherwise only the last may
+    /// change its count.
     BodyBlocks { slot: usize, count: usize },
     /// The font table model, its part name and its dirty flag.
     FontTable,
@@ -47,6 +49,12 @@ pub enum EditUnit {
     /// foreign background children kept beside it): only that element is
     /// copied, never the body.
     Background,
+    /// The section properties of the body's last section (`w:body/w:sectPr`),
+    /// copied whole: they do not grow with the body. A section that a
+    /// paragraph ends keeps its properties in that paragraph, which a
+    /// `BodyBlocks` unit covers. The relationships its header and footer
+    /// references name are the part and reservation journals'.
+    BodySection,
 }
 
 /// What an edit did to the direct body blocks of its `BodyBlocks` unit: the
@@ -114,23 +122,34 @@ struct BodyBlocksCopy {
     slot: usize,
     blocks: Vec<oxoffice_docx_oxml::document::BodyContent>,
     length: usize,
+    /// The number of blocks left in place of this unit when an edit with
+    /// several `BodyBlocks` units changes the length of a unit before the
+    /// last (`Document::record_body_unit_after`).
+    after: Option<usize>,
     unsavable: Option<Option<String>>,
 }
 
 /// The ranges of the body that hold what the edit left in place of each
-/// copy, now that the body has `length` blocks: each unit but the last kept
-/// its length, the last takes the change of the body's length.
+/// copy, now that the body has `length` blocks: each unit whose count was
+/// recorded keeps that count, each other unit before the last keeps its
+/// original length, and the last takes the remainder of the length change.
 fn body_ranges(copies: &[BodyBlocksCopy], length: usize) -> Vec<std::ops::Range<usize>> {
     let last = copies.len().saturating_sub(1);
+    let mut shift: isize = 0;
     copies
         .iter()
         .enumerate()
         .map(|(index, copy)| {
-            if index < last {
-                return copy.slot..copy.slot + copy.blocks.len();
-            }
-            let end = (copy.slot + copy.blocks.len() + length).saturating_sub(copy.length);
-            copy.slot..end.max(copy.slot)
+            let start = (copy.slot as isize + shift).max(0) as usize;
+            let count = match copy.after {
+                Some(after) => after,
+                None if index < last => copy.blocks.len(),
+                None => ((copy.blocks.len() as isize + length as isize - copy.length as isize)
+                    - shift)
+                    .max(0) as usize,
+            };
+            shift += count as isize - copy.blocks.len() as isize;
+            start..start + count
         })
         .collect()
 }
@@ -197,6 +216,8 @@ pub struct EditUndo {
     comments: Option<CommentsCopy>,
     styles: Option<StylesCopy>,
     settings: Option<SettingsCopy>,
+    /// The body's last section properties, for a `BodySection` unit.
+    section: Option<Option<CT_SectPr>>,
     /// One copy per `BodyBlocks` unit, in slot order.
     body: Vec<BodyBlocksCopy>,
     /// The endnotes part's bytes before the edit, for its no-op answer.
@@ -249,6 +270,8 @@ pub(super) struct InPlaceState {
     held: Option<EditUndo>,
     /// Whether the last outermost in-place edit changed its units.
     last_changed: bool,
+    /// Post-edit block counts recorded for the open edit's `BodyBlocks` units.
+    body_unit_after: Vec<Option<usize>>,
 }
 
 impl Clone for InPlaceState {
@@ -265,6 +288,7 @@ impl Document {
             comments: None,
             styles: None,
             settings: None,
+            section: None,
             body: Vec::new(),
             endnotes: None,
             font_table: None,
@@ -337,6 +361,9 @@ impl Document {
                     }
                 }
                 EditUnit::Background => undo.background = Some(self.background_copy()),
+                EditUnit::BodySection => {
+                    undo.section = Some(self.document.body.sect_pr.clone());
+                }
                 EditUnit::BodyBlocks { slot, count } => {
                     let content = &self.document.body.content;
                     let end = (*slot + *count).min(content.len());
@@ -350,6 +377,7 @@ impl Document {
                         slot: *slot,
                         blocks: content[(*slot).min(end)..end].to_vec(),
                         length: content.len(),
+                        after: None,
                         unsavable: self.unsavable_body_edit_cache.get().cloned(),
                     });
                 }
@@ -366,6 +394,7 @@ impl Document {
             comments,
             styles,
             settings,
+            section,
             body,
             font_table,
             sections,
@@ -433,11 +462,14 @@ impl Document {
             Some(copy) => copy.unsavable.clone(),
             None => self.unsavable_body_edit_cache.get().cloned(),
         };
-        // Each unit's range is where its copy goes back: the units before
-        // the last kept their lengths, so no splice moves another's range.
+        // Each unit's range is where its copy goes back; iterating in reverse
+        // restores every slice without shifting any earlier unit's range.
         let ranges = body_ranges(&body, self.document.body.content.len());
         for (copy, range) in body.into_iter().zip(ranges).rev() {
             self.document.body.content.splice(range, copy.blocks);
+        }
+        if let Some(section) = section {
+            self.document.body.sect_pr = section;
         }
         self.invalidate_layout();
         if let Some(unsavable) = unsavable {
@@ -515,6 +547,10 @@ impl Document {
                             .background
                             .as_ref()
                             .is_some_and(|copy| *copy != self.background_copy()),
+                        EditUnit::BodySection => undo
+                            .section
+                            .as_ref()
+                            .is_some_and(|before| *before != self.document.body.sect_pr),
                         EditUnit::BodyBlocks { .. } => body_changed.next().unwrap_or(false),
                     };
                     (unit.clone(), changed)
@@ -640,7 +676,11 @@ impl Document {
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
                 self.document.in_place.open = false;
+                let after = std::mem::take(&mut self.document.in_place.body_unit_after);
                 if let Some(mut undo) = self.undo.take() {
+                    for (copy, count) in undo.body.iter_mut().zip(after) {
+                        copy.after = count;
+                    }
                     undo.parts = self.document.package.close_part_journal();
                     undo.reservations = self.document.identifiers.close_journal();
                     self.document.undo_edit(undo);
@@ -653,6 +693,7 @@ impl Document {
         self.package.open_part_journal();
         self.identifiers.open_journal();
         self.in_place.open = true;
+        self.in_place.body_unit_after = vec![None; undo.body.len()];
         #[cfg(debug_assertions)]
         {
             self.in_place.open_units = units.to_vec();
@@ -664,6 +705,10 @@ impl Document {
         let value = edit(guard.document)?;
         let mut undo = guard.undo.take().expect("the edit is open");
         let document = &mut *guard.document;
+        let after = std::mem::take(&mut document.in_place.body_unit_after);
+        for (copy, count) in undo.body.iter_mut().zip(after) {
+            copy.after = count;
+        }
         undo.parts = document.package.close_part_journal();
         undo.reservations = document.identifiers.close_journal();
         document.in_place.open = false;
@@ -701,6 +746,16 @@ impl Document {
             }
         }
         Ok(value)
+    }
+
+    /// Record the number of direct body blocks now held in place of the
+    /// `unit`-th `BodyBlocks` unit of the open in-place edit (when an edit
+    /// names several `BodyBlocks` units and changes the count of one before
+    /// the last).
+    pub(crate) fn record_body_unit_after(&mut self, unit: usize, count: usize) {
+        if let Some(slot) = self.in_place.body_unit_after.get_mut(unit) {
+            *slot = Some(count);
+        }
     }
 
     /// Whether the last outermost in-place edit changed what it named: the
@@ -741,6 +796,7 @@ impl EditUndo {
             comments,
             styles,
             settings,
+            section,
             body,
             endnotes,
             font_table,
@@ -767,6 +823,7 @@ impl EditUndo {
                 self.sections.push(copy);
             }
         }
+        self.section = self.section.take().or(section);
         debug_assert!(
             self.body.is_empty() || body.is_empty(),
             "two held edits name body blocks"
@@ -1354,6 +1411,46 @@ mod tests {
         assert!(report.units.iter().all(|(_, changed)| *changed));
         document.undo_edit(undo);
         assert_eq!(body_texts(&document), texts);
+    }
+
+    /// The body's last section properties: a change is reported and undone,
+    /// and a refusal puts them back.
+    #[test]
+    fn the_body_section_unit_reports_and_undoes_its_change() {
+        let mut document = Document::new();
+        let section = document.document.body.sect_pr.clone();
+        let width = section.as_ref().and_then(|section| section.page_width);
+        let widen = |document: &mut Document| {
+            let section = document
+                .document
+                .body
+                .sect_pr
+                .get_or_insert_with(oxoffice_docx_oxml::CT_SectPr::default_letter);
+            section.page_width = Some(Twips(width.map_or(12_240, |width| width.0 + 720)));
+            document.invalidate_layout();
+        };
+        let error = document
+            .edit_in_place(&[EditUnit::BodySection], |document| {
+                widen(document);
+                Err::<(), _>(Error::Other("refused".into()))
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), "refused");
+        assert_eq!(document.document.body.sect_pr, section);
+        document.hold_edit_undo();
+        document
+            .edit_in_place(&[EditUnit::BodySection], |document| {
+                widen(document);
+                Ok(())
+            })
+            .unwrap();
+        let undo = document
+            .take_edit_undo()
+            .expect("the edit changed the section");
+        assert_eq!(undo.report().units, [(EditUnit::BodySection, true)]);
+        assert_ne!(document.document.body.sect_pr, section);
+        document.undo_edit(undo);
+        assert_eq!(document.document.body.sect_pr, section);
     }
 
     /// A unit the edit left alone is reported unchanged, the other changed.

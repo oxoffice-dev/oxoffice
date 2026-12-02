@@ -352,6 +352,7 @@ mod canonicalize;
 #[cfg(debug_assertions)]
 use canonicalize::IdentifierSummary;
 mod element_routes;
+mod element_routes_in_place;
 mod flush;
 mod fragment_sources;
 mod main_source;
@@ -369,6 +370,7 @@ mod staged_output;
 mod staging;
 use edit_in_place::InPlaceState;
 pub use edit_in_place::{BodyBlocksChange, EditReport, EditUndo, EditUnit};
+pub use story_edits::{BodyBlockMove, MovedBodyBlock};
 mod story_edits;
 mod story_items;
 mod story_pictures;

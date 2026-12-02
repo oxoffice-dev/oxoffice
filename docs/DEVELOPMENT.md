@@ -476,12 +476,13 @@ merge variant).
   [the earlier one](../specs/2026-11-22-one-ci-for-pull-requests-and-main.md).
 - **The full sets run on demand** (`full-checks.yml`, "Full checks", about
   an hour, no schedule): on Linux, the Rust tests (four shards side by
-  side; the writings walk without debug assertions) and the Python tests
-  on a wheel without debug assertions, with the whole render corpus and every producer's
-  copy in the workflow walks, and the stack of a release-profile wheel; every scaling call on Linux and Windows. The render
+  side; the writings walk without debug assertions), with the whole render
+  corpus and every producer's copy in the workflow walks, and the stack of
+  a release-profile wheel; every scaling call on Linux and Windows. The
+  Python suite already runs on a wheel without debug assertions in `ci.yml`
+  (the smoke on a pull request, the whole suites on main), and the render
   is the same bytes on every platform and the walks are platform-free, so
-  macOS and Windows run the tests in the CI (the smoke on a pull request,
-  the whole suites on main) only.
+  macOS and Windows run the tests in `ci.yml` only.
 - **The full checks do not grow.** Their budget is about an hour, the
   longest job; a set added to them takes the place of another or runs a
   sample, and the pull request that adds one says which, with the timings

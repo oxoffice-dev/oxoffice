@@ -62,7 +62,7 @@ impl PyDocument {
         self.prepared_section_child_scope(prepared, index).map(Some)
     }
 
-    pub(super) fn indexed_owner(&self, state: &RevisionState) -> Option<(usize, &WordOwner)> {
+    pub(crate) fn indexed_owner(&self, state: &RevisionState) -> Option<(usize, &WordOwner)> {
         let index = *self.indexes.by_generation.get(&state.generation())?;
         let owner = self.owners.get(index)?;
         owner.owner.same_state(state).then_some((index, owner))

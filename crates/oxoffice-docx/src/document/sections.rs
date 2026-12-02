@@ -827,10 +827,81 @@ impl Document {
     /// `index == section_count()` appends a new final section. Larger indices
     /// are rejected without changing the document.
     pub fn insert_section(&mut self, index: usize) -> Result<()> {
+        if self.try_insert_section_in_place(index)?.is_some() {
+            return Ok(());
+        }
+        self.insert_section_staged(index)
+    }
+
+    /// [`Self::insert_section`] in place when the body is savable after a
+    /// typed edit: `Ok(Some(()))`, or `Ok(None)` changing nothing so the
+    /// caller can fall back to the staged route.
+    #[doc(hidden)]
+    pub fn try_insert_section_in_place(&mut self, index: usize) -> Result<Option<()>> {
+        if self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.insert_section_direct(index);
+        #[cfg(debug_assertions)]
+        self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
+            staged.insert_section_staged(index)
+        });
+        result.map(Some)
+    }
+
+    fn insert_section_staged(&mut self, index: usize) -> Result<()> {
         let mut candidate = self.clone_for_staging();
         candidate.insert_section_in_place(index)?;
         let reopened = candidate.prepare_and_reopen_staged()?;
         self.commit_staged_mutation(reopened);
+        Ok(())
+    }
+
+    fn insert_section_direct(&mut self, index: usize) -> Result<()> {
+        let count = self.section_count();
+        if index > count {
+            return Err(Error::Other(format!(
+                "section index {index} is out of bounds for insertion into {count} sections"
+            )));
+        }
+        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+        let (units, inserted_slot): (Vec<EditUnit>, Option<usize>) = if count == 0 {
+            (vec![EditUnit::BodySection], None)
+        } else if index == count {
+            let slot = self.document.body.content.len();
+            (
+                vec![
+                    EditUnit::BodyBlocks { slot, count: 0 },
+                    EditUnit::BodySection,
+                ],
+                Some(slot),
+            )
+        } else {
+            let insert_at = if index == 0 {
+                0
+            } else {
+                self.paragraph_section_owner_index(index - 1)
+                    .ok_or_else(|| {
+                        Error::Other("document section ownership changed during insertion".into())
+                    })?
+                    + 1
+            };
+            (
+                vec![EditUnit::BodyBlocks {
+                    slot: insert_at,
+                    count: 0,
+                }],
+                Some(insert_at),
+            )
+        };
+        self.edit_in_place(&units, |document| document.insert_section_in_place(index))?;
+        if let Some(slot) = inserted_slot {
+            self.keep_body_savable_after_typed_insert(slot, savable_before);
+        } else if savable_before {
+            self.keep_body_savable_after_swap();
+        }
         Ok(())
     }
 
@@ -840,12 +911,169 @@ impl Document {
     /// final section promotes the preceding section properties to the final
     /// body owner. The sole section cannot be removed.
     pub fn remove_section(&mut self, index: usize) -> Result<()> {
+        if self.try_remove_section_in_place(index)?.is_some() {
+            return Ok(());
+        }
+        self.remove_section_staged(index)
+    }
+
+    /// [`Self::remove_section`] in place when the body is savable after a
+    /// typed edit and the removed section holds no header or footer
+    /// references: `Ok(Some(()))`, or `Ok(None)` changing nothing so the
+    /// caller can fall back to the staged route.
+    #[doc(hidden)]
+    pub fn try_remove_section_in_place(&mut self, index: usize) -> Result<Option<()>> {
+        let has_story_refs = self.section(index).is_some_and(|section| {
+            !section.properties().header_refs.is_empty()
+                || !section.properties().footer_refs.is_empty()
+        });
+        if self.unsavable_body_edit().is_some() || has_story_refs {
+            return Ok(None);
+        }
+        let count = self.section_count();
+        if count > 1 && index < count {
+            let mut touched = Vec::new();
+            if index + 1 < count || self.document.body.sect_pr.is_none() {
+                if let Some(slot) = self.paragraph_section_owner_index(index) {
+                    touched.push(slot);
+                }
+                if index + 1 < count
+                    && (index + 2 < count || self.document.body.sect_pr.is_none())
+                    && let Some(slot) = self.paragraph_section_owner_index(index + 1)
+                {
+                    touched.push(slot);
+                }
+            } else if let Some(slot) = self.paragraph_section_owner_index(index - 1) {
+                touched.push(slot);
+            }
+            for slot in touched {
+                if let Some(block) = self.document.body.content.get(slot)
+                    && self.block_holds_nested_namespace_owner(block)?
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.remove_section_direct(index);
+        #[cfg(debug_assertions)]
+        self.assert_in_place_matches_staged_declarations_aside(before, &result, |staged| {
+            staged.remove_section_staged(index)
+        });
+        result.map(Some)
+    }
+
+    fn remove_section_staged(&mut self, index: usize) -> Result<()> {
         let mut candidate = self.clone_for_staging();
         let removed_references = candidate.remove_section_in_place(index)?;
         candidate.prune_unreachable_section_stories(&removed_references)?;
         candidate.reconcile_comment_removal(self)?;
         let reopened = candidate.prepare_and_reopen_staged()?;
         self.commit_staged_mutation(reopened);
+        Ok(())
+    }
+
+    fn remove_section_direct(&mut self, index: usize) -> Result<()> {
+        let count = self.section_count();
+        if count <= 1 {
+            return Err(Error::Other(
+                "the sole document section cannot be removed".to_owned(),
+            ));
+        }
+        if index >= count {
+            return Err(Error::Other(format!(
+                "section index {index} is out of bounds for {count} sections"
+            )));
+        }
+        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+        let len_before = self.document.body.content.len();
+        let (units, two_body_units) = if index + 1 < count || self.document.body.sect_pr.is_none() {
+            let owner_index = self
+                .paragraph_section_owner_index(index)
+                .expect("every non-final section has a paragraph owner");
+            if index + 1 < count {
+                if index + 2 < count || self.document.body.sect_pr.is_none() {
+                    let following_owner = self
+                        .paragraph_section_owner_index(index + 1)
+                        .expect("every non-final section has a paragraph owner");
+                    (
+                        vec![
+                            EditUnit::BodyBlocks {
+                                slot: owner_index,
+                                count: 1,
+                            },
+                            EditUnit::BodyBlocks {
+                                slot: following_owner,
+                                count: 1,
+                            },
+                        ],
+                        true,
+                    )
+                } else {
+                    (
+                        vec![
+                            EditUnit::BodyBlocks {
+                                slot: owner_index,
+                                count: 1,
+                            },
+                            EditUnit::BodySection,
+                        ],
+                        false,
+                    )
+                }
+            } else {
+                (
+                    vec![EditUnit::BodyBlocks {
+                        slot: owner_index,
+                        count: 1,
+                    }],
+                    false,
+                )
+            }
+        } else {
+            let previous_owner = self
+                .paragraph_section_owner_index(index - 1)
+                .expect("a removable final section has a preceding paragraph owner");
+            (
+                vec![
+                    EditUnit::BodyBlocks {
+                        slot: previous_owner,
+                        count: 1,
+                    },
+                    EditUnit::BodySection,
+                ],
+                false,
+            )
+        };
+        let mut touched_holds_owner = false;
+        if savable_before {
+            for unit in &units {
+                if let EditUnit::BodyBlocks { slot, .. } = *unit
+                    && let Some(block) = self.document.body.content.get(slot)
+                    && self.block_holds_nested_namespace_owner(block)?
+                {
+                    touched_holds_owner = true;
+                    break;
+                }
+            }
+        }
+        self.edit_in_place(&units, |document| {
+            let removed_references = document.remove_section_in_place(index)?;
+            debug_assert!(
+                removed_references.is_empty(),
+                "sections with header/footer references take the staged route"
+            );
+            if two_body_units {
+                let removed = usize::from(document.document.body.content.len() < len_before);
+                document.record_body_unit_after(0, 1 - removed);
+                document.record_body_unit_after(1, 1);
+            }
+            Ok(())
+        })?;
+        if savable_before && !touched_holds_owner {
+            self.keep_body_savable_after_swap();
+        }
         Ok(())
     }
 

@@ -2644,10 +2644,18 @@ impl PyDocument {
     }
 
     fn insert_section(&mut self, py: Python<'_>, index: usize) -> PyResult<()> {
-        let mut candidate = self.inner.clone_for_staging();
-        if index > candidate.section_count() {
+        if index > self.inner.section_count() {
             return Err(PyIndexError::new_err("section index out of range"));
         }
+        if self
+            .publish_section_change_in_place(py, "Document.insert_section", |document| {
+                document.try_insert_section_in_place(index)
+            })?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let mut candidate = self.inner.clone_for_staging();
         candidate
             .insert_section(index)
             .map_err(|error| docx_to_pyerr(py, error))?;
@@ -2663,10 +2671,18 @@ impl PyDocument {
     }
 
     fn remove_section(&mut self, py: Python<'_>, index: usize) -> PyResult<()> {
-        let mut candidate = self.inner.clone_for_staging();
-        if index >= candidate.section_count() {
+        if index >= self.inner.section_count() {
             return Err(PyIndexError::new_err("section index out of range"));
         }
+        if self
+            .publish_section_change_in_place(py, "Document.remove_section", |document| {
+                document.try_remove_section_in_place(index)
+            })?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let mut candidate = self.inner.clone_for_staging();
         candidate
             .remove_section(index)
             .map_err(|error| docx_to_pyerr(py, error))?;
@@ -4608,6 +4624,20 @@ impl PyDocument {
             && item.index_path.len() == 1
             && let (Some(story_kind), Some(item_kind)) = (story_kind, item_kind)
         {
+            if story_kind == oxoffice_docx::StoryKind::Body
+                && item_kind == oxoffice_docx::StoryItemKind::Paragraph
+                && let Some(location) = self.in_place_location(py, item)?
+                && let Some(count) = self.replace_text_in_place(
+                    py,
+                    &location,
+                    "Document.replace_text_at",
+                    old,
+                    new,
+                    expect,
+                )?
+            {
+                return Ok(count);
+            }
             self.validate_owned_item(py, item)?;
             let part_name = item.story.part_name.clone();
             let owner_index = item.story.owner_index;
@@ -5743,6 +5773,16 @@ impl PyDocument {
         source: &Bound<'_, PyAny>,
         destination: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        if !slf.borrow(py).inner.tracks_changes()
+            && let Some(from_slot) = Self::direct_body_slot_argument(&slf, py, source, false)?
+            && let Some(to_slot) = Self::direct_body_slot_argument(&slf, py, destination, true)?
+            && slf
+                .borrow_mut(py)
+                .publish_body_block_move(py, from_slot, to_slot, "Document.move_content")?
+                .is_some()
+        {
+            return Ok(());
+        }
         let source = Self::location_argument(&slf, py, source, "source")?;
         let destination = Self::location_argument(&slf, py, destination, "destination")?;
         let mut document = slf.borrow_mut(py);

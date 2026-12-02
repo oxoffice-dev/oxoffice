@@ -492,6 +492,17 @@ impl WordPieces {
         self.blocks.splice(slot..slot + removed, pieces);
     }
 
+    /// Drop the `removed` block pieces at `slot` without checking `document`'s
+    /// length: the first half of a two-step move whose second half inserts the
+    /// moved blocks back via [`Self::splice_blocks`].
+    pub(super) fn remove_block_pieces(&mut self, slot: usize, removed: usize) {
+        if slot + removed > self.blocks.len() {
+            self.blocks.clear();
+            return;
+        }
+        self.blocks.drain(slot..slot + removed);
+    }
+
     fn inventory(
         &self,
         document: &oxoffice_docx::Document,

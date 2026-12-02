@@ -178,16 +178,41 @@ impl PyRun {
     fn edit(
         &self,
         py: Python<'_>,
-        edit: impl FnOnce(&mut oxoffice_docx::run::Run<'_>),
+        operation: &'static str,
+        mut edit: impl FnMut(&mut oxoffice_docx::run::Run<'_>),
     ) -> PyResult<()> {
         let (location, _) = self.validate(py)?;
         let mut document = self.document.borrow_mut(py);
+        if let ParagraphLocation::Body(index) = location
+            && self.owner.is_some()
+        {
+            let retention = if document.inner.tracks_changes() {
+                crate::document::BlockRetention::EditedParagraphKeepsItsOwner
+            } else {
+                crate::document::BlockRetention::EditedRunsKeepTheirOwners
+            };
+            if document
+                .edit_body_paragraph_in_place_with(py, index, operation, retention, |paragraph| {
+                    paragraph.edit_run(&self.run_path, &mut edit)
+                })?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
         let mut candidate = document.inner.clone_for_staging();
         location
             .edit(&mut candidate, |paragraph| {
                 paragraph.edit_run(&self.run_path, edit)
             })
             .map_err(|error| crate::docx_to_pyerr(py, error))?;
+        if document.inner.tracks_changes() {
+            let publication = document.paragraph_route(&location, None).map_or(
+                crate::document::WordPublication::Conservative,
+                crate::document::WordPublication::ParagraphEdit,
+            );
+            return document.publish_block_edit(py, candidate, operation, publication);
+        }
         let text = location
             .read(&candidate, |paragraph| paragraph.text())
             .map_err(|error| crate::docx_to_pyerr(py, error))?;
@@ -260,6 +285,13 @@ impl PyRun {
             .owner
             .as_ref()
             .ok_or_else(|| PyValueError::new_err("run XML owner route is unsupported"))?;
+        // A run of a direct body paragraph is replaced in place.
+        if !document.inner.tracks_changes()
+            && let Some(position) = document.in_place_run_position(py, owner)?
+            && document.replace_run_xml_in_place(py, &position, xml)?
+        {
+            return Ok(());
+        }
         let (location, path) = document.current_run_owner(owner)?;
         let current = document
             .inner
@@ -309,6 +341,13 @@ impl PyRun {
         let (location, _) = self.validate(py)?;
         crate::refuse_non_xml_characters(py, "run text", text)?;
         let mut document = self.document.borrow_mut(py);
+        // A run of a direct body paragraph is edited in place.
+        if let ParagraphLocation::Body(index) = location
+            && self.owner.is_some()
+            && document.set_run_text_in_place(py, index, &self.run_path, text)?
+        {
+            return Ok(());
+        }
         let publication = match &self.owner {
             Some(owner) => {
                 let (location, path) = document.run_route(owner)?;
@@ -443,7 +482,7 @@ impl PyRun {
     // A tab is appended inside this run, so no run index moves and live
     // handles stay valid.
     fn add_tab(&self, py: Python<'_>) -> PyResult<()> {
-        self.edit(py, |run| run.add_tab())
+        self.edit(py, "Run.add_tab", |run| run.add_tab())
     }
 
     #[pyo3(signature = (kind = "line"))]
@@ -482,7 +521,7 @@ impl PyRun {
                 }
             }
         }
-        self.edit(py, |run| run.add_break(kind))
+        self.edit(py, "Run.add_break", |run| run.add_break(kind))
     }
 
     #[pyo3(signature = (instruction, cached_result = ""))]
