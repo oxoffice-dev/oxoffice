@@ -139,3 +139,4 @@ dependency bumps and documentation.
 | 2026-12-01 | [CI: Rust caches that outlive runner image updates, and a timeout on every job](2026-12-01-rust-cache-key-and-job-timeouts.md) | accepted |
 | 2026-12-02 | [One slide laid out or rendered costs one slide](2026-12-02-pptx-one-slide-layout-and-render.md) | accepted |
 | 2026-12-02 | [Google Slides: classic comments and a check of what it shows differently](2026-12-02-pptx-google-slides-interop.md) | shipped |
+| 2026-12-02 | [Workbooks: comment threads that Google Sheets shows, and reading them back](2026-12-02-xlsx-threads-google-sheets.md) | accepted |
