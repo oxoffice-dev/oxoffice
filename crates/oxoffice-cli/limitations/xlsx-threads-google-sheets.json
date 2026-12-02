@@ -1,0 +1,9 @@
+{
+  "id": "xlsx-threads-google-sheets",
+  "format": "xlsx",
+  "area": "comments",
+  "title": "Excel and Google Sheets each lose the other's comment threads when they save an .xlsx",
+  "symptom": "oxoffice writes a thread so that Excel and Google Sheets (on an `.xlsx` it did not convert) both show its authors, dates and replies, but each writes only its own form when it saves. After a save by Excel, Google Sheets shows the author `tc={GUID}` and Excel's notice, every reply in one block; the thread is intact in Excel and oxoffice. After a save by Google Sheets, Excel shows every thread of the workbook as a note full of `======` and `------`; oxoffice still reads them as threads, but a thread typed in Excel has lost its authors (`None`). Google Sheets has no resolved state in the file: a thread resolved in Excel or by oxoffice shows as open there, and one marked resolved in Google Sheets is left out of the file it saves, so Excel and oxoffice no longer see it. A name with brackets shows in Google Sheets with look-alikes (`Jane ❨QA❩ Doe`), without which it would lose its date",
+  "workaround": "answer or edit the thread with oxoffice after the other application saved: `reply`, `edit_comment` and `remove_reply` (CLI `xlsx comment`) write that thread so that both show it, and make a thread of Excel again of one that Google Sheets saved, as `resolve` does. Do not mark a thread resolved in Google Sheets when the file must keep it: reply instead",
+  "issue": 879
+}

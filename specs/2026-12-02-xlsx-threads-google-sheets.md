@@ -106,7 +106,9 @@ the authors of a thread Google saved with those of an older file.
 **What stays a limitation** (`xlsx-threads-google-sheets`): Excel writes its
 notice again at each save, so Google shows `tc={GUID}` after it; Google
 destroys the threads when it saves, so Excel shows notes until oxoffice
-touches them.
+touches them. Google's form has no resolved state: a thread resolved in Excel
+or by oxoffice is open in Google, and one resolved in Google is left out of
+the file it saves.
 
 ## Plan
 
@@ -135,6 +137,15 @@ One pull request: Rust, CLI, Python, the help texts, the limitation.
   replies, after a save.
 - A file changed by oxoffice then saved by Google again reads back the same,
   with the dash line in a text and the brackets of a name.
+- A name with brackets keeps its date with their look-alikes: `Jane (QA) Doe`,
+  dated 20 November, showed that day in Google, as a name without brackets did,
+  and Google saved both dates as written. The price: Google shows, and keeps in
+  its own data, `Jane ❨QA❩ Doe`. oxoffice and the thread in Excel have the real
+  brackets. (Earlier tries had a date in the future, which proves nothing:
+  Google makes it now.)
+- A thread marked resolved in Google was in no part of the file Google then
+  saved: not among the notes, their shapes or the private data. Neither Excel
+  nor oxoffice can know it was there.
 
 ## Links
 
