@@ -1,0 +1,415 @@
+//! The text Google Sheets writes a comment thread in: what it saves in the
+//! notes of an `.xlsx` it did not convert, and what it reads a note as a
+//! thread from.
+//!
+//! ```text
+//! ======
+//! ID#doco.<id>
+//! Jane Doe    (2026-12-02 15:15:40)
+//! Hello from a thread
+//! ------
+//! ID#doco.<id>
+//! John Roe    (2026-12-02 15:21:55)
+//! Hello from a reply
+//! ```
+//!
+//! The `ID#` lines are optional and the dates UTC. oxoffice writes the note
+//! copy of a thread in this form (Google ignores `threadedComments`), and
+//! reads a note in this form as the thread it was. Google's form is documented
+//! nowhere we found; what is here was seen in files it saved (#878).
+
+const OPENING: &str = "======";
+const REPLY: &str = "------";
+/// What is between a name and its date.
+const GAP: &str = "    ";
+/// What a name starts with that is the id of a thread: nobody's. Google
+/// takes it from the author of an Excel copy.
+const THREAD_ID: &str = "tc=";
+/// The address in the notice Excel writes in the copy of a thread, the same in
+/// every language.
+const NOTICE_LINK: &str = "https://go.microsoft.com/fwlink/?linkid=870924";
+/// The date of an entry when neither it nor one before it has one.
+const NO_DATE: &str = "1970-01-01T00:00:00.00";
+
+/// A comment of a thread: its first one or a reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Entry {
+    /// Google's id for it, without `ID#`.
+    pub(crate) id: Option<String>,
+    /// `None` when the file says nobody.
+    pub(crate) author: Option<String>,
+    /// As `dT` is written: `2026-12-02T15:15:40.00`.
+    pub(crate) date: Option<String>,
+    pub(crate) text: String,
+}
+
+/// A date to the second, the only part the form keeps.
+pub(crate) fn to_the_second(date: &str) -> &str {
+    date.get(..19).unwrap_or(date)
+}
+
+/// `2026-12-02 15:15:40` as `dT` is written, when it is a date and a time.
+fn stored_date(shown: &str) -> Option<String> {
+    let bytes = shown.as_bytes();
+    let shape = b"0000-00-00 00:00:00";
+    let fits = bytes.len() == shape.len()
+        && bytes.iter().zip(shape).all(|(byte, shape)| match shape {
+            b'0' => byte.is_ascii_digit(),
+            _ => byte == shape,
+        });
+    if !fits {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| shown[range].parse::<u32>().unwrap_or(u32::MAX);
+    let valid = (1..=12).contains(&number(5..7))
+        && (1..=31).contains(&number(8..10))
+        && number(11..13) < 24
+        && number(14..16) < 60
+        && number(17..19) < 60;
+    valid.then(|| format!("{}T{}.00", &shown[..10], &shown[11..]))
+}
+
+/// The name and the date of a line that has both.
+fn header(line: &str) -> Option<(&str, String)> {
+    let (name, date) = line.strip_suffix(')')?.rsplit_once('(')?;
+    Some((name.strip_suffix(GAP)?, stored_date(date)?))
+}
+
+/// An entry that starts at `at`, without its text, and the line after its
+/// name.
+fn entry_at(lines: &[&str], at: usize) -> Option<(Entry, usize)> {
+    let id = lines.get(at)?.strip_prefix("ID#");
+    let at = at + usize::from(id.is_some());
+    let (name, date) = header(lines.get(at)?)?;
+    let entry = Entry {
+        id: id.map(str::to_owned),
+        author: (!name.is_empty() && !name.starts_with(THREAD_ID)).then(|| name.to_owned()),
+        date: Some(date),
+        text: String::new(),
+    };
+    Some((entry, at + 1))
+}
+
+/// The entries of a text in Google's form, as written; `None` for any other
+/// text.
+fn entries(text: &str) -> Option<Vec<Entry>> {
+    let text = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines[0] != OPENING {
+        return None;
+    }
+    let (mut entry, mut start) = entry_at(&lines, 1)?;
+    let mut found = Vec::new();
+    let mut at = start;
+    while at < lines.len() {
+        // A line of dashes nobody wrote after is a line of the text.
+        if [OPENING, REPLY].contains(&lines[at])
+            && let Some((next, next_start)) = entry_at(&lines, at + 1)
+        {
+            entry.text = lines[start..at].join("\n");
+            found.push(std::mem::replace(&mut entry, next));
+            start = next_start;
+            at = start;
+        } else {
+            at += 1;
+        }
+    }
+    entry.text = lines[start.min(lines.len())..].join("\n");
+    found.push(entry);
+    Some(found)
+}
+
+/// The text of the comments in the notice Excel writes in the copy of a
+/// thread, the first one first; `None` for any other text.
+///
+/// The notice is in the language of the Excel that saved it: it is known by
+/// its link. Each comment follows a label that ends with a colon, its first
+/// line indented (four spaces by Excel, a tab by Google).
+fn notice_comments(text: &str) -> Option<Vec<String>> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if !lines[0].starts_with('[') {
+        return None;
+    }
+    let notice = lines.iter().position(|line| line.contains(NOTICE_LINK))?;
+    let indented = |line: &str| {
+        line.strip_prefix(GAP)
+            .or_else(|| line.strip_prefix('\t'))
+            .map(str::to_owned)
+    };
+    // The label in one spacing: French puts a no-break space before the colon.
+    let label = |at: usize| -> Option<String> {
+        let line = lines.get(at)?.trim_end();
+        let known = line.ends_with([':', '\u{ff1a}']) && !line.starts_with([' ', '\t']);
+        (known
+            && lines
+                .get(at + 1)
+                .is_some_and(|next| indented(next).is_some()))
+        .then(|| line.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    let first = (notice + 1..lines.len()).find(|at| !lines[*at].trim().is_empty())?;
+    let candidates: Vec<(usize, String)> = (first + 2..lines.len())
+        .filter_map(|at| Some((at, label(at)?)))
+        .collect();
+    let reply = match label(first)?.as_str() {
+        "Comment:" => Some("Reply:".to_owned()),
+        "Commentaire :" => Some("Réponse :".to_owned()),
+        // Another language: the one label there is. With several, one is a
+        // line of a comment, and nothing says which.
+        _ => candidates
+            .first()
+            .map(|(_, label)| label.clone())
+            .filter(|label| candidates.iter().all(|(_, other)| other == label)),
+    };
+    let mut starts = vec![first];
+    starts.extend(
+        candidates
+            .iter()
+            .filter(|(_, label)| Some(label) == reply.as_ref())
+            .map(|(at, _)| *at),
+    );
+    let ends = starts[1..].iter().copied().chain([lines.len()]);
+    Some(
+        starts
+            .iter()
+            .zip(ends)
+            .map(|(start, end)| {
+                let mut comment = indented(lines[start + 1]).unwrap_or_default();
+                for line in &lines[start + 2..end] {
+                    comment.push('\n');
+                    comment.push_str(line);
+                }
+                comment
+            })
+            .collect(),
+    )
+}
+
+/// The thread a note in Google's form holds: its first comment, then its
+/// replies by date. `None` when the note is not in that form.
+///
+/// A thread typed in Excel and saved by Google is one entry of nobody whose
+/// text is Excel's notice: it is taken apart into its comments, whose authors
+/// (and the dates of the replies) the file no longer has.
+pub(crate) fn thread(text: &str) -> Option<Vec<Entry>> {
+    let mut thread = Vec::new();
+    for entry in entries(text)? {
+        let comments = match entry.author {
+            None => notice_comments(&entry.text),
+            Some(_) => None,
+        };
+        let Some(comments) = comments else {
+            thread.push(entry);
+            continue;
+        };
+        for (at, text) in comments.into_iter().enumerate() {
+            thread.push(if at == 0 {
+                Entry {
+                    text,
+                    ..entry.clone()
+                }
+            } else {
+                Entry {
+                    text,
+                    ..Entry::default()
+                }
+            });
+        }
+    }
+    thread[1..].sort_by(|a, b| a.date.cmp(&b.date));
+    Some(thread)
+}
+
+/// Gives each entry the id the thread's copy `before` has for it.
+pub(crate) fn keep_ids(entries: &mut [Entry], before: &str) {
+    let mut known = thread(before).unwrap_or_default();
+    for entry in entries {
+        let same = known.iter().position(|old| {
+            let second =
+                |date: &Option<String>| date.as_deref().map(to_the_second).map(str::to_owned);
+            old.id.is_some()
+                && old.author == entry.author
+                && second(&old.date) == second(&entry.date)
+        });
+        if let Some(at) = same {
+            entry.id = known.remove(at).id;
+        }
+    }
+}
+
+/// The copy of the thread `id` in Google's form.
+pub(crate) fn write(id: &str, entries: &[Entry]) -> String {
+    let nobody = format!("{THREAD_ID}{id}");
+    let mut text = OPENING.to_owned();
+    let mut date = NO_DATE;
+    for (at, entry) in entries.iter().enumerate() {
+        if at > 0 {
+            text.push('\n');
+            text.push_str(REPLY);
+        }
+        if let Some(id) = &entry.id {
+            text.push_str("\nID#");
+            text.push_str(id);
+        }
+        // A date no header can hold is as none.
+        date = entry
+            .date
+            .as_deref()
+            .filter(|date| stored_date(&to_the_second(date).replace('T', " ")).is_some())
+            .unwrap_or(date);
+        let author = entry.author.as_deref().unwrap_or(&nobody);
+        let author = author.replace(['\r', '\n'], " ");
+        text.push_str(&format!(
+            "\n{author}{GAP}({})\n{}",
+            to_the_second(date).replace('T', " "),
+            entry.text
+        ));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DATE: &str = "2026-12-02T15:15:40.00";
+    const ID: &str = "{6E2A9C41-7B3D-4F5E-9A0B-1C2D3E4F5A01}";
+
+    fn entry(author: &str, date: &str, text: &str) -> Entry {
+        Entry {
+            id: None,
+            author: (!author.is_empty()).then(|| author.to_owned()),
+            date: (!date.is_empty()).then(|| date.to_owned()),
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_thread_written_reads_back_whatever_its_texts_and_names() {
+        let late = "2026-12-02T15:21:55.00";
+        let threads = [
+            vec![entry("Jane Doe", DATE, "Hello")],
+            vec![
+                entry("Jane Doe", DATE, "Line one\n\nLine three\n"),
+                entry("John Roe", late, "  Reply\nin two lines"),
+            ],
+            vec![
+                entry("Jane (QA) Doe", DATE, "Before\n------\nAfter\n======"),
+                entry("John    (Roe)", late, "------\n======\nID#x\n------"),
+            ],
+            vec![
+                entry("", DATE, "Nobody's"),
+                entry("John Roe", late, "Reply"),
+            ],
+        ];
+        for entries in threads {
+            assert_eq!(thread(&write(ID, &entries)), Some(entries));
+        }
+    }
+
+    #[test]
+    fn the_form_is_the_one_google_writes_with_the_ids_it_gave() {
+        let before = "======\nID#doco.A\nJane Doe    (2026-12-02 15:15:40)\nHello\n------\nID#doco.B\nJohn Roe    (2026-12-02 15:21:55)\nReply";
+        let mut entries = thread(before).unwrap();
+        assert_eq!(entries[1].id.as_deref(), Some("doco.B"));
+        assert_eq!(write(ID, &entries), before);
+        // An entry keeps its id when its text changes or another one goes.
+        for entry in &mut entries {
+            entry.id = None;
+        }
+        entries.remove(0);
+        entries[0].text = "Changed".to_owned();
+        entries.push(entry("Jane Doe", "2026-12-03T08:00:00.12", "New"));
+        keep_ids(&mut entries, before);
+        assert_eq!(
+            write(ID, &entries),
+            "======\nID#doco.B\nJohn Roe    (2026-12-02 15:21:55)\nChanged\n------\nJane Doe    (2026-12-03 08:00:00)\nNew"
+        );
+    }
+
+    #[test]
+    fn a_comment_without_author_or_date_is_written_as_one_google_reads() {
+        let entries = [
+            entry("", "", "First"),
+            entry("Jane\nDoe", DATE, "Second"),
+            entry("John Roe", "", "Third"),
+        ];
+        assert_eq!(
+            write(ID, &entries),
+            format!(
+                "======\ntc={ID}    (1970-01-01 00:00:00)\nFirst\n------\nJane Doe    (2026-12-02 15:15:40)\nSecond\n------\nJohn Roe    (2026-12-02 15:15:40)\nThird"
+            )
+        );
+    }
+
+    #[test]
+    fn a_note_that_only_looks_like_the_form_is_no_thread() {
+        for text in [
+            "",
+            "======",
+            "======\nTitle\n------\nBody",
+            "======\nJane Doe (2026-12-02 15:15:40)\nthree spaces are missing",
+            "======\nJane Doe    (2026-13-02 15:15:40)\nno such month",
+            "======\nJane Doe    (2026-12-02)\nno time",
+            "======\nID#doco.A\nJane Doe\nno date",
+            "Jane Doe    (2026-12-02 15:15:40)\nno line before",
+            "See\n======\nJane Doe    (2026-12-02 15:15:40)\ntext before",
+            "====== \nJane Doe    (2026-12-02 15:15:40)\nnot the line",
+        ] {
+            assert_eq!(thread(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_excel_thread_google_saved_is_taken_apart_without_its_authors() {
+        let notice = |title: &str, body: &str| {
+            format!("[{title}]\n\nA notice. {NOTICE_LINK}\n\n{body}").replace('\n', "\r\n")
+        };
+        let texts = |body: &str, title: &str| -> Vec<String> {
+            let text = format!(
+                "======\nID#doco.A\ntc={ID}    (2026-12-02 15:15:40)\n{}\n------\nID#doco.B\nJane Doe    (2026-12-02 15:21:55)\nFrom Google",
+                notice(title, body)
+            );
+            let entries = thread(&text).unwrap();
+            let last = entries.last().unwrap();
+            assert_eq!(last.author.as_deref(), Some("Jane Doe"));
+            assert_eq!(last.text, "From Google");
+            assert_eq!(entries[0].date.as_deref(), Some(DATE));
+            let recovered = &entries[..entries.len() - 1];
+            assert!(recovered.iter().all(|entry| entry.author.is_none()));
+            assert!(recovered[1..].iter().all(|entry| entry.date.is_none()));
+            recovered.iter().map(|entry| entry.text.clone()).collect()
+        };
+        assert_eq!(
+            texts(
+                "Comment:\n    First\n\nNote:\n    indented\nReply:\n    One\nmore\nReply:\n    Two",
+                "Threaded comment"
+            ),
+            ["First\n\nNote:\n    indented", "One\nmore", "Two"]
+        );
+        assert_eq!(
+            texts(
+                "Commentaire\u{a0}:\n    First\nRéponse\u{a0}:\n    One",
+                "Commentaire à thread"
+            ),
+            ["First", "One"]
+        );
+        // A language whose labels are not known: the one label there is, and no
+        // guess between several.
+        assert_eq!(
+            texts("Kommentar:\n    First\nSvar:\n    One\nSvar:\n    Two", "x"),
+            ["First", "One", "Two"]
+        );
+        assert_eq!(
+            texts("Kommentar:\n    First\nNote:\n    x\nSvar:\n    One", "x"),
+            ["First\nNote:\n    x\nSvar:\n    One"]
+        );
+        // As Google writes the notice: no empty line, a tab.
+        assert_eq!(
+            texts("Comment:\n\tFirst\nReply:\n\tOne", "Threaded comment"),
+            ["First", "One"]
+        );
+        // A text of nobody's that is no notice is the comment.
+        let plain = format!("======\ntc={ID}    (2026-12-02 15:15:40)\nPlain");
+        assert_eq!(thread(&plain), Some(vec![entry("", DATE, "Plain")]));
+    }
+}

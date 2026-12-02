@@ -106,8 +106,8 @@ impl Workbook {
         }
         for ((id, part), list, item) in lists {
             if notes.all_removed {
-                plan.removed.insert(part.clone());
-                plan.unrelated.push((sheet_part.to_owned(), id.clone()));
+                // With what only the part related to (Google's `commentsmeta`).
+                self.plan_orphans(plan, &[(sheet_part.to_owned(), id.clone())]);
                 continue;
             }
             let mut root =

@@ -5,7 +5,11 @@
 //! A note is an entry of the sheet's `comments` part and a shape of its
 //! legacy drawing; a thread is entries of `threadedComments`, a person of
 //! `persons`, and the copy of the thread among the notes (its author
-//! `tc={thread id}`) that Excel writes for older versions. An operation loads
+//! `tc={thread id}`) that Excel writes for older versions. Excel ties a thread
+//! to its copy by that author alone; the copy's text is in the form Google
+//! Sheets reads a thread from (`comments_google`), which shows Excel's own
+//! notice as it is. A thread that Google saved as a note becomes a thread
+//! again when it is answered, edited or resolved. An operation loads
 //! the parts it may change, changes them in memory and writes the ones that
 //! differ, so a refusal writes nothing and an edit touches only the entries
 //! it changes (the shape of a note whose text changes is not even read).
@@ -21,11 +25,13 @@ use std::collections::HashSet;
 use oxoffice_opc::OpcPackage;
 use oxoffice_xlsx_oxml::namespaces::{rel_types, strict};
 use oxoffice_xlsx_oxml::reference::MAX_COLUMNS;
+use oxoffice_xlsx_oxml::shared_strings::CT_Rst;
 use oxoffice_xlsx_oxml::vml;
 use oxoffice_xlsx_oxml::worksheet::{SheetIndex, replace_children, splice_ranges};
 use oxoffice_xlsx_oxml::{CellRef, Element, Node, qualified, xstring};
 use sha1::{Digest, Sha1};
 
+use crate::comments_google::{self, Entry};
 use crate::read::related_parts;
 use crate::{DateTime, Error, Result, Workbook, WorksheetMut};
 
@@ -47,10 +53,13 @@ const GUID_NAMESPACE: [u8; 16] = [
 ];
 /// The most characters Excel keeps in a comment.
 const MAX_TEXT: usize = 32_767;
-/// What a thread's copy among the notes says to an Excel that does not know
-/// threads (the English text Excel writes, the corpus's French copy has its
-/// translation).
-const NOTICE: &str = "Your version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924";
+/// What the author of a thread's copy among the notes starts with; the id of
+/// the thread follows.
+const COPY_AUTHOR: &str = "tc=";
+/// The person of a comment whose author the file does not say, as Excel
+/// writes it: no person has this id. An entry without a `personId` makes
+/// Excel drop every thread of the sheet.
+const NOBODY: &str = "{00000000-0000-0000-0000-000000000000}";
 
 /// An XML part of the comments, as read or as made.
 struct Xml {
@@ -358,16 +367,6 @@ fn check_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-/// What the note copy of a thread says.
-fn copy_text(root: &str, replies: &[String]) -> String {
-    let mut text = format!("[Threaded comment]\n\n{NOTICE}\n\nComment:\n    {root}");
-    for reply in replies {
-        text.push_str("\nReply:\n    ");
-        text.push_str(reply);
-    }
-    text
-}
-
 /// The path of the part `to` as a relationship of `from` names it.
 fn relative_target(from: &str, to: &str) -> String {
     let from: Vec<&str> = from.trim_start_matches('/').split('/').collect();
@@ -395,13 +394,35 @@ fn add_relationship(package: &mut OpcPackage, owner: &str, rel_type: &str, part:
     }
 }
 
+/// Removes `part`, the relationship of `owner` to it, and the parts nothing
+/// else relates to (what Google Sheets hangs on the comments).
 fn remove_part(package: &mut OpcPackage, owner: &str, part: &str) {
+    let targets = |owner: &str, relationships: &oxoffice_opc::Relationships| -> Vec<String> {
+        (relationships.items.iter())
+            .filter(|relationship| !crate::open::is_external(relationship))
+            .map(|relationship| OpcPackage::resolve_rel_target(owner, &relationship.target))
+            .collect()
+    };
+    let own = package
+        .get_part_rels(part)
+        .map(|relationships| targets(part, relationships))
+        .unwrap_or_default();
     package.remove_relationships_where(owner, |relationship| {
         OpcPackage::resolve_rel_target(owner, &relationship.target).eq_ignore_ascii_case(part)
     });
     package.remove_part(part);
     package.remove_part_rels(part);
     package.remove_content_type_override(part);
+    for target in own {
+        let related = (package.part_rels.iter())
+            .flat_map(|(owner, relationships)| targets(owner, relationships))
+            .any(|other| other.eq_ignore_ascii_case(&target));
+        if !related {
+            package.remove_part(&target);
+            package.remove_part_rels(&target);
+            package.remove_content_type_override(&target);
+        }
+    }
 }
 
 /// Declares the revision namespace Excel's `xr:uid` is in, and the markup
@@ -589,7 +610,12 @@ impl Operation<'_> {
         let last_run = old.and_then(|old| old.elements_named("r").last());
         let node = match (last_run, old) {
             (Some(run_before), _) => run(run_before.child("rPr").cloned()),
-            (None, Some(_)) => Node::Element(text_element(&name("t"), text)),
+            // The copy of a thread: its names and dates are four spaces apart.
+            (None, Some(_)) => {
+                let mut bare = text_element(&name("t"), text);
+                bare.tag.set("xml:space", Some("preserve"));
+                Node::Element(bare)
+            }
             (None, None) => run(Some(element(
                 &name("rPr"),
                 &[],
@@ -803,7 +829,7 @@ impl Operation<'_> {
         &mut self,
         cell: CellRef,
         person: &str,
-        at: &str,
+        at: Option<&str>,
         id: &str,
         parent: Option<&str>,
         text: &str,
@@ -811,12 +837,9 @@ impl Operation<'_> {
         let threads = self.threads_mut();
         let prefix = prefix_of(&threads.root);
         let reference = cell.to_string();
-        let mut attributes = vec![
-            ("ref", reference.as_str()),
-            ("dT", at),
-            ("personId", person),
-            ("id", id),
-        ];
+        let mut attributes = vec![("ref", reference.as_str())];
+        attributes.extend(at.map(|at| ("dT", at)));
+        attributes.extend([("personId", person), ("id", id)]);
         match parent {
             Some(parent) => attributes.push(("parentId", parent)),
             None => attributes.push(("done", "0")),
@@ -839,19 +862,111 @@ impl Operation<'_> {
         }
     }
 
-    fn thread_texts(&self, root: usize, id: &str) -> (String, Vec<String>) {
+    /// The comments of the thread `id`, the first one first, then its replies
+    /// by date, with the names of their people.
+    fn thread_entries(&self, root: usize, id: &str) -> Vec<Entry> {
         let threads = &self.parts.threads.as_ref().expect("a thread").root;
-        let text = |at: usize| match &threads.children[at] {
-            Node::Element(entry) => entry
-                .child("text")
-                .map(|text| xstring::decode(&text.text()).into_owned())
-                .unwrap_or_default(),
-            _ => String::new(),
+        let name = |id: String| {
+            self.parts
+                .persons
+                .iter()
+                .flat_map(|persons| persons.root.elements_named("person"))
+                .find(|person| {
+                    person
+                        .tag
+                        .get("id")
+                        .is_some_and(|known| same_id(&known, &id))
+                })
+                .and_then(|person| person.tag.get("displayName"))
+                .filter(|name| !name.is_empty())
         };
-        (
-            text(root),
-            self.replies_of(id).into_iter().map(text).collect(),
-        )
+        std::iter::once(root)
+            .chain(self.replies_of(id))
+            .filter_map(|at| match &threads.children[at] {
+                Node::Element(entry) => Some(Entry {
+                    id: None,
+                    author: entry.tag.get("personId").and_then(name),
+                    date: entry.tag.get("dT"),
+                    text: entry
+                        .child("text")
+                        .map(|text| xstring::decode(&text.text()).into_owned())
+                        .unwrap_or_default(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of the comment at `at` in the list.
+    fn note_text_at(&self, at: usize) -> Option<String> {
+        let list = self.parts.comments.as_ref()?.root.child("commentList")?;
+        match list.children.get(at)? {
+            Node::Element(entry) => Some(CT_Rst(entry.child("text")?.clone()).plain_text()),
+            _ => None,
+        }
+    }
+
+    /// The thread on `cell` when Google Sheets saved it as a note.
+    fn google_thread_at(&self, cell: CellRef) -> Option<(usize, Vec<Entry>)> {
+        let at = self.note_at(cell)?;
+        Some((at, comments_google::thread(&self.note_text_at(at)?)?))
+    }
+
+    /// Makes the thread that Google Sheets saved as a note on `cell` a thread
+    /// again: its entries, its people, and the note as its copy. The caller
+    /// writes the text of the copy. A cell that holds a thread, an ordinary
+    /// note or nothing is left as it is.
+    fn take_up_google_thread(&mut self, cell: CellRef) {
+        if self.thread_at(cell).is_some() {
+            return;
+        }
+        let Some((at, entries)) = self.google_thread_at(cell) else {
+            return;
+        };
+        let part = self.comments_mut().part.clone();
+        let ids: Vec<String> = entries
+            .iter()
+            .enumerate()
+            .map(|(number, entry)| {
+                let (author, date) = (&entry.author, &entry.date);
+                guid(&format!(
+                    "google\0{part}\0{cell}\0{number}\0{author:?}\0{date:?}\0{}",
+                    entry.text
+                ))
+            })
+            .collect();
+        for (number, (entry, id)) in entries.iter().zip(&ids).enumerate() {
+            let person = match &entry.author {
+                Some(name) => self.person(name),
+                None => NOBODY.to_owned(),
+            };
+            let parent = (number > 0).then(|| ids[0].as_str());
+            self.push_thread_entry(
+                cell,
+                &person,
+                entry.date.as_deref(),
+                id,
+                parent,
+                &entry.text,
+            );
+        }
+        let author = self
+            .author_index(&format!("{COPY_AUTHOR}{}", ids[0]))
+            .to_string();
+        let comments = self.comments_mut();
+        let revision = revision_prefix(&mut comments.root);
+        let prefix = prefix_of(&comments.root);
+        let list = child_mut(&mut comments.root, "commentList").expect("a list that has a comment");
+        let Node::Element(comment) = &mut list.children[at] else {
+            unreachable!("the note is an element");
+        };
+        comment.tag.set("authorId", Some(&author));
+        comment.tag.set(&format!("{revision}:uid"), Some(&ids[0]));
+        // Its text without its runs, as the copy of a thread is written.
+        if let Some(text) = child_mut(comment, "text") {
+            let plain = CT_Rst(text.clone()).plain_text();
+            *text = Self::note_text(&prefix, Some(&Element::new("text")), &plain);
+        }
     }
 
     /// The position of the copy of the thread `id` among the notes.
@@ -883,19 +998,23 @@ impl Operation<'_> {
                         .tag
                         .u32("authorId")
                         .and_then(|author| authors.get(author as usize))
-                        .and_then(|author| author.strip_prefix("tc="))
+                        .and_then(|author| author.strip_prefix(COPY_AUTHOR))
                         .is_some_and(|copy| same_id(copy, id)))
         })
     }
 
     /// Writes the copy of the thread among the notes as the thread now is.
     fn refresh_copy(&mut self, cell: CellRef, root: usize, id: &str) -> Result<()> {
-        let (first, replies) = self.thread_texts(root, id);
-        let text = copy_text(&first, &replies);
-        match self.copy_of(id) {
+        let mut entries = self.thread_entries(root, id);
+        let copy = self.copy_of(id);
+        if let Some(before) = copy.and_then(|at| self.note_text_at(at)) {
+            comments_google::keep_ids(&mut entries, &before);
+        }
+        let text = comments_google::write(id, &entries);
+        match copy {
             Some(at) => self.set_comment_text(at, &text),
             None => {
-                self.insert_comment(cell, &format!("tc={id}"), &text, Some(id));
+                self.insert_comment(cell, &format!("{COPY_AUTHOR}{id}"), &text, Some(id));
                 self.add_shape(cell)?;
             }
         }
@@ -976,7 +1095,7 @@ impl Operation<'_> {
                 "a note needs the name of its author".to_owned(),
             ));
         }
-        if self.thread_at(cell).is_some() {
+        if self.thread_at(cell).is_some() || self.google_thread_at(cell).is_some() {
             return Err(Error::Refused(format!(
                 "{cell} holds a threaded comment: a cell has one note or one thread, remove it first"
             )));
@@ -1013,7 +1132,7 @@ impl Operation<'_> {
         let id = guid(&format!(
             "thread\0{author}\0{cell}\0{when}\0{text}\0{count}"
         ));
-        self.push_thread_entry(cell, &person, &when, &id, None, text);
+        self.push_thread_entry(cell, &person, Some(&when), &id, None, text);
         let (root, _) = self.require_thread(cell)?;
         self.refresh_copy(cell, root, &id)
     }
@@ -1025,8 +1144,9 @@ impl Operation<'_> {
                 "a reply needs the name of its author".to_owned(),
             ));
         }
-        let (root, id) = self.require_thread(cell)?;
         let when = date_text(at)?;
+        self.take_up_google_thread(cell);
+        let (root, id) = self.require_thread(cell)?;
         let person = self.person(author);
         let count = self
             .parts
@@ -1034,13 +1154,14 @@ impl Operation<'_> {
             .as_ref()
             .map_or(0, |threads| threads.root.elements().count());
         let reply = guid(&format!("reply\0{author}\0{cell}\0{when}\0{text}\0{count}"));
-        self.push_thread_entry(cell, &person, &when, &reply, Some(&id), text);
+        self.push_thread_entry(cell, &person, Some(&when), &reply, Some(&id), text);
         self.refresh_copy(cell, root, &id)
     }
 
     fn edit_comment(&mut self, cell: CellRef, text: &str) -> Result<()> {
         check_text(text)?;
         self.require_comment(cell)?;
+        self.take_up_google_thread(cell);
         if let Some((root, id)) = self.thread_at(cell) {
             let threads = &mut self.parts.threads.as_mut().expect("a thread").root;
             let Node::Element(entry) = &mut threads.children[root] else {
@@ -1065,7 +1186,12 @@ impl Operation<'_> {
     }
 
     fn resolve(&mut self, cell: CellRef, resolved: bool) -> Result<()> {
-        let (root, _) = self.require_thread(cell)?;
+        let taken_up = self.google_thread_at(cell).is_some() && self.thread_at(cell).is_none();
+        self.take_up_google_thread(cell);
+        let (root, id) = self.require_thread(cell)?;
+        if taken_up {
+            self.refresh_copy(cell, root, &id)?;
+        }
         let threads = &mut self.parts.threads.as_mut().expect("a thread").root;
         let Node::Element(entry) = &mut threads.children[root] else {
             unreachable!("a thread's first comment is an element");
@@ -1099,6 +1225,7 @@ impl Operation<'_> {
     }
 
     fn remove_reply(&mut self, cell: CellRef, index: usize) -> Result<()> {
+        self.take_up_google_thread(cell);
         let (root, id) = self.require_thread(cell)?;
         let replies = self.replies_of(&id);
         let Some(at) = replies.get(index) else {

@@ -12,8 +12,9 @@ use oxoffice_xlsx_formula::{Change, Order, rewrite, rewrite_area};
 use oxoffice_xlsx_oxml::{CellRange, CellRef};
 use serde_json::{Map, Value as Json, json};
 
+use crate::comments_google::to_the_second;
 use crate::diff_align::{self, Alignment, RowOp};
-use crate::{Cell, Error, Result, SheetKind, SheetState, Value, Workbook, Worksheet};
+use crate::{Cell, Error, Reply, Result, SheetKind, SheetState, Value, Workbook, Worksheet};
 
 /// The most changes a [`Diff`] lists; its [`Summary`] counts all.
 pub const MAX_LISTED_CHANGES: usize = 100_000;
@@ -722,6 +723,17 @@ fn cell_changes(
     }
 }
 
+/// Whether a reply is the same one in both versions. Google Sheets keeps its
+/// date to the second, and loses the author and the date of one typed in
+/// Excel: what one side does not say is no difference.
+fn same_reply(a: &Reply, b: &Reply) -> bool {
+    let agree = |a: Option<&str>, b: Option<&str>| a.is_none() || b.is_none() || a == b;
+    let second = |reply: &Reply| reply.date.as_deref().map(to_the_second).map(str::to_owned);
+    a.text == b.text
+        && agree(a.author.as_deref(), b.author.as_deref())
+        && agree(second(a).as_deref(), second(b).as_deref())
+}
+
 fn comment_changes(
     old: Worksheet<'_>,
     new: Worksheet<'_>,
@@ -793,7 +805,10 @@ fn comment_changes(
                     (CommentChangeKind::ReplyRemoved, &old.replies, &new.replies),
                     (CommentChangeKind::ReplyAdded, &new.replies, &old.replies),
                 ] {
-                    for reply in from.iter().filter(|reply| !to.contains(reply)) {
+                    for reply in from
+                        .iter()
+                        .filter(|reply| !to.iter().any(|other| same_reply(reply, other)))
+                    {
                         let text = Some(reply.text.as_str());
                         let (old_text, new_text) = if kind == CommentChangeKind::ReplyAdded {
                             (None, text)

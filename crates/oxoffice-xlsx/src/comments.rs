@@ -5,14 +5,17 @@
 //! shapes are kept, not read); threads from `threadedComments`, named by
 //! `persons/person.xml`. Excel writes a copy of each thread among the notes
 //! for older versions, its author `tc={thread id}`: that copy is not listed
-//! a second time. Comments are ordered by cell, row by row; replies by
-//! date.
+//! a second time. Google Sheets, when it saves an `.xlsx` it did not convert,
+//! writes each thread as a note in a text form of its own: such a note is the
+//! thread it says (`comments_google`). Comments are ordered by cell, row by
+//! row; replies by date.
 
 use std::collections::{HashMap, HashSet};
 
 use oxoffice_xlsx_oxml::CellRef;
 use oxoffice_xlsx_oxml::comments::{Note, Person, ThreadedComment};
 
+use crate::comments_google;
 use crate::{Error, Result};
 
 /// A note or a comment thread.
@@ -20,7 +23,8 @@ use crate::{Error, Result};
 pub enum CommentKind {
     /// A legacy comment: one text, no replies.
     Note,
-    /// A threaded comment, with its replies.
+    /// A threaded comment, with its replies: one of Excel's, or a note in the
+    /// text form Google Sheets saves a thread in.
     Thread,
 }
 
@@ -40,7 +44,8 @@ pub struct Comment {
     pub address: CellRef,
     pub kind: CommentKind,
     /// The name of whoever wrote it; `None` when the file names nobody
-    /// (Google's notes).
+    /// (the notes of a converted Google spreadsheet, a thread typed in Excel
+    /// that Google Sheets saved).
     pub author: Option<String>,
     /// When it was written, ISO 8601 as stored: threads only.
     pub date: Option<String>,
@@ -72,11 +77,14 @@ fn author(name: &str) -> Option<String> {
 }
 
 /// The comments of a sheet from its notes and threads (each with the part
-/// it was read from), threads named by `persons`.
+/// it was read from), threads named by `persons`. With `google`, a note in the
+/// form Google Sheets saves a thread in is that thread; without, it is the
+/// note Excel shows.
 pub(crate) fn merge(
     notes: Option<(String, Vec<Note>)>,
     threads: Option<(String, Vec<ThreadedComment>)>,
     persons: &[Person],
+    google: bool,
 ) -> Result<Vec<Comment>> {
     let mut comments = Vec::new();
     let mut thread_ids = HashSet::new();
@@ -134,8 +142,33 @@ pub(crate) fn merge(
             if copy_of.is_some_and(|id| thread_ids.contains(&id)) {
                 continue;
             }
+            let address = address(&part, &note.reference)?;
+            let thread = google
+                .then(|| comments_google::thread(&note.text))
+                .flatten()
+                .map(Vec::into_iter);
+            if let Some(mut entries) = thread
+                && let Some(first) = entries.next()
+            {
+                comments.push(Comment {
+                    address,
+                    kind: CommentKind::Thread,
+                    author: first.author,
+                    date: first.date,
+                    text: first.text,
+                    resolved: false,
+                    replies: entries
+                        .map(|reply| Reply {
+                            author: reply.author,
+                            date: reply.date,
+                            text: reply.text,
+                        })
+                        .collect(),
+                });
+                continue;
+            }
             comments.push(Comment {
-                address: address(&part, &note.reference)?,
+                address,
                 kind: CommentKind::Note,
                 author: author(&note.author),
                 date: None,
@@ -175,6 +208,7 @@ mod tests {
                 vec![thread],
             )),
             &[person("{ABC}", "Alice"), person("{abc}", "Bob")],
+            true,
         )
         .unwrap();
         assert_eq!(comments[0].author.as_deref(), Some("Alice"));

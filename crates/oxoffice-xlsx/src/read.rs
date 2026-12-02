@@ -924,6 +924,17 @@ impl<'a> Worksheet<'a> {
     /// The notes and comment threads of the sheet, by cell, row by row (none
     /// for a sheet that holds no cells). See [`Comment`].
     pub fn comments(&self) -> Result<Vec<Comment>> {
+        self.comments_read(true)
+    }
+
+    /// The comments as Excel shows them: a thread that Google Sheets saved as
+    /// a note is that note.
+    #[cfg(feature = "render")]
+    pub(crate) fn comments_in_excel(&self) -> Result<Vec<Comment>> {
+        self.comments_read(false)
+    }
+
+    fn comments_read(&self, google: bool) -> Result<Vec<Comment>> {
         if self.kind() != SheetKind::Worksheet {
             return Ok(Vec::new());
         }
@@ -959,7 +970,7 @@ impl<'a> Worksheet<'a> {
         } else {
             &[]
         };
-        merge(notes, threads, persons)
+        merge(notes, threads, persons, google)
     }
 }
 
