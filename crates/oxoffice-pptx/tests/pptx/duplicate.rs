@@ -430,6 +430,43 @@ fn a_copied_diagram_and_object_have_parts_of_their_own() {
 }
 
 #[test]
+fn both_branches_of_alternate_content_and_nested_groups_are_copied_whole() {
+    let sp = |p: &str, id: u32| {
+        format!(
+            r#"<{p}:sp><{p}:nvSpPr><{p}:cNvPr id="{id}" name="s"/><{p}:cNvSpPr/><{p}:nvPr/></{p}:nvSpPr><{p}:spPr><a:xfrm><a:off x="10" y="20"/><a:ext cx="9" cy="9"/></a:xfrm></{p}:spPr></{p}:sp>"#
+        )
+    };
+    let group = |id: u32, members: &str| {
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="10" y="20"/><a:ext cx="9" cy="9"/><a:chOff x="10" y="20"/><a:chExt cx="9" cy="9"/></a:xfrm></p:grpSpPr>{members}</p:grpSp>"#
+        )
+    };
+    let alternate = format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" xmlns:q="http://schemas.openxmlformats.org/presentationml/2006/main" Requires="p14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+        sp("q", 40),
+        sp("p", 40)
+    );
+    let nested = group(50, &group(51, &sp("p", 52)));
+    for (markup, copies, moved) in [(alternate, 2, 2), (nested, 3, 1)] {
+        let mut prs = deck_with(&markup, &[]);
+        prs.duplicate_shape(0, 0, 1, (Emu(1), Emu(2)), None)
+            .unwrap();
+        let xml = slide_xml(&prs, 1);
+        assert_eq!(xml.matches(r#"<a:off x="11" y="22"/>"#).count(), moved);
+        assert_eq!(
+            xml.matches(r#"<a:off x="10" y="20"/>"#).count(),
+            copies - moved
+        );
+        assert!(
+            !["40", "50", "51", "52"]
+                .iter()
+                .any(|id| xml.contains(&format!(r#"id="{id}""#)))
+        );
+        assert!(reopen(&prs).validate().is_empty());
+    }
+}
+
+#[test]
 fn what_cannot_be_duplicated_is_refused_and_changes_nothing() {
     let mut prs = blank_deck(1);
     prs.slide_mut(0)
@@ -458,6 +495,11 @@ fn what_cannot_be_duplicated_is_refused_and_changes_nothing() {
     let refused = prs.duplicate_shape_at(layout, 0, slide, STAY, None);
     assert!(refused.unwrap_err().to_string().contains("placeholder"));
     assert_eq!(prs.to_bytes().unwrap(), before);
+
+    // A placeholder its layout does not know, with no position of its own.
+    let orphan = r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="o"/><p:cNvSpPr/><p:nvPr><p:ph type="pic" idx="77"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>"#;
+    let refused = deck_with(orphan, &[]).duplicate_shape(0, 0, 1, STAY, None);
+    assert!(refused.unwrap_err().to_string().contains("no position"));
 
     // An ordinary shape goes to a layout as to a slide.
     let count = prs.part_shapes(layout).unwrap().len();

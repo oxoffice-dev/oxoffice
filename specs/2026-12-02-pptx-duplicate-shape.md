@@ -44,6 +44,11 @@ group holding a glued connector, a chart):
   in the group's own space and follow it.
 - Effects are not copied. The media node a video or a sound plays through is
   not an effect: it is copied, with its volume, loop and trigger.
+- Theme colours and fonts stay references, also in what is written into a
+  copied placeholder: on a slide of another master they take its theme, as
+  for any pasted shape.
+- A placeholder that has no position and inherits none is refused: it is not
+  drawn, and its copy would not be either.
 - A placeholder of a layout or a master is refused: a second one would need
   an index the slides do not know.
 - No CLI command: the CLI edits slides, notes and text, and has no command

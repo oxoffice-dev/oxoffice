@@ -16,7 +16,8 @@ impl Presentation {
     /// and takes ids of its own, its group members too. Connectors stay glued
     /// to the shapes copied with them and come off the others. Pictures and
     /// media are shared, charts, diagrams and embedded objects are copied with
-    /// their data. A placeholder becomes a text box that looks the same. The
+    /// their data. A placeholder becomes a text box that looks the same. On a
+    /// slide of another master, theme colours and fonts are that master's. The
     /// effects that animate the shape are not copied, the playback settings of
     /// a video or a sound are.
     ///
@@ -102,10 +103,10 @@ impl Presentation {
             },
         )
         .map_err(malformed)?;
-        if !copy.positioned && offset != (Emu(0), Emu(0)) {
+        if !copy.positioned && (detach_placeholder || offset != (Emu(0), Emu(0))) {
             return Err(invalid_shape_mutation(
                 OPERATION,
-                "the shape has no position to move the copy from",
+                "the shape has no position, of its own or inherited, to place the copy at",
             ));
         }
 
