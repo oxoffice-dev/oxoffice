@@ -353,7 +353,8 @@ impl Document {
             self.block_insertion_index(dest_slot)
         };
         let savable_before = self.body_known_savable();
-        self.edit_in_place(
+        let mut declined = false;
+        let edit = self.edit_in_place(
             &[crate::EditUnit::BodyBlocks {
                 slot: insert_slot,
                 count: 0,
@@ -362,15 +363,20 @@ impl Document {
                 let id = document.identifiers.reserve_content_control_id()?;
                 let shell = control_shell(&spec, id, kind_name)?;
                 let control = parse_control(&shell)?;
-                document
-                    .document
-                    .body
-                    .content
-                    .insert(insert_slot, BodyContent::ContentControl(Box::new(control)));
+                let block = BodyContent::ContentControl(Box::new(control));
+                if document.block_holds_custom_nested_namespace_owner(&block)? {
+                    declined = true;
+                    return Err(Error::Other(String::new()));
+                }
+                document.document.body.content.insert(insert_slot, block);
                 document.record_body_unit_after(0, 1);
                 Ok(())
             },
-        )?;
+        );
+        if declined {
+            return Ok(None);
+        }
+        edit?;
         self.keep_body_savable_after_splice(insert_slot, 1, savable_before, true);
         Ok(Some(()))
     }
@@ -382,10 +388,12 @@ impl Document {
         if self.tracks_changes() || self.unsavable_body_edit().is_some() {
             return Ok(None);
         }
-        if !matches!(
-            self.document.body.content.get(slot),
-            Some(BodyContent::ContentControl(_))
-        ) {
+        let Some(existing) = self.document.body.content.get(slot) else {
+            return Ok(None);
+        };
+        if !matches!(existing, BodyContent::ContentControl(_))
+            || self.block_holds_custom_nested_namespace_owner(existing)?
+        {
             return Ok(None);
         }
         let Some(item) = self.framed_body_block_item(

@@ -1334,6 +1334,17 @@ impl DocumentIdentifiers {
         }
     }
 
+    /// Take content control ids that content about to be written keeps or
+    /// allocates via `BodyIdentityState`, so subsequent in-place reservations
+    /// never collide with them.
+    pub(crate) fn hold_kept_content_control_ids(&mut self, control_ids: &[i32]) {
+        for &id in control_ids {
+            if self.content_control_ids.insert(id) {
+                self.record(|| Reservation::ContentControlId(id));
+            }
+        }
+    }
+
     /// The smallest bookmark id from 0 that no bookmark and no tracked
     /// change holds: Word numbers bookmarks, comments and revisions in one
     /// sequence.

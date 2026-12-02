@@ -1065,6 +1065,10 @@ impl Document {
         };
         let savable_before = self.body_known_savable();
 
+        let block = oxoffice_docx_oxml::document::BodyContent::Paragraph(Box::new(paragraph));
+        if self.block_holds_custom_nested_namespace_owner(&block)? {
+            return Ok(None);
+        }
         self.edit_in_place(
             &[
                 crate::EditUnit::BodyBlocks {
@@ -1076,10 +1080,7 @@ impl Document {
             |document| {
                 attach_style_metadata_inner(document, options.style, true)?;
                 settle_source_collection(document)?;
-                document.document.body.content.insert(
-                    insert_slot,
-                    oxoffice_docx_oxml::document::BodyContent::Paragraph(Box::new(paragraph)),
-                );
+                document.document.body.content.insert(insert_slot, block);
                 document.record_body_unit_after(0, 1);
                 Ok(())
             },

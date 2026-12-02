@@ -1494,9 +1494,6 @@ impl PyDocument {
         let at = at.extract::<usize>()?;
         let count = self.inner.content_count();
         if other.inner.content_count() == 0 {
-            if at <= count {
-                return Ok(());
-            }
             self.body_location(py, at)?;
             return Ok(());
         }

@@ -402,9 +402,21 @@ impl Document {
         edit: impl Fn(&mut Self) -> Result<T>,
     ) -> Result<T> {
         if self.in_place_is_open() {
-            let value = edit(self)?;
-            self.drop_numbering_layout();
-            return Ok(value);
+            return self.edit_in_place(&[EditUnit::Numbering, EditUnit::Parts], |document| {
+                let saved_numbering = document.numbering.clone();
+                let saved_part_name = document.numbering_part_name.clone();
+                match edit(document) {
+                    Ok(value) => {
+                        document.drop_numbering_layout();
+                        Ok(value)
+                    }
+                    Err(error) => {
+                        document.numbering = saved_numbering;
+                        document.numbering_part_name = saved_part_name;
+                        Err(error)
+                    }
+                }
+            });
         }
         self.edit_numbering_journaled(edit)
             .map(|(value, _kept)| value)
@@ -1710,13 +1722,21 @@ impl Document {
         if self.in_place_is_open() {
             return self
                 .edit_in_place(&[EditUnit::Numbering, EditUnit::Parts], |document| {
+                    let saved_numbering = document.numbering.clone();
+                    let saved_part_name = document.numbering_part_name.clone();
                     let updated = document.apply_list_level_edit(num_id, level, &spec);
                     if !updated {
                         return Ok(false);
                     }
-                    document.reserve_numbering_bundle()?;
                     if document.validate_numbering_graph().is_err() {
-                        return Err(Error::Other("invalid numbering graph".to_owned()));
+                        document.numbering = saved_numbering;
+                        document.numbering_part_name = saved_part_name;
+                        return Ok(false);
+                    }
+                    if let Err(error) = document.reserve_numbering_bundle() {
+                        document.numbering = saved_numbering;
+                        document.numbering_part_name = saved_part_name;
+                        return Err(error);
                     }
                     document.drop_numbering_layout();
                     Ok(true)

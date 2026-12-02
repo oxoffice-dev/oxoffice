@@ -3197,7 +3197,10 @@ impl BodyIdentityState {
             state.use_bookmark_names(values.bookmark_names);
             state.use_names(values.reference_names);
             for (part_name, bytes) in &document.package.parts {
-                if !part_name.ends_with(".xml") || part_name == &document.doc_part_name {
+                let lower = part_name.to_ascii_lowercase();
+                if !lower.ends_with(".xml")
+                    || part_name.eq_ignore_ascii_case(&document.doc_part_name)
+                {
                     continue;
                 }
                 if let Ok(values) = body_identity_values(&wrap_fragment_companion(bytes)) {
@@ -3208,7 +3211,7 @@ impl BodyIdentityState {
                             .iter()
                             .filter_map(|value| value.parse::<u32>().ok()),
                     );
-                    if part_name.starts_with("/word/glossary/") {
+                    if lower.starts_with("/word/glossary/") {
                         state.use_names(values.bookmark_names);
                     } else {
                         state.use_bookmark_names(values.bookmark_names);
@@ -3357,7 +3360,7 @@ fn document_has_glossary_part(document: &Document) -> bool {
         .package
         .parts
         .keys()
-        .any(|part| part.starts_with("/word/glossary/"))
+        .any(|part| part.to_ascii_lowercase().starts_with("/word/glossary/"))
 }
 
 fn remap_fragment_xml_identities_lazy(
@@ -3441,13 +3444,21 @@ fn fragment_identity_remap_lazy(
         }
     };
     if !use_registry_for_controls {
+        let mut allocated = Vec::new();
         for value in &values.content_control_ids {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 remap.content_control_ids.entry(value.clone())
             {
-                entry.insert(state.allocate_content_control_id()?);
+                let fresh = state.allocate_content_control_id()?;
+                if let Ok(id) = fresh.parse::<i32>() {
+                    allocated.push(id);
+                }
+                entry.insert(fresh);
             }
         }
+        document
+            .identifiers
+            .hold_kept_content_control_ids(&allocated);
     }
     for value in values.non_visual_drawing_ids {
         if let std::collections::btree_map::Entry::Vacant(entry) =
@@ -4140,13 +4151,21 @@ pub(crate) fn freshen_content_fragment_identities(
         }
     } else if needs_state {
         let mut state = BodyIdentityState::from_documents(std::slice::from_ref(document))?;
+        let mut allocated_controls = Vec::new();
         for value in values.content_control_ids {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 remap.content_control_ids.entry(value)
             {
-                entry.insert(state.allocate_content_control_id()?);
+                let fresh = state.allocate_content_control_id()?;
+                if let Ok(id) = fresh.parse::<i32>() {
+                    allocated_controls.push(id);
+                }
+                entry.insert(fresh);
             }
         }
+        document
+            .identifiers
+            .hold_kept_content_control_ids(&allocated_controls);
         for value in values.non_visual_drawing_ids {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 remap.non_visual_drawing_ids.entry(value)
@@ -4360,9 +4379,18 @@ pub(crate) fn freshen_taken_content_fragment_identities(
         .iter()
         .filter_map(|value| value.trim().parse::<u32>().ok())
         .collect::<Vec<_>>();
+    let kept_controls = values
+        .content_control_ids
+        .iter()
+        .filter(|value| !taken_controls.contains(*value))
+        .filter_map(|value| value.trim().parse::<i32>().ok())
+        .collect::<Vec<_>>();
     document
         .identifiers
         .hold_kept_ids(&kept_bookmarks, &kept_drawings);
+    document
+        .identifiers
+        .hold_kept_content_control_ids(&kept_controls);
     if let Some(state_mut) = state.as_mut() {
         state_mut.use_content_control_ids(&values.content_control_ids);
         state_mut.used_non_visual_drawing_ids.extend(
@@ -4381,10 +4409,17 @@ pub(crate) fn freshen_taken_content_fragment_identities(
         remap.bookmark_ids.insert(value, fresh);
     }
     if let Some(state_mut) = state.as_mut() {
+        let mut allocated_controls = Vec::new();
         for value in taken_controls {
             let fresh = state_mut.allocate_content_control_id()?;
+            if let Ok(id) = fresh.parse::<i32>() {
+                allocated_controls.push(id);
+            }
             remap.content_control_ids.insert(value, fresh);
         }
+        document
+            .identifiers
+            .hold_kept_content_control_ids(&allocated_controls);
     }
     for value in taken_drawings {
         let fresh = document.identifiers.reserve_drawing_id()?.to_string();

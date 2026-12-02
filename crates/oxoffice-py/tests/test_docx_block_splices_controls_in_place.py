@@ -443,13 +443,17 @@ def test_block_splices_and_controls_rollback_on_injected_failure(monkeypatch, mo
     before_bytes = doc.to_bytes()
     before_texts = [p.text for p in doc.paragraphs]
 
-    # Prepare external payloads before arming fault injection
+    # Prepare external payloads before arming fault injection (including lists,
+    # links, and images so EditUnit::Numbering / Styles / Parts / PreservedPartName
+    # rollback paths are exercised under error and panic).
     src_doc = oxdocx.Document()
     src_doc.add_paragraph("ext")
     content_frag = src_doc.pop_content(0)
 
     frag_doc = oxdocx.Document()
-    frag_doc.add_paragraph("frag")
+    frag_doc.add_heading("Frag Heading", 1)
+    frag_doc.add_bullet_list_item("frag item")
+    frag_doc.add_paragraph().add_hyperlink("https://example.com/frag", "link")
     frag_doc = reopened(frag_doc)
     f_body = body_story(frag_doc)
     f_first = next(
@@ -462,7 +466,9 @@ def test_block_splices_and_controls_rollback_on_injected_failure(monkeypatch, mo
     )
 
     other_doc = oxdocx.Document()
-    other_doc.add_paragraph("other")
+    other_doc.add_heading("Other Heading", 1)
+    other_doc.add_bullet_list_item("other item")
+    other_doc.add_paragraph().add_hyperlink("https://example.com/other", "other link")
 
     dest_end = oxdocx.ContentLocation.end(body_story(doc))
     ctrl_loc = block_control_location(doc, "ctrl") if op in {
@@ -484,7 +490,11 @@ def test_block_splices_and_controls_rollback_on_injected_failure(monkeypatch, mo
         elif op == "insert_document":
             doc.insert_document(other_doc, at=1)
         elif op == "insert_html":
-            doc.insert_html("<p>boom</p>", after=p0)
+            doc.insert_html(
+                '<ul><li>boom</li></ul><p><a href="https://example.com">x</a><img src="pic.png"/></p>',
+                after=p0,
+                images={"pic.png": PNG},
+            )
         elif op == "insert_bibliography":
             doc.insert_bibliography(1, "apa6")
         elif op == "insert_content_control":
@@ -505,3 +515,47 @@ def test_block_splices_and_controls_rollback_on_injected_failure(monkeypatch, mo
     assert p0.text == before_texts[0]
     assert p_last.text == before_texts[-1]
     assert doc.to_bytes() == before_bytes
+
+
+def test_insert_html_links_to_existing_document_bookmark():
+    doc = oxdocx.Document()
+    p0 = doc.add_paragraph("Target section")
+    p0.add_bookmark("existing_target")
+    p1 = doc.add_paragraph("After")
+    doc = reopened(doc)
+    p0, p1 = doc.paragraphs[0], doc.paragraphs[1]
+
+    doc.insert_html('<p><a href="#existing_target">Jump</a></p>', after=p0)
+    assert p0.text == "Target section"
+    assert p1.text == "After"
+    saved = reopened(doc)
+    assert [p.text for p in saved.paragraphs] == ["Target section", "Jump", "After"]
+    links = saved.paragraphs[1].hyperlinks
+    assert len(links) == 1
+    assert links[0].anchor == "existing_target"
+
+
+def test_insert_content_control_after_insert_content_has_unique_ids():
+    src = oxdocx.Document()
+    src.add_paragraph("inside")
+    src = reopened(src)
+    src.insert_content_control(paragraph_location(src, "inside"), "block", "rich_text", tag="pasted")
+    frag = src.pop_content(block_control_location(src, "pasted"))
+
+    doc = oxdocx.Document()
+    doc.add_paragraph("p0")
+    doc = reopened(doc)
+    p0 = doc.paragraphs[0]
+    doc.insert_content(1, frag)
+    doc.insert_content_control(
+        oxdocx.ContentLocation.end(body_story(doc)),
+        "block",
+        "rich_text",
+        tag="fresh",
+    )
+    assert p0.text == "p0"
+    controls = reopened(doc).content_controls()
+    ids = [c.id for c in controls]
+    assert len(ids) == 2
+    assert len(set(ids)) == 2
+

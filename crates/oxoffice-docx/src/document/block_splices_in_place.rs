@@ -739,6 +739,7 @@ impl Document {
         let savable_before = self.body_known_savable();
 
         let mut inserted_count = 0usize;
+        let mut declined = false;
         let diagnostics = self.edit_in_place(
             &[
                 EditUnit::BodyBlocks {
@@ -751,6 +752,12 @@ impl Document {
             ],
             |document| {
                 let projected = crate::html::project_html_fragment(document, &story, html, images)?;
+                for block in &projected.content {
+                    if document.block_holds_custom_nested_namespace_owner(block)? {
+                        declined = true;
+                        return Err(Error::Other(String::new()));
+                    }
+                }
                 inserted_count = projected.content.len();
                 document
                     .document
@@ -760,7 +767,11 @@ impl Document {
                 document.record_body_unit_after(0, inserted_count);
                 Ok(projected.diagnostics)
             },
-        )?;
+        );
+        if declined {
+            return Ok(None);
+        }
+        let diagnostics = diagnostics?;
         self.keep_body_savable_after_splice(insert_slot, inserted_count, savable_before, true);
         Ok(Some(diagnostics))
     }

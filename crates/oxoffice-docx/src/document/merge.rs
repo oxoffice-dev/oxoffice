@@ -240,6 +240,7 @@ impl Document {
         self.merge_styles(other)?;
 
         let insert_at = index.min(self.document.body.content.len());
+        let inserted = other.document.body.content.len();
         for (i, content) in other.document.body.content.iter().enumerate() {
             self.document
                 .body
@@ -247,21 +248,37 @@ impl Document {
                 .insert(insert_at + i, content.clone());
         }
 
-        match self.remap_merged_numbering(
+        struct InsertedBlocksGuard<'a> {
+            document: &'a mut Document,
+            insert_at: usize,
+            inserted: usize,
+            armed: bool,
+        }
+        impl Drop for InsertedBlocksGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.document
+                        .document
+                        .body
+                        .content
+                        .drain(self.insert_at..self.insert_at + self.inserted);
+                }
+            }
+        }
+        let mut guard = InsertedBlocksGuard {
+            document: self,
+            insert_at,
+            inserted,
+            armed: true,
+        };
+        let remap = guard.document.remap_merged_numbering(
             other,
             insert_at,
             reuse_equivalent_numbering,
             source_owned_numbering,
-        ) {
-            Ok(remap) => Ok(remap),
-            Err(error) => {
-                self.document
-                    .body
-                    .content
-                    .drain(insert_at..insert_at + other.document.body.content.len());
-                Err(error)
-            }
-        }
+        )?;
+        guard.armed = false;
+        Ok(remap)
     }
 
     fn reserve_merge_bundles(&mut self, other: &Document) -> Result<()> {
