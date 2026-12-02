@@ -60,7 +60,7 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   [the spec](../specs/2026-11-28-faster-pull-request-ci.md) and
   [the earlier one](../specs/2026-11-22-one-ci-for-pull-requests-and-main.md).
 - **The full sets run on demand** (`full-checks.yml`, "Full checks", about
-  23 minutes, no schedule), on Linux but for one job:
+  25 minutes, no schedule), on Linux but for one job:
   - the Rust tests under debug assertions, with the whole render corpus and
     every producer's copy in the workflow walks, in one job built at
     `opt-level` 1 (the jobs of `ci.yml` build at 0): under debug assertions
@@ -80,8 +80,9 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
 
   The render is the same bytes on every platform and the walks are
   platform-free, so macOS and Windows run the tests in `ci.yml` only.
-- **The full checks do not grow.** Their budget is about 23 minutes, the
-  longest job; a set added to them takes the place of another or runs a
+- **The full checks do not grow.** Their budget is about 23 minutes a
+  job on an ordinary runner (a slow one takes up to 27, for the unchanged
+  jobs too); a set added to them takes the place of another or runs a
   sample, and the pull request that adds one says which, with the timings
   of a run on its branch. Before splitting a job, look at what it computes
   twice and at the `opt-level` of its build.

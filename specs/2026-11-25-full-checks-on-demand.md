@@ -137,7 +137,10 @@ compute instead.
   two parametrised tests of them that take 3 minutes and that `ci.yml` runs
   on its wheels (the reads of the saved file after an edit, the removals
   that keep the staged route).
-- Budget: about 23 minutes, the longest job, not an hour.
+- Budget: about 23 minutes a job on an ordinary runner, not an hour. The
+  three runs that measured this took 24, 25 and 27 minutes: the runners differ
+  by half, and the release wheel, unchanged, took 19, 23 and 27. The Rust
+  tests under debug assertions took 17, 19 and 27 for the same 2,362 tests.
 
 The timings before and after are in the pull request.
 

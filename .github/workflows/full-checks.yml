@@ -8,7 +8,7 @@ name: Full checks
 # three, Python included); the Python tests of the Word edits made in place
 # under debug assertions, which nothing else runs; every scaling call on
 # Linux, the quick set on Windows; the stack a release-profile wheel needs on
-# the whole corpus. Budget: about 23 minutes, the longest job. The full
+# the whole corpus. Budget: about 23 minutes a job. The full
 # checks do not grow: a set added here takes the
 # place of another, or runs a sample (docs/CI.md). No
 # schedule: run it on a commit before releasing it (docs/RELEASE.md), and
