@@ -194,15 +194,13 @@ fn threads_are_started_answered_edited_resolved_and_removed_with_their_note_copy
     let persons = &parts["xl/persons/person.xml"];
     assert!(persons.contains(r#"displayName="Ann""#) && persons.contains(r#"displayName="Bob""#));
     assert!(persons.contains(r#"userId="Ann" providerId="None""#));
-    // The note copy Excel writes, with its notice, its blocks and its shape.
+    // The note copy, its text as Google Sheets reads a thread, and its shape.
     let comments = &parts["xl/comments1.xml"];
     assert!(comments.contains(
-        "[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment"
+        "======\nAnn    (2026-11-24 09:10:00)\nIs the date right?\n------\nBob    (2026-11-24 09:20:00)\nYes\n------\nAnn    (2026-11-24 09:30:00)\nThanks</t>"
     ));
-    assert!(
-        comments
-            .contains("Comment:\n    Is the date right?\nReply:\n    Yes\nReply:\n    Thanks</t>")
-    );
+    // The threads nobody touched keep the copy Excel wrote.
+    assert!(comments.contains("[Commentaire à thread]"));
     assert!(comments.contains("<author>tc={"));
     assert!(
         parts["xl/drawings/vmlDrawing1.vml"]
@@ -219,7 +217,9 @@ fn threads_are_started_answered_edited_resolved_and_removed_with_their_note_copy
         "{lines:?}"
     );
     let comments = &parts_of(&workbook)["xl/comments1.xml"];
-    assert!(comments.contains("Comment:\n    Is the date correct?\nReply:\n    Thanks</t>"));
+    assert!(comments.contains(
+        "======\nAnn    (2026-11-24 09:10:00)\nIs the date correct?\n------\nAnn    (2026-11-24 09:30:00)\nThanks</t>"
+    ));
     let mut ws = workbook.sheet_mut("Orders").unwrap();
     ws.resolve("D2", false).unwrap();
     ws.remove_comment("D2").unwrap();
@@ -381,8 +381,6 @@ fn the_same_calls_write_the_same_bytes() {
     assert_eq!(make(), make());
 }
 
-const NOTICE: &str = "[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\nComment:\n    First\nReply:\n    Second";
-
 #[test]
 fn a_thread_is_written_as_excel_writes_it_with_its_people_copy_and_ids() {
     let mut workbook = Workbook::new();
@@ -410,11 +408,10 @@ fn a_thread_is_written_as_excel_writes_it_with_its_people_copy_and_ids() {
     assert_eq!(persons.matches("<person ").count(), 2);
     let comments = &parts["xl/comments1.xml"];
     assert_eq!(comments.matches("<author>Ann</author>").count(), 1);
-    assert!(comments.contains(NOTICE));
     // The copy carries the thread's id, in the revision namespace, as a bare run.
     let id = &threaded[threaded.find("id=\"{").unwrap() + 4..][..38];
     assert!(comments.contains(&format!("xr:uid=\"{id}\"")), "{id}");
-    assert!(comments.contains("<text><t>[Threaded comment]"));
+    assert!(comments.contains("<text><t xml:space=\"preserve\">======\nAnn    ("));
     assert!(comments.contains(r#"<t xml:space="preserve"> lead</t>"#));
     // The workbook names its people.
     assert!(parts["xl/_rels/workbook.xml.rels"].contains("relationships/person"));

@@ -85,12 +85,26 @@ fn number_argument(value: &Bound<'_, PyAny>, name: &str, unit: &str) -> PyResult
         .map_err(|_| PyTypeError::new_err(format!("{name} is a number of {unit}")))
 }
 
-/// A `datetime` argument, or none.
+/// A `datetime` argument in UTC, or none: one with a time zone is converted,
+/// one without is taken as UTC.
 fn datetime_argument(
     value: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<oxoffice_xlsx::DateTime>> {
     let Some(value) = value.filter(|value| !value.is_none()) else {
         return Ok(None);
+    };
+    let offset = value.getattr_opt("utcoffset")?;
+    let aware = match offset {
+        Some(offset) => !offset.call0()?.is_none(),
+        None => false,
+    };
+    let value = if aware {
+        let utc = (value.py().import("datetime")?)
+            .getattr("timezone")?
+            .getattr("utc")?;
+        value.call_method1("astimezone", (utc,))?
+    } else {
+        value.clone()
     };
     let part = |name: &str| value.getattr(name)?.extract::<u32>();
     Ok(Some(oxoffice_xlsx::DateTime {
@@ -369,6 +383,14 @@ impl PyWorkbook {
         self.require_sheet(name)?;
         self.inner
             .remove_sheet(name)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Makes every comment thread one that Excel and Google Sheets both show; the number of threads
+    /// changed.
+    fn repair_threads(&mut self, py: Python<'_>) -> PyResult<usize> {
+        self.inner
+            .repair_threads()
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
@@ -1979,7 +2001,8 @@ impl PyWorksheet {
         })
     }
 
-    /// The notes and comment threads, by cell, row by row.
+    /// The notes and comment threads, by cell, row by row; a note in the form Google Sheets saves
+    /// a thread in is that thread.
     #[getter]
     fn comments(&self, py: Python<'_>) -> PyResult<Vec<PyComment>> {
         self.read(py, |sheet| {
@@ -2297,7 +2320,8 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_note_size(&cell, width, height))
     }
 
-    /// Adds a reply to the thread on `cell`; `at` as in `add_thread`.
+    /// Adds a reply to the thread on `cell`; `at` as in `add_thread`. A thread that Google Sheets
+    /// saved as a note becomes a thread of Excel again.
     #[pyo3(signature = (cell, author, text, at = None))]
     fn reply(
         &self,

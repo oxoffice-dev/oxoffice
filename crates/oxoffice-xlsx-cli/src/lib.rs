@@ -230,6 +230,9 @@ enum Command {
         styled: bool,
     },
     /// Print the notes and comment threads of each sheet
+    ///
+    /// A note in the text form Google Sheets saves a thread in (an .xlsx it
+    /// did not convert) is printed as that thread.
     Comments {
         file: PathBuf,
         /// A sheet, by name or number from 1 (repeatable; every sheet by default)
@@ -245,6 +248,13 @@ enum Command {
     /// thread's first comment), resolve, reopen or remove (a note, or the
     /// whole thread). A thread or a reply is dated with --at, else by the
     /// clock: only a call that gives --at writes the same bytes twice.
+    ///
+    /// Excel shows a thread; Google Sheets, on an .xlsx it did not convert,
+    /// shows the note copy of it, written so that the authors, the dates and
+    /// the replies are there. A thread that Google saved as a note becomes a
+    /// thread of Excel again when it is answered, edited or resolved
+    /// (repair-threads does it for every thread). See `oxoffice limitations
+    /// xlsx` for what each of them loses when it saves.
     Comment {
         file: PathBuf,
         action: String,
@@ -258,7 +268,7 @@ enum Command {
         /// The sheet, by name or number from 1 (the first visible worksheet by default)
         #[arg(long)]
         sheet: Option<String>,
-        /// When a thread or reply was written: YYYY-MM-DD HH:MM[:SS]
+        /// When a thread or reply was written, UTC: YYYY-MM-DD HH:MM[:SS]
         #[arg(long)]
         at: Option<String>,
         /// The width of the note's box, in points, with --height (add and thread)
@@ -267,6 +277,21 @@ enum Command {
         /// The height of the note's box, in points, with --width (add and thread)
         #[arg(long)]
         height: Option<f64>,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Make every comment thread one that Excel and Google Sheets both show
+    ///
+    /// For an .xlsx that went through both without conversion. Google Sheets
+    /// saves each thread as a note, which Excel shows as a block of text: it
+    /// is a thread of Excel again. Excel puts its own notice in the note copy
+    /// of each thread, which is what Google Sheets shows: the copy says the
+    /// authors, the dates and the replies again. Texts, authors, dates and
+    /// resolved states stay, as do the notes and the threads that need
+    /// nothing. What was lost in the file (see `oxoffice limitations xlsx`)
+    /// does not come back.
+    RepairThreads {
+        file: PathBuf,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -968,6 +993,7 @@ pub fn run(cli: Cli) {
             (width, height),
             output,
         ),
+        Command::RepairThreads { file, output } => comment::repair(&file, output),
         Command::Sort(args) => sort::run(args),
         Command::CopyRows(args) => copy_rows::run(args),
         Command::InsertRows {

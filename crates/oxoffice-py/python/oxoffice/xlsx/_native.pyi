@@ -139,6 +139,16 @@ class Workbook:
         or a reference this library cannot rewrite, and then changes nothing.
         """
 
+    def repair_threads(self) -> int:
+        """Makes every comment thread one that Excel and Google Sheets both show, and returns how many it changed.
+
+        For an ``.xlsx`` that went through both without conversion: a thread that Google Sheets saved as a note is a
+        thread of Excel again, and a note copy in which Excel put its notice says the authors, the dates and the
+        replies again, which is what Google Sheets shows. Texts, authors, dates and resolved states stay, as do the
+        notes and the threads that need nothing. What was lost in the file (the limitation
+        ``xlsx-threads-google-sheets``) does not come back. A refusal raises ``XlsxError`` and changes nothing.
+        """
+
     def move_sheet(self, name: str, to: int) -> None:
         """Moves a sheet to the 0-based tab position ``to`` it has once moved.
 
@@ -844,7 +854,8 @@ class Worksheet:
         """Puts a note on ``cell`` (text only, in the font Excel gives notes, hidden until hovered). A cell that holds
         a note has its text replaced; one that holds a thread is refused. ``width`` and ``height`` (points, both or
         neither) size its box, as ``set_note_size`` does; Excel's default box is 108 by 59.25 points. An empty text,
-        one over 32,767 characters and a thread on the cell raise ``XlsxError``."""
+        one over 32,767 characters and a thread on the cell raise ``XlsxError``. Google Sheets shows a note of an
+        ``.xlsx`` it did not convert as a comment; for a discussion, use ``add_thread``."""
 
     def add_thread(
         self,
@@ -856,9 +867,15 @@ class Worksheet:
         width: float | None = None,
         height: float | None = None,
     ) -> None:
-        """Starts a comment thread (with the note copy older Excel reads, and a person for ``author``). ``at`` dates
-        it; without it the clock is read, so only a call that passes ``at`` writes the same bytes twice. ``width``
-        and ``height`` size the box of the note copy, as for ``add_note``."""
+        """Starts a comment thread, with a person for ``author`` and the note copy that older Excel and Google Sheets
+        read. ``at`` dates it, in UTC: a ``datetime`` with a time zone is converted, one without is taken as UTC.
+        Without ``at`` the clock is read, so only a call that passes it writes the same bytes twice. ``width`` and
+        ``height`` size the box of the note copy, as for ``add_note``.
+
+        Excel shows the thread. Google Sheets, on an ``.xlsx`` it did not convert, shows the copy, whose text is
+        written so that it reads the authors, the dates and the replies. When Excel saves the file it writes its own
+        notice in every copy, and when Google saves it, it replaces every thread by a note: see the limitation
+        ``xlsx-threads-google-sheets``."""
 
     def set_note_size(self, cell: str | tuple[int, int], width: float, height: float) -> None:
         """Sizes the box of the note on ``cell`` (a note, or a thread's note copy): ``width`` and ``height`` in
@@ -869,7 +886,9 @@ class Worksheet:
     def reply(
         self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | None = None
     ) -> None:
-        """Adds a reply to the thread on ``cell``; ``at`` as in ``add_thread``."""
+        """Adds a reply to the thread on ``cell``; ``at`` as in ``add_thread``. A thread that Google Sheets saved as a
+        note becomes a thread of Excel again, as it does when it is edited, resolved or loses a reply;
+        ``Workbook.repair_threads`` does it for every thread."""
 
     def edit_comment(self, cell: str | tuple[int, int], text: str) -> None:
         """Changes the text of the note on ``cell``, or of the first comment of its thread (the replies stay)."""
@@ -1068,7 +1087,8 @@ class Worksheet:
 
     @property
     def comments(self) -> list[Comment]:
-        """The notes and comment threads, by cell, row by row."""
+        """The notes and comment threads, by cell, row by row. A note in the text form Google Sheets saves a thread in
+        is that thread. Who wrote a thread typed in Excel is lost once Google saved it: its authors are ``None``."""
 
     @property
     def page_setup(self) -> PageSetup:

@@ -265,7 +265,7 @@ impl Worksheet<'_> {
             }
         }
         Ok(self
-            .comments()?
+            .comments_in_excel()?
             .into_iter()
             .map(|comment| NoteInput {
                 row: comment.address.row,

@@ -161,6 +161,27 @@ fn the_comments_setting_decides_what_a_sheet_prints_of_its_notes() {
 }
 
 #[test]
+fn a_thread_google_sheets_saved_as_a_note_prints_as_the_note_excel_has() {
+    let layout = two_notes(|name, text| match name {
+        "xl/worksheets/sheet1.xml" => {
+            text.replace("<pageSetup ", "<pageSetup cellComments=\"atEnd\" ")
+        }
+        "xl/comments1.xml" => text.replace(
+            "second note",
+            "======\nJane Doe    (2026-12-02 15:15:40)\nsecond note",
+        ),
+        _ => text,
+    })
+    .render_layout(&[], &options())
+    .unwrap();
+    let text = page_text(&layout, 1);
+    assert!(
+        text.contains("Comment: Dana:|======|Jane Doe"),
+        "the note, its author and its text as they are: {text}"
+    );
+}
+
+#[test]
 fn a_sheet_that_holds_only_notes_prints_them_at_the_end() {
     let layout = notes_workbook(false, |name, text| match name {
         "xl/worksheets/sheet1.xml" => {

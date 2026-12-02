@@ -4,6 +4,7 @@
 mod autofit;
 mod cells;
 mod comments;
+mod comments_google;
 mod comments_write;
 mod copy_rows;
 mod corpus;
