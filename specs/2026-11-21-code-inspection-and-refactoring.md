@@ -356,6 +356,34 @@ The file is frozen during each cut only, as the orchestrator announces; a
 fix merged between two cuts goes to the modules already cut, and the next
 cut is re-cut on top of it.
 
+## Amendment 2026-12-02: the hot files, and the first giant function
+
+User decision of 2026-12-02. Size alone no longer picks a file: how often it
+changes does too. On `main` at c5f2b340, 90 source files hold more than 2,000
+lines (44 % of the code), and 73 % of the commits of the last 14 days that
+touch Rust touch one of them. Four files are split, by the method above:
+
+| File | Before | Parent after | Modules | Commits in 14 days |
+| --- | --- | --- | --- | --- |
+| docx tests `revisions_and_compare.rs` | 6,795 | 147 | 18 | 55 |
+| docx-oxml `text.rs` | 6,425 | 1,359 | 14 more | 44 |
+| docx `revision.rs` | 5,876 | 769 | 14 | 35 |
+| docx `comments.rs` | 5,994 | 530 | 13 | 30 |
+
+- Not split: files that rarely change, and docx-py `document/methods.rs`
+  (6,252 lines), since PyO3 allows one `#[pymethods]` block per class without
+  its `multiple-pymethods` feature.
+- **`layout_paragraph_with_source_and_table`** (2,134 lines, in a file of 29
+  commits in 14 days) is broken into named stages under
+  `engine/paragraph/`, the first function of
+  [Not in this item](#not-in-this-item) to be. Not a pure move: the bodies
+  keep their order and arithmetic, and the proof is the corpus rendered to
+  PDF and PNG with the CLI before and after, bytes compared.
+- **The development guide** keeps the everyday loop (36.8 KB to 15.2 KB);
+  testing, CI and the JavaScript package get their own pages, and `CLAUDE.md`
+  says to read the section a task needs. Agents opened the whole guide in 30
+  of 62 sessions.
+
 ## Links
 
 - [ROADMAP.md](../ROADMAP.md), items 2 and 3.
