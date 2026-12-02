@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search the [open issues](https://github.com/oxoffice-dev/oxoffice/issues) first: the same defect, or one with the same cause, may be there already. Severity and area labels are set at triage.
+        Search the [open issues](https://github.com/oxoffice-dev/oxoffice/issues) first: the same defect, or one with the same cause, may be there already. Severity, area and size labels are set at triage.
   - type: textarea
     id: what-happens
     attributes:
