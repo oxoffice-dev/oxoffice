@@ -31,8 +31,10 @@ pub enum EditUnit {
     /// The `count` direct body blocks from `slot` (0 for an insertion at
     /// `slot`): the edit may replace them with any number of blocks, and
     /// change no other block. They are copied, at the cost of these blocks.
-    /// An edit may name several, disjoint and in slot order: then only the
-    /// last may change its number of blocks, each other one keeps it.
+    /// An edit may name several, disjoint and in slot order: any unit before
+    /// the last that changes its number of blocks records its new count with
+    /// [`Document::record_body_unit_after`]; otherwise only the last may
+    /// change its count.
     BodyBlocks { slot: usize, count: usize },
     /// The font table model, its part name and its dirty flag.
     FontTable,
@@ -460,8 +462,8 @@ impl Document {
             Some(copy) => copy.unsavable.clone(),
             None => self.unsavable_body_edit_cache.get().cloned(),
         };
-        // Each unit's range is where its copy goes back: the units before
-        // the last kept their lengths, so no splice moves another's range.
+        // Each unit's range is where its copy goes back; iterating in reverse
+        // restores every slice without shifting any earlier unit's range.
         let ranges = body_ranges(&body, self.document.body.content.len());
         for (copy, range) in body.into_iter().zip(ranges).rev() {
             self.document.body.content.splice(range, copy.blocks);

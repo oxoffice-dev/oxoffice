@@ -206,6 +206,13 @@ impl PyRun {
                 paragraph.edit_run(&self.run_path, edit)
             })
             .map_err(|error| crate::docx_to_pyerr(py, error))?;
+        if document.inner.tracks_changes() {
+            let publication = document.paragraph_route(&location, None).map_or(
+                crate::document::WordPublication::Conservative,
+                crate::document::WordPublication::ParagraphEdit,
+            );
+            return document.publish_block_edit(py, candidate, operation, publication);
+        }
         let text = location
             .read(&candidate, |paragraph| paragraph.text())
             .map_err(|error| crate::docx_to_pyerr(py, error))?;

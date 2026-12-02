@@ -1385,6 +1385,11 @@ impl Document {
             return Ok(None);
         }
         let count = last_end - first;
+        for block in &self.document.body.content[first..last_end] {
+            if self.block_holds_nested_namespace_owner(block)? {
+                return Ok(None);
+            }
+        }
         let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
         let (units, insert_at, moving_earlier) = if dest_slot < first {
             (

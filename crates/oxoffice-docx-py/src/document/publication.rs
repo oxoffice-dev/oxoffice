@@ -1247,11 +1247,10 @@ impl PyDocument {
             // owner state follows.
             let previous = owner.owner.generation();
             owner.owner = next();
-            if renewal == Renewal::All {
-                for state in [&mut owner.content, &mut owner.properties, &mut owner.grid] {
-                    if state.is_some() {
-                        *state = Some(next());
-                    }
+            debug_assert_eq!(renewal, Renewal::All);
+            for state in [&mut owner.content, &mut owner.properties, &mut owner.grid] {
+                if state.is_some() {
+                    *state = Some(next());
                 }
             }
             let current = owner.owner.generation();

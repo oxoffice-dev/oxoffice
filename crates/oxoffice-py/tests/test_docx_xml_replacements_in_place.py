@@ -700,3 +700,157 @@ def test_move_content_rollback_on_block_splice_failure(body, failure, monkeypatc
     assert paragraph.text == doc.paragraphs[10].text
     check_kept(fresh, taken, runs)
 
+
+def test_move_content_with_control_end_moves_into_control():
+    doc = oxdocx.Document()
+    doc.add_paragraph("alpha")
+    doc.add_paragraph("inside")
+    doc.add_paragraph("tail")
+    body_story = next(s for s in doc.stories if s.kind == "body")
+    ctrl_loc = oxdocx.ContentLocation(body_story, "paragraph", [1])
+    doc.insert_content_control(ctrl_loc, "block", "rich_text", tag="box")
+    body_story = next(s for s in doc.stories if s.kind == "body")
+    control_item = next(
+        it for it in doc.story_items if it.story.kind == "body" and it.kind == "content_control"
+    )
+    end_of_control = oxdocx.ContentLocation.control_end(
+        body_story, control_item.index_path[0]
+    )
+    doc.move_content(0, end_of_control)
+    # Paragraph "alpha" moved inside the content control, NOT to the end of the body.
+    assert doc.paragraphs[-1].text == "tail"
+    assert texts(reopened(doc)) == texts(doc)
+
+
+def test_move_content_with_wrong_kind_content_location_raises():
+    doc = oxdocx.Document()
+    doc.add_paragraph("first")
+    doc.add_paragraph("second")
+    body_story = next(s for s in doc.stories if s.kind == "body")
+    wrong_kind = oxdocx.ContentLocation(body_story, "table", [0])
+    before = doc.to_bytes()
+    with pytest.raises((oxdocx.DocxError, ValueError)):
+        doc.move_content(wrong_kind, 2)
+    assert doc.to_bytes() == before
+
+
+@pytest.mark.parametrize("where", ["cell", "header", "hyperlink"])
+@pytest.mark.parametrize("method", ["add_tab", "add_break"])
+def test_tracked_run_add_tab_and_add_break_on_fallback_routes_keep_runs_readable(where, method):
+    doc = oxdocx.Document()
+    if where == "cell":
+        table = doc.add_table(1, 1)
+        paragraph = table.cell(0, 0).paragraphs[0]
+        paragraph.text = "cell text"
+    elif where == "header":
+        paragraph = doc.section(0).header.add_paragraph("header text")
+    else:
+        paragraph = doc.add_paragraph("before ")
+        paragraph.add_hyperlink("https://example.com", "link")
+    run = paragraph.runs[0]
+    with doc.track_changes("Reviewer", timestamp="2026-12-01T12:00:00Z") as session:
+        if method == "add_tab":
+            run.add_tab()
+        else:
+            run.add_break()
+    assert len(session.revision_ids) > 0
+    # Reading paragraph.runs immediately after must succeed (no stale/missing physical owner).
+    refreshed = (
+        doc.tables[0].cell(0, 0).paragraphs[0]
+        if where == "cell"
+        else doc.section(0).header.paragraphs[-1]
+        if where == "header"
+        else doc.paragraphs[0]
+    )
+    assert len(refreshed.runs) >= 1
+    assert texts(reopened(doc)) == texts(doc)
+
+
+def test_move_content_with_table_and_remove_section_on_three_sections():
+    doc = oxdocx.Document()
+    doc.add_paragraph("p0")
+    t = doc.add_table(1, 1)
+    t.cell(0, 0).text = "cell0"
+    doc.add_paragraph("p1")
+    doc.move_content(t, 0)
+    assert doc.tables[0].cell(0, 0).text == "cell0"
+    assert texts(reopened(doc)) == texts(doc)
+
+    # 3-section document where middle section break sits on a non-empty paragraph.
+    doc.insert_section(len(doc.sections))
+    doc.add_paragraph("s1")
+    doc.insert_section(len(doc.sections))
+    doc.add_paragraph("s2")
+    assert len(doc.sections) == 3
+    doc.remove_section(1)
+    assert len(doc.sections) == 2
+    assert texts(reopened(doc)) == texts(doc)
+
+
+def test_nested_namespace_owners_do_not_poison_savable_cache_on_run_replace_xml_and_remove_section():
+    import io
+    import zipfile
+
+    # Build a valid docx with two retained nested namespace owners on <w:p>.
+    base = oxdocx.Document()
+    base.add_paragraph("placeholder")
+    buf = io.BytesIO(base.to_bytes())
+    out = io.BytesIO()
+    with zipfile.ZipFile(buf, "r") as zin, zipfile.ZipFile(out, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "word/document.xml":
+                text = data.decode("utf-8")
+                body_start = text.index("<w:body>") + len("<w:body>")
+                sect_start = text.index("<w:sectPr")
+                custom = (
+                    '<w:p xmlns:ext="urn:test"><w:r><w:t>p0</w:t></w:r><ext:tag/></w:p>'
+                    '<w:p xmlns:ext="urn:other"><w:r><w:t>p1</w:t></w:r><ext:tag/></w:p>'
+                )
+                data = (text[:body_start] + custom + text[sect_start:]).encode("utf-8")
+            zout.writestr(item, data)
+
+    # Fresh doc: replace_text on a nested-namespace-owner paragraph declines cleanly
+    # to the staged route (preserving namespace bindings, no debug-oracle mismatch).
+    doc_text = oxdocx.Document.from_bytes(out.getvalue())
+    assert doc_text.paragraphs[1].replace_text("p1", "p2") == 1
+    assert oxdocx.Document.from_bytes(doc_text.to_bytes()).paragraphs[1].text == "p2"
+
+    doc = oxdocx.Document.from_bytes(out.getvalue())
+    r0 = doc.paragraphs[0].runs[0]
+    # Declines in-place and runs staged byte-patching, preserving both nested namespace owners.
+    r0.replace_xml(r0.xml.replace("p0", "p1"))
+    assert doc.paragraphs[0].text == "p1"
+    saved = doc.to_bytes()
+    assert oxdocx.Document.from_bytes(saved).paragraphs[0].text == "p1"
+
+    # Also verify remove_section on a paragraph carrying a retained nested namespace owner
+    # declines in-place and refuses atomically via the staged route without poisoning cache.
+    buf2 = io.BytesIO(base.to_bytes())
+    out2 = io.BytesIO()
+    with zipfile.ZipFile(buf2, "r") as zin, zipfile.ZipFile(out2, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "word/document.xml":
+                text = data.decode("utf-8")
+                body_start = text.index("<w:body>") + len("<w:body>")
+                sect_start = text.index("<w:sectPr")
+                custom = (
+                    '<w:p xmlns:ext="urn:test"><w:pPr><w:sectPr>'
+                    '<w:pgSz w:w="12240" w:h="15840"/>'
+                    '</w:sectPr></w:pPr><ext:tag/></w:p>'
+                    '<w:p xmlns:ext="urn:other"><ext:tag/></w:p>'
+                )
+                data = (text[:body_start] + custom + text[sect_start:]).encode("utf-8")
+            zout.writestr(item, data)
+    doc2 = oxdocx.Document.from_bytes(out2.getvalue())
+    assert len(doc2.sections) == 2
+    before2 = doc2.to_bytes()
+    with pytest.raises(oxdocx.DocxError, match="nested namespace owner"):
+        doc2.remove_section(0)
+    assert doc2.to_bytes() == before2
+    assert len(doc2.sections) == 2
+
+
+
+

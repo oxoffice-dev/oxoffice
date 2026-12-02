@@ -108,7 +108,8 @@ fn without_declarations_in_scope(
                 .and_then(|p| std::str::from_utf8(p).ok()),
         };
         if let Some(prefix) = prefix
-            && scope.get(prefix).map(String::as_bytes) == Some(attribute.value.as_ref())
+            && let Ok(value) = oxoffice_core::xml::attribute_text(&attribute)
+            && scope.get(prefix).map(String::as_str) == Some(value.as_ref())
         {
             removed = true;
             continue;
@@ -155,6 +156,9 @@ impl Document {
                 Some(BodyContent::Paragraph(_))
             )
         {
+            return Ok(None);
+        }
+        if self.block_holds_nested_namespace_owner(&self.document.body.content[block.slot])? {
             return Ok(None);
         }
         self.body_block_item(
@@ -223,15 +227,29 @@ impl Document {
             return Ok(None);
         };
         // `body_block_item` answered that the body saves after a typed edit;
-        // a block that declares no other namespace keeps that answer, which
-        // would otherwise be asked again over the whole main part.
+        // keep that answer only when the swap introduces no non-Word namespace
+        // declaration and neither the old nor the new block holds a retained
+        // nested namespace owner.
         let same_declarations = crate::content_control::declares_only_word_extensions(
             source.block_of(&source.xml),
             &block,
         );
+        let old_held_owner = self
+            .document
+            .body
+            .content
+            .get(slot)
+            .map(|existing| self.block_holds_nested_namespace_owner(existing))
+            .transpose()?
+            .unwrap_or(false);
+        let new_holds_owner = self.block_holds_nested_namespace_owner(&parsed)?;
         let changed = self.replace_body_block_in_place(slot, parsed)?;
-        if changed && same_declarations {
-            self.keep_body_savable_after_swap();
+        if changed {
+            if !same_declarations || old_held_owner || new_holds_owner {
+                self.invalidate_layout();
+            } else {
+                self.keep_body_savable_after_swap();
+            }
         }
         Ok(Some(changed))
     }
@@ -315,6 +333,8 @@ impl Document {
                 return Ok(None);
             }
             let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+            let old_held_owner =
+                self.block_holds_nested_namespace_owner(&self.document.body.content[block.slot])?;
             self.edit_in_place(
                 &[EditUnit::BodyBlocks {
                     slot: block.slot,
@@ -324,12 +344,11 @@ impl Document {
                     let redlined = document.redline_edited_paragraph(&before, paragraph)?;
                     document.document.body.content[block.slot] =
                         BodyContent::Paragraph(Box::new(redlined));
-                    document.invalidate_layout();
                     Ok(())
                 },
             )?;
             let changed = self.take_last_edit_changed();
-            if changed {
+            if changed && !old_held_owner {
                 self.keep_body_savable_after_typed_insert(block.slot, savable_before);
             }
             return Ok(Some(changed));
@@ -539,6 +558,8 @@ impl Document {
                 return Ok(Some(Ok(0)));
             }
             let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+            let old_held_owner =
+                self.block_holds_nested_namespace_owner(&self.document.body.content[block.slot])?;
             self.with_replace_pattern(
                 || super::tracked::ReplacePattern::literal(placeholder, replacement),
                 |document| {
@@ -551,17 +572,22 @@ impl Document {
                             let redlined = document.redline_edited_paragraph(&before, edited)?;
                             document.document.body.content[block.slot] =
                                 BodyContent::Paragraph(Box::new(redlined));
-                            document.invalidate_layout();
                             Ok(())
                         },
                     )
                 },
             )?;
             let changed = self.take_last_edit_changed();
-            if changed {
+            if changed && !old_held_owner {
                 self.keep_body_savable_after_typed_insert(block.slot, savable_before);
             }
             return Ok(Some(Ok(found)));
+        }
+        // A paragraph holding a retained nested namespace owner is framed
+        // without those declarations in `body_block_item`; let the staged
+        // route replay them and produce its exact diagnostic.
+        if self.block_holds_nested_namespace_owner(&self.document.body.content[block.slot])? {
+            return Ok(None);
         }
         // The paragraph is a direct child of the body owner, which no
         // `mc:AlternateContent` text box holds: the scoped route pairs no

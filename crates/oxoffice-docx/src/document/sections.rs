@@ -930,6 +930,30 @@ impl Document {
         if self.unsavable_body_edit().is_some() || has_story_refs {
             return Ok(None);
         }
+        let count = self.section_count();
+        if count > 1 && index < count {
+            let mut touched = Vec::new();
+            if index + 1 < count || self.document.body.sect_pr.is_none() {
+                if let Some(slot) = self.paragraph_section_owner_index(index) {
+                    touched.push(slot);
+                }
+                if index + 1 < count
+                    && (index + 2 < count || self.document.body.sect_pr.is_none())
+                    && let Some(slot) = self.paragraph_section_owner_index(index + 1)
+                {
+                    touched.push(slot);
+                }
+            } else if let Some(slot) = self.paragraph_section_owner_index(index - 1) {
+                touched.push(slot);
+            }
+            for slot in touched {
+                if let Some(block) = self.document.body.content.get(slot)
+                    && self.block_holds_nested_namespace_owner(block)?
+                {
+                    return Ok(None);
+                }
+            }
+        }
         #[cfg(debug_assertions)]
         let before = self.clone_for_staging();
         let result = self.remove_section_direct(index);
@@ -1022,6 +1046,18 @@ impl Document {
                 false,
             )
         };
+        let mut touched_holds_owner = false;
+        if savable_before {
+            for unit in &units {
+                if let EditUnit::BodyBlocks { slot, .. } = *unit
+                    && let Some(block) = self.document.body.content.get(slot)
+                    && self.block_holds_nested_namespace_owner(block)?
+                {
+                    touched_holds_owner = true;
+                    break;
+                }
+            }
+        }
         self.edit_in_place(&units, |document| {
             let removed_references = document.remove_section_in_place(index)?;
             debug_assert!(
@@ -1035,7 +1071,7 @@ impl Document {
             }
             Ok(())
         })?;
-        if savable_before {
+        if savable_before && !touched_holds_owner {
             self.keep_body_savable_after_swap();
         }
         Ok(())

@@ -153,6 +153,22 @@ impl PyDocument {
             }
             return table.direct_body_slot(py);
         }
+        let slot_matches_kind =
+            |document: &PyDocument, slot: usize, kind: oxoffice_docx::StoryItemKind| {
+                matches!(
+                    (document.inner.body_children().get(slot), kind),
+                    (
+                        Some(oxoffice_docx_oxml::BodyContent::Paragraph(_)),
+                        oxoffice_docx::StoryItemKind::Paragraph
+                    ) | (
+                        Some(oxoffice_docx_oxml::BodyContent::Table(_)),
+                        oxoffice_docx::StoryItemKind::Table
+                    ) | (
+                        Some(oxoffice_docx_oxml::BodyContent::ContentControl(_)),
+                        oxoffice_docx::StoryItemKind::ContentControl
+                    )
+                )
+            };
         if let Ok(item) = value.cast::<PyStoryItem>() {
             let item = item.borrow();
             if item.binding.is_some() && item.story.kind == "body" && item.index_path.len() == 1 {
@@ -160,6 +176,7 @@ impl PyDocument {
                 if let Some(location) = document.in_place_location(py, &item)?
                     && let Some(block) = document.story_item_block(py, &location)?
                     && block.item_index == 0
+                    && slot_matches_kind(&document, block.slot, location.item_kind())
                 {
                     return Ok(Some(block.slot));
                 }
@@ -193,7 +210,8 @@ impl PyDocument {
                     return Ok(None);
                 }
                 if location.is_end {
-                    return Ok(allow_end.then_some(document.inner.content_count()));
+                    return Ok((allow_end && location.index_path.is_empty())
+                        .then_some(document.inner.content_count()));
                 }
                 if location.index_path.len() == 1 {
                     let kind = story_item_kind_from_name(&location.kind)?;
@@ -208,6 +226,7 @@ impl PyDocument {
                     );
                     if let Some(block) = document.story_item_block(py, &native)?
                         && block.item_index == 0
+                        && slot_matches_kind(&document, block.slot, kind)
                     {
                         return Ok(Some(block.slot));
                     }
