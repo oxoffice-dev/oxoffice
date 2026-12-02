@@ -1241,6 +1241,7 @@ pub fn comment_list(file: &Path, as_json: bool) -> Result<()> {
                 "parent_id": entry.parent_id,
                 "resolved": false,
                 "status": null,
+                "position": [entry.position.0, entry.position.1],
             })
         }));
         return print_json(json!({ "comments": records }));
@@ -1284,6 +1285,7 @@ struct ClassicEntry {
     initials: String,
     date: Option<String>,
     text: String,
+    position: (i64, i64),
 }
 
 /// The id a classic comment is listed by: `classic:<author id>:<idx>`.
@@ -1307,6 +1309,7 @@ fn classic_comment_entries(presentation: &Presentation) -> Result<Vec<ClassicEnt
                 initials: author.map_or_else(String::new, |author| author.initials.clone()),
                 date: comment.date,
                 text: comment.text,
+                position: comment.position,
             });
         }
     }

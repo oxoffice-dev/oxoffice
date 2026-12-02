@@ -985,6 +985,7 @@ impl PySlide {
                     date: comment.date,
                     text: comment.text,
                     parent: comment.parent,
+                    position: comment.position,
                 }
             }),
         )

@@ -125,14 +125,15 @@ fn classic_text_and_position(xml: &[u8]) -> Result<(String, (i64, i64))> {
     let mut position = (0, 0);
     loop {
         match reader.read_event()? {
-            Event::Start(start) => {
-                if depth == 1 && local_name(start.name().as_ref()) == b"text" {
+            event @ (Event::Start(_) | Event::Empty(_)) => {
+                let (Event::Start(start) | Event::Empty(start)) = &event else {
+                    unreachable!("matched above")
+                };
+                let opens = matches!(event, Event::Start(_));
+                if depth == 1 && opens && local_name(start.name().as_ref()) == b"text" {
                     text = read_element_text(&mut reader, start.name());
                     continue;
                 }
-                depth += 1;
-            }
-            Event::Empty(start) => {
                 if depth == 1 && local_name(start.name().as_ref()) == b"pos" {
                     for attribute in start.attributes() {
                         let attribute = attribute?;
@@ -145,6 +146,9 @@ fn classic_text_and_position(xml: &[u8]) -> Result<(String, (i64, i64))> {
                             _ => {}
                         }
                     }
+                }
+                if opens {
+                    depth += 1;
                 }
             }
             Event::End(_) => depth = depth.saturating_sub(1),
@@ -259,10 +263,7 @@ pub fn append_classic_comments(
         let xml = match part {
             Some(xml) => {
                 let list = classic_list(xml, b"cmLst", b"cm")?;
-                classic_apply(
-                    xml,
-                    vec![(list.insert_at..list.insert_at, fragment.into_bytes())],
-                )?
+                classic_apply(xml, vec![list.insertion(xml, fragment.into_bytes())])?
             }
             None => format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<p:cmLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"{P_NS}\">{fragment}</p:cmLst>"
@@ -291,10 +292,8 @@ pub fn append_classic_comments(
             })
             .collect::<String>();
         let list = classic_list(&authors, b"cmAuthorLst", b"cmAuthor")?;
-        authors = classic_apply(
-            &authors,
-            vec![(list.insert_at..list.insert_at, written.into_bytes())],
-        )?;
+        let insertion = list.insertion(&authors, written.into_bytes());
+        authors = classic_apply(&authors, vec![insertion])?;
     }
     if authors_xml.is_none() {
         let mut document =
@@ -347,5 +346,64 @@ mod tests {
         assert_eq!(comments[0].position, (10, 20));
         assert_eq!(comments[1].parent, Some((1, 1)));
         assert_eq!(appended.identities, [vec![(1, 1), (1, 2)]]);
+    }
+
+    #[test]
+    fn a_stale_last_idx_does_not_give_a_comment_index_twice() {
+        let authors = format!(
+            r#"<p:cmAuthorLst xmlns:p="{P_NS}"><p:cmAuthor id="1" name="Ada Lovelace" initials="AL" lastIdx="1" clrIdx="0"/></p:cmAuthorLst>"#
+        );
+        let part = format!(
+            r#"<p:cmLst xmlns:p="{P_NS}"><p:cm authorId="1" dt="2026-11-16T09:30:00" idx="3"><p:pos x="1" y="2"></p:pos><p:text>Old</p:text></p:cm></p:cmLst>"#
+        );
+        let comment = NewClassicComment {
+            author_name: "Ada Lovelace".into(),
+            author_initials: "AL".into(),
+            date: "2026-11-17T09:30:00Z".into(),
+            text: "New".into(),
+            position: (0, 0),
+            parent: None,
+        };
+        let appended = append_classic_comments(
+            Some(authors.as_bytes()),
+            &[part.as_bytes()],
+            &[(Some(part.as_bytes()), vec![comment])],
+        )
+        .unwrap();
+        assert_eq!(appended.identities, [vec![(1, 4)]]);
+        assert_eq!(
+            read_classic_authors(&appended.authors_xml).unwrap()[0].last_idx,
+            4
+        );
+        let comments = read_classic_comments(&appended.comment_parts[0]).unwrap();
+        // A position written with an end tag reads as one written self-closed.
+        assert_eq!(comments[0].position, (1, 2));
+        assert_eq!(comments[1].idx, 4);
+    }
+
+    #[test]
+    fn a_self_closed_author_list_takes_a_new_author() {
+        let authors = format!(r#"<p:cmAuthorLst xmlns:p="{P_NS}" />"#);
+        let comment = NewClassicComment {
+            author_name: "Ada Lovelace".into(),
+            author_initials: "AL".into(),
+            date: "2026-11-17T09:30:00Z".into(),
+            text: "New".into(),
+            position: (0, 0),
+            parent: None,
+        };
+        let appended =
+            append_classic_comments(Some(authors.as_bytes()), &[], &[(None, vec![comment])])
+                .unwrap();
+        let read = read_classic_authors(&appended.authors_xml).unwrap();
+        assert_eq!(
+            (read[0].name.as_str(), read[0].last_idx),
+            ("Ada Lovelace", 1)
+        );
+        assert!(
+            String::from_utf8(appended.authors_xml)
+                .unwrap()
+                .ends_with("</p:cmAuthorLst>")
+        );
     }
 }

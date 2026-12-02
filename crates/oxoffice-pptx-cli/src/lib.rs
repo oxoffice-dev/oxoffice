@@ -564,8 +564,8 @@ enum CommentCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Convert every modern comment to a classic one, for Google Slides and
-    /// PowerPoint 2019 and earlier, which show classic comments only
+    /// Convert every modern comment to a classic one (the format PowerPoint
+    /// 2007 to 2019 wrote), for Google Slides, which shows classic comments only
     ///
     /// Replies become classic comments that name their thread. A resolved
     /// thread becomes open, and an anchor on a shape or on text becomes a

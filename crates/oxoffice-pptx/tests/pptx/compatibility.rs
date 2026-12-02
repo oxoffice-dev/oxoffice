@@ -216,3 +216,70 @@ fn a_deck_google_slides_shows_as_is_has_an_empty_report() {
     );
     assert_eq!(CompatibilityTarget::from_name("keynote"), None);
 }
+
+#[test]
+fn the_report_reads_edits_not_yet_saved() {
+    let mut prs = reopen(&deck_with_every_item());
+    let glow = prs
+        .slide(2)
+        .unwrap()
+        .shapes()
+        .position(|shape| shape.non_visual_id() == Some(51))
+        .expect("the glowing shape is on slide 3");
+
+    prs.remove_shape(2, glow).unwrap();
+
+    let items = prs
+        .compatibility_report(CompatibilityTarget::GoogleSlides)
+        .unwrap();
+    assert!(
+        items.iter().all(|item| item.shape_id != Some(51)),
+        "{items:?}"
+    );
+}
+
+#[test]
+fn an_empty_fallback_and_picture_corrections_are_told_apart() {
+    let prs = corpus_deck("powerpoint/deck.pptx");
+    let mut package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    let slide =
+        String::from_utf8(package.get_part("/ppt/slides/slide1.xml").unwrap().to_vec()).unwrap();
+    let empty_fallback = format!(
+        r#"<mc:AlternateContent xmlns:mc="{MC}"><mc:Choice xmlns:a14="{A14}" Requires="a14">{}</mc:Choice><mc:Fallback/></mc:AlternateContent>"#,
+        equation(70)
+    );
+    package.set_part(
+        "/ppt/slides/slide1.xml",
+        slide
+            .replacen("</p:spTree>", &format!("{empty_fallback}</p:spTree>"), 1)
+            .into_bytes(),
+    );
+    let picture =
+        String::from_utf8(package.get_part("/ppt/slides/slide4.xml").unwrap().to_vec()).unwrap();
+    // Corrections > Sharpen, which PowerPoint writes as an imgEffect too.
+    package.set_part(
+        "/ppt/slides/slide4.xml",
+        picture
+            .replacen(
+                r#"<a:blip r:embed="rId2"/>"#,
+                &format!(
+                    r#"<a:blip r:embed="rId2"><a:extLst><a:ext uri="{{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}}"><a14:imgProps xmlns:a14="{A14}"><a14:imgLayer r:embed="rId2"><a14:imgEffect><a14:sharpenSoften amount="25000"/></a14:imgEffect></a14:imgLayer></a14:imgProps></a:ext></a:extLst></a:blip>"#
+                ),
+                1,
+            )
+            .into_bytes(),
+    );
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let prs = Presentation::from_bytes(&out.into_inner()).unwrap();
+
+    let items = prs
+        .compatibility_report(CompatibilityTarget::GoogleSlides)
+        .unwrap();
+
+    let found = items
+        .iter()
+        .map(|item| (item.shape_id, item.kind))
+        .collect::<Vec<_>>();
+    assert_eq!(found, [(Some(70), CompatibilityKind::EquationDropped)]);
+}

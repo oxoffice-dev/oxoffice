@@ -290,11 +290,11 @@ kept: the export holds the account's data, and the findings are these.
 |---|---|
 | Modern comments, a reply, a resolved one | dropped, none in the export |
 | Classic comments, a reply through `p15:threadingInfo` | kept, every one written back as a comment of the owner with the author's name appended to the text (`-Classic Author`), the position ignored |
-| EMF and WMF pictures | shown, written back as PNG |
+| EMF and WMF pictures | shown, written back as PNG (one simple file of each, drawn by LibreOffice; a complex EMF was not tried) |
 | An equation in `mc:AlternateContent` with a fallback picture | the fallback picture |
 | An equation without a fallback, a bare `a14:m` | nothing |
 | Soft edges, glow, on a picture or a shape | dropped |
-| An artistic effect (`a14:imgEffect`) | dropped, the plain picture |
+| An artistic effect (`a14:artisticPencilSketch`) | dropped, the plain picture; picture corrections, also `a14:imgEffect`, were not tried |
 | Reflection, outer shadow | kept |
 
 A deck whose modern comments `convert_comments_to_classic` turned into

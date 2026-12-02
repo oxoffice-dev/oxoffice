@@ -178,13 +178,36 @@ impl Presentation {
                     count,
                 });
             }
-            scan_part(self, target, &record.part_name, Some(index), &mut items)?;
+            // The model, which an edit not saved yet has changed.
+            let xml = record
+                .slide
+                .to_xml()
+                .map_err(|error| Error::MalformedPart {
+                    part_name: record.part_name.clone(),
+                    message: error.to_string(),
+                })?;
+            scan_part(&xml, target, &record.part_name, Some(index), &mut items)?;
         }
         for layout in &self.layouts {
-            scan_part(self, target, &layout.part_name, None, &mut items)?;
+            let xml = layout
+                .layout
+                .to_xml()
+                .map_err(|error| Error::MalformedPart {
+                    part_name: layout.part_name.clone(),
+                    message: error.to_string(),
+                })?;
+            scan_part(&xml, target, &layout.part_name, None, &mut items)?;
         }
         for master in &self.masters {
-            scan_part(self, target, &master.part_name, None, &mut items)?;
+            let xml = match &master.master {
+                Ok(model) => model.to_xml().map_err(|error| Error::MalformedPart {
+                    part_name: master.part_name.clone(),
+                    message: error.to_string(),
+                })?,
+                // A master kept as it was read: its stored bytes.
+                Err(_) => required_part(&self.package, &master.part_name)?.to_vec(),
+            };
+            scan_part(&xml, target, &master.part_name, None, &mut items)?;
         }
         Ok(items)
     }
@@ -205,13 +228,12 @@ struct AlternateContent {
 }
 
 fn scan_part(
-    presentation: &Presentation,
+    xml: &[u8],
     target: CompatibilityTarget,
     part: &str,
     slide: Option<usize>,
     items: &mut Vec<CompatibilityItem>,
 ) -> Result<()> {
-    let xml = required_part(&presentation.package, part)?;
     let malformed = |message: String| Error::MalformedPart {
         part_name: part.to_owned(),
         message,
@@ -252,6 +274,16 @@ fn scan_part(
                 let local = element.local_name().as_ref().to_vec();
                 let depth = path.len();
                 let current_shape = shapes.last().map(|shape| (shape.id, shape.name.clone()));
+                // An element inside a Fallback: there is a fallback to show.
+                if depth >= 1
+                    && path[depth - 1].0.as_deref() == Some(MC_NS.as_bytes())
+                    && path[depth - 1].1 == b"Fallback"
+                    && let Some(alternate) = alternates
+                        .last_mut()
+                        .filter(|alternate| alternate.depth + 2 == depth)
+                {
+                    alternate.has_fallback = true;
+                }
                 if is(P_NS)
                     && matches!(
                         local.as_slice(),
@@ -295,13 +327,6 @@ fn scan_part(
                     {
                         alternate.in_choice = !empty;
                     }
-                } else if is(MC_NS) && local == b"Fallback" {
-                    if let Some(alternate) = alternates
-                        .last_mut()
-                        .filter(|alternate| alternate.depth + 1 == depth)
-                    {
-                        alternate.has_fallback = true;
-                    }
                 } else if is(A14_NS) && local == b"m" {
                     match alternates
                         .last_mut()
@@ -327,7 +352,14 @@ fn scan_part(
                             current_shape,
                         );
                     }
-                } else if is(A14_NS) && local == b"imgEffect" {
+                } else if is(A14_NS)
+                    && local.starts_with(b"artistic")
+                    && depth >= 1
+                    && path[depth - 1].1 == b"imgEffect"
+                {
+                    // Only artistic effects were checked; picture corrections
+                    // (sharpen, saturation, colour temperature, brightness)
+                    // are written as imgEffect children too.
                     add(CompatibilityKind::ArtisticEffect, current_shape);
                 }
                 if !empty {

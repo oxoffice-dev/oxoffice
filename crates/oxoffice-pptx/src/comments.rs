@@ -479,6 +479,9 @@ fn initials_of(name: &str) -> String {
         .collect()
 }
 
+/// The slide, id, thread id and losses of one converted comment.
+type ConversionReport = (usize, String, Option<String>, Vec<CommentConversionLoss>);
+
 fn classic_position(comment: &Comment) -> (i64, i64) {
     comment.position_emu().map_or((0, 0), |(x, y)| {
         (
@@ -524,8 +527,8 @@ impl Presentation {
         })
     }
 
-    /// Converts every modern comment of the deck to a classic one, for
-    /// Google Slides and PowerPoint 2019 and earlier, which show classic
+    /// Converts every modern comment of the deck to a classic one (the format
+    /// PowerPoint 2007 to 2019 wrote), for Google Slides, which shows classic
     /// comments only, atomically.
     ///
     /// A reply becomes a classic comment that names its thread
@@ -573,8 +576,10 @@ impl Presentation {
                 classic_parts.push((record.part_name.clone(), part));
             }
         }
-        let mut batches = Vec::new();
-        let mut reports = Vec::new();
+        // Per classic part: the slide of its first comment, the part when the
+        // slide has one, and the comments to append, with what each reports.
+        let mut batches: Vec<(usize, Option<String>, Vec<NewClassicComment>)> = Vec::new();
+        let mut reports: Vec<Vec<ConversionReport>> = Vec::new();
         for (slide_index, record) in staged.slides.iter().enumerate() {
             let Some(comments) = &record.comments else {
                 continue;
@@ -604,7 +609,7 @@ impl Presentation {
                     position,
                     parent: None,
                 });
-                report.push((comment.id.clone(), None, losses));
+                report.push((slide_index, comment.id.clone(), None, losses));
                 for reply in comment.replies() {
                     let (name, initials) = author_of(&reply.author_id)?;
                     batch.push(NewClassicComment {
@@ -615,7 +620,12 @@ impl Presentation {
                         position,
                         parent: Some(thread),
                     });
-                    report.push((reply.id.clone(), Some(comment.id.clone()), Vec::new()));
+                    report.push((
+                        slide_index,
+                        reply.id.clone(),
+                        Some(comment.id.clone()),
+                        Vec::new(),
+                    ));
                 }
             }
             if batch.is_empty() {
@@ -625,6 +635,26 @@ impl Presentation {
                 .iter()
                 .find(|(slide, _)| *slide == record.part_name)
                 .map(|(_, part)| part.clone());
+            // Slides that share one classic part (decks copied relationship
+            // by relationship do) append to it in one batch, so that no
+            // slide's comments overwrite another's.
+            if let Some(index) = classic.as_ref().and_then(|classic| {
+                batches.iter().position(
+                    |(_, part, _): &(usize, Option<String>, Vec<NewClassicComment>)| {
+                        part.as_ref() == Some(classic)
+                    },
+                )
+            }) {
+                let offset = batches[index].2.len();
+                batches[index]
+                    .2
+                    .extend(batch.into_iter().map(|mut comment| {
+                        comment.parent = comment.parent.map(|parent| parent + offset);
+                        comment
+                    }));
+                reports[index].extend(report);
+                continue;
+            }
             batches.push((slide_index, classic, batch));
             reports.push(report);
         }
@@ -633,9 +663,15 @@ impl Presentation {
             &staged.presentation_part,
             CLASSIC_COMMENT_AUTHORS_RELATIONSHIP,
         )?;
-        let deck_parts = classic_parts
+        let mut distinct_parts = classic_parts
             .iter()
-            .map(|(_, part)| required_part(&staged.package, part))
+            .map(|(_, part)| part.as_str())
+            .collect::<Vec<_>>();
+        distinct_parts.sort_unstable();
+        distinct_parts.dedup();
+        let deck_parts = distinct_parts
+            .into_iter()
+            .map(|part| required_part(&staged.package, part))
             .collect::<Result<Vec<_>>>()?;
         let inputs = batches
             .iter()
@@ -658,24 +694,32 @@ impl Presentation {
         )
         .map_err(|error| invalid_presentation_mutation("convert comments", error.to_string()))?;
 
-        // The classic authors.
+        // The classic authors, when there is a comment to convert.
         let authors_part = match authors_part {
-            Some(part) => part,
+            _ if batches.is_empty() => None,
+            Some(part) => Some(part),
             None => {
-                let part = fresh_related_part_name(&staged.package, "/ppt/commentAuthors.xml");
+                // PowerPoint's name, when it is free.
+                let part = if staged.package.contains_part("/ppt/commentAuthors.xml") {
+                    fresh_related_part_name(&staged.package, "/ppt/commentAuthors.xml")
+                } else {
+                    "/ppt/commentAuthors.xml".to_owned()
+                };
                 let target = relative_part_target(&staged.presentation_part, &part);
                 staged
                     .package
                     .get_or_create_part_rels(&staged.presentation_part)
                     .add(CLASSIC_COMMENT_AUTHORS_RELATIONSHIP, &target);
-                part
+                Some(part)
             }
         };
-        staged.package.set_part(&authors_part, appended.authors_xml);
-        staged
-            .package
-            .content_types
-            .add_override(&authors_part, CLASSIC_COMMENT_AUTHORS_CONTENT_TYPE);
+        if let Some(authors_part) = authors_part {
+            staged.package.set_part(&authors_part, appended.authors_xml);
+            staged
+                .package
+                .content_types
+                .add_override(&authors_part, CLASSIC_COMMENT_AUTHORS_CONTENT_TYPE);
+        }
 
         // The classic comment parts, named before the modern ones go so that
         // no name is reused.
@@ -707,9 +751,11 @@ impl Presentation {
                 .package
                 .content_types
                 .add_override(&part, CLASSIC_COMMENTS_CONTENT_TYPE);
-            for ((id, parent_id, losses), (author_id, idx)) in report.into_iter().zip(identities) {
+            for ((slide, id, parent_id, losses), (author_id, idx)) in
+                report.into_iter().zip(identities)
+            {
                 converted.push(ConvertedComment {
-                    slide: *slide_index,
+                    slide,
                     id,
                     parent_id,
                     author_id,

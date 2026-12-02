@@ -125,8 +125,6 @@ impl PyComment {
     }
 }
 
-/// One issue `Presentation::validate` reports, with the snake_case variant
-/// name and the line `oxoffice pptx validate` prints for it.
 /// One classic comment (PowerPoint 2007 to 2019, Google Slides), read only.
 #[pyclass(name = "ClassicComment", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
@@ -141,6 +139,8 @@ pub struct PyClassicComment {
     pub text: String,
     /// The author id and `idx` of the comment this one replies to.
     pub parent: Option<(u32, u32)>,
+    /// `p:pos` in 1/8 point (1587.5 EMU), as PowerPoint 2007 to 2019 place it.
+    pub position: (i64, i64),
 }
 
 /// One modern comment or reply converted to a classic comment.
@@ -222,6 +222,8 @@ impl PyCompatibilityItem {
     }
 }
 
+/// One issue `Presentation::validate` reports, with the snake_case variant
+/// name and the line `oxoffice pptx validate` prints for it.
 #[pyclass(name = "ValidationIssue", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyValidationIssue {
@@ -2013,8 +2015,8 @@ impl PyPresentation {
         )
     }
 
-    /// Converts every modern comment to a classic one, for Google Slides and
-    /// PowerPoint 2019 and earlier, which show classic comments only.
+    /// Converts every modern comment to a classic one (the format PowerPoint
+    /// 2007 to 2019 wrote), for Google Slides, which shows classic comments only.
     /// `format` must be `"classic"`. Returns each converted comment with
     /// what it lost.
     #[pyo3(signature = (format))]

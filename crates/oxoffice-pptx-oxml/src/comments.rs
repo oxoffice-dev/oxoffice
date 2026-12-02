@@ -1943,7 +1943,37 @@ pub(crate) struct ClassicElement {
 
 pub(crate) struct ClassicList {
     pub(crate) elements: Vec<ClassicElement>,
-    pub(crate) insert_at: usize,
+    insert_at: usize,
+    /// The span and qualified name of a self-closed root (`<p:cmLst .../>`),
+    /// a list with nothing in it and no place for a child yet.
+    self_closed: Option<(std::ops::Range<usize>, Vec<u8>)>,
+}
+
+impl ClassicList {
+    /// The edit that puts `fragment` after the list's last child: an
+    /// insertion, or for a self-closed root, the root rewritten open with
+    /// the fragment inside.
+    pub(crate) fn insertion(
+        &self,
+        xml: &[u8],
+        fragment: Vec<u8>,
+    ) -> (std::ops::Range<usize>, Vec<u8>) {
+        match &self.self_closed {
+            Some((span, name)) => {
+                let tag = &xml[span.clone()];
+                let open = tag[..tag.len() - 2].trim_ascii_end();
+                let mut rewritten = Vec::with_capacity(tag.len() + fragment.len() + name.len() + 3);
+                rewritten.extend_from_slice(open);
+                rewritten.push(b'>');
+                rewritten.extend_from_slice(&fragment);
+                rewritten.extend_from_slice(b"</");
+                rewritten.extend_from_slice(name);
+                rewritten.push(b'>');
+                (span.clone(), rewritten)
+            }
+            None => (self.insert_at..self.insert_at, fragment),
+        }
+    }
 }
 
 #[derive(Eq, PartialEq)]
@@ -2039,10 +2069,7 @@ pub fn classic_comment_dependencies(
 /// Appends an already closed and relationship-rebound parent fragment.
 pub fn append_classic_comment_dependency(xml: &[u8], dependency: &[u8]) -> Result<Vec<u8>> {
     let list = classic_list(xml, b"cmLst", b"cm")?;
-    classic_apply(
-        xml,
-        vec![(list.insert_at..list.insert_at, dependency.to_vec())],
-    )
+    classic_apply(xml, vec![list.insertion(xml, dependency.to_vec())])
 }
 
 fn close_classic_element(xml: &[u8], namespaces: &NamespaceBindings) -> Result<Vec<u8>> {
@@ -2213,7 +2240,7 @@ pub fn import_classic_comments(
         raw = close_classic_element(&raw, &author.namespaces)?;
         added.extend(raw);
     }
-    changes.push((existing.insert_at..existing.insert_at, added));
+    changes.push(existing.insertion(destination, added));
     Ok(ClassicCommentImport {
         authors_xml: classic_apply(destination, changes)?,
         comment_parts: output,
@@ -2318,6 +2345,7 @@ fn classic_elements(
     let mut pending = Vec::new();
     let mut path: Vec<(Option<String>, Vec<u8>, Option<String>)> = Vec::new();
     let mut insert_at = 0;
+    let mut self_closed = None;
     let mut seen_root = false;
     loop {
         let before = reader.buffer_position() as usize;
@@ -2342,16 +2370,16 @@ fn classic_elements(
                         // The reader gives `<p:cmLst ...></p:cmLst>` as an
                         // empty element: a list holds nothing yet, and a
                         // child goes before its end tag. A self-closed root
-                        // has no place for one.
+                        // is an empty list too, rewritten open to take one.
                         let raw = &xml[before..insert_at];
                         if raw.ends_with(b"/>") {
-                            return Err(invalid("invalid classic comment list root".into()));
-                        }
-                        insert_at =
-                            before
+                            self_closed = Some((before..insert_at, start.name().as_ref().to_vec()));
+                        } else {
+                            insert_at = before
                                 + raw.windows(2).rposition(|pair| pair == b"</").ok_or_else(
                                     || invalid("classic comment list root has no end tag".into()),
                                 )?;
+                        }
                         continue;
                     }
                 }
@@ -2450,5 +2478,6 @@ fn classic_elements(
     Ok(ClassicList {
         elements,
         insert_at,
+        self_closed,
     })
 }

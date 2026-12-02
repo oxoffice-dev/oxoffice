@@ -80,6 +80,8 @@ oxoffice pptx shapes deck.pptx --slide 2
 oxoffice pptx comment add deck.pptx --slide 2 --author Reviewer \
   --text "Check the figures" --date 2026-09-25T10:00:00Z -o reviewed.pptx
 oxoffice pptx comment list reviewed.pptx --json
+oxoffice pptx check --target google-slides reviewed.pptx
+oxoffice pptx comment convert --classic reviewed.pptx -o for-google.pptx
 oxoffice pptx convert deck.pptx --to pdf -o deck.pdf
 oxoffice pptx render deck.pptx --slide 2-3 -o slides --json
 oxoffice pptx thumbnail deck.pptx -o thumbnail.png

@@ -1,6 +1,6 @@
 ---
 date: 2026-12-02
-status: accepted
+status: shipped
 scope: pptx, cli, python
 ---
 
@@ -23,7 +23,7 @@ A probe deck was uploaded to Google Drive with conversion to Google Slides on
 |---|---|
 | Modern comments, their replies, a resolved one | dropped, none in the export |
 | Classic comments, a reply through `p15:threadingInfo` | kept; the author's name is appended to the text, the position ignored |
-| EMF and WMF pictures | shown (converted to PNG) |
+| EMF and WMF pictures | shown (converted to PNG; one simple file of each) |
 | Equation in `mc:AlternateContent` with a fallback picture | the fallback picture, not an equation |
 | Equation without a fallback, or a bare `a14:m` | nothing shown |
 | Soft edges on a picture or a shape | dropped |
@@ -34,10 +34,11 @@ A probe deck was uploaded to Google Drive with conversion to Google Slides on
 ## Decision
 
 - **Convert, do not add a second write path.** `Presentation::convert_comments_to_classic()`
-  turns every modern comment of the deck into a classic one and returns a
-  report per comment. The comment API stays the modern one: an agent writes
-  its comments as today, then converts before handing the deck to Google
-  Slides or PowerPoint 2019 and earlier.
+  turns every modern comment of the deck into a classic one (the format
+  PowerPoint 2007 to 2019 wrote; only Google Slides was checked) and
+  returns a report per comment. The comment API stays the modern one: an
+  agent writes its comments as today, then converts before handing the deck
+  over.
   - A modern author becomes the classic author with the same name and
     initials, added to `commentAuthors.xml` when absent; each comment takes
     the author's next `idx`, and `lastIdx` follows.
@@ -47,7 +48,9 @@ A probe deck was uploaded to Google Drive with conversion to Google Slides on
     converts from EMU to the classic unit (1/8 point, 1587.5 EMU), `0,0`
     when the comment has none.
   - A slide that already holds classic comments gets the converted ones
-    appended to its part; otherwise a new part at a free name.
+    appended to its part (slides that share one part append to it once);
+    otherwise a new part at a free name. A deck with modern authors and no
+    modern comment gets no classic part.
   - The modern parts go: each slide's comment part, its relationship, its
     `p188:commentRel` extension and content type override, then
     `authors.xml` with its relationship and override.
@@ -65,8 +68,11 @@ A probe deck was uploaded to Google Drive with conversion to Google Slides on
   item is on a shape, kind, message, hint). Validation stays about package
   invariants. Only items the probe confirmed are listed: modern comments
   (hint: convert), an equation shown as its fallback picture, an equation
-  with no fallback, soft edges, glow and artistic effects. Slides, layouts
-  and masters are checked. EMF, WMF, reflection and shadows are not listed:
+  with no fallback (an empty `mc:Fallback` counts as none), soft edges and
+  glow in shape properties, and artistic effects (`a14:artistic*`; picture
+  corrections, also `a14:imgEffect` children, were not checked). Slides,
+  layouts and masters are checked, from the model, so an edit not saved
+  yet counts. EMF, WMF, reflection and shadows are not listed:
   Google Slides shows them.
 - CLI: `oxoffice pptx comment convert --classic FILE -o OUT [--json]`,
   `oxoffice pptx check --target google-slides FILE [--json]`. Python:
@@ -83,6 +89,18 @@ parts and relationships, merge into an existing classic part, a converted
 deck duplicated and imported, the report items on a deck with each case),
 CLI and Python tests, and the probe findings recorded in the corpus README.
 
+## Learnings
+
+- The core XML reader gives `<p:cmLst ...></p:cmLst>` as an empty element,
+  so a classic list with nothing in it was refused, and importing classic
+  comments into a deck without classic authors failed. An empty list, in
+  either form, now reads as empty and takes children.
+- Decks copied relationship by relationship relate two slides to one
+  classic part: a conversion appends to it once, or one slide's comments
+  overwrite the other's.
+- Google Slides writes every classic comment back as its owner's, the
+  author's name appended to the text, and ignores the position.
+
 ## Links
 
-- #872, #873
+- #872, #873, pull request #877
