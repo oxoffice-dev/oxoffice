@@ -134,9 +134,7 @@ jobs:
   # route, every published handle with the element it names, and the tests
   # that make a publication fail on request run: the wheels of ci.yml have
   # none of this. A sample, the whole Word suite taking 31 minutes: the tests of
-  # the in-place edits and of the handles, but for two parametrised tests of
-  # the saved file and of the staged route, 3 minutes that ci.yml runs on its
-  # wheels.
+  # the in-place edits and of the handles.
   python:
     name: Python docx tests (debug assertions)
     runs-on: ubuntu-latest
@@ -165,8 +163,7 @@ jobs:
         run: |
           cd crates/oxoffice-py/tests
           python -m pytest test_docx_block_handles.py test_docx_tracked_changes.py test_docx_comment_edits.py \
-            test_docx_*_in_place.py -q -n auto --durations=20 \
-            -k "not test_an_edit_in_place_reads_as_the_saved_file_reads and not test_blocks_the_staged_route_reconciles_keep_it"
+            test_docx_*_in_place.py -q -n auto --durations=20
 
   # The stack a user's script needs, measured on a release-profile wheel
   # (frame sizes depend on optimisation) over the whole corpus, on the main

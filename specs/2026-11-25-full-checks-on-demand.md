@@ -133,10 +133,8 @@ compute instead.
   on request are skipped on any other wheel. A sample, as the whole Word
   suite takes 31 minutes (1,144 tests, all passing in run 46970399838):
   `test_docx_block_handles.py`, `test_docx_tracked_changes.py`,
-  `test_docx_comment_edits.py` and every `test_docx_*_in_place.py`, but for
-  two parametrised tests of them that take 3 minutes and that `ci.yml` runs
-  on its wheels (the reads of the saved file after an edit, the removals
-  that keep the staged route).
+  `test_docx_comment_edits.py` and every `test_docx_*_in_place.py` (882
+  tests, 18 and 24 minutes in two runs).
 - Budget: about 23 minutes a job on an ordinary runner, not an hour. The
   three runs that measured this took 24, 25 and 27 minutes: the runners differ
   by half, and the release wheel, unchanged, took 19, 23 and 27. The Rust
