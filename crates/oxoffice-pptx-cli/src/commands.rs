@@ -10,9 +10,9 @@ use oxoffice_cli_support::{
 };
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
 use oxoffice_pptx::{
-    AutofitMode, Comment, CommentAuthor, CommentReply, HeaderFooter, HeaderFooterDate,
-    HeaderFooterFlags, PptxRenderOptions, Presentation, ShapeKind, ShapeRef, SlideRef,
-    TextFrameRef, TextParagraphRef, TextRunRef, Theme, ThemeFonts,
+    AutofitMode, Comment, CommentAuthor, CommentReply, CompatibilityTarget, HeaderFooter,
+    HeaderFooterDate, HeaderFooterFlags, PptxRenderOptions, Presentation, ShapeKind, ShapeRef,
+    SlideRef, TextFrameRef, TextParagraphRef, TextRunRef, Theme, ThemeFonts,
 };
 use serde_json::{Value, json};
 
@@ -1204,18 +1204,21 @@ struct CommentEntry<'a> {
     text: String,
 }
 
-/// Lists modern comments, each followed by its replies, in slide order.
+/// Lists modern comments, each followed by its replies, in slide order,
+/// then classic ones.
 pub fn comment_list(file: &Path, as_json: bool) -> Result<()> {
     let presentation = open_presentation(file)?;
     let entries = comment_entries(&presentation);
+    let classic = classic_comment_entries(&presentation)?;
     if as_json {
-        let records = entries
+        let mut records = entries
             .iter()
             .map(|entry| {
                 let author = comment_author(&presentation, entry.author_id);
                 json!({
                     "slide": entry.slide,
                     "id": entry.id,
+                    "format": "modern",
                     "author": author.map(|author| author.name.as_str()),
                     "initials": author.and_then(|author| author.initials.as_deref()),
                     "date": entry.date,
@@ -1226,10 +1229,24 @@ pub fn comment_list(file: &Path, as_json: bool) -> Result<()> {
                 })
             })
             .collect::<Vec<_>>();
+        records.extend(classic.iter().map(|entry| {
+            json!({
+                "slide": entry.slide,
+                "id": entry.id,
+                "format": "classic",
+                "author": entry.author,
+                "initials": entry.initials,
+                "date": entry.date,
+                "text": entry.text,
+                "parent_id": entry.parent_id,
+                "resolved": false,
+                "status": null,
+            })
+        }));
         return print_json(json!({ "comments": records }));
     }
     let mut stdout = io::stdout().lock();
-    if entries.is_empty() {
+    if entries.is_empty() && classic.is_empty() {
         writeln!(stdout, "(no comments)")?;
     }
     for entry in &entries {
@@ -1245,6 +1262,136 @@ pub fn comment_list(file: &Path, as_json: bool) -> Result<()> {
                 .unwrap_or("open"),
             entry.text.replace('\n', " ")
         )?;
+    }
+    for entry in &classic {
+        writeln!(
+            stdout,
+            "{}\t{}\t{}\tclassic\t{}",
+            entry.slide,
+            entry.id,
+            entry.author,
+            entry.text.replace('\n', " ")
+        )?;
+    }
+    Ok(())
+}
+
+struct ClassicEntry {
+    slide: usize,
+    id: String,
+    parent_id: Option<String>,
+    author: String,
+    initials: String,
+    date: Option<String>,
+    text: String,
+}
+
+/// The id a classic comment is listed by: `classic:<author id>:<idx>`.
+fn classic_id(author_id: u32, idx: u32) -> String {
+    format!("classic:{author_id}:{idx}")
+}
+
+fn classic_comment_entries(presentation: &Presentation) -> Result<Vec<ClassicEntry>> {
+    let authors = presentation.classic_comment_authors()?;
+    let mut entries = Vec::new();
+    for slide in 0..presentation.len() {
+        for comment in presentation.classic_comments(slide)? {
+            let author = authors.iter().find(|author| author.id == comment.author_id);
+            entries.push(ClassicEntry {
+                slide: slide + 1,
+                id: classic_id(comment.author_id, comment.idx),
+                parent_id: comment
+                    .parent
+                    .map(|(author_id, idx)| classic_id(author_id, idx)),
+                author: author.map_or_else(String::new, |author| author.name.clone()),
+                initials: author.map_or_else(String::new, |author| author.initials.clone()),
+                date: comment.date,
+                text: comment.text,
+            });
+        }
+    }
+    Ok(entries)
+}
+
+/// Converts every modern comment to a classic one and publishes the
+/// complete presentation atomically.
+pub fn comment_convert_classic(file: &Path, output: &Path, as_json: bool) -> Result<()> {
+    ensure_output_paths_available(&[output.to_path_buf()])?;
+    let mut presentation = open_presentation(file)?;
+    let converted = presentation.convert_comments_to_classic()?;
+    publish_presentation(&presentation, output)?;
+    if as_json {
+        let records = converted
+            .iter()
+            .map(|comment| {
+                json!({
+                    "slide": comment.slide + 1,
+                    "id": comment.id,
+                    "parent_id": comment.parent_id,
+                    "classic_id": classic_id(comment.author_id, comment.idx),
+                    "losses": comment.losses.iter().map(|loss| json!({
+                        "kind": loss.kind(),
+                        "message": loss.to_string(),
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect::<Vec<_>>();
+        return mutation_record(true, "convert", json!({ "converted": records }), output);
+    }
+    let mut stdout = io::stdout().lock();
+    writeln!(
+        stdout,
+        "Converted {} comment(s) to classic",
+        converted.len()
+    )?;
+    for comment in &converted {
+        for loss in &comment.losses {
+            writeln!(
+                stdout,
+                "slide {}: {}: {loss}",
+                comment.slide + 1,
+                comment.id
+            )?;
+        }
+    }
+    writeln!(stdout, "Written to {}", output.display())?;
+    Ok(())
+}
+
+/// Lists what the target application drops or shows differently.
+pub fn check(file: &Path, target: &str, as_json: bool) -> Result<()> {
+    let target =
+        CompatibilityTarget::from_name(target).ok_or_else(|| format!("unknown target {target}"))?;
+    let presentation = open_presentation(file)?;
+    let items = presentation.compatibility_report(target)?;
+    if as_json {
+        let records = items
+            .iter()
+            .map(|item| {
+                json!({
+                    "kind": item.kind.name(),
+                    "slide": item.slide.map(|slide| slide + 1),
+                    "part": item.part,
+                    "shape_id": item.shape_id,
+                    "shape_name": item.shape_name,
+                    "count": item.count,
+                    "message": item.message(),
+                    "hint": item.hint(),
+                })
+            })
+            .collect::<Vec<_>>();
+        return print_json(json!({
+            "file": file.display().to_string(),
+            "target": target.name(),
+            "items": records,
+        }));
+    }
+    let mut stdout = io::stdout().lock();
+    if items.is_empty() {
+        writeln!(stdout, "(nothing {} shows differently)", target.name())?;
+    }
+    for item in &items {
+        writeln!(stdout, "{item}")?;
     }
     Ok(())
 }

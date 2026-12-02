@@ -127,6 +127,101 @@ impl PyComment {
 
 /// One issue `Presentation::validate` reports, with the snake_case variant
 /// name and the line `oxoffice pptx validate` prints for it.
+/// One classic comment (PowerPoint 2007 to 2019, Google Slides), read only.
+#[pyclass(name = "ClassicComment", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyClassicComment {
+    /// The classic author id and `idx` that identify the comment.
+    pub author_id: u32,
+    pub idx: u32,
+    pub author: String,
+    pub initials: String,
+    /// The `dt` attribute as written, when present.
+    pub date: Option<String>,
+    pub text: String,
+    /// The author id and `idx` of the comment this one replies to.
+    pub parent: Option<(u32, u32)>,
+}
+
+/// One modern comment or reply converted to a classic comment.
+#[pyclass(name = "ConvertedComment", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyConvertedComment {
+    /// Zero-based slide index.
+    pub slide: usize,
+    /// The modern comment or reply id.
+    pub id: String,
+    /// The modern thread id, for a reply.
+    pub parent_id: Option<String>,
+    /// The classic author id and `idx` the comment took.
+    pub author_id: u32,
+    pub idx: u32,
+    /// What it lost: `resolved_state`, `shape_anchor`, `text_range_anchor`.
+    pub losses: Vec<&'static str>,
+    /// One sentence per loss, in the same order.
+    pub loss_messages: Vec<String>,
+}
+
+impl From<&oxoffice_pptx::ConvertedComment> for PyConvertedComment {
+    fn from(comment: &oxoffice_pptx::ConvertedComment) -> Self {
+        Self {
+            slide: comment.slide,
+            id: comment.id.clone(),
+            parent_id: comment.parent_id.clone(),
+            author_id: comment.author_id,
+            idx: comment.idx,
+            losses: comment.losses.iter().map(|loss| loss.kind()).collect(),
+            loss_messages: comment.losses.iter().map(ToString::to_string).collect(),
+        }
+    }
+}
+
+/// One thing another application drops or shows differently in a deck.
+#[pyclass(name = "CompatibilityItem", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyCompatibilityItem {
+    pub target: &'static str,
+    /// `modern_comments`, `equation_as_picture`, `equation_dropped`,
+    /// `soft_edges`, `glow` or `artistic_effect`.
+    pub kind: &'static str,
+    /// The part that holds it: a slide, a layout or a master.
+    pub part: String,
+    /// The zero-based slide index, when the part is a slide.
+    pub slide: Option<usize>,
+    pub shape_id: Option<u32>,
+    pub shape_name: Option<String>,
+    /// How many: the modern comments and replies of a slide, else 1.
+    pub count: usize,
+    pub message: String,
+    pub hint: &'static str,
+}
+
+impl From<&oxoffice_pptx::CompatibilityItem> for PyCompatibilityItem {
+    fn from(item: &oxoffice_pptx::CompatibilityItem) -> Self {
+        Self {
+            target: item.target.name(),
+            kind: item.kind.name(),
+            part: item.part.clone(),
+            slide: item.slide,
+            shape_id: item.shape_id,
+            shape_name: item.shape_name.clone(),
+            count: item.count,
+            message: item.message(),
+            hint: item.hint(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyCompatibilityItem {
+    fn __repr__(&self) -> String {
+        format!(
+            "CompatibilityItem(kind={:?}, part={:?}, shape_id={:?}, message={:?})",
+            self.kind, self.part, self.shape_id, self.message
+        )
+    }
+}
+
 #[pyclass(name = "ValidationIssue", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyValidationIssue {
@@ -1916,6 +2011,57 @@ impl PyPresentation {
             expect,
             "Presentation.replace_text",
         )
+    }
+
+    /// Converts every modern comment to a classic one, for Google Slides and
+    /// PowerPoint 2019 and earlier, which show classic comments only.
+    /// `format` must be `"classic"`. Returns each converted comment with
+    /// what it lost.
+    #[pyo3(signature = (format))]
+    fn convert_comments<'py>(
+        &mut self,
+        py: Python<'py>,
+        format: &str,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        if format != "classic" {
+            return Err(PyValueError::new_err(format!(
+                "comments convert to \"classic\" only, not {format:?}"
+            )));
+        }
+        let mut candidate = self.inner.clone();
+        let converted = candidate
+            .convert_comments_to_classic()
+            .map_err(|error| pptx_to_pyerr(py, error))?;
+        let survivors = self.unchanged_owners()?;
+        let prepared = self.prepare_owners(
+            &candidate,
+            "Presentation.convert_comments",
+            &survivors,
+            false,
+            false,
+            false,
+        )?;
+        self.publish_owners(candidate, prepared)?;
+        PyTuple::new(py, converted.iter().map(PyConvertedComment::from))
+    }
+
+    /// Returns what `target` (`"google-slides"`) drops or shows differently
+    /// in this deck: slides first, then layouts and masters.
+    fn compatibility_report<'py>(
+        &self,
+        py: Python<'py>,
+        target: &str,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let target = oxoffice_pptx::CompatibilityTarget::from_name(target).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown target {target:?}; expected \"google-slides\""
+            ))
+        })?;
+        let items = self
+            .inner
+            .compatibility_report(target)
+            .map_err(|error| pptx_to_pyerr(py, error))?;
+        PyTuple::new(py, items.iter().map(PyCompatibilityItem::from))
     }
 
     /// Returns every package and PresentationML invariant violation.

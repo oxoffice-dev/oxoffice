@@ -21,6 +21,17 @@ const DRAWING_COMMAND_NS: &str = "http://schemas.microsoft.com/office/drawing/20
 pub type Result<T> = std::result::Result<T, OxmlError>;
 type RawAttributes = Vec<u8>;
 
+/// What a modern comment is anchored to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommentAnchorKind {
+    /// The slide, or an anchor oxoffice does not tell apart.
+    Slide,
+    /// A shape.
+    Shape,
+    /// A range of a shape's text.
+    TextRange,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommentAuthor {
     pub id: String,
@@ -283,6 +294,45 @@ impl Comment {
     /// The preserved anchor element, including its namespace declarations.
     pub fn anchor_xml(&self) -> &[u8] {
         &self.anchor
+    }
+
+    /// What the comment is anchored to: a shape (`ac:deMkLst`), a range of
+    /// a shape's text (`ac:txMkLst`), or the slide (anything else).
+    pub fn anchor_kind(&self) -> CommentAnchorKind {
+        let mut reader = Reader::from_reader(self.anchor.as_slice());
+        match reader.read_event() {
+            Ok(Event::Start(start) | Event::Empty(start)) => {
+                match local_name(start.name().as_ref()) {
+                    b"deMkLst" => CommentAnchorKind::Shape,
+                    b"txMkLst" => CommentAnchorKind::TextRange,
+                    _ => CommentAnchorKind::Slide,
+                }
+            }
+            _ => CommentAnchorKind::Slide,
+        }
+    }
+
+    /// The comment's `p188:pos` in EMU, when it has one that parses.
+    pub fn position_emu(&self) -> Option<(i64, i64)> {
+        let raw = self.position.as_deref()?;
+        let mut reader = Reader::from_reader(raw);
+        let (Event::Start(start) | Event::Empty(start)) = reader.read_event().ok()? else {
+            return None;
+        };
+        let mut x = None;
+        let mut y = None;
+        for attribute in start.attributes().flatten() {
+            let value = std::str::from_utf8(&attribute.value)
+                .ok()?
+                .parse::<i64>()
+                .ok();
+            match attribute.key.as_ref() {
+                b"x" => x = value,
+                b"y" => y = value,
+                _ => {}
+            }
+        }
+        Some((x?, y?))
     }
 
     /// Anchors this comment to a drawing element, or to a range of its text.
@@ -1869,7 +1919,7 @@ fn write_start_with_raw<W: Write>(
     Ok(())
 }
 
-fn local_name(name: &[u8]) -> &[u8] {
+pub(crate) fn local_name(name: &[u8]) -> &[u8] {
     name.rsplit(|byte| *byte == b':').next().unwrap_or(name)
 }
 
@@ -1881,19 +1931,19 @@ fn invalid(message: String) -> OxmlError {
     OxmlError::InvalidValue(message)
 }
 
-const P15_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2012/main";
+pub(crate) const P15_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2012/main";
 
 #[derive(Clone)]
-struct ClassicElement {
-    start: usize,
-    end: usize,
-    attributes: HashMap<String, (String, std::ops::Range<usize>)>,
+pub(crate) struct ClassicElement {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) attributes: HashMap<String, (String, std::ops::Range<usize>)>,
     namespaces: NamespaceBindings,
 }
 
-struct ClassicList {
-    elements: Vec<ClassicElement>,
-    insert_at: usize,
+pub(crate) struct ClassicList {
+    pub(crate) elements: Vec<ClassicElement>,
+    pub(crate) insert_at: usize,
 }
 
 #[derive(Eq, PartialEq)]
@@ -2170,7 +2220,7 @@ pub fn import_classic_comments(
     })
 }
 
-fn classic_parent_identity(parent: &ClassicElement) -> Result<Option<(u32, u32)>> {
+pub(crate) fn classic_parent_identity(parent: &ClassicElement) -> Result<Option<(u32, u32)>> {
     match (
         parent.attributes.contains_key("authorId"),
         parent.attributes.contains_key("idx"),
@@ -2184,7 +2234,7 @@ fn classic_parent_identity(parent: &ClassicElement) -> Result<Option<(u32, u32)>
     }
 }
 
-fn classic_number(element: &ClassicElement, name: &str) -> Result<u32> {
+pub(crate) fn classic_number(element: &ClassicElement, name: &str) -> Result<u32> {
     element
         .attributes
         .get(name)
@@ -2194,7 +2244,7 @@ fn classic_number(element: &ClassicElement, name: &str) -> Result<u32> {
         .map_err(|_| invalid(format!("classic {name} is not an unsigned integer")))
 }
 
-fn classic_change(
+pub(crate) fn classic_change(
     element: &ClassicElement,
     name: &str,
     value: u32,
@@ -2208,7 +2258,7 @@ fn classic_change(
     Ok(())
 }
 
-fn classic_apply(
+pub(crate) fn classic_apply(
     xml: &[u8],
     mut changes: Vec<(std::ops::Range<usize>, Vec<u8>)>,
 ) -> Result<Vec<u8>> {
@@ -2247,11 +2297,11 @@ fn classic_identity(xml: &[u8], element: &ClassicElement) -> Result<ClassicIdent
     })
 }
 
-fn classic_list(xml: &[u8], root: &[u8], child: &[u8]) -> Result<ClassicList> {
+pub(crate) fn classic_list(xml: &[u8], root: &[u8], child: &[u8]) -> Result<ClassicList> {
     classic_elements(xml, Some(root), P_NS, child, true)
 }
 
-fn classic_parent_references(xml: &[u8]) -> Result<Vec<ClassicElement>> {
+pub(crate) fn classic_parent_references(xml: &[u8]) -> Result<Vec<ClassicElement>> {
     Ok(classic_elements(xml, Some(b"cmLst"), P15_NS, b"parentCm", false)?.elements)
 }
 
@@ -2283,12 +2333,27 @@ fn classic_elements(
                     if seen_root
                         || root.is_some_and(|root| local_name(start.name().as_ref()) != root)
                         || scope.element_uri(start.name().as_ref()) != Some(P_NS)
-                        || empty
                     {
                         return Err(invalid("invalid classic comment list root".into()));
                     }
                     seen_root = true;
                     insert_at = reader.buffer_position() as usize;
+                    if empty {
+                        // The reader gives `<p:cmLst ...></p:cmLst>` as an
+                        // empty element: a list holds nothing yet, and a
+                        // child goes before its end tag. A self-closed root
+                        // has no place for one.
+                        let raw = &xml[before..insert_at];
+                        if raw.ends_with(b"/>") {
+                            return Err(invalid("invalid classic comment list root".into()));
+                        }
+                        insert_at =
+                            before
+                                + raw.windows(2).rposition(|pair| pair == b"</").ok_or_else(
+                                    || invalid("classic comment list root has no end tag".into()),
+                                )?;
+                        continue;
+                    }
                 }
                 let parent_path = path.len() == 5
                     && path[0].0.as_deref() == Some(P_NS)

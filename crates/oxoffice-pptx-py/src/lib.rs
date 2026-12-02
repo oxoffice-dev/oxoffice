@@ -191,6 +191,9 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyComment>()?;
     module.add_class::<PyCommentReply>()?;
     module.add_class::<PyValidationIssue>()?;
+    module.add_class::<presentation::PyClassicComment>()?;
+    module.add_class::<presentation::PyConvertedComment>()?;
+    module.add_class::<presentation::PyCompatibilityItem>()?;
     slide::register(module)?;
     shape::register(module)?;
     dml::register(module)?;

@@ -8,7 +8,8 @@ use std::sync::OnceLock;
 use oxoffice_opc::OpcPackage;
 use oxoffice_opc::relationship::rel_types;
 use oxoffice_pptx::{
-    Comment, CommentAuthor, CommentReply, Emu, Error, Presentation, ValidationIssue,
+    Comment, CommentAuthor, CommentConversionLoss, CommentReply, Emu, Error, Presentation,
+    ValidationIssue,
 };
 
 use crate::support::{corpus_deck, new_deck, reopen};
@@ -1165,4 +1166,236 @@ fn comments_stay_with_their_slide_through_a_reorder() {
     assert_eq!(comment_texts(&reopened, 0), ["On the end"]);
     assert_eq!(comment_texts(&reopened, 1), ["On the title"]);
     assert!(reopened.comments(2).is_none());
+}
+
+// Converting modern comments to classic ones, for Google Slides.
+
+/// The corpus deck with, on its Highlights slide (index 1), a thread with a
+/// reply, a resolved comment and comments anchored on the body and on a span
+/// of its text, by Ada and by Grace.
+fn deck_with_modern_threads() -> Presentation {
+    let mut prs = corpus_deck("powerpoint/deck.pptx");
+    let body = prs
+        .slide(1)
+        .unwrap()
+        .shapes()
+        .find(|shape| {
+            shape
+                .text()
+                .is_some_and(|text| text.starts_with("Subscription"))
+        })
+        .and_then(|shape| shape.non_visual_id())
+        .expect("the Highlights body has an id");
+    prs.add_comment_author(author(ADA, "Ada Lovelace", Some("AL")))
+        .unwrap();
+    prs.add_comment_author(author(GRACE, "Grace Hopper", None))
+        .unwrap();
+    prs.add_comment(1, comment(&guid(1), ADA, MONDAY, "Needs a source & a date"))
+        .unwrap();
+    prs.reply_to_comment(1, &guid(1), reply(&guid(2), GRACE, TUESDAY, "Added <both>"))
+        .unwrap();
+    prs.add_comment(1, comment(&guid(3), GRACE, MONDAY, "Old remark"))
+        .unwrap();
+    prs.resolve_comment(1, &guid(3)).unwrap();
+    prs.add_comment_at_shape(1, comment(&guid(4), ADA, MONDAY, "Whole list"), body, None)
+        .unwrap();
+    prs.add_comment_at_shape(
+        1,
+        comment(&guid(5), ADA, MONDAY, "Which plans?"),
+        body,
+        Some((0, 12)),
+    )
+    .unwrap();
+    prs
+}
+
+#[test]
+fn converting_comments_writes_classic_ones_and_removes_every_modern_part() {
+    let mut prs = deck_with_modern_threads();
+    let modern_part = {
+        let package = package_of(&prs);
+        let relationship = package
+            .get_part_rels("/ppt/slides/slide2.xml")
+            .and_then(|relationships| relationships.get_by_type(rel_types::POWERPOINT_COMMENTS))
+            .expect("the slide relates to its modern comments")
+            .clone();
+        OpcPackage::resolve_rel_target("/ppt/slides/slide2.xml", &relationship.target)
+    };
+
+    let converted = prs.convert_comments_to_classic().unwrap();
+
+    let summary = converted
+        .iter()
+        .map(|comment| {
+            (
+                comment.slide,
+                comment.id.clone(),
+                comment.parent_id.clone(),
+                comment.losses.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        summary,
+        [
+            (1, guid(1), None, vec![]),
+            (1, guid(2), Some(guid(1)), vec![]),
+            (1, guid(3), None, vec![CommentConversionLoss::ResolvedState]),
+            (1, guid(4), None, vec![CommentConversionLoss::ShapeAnchor]),
+            (
+                1,
+                guid(5),
+                None,
+                vec![CommentConversionLoss::TextRangeAnchor]
+            ),
+        ]
+    );
+    let reopened = reopen(&prs);
+    assert!(reopened.comments(1).is_none());
+    assert!(reopened.comment_authors().is_empty());
+    let authors = reopened.classic_comment_authors().unwrap();
+    let names = authors
+        .iter()
+        .map(|author| {
+            (
+                author.name.as_str(),
+                author.initials.as_str(),
+                author.last_idx,
+            )
+        })
+        .collect::<Vec<_>>();
+    // Grace has no initials in the modern list: they are made from her name.
+    assert_eq!(
+        names,
+        [("Ada Lovelace", "AL", 3), ("Grace Hopper", "GH", 2)]
+    );
+    let ada = authors[0].id;
+    let grace = authors[1].id;
+    let classic = reopened.classic_comments(1).unwrap();
+    let read = classic
+        .iter()
+        .map(|comment| {
+            (
+                comment.author_id,
+                comment.idx,
+                comment.text.as_str(),
+                comment.parent,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        read,
+        [
+            (ada, 1, "Needs a source & a date", None),
+            (grace, 1, "Added <both>", Some((ada, 1))),
+            (grace, 2, "Old remark", None),
+            (ada, 2, "Whole list", None),
+            (ada, 3, "Which plans?", None),
+        ]
+    );
+    assert_eq!(classic[1].date.as_deref(), Some(TUESDAY));
+    assert_eq!((converted[1].author_id, converted[1].idx), (grace, 1));
+
+    // Nothing modern is left: parts, relationships, overrides, the slide's
+    // commentRel extension.
+    let package = package_of(&reopened);
+    assert!(package.get_part(&modern_part).is_none());
+    assert!(package.get_part("/ppt/authors.xml").is_none());
+    for (owner, kind) in [
+        ("/ppt/slides/slide2.xml", rel_types::POWERPOINT_COMMENTS),
+        ("/ppt/presentation.xml", rel_types::POWERPOINT_AUTHORS),
+    ] {
+        assert!(
+            package
+                .get_part_rels(owner)
+                .is_none_or(|relationships| relationships.get_by_type(kind).is_none()),
+            "{owner} still relates to {kind}"
+        );
+    }
+    assert!(
+        package.content_types.content_type_for(&modern_part)
+            != Some("application/vnd.ms-powerpoint.comments+xml")
+    );
+    let slide = part_xml(&reopened, "/ppt/slides/slide2.xml");
+    assert!(!slide.contains("commentRel"), "{slide}");
+    assert!(reopened.validate().is_empty(), "{:?}", reopened.validate());
+
+    // Converting again changes nothing.
+    let mut again = reopened.clone();
+    assert!(again.convert_comments_to_classic().unwrap().is_empty());
+    assert_eq!(again.classic_comments(1).unwrap(), classic);
+}
+
+#[test]
+fn converted_comments_join_the_slide_classic_part_and_its_authors() {
+    let mut prs = with_legacy_comment(&blank_deck(2));
+    prs.add_comment_author(author(ADA, "Ada Lovelace", Some("AL")))
+        .unwrap();
+    prs.add_comment_author(author(GRACE, "Grace Hopper", Some("GH")))
+        .unwrap();
+    prs.add_comment(0, comment(&guid(1), GRACE, MONDAY, "Modern remark"))
+        .unwrap();
+    prs.add_comment(1, comment(&guid(2), ADA, MONDAY, "On the second slide"))
+        .unwrap();
+
+    prs.convert_comments_to_classic().unwrap();
+
+    let reopened = reopen(&prs);
+    // Grace Hopper (GH) is the classic author 1 already: her converted
+    // comment takes her next index, in the slide's existing part.
+    let first = reopened.classic_comments(0).unwrap();
+    let texts = first
+        .iter()
+        .map(|comment| (comment.author_id, comment.idx, comment.text.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        texts,
+        [
+            (1, 1, "Legacy remark on the opening slide"),
+            (1, 2, "Modern remark")
+        ]
+    );
+    let second = reopened.classic_comments(1).unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].text, "On the second slide");
+    let authors = reopened.classic_comment_authors().unwrap();
+    assert_eq!(authors.len(), 2);
+    assert_eq!((authors[0].id, authors[0].last_idx), (1, 2));
+    assert_eq!(authors[1].name, "Ada Lovelace");
+    assert_eq!(second[0].author_id, authors[1].id);
+    assert_eq!(
+        parts_under(&reopened, "ppt/comments/").len(),
+        2,
+        "one classic part per slide"
+    );
+    assert!(reopened.validate().is_empty(), "{:?}", reopened.validate());
+}
+
+#[test]
+fn a_converted_deck_duplicates_and_imports_its_classic_comments() {
+    let mut prs = deck_with_modern_threads();
+    prs.convert_comments_to_classic().unwrap();
+
+    let mut duplicated = reopen(&prs);
+    duplicated.duplicate_slide(1).unwrap();
+    let reopened = reopen(&duplicated);
+    let copy = reopened.classic_comments(2).unwrap();
+    assert_eq!(copy.len(), 5);
+    // The copied reply still names its copied thread.
+    assert_eq!(copy[1].parent, Some((copy[0].author_id, copy[0].idx)));
+    assert!(reopened.validate().is_empty(), "{:?}", reopened.validate());
+
+    let mut destination = blank_deck(1);
+    destination
+        .import_slide(&reopen(&prs), 1, None, None)
+        .unwrap();
+    let imported = reopen(&destination);
+    let comments = imported.classic_comments(1).unwrap();
+    assert_eq!(comments.len(), 5);
+    assert_eq!(comments[1].text, "Added <both>");
+    assert_eq!(
+        comments[1].parent,
+        Some((comments[0].author_id, comments[0].idx))
+    );
+    assert!(imported.validate().is_empty(), "{:?}", imported.validate());
 }

@@ -182,7 +182,8 @@ grows.
 | Charts | ✅ | ✅ | ✅ | new data keeps the series formatting |
 | Pictures | ✅ | ✅ | ✅ | a replaced picture keeps its frame and crop |
 | Speaker notes | ✅ | ✅ | ✅ | notes pages and handouts as PDF |
-| Comments and replies | ✅ | ✅ | ✅ | modern comments, on a slide or a shape |
+| Comments and replies | ✅ | ✅ | ✅ | modern comments, on a slide or a shape; converted to classic ones for Google Slides and PowerPoint 2019, which show only those, and classic ones read |
+| Google Slides check | ✅ | — | — | lists what Google Slides drops or shows differently, each item checked there: modern comments, equations, soft edges, glow, artistic effects |
 | Themes, masters and layouts | ✅ | ✅ | ✅ | theme colours and fonts, a theme taken from another deck |
 | Merging decks | — | ✅ | — | slides imported onto a layout of the deck, or with their own formatting and their notes |
 | Rendering and conversions | ✅ | — | ✅ | from ODP; to PDF and PDF/A, PNG and JPEG slides, HTML, Markdown and ODP |

@@ -92,6 +92,12 @@ use oxoffice_pptx_layout::{
     ResolvedSlide, ResolvedSlideTextDirections, ScopedChartResources, ScopedHyperlinkTargets,
     ScopedMediaFailures, ScopedMediaIds,
 };
+pub use oxoffice_pptx_oxml::classic_comments::{ClassicAuthor, ClassicComment};
+use oxoffice_pptx_oxml::classic_comments::{
+    EMU_PER_CLASSIC_POSITION_UNIT, NewClassicComment, append_classic_comments,
+    read_classic_authors, read_classic_comments,
+};
+use oxoffice_pptx_oxml::comments::CommentAnchorKind;
 pub use oxoffice_pptx_oxml::comments::{Comment, CommentAuthor, CommentReply};
 use oxoffice_pptx_oxml::comments::{
     CommentAuthorList, CommentList, append_classic_comment_dependency,
@@ -308,7 +314,18 @@ pub use text::{
     ReplacementCountMismatch, TextParagraphMut, TextParagraphRef, TextRunMut, TextRunRef,
 };
 
+/// The presentation's relationship to its classic comment authors.
+const CLASSIC_COMMENT_AUTHORS_RELATIONSHIP: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors";
+const CLASSIC_COMMENTS_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.comments+xml";
+const CLASSIC_COMMENT_AUTHORS_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml";
+
 mod comments;
+mod compatibility;
+pub use comments::{CommentConversionLoss, ConvertedComment};
+pub use compatibility::{CompatibilityItem, CompatibilityKind, CompatibilityTarget};
 
 mod hyperlinks;
 

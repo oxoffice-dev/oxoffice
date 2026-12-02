@@ -277,6 +277,29 @@ control around it). Later fixes to the file can be scripted: open it,
   French by Word (`Titre1` for `Heading1`, `TM1`, `En-ttedetabledesmatires`,
   `Lienhypertexte`).
 
+## Opened in Google Slides
+
+What Google Slides drops or shows differently, which
+`compatibility_report` (CLI `pptx check --target google-slides`) lists.
+[`generate/google_slides_probe.py`](generate/google_slides_probe.py) writes
+a probe deck; it was uploaded to Google Drive with conversion to Google
+Slides on 2026-12-02, then exported as PDF and as `.pptx`. No file of it is
+kept: the export holds the account's data, and the findings are these.
+
+| Item | Google Slides |
+|---|---|
+| Modern comments, a reply, a resolved one | dropped, none in the export |
+| Classic comments, a reply through `p15:threadingInfo` | kept, every one written back as a comment of the owner with the author's name appended to the text (`-Classic Author`), the position ignored |
+| EMF and WMF pictures | shown, written back as PNG |
+| An equation in `mc:AlternateContent` with a fallback picture | the fallback picture |
+| An equation without a fallback, a bare `a14:m` | nothing |
+| Soft edges, glow, on a picture or a shape | dropped |
+| An artistic effect (`a14:imgEffect`) | dropped, the plain picture |
+| Reflection, outer shadow | kept |
+
+A deck whose modern comments `convert_comments_to_classic` turned into
+classic ones, uploaded the same day, kept all of them.
+
 ## Written in Google Docs
 
 ```bash

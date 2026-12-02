@@ -552,6 +552,101 @@ impl CT_Slide {
         *self = Self::from_xml(&rewritten)?;
         Ok(())
     }
+
+    /// Removes the modern-comment extension, and the extension list when it
+    /// held nothing else. Returns whether there was one.
+    pub fn remove_modern_comment_relationship(&mut self) -> Result<bool> {
+        let xml = self.to_xml()?;
+        let Some((list, extensions, comment)) = find_modern_comment_extension(&xml)? else {
+            return Ok(false);
+        };
+        let removed = if extensions == 1 { list } else { comment };
+        let mut rewritten = Vec::with_capacity(xml.len());
+        rewritten.extend_from_slice(&xml[..removed.start]);
+        rewritten.extend_from_slice(&xml[removed.end..]);
+        *self = Self::from_xml(&rewritten)?;
+        Ok(true)
+    }
+}
+
+/// The root `p:extLst` span, its count of `p:ext` children and the span of
+/// the modern-comment one, when the slide has it.
+type ExtensionSpans = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
+
+fn find_modern_comment_extension(xml: &[u8]) -> Result<Option<ExtensionSpans>> {
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut scopes = vec![NamespaceBindings::default()];
+    let mut depth = 0usize;
+    let mut list_start = None;
+    let mut extension: Option<(usize, bool)> = None;
+    let mut extensions = 0usize;
+    let mut comment = None;
+    loop {
+        let event_start = reader.buffer_position() as usize;
+        match reader.read_event_into(&mut buffer)? {
+            Event::Start(element) => {
+                let scope = scopes
+                    .last()
+                    .ok_or_else(|| {
+                        OxmlError::InvalidValue("missing extension namespace scope".to_owned())
+                    })?
+                    .with_start(&element)?;
+                depth += 1;
+                let is_p = scope.element_uri(element.name().as_ref()) == Some(P_NS);
+                let qualified = element.name();
+                let name = local_name(qualified.as_ref());
+                if depth == 2 && is_p && name == b"extLst" {
+                    list_start = Some(event_start);
+                } else if depth == 3 && list_start.is_some() && is_p && name == b"ext" {
+                    extensions += 1;
+                    let is_comment =
+                        extension_uri(&element)?.as_deref() == Some(COMMENT_EXTENSION_URI);
+                    extension = Some((event_start, is_comment));
+                }
+                scopes.push(scope);
+            }
+            Event::Empty(element) => {
+                let scope = scopes
+                    .last()
+                    .ok_or_else(|| {
+                        OxmlError::InvalidValue("missing extension namespace scope".to_owned())
+                    })?
+                    .with_start(&element)?;
+                if depth == 2
+                    && list_start.is_some()
+                    && scope.element_uri(element.name().as_ref()) == Some(P_NS)
+                    && local_name(element.name().as_ref()) == b"ext"
+                {
+                    extensions += 1;
+                }
+            }
+            Event::End(_) => {
+                let end = reader.buffer_position() as usize;
+                if depth == 3
+                    && let Some((start, is_comment)) = extension.take()
+                    && is_comment
+                {
+                    comment = Some(start..end);
+                }
+                if depth == 2
+                    && let Some(start) = list_start.take()
+                {
+                    return Ok(comment.map(|comment| (start..end, extensions, comment)));
+                }
+                if depth == 0 || scopes.len() == 1 {
+                    return Err(OxmlError::InvalidValue(
+                        "slide XML has an unmatched closing tag".to_owned(),
+                    ));
+                }
+                depth -= 1;
+                scopes.pop();
+            }
+            Event::Eof => return Ok(None),
+            _ => {}
+        }
+        buffer.clear();
+    }
 }
 
 fn contains_presentationml_placeholder(xml: &[u8]) -> Result<bool> {

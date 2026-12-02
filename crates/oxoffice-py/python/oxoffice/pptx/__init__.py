@@ -46,6 +46,7 @@ from ._native import FontEmbeddingLicense, EmbeddedFont, EmbeddedFontFace, Embed
 from ._native import Element, Comment, CommentAuthor, CommentReply, Presentation, PresentationTextExport, CoreProperties, AppProperties, CustomProperties, CustomProperty, CustomFileTime, Section, MediaInfo, GradientStops, GradientStop
 from ._native import NotesSlide, NotesTextFrame, SlideTransition, HeaderFooter, PlaceholderFormat, SlideMaster, SlideMasterCollection, Theme, ThemeFonts, ThemeFontSet, ThemeColors, MasterTextStyles, TextStyleList
 from ._native import FitReport, FitFrameReport, FitTrial, AutofitRefreshResult, AutofitUpdate, BoundingBox, TextFrameLayout, TextLineLayout, ValidationIssue
+from ._native import ClassicComment, CompatibilityItem, ConvertedComment
 
 __all__ = [
     "Element",
@@ -81,8 +82,11 @@ __all__ = [
     "MSO_UNDERLINE",
     "PP_ALIGN",
     "PackageError",
+    "ClassicComment",
     "Comment",
     "CommentAuthor",
+    "CompatibilityItem",
+    "ConvertedComment",
     "CommentReply",
     "Presentation",
     "PresentationTextExport",
