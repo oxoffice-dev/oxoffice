@@ -2,8 +2,8 @@
   "id": "docx-edit-cost-grows",
   "format": "docx",
   "area": "performance",
-  "title": "Edits of a paragraph or a run inside a table cell cost more as the document grows",
-  "symptom": "Run.text, Run.bold, Paragraph.text or Paragraph.add_run on the content of a table cell read every table cell of the body: seconds per call in a document of a few hundred paragraphs and twenty tables; Cell.text and the other cell and table calls cost their table alone",
+  "title": "In some documents, edits of a paragraph or a run inside a table cell cost more as the document grows",
+  "symptom": "Run.text, Run.bold, Paragraph.text or Paragraph.add_run on the content of a table cell take milliseconds in most documents, but up to seconds in a long one where an element of the body, such as a content control, declares its own XML namespace; Cell.text and the other cell and table calls cost their table alone",
   "workaround": "set the whole cell with Cell.text, or write its XML with Cell.replace_xml",
   "issue": 862
 }
