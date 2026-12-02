@@ -18,7 +18,7 @@ pub(super) fn line_setup(
     let &ParagraphProperties {
         ref effective_ppr,
         base_direction,
-        grid_line_pitch_pt,
+        section_line_pitch_pt,
         ..
     } = &ctx.properties;
 
@@ -71,7 +71,7 @@ pub(super) fn line_setup(
     // An exact `w:lineRule` is an author's absolute height and stays off the
     // grid, which is what Word does with the two together.
     let grid_line_pitch_pt =
-        grid_line_pitch_pt.filter(|_| effective_ppr.line_rule.as_deref() != Some("exact"));
+        section_line_pitch_pt.filter(|_| effective_ppr.line_rule.as_deref() != Some("exact"));
     LineSetup {
         layout_direction,
         right_to_left,

@@ -60,7 +60,7 @@ pub(super) fn resolve_properties(
         .filter(|grid| grid.grid_type.is_some_and(ST_DocGrid::snaps_characters))
         .and_then(|grid| grid.char_space)
         .map_or(0.0, |space| oxoffice_docx_oxml::units::Twips(space).to_pt());
-    let grid_line_pitch_pt = doc_grid
+    let section_line_pitch_pt = doc_grid
         .filter(|grid| grid.grid_type.is_some_and(ST_DocGrid::snaps_lines))
         .and_then(|grid| grid.line_pitch)
         .map(|pitch| pitch.to_pt())
@@ -80,7 +80,7 @@ pub(super) fn resolve_properties(
         base_direction,
         automatic_hyphenation,
         grid_char_space_pt,
-        grid_line_pitch_pt,
+        section_line_pitch_pt,
         shading,
         automatic_color,
         toc_paragraph,
