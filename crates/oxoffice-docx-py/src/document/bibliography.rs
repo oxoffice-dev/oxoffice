@@ -754,6 +754,70 @@ impl PyDocument {
         tags: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let options = bibliography_options(style, locale, locale_filter, tags)?;
+        let direct_slot = if !self.inner.tracks_changes() {
+            if let Ok(item) = destination.cast::<PyStoryItem>() {
+                let item = item.borrow();
+                if item.binding.is_some() && item.story.kind == "body" && item.index_path.len() == 1
+                {
+                    if let Some(location) = self.in_place_location(py, &item)?
+                        && let Some(block) = self.story_item_block(py, &location)?
+                        && block.item_index == 0
+                        && matches!(
+                            (
+                                self.inner.body_children().get(block.slot),
+                                location.item_kind()
+                            ),
+                            (
+                                Some(oxoffice_docx_oxml::BodyContent::Paragraph(_)),
+                                oxoffice_docx::StoryItemKind::Paragraph
+                            ) | (
+                                Some(oxoffice_docx_oxml::BodyContent::Table(_)),
+                                oxoffice_docx::StoryItemKind::Table
+                            ) | (
+                                Some(oxoffice_docx_oxml::BodyContent::ContentControl(_)),
+                                oxoffice_docx::StoryItemKind::ContentControl
+                            )
+                        )
+                    {
+                        Some(block.slot)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else if let Ok(story) = destination.cast::<PyStory>() {
+                let story = story.borrow();
+                if story.binding.is_some() && story.kind == "body" && story.owner_index == 0 {
+                    self.validate_owned_story(py, &story)?;
+                    (story.part_name == self.inner.body_item_context().part_name())
+                        .then_some(self.inner.content_count())
+                } else {
+                    None
+                }
+            } else if !destination.is_instance_of::<PyBool>()
+                && destination.is_instance_of::<pyo3::types::PyInt>()
+                && let Ok(index) = destination.extract::<usize>()
+            {
+                (index <= self.inner.content_count()).then_some(index)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(dest_slot) = direct_slot
+            && self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.insert_bibliography",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    |document| document.insert_bibliography_in_body(dest_slot, &options),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         // A story item names the boundary before it, and a story its end.
         let location = if let Ok(item) = destination.cast::<PyStoryItem>() {
             self.native_location(py, &item.borrow())?

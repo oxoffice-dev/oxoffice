@@ -93,6 +93,34 @@ impl Document {
         ))
     }
 
+    /// Like [`Self::block_holds_nested_namespace_owner`], but ignores retained
+    /// owners that are self-closing Word extension SDTs (`w14:checkbox`,
+    /// `w15:repeatingSection`, `w15:repeatingSectionItem`) whose bindings
+    /// `CT_Sdt` closes directly on serialization.
+    pub(crate) fn block_holds_custom_nested_namespace_owner(
+        &self,
+        block: &BodyContent,
+    ) -> Result<bool> {
+        let Some(kept) = self.kept_main_part() else {
+            return Ok(false);
+        };
+        let Some(owners) = kept.nested_namespace_owners() else {
+            return Ok(true);
+        };
+        let names = owners
+            .iter()
+            .filter(|owner| !owner_is_self_closing_sdt_extension(owner))
+            .map(|owner| owner.local_name.as_bytes())
+            .collect::<HashSet<_>>();
+        if names.is_empty() {
+            return Ok(false);
+        }
+        Ok(xml_holds_element_named(
+            &self.document.body_item_xml(block)?,
+            &names,
+        ))
+    }
+
     /// [`Self::invalidate_layout`] after an edit that leaves the main part
     /// and the body alone (a settings or package part edit): what a save of
     /// the body answers stays.
@@ -1344,6 +1372,31 @@ impl Document {
         child: &[u8],
     ) -> Option<BodyContent> {
         super::main_part::parse_one_child(head, tail, child)
+    }
+
+    pub(crate) fn reparse_body_children(
+        head: &[u8],
+        tail: &[u8],
+        children: &[u8],
+    ) -> Option<Vec<BodyContent>> {
+        super::main_part::parse_body_children(head, tail, children)
+    }
+
+    /// Empty `<w:document><w:body>`..`</w:body></w:document>` frame carrying
+    /// the document's root attributes, namespaces, background, and final
+    /// `w:sectPr`, at O(1) cost (independent of body block count).
+    pub(crate) fn empty_body_frame(&self) -> Result<(Vec<u8>, Vec<u8>)> {
+        let frame = CT_Document {
+            body: CT_Body {
+                content: Vec::new(),
+                sect_pr: self.document.body.sect_pr.clone(),
+            },
+            extra_namespaces: self.document.extra_namespaces.clone(),
+            background_xml: self.document.background_xml.clone(),
+            background_extra_xml: self.document.background_extra_xml.clone(),
+            root_attributes: self.document.root_attributes.clone(),
+        };
+        Ok(frame.body_frame_xml()?)
     }
 
     /// Put `block` in place of the direct body block at `slot`, in place

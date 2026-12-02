@@ -209,7 +209,13 @@ impl Document {
         image_data: &[u8],
         filename: &str,
     ) -> Result<String> {
-        self.story_source_and_owner(story)?;
+        if !(story.kind == StoryKind::Body
+            && story.owner_index == 0
+            && story.part_name == self.doc_part_name
+            && story.fingerprint == 0)
+        {
+            self.story_source_and_owner(story)?;
+        }
         let owner = story.part_name.clone();
         let relationship_id = self.add_image_relationship_checked(&owner, image_data, filename)?;
         if owner == self.doc_part_name && story.kind != StoryKind::Body {
@@ -224,7 +230,13 @@ impl Document {
         story: &StoryId,
         url: &str,
     ) -> Result<String> {
-        self.story_source_and_owner(story)?;
+        if !(story.kind == StoryKind::Body
+            && story.owner_index == 0
+            && story.part_name == self.doc_part_name
+            && story.fingerprint == 0)
+        {
+            self.story_source_and_owner(story)?;
+        }
         let owner = story.part_name.clone();
         let relationship_id =
             self.add_external_relationship_checked(&owner, rel_types::HYPERLINK, url)?;
@@ -236,7 +248,13 @@ impl Document {
     }
 
     pub(crate) fn reserve_html_drawing_id(&mut self, story: &StoryId) -> Result<u32> {
-        self.story_source_and_owner(story)?;
+        if !(story.kind == StoryKind::Body
+            && story.owner_index == 0
+            && story.part_name == self.doc_part_name
+            && story.fingerprint == 0)
+        {
+            self.story_source_and_owner(story)?;
+        }
         self.identifiers.reserve_drawing_id()
     }
 

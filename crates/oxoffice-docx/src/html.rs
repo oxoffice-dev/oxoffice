@@ -413,7 +413,9 @@ pub(crate) fn project_html_fragment(
         link_targets: dom_link_targets(&dom),
         bookmark_names: HashSet::new(),
     };
-    importer.bookmark_names = importer.existing_bookmark_names();
+    if dom_has_fragment_link(&dom) {
+        importer.bookmark_names = importer.existing_bookmark_names();
+    }
     importer.record_parser_repairs()?;
     importer.record_head_resources()?;
     importer.collect_styles()?;
@@ -2986,6 +2988,15 @@ fn dom_link_targets(dom: &Html) -> HashSet<String> {
         .map(|name| bookmark_name_key(&name))
         .filter(|name| ids.contains(name))
         .collect()
+}
+
+/// Whether `dom` contains any `a[href]` link with a `#fragment` target (either
+/// targeting an id inside `dom` or an existing bookmark in the destination
+/// document).
+fn dom_has_fragment_link(dom: &Html) -> bool {
+    let links = Selector::parse("a[href]").expect("static selector");
+    dom.select(&links)
+        .any(|anchor| anchor.attr("href").and_then(link_fragment).is_some())
 }
 
 /// The name a `#name` link targets, percent-decoded: a Markdown renderer

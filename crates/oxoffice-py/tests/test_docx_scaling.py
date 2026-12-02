@@ -916,11 +916,7 @@ def documents(tmp_path_factory):
 # fix makes it flat, which the strict xfail reports as an XPASS.
 GROWING = {
     "Cell.add_paragraph", "Cell.add_picture", "Cell.add_table", "Cell.merge", "Cell.replace_text", "Cell.replace_xml",
-    "Cell.split", "Cell.text", "Document.clone_content",
-    "Document.clone_content_control", "Document.import_fragment", "Document.insert_bibliography",
-    "Document.insert_content", "Document.insert_content_control", "Document.insert_document", "Document.insert_html",
-    "Document.move_content_control", "Document.remove_content_control",
-    "Document.repeat_content_control", "Document.unwrap_content_control",
+    "Cell.split", "Cell.text",
     "Table.add_row", "Table.clone_row", "Table.delete_column", "Table.insert_column",
     "Table.remove_row", "Table.replace_xml", "Table.set_cell_grid_span",
 }

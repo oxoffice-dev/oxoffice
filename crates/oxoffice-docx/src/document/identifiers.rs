@@ -1334,6 +1334,17 @@ impl DocumentIdentifiers {
         }
     }
 
+    /// Take content control ids that content about to be written keeps or
+    /// allocates via `BodyIdentityState`, so subsequent in-place reservations
+    /// never collide with them.
+    pub(crate) fn hold_kept_content_control_ids(&mut self, control_ids: &[i32]) {
+        for &id in control_ids {
+            if self.content_control_ids.insert(id) {
+                self.record(|| Reservation::ContentControlId(id));
+            }
+        }
+    }
+
     /// The smallest bookmark id from 0 that no bookmark and no tracked
     /// change holds: Word numbers bookmarks, comments and revisions in one
     /// sequence.
@@ -1773,8 +1784,11 @@ impl DocumentIdentifiers {
     }
 
     pub(crate) fn preserve_fragment_part(&mut self, part_name: &str) {
-        self.preserved_part_names
-            .insert(part_name_identity(part_name));
+        let identity = part_name_identity(part_name);
+        if !self.preserved_part_names.contains(&identity) {
+            self.record(|| Reservation::PreservedPartName(identity.clone()));
+            self.preserved_part_names.insert(identity);
+        }
     }
 
     /// Hold a part name the package graph names, as preserved when it is new.

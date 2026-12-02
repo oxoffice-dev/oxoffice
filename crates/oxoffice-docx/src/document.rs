@@ -151,6 +151,7 @@ pub use render::ContentMeasurement;
 
 mod block_edits_in_place;
 pub use block_edits_in_place::RemovedBodyBlocks;
+pub(crate) mod block_splices_in_place;
 mod body;
 mod content;
 pub(crate) use content::BodyBlockItem;
@@ -209,9 +210,9 @@ use main_part::{
     story_owner_items,
 };
 use namespace_replay::{
-    plain_local_edit_facts, replay_nested_namespace_declarations,
-    replay_nested_namespace_declarations_in, replay_nested_namespace_declarations_with_spans,
-    replay_unsavable_body_edit,
+    owner_is_self_closing_sdt_extension, plain_local_edit_facts,
+    replay_nested_namespace_declarations, replay_nested_namespace_declarations_in,
+    replay_nested_namespace_declarations_with_spans, replay_unsavable_body_edit,
 };
 pub(crate) use namespaces::root_namespace_declarations;
 use namespaces::{

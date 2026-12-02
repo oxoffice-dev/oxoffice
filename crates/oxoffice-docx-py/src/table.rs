@@ -643,6 +643,10 @@ impl PyTable {
         if let Some(owner) = self.owner.as_ref()
             && let Some((_, entry)) = document.indexed_owner(owner)
             && let Some(slot) = entry.body_slot()
+            && matches!(
+                document.inner.body_children().get(slot),
+                Some(oxoffice_docx_oxml::BodyContent::Table(_))
+            )
         {
             return Ok(Some(slot));
         }

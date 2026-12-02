@@ -551,7 +551,7 @@ impl BlockSlot {
 
 /// How many repeating section items and how many other blocks the closed
 /// XML `content` holds at its top level.
-fn block_kinds(content: &[u8]) -> Result<(usize, usize)> {
+pub(super) fn block_kinds(content: &[u8]) -> Result<(usize, usize)> {
     const W15: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
     let mut wrapped =
         format!("<root xmlns:w=\"{WORD_NAMESPACE}\" xmlns:w15=\"{W15}\">").into_bytes();

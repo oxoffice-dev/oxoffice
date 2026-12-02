@@ -54,6 +54,51 @@ fn unidentified_owner(owner: &NestedNamespaceOwner) -> Error {
     Error::Other(message)
 }
 
+/// Whether `owner` is a modeled `<w:sdt>` whose retained nested namespace
+/// declarations are exclusively canonical `w14` / `w15` bindings used only by
+/// modeled SDT extension type elements (`w15:repeatingSection`,
+/// `w15:repeatingSectionItem`, `w14:checkbox`). `CT_Sdt` closes those bindings
+/// directly on the emitted extension elements when the document root does not
+/// declare them, so mutating or removing such a control loses no namespace.
+pub(super) fn owner_is_self_closing_sdt_extension(owner: &NestedNamespaceOwner) -> bool {
+    const W15_NAMESPACE: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
+    if owner.local_name != "sdt" || owner.declarations.is_empty() || owner.markers.is_empty() {
+        return false;
+    }
+    if !owner.declarations.iter().all(|(name, uri)| {
+        (name == "xmlns:w14" && uri == W14_NAMESPACE)
+            || (name == "xmlns:w15" && uri == W15_NAMESPACE)
+    }) {
+        return false;
+    }
+    owner.markers.iter().all(|marker| {
+        let mut reader = oxoffice_core::xml_reader::Reader::from_reader(marker.raw.as_slice());
+        let first = loop {
+            match reader.read_event() {
+                Ok(Event::Start(element) | Event::Empty(element)) => {
+                    break Some(element.name().as_ref().to_vec());
+                }
+                Ok(Event::Eof) | Err(_) => break None,
+                _ => {}
+            }
+        };
+        let Some(name) = first else {
+            return false;
+        };
+        match name.as_slice() {
+            b"w15:repeatingSection" | b"w15:repeatingSectionItem" => marker
+                .namespace_facts
+                .iter()
+                .all(|(prefix, uri)| prefix == "w15" && uri.as_deref() == Some(W15_NAMESPACE)),
+            b"w14:checkbox" => marker
+                .namespace_facts
+                .iter()
+                .all(|(prefix, uri)| prefix == "w14" && uri.as_deref() == Some(W14_NAMESPACE)),
+            _ => false,
+        }
+    })
+}
+
 pub(super) fn replay_unsavable_body_edit(
     document_xml: &[u8],
     document: &CT_Document,
@@ -268,6 +313,7 @@ pub(super) fn replay_nested_namespace_declarations_in(
                     [] if candidates.len() == 1 && !owner.same_marker_structural_alternate => {
                         candidates[0].0
                     }
+                    _ if owner_is_self_closing_sdt_extension(owner) => continue,
                     _ => return Err(unidentified_owner(owner)),
                 }
             }
@@ -310,6 +356,8 @@ pub(super) fn replay_nested_namespace_declarations_in(
                     // among its peers. Declarations that bind a name
                     // otherwise tell the owners apart: never guessed.
                     candidate.0
+                } else if owner_is_self_closing_sdt_extension(owner) {
+                    continue;
                 } else {
                     return Err(unidentified_owner(owner));
                 }

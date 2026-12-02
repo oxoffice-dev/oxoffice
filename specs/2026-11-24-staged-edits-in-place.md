@@ -884,6 +884,45 @@ two-range block publication.
   of its 1–2 touched body slots so subsequent in-place edits on bookmarked
   paragraphs stay aligned.
 
+#### As built (amended 2026-12-02, block splices & structural content controls)
+
+- **Shared prerequisites**: `EditUnit::Numbering` snapshots and restores
+  `numbering` and `numbering_part_name`; `Document::empty_body_frame` and
+  `Document::reparse_body_children` parse and verify 0..N spliced body children
+  at O(inserted) cost; `BodyIdentityState::from_documents` skips non-XML parts
+  and the main part, and `freshen_content_fragment_identities` /
+  `freshen_taken_content_fragment_identities` / `import_fragment_content_with_state`
+  allocate content control IDs through `Document::identifiers` lazily without
+  scanning the body when no glossary part is present; `project_html_fragment`
+  gates `existing_bookmark_names` on non-empty `#anchor` link targets and skips
+  `story_source_and_owner` for the unfingerprinted main body story;
+  `copy_fragment_part` and `preserve_fragment_part` record overrides,
+  relationships, and preserved part names through the journals.
+- **6 block insertions**: `Document.insert_content`
+  (`insert_body_fragment_in_place`), `Document.clone_content`
+  (`clone_body_block_in_place`), `Document.import_fragment` &
+  `Document.insert_document` (`import_fragment_in_body`, declining fragments
+  carrying companion notes/comments/headers/footers or final section
+  properties), `Document.insert_html` (`insert_html_in_body`), and
+  `Document.insert_bibliography` (`insert_bibliography_in_body`, creating the
+  custom XML store via `add_custom_xml_store_in_place` under `BodyBlocks` +
+  `Parts`) resolve direct body slots in O(1), splice under one `BodyBlocks`
+  insertion unit with `BlockRetention::Spliced`, preserve
+  `unsavable_body_edit_cache` when no custom namespace or nested owner is
+  introduced, and verify against the staged route in debug builds.
+- **6 structural content controls**: `Document.insert_content_control`
+  (`insert_block_content_control_in_body` for `Block`/`Paragraph`),
+  `Document.remove_content_control` (`can_remove_block_content_control_in_body`
+  + `remove_body_blocks_local`), `Document.unwrap_content_control`
+  (`unwrap_content_control_in_block`, 1→M splice),
+  `Document.move_content_control` (`can_move_block_content_control_in_body` +
+  `publish_body_block_move`), `Document.clone_content_control`
+  (`can_clone_block_content_control_in_body` + `clone_body_block_in_place`),
+  and `Document.repeat_content_control` (`repeat_content_control_in_block`,
+  1→1 splice) resolve direct body `PyContentLocation` slots via
+  `direct_body_slot_for_location` and publish via `BlockRetention::Spliced` /
+  `remove_body_blocks_local` / `publish_body_block_move`.
+
 ### What we do not do
 
 - No change to which handles of the touched story retire.

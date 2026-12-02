@@ -40,6 +40,8 @@ pub enum EditUnit {
     FontTable,
     /// The theme model, its part name and its dirty flag.
     Theme,
+    /// The numbering model and its part name.
+    Numbering,
     /// The section properties (`w:sectPr`) of section `index`, in document
     /// order: the one in a body paragraph's properties for an earlier
     /// section, the body's final one for the last. Only that `CT_SectPr`
@@ -170,6 +172,12 @@ struct ThemeCopy {
     dirty: bool,
 }
 
+#[derive(Clone, Debug)]
+struct NumberingCopy {
+    numbering: Option<oxoffice_docx_oxml::numbering::CT_Numbering>,
+    part_name: Option<String>,
+}
+
 /// Where a section's properties live in the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SectionOwner {
@@ -233,6 +241,7 @@ pub struct EditUndo {
     endnotes: Option<Option<Vec<u8>>>,
     font_table: Option<FontTableCopy>,
     theme: Option<ThemeCopy>,
+    numbering: Option<NumberingCopy>,
     sections: Vec<SectionCopy>,
     background: Option<BackgroundCopy>,
     scalars: ScalarCopy,
@@ -303,6 +312,7 @@ impl Document {
             endnotes: None,
             font_table: None,
             theme: None,
+            numbering: None,
             sections: Vec::new(),
             background: None,
             scalars: ScalarCopy {
@@ -368,6 +378,12 @@ impl Document {
                         dirty: self.theme_dirty,
                     });
                 }
+                EditUnit::Numbering => {
+                    undo.numbering = Some(NumberingCopy {
+                        numbering: self.numbering.clone(),
+                        part_name: self.numbering_part_name.clone(),
+                    });
+                }
                 EditUnit::SectionProperties { index } => {
                     if undo.sections.iter().all(|copy| copy.index != *index) {
                         let owner = self.section_owner(*index);
@@ -416,6 +432,7 @@ impl Document {
             body,
             font_table,
             theme,
+            numbering,
             sections,
             background,
             scalars,
@@ -470,6 +487,10 @@ impl Document {
             self.theme = copy.theme;
             self.theme_part_name = copy.part_name;
             self.theme_dirty = copy.dirty;
+        }
+        if let Some(copy) = numbering {
+            self.numbering = copy.numbering;
+            self.numbering_part_name = copy.part_name;
         }
         for copy in sections.into_iter().rev() {
             self.restore_section_properties(copy.owner, copy.properties);
@@ -564,6 +585,10 @@ impl Document {
                             copy.theme != self.theme
                                 || copy.part_name != self.theme_part_name
                                 || copy.dirty != self.theme_dirty
+                        }),
+                        EditUnit::Numbering => undo.numbering.as_ref().is_some_and(|copy| {
+                            copy.numbering != self.numbering
+                                || copy.part_name != self.numbering_part_name
                         }),
                         EditUnit::SectionProperties { index } => undo
                             .sections
@@ -830,6 +855,7 @@ impl EditUndo {
             endnotes,
             font_table,
             theme,
+            numbering,
             sections,
             background,
             parts,
@@ -848,6 +874,7 @@ impl EditUndo {
         self.settings = self.settings.take().or(settings);
         self.font_table = self.font_table.take().or(font_table);
         self.theme = self.theme.take().or(theme);
+        self.numbering = self.numbering.take().or(numbering);
         self.background = self.background.take().or(background);
         for copy in sections {
             if self.sections.iter().all(|known| known.index != copy.index) {
@@ -914,6 +941,8 @@ impl Document {
                 && restored.theme == before.theme
                 && restored.theme_part_name == before.theme_part_name
                 && restored.theme_dirty == before.theme_dirty
+                && restored.numbering == before.numbering
+                && restored.numbering_part_name == before.numbering_part_name
                 && restored.document.body.sect_pr == before.document.body.sect_pr
                 && restored.document.background_xml == before.document.background_xml
                 && restored.document.background_extra_xml == before.document.background_extra_xml,

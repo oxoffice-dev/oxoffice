@@ -166,6 +166,43 @@ impl PyDocument {
         }
         let paragraph = after.validate(py)?;
         let mut document = slf.borrow_mut(py);
+        if !document.inner.tracks_changes()
+            && let ParagraphLocation::Body(index) = &paragraph
+            && let Some(slot) = document.inner.content_index_of_paragraph(*index)
+        {
+            let dest_slot = slot + 1;
+            let html_owned = html.to_owned();
+            let owned_images = images
+                .iter()
+                .map(|(source, bytes, filename)| {
+                    (
+                        source.clone(),
+                        bytes.bind(py).as_bytes().to_vec(),
+                        filename.clone(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if let Some(diagnostics) = document.publish_blocks_edited_in_place(
+                py,
+                "Document.insert_html",
+                crate::document::paragraph_in_place::BlockRetention::Spliced,
+                move |doc| {
+                    let resources = owned_images
+                        .iter()
+                        .map(
+                            |(source, bytes, filename)| oxoffice_docx::HtmlImageResource {
+                                source,
+                                bytes,
+                                filename,
+                            },
+                        )
+                        .collect::<Vec<_>>();
+                    doc.insert_html_in_body(dest_slot, &html_owned, &resources)
+                },
+            )? {
+                return html_diagnostics(py, diagnostics);
+            }
+        }
         let location = paragraph
             .native(&document.inner)
             .map_err(|error| docx_to_pyerr(py, error))?;
@@ -1050,7 +1087,6 @@ impl PyDocument {
         appearance: Option<String>,
         placeholder: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let destination = destination.native(py, self)?;
         let spec = oxoffice_docx::ContentControlSpec {
             placement: content_control_placement_from_name(placement)?,
             kind: content_control_kind_from_name(kind)?,
@@ -1066,6 +1102,25 @@ impl PyDocument {
                 .transpose()?,
             placeholder: optional_python_bool(placeholder, "placeholder")?,
         };
+        if !self.inner.tracks_changes()
+            && let Some(dest_slot) = self.direct_body_slot_for_location(py, &destination, true)?
+        {
+            let spec_in_place = spec.clone();
+            if self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.insert_content_control",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| {
+                        document.insert_block_content_control_in_body(dest_slot, spec_in_place)
+                    },
+                )?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+        let destination = destination.native(py, self)?;
         let mut candidate = self.inner.clone_for_staging();
         py.detach(|| candidate.insert_content_control(&destination, spec))
             .map_err(|error| docx_to_pyerr(py, error))?;
@@ -1176,6 +1231,19 @@ impl PyDocument {
         py: Python<'_>,
         location: PyRef<'_, PyContentLocation>,
     ) -> PyResult<()> {
+        if !self.inner.tracks_changes()
+            && let Some(slot) = self.direct_body_slot_for_location(py, &location, false)?
+            && self
+                .inner
+                .can_remove_block_content_control_in_body(slot)
+                .map_err(|error| docx_to_pyerr(py, error))?
+                .is_some()
+            && self
+                .remove_body_blocks_local(py, slot, slot + 1, "Document.remove_content_control")?
+                .is_some()
+        {
+            return Ok(());
+        }
         self.edit_content_control(
             py,
             &location,
@@ -1189,6 +1257,19 @@ impl PyDocument {
         py: Python<'_>,
         location: PyRef<'_, PyContentLocation>,
     ) -> PyResult<()> {
+        if !self.inner.tracks_changes()
+            && let Some(slot) = self.direct_body_slot_for_location(py, &location, false)?
+            && self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.unwrap_content_control",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| document.unwrap_content_control_in_block(slot),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         self.edit_content_control(
             py,
             &location,
@@ -1206,6 +1287,19 @@ impl PyDocument {
         self.inner
             .refuse_under_tracked_changes("Document.move_content_control")
             .map_err(|error| docx_to_pyerr(py, error))?;
+        if let Some(from_slot) = self.direct_body_slot_for_location(py, &source, false)?
+            && let Some(to_slot) = self.direct_body_slot_for_location(py, &destination, true)?
+            && self
+                .inner
+                .can_move_block_content_control_in_body(from_slot)
+                .map_err(|error| docx_to_pyerr(py, error))?
+                .is_some()
+            && self
+                .publish_body_block_move(py, from_slot, to_slot, "Document.move_content_control")?
+                .is_some()
+        {
+            return Ok(());
+        }
         let source = source.native(py, self)?;
         let destination = destination.native(py, self)?;
         let mut candidate = self.inner.clone_for_staging();
@@ -1220,6 +1314,25 @@ impl PyDocument {
         source: PyRef<'_, PyContentLocation>,
         destination: PyRef<'_, PyContentLocation>,
     ) -> PyResult<()> {
+        if !self.inner.tracks_changes()
+            && let Some(from_slot) = self.direct_body_slot_for_location(py, &source, false)?
+            && let Some(to_slot) = self.direct_body_slot_for_location(py, &destination, true)?
+            && self
+                .inner
+                .can_clone_block_content_control_in_body(from_slot)
+                .map_err(|error| docx_to_pyerr(py, error))?
+                .is_some()
+            && self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.clone_content_control",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| document.clone_body_block_in_place(from_slot, to_slot),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         let source = source.native(py, self)?;
         let destination = destination.native(py, self)?;
         let mut candidate = self.inner.clone_for_staging();
@@ -1251,6 +1364,19 @@ impl PyDocument {
         py: Python<'_>,
         location: PyRef<'_, PyContentLocation>,
     ) -> PyResult<()> {
+        if !self.inner.tracks_changes()
+            && let Some(slot) = self.direct_body_slot_for_location(py, &location, false)?
+            && self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.repeat_content_control",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| document.repeat_content_control_in_block(slot),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         self.edit_content_control(
             py,
             &location,
@@ -1321,15 +1447,31 @@ impl PyDocument {
         fragment: PyRef<'_, PyDocumentFragment>,
         policy: Option<PyRef<'_, PyFragmentConflictPolicy>>,
     ) -> PyResult<()> {
+        let policy = policy.map(|p| p.inner).unwrap_or_default();
+        if !slf.borrow(py).inner.tracks_changes()
+            && let Some(dest_slot) = Self::direct_body_slot_argument(&slf, py, destination, true)?
+        {
+            let fragment_owned = fragment.inner.clone();
+            if slf
+                .borrow_mut(py)
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.import_fragment",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| {
+                        document.import_fragment_in_body(dest_slot, &fragment_owned, policy)
+                    },
+                )?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
         let destination = Self::location_argument(&slf, py, destination, "destination")?;
         let mut document = slf.borrow_mut(py);
         let mut candidate = document.inner.clone_for_staging();
         candidate
-            .import_fragment(
-                &destination,
-                &fragment.inner,
-                policy.map(|p| p.inner).unwrap_or_default(),
-            )
+            .import_fragment(&destination, &fragment.inner, policy)
             .map_err(|e| docx_to_pyerr(py, e))?;
         candidate
             .mark_body_insertion_since(&document.inner)
@@ -1350,8 +1492,9 @@ impl PyDocument {
             ));
         }
         let at = at.extract::<usize>()?;
-        let destination = self.body_location(py, at)?;
+        let count = self.inner.content_count();
         if other.inner.content_count() == 0 {
+            self.body_location(py, at)?;
             return Ok(());
         }
         let start = other.body_location(py, 0)?;
@@ -1359,13 +1502,26 @@ impl PyDocument {
         let fragment =
             oxoffice_docx::DocumentFragment::from_range(&other.inner, &start, &end, false)
                 .map_err(|e| docx_to_pyerr(py, e))?;
+        let policy =
+            oxoffice_docx::FragmentConflictPolicy::for_insert_document(policy.map(|p| p.inner));
+        if at <= count && !self.inner.tracks_changes() {
+            let fragment_owned = fragment.clone();
+            if self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.insert_document",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| document.import_fragment_in_body(at, &fragment_owned, policy),
+                )?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+        let destination = self.body_location(py, at)?;
         let mut candidate = self.inner.clone_for_staging();
         candidate
-            .import_fragment(
-                &destination,
-                &fragment,
-                oxoffice_docx::FragmentConflictPolicy::for_insert_document(policy.map(|p| p.inner)),
-            )
+            .import_fragment(&destination, &fragment, policy)
             .map_err(|e| docx_to_pyerr(py, e))?;
         candidate
             .mark_body_insertion_since(&self.inner)
@@ -5926,6 +6082,25 @@ impl PyDocument {
         destination: &Bound<'_, PyAny>,
         fragment: PyRef<'_, PyContentFragment>,
     ) -> PyResult<()> {
+        if !slf.borrow(py).inner.tracks_changes()
+            && let Some(dest_slot) = Self::direct_body_slot_argument(&slf, py, destination, true)?
+        {
+            let fragment_owned = fragment.inner.clone();
+            if slf
+                .borrow_mut(py)
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.insert_content",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| {
+                        document.insert_body_fragment_in_place(dest_slot, fragment_owned)
+                    },
+                )?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
         // A story item or a handle names the boundary before its block, a
         // story its end.
         let location = Self::location_argument(&slf, py, destination, "destination")?;
@@ -5955,6 +6130,21 @@ impl PyDocument {
         source: &Bound<'_, PyAny>,
         destination: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        if !slf.borrow(py).inner.tracks_changes()
+            && let Some(from_slot) = Self::direct_body_slot_argument(&slf, py, source, false)?
+            && let Some(to_slot) = Self::direct_body_slot_argument(&slf, py, destination, true)?
+            && slf
+                .borrow_mut(py)
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.clone_content",
+                    crate::document::paragraph_in_place::BlockRetention::Spliced,
+                    move |document| document.clone_body_block_in_place(from_slot, to_slot),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         let source = Self::location_argument(&slf, py, source, "source")?;
         let destination = Self::location_argument(&slf, py, destination, "destination")?;
         let mut document = slf.borrow_mut(py);
