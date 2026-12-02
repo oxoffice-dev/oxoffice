@@ -1468,6 +1468,42 @@ impl PyDocument {
         }
         let source = paragraph.validate(py)?;
         let destination = heading.validate(py)?;
+        if let (ParagraphLocation::Body(source_index), ParagraphLocation::Body(heading_index)) =
+            (&source, &destination)
+        {
+            let inserted = {
+                let mut document = slf.borrow_mut(py);
+                document.ensure_word_authority(py)?;
+                if let (Ok(source_route), Ok(heading_route)) = (
+                    document.paragraph_route(&source, None),
+                    document.paragraph_route(&destination, None),
+                ) && let Some((run_index, run_path)) = document.add_heading_hyperlink_in_place(
+                    py,
+                    *source_index,
+                    *heading_index,
+                    &source_route,
+                    &heading_route,
+                    text,
+                    tooltip,
+                )? {
+                    let path = document.capture_snapshot(smallvec![
+                        PathSeg::Body(0),
+                        PathSeg::Para(*source_index),
+                        PathSeg::Run(run_index)
+                    ])?;
+                    Some((path, run_path))
+                } else {
+                    None
+                }
+            };
+            if let Some((path, run_path)) = inserted {
+                return Py::new(
+                    py,
+                    crate::run::PyRun::new(slf.clone_ref(py), path, run_path, None)
+                        .bind_current(py, None)?,
+                );
+            }
+        }
         let mut document = slf.borrow_mut(py);
         let source = source
             .native(&document.inner)
@@ -3480,6 +3516,31 @@ impl PyDocument {
                 Ok(index)
             })
             .transpose()?;
+        let inserted = {
+            let mut document = slf.borrow_mut(py);
+            let index = after.map_or(document.inner.paragraph_count(), |index| index + 1);
+            if document
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.add_chart",
+                    super::paragraph_in_place::BlockRetention::Spliced,
+                    |doc| doc.insert_chart_in_body(after, kind, width, height, &data),
+                )?
+                .is_some()
+            {
+                let path =
+                    document.capture_snapshot(smallvec![PathSeg::Body(0), PathSeg::Para(index)])?;
+                Some(path)
+            } else {
+                None
+            }
+        };
+        if let Some(path) = inserted {
+            return Py::new(
+                py,
+                PyParagraph::new(slf.clone_ref(py), path).bind_current(py, None)?,
+            );
+        }
         let mut document = slf.borrow_mut(py);
         let index = after.map_or(document.inner.paragraph_count(), |index| index + 1);
         let mut candidate = document.inner.clone_for_staging();
@@ -3872,6 +3933,19 @@ impl PyDocument {
         py: Python<'_>,
         hyperlink: PyRef<'_, PyHyperlink>,
     ) -> PyResult<()> {
+        if let Some((location, local, index)) = self.hyperlink_owner(py, &hyperlink)?
+            && let Some(block) = self.story_item_block(py, &location)?
+            && self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.remove_hyperlink",
+                    super::paragraph_in_place::BlockRetention::EditedParagraphKeepsItsOwner,
+                    |document| document.remove_hyperlink_in_block(&location, block, local, index),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         let (story, link_index) = self.native_hyperlink(py, &hyperlink)?;
         let mut candidate = self.inner.clone_for_staging();
         py.detach(|| candidate.remove_hyperlink(&story, link_index))
@@ -3957,6 +4031,21 @@ impl PyDocument {
         text: &str,
         url: &str,
     ) -> PyResult<()> {
+        self.validate_owned_story(py, &story)?;
+        if story.kind == "body"
+            && story.owner_index == 0
+            && story.part_name == self.inner.body_item_context().part_name()
+            && self
+                .publish_blocks_edited_in_place(
+                    py,
+                    "Document.add_hyperlink_to_story",
+                    super::paragraph_in_place::BlockRetention::Spliced,
+                    |document| document.append_hyperlink_to_body_in_place(text, url),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         let mut candidate = self.inner.clone_for_staging();
         let story = self.native_story(py, &story)?;
         py.detach(|| candidate.add_hyperlink_to_story(&story, text, url))
@@ -4001,6 +4090,97 @@ impl PyDocument {
                     "use add_picture(..., width=..., height=...) with both dimensions; omit both for the native image size".to_owned(),
                 ),
             ));
+        }
+        let options_inner = options.as_ref().map(|options| options.inner.clone());
+        // Direct body insertion (at end or after a direct body StoryItem or
+        // Picture): edits one body slot in place without reading all stories.
+        let in_place_after = match after {
+            None => Some(None),
+            Some(value) => {
+                if let Ok(item) = value.extract::<PyRef<'_, PyStoryItem>>() {
+                    match self.in_place_location(py, &item)? {
+                        Some(location)
+                            if location.story().kind() == oxoffice_docx::StoryKind::Body
+                                && location.story().owner_index() == 0
+                                && location.index_path().len() == 1 =>
+                        {
+                            self.story_item_block(py, &location)?
+                                .filter(|block| block.owner_index == 0 && block.item_index == 0)
+                                .map(|block| Some((location, block)))
+                        }
+                        _ => None,
+                    }
+                } else if let Ok(picture) = value.extract::<PyRef<'_, PyPicture>>() {
+                    picture
+                        .binding
+                        .validate_scopes(
+                            &self.revisions,
+                            "picture",
+                            "Re-fetch it with document.pictures().",
+                        )
+                        .map_err(|error| crate::stale_to_pyerr(py, error))?;
+                    let location = &picture.inner.location;
+                    if location.story().kind() == oxoffice_docx::StoryKind::Body
+                        && location.story().owner_index() == 0
+                        && location.index_path().len() == 1
+                        && let Some(block) = self.story_item_block(py, location)?
+                        && block.owner_index == 0
+                        && block.item_index == 0
+                    {
+                        match self
+                            .inner
+                            .block_contains_picture(&picture.inner, block)
+                            .map_err(|error| docx_to_pyerr(py, error))?
+                        {
+                            Some(true) => Some(Some((location.clone(), block))),
+                            Some(false) => {
+                                return Err(PyValueError::new_err(
+                                    "picture placement source changed",
+                                ));
+                            }
+                            None => None,
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    return Err(PyTypeError::new_err("after must be a StoryItem or Picture"));
+                }
+            }
+        };
+        if let Some(after_spec) = in_place_after {
+            self.ensure_word_authority(py)?;
+            let insert_slot = match &after_spec {
+                None => self.inner.body_children().len(),
+                Some((_, block)) => block.slot + 1,
+            };
+            if let Some(inserted_item_index) = self.body_item_count_before_slot(insert_slot) {
+                let in_block_options = options_inner.clone();
+                if let Some((_, picture)) = self.publish_blocks_edited_in_place(
+                    py,
+                    "Document.add_picture",
+                    super::paragraph_in_place::BlockRetention::Spliced,
+                    |document| {
+                        document.insert_picture_paragraph_in_body(
+                            after_spec.as_ref().map(|(loc, block)| (loc, *block)),
+                            inserted_item_index,
+                            &data,
+                            &filename,
+                            width,
+                            height,
+                            in_block_options,
+                        )
+                    },
+                )? {
+                    return Py::new(
+                        py,
+                        PyPicture {
+                            inner: picture,
+                            binding: self.capture_snapshot(smallvec![])?,
+                        },
+                    );
+                }
+            }
         }
         let after = after
             .map(|value| -> PyResult<oxoffice_docx::ContentLocation> {
@@ -4049,7 +4229,7 @@ impl PyDocument {
                 &filename,
                 width,
                 height,
-                options.map(|options| options.inner.clone()),
+                options_inner,
             )
             .map_err(|error| docx_to_pyerr(py, error))?;
         let picture = pictures
@@ -4361,11 +4541,40 @@ impl PyDocument {
         name: &str,
         range: PyRef<'_, PyRunRange>,
     ) -> PyResult<i32> {
+        let range: oxoffice_docx::RunRange = (*range).into();
         // Bookmark markers sit between runs, so no content moves and live
-        // handles stay valid.
-        self.inner
-            .add_bookmark(name, (*range).into())
-            .map_err(|error| docx_to_pyerr(py, error))
+        // handles stay valid. Refresh the cached pieces of the 1 or 2 touched
+        // body slots so subsequent in-place edits on those paragraphs stay
+        // aligned with `self.pieces`.
+        let id = self
+            .inner
+            .add_bookmark(name, range)
+            .map_err(|error| docx_to_pyerr(py, error))?;
+        let context = self.inner.body_item_context();
+        if self.pieces.as_ref().is_some_and(|pieces| {
+            pieces.context.as_ref() == Some(&context)
+                && pieces.blocks.len() == self.inner.body_children().len()
+        }) {
+            let slots = if range.start.body_index == range.end.body_index {
+                vec![range.start.body_index]
+            } else {
+                vec![range.start.body_index, range.end.body_index]
+            };
+            for slot in slots {
+                if let Some(block) = self.inner.body_children().get(slot).cloned() {
+                    let owners = word_block_owners(&self.inner, &block).ok().flatten();
+                    if let Some(pieces) = self.pieces.as_mut()
+                        && let Some(slot_ref) = pieces.blocks.get_mut(slot)
+                    {
+                        *slot_ref = std::sync::Arc::new(WordBlockPiece {
+                            block: std::sync::Arc::new(block),
+                            owners,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(id)
     }
 
     #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false))]

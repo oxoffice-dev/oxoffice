@@ -156,6 +156,8 @@ impl PyDocument {
         edit: impl FnOnce(&mut oxoffice_docx::Document) -> oxoffice_docx::Result<Option<T>> + Send,
     ) -> PyResult<Option<T>> {
         self.ensure_word_authority(py)?;
+        #[cfg(debug_assertions)]
+        let before_document = self.inner.clone_for_staging();
         self.inner.hold_edit_undo();
         let held = HeldUndo {
             document: &mut self.inner,
@@ -192,13 +194,15 @@ impl PyDocument {
         // A publication that panics leaves the inventory as it was: put the
         // blocks back before the panic goes on.
         let published = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.publish_body_blocks_replaced(
+            self.publish_body_blocks_replaced_with_debug_before(
                 py,
                 change.slot,
                 &previous,
                 change.inserted,
                 operation,
                 retention,
+                #[cfg(debug_assertions)]
+                Some(before_document),
             )
         }));
         let published = match published {
@@ -215,6 +219,166 @@ impl PyDocument {
                 Ok(None)
             }
             Err(error) => {
+                self.inner.undo_edit(undo);
+                Err(error)
+            }
+        }
+    }
+
+    /// Run `Document::add_heading_hyperlink_in_blocks` and publish the edited
+    /// source block (plus refresh the cached piece of any distinct heading
+    /// block that received only a bookmark marker, whose owners did not
+    /// change) under one revision, with full rollback on refusal, error, or
+    /// panic.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_heading_hyperlink_in_place(
+        &mut self,
+        py: Python<'_>,
+        source_index: usize,
+        heading_index: usize,
+        source_location: &oxoffice_docx::ContentLocation,
+        heading_location: &oxoffice_docx::ContentLocation,
+        text: &str,
+        tooltip: Option<&str>,
+    ) -> PyResult<Option<(usize, oxoffice_docx::AcceptedRunPath)>> {
+        self.ensure_word_authority(py)?;
+        self.inner.hold_edit_undo();
+        let held = HeldUndo {
+            document: &mut self.inner,
+            armed: true,
+        };
+        let (result, held) = py.detach(move || {
+            let result = held.document.add_heading_hyperlink_in_blocks(
+                source_index,
+                heading_index,
+                source_location,
+                heading_location,
+                text,
+                tooltip,
+            );
+            (result, held)
+        });
+        let oxoffice_docx::HeadingHyperlinkInPlace {
+            source_slot,
+            heading_slot,
+            run_index,
+            run_path,
+        } = match result {
+            Ok(Some(value)) => value,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                drop(held);
+                return Err(docx_to_pyerr(py, error));
+            }
+        };
+        let Some(undo) = held.take() else {
+            return Ok(Some((run_index, run_path)));
+        };
+        let Some(old_source) = undo
+            .previous_body_units()
+            .into_iter()
+            .find_map(|(slot, blocks)| (slot == source_slot).then(|| blocks.to_vec()))
+        else {
+            self.inner.undo_edit(undo);
+            return Ok(None);
+        };
+        if old_source.len() != 1 {
+            self.inner.undo_edit(undo);
+            return Ok(None);
+        }
+        // If a distinct heading block received a new bookmark marker, verify
+        // its owners are unchanged and swap its cached piece before publishing
+        // `source_slot`, restoring it on any rollback.
+        let mut old_heading_piece = None;
+        if let Some(h_slot) = heading_slot {
+            if !self.reread_inserted_blocks(h_slot, 1) {
+                self.inner.undo_edit(undo);
+                return Ok(None);
+            }
+            let new_block = &self.inner.body_children()[h_slot];
+            let Some(new_owners) = word_block_owners(&self.inner, new_block).ok().flatten() else {
+                self.inner.undo_edit(undo);
+                return Ok(None);
+            };
+            let context = self.inner.body_item_context();
+            let can_refresh = self.pieces.as_ref().is_some_and(|pieces| {
+                pieces.context.as_ref() == Some(&context)
+                    && pieces.blocks.get(h_slot).is_some_and(|piece| {
+                        piece.owners.as_ref().is_some_and(|old| {
+                            old.body_items == new_owners.body_items
+                                && old.tables == new_owners.tables
+                                && old.cell_stories == new_owners.cell_stories
+                                && old.text_boxes == new_owners.text_boxes
+                                && old.facts.paragraphs.len() == new_owners.facts.paragraphs.len()
+                                && old
+                                    .facts
+                                    .paragraphs
+                                    .iter()
+                                    .zip(&new_owners.facts.paragraphs)
+                                    .all(|((loc_a, text_a, runs_a), (loc_b, text_b, runs_b))| {
+                                        same_content_owner(loc_a, loc_b)
+                                            && text_a == text_b
+                                            && runs_a == runs_b
+                                    })
+                                && old.facts.links.len() == new_owners.facts.links.len()
+                                && old
+                                    .facts
+                                    .links
+                                    .iter()
+                                    .zip(&new_owners.facts.links)
+                                    .all(|(loc_a, loc_b)| same_content_owner(loc_a, loc_b))
+                        })
+                    })
+            });
+            if !can_refresh {
+                self.inner.undo_edit(undo);
+                return Ok(None);
+            }
+            let replacement = std::sync::Arc::new(WordBlockPiece {
+                block: std::sync::Arc::new(new_block.clone()),
+                owners: Some(new_owners),
+            });
+            let slot_ref = &mut self.pieces.as_mut().expect("active pieces").blocks[h_slot];
+            old_heading_piece = Some((h_slot, std::mem::replace(slot_ref, replacement)));
+        }
+        let published = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.publish_body_blocks_replaced(
+                py,
+                source_slot,
+                &old_source,
+                1,
+                "Document.add_heading_hyperlink",
+                BlockRetention::EditedParagraphKeepsItsOwner,
+            )
+        }));
+        let restore_heading =
+            |doc: &mut Self, old: Option<(usize, std::sync::Arc<WordBlockPiece>)>| {
+                if let Some((h_slot, piece)) = old
+                    && let Some(pieces) = doc.pieces.as_mut()
+                    && let Some(slot_ref) = pieces.blocks.get_mut(h_slot)
+                {
+                    *slot_ref = piece;
+                }
+            };
+        let published = match published {
+            Ok(published) => published,
+            Err(panic) => {
+                restore_heading(self, old_heading_piece);
+                self.inner.undo_edit(undo);
+                std::panic::resume_unwind(panic);
+            }
+        };
+        match published {
+            Ok(BlocksPublication::Unchanged | BlocksPublication::Published) => {
+                Ok(Some((run_index, run_path)))
+            }
+            Ok(BlocksPublication::WholeRoute) => {
+                restore_heading(self, old_heading_piece);
+                self.inner.undo_edit(undo);
+                Ok(None)
+            }
+            Err(error) => {
+                restore_heading(self, old_heading_piece);
                 self.inner.undo_edit(undo);
                 Err(error)
             }

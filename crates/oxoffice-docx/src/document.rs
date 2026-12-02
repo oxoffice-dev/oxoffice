@@ -174,6 +174,7 @@ pub use numbering::{ListItemKind, NumberingJournal};
 pub use replace::ReplacementCountMismatch;
 
 mod drawing_xml;
+mod hyperlink_edits_in_place;
 mod identifiers;
 mod main_part;
 mod namespace_replay;
@@ -302,7 +303,9 @@ use story_scopes::{
     scan_story_items_with_scope, scoped_story_fragment, story_item_text_with_scope,
     story_link_spans, story_namespace_scopes_at, without_inherited_root_declarations,
 };
-pub(crate) use story_scopes::{story_namespace_ancestors_at, story_namespace_scope_at};
+pub(crate) use story_scopes::{
+    story_inherited_namespace_scope_at, story_namespace_ancestors_at, story_namespace_scope_at,
+};
 pub(crate) use story_source_edits::set_story_source_xml;
 use story_source_edits::{
     append_story_fragments_to_root, append_story_sources_to_root, built_in_character_style_id,
@@ -370,6 +373,7 @@ mod staged_output;
 mod staging;
 use edit_in_place::InPlaceState;
 pub use edit_in_place::{BodyBlocksChange, EditReport, EditUndo, EditUnit};
+pub use hyperlink_edits_in_place::HeadingHyperlinkInPlace;
 pub use story_edits::{BodyBlockMove, MovedBodyBlock};
 mod story_edits;
 mod story_items;

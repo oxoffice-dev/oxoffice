@@ -410,4 +410,103 @@ impl Document {
         self.theme_dirty = false;
         Ok(())
     }
+
+    /// Whether [`Self::ensure_authored_chart_theme_in_place`] can run under an
+    /// in-place edit without mutating an existing non-reusable theme edge.
+    pub(super) fn can_ensure_authored_chart_theme_in_place(&self) -> bool {
+        let document_part = &self.doc_part_name;
+        let existing = self
+            .package
+            .get_part_rels(document_part)
+            .and_then(|relationships| {
+                relationships
+                    .items
+                    .iter()
+                    .find(|relationship| relationship.rel_type == rel_types::THEME)
+            });
+        let Some(relationship) = existing else {
+            return true;
+        };
+        if !relationship_is_internal(relationship) {
+            return false;
+        }
+        let part_name = OpcPackage::resolve_rel_target(document_part, &relationship.target);
+        if self.package.content_types.content_type_for(&part_name) != Some(content_types::THEME) {
+            return false;
+        }
+        let Some(bytes) =
+            (if self.theme_dirty && self.theme_part_name.as_deref() == Some(part_name.as_str()) {
+                self.theme.as_ref().and_then(|theme| theme.to_xml().ok())
+            } else {
+                self.package
+                    .get_part(&part_name)
+                    .map(|bytes| bytes.to_vec())
+            })
+        else {
+            return false;
+        };
+        oxoffice_drawing::theme::CT_OfficeStyleSheet::from_xml(&bytes).is_ok()
+    }
+
+    /// Journaled sibling of [`Self::ensure_authored_chart_theme`] for in-place
+    /// chart insertion (`EditUnit::Parts` + `EditUnit::Theme`).
+    pub(super) fn ensure_authored_chart_theme_in_place(&mut self) -> Result<()> {
+        let document_part = self.doc_part_name.clone();
+        let reusable = self
+            .package
+            .get_part_rels(&document_part)
+            .and_then(|relationships| {
+                relationships.items.iter().find(|relationship| {
+                    relationship.rel_type == rel_types::THEME
+                        && relationship_is_internal(relationship)
+                })
+            })
+            .and_then(|relationship| {
+                let part_name =
+                    OpcPackage::resolve_rel_target(&document_part, &relationship.target);
+                if self.package.content_types.content_type_for(&part_name)
+                    != Some(content_types::THEME)
+                {
+                    return None;
+                }
+                let bytes = if self.theme_dirty
+                    && self.theme_part_name.as_deref() == Some(part_name.as_str())
+                {
+                    self.theme.as_ref()?.to_xml().ok()?
+                } else {
+                    self.package.get_part(&part_name)?.to_vec()
+                };
+                let theme = oxoffice_drawing::theme::CT_OfficeStyleSheet::from_xml(&bytes).ok()?;
+                Some((part_name, theme, bytes))
+            });
+        if let Some((part_name, theme, bytes)) = reusable {
+            if self.theme_dirty && self.theme_part_name.as_deref() == Some(part_name.as_str()) {
+                self.package.set_part(&part_name, bytes);
+            }
+            self.theme = Some(theme);
+            self.theme_part_name = Some(part_name);
+            return Ok(());
+        }
+
+        let theme = oxoffice_drawing::theme::CT_OfficeStyleSheet::office_default();
+        let theme_xml = theme
+            .to_xml()
+            .map_err(|error| Error::Other(format!("invalid default Office theme: {error}")))?;
+        let theme_part = self
+            .identifiers
+            .reserve_preferred_part_name(DEFAULT_THEME_PART)?;
+        self.package.set_part(&theme_part, theme_xml);
+        self.add_override_journaled(&theme_part, content_types::THEME);
+        self.identifiers.register_content_type_override(&theme_part);
+
+        let target = relative_target(&document_part, &theme_part);
+        let id = self
+            .identifiers
+            .reserve_relationship_id_checked(&document_part)?;
+        self.add_relationship_journaled(Some(&document_part), &id, rel_types::THEME, &target);
+        self.theme = Some(theme);
+        self.theme_part_name = Some(theme_part);
+        self.theme_dirty = false;
+        Ok(())
+    }
 }

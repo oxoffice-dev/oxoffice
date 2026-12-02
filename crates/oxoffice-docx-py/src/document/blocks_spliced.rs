@@ -232,6 +232,10 @@ pub(crate) struct BlocksSplice {
     /// The facade paragraph index of the slot.
     paragraph: usize,
     pieces: Vec<WordBlockOwners>,
+    /// When `Some`, the key of `old_keys[0]` (the single direct body paragraph
+    /// edited in place) whose owner and properties states survive on `born[0]`
+    /// while its content state, runs and hyperlinks retire and are born again.
+    pub(super) keep_paragraph: Option<usize>,
     /// The states that retire and the scopes born, the snapshot scope aside.
     pub(super) retired: Vec<RevisionState>,
     pub(super) births: Vec<RevisionScope>,
@@ -239,9 +243,17 @@ pub(crate) struct BlocksSplice {
 
 #[cfg(debug_assertions)]
 impl BlocksSplice {
-    /// The owners the splice retires and those it bears.
-    pub(super) fn counts(&self) -> (usize, usize) {
-        (self.old_keys.len(), self.born.len())
+    /// The owners the splice retires and those it bears (excluding any kept
+    /// paragraph owner, whose generation is returned separately).
+    pub(super) fn counts(&self, owners: &[WordOwner]) -> (usize, usize, Option<u64>) {
+        match self.keep_paragraph {
+            Some(key) => (
+                self.old_keys.len() - 1,
+                self.born.len() - 1,
+                Some(owners[key].owner.generation()),
+            ),
+            None => (self.old_keys.len(), self.born.len(), None),
+        }
     }
 }
 
@@ -255,7 +267,7 @@ impl PyDocument {
         previous: &[oxoffice_docx_oxml::BodyContent],
         inserted: usize,
     ) -> Option<BlocksSplice> {
-        self.plan_blocks_splice_with(slot, previous, inserted, false)
+        self.plan_blocks_splice_inner(slot, previous, inserted, false, false)
     }
 
     pub(super) fn plan_blocks_splice_with(
@@ -264,6 +276,30 @@ impl PyDocument {
         previous: &[oxoffice_docx_oxml::BodyContent],
         inserted: usize,
         allow_section_break: bool,
+    ) -> Option<BlocksSplice> {
+        self.plan_blocks_splice_inner(slot, previous, inserted, allow_section_break, false)
+    }
+
+    /// Plan a 1→1 direct body paragraph edit that keeps the paragraph's owner
+    /// and properties states while replacing its content state, runs and
+    /// hyperlinks (shifting later body items' link bases through
+    /// [`WordBodyItems::replace`]).
+    pub(super) fn plan_blocks_splice_keeping_paragraph(
+        &self,
+        slot: usize,
+        previous: &[oxoffice_docx_oxml::BodyContent],
+        inserted: usize,
+    ) -> Option<BlocksSplice> {
+        self.plan_blocks_splice_inner(slot, previous, inserted, false, true)
+    }
+
+    fn plan_blocks_splice_inner(
+        &self,
+        slot: usize,
+        previous: &[oxoffice_docx_oxml::BodyContent],
+        inserted: usize,
+        allow_section_break: bool,
+        keep_paragraph: bool,
     ) -> Option<BlocksSplice> {
         let indexes = &self.indexes;
         let items = &indexes.items;
@@ -356,16 +392,61 @@ impl PyDocument {
             .iter()
             .map(|address| bases.address(address))
             .collect::<Vec<WordOwnerAddress>>();
-        // The old owners retire, the new ones are born.
+        let kept_paragraph = if keep_paragraph {
+            if removed != 1
+                || inserted != 1
+                || (old.items != new.items && items.links_after(first))
+                || !matches!(previous[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
+                || !matches!(new_blocks[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
+                || !old.tables.is_empty()
+                || !new.tables.is_empty()
+                || old.cells != 0
+                || new.cells != 0
+                || old.paragraphs.len() != 1
+                || new.paragraphs.len() != 1
+                || old_keys.is_empty()
+                || born.is_empty()
+                || !matches!(
+                    (&bases.address(&old.addresses[0]).location, &born[0].location),
+                    (
+                        WordOwnerLocation::Paragraph(old_loc),
+                        WordOwnerLocation::Paragraph(new_loc),
+                    ) if same_content_owner(old_loc, new_loc)
+                )
+                || self.owners[old_keys[0]].content.is_none()
+                || self.owners[old_keys[0]].properties.is_none()
+            {
+                return None;
+            }
+            Some(old_keys[0])
+        } else {
+            None
+        };
+        // The old owners retire, the new ones are born (keeping the paragraph's
+        // owner and properties states when `kept_paragraph` is set).
         let mut retired = Vec::new();
         retired.try_reserve(old_keys.len() * 3).ok()?;
-        for key in &old_keys {
-            retired.extend(self.owners[*key].scope_states().cloned());
+        if let Some(kept) = kept_paragraph {
+            retired.push(self.owners[kept].content.clone()?);
+            for key in &old_keys[1..] {
+                retired.extend(self.owners[*key].scope_states().cloned());
+            }
+        } else {
+            for key in &old_keys {
+                retired.extend(self.owners[*key].scope_states().cloned());
+            }
         }
         let mut births = Vec::new();
         births.try_reserve(born.len() * 3).ok()?;
-        for address in &born {
-            births.extend_from_slice(address.location.scopes());
+        if kept_paragraph.is_some() {
+            births.push(RevisionScope::Text);
+            for address in &born[1..] {
+                births.extend_from_slice(address.location.scopes());
+            }
+        } else {
+            for address in &born {
+                births.extend_from_slice(address.location.scopes());
+            }
         }
         Some(BlocksSplice {
             slot,
@@ -378,9 +459,45 @@ impl PyDocument {
             born,
             paragraph,
             pieces: new_owners,
+            keep_paragraph: kept_paragraph,
             retired,
             births,
         })
+    }
+
+    /// The body story item index of an insertion at direct body `slot`, read
+    /// from the anchored body items around `slot` in O(1) (without scanning
+    /// earlier blocks).
+    pub(super) fn body_item_count_before_slot(&self, slot: usize) -> Option<usize> {
+        let items = &self.indexes.items;
+        if !items.ready() {
+            return None;
+        }
+        let pieces = &self.pieces.as_ref()?.blocks;
+        if pieces.len() != self.inner.body_children().len() || slot > pieces.len() {
+            return None;
+        }
+        let count = |range: std::ops::Range<usize>| -> Option<usize> {
+            let mut total = 0;
+            for piece in pieces.get(range)? {
+                total += piece.owners.as_ref()?.body_items;
+            }
+            Some(total)
+        };
+        let first = match items.first_at_or_after_slot(slot) {
+            Some((index, at, true)) => index.checked_sub(count(slot..at)?)?,
+            Some(_) => return None,
+            None => match items.last_before_slot(slot) {
+                Some((index, at, true)) => index + count(at..slot)?,
+                Some(_) => return None,
+                None => count(0..slot)?,
+            },
+        };
+        #[cfg(debug_assertions)]
+        if let Some(walked) = count(0..slot) {
+            assert_eq!(first, walked, "body item count before slot");
+        }
+        Some(first)
     }
 
     /// The body story item index of the first item of direct body slot
@@ -490,6 +607,7 @@ impl PyDocument {
             born,
             paragraph,
             pieces,
+            keep_paragraph,
             ..
         } = plan;
         let indexes = &mut self.indexes;
@@ -539,15 +657,38 @@ impl PyDocument {
                     .collect()
             }),
         );
+        let kept_states = keep_paragraph.map(|key| {
+            let owner = &self.owners[key];
+            (
+                owner.owner.clone(),
+                owner
+                    .properties
+                    .clone()
+                    .expect("kept paragraph has properties"),
+            )
+        });
         self.remove_owners(&old_keys);
         // The new owners take keys after every current one.
         let base = self.owners.len();
         let mut offset = 0;
-        for mut address in born {
-            let scopes = &states[offset..offset + address.location.scopes().len()];
-            offset += scopes.len();
-            address.parent = address.parent.map(|parent| base + parent);
-            let owner = WordOwner::new(address, scopes, &self.indexes.items);
+        for (index, mut address) in born.into_iter().enumerate() {
+            let owner = if index == 0
+                && let Some((owner_state, properties_state)) = kept_states.as_ref()
+            {
+                let content_state = &states[offset];
+                offset += 1;
+                let scopes = [
+                    owner_state.clone(),
+                    content_state.clone(),
+                    properties_state.clone(),
+                ];
+                WordOwner::new(address, &scopes, &self.indexes.items)
+            } else {
+                let scopes = &states[offset..offset + address.location.scopes().len()];
+                offset += scopes.len();
+                address.parent = address.parent.map(|parent| base + parent);
+                WordOwner::new(address, scopes, &self.indexes.items)
+            };
             self.indexes.index_owner(self.owners.len(), &owner);
             self.owners.push(owner);
         }
@@ -627,19 +768,25 @@ impl PyDocument {
     /// Under debug assertions, after a splice: the inventory equals its
     /// rebuild, every kept owner names its own element, and the splice kept
     /// every owner outside the blocks and only those, as "body handles follow
-    /// their element" keeps them.
+    /// their element" keeps them (plus the kept paragraph owner when editing
+    /// a paragraph with links in place).
     #[cfg(debug_assertions)]
     pub(super) fn assert_blocks_splice(
         &self,
         (document, owners): &(oxoffice_docx::Document, Vec<WordOwner>),
         retired: usize,
         born: usize,
+        kept_paragraph: Option<u64>,
     ) {
         self.assert_word_inventory_rebuilds(false);
-        assert_kept_owners_name_their_elements(
+        let edited = kept_paragraph
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        super::block_edits::assert_kept_owners_name_their_elements_but(
             (document, owners),
             (&self.inner, &self.owners),
             None,
+            &edited,
         );
         let before = owners
             .iter()
@@ -649,12 +796,29 @@ impl PyDocument {
         for owner in &self.owners {
             if let Some(old) = before.get(&owner.owner.generation()) {
                 kept += 1;
-                assert!(
-                    old.scope_states()
-                        .zip(owner.scope_states())
-                        .all(|(old, new)| old.same_state(new)),
-                    "a kept owner keeps its states"
-                );
+                if Some(owner.owner.generation()) == kept_paragraph {
+                    assert!(
+                        old.owner.same_state(&owner.owner)
+                            && old
+                                .properties
+                                .as_ref()
+                                .zip(owner.properties.as_ref())
+                                .is_some_and(|(old, new)| old.same_state(new))
+                            && !old
+                                .content
+                                .as_ref()
+                                .zip(owner.content.as_ref())
+                                .is_some_and(|(old, new)| old.same_state(new)),
+                        "a kept edited paragraph keeps owner and properties and retires content"
+                    );
+                } else {
+                    assert!(
+                        old.scope_states()
+                            .zip(owner.scope_states())
+                            .all(|(old, new)| old.same_state(new)),
+                        "a kept owner keeps its states"
+                    );
+                }
             }
         }
         assert_eq!(
@@ -1325,6 +1489,7 @@ impl PyDocument {
             born: Vec::new(),
             paragraph: paragraph_remove,
             pieces: Vec::new(),
+            keep_paragraph: None,
             retired,
             births: Vec::new(),
         };
@@ -1339,6 +1504,7 @@ impl PyDocument {
             born,
             paragraph: paragraph_insert,
             pieces: new_owners,
+            keep_paragraph: None,
             retired: Vec::new(),
             births,
         };

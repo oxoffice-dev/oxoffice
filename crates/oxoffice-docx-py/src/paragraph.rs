@@ -538,6 +538,38 @@ impl PyParagraph {
         tooltip: Option<&str>,
     ) -> PyResult<Py<PyRun>> {
         let location = self.validate(py)?;
+        if let ParagraphLocation::Body(index) = location {
+            let appended = {
+                let mut document = self.document.borrow_mut(py);
+                document.ensure_word_authority(py)?;
+                if let Ok(route) = document.paragraph_route(&location, None)
+                    && let Some((run_index, run_path)) = document.publish_blocks_edited_in_place(
+                        py,
+                        "Paragraph.add_internal_hyperlink",
+                        crate::document::BlockRetention::EditedParagraphKeepsItsOwner,
+                        |doc| {
+                            doc.append_internal_hyperlink_in_block(
+                                index, &route, text, bookmark, tooltip,
+                            )
+                        },
+                    )?
+                {
+                    let mut segments = self.current_path(&document).segs;
+                    segments.push(PathSeg::Run(run_index));
+                    let path = document.capture_snapshot(segments)?;
+                    Some((path, run_path))
+                } else {
+                    None
+                }
+            };
+            if let Some((path, run_path)) = appended {
+                return Py::new(
+                    py,
+                    PyRun::new(self.document.clone_ref(py), path, run_path, None)
+                        .bind_current(py, self.furniture_scope.clone())?,
+                );
+            }
+        }
         let mut document = self.document.borrow_mut(py);
         let native = location
             .native(&document.inner)
@@ -602,34 +634,56 @@ impl PyParagraph {
         if let Some(url) = url {
             crate::refuse_non_xml_characters(py, "hyperlink address", url)?;
         }
-        if url.is_none()
-            && let ParagraphLocation::Body(index) = location
-        {
+        if let ParagraphLocation::Body(index) = location {
             let appended = {
                 let mut document = self.document.borrow_mut(py);
-                document
-                    .edit_body_paragraph_in_place(py, index, "Paragraph.add_run", |paragraph| {
-                        let run_index = paragraph.run_count();
-                        paragraph.add_run(text);
-                        let run_path = paragraph
-                            .run_path(run_index)
-                            .expect("the appended run has an accepted source path");
-                        Ok((run_index, run_path))
-                    })?
-                    .map(|appended| {
-                        let mut segments = self.current_path(&document).segs;
-                        segments.push(PathSeg::Run(appended.0));
-                        // Under tracked changes the run went into an
-                        // insertion, which its path now passes through.
-                        let run_path = match document.inner.tracks_changes() {
-                            true => tracked_run_path(py, &document.inner, &location, appended.0)?,
-                            false => appended.1,
-                        };
-                        document
-                            .capture_snapshot(segments)
-                            .map(|path| (path, run_path))
-                    })
-                    .transpose()?
+                match url {
+                    None => document
+                        .edit_body_paragraph_in_place(
+                            py,
+                            index,
+                            "Paragraph.add_run",
+                            |paragraph| {
+                                let run_index = paragraph.run_count();
+                                paragraph.add_run(text);
+                                let run_path = paragraph
+                                    .run_path(run_index)
+                                    .expect("the appended run has an accepted source path");
+                                Ok((run_index, run_path))
+                            },
+                        )?
+                        .map(|appended| {
+                            let mut segments = self.current_path(&document).segs;
+                            segments.push(PathSeg::Run(appended.0));
+                            // Under tracked changes the run went into an
+                            // insertion, which its path now passes through.
+                            let run_path = match document.inner.tracks_changes() {
+                                true => {
+                                    tracked_run_path(py, &document.inner, &location, appended.0)?
+                                }
+                                false => appended.1,
+                            };
+                            document
+                                .capture_snapshot(segments)
+                                .map(|path| (path, run_path))
+                        })
+                        .transpose()?,
+                    Some(url) => document
+                        .publish_blocks_edited_in_place(
+                            py,
+                            "Paragraph.add_hyperlink",
+                            crate::document::BlockRetention::EditedParagraphKeepsItsOwner,
+                            |doc| doc.append_external_hyperlink_in_block(index, text, url, tooltip),
+                        )?
+                        .map(|(run_index, run_path)| {
+                            let mut segments = self.current_path(&document).segs;
+                            segments.push(PathSeg::Run(run_index));
+                            document
+                                .capture_snapshot(segments)
+                                .map(|path| (path, run_path))
+                        })
+                        .transpose()?,
+                }
             };
             if let Some((path, run_path)) = appended {
                 return Py::new(

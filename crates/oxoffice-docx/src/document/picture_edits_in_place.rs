@@ -119,20 +119,23 @@ impl Document {
                     .map(|picture| picture.as_ref().map(unfingerprinted_picture))
                     .map_err(|error| Error::Other(error.to_string())),
                 |staged| {
+                    let oracle_before = staged.tracks_changes().then(|| staged.clone_for_staging());
                     let position = StoryRunPosition {
                         location: staged.fingerprinted(&position.location),
                         run_index: position.run_index,
                     };
-                    staged
-                        .insert_picture_with_options_at(
-                            &position,
-                            image_data,
-                            image_filename,
-                            width,
-                            height,
-                            options,
-                        )
-                        .map(|picture| Some(unfingerprinted_picture(&picture)))
+                    let picture = staged.insert_picture_with_options_at(
+                        &position,
+                        image_data,
+                        image_filename,
+                        width,
+                        height,
+                        options,
+                    )?;
+                    if let Some(oracle_before) = oracle_before {
+                        staged.redline_body_since(&oracle_before)?;
+                    }
+                    Ok(Some(unfingerprinted_picture(&picture)))
                 },
             ),
         }
@@ -162,7 +165,8 @@ impl Document {
         let options =
             checked_run_picture_options(image_data, image_filename, width, height, options)?;
         let ordinal = pictures_before_run(current, position.run_index)?;
-        let mut paragraph = current.clone();
+        let before_para = current.clone();
+        let mut paragraph = before_para.clone();
         let slot = block.slot;
         let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
         let part_name = self.doc_part_name.clone();
@@ -190,6 +194,7 @@ impl Document {
                 paragraph
                     .insert_accepted_run(position.run_index, holder.runs.remove(0))
                     .map_err(|error| Error::Other(format!("field insertion boundary: {error}")))?;
+                let paragraph = document.redline_edited_paragraph(&before_para, paragraph)?;
                 document.document.body.content[slot] = BodyContent::Paragraph(Box::new(paragraph));
                 document.invalidate_layout();
                 // Read inside the edit, so that a picture that does not read back
@@ -439,6 +444,368 @@ impl Document {
             self.unsavable_body_edit_cache = std::sync::OnceLock::from(savable);
         }
         Ok(Some(resized))
+    }
+
+    /// Whether `picture` still stands in the direct body paragraph held by
+    /// `block`, read from that block alone. `None` when `picture` does not
+    /// belong to a direct body paragraph.
+    #[doc(hidden)]
+    pub fn block_contains_picture(
+        &self,
+        picture: &PictureOccurrence,
+        block: crate::ControlBlock,
+    ) -> Result<Option<bool>> {
+        let Some((_, pictures)) = self.block_paragraph_pictures(&picture.location, block)? else {
+            return Ok(None);
+        };
+        let wanted = unfingerprinted_picture(picture);
+        Ok(Some(
+            pictures
+                .iter()
+                .any(|current| unfingerprinted_picture(current) == wanted),
+        ))
+    }
+
+    /// [`Self::insert_picture_to_story_with_options_and_inventory_owned`] when
+    /// inserting a new picture paragraph into the direct body (`after` is
+    /// `None` or names a direct body block held by `block`), in place under
+    /// `EditUnit::BodyBlocks { slot, count: 0 }` + `EditUnit::Parts`.
+    /// Returns `(inserted_slot, picture)` with an unfingerprinted story at
+    /// `inserted_item_index`, or `None` leaving the document unchanged.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_picture_paragraph_in_body(
+        &mut self,
+        after: Option<(&ContentLocation, crate::ControlBlock)>,
+        inserted_item_index: usize,
+        image_data: &[u8],
+        image_filename: &str,
+        width: Option<Length>,
+        height: Option<Length>,
+        options: Option<PictureOptions>,
+    ) -> Result<Option<(usize, PictureOccurrence)>> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.insert_picture_paragraph_in_body_unchecked(
+            after,
+            inserted_item_index,
+            image_data,
+            image_filename,
+            width,
+            height,
+            options.clone(),
+        );
+        #[cfg(debug_assertions)]
+        match &result {
+            Ok(None) => assert!(
+                self.clone_for_staging().to_bytes().ok()
+                    == before.clone_for_staging().to_bytes().ok(),
+                "a body picture insertion left to the staged route changed the document"
+            ),
+            _ => self.assert_in_place_matches_staged_declarations_aside(
+                before,
+                &result
+                    .as_ref()
+                    .map(|res| res.as_ref().map(|(_, pic)| unfingerprinted_picture(pic)))
+                    .map_err(|error| Error::Other(error.to_string())),
+                |staged| {
+                    let story = staged
+                        .stories()?
+                        .into_iter()
+                        .find(|story| story.kind == StoryKind::Body)
+                        .ok_or_else(|| Error::Other("body story missing".into()))?;
+                    let staged_after = after.map(|(loc, _)| staged.fingerprinted(loc));
+                    let candidate = staged.clone_for_staging();
+                    let (updated, location, pictures) = candidate
+                        .insert_picture_to_story_with_options_and_inventory_owned(
+                            &story,
+                            staged_after.as_ref(),
+                            image_data,
+                            image_filename,
+                            width,
+                            height,
+                            options,
+                        )?;
+                    let picture = pictures
+                        .into_iter()
+                        .find(|picture| picture.location == location)
+                        .ok_or_else(|| {
+                            Error::Other("inserted picture was not inventoried".into())
+                        })?;
+                    *staged = updated;
+                    Ok(Some(unfingerprinted_picture(&picture)))
+                },
+            ),
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_picture_paragraph_in_body_unchecked(
+        &mut self,
+        after: Option<(&ContentLocation, crate::ControlBlock)>,
+        inserted_item_index: usize,
+        image_data: &[u8],
+        image_filename: &str,
+        width: Option<Length>,
+        height: Option<Length>,
+        options: Option<PictureOptions>,
+    ) -> Result<Option<(usize, PictureOccurrence)>> {
+        if self.tracking.is_some() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        let insert_slot = match after {
+            None => self.document.body.content.len(),
+            Some((location, block)) => {
+                if location.story.kind != StoryKind::Body
+                    || location.story.owner_index != 0
+                    || location.story.part_name != self.doc_part_name
+                    || location.index_path.len() != 1
+                    || block.owner_index != 0
+                    || block.item_index != 0
+                {
+                    return Ok(None);
+                }
+                let Some(existing) = self.document.body.content.get(block.slot) else {
+                    return Ok(None);
+                };
+                let kind_matches = matches!(
+                    (location.item_kind, existing),
+                    (StoryItemKind::Paragraph, BodyContent::Paragraph(_))
+                        | (StoryItemKind::Table, BodyContent::Table(_))
+                        | (
+                            StoryItemKind::ContentControl,
+                            BodyContent::ContentControl(_)
+                        )
+                );
+                if !kind_matches {
+                    return Ok(None);
+                }
+                block.slot + 1
+            }
+        };
+        let options = Self::checked_insertion_picture_options(
+            image_data,
+            image_filename,
+            width,
+            height,
+            options,
+        )?;
+        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+        let part_name = self.doc_part_name.clone();
+        let location = ContentLocation::new(
+            StoryId::new(StoryKind::Body, part_name.clone(), 0),
+            StoryItemKind::Paragraph,
+            vec![inserted_item_index],
+        );
+        let inserted_block = crate::ControlBlock {
+            slot: insert_slot,
+            owner_index: 0,
+            item_index: 0,
+        };
+        let picture = self.edit_in_place(
+            &[
+                EditUnit::BodyBlocks {
+                    slot: insert_slot,
+                    count: 0,
+                },
+                EditUnit::Parts,
+            ],
+            |document| {
+                let relationship_id = document.add_image_relationship_checked(
+                    &part_name,
+                    image_data,
+                    image_filename,
+                )?;
+                let drawing_id = document.identifiers.reserve_drawing_id()?;
+                let drawing = picture_drawing(&relationship_id, drawing_id, &options);
+                let mut paragraph = CT_P::new();
+                paragraph.runs.push(CT_R {
+                    alt_drawings: Vec::new(),
+                    properties: None,
+                    content: vec![RunContent::Drawing(drawing)],
+                    extra_xml: Vec::new(),
+                    extra_xml_positions: Vec::new(),
+                });
+                close_typed_story_drawing_namespaces(&mut paragraph)?;
+                document
+                    .document
+                    .body
+                    .content
+                    .insert(insert_slot, BodyContent::Paragraph(Box::new(paragraph)));
+                document.invalidate_layout();
+                document
+                    .block_paragraph_pictures(&location, inserted_block)?
+                    .and_then(|(_, pictures)| pictures.into_iter().next())
+                    .ok_or_else(|| {
+                        Error::Other("inserted picture occurrence was not projected".into())
+                    })
+            },
+        )?;
+        if self.take_last_edit_changed() {
+            self.keep_body_savable_after_typed_insert(insert_slot, savable_before);
+        }
+        Ok(Some((insert_slot, picture)))
+    }
+
+    /// [`Self::add_chart`] / [`Self::add_chart_after`] in place under
+    /// `EditUnit::BodyBlocks { slot, count: 0 }` + `EditUnit::Parts` +
+    /// `EditUnit::Theme`, without cloning or serializing the whole body.
+    /// Returns the inserted body slot, or `None` leaving the document
+    /// unchanged.
+    #[doc(hidden)]
+    pub fn insert_chart_in_body(
+        &mut self,
+        after_paragraph: Option<usize>,
+        kind: ChartKind,
+        width: Length,
+        height: Length,
+        data: &ChartData,
+    ) -> Result<Option<usize>> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result =
+            self.insert_chart_in_body_unchecked(after_paragraph, kind, width, height, data);
+        #[cfg(debug_assertions)]
+        match &result {
+            Ok(None) => assert!(
+                self.clone_for_staging().to_bytes().ok()
+                    == before.clone_for_staging().to_bytes().ok(),
+                "a chart insertion left to the staged route changed the document"
+            ),
+            _ => self.assert_in_place_matches_staged_declarations_aside(
+                before,
+                &result
+                    .as_ref()
+                    .map(|res| res.map(|_| ()))
+                    .map_err(|error| Error::Other(error.to_string())),
+                |staged| {
+                    match after_paragraph {
+                        Some(after) => staged.add_chart_after(after, kind, width, height, data)?,
+                        None => staged.add_chart(kind, width, height, data)?,
+                    };
+                    Ok(Some(()))
+                },
+            ),
+        }
+        result
+    }
+
+    fn insert_chart_in_body_unchecked(
+        &mut self,
+        after_paragraph: Option<usize>,
+        kind: ChartKind,
+        width: Length,
+        height: Length,
+        data: &ChartData,
+    ) -> Result<Option<usize>> {
+        if self.tracking.is_some()
+            || self.unsavable_body_edit().is_some()
+            || !self.can_ensure_authored_chart_theme_in_place()
+        {
+            return Ok(None);
+        }
+        let insert_slot = match after_paragraph {
+            Some(after) => {
+                self.content_index_of_paragraph(after).ok_or_else(|| {
+                    Error::Other("chart insertion requires a direct body paragraph".to_owned())
+                })? + 1
+            }
+            None => self.document.body.content.len(),
+        };
+        if width.to_emu() <= 0 || height.to_emu() <= 0 {
+            return Err(Error::Other(
+                "chart width and height must be positive".to_owned(),
+            ));
+        }
+        let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+        self.edit_in_place(
+            &[
+                EditUnit::BodyBlocks {
+                    slot: insert_slot,
+                    count: 0,
+                },
+                EditUnit::Parts,
+                EditUnit::Theme,
+            ],
+            |document| {
+                document.ensure_authored_chart_theme_in_place()?;
+                let chart_part =
+                    document
+                        .identifiers
+                        .reserve_part_name("/word/charts", "chart", "xml")?;
+                let workbook_part = document.identifiers.reserve_part_name(
+                    "/word/embeddings",
+                    "Workbook",
+                    "xlsx",
+                )?;
+                let document_part = document.doc_part_name.clone();
+                let document_relationship_id = document
+                    .add_relative_internal_relationship_checked(
+                        &document_part,
+                        rel_types::CHART,
+                        &chart_part,
+                    )
+                    .map_err(|error| {
+                        Error::Other(format!("chart relationship allocation failed: {error}"))
+                    })?;
+                let workbook_relationship_id = document
+                    .identifiers
+                    .reserve_relationship_id_checked(&chart_part)
+                    .map_err(|error| {
+                        Error::Other(format!(
+                            "chart workbook relationship allocation failed: {error}"
+                        ))
+                    })?;
+                document.add_relationship_journaled(
+                    Some(&chart_part),
+                    &workbook_relationship_id,
+                    rel_types::PACKAGE,
+                    &relative_target(&chart_part, &workbook_part),
+                );
+                let (chart_xml, workbook_bytes) =
+                    oxoffice_chart::authored_chart_parts(kind, data, &workbook_relationship_id)
+                        .map_err(|error| Error::Other(format!("invalid chart data: {error}")))?;
+
+                let mut inline = CT_Inline::new_chart(
+                    &document_relationship_id,
+                    width.to_emu(),
+                    height.to_emu(),
+                );
+                inline.doc_pr_id = document.identifiers.reserve_drawing_id()?;
+                let drawing = CT_Drawing::inline(inline);
+                let run = CT_R {
+                    alt_drawings: Vec::new(),
+                    properties: None,
+                    content: vec![RunContent::Drawing(drawing)],
+                    extra_xml: Vec::new(),
+                    extra_xml_positions: Vec::new(),
+                };
+                let mut paragraph = CT_P::new();
+                paragraph.runs.push(run);
+                document
+                    .document
+                    .body
+                    .content
+                    .insert(insert_slot, BodyContent::Paragraph(Box::new(paragraph)));
+
+                document.package.set_part(&chart_part, chart_xml);
+                document.package.set_part(&workbook_part, workbook_bytes);
+                document.add_override_journaled(&chart_part, content_types::CHART);
+                document
+                    .identifiers
+                    .register_content_type_override(&chart_part);
+                document.add_override_journaled(&workbook_part, content_types::EMBEDDED_WORKBOOK);
+                document
+                    .identifiers
+                    .register_content_type_override(&workbook_part);
+                Ok(())
+            },
+        )?;
+        if self.take_last_edit_changed() {
+            self.keep_body_savable_after_typed_insert(insert_slot, savable_before);
+        }
+        Ok(Some(insert_slot))
     }
 }
 

@@ -193,7 +193,22 @@ pub(super) fn unwrap_story_hyperlink(
                 })?;
                 let key = attribute.key.as_ref();
                 if key == b"xmlns" || key.starts_with(b"xmlns:") {
-                    declarations.push((key.to_vec(), attribute.value.into_owned()));
+                    let prefix = match key {
+                        b"xmlns" => Some(""),
+                        _ => key
+                            .strip_prefix(b"xmlns:")
+                            .and_then(|p| std::str::from_utf8(p).ok()),
+                    };
+                    let already_in_scope = prefix.is_some_and(|prefix| {
+                        oxoffice_core::xml::attribute_text(&attribute)
+                            .ok()
+                            .is_some_and(|value| {
+                                scope.get(prefix).map(String::as_str) == Some(value.as_ref())
+                            })
+                    });
+                    if !already_in_scope {
+                        declarations.push((key.to_vec(), attribute.value.into_owned()));
+                    }
                 }
             }
         }
@@ -202,7 +217,15 @@ pub(super) fn unwrap_story_hyperlink(
         let mut reader = NsReader::from_reader(closed.as_slice());
         reader.config_mut().trim_text(false);
         let mut buffer = Vec::new();
-        let mut stack: Vec<(bool, Vec<u8>, Option<usize>)> = Vec::new();
+        struct StackFrame {
+            is_word: bool,
+            local: Vec<u8>,
+            removed_from: Option<usize>,
+            /// For a direct `<w:rPr>` with no attributes inside `<w:r>`:
+            /// `(start_offset, cleared_any, has_other_child)`.
+            rpr: Option<(usize, bool, bool)>,
+        }
+        let mut stack: Vec<StackFrame> = Vec::new();
         loop {
             let before = reader.buffer_position() as usize;
             let (namespace, event) = reader
@@ -237,11 +260,17 @@ pub(super) fn unwrap_story_hyperlink(
                     let in_run_properties = is_word
                         && local == b"rStyle"
                         && stack.len() >= 2
-                        && matches!(&stack[stack.len() - 2..], [(true, run, _), (true, properties, _)]
-                            if run == b"r" && properties == b"rPr")
+                        && matches!(
+                            &stack[stack.len() - 2..],
+                            [run, properties]
+                                if run.is_word
+                                    && run.local == b"r"
+                                    && properties.is_word
+                                    && properties.local == b"rPr"
+                        )
                         && !stack
                             .iter()
-                            .any(|(word, name, _)| *word && name == b"txbxContent");
+                            .any(|frame| frame.is_word && frame.local == b"txbxContent");
                     let cleared = in_run_properties
                         && element.attributes().flatten().any(|attribute| {
                             let (namespace, name) =
@@ -255,15 +284,62 @@ pub(super) fn unwrap_story_hyperlink(
                                     )
                                     .is_ok_and(|value| cleared_styles.contains(value.as_ref()))
                         });
+                    if let Some(parent) = stack.last_mut()
+                        && let Some((_, cleared_any, has_other_child)) = parent.rpr.as_mut()
+                    {
+                        if cleared {
+                            *cleared_any = true;
+                        } else {
+                            *has_other_child = true;
+                        }
+                    }
+                    let is_collapsible_rpr = matches!(event, Event::Start(_))
+                        && is_word
+                        && local == b"rPr"
+                        && stack
+                            .last()
+                            .is_some_and(|frame| frame.is_word && frame.local == b"r")
+                        && element.attributes().next().is_none()
+                        && !stack
+                            .iter()
+                            .any(|frame| frame.is_word && frame.local == b"txbxContent");
                     if matches!(event, Event::Start(_)) {
-                        stack.push((is_word, local, cleared.then(|| map(before))));
+                        stack.push(StackFrame {
+                            is_word,
+                            local,
+                            removed_from: cleared.then(|| map(before)),
+                            rpr: is_collapsible_rpr.then(|| (map(before), false, false)),
+                        });
                     } else if cleared {
                         edits.push((map(before)..map(after), Vec::new()));
                     }
                 }
+                Event::Text(ref text) => {
+                    if let Some(parent) = stack.last_mut()
+                        && let Some((_, _, has_other_child)) = parent.rpr.as_mut()
+                        && text.iter().any(|byte| !byte.is_ascii_whitespace())
+                    {
+                        *has_other_child = true;
+                    }
+                }
+                Event::Comment(_) | Event::CData(_) | Event::PI(_) | Event::GeneralRef(_) => {
+                    if let Some(parent) = stack.last_mut()
+                        && let Some((_, _, has_other_child)) = parent.rpr.as_mut()
+                    {
+                        *has_other_child = true;
+                    }
+                }
                 Event::End(_) => {
-                    if let Some((_, _, Some(removed_from))) = stack.pop() {
-                        edits.push((removed_from..map(after), Vec::new()));
+                    if let Some(frame) = stack.pop() {
+                        if let Some(removed_from) = frame.removed_from {
+                            edits.push((removed_from..map(after), Vec::new()));
+                        } else if let Some((rpr_start, true, false)) = frame.rpr {
+                            let rpr_end = map(after);
+                            edits.retain(|(range, _)| {
+                                range.start < rpr_start || range.end > rpr_end
+                            });
+                            edits.push((rpr_start..rpr_end, Vec::new()));
+                        }
                     }
                     if stack.is_empty() {
                         break;

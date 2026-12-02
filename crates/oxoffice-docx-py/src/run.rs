@@ -397,14 +397,12 @@ impl PyRun {
                 .map(oxoffice_docx::Length::emu);
         let mut document = self.document.borrow_mut(py);
         let options = options.map(|o| o.inner.clone());
-        // A run of a direct body paragraph: its block is edited in place and
-        // published by the block replacement, which keeps the paragraph and
-        // every other handle, and retires the paragraph's runs.
-        // Under a session, the staged route writes the picture's run as
-        // inserted.
+        // A run of a direct body paragraph: its block is edited in place (and
+        // redlined under a session) and published by the block replacement,
+        // which keeps the paragraph and every other handle, and retires the
+        // paragraph's runs.
         let tracked = document.inner.tracks_changes();
-        if !tracked
-            && let Some(owner) = self.owner.as_ref()
+        if let Some(owner) = self.owner.as_ref()
             && let Some(slot) = document.typed_run_edit_slot(&location, owner)
         {
             let (route, _) = document.run_route(owner)?;

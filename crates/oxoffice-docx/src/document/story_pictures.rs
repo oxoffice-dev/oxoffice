@@ -221,7 +221,7 @@ impl Document {
         Ok((updated, location, inventory))
     }
 
-    fn checked_insertion_picture_options(
+    pub(super) fn checked_insertion_picture_options(
         image_data: &[u8],
         image_filename: &str,
         width: Option<Length>,
