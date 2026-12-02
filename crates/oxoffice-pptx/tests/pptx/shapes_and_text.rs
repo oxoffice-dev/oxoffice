@@ -1559,7 +1559,7 @@ fn text_layout_table(prs: &Presentation) -> Vec<String> {
 
 // Every frame of the training and pitch decks of each producer, pinned: a
 // change of the text layout shows as a diff of these tables in the pull
-// request that makes it (docs/DEVELOPMENT.md, render tests).
+// request that makes it (docs/TESTING.md, render tests).
 #[cfg(feature = "render")]
 #[test]
 fn the_text_layout_of_every_frame_of_the_training_and_pitch_decks_is_pinned() {

@@ -8,7 +8,7 @@ name: Full checks
 # three, Python included); every scaling call on Linux and Windows; the stack a
 # release-profile wheel needs on the whole corpus. Budget: about an hour,
 # the longest job. The full checks do not grow: a set added here takes the
-# place of another, or runs a sample (docs/DEVELOPMENT.md, CI). No
+# place of another, or runs a sample (docs/CI.md). No
 # schedule: run it on a commit before releasing it (docs/RELEASE.md), and
 # on a pull request whose
 # change the CI of pull requests does not cover (every scaling call, the
