@@ -551,7 +551,7 @@ impl Document {
         height: Option<Length>,
         options: Option<PictureOptions>,
     ) -> Result<Option<(usize, PictureOccurrence)>> {
-        if self.unsavable_body_edit().is_some() {
+        if self.tracking.is_some() || self.unsavable_body_edit().is_some() {
             return Ok(None);
         }
         let insert_slot = match after {
@@ -699,7 +699,9 @@ impl Document {
         height: Length,
         data: &ChartData,
     ) -> Result<Option<usize>> {
-        if self.unsavable_body_edit().is_some() || !self.can_ensure_authored_chart_theme_in_place()
+        if self.tracking.is_some()
+            || self.unsavable_body_edit().is_some()
+            || !self.can_ensure_authored_chart_theme_in_place()
         {
             return Ok(None);
         }

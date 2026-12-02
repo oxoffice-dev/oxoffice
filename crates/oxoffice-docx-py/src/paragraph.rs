@@ -637,9 +637,8 @@ impl PyParagraph {
         if let ParagraphLocation::Body(index) = location {
             let appended = {
                 let mut document = self.document.borrow_mut(py);
-                let tracked = document.inner.tracks_changes();
-                match (url, tracked) {
-                    (None, _) => document
+                match url {
+                    None => document
                         .edit_body_paragraph_in_place(
                             py,
                             index,
@@ -669,44 +668,7 @@ impl PyParagraph {
                                 .map(|path| (path, run_path))
                         })
                         .transpose()?,
-                    (Some(url), true) => {
-                        let quoted = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
-                        let field = match tooltip {
-                            Some(tooltip) => {
-                                format!("HYPERLINK \"{}\" \\o \"{}\"", quoted(url), quoted(tooltip))
-                            }
-                            None => format!("HYPERLINK \"{}\"", quoted(url)),
-                        };
-                        document
-                            .edit_body_paragraph_in_place(
-                                py,
-                                index,
-                                "Paragraph.add_hyperlink",
-                                |paragraph| {
-                                    let run_index = paragraph.run_count();
-                                    paragraph.add_run("").add_styled_complex_field(
-                                        &field,
-                                        text,
-                                        Some("Hyperlink"),
-                                    )?;
-                                    let run_path = paragraph
-                                        .run_path(run_index)
-                                        .expect("the appended run has an accepted source path");
-                                    Ok((run_index, run_path))
-                                },
-                            )?
-                            .map(|appended| {
-                                let mut segments = self.current_path(&document).segs;
-                                segments.push(PathSeg::Run(appended.0));
-                                let run_path =
-                                    tracked_run_path(py, &document.inner, &location, appended.0)?;
-                                document
-                                    .capture_snapshot(segments)
-                                    .map(|path| (path, run_path))
-                            })
-                            .transpose()?
-                    }
-                    (Some(url), false) => document
+                    Some(url) => document
                         .publish_blocks_edited_in_place(
                             py,
                             "Paragraph.add_hyperlink",

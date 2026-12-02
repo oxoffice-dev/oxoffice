@@ -494,6 +494,7 @@ impl Document {
             || story.part_name != self.doc_part_name
             || location.index_path.len() != 1
             || location.item_kind != StoryItemKind::Paragraph
+            || self.tracking.is_some()
             || self.unsavable_body_edit().is_some()
         {
             return Ok(None);
@@ -532,9 +533,9 @@ impl Document {
         else {
             return Ok(None);
         };
-        let scope = story_namespace_scope_at(&item.xml, found.full.start)?;
+        let parent_scope = story_inherited_namespace_scope_at(&item.xml, found.full.start)?;
         let styles = self.hyperlink_character_style_ids();
-        let updated = unwrap_story_hyperlink(&item.xml, &found.full, &scope, &styles)?;
+        let updated = unwrap_story_hyperlink(&item.xml, &found.full, &parent_scope, &styles)?;
         if updated.len() < item.head.len() + item.tail
             || updated[..item.head.len()] != item.head[..]
             || updated[updated.len() - item.tail..] != *item.tail_bytes()
@@ -566,10 +567,15 @@ impl Document {
                 let still_in_block = xml_relationship_ids_in_order(&block_bytes)?
                     .iter()
                     .any(|id| id == old);
-                if !still_in_block && self.main_part_relationship_references(old) == 1 {
+                if still_in_block {
+                    None
+                } else if self.main_part_relationship_references(old) == 1 {
                     Some(old.to_owned())
                 } else {
-                    None
+                    // `main_part_relationship_references` is an upper bound (a
+                    // raw-XML hyperlink may be overcounted or another block may
+                    // share `old`): leave pruning to the staged route.
+                    return Ok(None);
                 }
             }
             None => None,
@@ -710,8 +716,9 @@ impl Document {
                 }
             }
             None => {
+                let parent_scope = story_inherited_namespace_scope_at(&xml, link.full.start)?;
                 let styles = candidate.hyperlink_character_style_ids();
-                unwrap_story_hyperlink(&xml, &link.full, &scope, &styles)?
+                unwrap_story_hyperlink(&xml, &link.full, &parent_scope, &styles)?
             }
         };
         if let Some(old) = link.rel_id.as_deref()

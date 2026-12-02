@@ -41,6 +41,11 @@ def rels_xml(doc):
         return zf.read("word/_rels/document.xml.rels").decode("utf-8")
 
 
+def document_xml(doc):
+    with zipfile.ZipFile(io.BytesIO(doc.to_bytes())) as zf:
+        return zf.read("word/document.xml").decode("utf-8")
+
+
 # ---------------------------------------------------------------------------
 # Run.add_picture (tracked)
 # ---------------------------------------------------------------------------
@@ -398,3 +403,80 @@ def test_pictures_charts_hyperlinks_rollback_on_debug_splice_failure(monkeypatch
     assert p2.text == "target"
     assert r0.text == "alpha "
     assert link0.url == "https://example.com/existing"
+
+
+def test_remove_hyperlink_internal_and_multiple_links_in_same_paragraph():
+    doc = oxdocx.Document()
+    p0 = doc.add_paragraph("prefix ")
+    p0.add_hyperlink("first", "https://example.com/first")
+    p0.add_run(" mid ")
+    p0.add_hyperlink("second", "https://example.com/second")
+    doc.add_paragraph("dest")
+    doc.add_bookmark(
+        "dest_bm",
+        oxdocx.RunRange(
+            start=oxdocx.RunPosition(body_index=1, run_index=0),
+            end=oxdocx.RunPosition(body_index=1, run_index=1),
+        ),
+    )
+    p0.add_internal_hyperlink("jump", "dest_bm")
+    doc = reopened(doc)
+
+    p0 = doc.paragraphs[0]
+    links = doc.hyperlinks
+    assert len(links) == 3
+    # Remove internal hyperlink first (no relationship to prune)
+    doc.remove_hyperlink(links[2])
+    assert p0.text == "prefix first mid secondjump"
+    assert len(doc.hyperlinks) == 2
+    # Remove first external hyperlink, keeping second
+    doc.remove_hyperlink(doc.hyperlinks[0])
+    assert "https://example.com/first" not in rels_xml(doc)
+    assert "https://example.com/second" in rels_xml(doc)
+    assert [h.url for h in reopened(doc).hyperlinks] == ["https://example.com/second"]
+
+
+def test_paragraph_add_hyperlink_localizes_hyperlink_style_untracked_and_tracked():
+    doc = oxdocx.Document()
+    doc.add_paragraph("hello ")
+    doc.add_paragraph("tracked ")
+    raw = doc.to_bytes()
+    # Rewrite styles.xml to use a localized styleId for the built-in "Hyperlink" style
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as zin, zipfile.ZipFile(out, "w") as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            if info.filename == "word/styles.xml":
+                text = data.decode("utf-8")
+                if 'w:val="Hyperlink"' not in text:
+                    localized = (
+                        '<w:style w:type="character" w:styleId="LienHypertexte">'
+                        '<w:name w:val="Hyperlink"/>'
+                        "</w:style>"
+                    )
+                    text = text.replace("</w:styles>", localized + "</w:styles>")
+                else:
+                    text = text.replace('w:styleId="Hyperlink"', 'w:styleId="LienHypertexte"')
+                data = text.encode("utf-8")
+            zout.writestr(info, data)
+    doc = oxdocx.Document.from_bytes(out.getvalue())
+    p0, p1 = doc.paragraphs[0], doc.paragraphs[1]
+    p0.add_hyperlink("site", "https://example.com/fr")
+    assert 'w:val="LienHypertexte"' in document_xml(doc)
+    with doc.track_changes(author="Alice", timestamp="2026-10-01T12:00:00Z"):
+        p1.add_hyperlink("tracked-site", "https://example.com/fr-tracked")
+    re = reopened(doc)
+    assert re.paragraphs[0].text == "hello site"
+    assert re.paragraphs[1].text == "tracked tracked-site"
+
+
+def test_add_chart_refusal_under_tracked_changes_leaves_document_unchanged():
+    doc = oxdocx.Document()
+    doc.add_paragraph("intro")
+    doc = reopened(doc)
+    before = doc.to_bytes()
+    with doc.track_changes(author="Alice", timestamp="2026-10-01T12:00:00Z"):
+        with pytest.raises(Exception):
+            doc.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, chart_data(), Inches(4), Inches(3))
+    assert doc.to_bytes() == before
+

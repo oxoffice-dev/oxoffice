@@ -6,6 +6,23 @@ pub(crate) fn story_namespace_scope_at(
     xml: &[u8],
     offset: usize,
 ) -> Result<BTreeMap<String, String>> {
+    story_namespace_scope_inner(xml, offset, true)
+}
+
+/// Namespace bindings in force immediately outside the element starting at
+/// `offset` (excluding declarations on that element's own start tag).
+pub(crate) fn story_inherited_namespace_scope_at(
+    xml: &[u8],
+    offset: usize,
+) -> Result<BTreeMap<String, String>> {
+    story_namespace_scope_inner(xml, offset, false)
+}
+
+fn story_namespace_scope_inner(
+    xml: &[u8],
+    offset: usize,
+    include_target: bool,
+) -> Result<BTreeMap<String, String>> {
     let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut scopes = vec![BTreeMap::<String, String>::new()];
@@ -19,6 +36,9 @@ pub(crate) fn story_namespace_scope_at(
         {
             Event::Start(element) => {
                 let inherited = scopes.last().expect("initial namespace scope");
+                if before == offset && !include_target {
+                    return Ok(inherited.clone());
+                }
                 let changed = changed_story_namespace_scope(inherited, &element)?;
                 if before == offset {
                     return Ok(changed.unwrap_or_else(|| inherited.clone()));
@@ -31,6 +51,9 @@ pub(crate) fn story_namespace_scope_at(
             Event::Empty(element) => {
                 if before == offset {
                     let inherited = scopes.last().expect("initial namespace scope");
+                    if !include_target {
+                        return Ok(inherited.clone());
+                    }
                     return Ok(changed_story_namespace_scope(inherited, &element)?
                         .unwrap_or_else(|| inherited.clone()));
                 }

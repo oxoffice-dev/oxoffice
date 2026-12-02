@@ -395,6 +395,7 @@ impl PyDocument {
         let kept_paragraph = if keep_paragraph {
             if removed != 1
                 || inserted != 1
+                || (old.items != new.items && items.links_after(first))
                 || !matches!(previous[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
                 || !matches!(new_blocks[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
                 || !old.tables.is_empty()

@@ -19,51 +19,92 @@ pub struct HeadingHyperlinkInPlace {
     pub run_path: crate::AcceptedRunPath,
 }
 
-/// Whether `block` may hold a bookmark marker outside the paragraphs modeled by
-/// [`Document::bookmarks`] (text boxes, AlternateContent, or a raw XML block).
-fn block_raw_xml_mentions_bookmark(block: &BodyContent) -> bool {
-    if block.raw_xml_contains(b"txbxContent")
-        || block.raw_xml_contains(b"v:textbox")
-        || block.raw_xml_contains(b"AlternateContent")
-    {
-        return true;
-    }
-    if let BodyContent::RawXml(raw) = block {
-        return raw
-            .windows(b"bookmarkStart".len())
-            .any(|window| window == b"bookmarkStart")
-            || raw
-                .windows(b"bookmarkEnd".len())
-                .any(|window| window == b"bookmarkEnd");
-    }
-    false
+/// Walks every raw XML fragment written by the body via [`WrittenVisitor`],
+/// counting `<*:bookmarkStart>` / `<*:bookmarkEnd>` elements and flagging any
+/// unmodeled container (`txbxContent`, `textbox`, `AlternateContent`) using
+/// [`oxoffice_core::xml_reader::Reader`].
+struct BookmarkRawScan {
+    starts: usize,
+    ends: usize,
+    unmodeled_container: bool,
 }
 
-/// Whether any block in `content` may hold a bookmark marker outside the
-/// paragraphs modeled by [`Document::bookmarks`].
-fn body_raw_xml_mentions_bookmark(content: &[BodyContent]) -> bool {
-    content.iter().any(block_raw_xml_mentions_bookmark)
+impl oxoffice_docx_oxml::document::WrittenVisitor for BookmarkRawScan {
+    fn raw(&mut self, xml: &[u8]) {
+        if self.unmodeled_container {
+            return;
+        }
+        let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(element) | Event::Empty(element)) => {
+                    match element.local_name().as_ref() {
+                        b"bookmarkStart" => self.starts += 1,
+                        b"bookmarkEnd" => self.ends += 1,
+                        b"txbxContent" | b"textbox" | b"AlternateContent" => {
+                            self.unmodeled_container = true;
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(Event::Eof) => break,
+                Err(_) => {
+                    self.unmodeled_container = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Whether `xml` holds any `bookmarkStart` or `bookmarkEnd` element (or is not
+/// well-formed XML), read via [`oxoffice_core::xml_reader::Reader`].
+fn xml_holds_bookmark_element(xml: &[u8]) -> bool {
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                if matches!(
+                    element.local_name().as_ref(),
+                    b"bookmarkStart" | b"bookmarkEnd"
+                ) {
+                    return true;
+                }
+            }
+            Ok(Event::Eof) => return false,
+            Err(_) => return true,
+            _ => {}
+        }
+    }
 }
 
 impl Document {
-    /// Body bookmarks read in memory when no related story part or unmodeled
-    /// raw XML carries bookmark markers and every body bookmark is well-formed.
+    /// Body bookmarks read in memory when every bookmark marker written by the
+    /// main part is accounted for by [`Self::bookmarks`], no unmodeled
+    /// container (text box / AlternateContent) is present, no related story
+    /// part holds a bookmark marker, and every body bookmark is well-formed.
     /// `Ok(None)` when the caller must fall back to the staged
     /// `story_range_inventory()` route.
     fn simple_body_bookmarks(&self) -> Result<Option<Vec<crate::BookmarkRef>>> {
-        if body_raw_xml_mentions_bookmark(&self.document.body.content) {
+        let mut scan = BookmarkRawScan {
+            starts: 0,
+            ends: 0,
+            unmodeled_container: false,
+        };
+        for block in &self.document.body.content {
+            block.visit_written(&mut scan);
+            if scan.unmodeled_container {
+                return Ok(None);
+            }
+        }
+        self.document.visit_written_outside_body(&mut scan);
+        if scan.unmodeled_container {
             return Ok(None);
         }
         for source in self.related_story_sources()? {
-            if source
-                .xml
-                .windows(b"bookmarkStart".len())
-                .any(|window| window == b"bookmarkStart")
-                || source
-                    .xml
-                    .windows(b"bookmarkEnd".len())
-                    .any(|window| window == b"bookmarkEnd")
-            {
+            if xml_holds_bookmark_element(&source.xml) {
                 return Ok(None);
             }
         }
@@ -71,6 +112,8 @@ impl Document {
         if bookmarks
             .iter()
             .any(|bookmark| bookmark.issue().is_some() || bookmark.name().is_none())
+            || scan.starts != bookmarks.len()
+            || scan.ends != bookmarks.len()
         {
             return Ok(None);
         }
@@ -111,9 +154,10 @@ impl Document {
     }
 
     /// Append an external hyperlink to direct body paragraph `paragraph_index`
-    /// in place (untracked), under `EditUnit::BodyBlocks { slot, count: 1 }` +
-    /// `EditUnit::Parts`. Returns `Ok(Some((run_index, run_path)))` or
-    /// `Ok(None)` leaving the document unchanged.
+    /// in place (both untracked and under tracked changes), under
+    /// `EditUnit::BodyBlocks { slot, count: 1 }` (plus `EditUnit::Parts` when
+    /// untracked). Returns `Ok(Some((run_index, run_path)))` or `Ok(None)`
+    /// leaving the document unchanged.
     #[doc(hidden)]
     pub fn append_external_hyperlink_in_block(
         &mut self,
@@ -148,13 +192,35 @@ impl Document {
                             tooltip,
                         )?;
                     }
-                    let rel_id = staged.add_hyperlink_relationship(url);
-                    let run_index = staged.edit_paragraph_mut(paragraph_index, |paragraph| {
-                        let index = paragraph.run_count();
-                        paragraph.add_hyperlink_with_tooltip(text, &rel_id, tooltip)?;
-                        Ok(index)
-                    })?;
-                    Ok(Some(run_index))
+                    if staged.tracks_changes() {
+                        let quoted = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
+                        let field = match tooltip {
+                            Some(tooltip) => {
+                                format!("HYPERLINK \"{}\" \\o \"{}\"", quoted(url), quoted(tooltip))
+                            }
+                            None => format!("HYPERLINK \"{}\"", quoted(url)),
+                        };
+                        let run_index =
+                            staged.edit_paragraph_mut(paragraph_index, |paragraph| {
+                                let index = paragraph.run_count();
+                                paragraph.add_run("").add_styled_complex_field(
+                                    &field,
+                                    text,
+                                    Some("Hyperlink"),
+                                )?;
+                                Ok(index)
+                            })?;
+                        Ok(Some(run_index))
+                    } else {
+                        let rel_id = staged.add_hyperlink_relationship(url);
+                        let run_index =
+                            staged.edit_paragraph_mut(paragraph_index, |paragraph| {
+                                let index = paragraph.run_count();
+                                paragraph.add_hyperlink_with_tooltip(text, &rel_id, tooltip)?;
+                                Ok(index)
+                            })?;
+                        Ok(Some(run_index))
+                    }
                 },
             ),
         }
@@ -168,7 +234,7 @@ impl Document {
         url: &str,
         tooltip: Option<&str>,
     ) -> Result<Option<(usize, crate::AcceptedRunPath)>> {
-        if self.tracking.is_some() || self.unsavable_body_edit().is_some() {
+        if self.unsavable_body_edit().is_some() {
             return Ok(None);
         }
         let Some(slot) = self.content_index_of_paragraph(paragraph_index) else {
@@ -184,6 +250,50 @@ impl Document {
         oxoffice_core::xml::reject_non_xml_characters("hyperlink address", url)?;
         if let Some(tooltip) = tooltip {
             oxoffice_core::xml::reject_non_xml_characters("hyperlink tooltip", tooltip)?;
+        }
+        if self.tracking.is_some() {
+            let quoted = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
+            let field = match tooltip {
+                Some(tooltip) => {
+                    format!("HYPERLINK \"{}\" \\o \"{}\"", quoted(url), quoted(tooltip))
+                }
+                None => format!("HYPERLINK \"{}\"", quoted(url)),
+            };
+            let before_para = current.as_ref().clone();
+            let mut paragraph = before_para.clone();
+            let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
+            let result =
+                self.edit_in_place(&[EditUnit::BodyBlocks { slot, count: 1 }], |document| {
+                    let run_index = {
+                        let mut handle = crate::Paragraph {
+                            inner: &mut paragraph,
+                        };
+                        let index = handle.run_count();
+                        handle.add_run("").add_styled_complex_field(
+                            &field,
+                            text,
+                            Some("Hyperlink"),
+                        )?;
+                        index
+                    };
+                    document.localize_run_styles(&mut paragraph);
+                    let mut paragraph =
+                        document.redline_edited_paragraph(&before_para, paragraph)?;
+                    let run_path = crate::Paragraph {
+                        inner: &mut paragraph,
+                    }
+                    .run_path(run_index)
+                    .ok_or_else(|| {
+                        Error::Other("inserted tracked hyperlink run path missing".into())
+                    })?;
+                    document.document.body.content[slot] =
+                        BodyContent::Paragraph(Box::new(paragraph));
+                    Ok((run_index, run_path))
+                })?;
+            if self.take_last_edit_changed() {
+                self.keep_body_savable_after_typed_insert(slot, savable_before);
+            }
+            return Ok(Some(result));
         }
         let mut paragraph = current.as_ref().clone();
         let savable_before = self.unsavable_body_edit_cache.get() == Some(&None);
@@ -204,6 +314,7 @@ impl Document {
                     handle.add_hyperlink_with_tooltip(text, &rel_id, tooltip)?;
                     index
                 };
+                document.localize_run_styles(&mut paragraph);
                 let run_path = crate::Paragraph {
                     inner: &mut paragraph,
                 }
@@ -406,12 +517,12 @@ impl Document {
             return Ok(None);
         }
         self.check_outline_heading(heading_para)?;
-        for value in [Some(text), tooltip].into_iter().flatten() {
-            oxoffice_core::xml::reject_non_xml_characters("internal hyperlink", value)?;
-        }
         let Some(bookmarks) = self.simple_body_bookmarks()? else {
             return Ok(None);
         };
+        for value in [Some(text), tooltip].into_iter().flatten() {
+            oxoffice_core::xml::reject_non_xml_characters("internal hyperlink", value)?;
+        }
         let heading_run_count = heading_para.accepted_run_paths().len();
         let existing = bookmarks.iter().find_map(|entry| {
             let name = entry.name()?;
@@ -594,7 +705,7 @@ impl Document {
         text: &str,
         url: &str,
     ) -> Result<Option<usize>> {
-        if self.unsavable_body_edit().is_some() {
+        if self.tracking.is_some() || self.unsavable_body_edit().is_some() {
             return Ok(None);
         }
         oxoffice_core::xml::reject_non_xml_characters("hyperlink text", text)?;
@@ -675,5 +786,51 @@ mod tests {
             "expected remove_hyperlink_in_block to succeed in place"
         );
         assert!(doc.story_link_snapshots().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unwrap_story_hyperlink_preserves_custom_namespace_declaration() {
+        let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:hyperlink xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:custom="urn:example:custom" r:id="rId1"><w:r custom:flag="1"><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>link</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#;
+        let start = xml
+            .windows(b"<w:hyperlink".len())
+            .position(|w| w == b"<w:hyperlink")
+            .unwrap();
+        let end = xml
+            .windows(b"</w:hyperlink>".len())
+            .position(|w| w == b"</w:hyperlink>")
+            .unwrap()
+            + b"</w:hyperlink>".len();
+        let parent_scope = story_inherited_namespace_scope_at(xml, start).unwrap();
+        let mut styles = HashSet::new();
+        styles.insert("Hyperlink".to_owned());
+        let unwrapped = unwrap_story_hyperlink(xml, &(start..end), &parent_scope, &styles).unwrap();
+        let text = std::str::from_utf8(&unwrapped).unwrap();
+        assert!(
+            text.contains(r#"xmlns:custom="urn:example:custom""#),
+            "expected custom namespace declaration to move onto child run: {text}"
+        );
+        assert!(
+            !text.contains(r#"<w:r xmlns:r="#),
+            "expected redundant in-scope xmlns:r declaration to be skipped: {text}"
+        );
+        assert!(
+            !text.contains("<w:rPr"),
+            "expected emptied w:rPr to be collapsed: {text}"
+        );
+    }
+
+    #[test]
+    fn simple_body_bookmarks_falls_back_on_unmodeled_raw_bookmark() {
+        let mut doc = Document::new();
+        doc.add_paragraph("alpha");
+        let raw_block = br#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>in raw</w:t></w:r><w:bookmarkStart w:id="99" w:name="raw_bm"/><w:bookmarkEnd w:id="99"/></w:p>"#;
+        doc.document
+            .body
+            .content
+            .push(BodyContent::RawXml(Box::new(raw_block.to_vec())));
+        assert!(
+            doc.simple_body_bookmarks().unwrap().is_none(),
+            "expected unmodeled raw XML bookmark to fall back to staged route"
+        );
     }
 }

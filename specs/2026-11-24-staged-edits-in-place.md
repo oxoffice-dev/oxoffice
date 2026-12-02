@@ -849,7 +849,8 @@ two-range block publication.
   direct body paragraph holds hyperlinks (keeping the paragraph's `Owner` and
   `Properties` states and the document epoch, retiring `Content`, runs and the
   block's own hyperlink owners, and shifting later body items' `link_base`
-  through `WordBodyItems::replace`).
+  through `WordBodyItems::replace`, while falling back to the whole route when
+  the body item count changes before a later hyperlink per Decision 1).
 - **`Run.add_picture (tracked)`**: `insert_picture_in_block_unchecked` redlines
   the edited paragraph inside `edit_in_place` via `redline_edited_paragraph`
   when `tracking` is active, and `PyRun::add_picture` takes the in-place route
@@ -868,12 +869,15 @@ two-range block publication.
   **`Document.add_heading_hyperlink`**, **`Document.add_hyperlink_to_story`**,
   and **`Document.remove_hyperlink`**: direct body paragraphs edit in place
   without cloning the body or calling `story_range_inventory()`/`stories()`.
-  Tracked `Paragraph.add_hyperlink` routes through `edit_body_paragraph_in_place`
-  (writing the styled `HYPERLINK` complex field); untracked external/internal
-  hyperlinks, heading hyperlinks (updating 1 or 2 blocks and refreshing the
-  heading block's cached piece when only a bookmark was added), and
-  `remove_hyperlink_in_block` (pruning unreferenced external hyperlink
-  relationships through the journal) publish with
+  Both untracked and tracked `Paragraph.add_hyperlink` route through
+  `append_external_hyperlink_in_block` under `publish_blocks_edited_in_place`
+  (writing the styled `HYPERLINK` complex field, localizing run styles, and
+  redlining inside `edit_in_place` when tracked so revision ID reservations
+  roll back via `EditUndo`); internal hyperlinks, heading hyperlinks (updating
+  1 or 2 blocks and refreshing the heading block's cached piece when only a
+  bookmark was added), and `remove_hyperlink_in_block` (pruning uniquely
+  referenced external hyperlink relationships through the journal and falling
+  back when reference count is ambiguous) publish with
   `BlockRetention::EditedParagraphKeepsItsOwner`; `add_hyperlink_to_story` on
   the body story publishes with `BlockRetention::Spliced`. `Document.add_bookmark`
   preserves `unsavable_body_edit_cache` and refreshes the cached `WordBlockPiece`

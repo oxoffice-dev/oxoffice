@@ -251,7 +251,8 @@ impl PyDocument {
     ///
     /// Shapes taken: with [`BlockRetention::EditedParagraphKeepsItsOwner`],
     /// one block replaced by one (`previous.len() == 1`, `inserted == 1`),
-    /// both direct body paragraphs holding no table, cell story or text box
+    /// both direct body paragraphs holding no table, cell story or text box,
+    /// and without changing the body item count before a later hyperlink
     /// (paragraphs holding hyperlinks splice through [`BlocksSplice`] while
     /// keeping the paragraph owner); with [`BlockRetention::Spliced`], any
     /// number of direct body paragraphs, tables and block content controls

@@ -322,7 +322,7 @@ pub(super) fn unwrap_story_hyperlink(
                         *has_other_child = true;
                     }
                 }
-                Event::Comment(_) | Event::CData(_) | Event::PI(_) => {
+                Event::Comment(_) | Event::CData(_) | Event::PI(_) | Event::GeneralRef(_) => {
                     if let Some(parent) = stack.last_mut()
                         && let Some((_, _, has_other_child)) = parent.rpr.as_mut()
                     {

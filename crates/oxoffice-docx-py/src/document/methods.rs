@@ -4551,11 +4551,10 @@ impl PyDocument {
             .add_bookmark(name, range)
             .map_err(|error| docx_to_pyerr(py, error))?;
         let context = self.inner.body_item_context();
-        if self
-            .pieces
-            .as_ref()
-            .is_some_and(|pieces| pieces.context.as_ref() == Some(&context))
-        {
+        if self.pieces.as_ref().is_some_and(|pieces| {
+            pieces.context.as_ref() == Some(&context)
+                && pieces.blocks.len() == self.inner.body_children().len()
+        }) {
             let slots = if range.start.body_index == range.end.body_index {
                 vec![range.start.body_index]
             } else {

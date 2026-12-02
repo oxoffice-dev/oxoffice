@@ -303,7 +303,9 @@ use story_scopes::{
     scan_story_items_with_scope, scoped_story_fragment, story_item_text_with_scope,
     story_link_spans, story_namespace_scopes_at, without_inherited_root_declarations,
 };
-pub(crate) use story_scopes::{story_namespace_ancestors_at, story_namespace_scope_at};
+pub(crate) use story_scopes::{
+    story_inherited_namespace_scope_at, story_namespace_ancestors_at, story_namespace_scope_at,
+};
 pub(crate) use story_source_edits::set_story_source_xml;
 use story_source_edits::{
     append_story_fragments_to_root, append_story_sources_to_root, built_in_character_style_id,

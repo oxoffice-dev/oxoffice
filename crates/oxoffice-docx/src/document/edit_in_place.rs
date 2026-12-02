@@ -911,6 +911,9 @@ impl Document {
                 && restored.settings_owned == before.settings_owned
                 && restored.font_table == before.font_table
                 && restored.font_table_part_name == before.font_table_part_name
+                && restored.theme == before.theme
+                && restored.theme_part_name == before.theme_part_name
+                && restored.theme_dirty == before.theme_dirty
                 && restored.document.body.sect_pr == before.document.body.sect_pr
                 && restored.document.background_xml == before.document.background_xml
                 && restored.document.background_extra_xml == before.document.background_extra_xml,
