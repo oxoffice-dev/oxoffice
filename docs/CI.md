@@ -17,7 +17,8 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   tests and, on Linux, `Timings` (the QUICK scaling sets). Tests build
   without debug assertions (`--profile scaling`). Debug assertions run in
   every local debug build and `cargo test`, in lint's pptx tests without
-  `render`, and in the full checks (the writings walk apart).
+  `render`, and in the full checks (the Rust tests but the writings walk, and
+  the Python tests of the Word edits made in place).
   - **Rust tests and Python tests are separate jobs, each split into
     shards** that run side by side: the Rust tests with cargo-nextest
     (`--partition hash:N/3`, by test name, the tests of one binary
@@ -59,18 +60,32 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   [the spec](../specs/2026-11-28-faster-pull-request-ci.md) and
   [the earlier one](../specs/2026-11-22-one-ci-for-pull-requests-and-main.md).
 - **The full sets run on demand** (`full-checks.yml`, "Full checks", about
-  an hour, no schedule): on Linux, the Rust tests (four shards side by
-  side; the writings walk without debug assertions), with the whole render
-  corpus and every producer's copy in the workflow walks, and the stack of
-  a release-profile wheel; every scaling call on Linux and Windows. The
-  Python suite already runs on a wheel without debug assertions in `ci.yml`
-  (the smoke on a pull request, the whole suites on main), and the render
-  is the same bytes on every platform and the walks are platform-free, so
-  macOS and Windows run the tests in `ci.yml` only.
-- **The full checks do not grow.** Their budget is about an hour, the
-  longest job; a set added to them takes the place of another or runs a
+  25 minutes, no schedule), on Linux but for one job:
+  - the Rust tests under debug assertions, with the whole render corpus and
+    every producer's copy in the workflow walks, in one job built at
+    `opt-level` 1 (the jobs of `ci.yml` build at 0): under debug assertions
+    the tests compute more than the build does;
+  - the writings walk, without debug assertions (they check the whole
+    document at every edit), each Word document in three of the nine writings
+    ([TESTING.md](TESTING.md#writings-tests));
+  - the Python tests of the Word edits made in place, on a wheel with debug
+    assertions: the checks of the bindings (every kept handle names its
+    element) and the tests that make a publication fail on request run
+    nowhere else. The other Python tests run on a wheel without them in
+    `ci.yml` (a sample on a pull request, the whole suites on main);
+  - every scaling call on Linux; on Windows the quick set, one call per area.
+    The slower Windows runner shows growths that the 5 ms floor of the check
+    hides on Linux: in a call outside that set, they are no longer seen;
+  - the stack of a release-profile wheel over the whole corpus.
+
+  The render is the same bytes on every platform and the walks are
+  platform-free, so macOS and Windows run the tests in `ci.yml` only.
+- **The full checks do not grow.** Their budget is about 23 minutes a
+  job on an ordinary runner (a slow one takes up to 27, for the unchanged
+  jobs too); a set added to them takes the place of another or runs a
   sample, and the pull request that adds one says which, with the timings
-  of a run on its branch.
+  of a run on its branch. Before splitting a job, look at what it computes
+  twice and at the `opt-level` of its build.
 - **When to run them**: before a release ([RELEASE.md](RELEASE.md)), and
   on a pull request whose change the CI of pull requests does not cover: a
   call that leaves or joins `GROWING`, a change to the corpus walks, a

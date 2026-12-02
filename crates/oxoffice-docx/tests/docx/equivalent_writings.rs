@@ -1,11 +1,12 @@
 //! Equivalent writings of a Word document give the same result: open,
 //! validate, story texts, Markdown, save, an edit per story, compare, accept
 //! and reject (`specs/2026-11-25-equivalent-xml-writings.md`). Pull requests
-//! run the producer shapes and two copies; `OXOFFICE_WORKFLOWS=full` adds the
-//! small thesis and every copy but the long and thesis ones.
+//! run the producer shapes and two copies in every writing;
+//! `OXOFFICE_WORKFLOWS=full` adds the small thesis and every copy but the
+//! long and thesis ones, each in three writings ([`writings_of`]).
 
 use oxoffice_docx::{Document, StoryKind, StoryParagraph, validate_document_bytes};
-use oxoffice_xml_test::harness::{Input, Outcome, attempt, check_writings};
+use oxoffice_xml_test::harness::{Input, Outcome, attempt, check_writings_in};
 use oxoffice_xml_test::{Writing, canonical, package_parts, rewrite_package, write_package};
 
 use crate::support::{
@@ -18,6 +19,15 @@ const DATE: &str = "2026-11-25T00:00:00Z";
 /// The corpus copies a pull request runs: Google's and LibreOffice's, whose
 /// writings differ most from Word's.
 const SAMPLE: [&str; 2] = ["google/form.docx", "libreoffice/contract.docx"];
+
+/// The inputs built here.
+const PRODUCER_SHAPES: &str = "built/producer-shapes.docx";
+const THESIS: &str = "built/small-thesis.docx";
+
+/// Whether a pull request runs the input `name`.
+fn sampled(name: &str) -> bool {
+    name == PRODUCER_SHAPES || SAMPLE.contains(&name)
+}
 
 /// The shapes behind #656 and #413 in a few lines, written as Word would: an
 /// empty inline content control (Google Docs leaves them in paragraphs), a
@@ -86,22 +96,56 @@ fn producer_shapes() -> Vec<u8> {
     write_package(&parts.collect::<Vec<_>>())
 }
 
+/// Whether the full checks leave a corpus copy out: a long one repeats its
+/// family at minutes a writing, and the small thesis keeps the landmarks of
+/// the thesis copies.
+fn costly(path: &str) -> bool {
+    path.contains("/long-") || path.ends_with("/thesis.docx")
+}
+
+/// The inputs of the full checks by name, in the order of the walk.
+fn every_name() -> Vec<String> {
+    let files = corpus_files("docx").into_iter().map(|file| file.path);
+    let mut files = files.filter(|path| !costly(path)).collect::<Vec<_>>();
+    files.sort();
+    let built = [PRODUCER_SHAPES, THESIS].map(str::to_owned);
+    built.into_iter().chain(files).collect()
+}
+
+/// Every input under the full checks; the producer shapes, which hold the
+/// table of contents of the small thesis, and the sample on a pull request.
 fn inputs() -> Vec<Input> {
-    let mut inputs = vec![("built/producer-shapes.docx".into(), producer_shapes())];
-    // The small thesis costs a fifth of the walk: the full checks run it, a
-    // pull request does not (the producer shapes hold its table of contents).
-    if every_copy() {
-        inputs.push(("built/small-thesis.docx".into(), small_thesis()));
+    let files = corpus_files("docx");
+    let wanted = |name: &String| every_copy() || sampled(name);
+    let names = every_name().into_iter().filter(wanted);
+    let inputs = names.map(|name| {
+        let bytes = match name.as_str() {
+            PRODUCER_SHAPES => producer_shapes(),
+            THESIS => small_thesis(),
+            path => {
+                let file = files.iter().find(|file| file.path == path);
+                file.expect("a file of the corpus").bytes()
+            }
+        };
+        (name, bytes)
+    });
+    inputs.collect()
+}
+
+/// The writings the walk tries input `index`, `name`, in. What a pull
+/// request runs: all of them. Every other input of the full checks: other
+/// prefixes, whose differences so far depended on the document, and two of
+/// the eight others, taken in turn. Those met every document or none, but
+/// for one shape of `tag-spacing` that other prefixes met too
+/// (`specs/2026-11-25-full-checks-on-demand.md`, 2026-12-02).
+fn writings_of(index: usize, name: &str) -> Vec<Writing> {
+    if sampled(name) {
+        return Writing::ALL.to_vec();
     }
-    for file in corpus_files("docx") {
-        // A long copy repeats its family at minutes a writing; the small
-        // thesis keeps the landmarks of the thesis copies, a fifth of the rest.
-        let costly = file.path.contains("/long-") || file.path.ends_with("/thesis.docx");
-        if (every_copy() && !costly) || SAMPLE.contains(&file.path.as_str()) {
-            inputs.push((file.path.clone(), file.bytes()));
-        }
-    }
-    inputs
+    let others = Writing::ALL.map(|writing| (writing != Writing::OtherPrefixes).then_some(writing));
+    let others = others.into_iter().flatten().collect::<Vec<_>>();
+    let at = |step: usize| others[(index + step) % others.len()];
+    vec![Writing::OtherPrefixes, at(0), at(3)]
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -254,13 +298,35 @@ fn run(bytes: &[u8]) -> Outcome {
 
 #[test]
 fn every_equivalent_writing_of_a_document_gives_the_same_result() {
-    check_writings(
+    let inputs = inputs();
+    let names = inputs.iter().map(|(name, _)| name.clone());
+    let names = names.collect::<Vec<_>>();
+    check_writings_in(
         &corpus_root().join("writings-known.toml"),
-        inputs(),
+        inputs,
+        &|index| writings_of(index, &names[index]),
         every_copy(),
         &run,
         &save,
     );
+}
+
+// The full checks try each copy in three writings: a corpus that grows or
+// loses a file keeps every writing on the copies of each main producer, those
+// a pull request tries in all of them left out.
+#[test]
+fn the_full_checks_try_every_writing_on_the_copies_of_each_producer() {
+    let names = every_name();
+    for producer in ["authored/", "google/", "libreoffice/", "word/"] {
+        let copies = names.iter().enumerate();
+        let tried = copies
+            .filter(|(_, name)| name.starts_with(producer) && !sampled(name))
+            .flat_map(|(index, name)| writings_of(index, name))
+            .collect::<Vec<_>>();
+        for writing in Writing::ALL {
+            assert!(tried.contains(&writing), "{producer} {writing:?}");
+        }
+    }
 }
 
 /// `bytes` compared with `edited`, then accepted and rejected: each gives its

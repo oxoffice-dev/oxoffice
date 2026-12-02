@@ -5,9 +5,11 @@ name: Full checks
 # with the whole render corpus and every producer's copy in the
 # workflow walks, on Linux only (the render is the same bytes on every
 # platform and the walks are platform-free; ci.yml runs the tests on the
-# three, Python included); every scaling call on Linux and Windows; the stack a
-# release-profile wheel needs on the whole corpus. Budget: about an hour,
-# the longest job. The full checks do not grow: a set added here takes the
+# three, Python included); the Python tests of the Word edits made in place
+# under debug assertions, which nothing else runs; every scaling call on
+# Linux, the quick set on Windows; the stack a release-profile wheel needs on
+# the whole corpus. Budget: about 23 minutes a job. The full
+# checks do not grow: a set added here takes the
 # place of another, or runs a sample (docs/CI.md). No
 # schedule: run it on a commit before releasing it (docs/RELEASE.md), and
 # on a pull request whose
@@ -41,31 +43,27 @@ env:
 # save none: the 10 GB of the Actions cache stay for main's. The debug builds
 # compile from scratch; nobody waits for them.
 jobs:
-  # Four shards side by side, each building the tests once; the libtest
-  # filters split the test names of every binary, the shards' union is all
-  # of them. The writings walk runs without debug assertions (the `scaling`
-  # profile of the CI of main, whose cache it reuses): under them every edit
-  # checks the whole document, and the walk took 88 minutes of a 95-minute
-  # run (2026-11-27). A new shard's filter is added to the `--skip` list of
-  # `rest`, so that no test runs twice.
+  # Two jobs side by side; the libtest filters split the test names of every
+  # binary, and their union is all of them. `writings` runs without debug
+  # assertions (the `scaling` profile of the CI of main, whose cache it
+  # reuses): under them every edit checks the whole document, and the walk
+  # took 88 minutes of a 95-minute run (2026-11-27). Everything else runs under
+  # them, in one job built at `opt-level` 1 (`ci.yml` builds at 0): the
+  # build takes 5 minutes more and the tests a quarter of their time.
   rust:
     name: Full Rust tests (${{ matrix.shard.name }})
     strategy:
       fail-fast: false
       matrix:
         shard:
-          - name: render
-            profile: ci
-            filter: "render::"
           - name: writings
             profile: scaling
+            opt-level: "0"
             filter: "equivalent_writings::"
-          - name: compare
+          - name: debug assertions
             profile: ci
-            filter: "revisions_and_compare::"
-          - name: rest
-            profile: ci
-            filter: "--skip render:: --skip equivalent_writings:: --skip revisions_and_compare::"
+            opt-level: "1"
+            filter: "--skip equivalent_writings::"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,19 +83,28 @@ jobs:
           OXOFFICE_RENDER: full
           OXOFFICE_WORKFLOWS: full
           PROFILE: ${{ matrix.shard.profile }}
+          # On this step only: rust-cache puts the job's CARGO_* in its key.
+          # `scaling` inherits from `ci`.
+          CARGO_PROFILE_CI_OPT_LEVEL: ${{ matrix.shard.opt-level }}
           FILTER: ${{ matrix.shard.filter }}
         # FILTER is split into words on purpose.
         run: cargo test --profile "$PROFILE" --locked --workspace $PY_CRATES --exclude oxoffice-py-support --lib --test '*' -- $FILTER
 
   # Every mutating call timed at N and 16N (docx) or 4N (pptx), sequential:
-  # the timings need a quiet runner. A platform-only growth shows here;
-  # Windows stands for the platforms other than Linux.
+  # the timings need a quiet runner. Windows stands for the platforms other
+  # than Linux and times the quick set, one call per area: a growth of another
+  # call that the 5 ms floor of the check hides on the faster Linux runner is
+  # not seen.
   scaling:
     name: Full scaling (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            set: full
+          - os: windows-latest
+            set: quick
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,8 +127,43 @@ jobs:
       - name: Scaling tests
         shell: bash
         env:
-          OXOFFICE_SCALING: full
+          OXOFFICE_SCALING: ${{ matrix.set }}
         run: python -m pytest crates/oxoffice-py/tests/test_docx_scaling.py crates/oxoffice-py/tests/test_pptx_scaling.py crates/oxoffice-py/tests/test_xlsx_scaling.py -q -rxX
+
+  # Under debug assertions every in-place edit is compared with the staged
+  # route, every published handle with the element it names, and the tests
+  # that make a publication fail on request run: the wheels of ci.yml have
+  # none of this. A sample, the whole Word suite taking 31 minutes: the tests of
+  # the in-place edits and of the handles.
+  python:
+    name: Python docx tests (debug assertions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/pinned-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+      - name: Build the wheel with debug assertions
+        env:
+          CARGO_PROFILE_CI_OPT_LEVEL: "1"
+        run: |
+          python -m pip install --require-hashes -r .github/requirements/ci.txt
+          maturin build --profile ci --locked -m crates/oxoffice-py/Cargo.toml -o dist
+          python -m pip install dist/*.whl
+          python -c "import oxoffice.docx._native as native; assert native._debug_build"
+      - name: Python tests of the Word edits
+        run: |
+          cd crates/oxoffice-py/tests
+          python -m pytest test_docx_block_handles.py test_docx_tracked_changes.py test_docx_comment_edits.py \
+            test_docx_*_in_place.py -q -n auto --durations=20
 
   # The stack a user's script needs, measured on a release-profile wheel
   # (frame sizes depend on optimisation) over the whole corpus, on the main
@@ -154,7 +196,7 @@ jobs:
   # called by another workflow.
   report:
     name: Report
-    needs: [rust, scaling, stack]
+    needs: [rust, scaling, python, stack]
     if: ${{ !cancelled() && github.workflow == 'Full checks' && github.ref == 'refs/heads/main' && inputs.report }}
     runs-on: ubuntu-latest
     permissions:
