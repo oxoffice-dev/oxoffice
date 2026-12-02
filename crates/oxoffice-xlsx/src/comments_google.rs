@@ -588,6 +588,12 @@ mod tests {
             texts("コメント:\n    返信:\n返信:\n返信:\n返信:\nOne\n返信:", "x"),
             ["返信:", "返信:", "One\n返信:"]
         );
+        assert_eq!(
+            texts("Commento:\nRispondi:\nRispondi:\nRispondi:\nb", "x"),
+            ["Rispondi:", "Rispondi:\nb"]
+        );
+        // A line like a label, where the text after one is indented.
+        assert_eq!(texts("Comment:\n    a\nReply:\nb", "x"), ["a\nReply:\nb"]);
         // No guess otherwise: every line stays.
         for body in [
             "Kommentar:\n    First\nAntwort:\n    One",

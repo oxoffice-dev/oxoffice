@@ -416,21 +416,41 @@ fn the_same_thread_taken_up_twice_has_an_id_of_its_own() {
 }
 
 #[test]
-fn a_comments_part_without_authors_is_answered() {
-    let mut parts = package_parts(&google_saved());
-    let comments = String::from_utf8(parts["xl/comments1.xml"].clone()).unwrap();
+fn notes_whose_author_the_part_does_not_list_stay_theirs() {
+    let saved = package_parts(&google_saved());
+    let comments = String::from_utf8(saved["xl/comments1.xml"].clone()).unwrap();
     let authors = "<authors><author></author><author>Jane Doe</author></authors>";
-    let without = comments.replace(authors, "");
-    assert_ne!(comments, without);
-    parts.insert("xl/comments1.xml".to_owned(), without.into_bytes());
-    let entries: Vec<(&str, &[u8])> = (parts.iter())
-        .map(|(name, data)| (name.as_str(), data.as_slice()))
-        .collect();
-    let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
-    let mut ws = workbook.sheet_mut("Orders").unwrap();
-    ws.reply("E5", "Ann", "Thanks", at(8)).unwrap();
-    assert_eq!(lines(&workbook)[0], format!("{E5} / Ann 08:00:00: Thanks"));
-    assert!(parts_of(&workbook)["xl/comments1.xml"].contains("<authors><author>tc={"));
+    // No list at all, and one that is too short.
+    for fewer in ["", "<authors><author></author></authors>"] {
+        let open = || {
+            let mut parts = saved.clone();
+            let without = comments.replace(authors, fewer);
+            assert_ne!(comments, without);
+            parts.insert("xl/comments1.xml".to_owned(), without.into_bytes());
+            let entries: Vec<(&str, &[u8])> = (parts.iter())
+                .map(|(name, data)| (name.as_str(), data.as_slice()))
+                .collect();
+            Workbook::from_bytes(&zip_of(&entries)).unwrap()
+        };
+        let note = A14.replace("Jane Doe", "-");
+        let answer = " / Ann 08:00:00: Thanks";
+        for (cell, expected) in [
+            ("E5", [format!("{E5}{answer}"), G9.to_owned(), note.clone()]),
+            ("G9", [E5.to_owned(), format!("{G9}{answer}"), note.clone()]),
+        ] {
+            let mut workbook = open();
+            let mut ws = workbook.sheet_mut("Orders").unwrap();
+            ws.reply(cell, "Ann", "Thanks", at(8)).unwrap();
+            assert_eq!(lines(&workbook), expected);
+        }
+        let mut workbook = open();
+        assert_eq!(workbook.repair_threads().unwrap(), 2);
+        assert_eq!(lines(&workbook), [E5, G9, note.as_str()]);
+        let mut workbook = open();
+        let mut ws = workbook.sheet_mut("Orders").unwrap();
+        ws.add_note("A1", "Ann", "New").unwrap();
+        assert_eq!(lines(&workbook), ["A1 note Ann -: New", E5, G9, &note]);
+    }
 }
 
 #[test]
@@ -484,7 +504,7 @@ fn repair_writes_the_copies_excel_put_its_notice_in_and_nothing_else() {
 
 #[test]
 fn repair_gives_a_thread_its_copy_back_but_not_beside_another_note() {
-    let threads = |cells: [&str; 2]| {
+    let threads = |cells: [&str; 3]| {
         let mut workbook = Workbook::new();
         let name = workbook.sheets().next().unwrap().name().to_owned();
         let mut ws = workbook.sheet_mut(&name).unwrap();
@@ -493,30 +513,30 @@ fn repair_gives_a_thread_its_copy_back_but_not_beside_another_note() {
         }
         package_parts(&workbook.to_bytes().unwrap())
     };
-    let mut parts = threads(["B2", "C3"]);
+    let mut parts = threads(["B2", "C3", "D4"]);
     let comments = String::from_utf8(parts["xl/comments1.xml"].clone()).unwrap();
-    // B2 has no copy, C3 a note of somebody's.
+    // B2 has no copy, C3 a note of somebody's, D4 a copy that says less.
     let copy = |cell: &str| {
         let start = comments.find(&format!("<comment ref=\"{cell}\"")).unwrap();
         let end = start + comments[start..].find("</comment>").unwrap() + "</comment>".len();
         comments[start..end].to_owned()
     };
     let note = r#"<comment ref="C3" authorId="0" shapeId="0"><text><t>Mine</t></text></comment>"#;
-    let changed = (comments.replace(&copy("B2"), "").replace(&copy("C3"), note)).replacen(
-        "<author>tc={",
-        "<author>Ann {",
-        1,
-    );
+    let changed = (comments.replace(&copy("B2"), ""))
+        .replace(&copy("C3"), note)
+        .replace(&copy("D4"), &copy("D4").replace("Why?", "Old"))
+        .replacen("<author>tc={", "<author>Ann {", 1);
     parts.insert("xl/comments1.xml".to_owned(), changed.into_bytes());
     let entries: Vec<(&str, &[u8])> = (parts.iter())
         .map(|(name, data)| (name.as_str(), data.as_slice()))
         .collect();
     let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
-    assert_eq!(workbook.repair_threads().unwrap(), 1);
+    assert_eq!(workbook.repair_threads().unwrap(), 2);
     let comments = &parts_of(&workbook)["xl/comments1.xml"];
-    assert_eq!(comments.matches("<comment ").count(), 2, "{comments}");
-    assert!(comments.contains(note));
-    assert!(comments.contains("======\nJane Doe    (2026-12-03 08:00:00)\nWhy?"));
+    assert_eq!(comments.matches("<comment ").count(), 3, "{comments}");
+    assert!(comments.contains(note), "{comments}");
+    let written = "======\nJane Doe    (2026-12-03 08:00:00)\nWhy?";
+    assert_eq!(comments.matches(written).count(), 2, "{comments}");
     assert_eq!(workbook.repair_threads().unwrap(), 0);
 }
 

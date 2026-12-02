@@ -256,6 +256,9 @@ struct Operation<'a> {
     workbook: &'a Workbook,
     sheet_part: String,
     parts: Parts,
+    /// The author numbers notes have and the list does not, found at the first
+    /// author added.
+    missing_authors: Option<HashSet<usize>>,
 }
 
 fn same_cell(entry: &Element, cell: CellRef) -> bool {
@@ -606,6 +609,7 @@ impl Operation<'_> {
     // Notes ----------------------------------------------------------------
 
     fn author_index(&mut self, name: &str) -> usize {
+        let missing = self.missing_authors.take();
         let comments = self.comments_mut();
         let prefix = prefix_of(&comments.root);
         // The schema asks for the element; a file without it gets it.
@@ -613,17 +617,35 @@ impl Operation<'_> {
             let authors = Element::new(&qualified(&prefix, "authors"));
             comments.root.children.insert(0, Node::Element(authors));
         }
-        let authors = child_mut(&mut comments.root, "authors").expect("authors just made");
-        let known = authors
-            .elements_named("author")
+        let known = (comments.root.child("authors").into_iter())
+            .flat_map(|authors| authors.elements_named("author"))
             .position(|author| xstring::decode(&author.text()) == name);
-        known.unwrap_or_else(|| {
-            authors.children.push(Node::Element(text_element(
-                &qualified(&prefix, "author"),
-                name,
-            )));
-            authors.elements_named("author").count() - 1
-        })
+        if let Some(known) = known {
+            self.missing_authors = missing;
+            return known;
+        }
+        let used = || {
+            (comments.root.child("commentList").into_iter())
+                .flat_map(|list| list.elements_named("comment"))
+                .filter_map(|comment| Some(comment.tag.u32("authorId")? as usize))
+                .collect()
+        };
+        let mut missing: HashSet<usize> = missing.unwrap_or_else(used);
+        let authors = child_mut(&mut comments.root, "authors").expect("authors just made");
+        let mut count = authors.elements_named("author").count();
+        missing.retain(|number| *number >= count);
+        let mut push = |name: &str| {
+            let author = text_element(&qualified(&prefix, "author"), name);
+            authors.children.push(Node::Element(author));
+        };
+        // A note whose number no author has is nobody's, and stays so.
+        while missing.contains(&count) {
+            push("");
+            count += 1;
+        }
+        push(name);
+        self.missing_authors = Some(missing);
+        count
     }
 
     /// The text of a note: one run in Excel's default font, or in the font
@@ -1503,6 +1525,7 @@ impl WorksheetMut<'_> {
             workbook,
             sheet_part,
             parts,
+            missing_authors: None,
         };
         let done = change(&mut operation)?;
         let Operation {
