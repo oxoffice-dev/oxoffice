@@ -230,6 +230,9 @@ enum Command {
         styled: bool,
     },
     /// Print the notes and comment threads of each sheet
+    ///
+    /// A note in the text form Google Sheets saves a thread in (an .xlsx it
+    /// did not convert) is printed as that thread.
     Comments {
         file: PathBuf,
         /// A sheet, by name or number from 1 (repeatable; every sheet by default)
@@ -245,6 +248,12 @@ enum Command {
     /// thread's first comment), resolve, reopen or remove (a note, or the
     /// whole thread). A thread or a reply is dated with --at, else by the
     /// clock: only a call that gives --at writes the same bytes twice.
+    ///
+    /// Excel shows a thread; Google Sheets, on an .xlsx it did not convert,
+    /// shows the note copy of it, written so that the authors, the dates and
+    /// the replies are there. A thread that Google saved as a note becomes a
+    /// thread of Excel again when it is answered, edited or resolved. See
+    /// `oxoffice limitations xlsx` for what each of them loses when it saves.
     Comment {
         file: PathBuf,
         action: String,
@@ -258,7 +267,7 @@ enum Command {
         /// The sheet, by name or number from 1 (the first visible worksheet by default)
         #[arg(long)]
         sheet: Option<String>,
-        /// When a thread or reply was written: YYYY-MM-DD HH:MM[:SS]
+        /// When a thread or reply was written, UTC: YYYY-MM-DD HH:MM[:SS]
         #[arg(long)]
         at: Option<String>,
         /// The width of the note's box, in points, with --height (add and thread)

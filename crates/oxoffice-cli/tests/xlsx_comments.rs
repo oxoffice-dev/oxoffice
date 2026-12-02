@@ -159,3 +159,57 @@ fn a_note_and_a_thread_are_written_by_the_command_and_by_the_edit_map() {
     assert!(!at.status.success() && !text.status.success());
     assert!(!dir.join("5.xlsx").exists());
 }
+
+#[test]
+fn a_thread_google_sheets_saved_as_a_note_is_listed_and_answered() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-google-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let run = |args: &[&str]| {
+        let output = oxoffice(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // The text Google writes, in a note.
+    let saved = "======\nID#doco.A\nJane Doe    (2026-12-02 15:15:40)\nWhy?\n------\nID#doco.B\nJohn Roe    (2026-12-02 15:21:55)\nBecause";
+    run(&["new", "-o", &path("0.xlsx")]);
+    run(&[
+        "comment",
+        &path("0.xlsx"),
+        "add",
+        "B2",
+        saved,
+        "-o",
+        &path("1.xlsx"),
+    ]);
+    let listed = "Sheet1!B2 (thread) Jane Doe: Why?\n  reply John Roe: Because\n";
+    assert_eq!(run(&["comments", &path("1.xlsx")]), listed);
+    run(&[
+        "comment",
+        &path("1.xlsx"),
+        "reply",
+        "B2",
+        "Thanks",
+        "--author",
+        "Ann",
+        "-o",
+        &path("2.xlsx"),
+    ]);
+    assert_eq!(
+        run(&["comments", &path("2.xlsx")]),
+        format!("{listed}  reply Ann: Thanks\n")
+    );
+    let found = comments(std::path::Path::new(&path("2.xlsx")));
+    assert_eq!(found[0]["date"], "2026-12-02T15:15:40.00");
+    let mut zip =
+        zip::ZipArchive::new(std::io::Cursor::new(fs::read(path("2.xlsx")).unwrap())).unwrap();
+    assert!(
+        zip.by_name("xl/threadedComments/threadedComment1.xml")
+            .is_ok()
+    );
+}

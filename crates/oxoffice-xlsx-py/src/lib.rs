@@ -1979,7 +1979,8 @@ impl PyWorksheet {
         })
     }
 
-    /// The notes and comment threads, by cell, row by row.
+    /// The notes and comment threads, by cell, row by row; a note in the form Google Sheets saves
+    /// a thread in is that thread.
     #[getter]
     fn comments(&self, py: Python<'_>) -> PyResult<Vec<PyComment>> {
         self.read(py, |sheet| {
@@ -2297,7 +2298,8 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_note_size(&cell, width, height))
     }
 
-    /// Adds a reply to the thread on `cell`; `at` as in `add_thread`.
+    /// Adds a reply to the thread on `cell`; `at` as in `add_thread`. A thread that Google Sheets
+    /// saved as a note becomes a thread of Excel again.
     #[pyo3(signature = (cell, author, text, at = None))]
     fn reply(
         &self,

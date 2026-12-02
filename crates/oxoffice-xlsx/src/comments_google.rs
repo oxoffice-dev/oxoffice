@@ -16,10 +16,21 @@
 //! The `ID#` lines are optional and the dates UTC. oxoffice writes the note
 //! copy of a thread in this form (Google ignores `threadedComments`), and
 //! reads a note in this form as the thread it was. Google's form is documented
-//! nowhere we found; what is here was seen in files it saved (#878).
+//! nowhere we found; what is here was seen in files it saved (#878):
+//!
+//! - it cuts a text at every line of six dashes or six equals signs, whatever
+//!   follows, but not when a space comes before them: the writer puts one, the
+//!   reader takes it off;
+//! - it reads a date at the first bracket of its line: a name with brackets
+//!   loses its date. The writer gives a name look-alikes of them, the reader
+//!   gives them back;
+//! - several threads on one cell are written one after the other, each with
+//!   its `======`, the newest first.
 
 const OPENING: &str = "======";
 const REPLY: &str = "------";
+/// What a bracket in a name is written as: ornaments that names do not have.
+const BRACKETS: [(char, char); 2] = [('(', '\u{2768}'), (')', '\u{2769}')];
 /// What is between a name and its date.
 const GAP: &str = "    ";
 /// What a name starts with that is the id of a thread: nobody's. Google
@@ -75,47 +86,85 @@ fn header(line: &str) -> Option<(&str, String)> {
     Some((name.strip_suffix(GAP)?, stored_date(date)?))
 }
 
+/// Whether Google would take the line, without its spaces, for a separator.
+fn is_rule(line: &str) -> bool {
+    [OPENING, REPLY].contains(&line.trim_matches(' '))
+}
+
+/// A text as a copy has it: no line of it separates two comments.
+fn guarded(text: &str) -> String {
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let space = if is_rule(line) { " " } else { "" };
+            format!("{space}{line}")
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// The text `lines` of a copy say.
+fn unguarded(lines: &[&str]) -> String {
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|line| {
+            line.strip_prefix(' ')
+                .filter(|_| is_rule(line))
+                .unwrap_or(line)
+        })
+        .collect();
+    lines.join("\n")
+}
+
 /// An entry that starts at `at`, without its text, and the line after its
 /// name.
 fn entry_at(lines: &[&str], at: usize) -> Option<(Entry, usize)> {
     let id = lines.get(at)?.strip_prefix("ID#");
     let at = at + usize::from(id.is_some());
     let (name, date) = header(lines.get(at)?)?;
+    let name = BRACKETS
+        .iter()
+        .fold(name.to_owned(), |name, (bracket, written)| {
+            name.replace(*written, &bracket.to_string())
+        });
     let entry = Entry {
         id: id.map(str::to_owned),
-        author: (!name.is_empty() && !name.starts_with(THREAD_ID)).then(|| name.to_owned()),
+        author: (!name.is_empty() && !name.starts_with(THREAD_ID)).then_some(name),
         date: Some(date),
         text: String::new(),
     };
     Some((entry, at + 1))
 }
 
-/// The entries of a text in Google's form, as written; `None` for any other
-/// text.
-fn entries(text: &str) -> Option<Vec<Entry>> {
+/// The entries of a text in Google's form, as written, thread by thread;
+/// `None` for any other text.
+fn threads(text: &str) -> Option<Vec<Vec<Entry>>> {
     let text = text.replace("\r\n", "\n");
     let lines: Vec<&str> = text.split('\n').collect();
     if lines[0] != OPENING {
         return None;
     }
     let (mut entry, mut start) = entry_at(&lines, 1)?;
-    let mut found = Vec::new();
+    let mut found = vec![Vec::new()];
     let mut at = start;
     while at < lines.len() {
-        // A line of dashes nobody wrote after is a line of the text.
+        // A line of dashes no name and date come after is a line of the text.
         if [OPENING, REPLY].contains(&lines[at])
             && let Some((next, next_start)) = entry_at(&lines, at + 1)
         {
-            entry.text = lines[start..at].join("\n");
-            found.push(std::mem::replace(&mut entry, next));
+            entry.text = unguarded(&lines[start..at]);
+            found.last_mut()?.push(std::mem::replace(&mut entry, next));
+            if lines[at] == OPENING {
+                found.push(Vec::new());
+            }
             start = next_start;
             at = start;
         } else {
             at += 1;
         }
     }
-    entry.text = lines[start.min(lines.len())..].join("\n");
-    found.push(entry);
+    entry.text = unguarded(&lines[start.min(lines.len())..]);
+    found.last_mut()?.push(entry);
     Some(found)
 }
 
@@ -189,10 +238,14 @@ fn notice_comments(text: &str) -> Option<Vec<String>> {
 ///
 /// A thread typed in Excel and saved by Google is one entry of nobody whose
 /// text is Excel's notice: it is taken apart into its comments, whose authors
-/// (and the dates of the replies) the file no longer has.
+/// (and the dates of the replies) the file no longer has. Several threads on
+/// the cell are one here, as Excel has one on a cell: the oldest, the comments
+/// of the others its replies.
 pub(crate) fn thread(text: &str) -> Option<Vec<Entry>> {
+    let mut threads = threads(text)?;
+    threads.sort_by(|a, b| a[0].date.cmp(&b[0].date));
     let mut thread = Vec::new();
-    for entry in entries(text)? {
+    for entry in threads.into_iter().flatten() {
         let comments = match entry.author {
             None => notice_comments(&entry.text),
             Some(_) => None,
@@ -257,11 +310,14 @@ pub(crate) fn write(id: &str, entries: &[Entry]) -> String {
             .filter(|date| stored_date(&to_the_second(date).replace('T', " ")).is_some())
             .unwrap_or(date);
         let author = entry.author.as_deref().unwrap_or(&nobody);
-        let author = author.replace(['\r', '\n'], " ");
+        let author = BRACKETS.iter().fold(
+            author.replace(['\r', '\n'], " "),
+            |name, (bracket, written)| name.replace(*bracket, &written.to_string()),
+        );
         text.push_str(&format!(
             "\n{author}{GAP}({})\n{}",
             to_the_second(date).replace('T', " "),
-            entry.text
+            guarded(&entry.text)
         ));
     }
     text
@@ -294,8 +350,13 @@ mod tests {
             ],
             vec![
                 entry("Jane (QA) Doe", DATE, "Before\n------\nAfter\n======"),
-                entry("John    (Roe)", late, "------\n======\nID#x\n------"),
+                entry("John    (Roe)", late, "------\n ======\nID#x\n------ "),
             ],
+            vec![entry(
+                "Jane Doe",
+                DATE,
+                "See:\n------\nJohn Roe    (2026-12-02 09:15:00)\nquoted",
+            )],
             vec![
                 entry("", DATE, "Nobody's"),
                 entry("John Roe", late, "Reply"),
@@ -339,6 +400,34 @@ mod tests {
                 "======\ntc={ID}    (1970-01-01 00:00:00)\nFirst\n------\nJane Doe    (2026-12-02 15:15:40)\nSecond\n------\nJohn Roe    (2026-12-02 15:15:40)\nThird"
             )
         );
+    }
+
+    #[test]
+    fn no_line_of_a_text_and_no_bracket_of_a_name_is_taken_for_googles_own() {
+        let entries = [entry(
+            "Jane (QA) Doe",
+            DATE,
+            "Before\n------\n ======\nAfter",
+        )];
+        assert_eq!(
+            write(ID, &entries),
+            "======\nJane \u{2768}QA\u{2769} Doe    (2026-12-02 15:15:40)\nBefore\n ------\n  ======\nAfter"
+        );
+        // Google itself writes the name as it is.
+        let google = "======\nJane (QA) Doe    (2026-12-02 15:15:40)\nBefore\n------\nAfter";
+        let expected = entry("Jane (QA) Doe", DATE, "Before\n------\nAfter");
+        assert_eq!(thread(google), Some(vec![expected]));
+    }
+
+    #[test]
+    fn several_threads_on_a_cell_are_one_that_starts_with_the_oldest() {
+        let text = "======\nID#doco.B\nJohn Roe    (2026-12-02 15:21:55)\nNew\n======\nID#doco.A\nJane Doe    (2026-12-02 15:15:40)\nOld\n------\nJane Doe    (2026-12-02 16:00:00)\nLast";
+        let read: Vec<String> = thread(text)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect();
+        assert_eq!(read, ["Old", "New", "Last"]);
     }
 
     #[test]

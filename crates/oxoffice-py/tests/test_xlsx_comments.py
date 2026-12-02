@@ -55,3 +55,41 @@ def test_a_note_box_takes_a_width_and_a_height():
     with pytest.raises(oxlsx.XlsxError, match="holds no note"):
         ws.set_note_size("G7", 100, 50)
     assert (boxes(), [c.text for c in ws.comments]) == before
+
+
+def test_a_thread_google_sheets_saved_as_a_note_is_read_and_answered():
+    # The text Google writes; the second one is a thread typed in Excel, whose authors it lost.
+    notice = "[Threaded comment]\n\nA notice: https://go.microsoft.com/fwlink/?linkid=870924\n\n"
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    ws.add_note("B2", "x", "======\nID#doco.A\nJane (QA) Doe    (2026-12-02 15:15:40)\nWhy?")
+    ws.add_note(
+        "C3",
+        "x",
+        "======\ntc={94CFD93F-3127-4648-97F1-7FC2760A76D5}    (2026-12-02 15:15:40)\n"
+        f"{notice}Comment:\n    First\nReply:\n    Second",
+    )
+    ws.add_note("D4", "Ann", "======\nTitle\n------\nText")
+
+    def found():
+        return [
+            (c.ref, c.kind, c.author, c.text, [(r.author, r.text) for r in c.replies])
+            for c in oxlsx.Workbook.from_bytes(wb.to_bytes()).sheets[0].comments
+        ]
+
+    note = ("D4", "note", "Ann", "======\nTitle\n------\nText", [])
+    assert found() == [
+        ("B2", "thread", "Jane (QA) Doe", "Why?", []),
+        ("C3", "thread", None, "First", [(None, "Second")]),
+        note,
+    ]
+    at = datetime.datetime(2026, 12, 3, 8, 0)
+    for cell in ("B2", "C3"):
+        ws.reply(cell, "John Roe", "Answer", at)
+    assert found() == [
+        ("B2", "thread", "Jane (QA) Doe", "Why?", [("John Roe", "Answer")]),
+        ("C3", "thread", None, "First", [(None, "Second"), ("John Roe", "Answer")]),
+        note,
+    ]
+    with pytest.raises(oxlsx.XlsxError, match="holds a note"):
+        ws.reply("D4", "John Roe", "no")

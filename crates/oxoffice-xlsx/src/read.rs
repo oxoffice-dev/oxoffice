@@ -922,7 +922,8 @@ impl<'a> Worksheet<'a> {
     }
 
     /// The notes and comment threads of the sheet, by cell, row by row (none
-    /// for a sheet that holds no cells). See [`Comment`].
+    /// for a sheet that holds no cells). A note in the text form Google Sheets
+    /// saves a thread in is that thread. See [`Comment`].
     pub fn comments(&self) -> Result<Vec<Comment>> {
         self.comments_read(true)
     }

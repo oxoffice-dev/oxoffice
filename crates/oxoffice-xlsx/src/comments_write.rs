@@ -1445,9 +1445,11 @@ impl WorksheetMut<'_> {
 
     /// Starts a comment thread on `cell`, by `author`, at `at` (the clock
     /// when `None`: only a call that passes `at` writes the same bytes
-    /// twice). The thread's note copy for older versions of Excel is written
-    /// with it, and a person for the author when the workbook has none of
-    /// that name.
+    /// twice), in UTC. The thread's note copy is written with it, and a person
+    /// for the author when the workbook has none of that name. Older versions
+    /// of Excel read the copy, and so does Google Sheets on an `.xlsx` it did
+    /// not convert: its text is in the form Google reads the authors, the
+    /// dates and the replies from.
     pub fn add_thread(
         &mut self,
         cell: &str,
@@ -1462,7 +1464,10 @@ impl WorksheetMut<'_> {
     }
 
     /// Adds a reply to the thread on `cell`; `at` as in
-    /// [`add_thread`](Self::add_thread).
+    /// [`add_thread`](Self::add_thread). A thread that Google Sheets saved as a
+    /// note becomes a thread again, its copy kept in Google's form, as it does
+    /// when it is edited, resolved or loses a reply; a comment whose author the
+    /// note does not say stays without one.
     pub fn reply(
         &mut self,
         cell: &str,
