@@ -418,7 +418,7 @@ fn no_code_searches_for_an_end_tag_as_text() {
 /// a decoded value; `reader`, a reader of attribute values itself; `test`, a
 /// test module. Every other value is read with
 /// `oxoffice_core::xml::attribute_text`.
-const RAW_READS: [(&str, usize, &str); 57] = [
+const RAW_READS: [(&str, usize, &str); 58] = [
     ("crates/oxoffice-core/src/xml.rs", 1, "reader"),
     ("crates/oxoffice-core/src/xml.rs", 1, "preserved"),
     ("crates/oxoffice-core/src/xml.rs", 1, "namespace"),
@@ -598,6 +598,7 @@ const RAW_READS: [(&str, usize, &str); 57] = [
     ("crates/oxoffice-pptx-oxml/src/diagram.rs", 1, "position"),
     ("crates/oxoffice-pptx-oxml/src/picture.rs", 2, "position"),
     ("crates/oxoffice-pptx-oxml/src/relmap.rs", 1, "position"),
+    ("crates/oxoffice-pptx-oxml/src/shape_copy.rs", 1, "position"),
     ("crates/oxoffice-pptx-oxml/src/shape_tree.rs", 1, "position"),
     ("crates/oxoffice-pptx/src/header_footer.rs", 1, "namespace"),
     ("crates/oxoffice-pptx/src/import.rs", 1, "position"),

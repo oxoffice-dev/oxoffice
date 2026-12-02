@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use oxoffice_core::OxmlError;
+use oxoffice_core::xml::attribute_text;
 use oxoffice_core::xml_reader::Reader;
 use oxoffice_drawing::namespace::A_NS;
-use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::comments::local_name;
@@ -232,9 +232,7 @@ fn attribute(
             .rev()
             .take_while(|byte| byte.is_ascii_whitespace())
             .count();
-        let decoded = attribute
-            .decoded_and_normalized_value(XmlVersion::Implicit1_0, element.decoder())?
-            .into_owned();
+        let decoded = attribute_text(&attribute)?.into_owned();
         return Ok(Some((
             key_start - blank..value_range.end + 1,
             value_range,
