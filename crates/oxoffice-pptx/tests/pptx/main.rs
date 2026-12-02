@@ -4,6 +4,7 @@
 mod charts;
 mod compatibility;
 mod corpus;
+mod duplicate;
 mod embedded;
 // Lint runs this binary without `render` too: the writings run once.
 #[cfg(feature = "render")]

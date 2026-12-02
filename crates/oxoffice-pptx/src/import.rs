@@ -1815,6 +1815,135 @@ fn duplicate_diagram_part_graph(
     Ok(root)
 }
 
+impl Presentation {
+    /// Gives `destination_part` what the relationships `ids` of `source_part`,
+    /// both parts of this package, give their owner, and returns the new id of
+    /// each.
+    ///
+    /// Pictures, media, slides and external targets are shared, through the
+    /// relationship `destination_part` already has to them if any. Anything
+    /// else, a chart with its workbook, a diagram, an embedded object, is
+    /// copied, so that editing one leaves the other alone.
+    pub(super) fn copy_relationships_for_shape(
+        &mut self,
+        operation: &'static str,
+        source_part: &str,
+        destination_part: &str,
+        ids: &[String],
+    ) -> Result<HashMap<String, String>> {
+        let source_package = self.package.clone();
+        let source_relationships = source_package
+            .get_part_rels(source_part)
+            .cloned()
+            .unwrap_or_default();
+        let mut destination = self
+            .package
+            .get_part_rels(destination_part)
+            .cloned()
+            .unwrap_or_default();
+        let find = |id: &str| {
+            source_relationships.get_by_id(id).ok_or_else(|| {
+                invalid_shape_mutation(
+                    operation,
+                    format!("the shape names the relationship {id}, which its part does not have"),
+                )
+            })
+        };
+        let mut named = Vec::new();
+        for id in ids {
+            let relationship = find(id)?;
+            named.push(relationship);
+            // The drawing cached of a diagram is named by the diagram's data,
+            // not by the shape.
+            if relationship.rel_type == rel_types::DIAGRAM_DATA
+                && !relationship_is_external(relationship)
+            {
+                let data = OpcPackage::resolve_rel_target(source_part, &relationship.target);
+                named.extend(
+                    diagram_data_part(&source_package, &data)?
+                        .drawing_relationship_id()
+                        .and_then(|id| source_relationships.get_by_id(id)),
+                );
+            }
+        }
+        let mut map = HashMap::<String, String>::new();
+        let mut parts = HashMap::new();
+        let mut diagrams = HashMap::new();
+        let mut diagram_data = Vec::new();
+        for relationship in named {
+            if map.contains_key(&relationship.id) {
+                continue;
+            }
+            let external = relationship_is_external(relationship);
+            let shared = external
+                || matches!(
+                    relationship.rel_type.as_str(),
+                    rel_types::IMAGE | rel_types::SLIDE | rel_types::HYPERLINK
+                )
+                || is_audio_video_relationship(&relationship.rel_type);
+            let target = if external {
+                relationship.target.clone()
+            } else {
+                let mut resolved =
+                    OpcPackage::resolve_rel_target(source_part, &relationship.target);
+                if is_diagram_relationship(&relationship.rel_type) {
+                    resolved = duplicate_diagram_part_graph(
+                        &source_package,
+                        &mut self.package,
+                        &mut self.media_store,
+                        &resolved,
+                        &mut diagrams,
+                        false,
+                    )?;
+                    if relationship.rel_type == rel_types::DIAGRAM_DATA {
+                        diagram_data.push(resolved.clone());
+                    }
+                } else if !shared {
+                    resolved = duplicate_part_graph(
+                        &source_package,
+                        &mut self.package,
+                        &mut self.media_store,
+                        &resolved,
+                        &mut parts,
+                    )?;
+                }
+                relative_part_target(destination_part, &resolved)
+            };
+            let existing = destination.items.iter().find(|item| {
+                shared
+                    && item.rel_type == relationship.rel_type
+                    && item.target == target
+                    && relationship_is_external(item) == external
+            });
+            let id = match existing {
+                Some(item) => item.id.clone(),
+                None if external => destination.add_external(&relationship.rel_type, &target),
+                None => destination.add(&relationship.rel_type, &target),
+            };
+            map.insert(relationship.id.clone(), id);
+        }
+        for copied in &diagram_data {
+            let mut data = diagram_data_part(&self.package, copied)?;
+            let malformed = |error: OxmlError| Error::MalformedPart {
+                part_name: copied.clone(),
+                message: error.to_string(),
+            };
+            data.remap_drawing_relationship(&map).map_err(malformed)?;
+            let xml = data.to_xml().map_err(malformed)?;
+            self.package.set_part(copied, xml);
+        }
+        self.package.set_part_rels(destination_part, destination);
+        Ok(map)
+    }
+}
+
+fn diagram_data_part(package: &OpcPackage, part: &str) -> Result<CT_DiagramData> {
+    CT_DiagramData::from_xml(required_part(package, part)?).map_err(|error| Error::MalformedPart {
+        part_name: part.to_owned(),
+        message: error.to_string(),
+    })
+}
+
 /// Copies one part and the parts it relates to, under fresh names.
 ///
 /// Relationship ids are kept, so the copied bytes need no rewrite. Images go

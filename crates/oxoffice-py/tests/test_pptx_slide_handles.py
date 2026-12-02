@@ -79,3 +79,28 @@ def test_handles_follow_their_slide_when_slides_are_removed_or_duplicated():
     handles[3][3].text = "cell 3 edited"
     assert boxes(prs) == ["box 3", "box 0", "copy", "box 2"]
     assert cells(prs) == ["cell 3 edited", "cell 0", "cell 0", "cell 2"]
+
+
+def test_handles_follow_their_shape_when_one_is_duplicated_below_it():
+    prs, handles = deck()
+    slide, box, run, cell = handles[0]
+    table = slide.shapes[1]
+    copy = slide.shapes.duplicate(box, offset=(Inches(1), Inches(2)))
+    assert [shape.shape_id for shape in slide.shapes] == [box.shape_id, copy.shape_id, table.shape_id]
+    assert (copy.name, copy.left, copy.top) == (box.name, box.left + Inches(1), box.top + Inches(2))
+    bottom = slide.shapes.duplicate(table, index=0)
+    copy.text_frame.text = "copy"
+    cell.text = "cell edited"
+    assert (box.text_frame.text, run.text) == ("box 0", "box 0")
+    assert [bottom.table.cell(i, j).text for i in (0, 1) for j in (0, 1)].count("cell 0") == 1
+
+    other = handles[1][0]
+    moved = slide.shapes.duplicate(copy, target=other)
+    assert moved.shape_id == other.shapes[-1].shape_id
+    assert moved.text_frame.text == "copy"
+    assert_handles_read_their_slide(prs, {1: handles[1]}, [None, 1])
+
+    with pytest.raises(ValueError):
+        other.shapes.duplicate(box)
+    with pytest.raises(ValueError):
+        slide.shapes.duplicate(box, target=oxpptx.Presentation().slides.add_slide(prs.slide_layouts[6]))

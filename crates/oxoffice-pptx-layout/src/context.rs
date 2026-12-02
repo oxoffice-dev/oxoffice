@@ -238,7 +238,7 @@ impl<'a> ResolveCtx<'a> {
         let mut effective = default_body_properties();
         for source in [master, layout, Some(shape)].into_iter().flatten() {
             if let Some(text_body) = &source.text_body {
-                merge_body_properties(&mut effective, &text_body.body_properties);
+                effective.overlay(&text_body.body_properties);
             }
         }
         effective
@@ -3396,7 +3396,7 @@ fn resolve_standalone_text_body(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(ResolvedTextBody, Vec<oxoffice_layout::TextDirection>), ResolveError> {
     let mut properties = default_body_properties();
-    merge_body_properties(&mut properties, &body.body_properties);
+    properties.overlay(&body.body_properties);
     let resolved = body
         .paragraphs()
         .iter()
@@ -4341,36 +4341,6 @@ fn default_body_properties() -> CT_TextBodyProperties {
     properties.space_first_last_paragraph = Some(false);
     properties.autofit = Some(TextAutofit::NoAutofit);
     properties
-}
-
-fn merge_body_properties(target: &mut CT_TextBodyProperties, source: &CT_TextBodyProperties) {
-    if let Some(value) = &source.left_inset {
-        target.left_inset = Some(value.clone());
-    }
-    if let Some(value) = &source.top_inset {
-        target.top_inset = Some(value.clone());
-    }
-    if let Some(value) = &source.right_inset {
-        target.right_inset = Some(value.clone());
-    }
-    if let Some(value) = &source.bottom_inset {
-        target.bottom_inset = Some(value.clone());
-    }
-    if let Some(value) = source.anchor {
-        target.anchor = Some(value);
-    }
-    if let Some(value) = source.wrap {
-        target.wrap = Some(value);
-    }
-    if let Some(value) = source.vertical {
-        target.vertical = Some(value);
-    }
-    if let Some(value) = source.space_first_last_paragraph {
-        target.space_first_last_paragraph = Some(value);
-    }
-    if let Some(value) = &source.autofit {
-        target.autofit = Some(value.clone());
-    }
 }
 
 fn blend_fill_colors(a: Color, b: Color, t: f64) -> Color {

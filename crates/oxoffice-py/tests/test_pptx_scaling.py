@@ -365,6 +365,7 @@ TIMED = {
     "ShapeCollection.group": siblings(2, "group"),
     "ShapeCollection.align": siblings(2, "align", "left"),
     "ShapeCollection.distribute": siblings(3, "distribute", "horizontal"),
+    "ShapeCollection.duplicate": on_made(box, lambda prs, slide, shape: slide.shapes.duplicate(shape)),
     "ShapeCollection.remove": on_made(box, lambda prs, slide, shape: slide.shapes.remove(shape)),
     "ShapeCollection.move": each(lambda prs, slide: (box(prs, slide, 0), box(prs, slide, 1),
                                                      lambda k: slide.shapes.move(len(slide.shapes) - 1, 0))[2]),

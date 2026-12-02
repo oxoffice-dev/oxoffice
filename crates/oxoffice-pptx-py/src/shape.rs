@@ -1834,10 +1834,39 @@ impl PyShapeCollection {
             .any(|segment| matches!(segment, PathSeg::Shape(_)))
         {
             return Err(PyValueError::new_err(
-                "nested shape collections cannot remove or move shapes",
+                "nested shape collections cannot remove, move or duplicate shapes",
             ));
         }
         Ok(())
+    }
+
+    /// Returns the owner of this collection and the index of `shape`, one of
+    /// its direct shapes.
+    fn direct_shape(
+        &self,
+        py: Python<'_>,
+        shape: &Bound<'_, PyAny>,
+    ) -> PyResult<(oxoffice_pptx::ShapeOwner, usize)> {
+        self.require_slide_root()?;
+        let owner = self.validate(py)?;
+        let shape = shape.extract::<PyRef<'_, PyShape>>()?;
+        if !shape.presentation.is(&self.presentation) {
+            return Err(PyValueError::new_err(
+                "shape owner is not in this presentation collection",
+            ));
+        }
+        shape.validate(py)?;
+        let current = self
+            .presentation
+            .borrow(py)
+            .current_path(&shape.path)
+            .ok_or_else(|| PyIndexError::new_err("shape owner is absent"))?;
+        match current.segs.as_slice() {
+            [_, PathSeg::Shape(index)] if shape_owner(&current)? == owner => Ok((owner, *index)),
+            _ => Err(PyValueError::new_err(
+                "shape owner is not in this presentation collection",
+            )),
+        }
     }
 
     /// Returns the slide index and group path that additions to this
@@ -2506,33 +2535,12 @@ impl PyShapeCollection {
 
     /// Removes one shape of this slide and the package parts only it used.
     fn remove(&mut self, py: Python<'_>, shape: &Bound<'_, PyAny>) -> PyResult<()> {
-        self.require_slide_root()?;
-        let owner = self.validate(py)?;
+        let (owner, shape_index) = self.direct_shape(py, shape)?;
         let parent = self
             .presentation
             .borrow(py)
             .current_path(&self.path)
             .ok_or_else(|| PyIndexError::new_err("shape collection owner is absent"))?;
-        let shape = shape.extract::<PyRef<'_, PyShape>>()?;
-        if !shape.presentation.is(&self.presentation) {
-            return Err(PyValueError::new_err(
-                "shape owner is not in this presentation collection",
-            ));
-        }
-        shape.validate(py)?;
-        let current = self
-            .presentation
-            .borrow(py)
-            .current_path(&shape.path)
-            .ok_or_else(|| PyIndexError::new_err("shape owner is absent"))?;
-        let shape_index = match current.segs.as_slice() {
-            [_, PathSeg::Shape(index)] if shape_owner(&current)? == owner => *index,
-            _ => {
-                return Err(PyValueError::new_err(
-                    "shape owner is not in this presentation collection",
-                ));
-            }
-        };
         let mut presentation = self.presentation.borrow_mut(py);
         let mut candidate = presentation.inner.clone();
         candidate
@@ -2549,6 +2557,80 @@ impl PyShapeCollection {
         )?;
         presentation.publish_owners(candidate, prepared)?;
         Ok(())
+    }
+
+    /// Copies one shape of this collection, as PowerPoint's copy and paste:
+    /// same name, own ids, charts and diagrams with their own data, a
+    /// placeholder as a text box that looks the same, no animation.
+    ///
+    /// The copy goes just above `shape`, or on top of the slide `target`;
+    /// `index` gives another z-order index. `offset` is `(x, y)` lengths to
+    /// move it by.
+    #[pyo3(signature = (shape, *, offset = None, index = None, target = None))]
+    fn duplicate(
+        &mut self,
+        py: Python<'_>,
+        shape: &Bound<'_, PyAny>,
+        offset: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+        index: Option<usize>,
+        target: Option<PyRef<'_, crate::slide::PySlide>>,
+    ) -> PyResult<Py<PyShape>> {
+        const OPERATION: &str = "ShapeCollection.duplicate";
+        let offset = match &offset {
+            Some((x, y)) => {
+                let emu = |value, name| {
+                    crate::required_length(value, name, crate::LengthUnit::Emu)
+                        .map(oxoffice_pptx::Emu)
+                };
+                (
+                    emu(x, "ShapeCollection.duplicate(offset[0])")?,
+                    emu(y, "ShapeCollection.duplicate(offset[1])")?,
+                )
+            }
+            None => (oxoffice_pptx::Emu(0), oxoffice_pptx::Emu(0)),
+        };
+        let (owner, shape_index) = self.direct_shape(py, shape)?;
+        let (target_owner, parent) = match target {
+            Some(slide) => {
+                if !slide.presentation.is(&self.presentation) {
+                    return Err(PyValueError::new_err(
+                        "the target slide is not in this presentation",
+                    ));
+                }
+                let index = slide.validate(py)?;
+                (
+                    oxoffice_pptx::ShapeOwner::Slide(index),
+                    smallvec::smallvec![PathSeg::Slide(index)],
+                )
+            }
+            None => {
+                let presentation = self.presentation.borrow(py);
+                let current = presentation
+                    .current_path(&self.path)
+                    .ok_or_else(|| PyIndexError::new_err("shape collection owner is absent"))?;
+                (owner, current.segs)
+            }
+        };
+        let mut presentation = self.presentation.borrow_mut(py);
+        let count = presentation
+            .inner
+            .part_shapes(target_owner)
+            .map_err(|error| pptx_to_pyerr(py, error))?
+            .len();
+        let mut candidate = presentation.inner.clone();
+        let index = candidate
+            .duplicate_shape_at(owner, shape_index, target_owner, offset, index)
+            .map_err(|error| pptx_to_pyerr(py, error))?;
+        // The copy comes in as a shape added last, then moved to its index.
+        let survivors = presentation.moved_shape_owners(&parent, count, index)?;
+        let prepared =
+            presentation.prepare_owners(&candidate, OPERATION, &survivors, false, false, false)?;
+        let mut segments = parent;
+        segments.push(PathSeg::Shape(index));
+        let path = presentation.capture_prepared_path(&prepared, segments, None)?;
+        let result = Py::new(py, PyShape::new(self.presentation.clone_ref(py), path))?;
+        presentation.publish_owners(candidate, prepared)?;
+        Ok(result)
     }
 
     /// Moves the shape at `from_` so that it ends up at z-order index `to`,

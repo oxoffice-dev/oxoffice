@@ -1068,7 +1068,10 @@ impl Presentation {
         Ok(inherited_xfrm(placeholder, layout, &master).cloned())
     }
 
-    fn layout_and_master(&self, layout_index: usize) -> Result<(&CT_SlideLayout, CT_SlideMaster)> {
+    pub(super) fn layout_and_master(
+        &self,
+        layout_index: usize,
+    ) -> Result<(&CT_SlideLayout, CT_SlideMaster)> {
         let record = &self.layouts[layout_index];
         let master_part =
             related_internal_part(&self.package, &record.part_name, rel_types::SLIDE_MASTER)?

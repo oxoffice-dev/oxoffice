@@ -701,12 +701,7 @@ impl Presentation {
         let timing = Arc::make_mut(&mut staged.slides[slide_index])
             .slide
             .timing
-            .get_or_insert_with(|| {
-                CT_Timing::from_xml(
-                    format!(r#"<p:timing xmlns:p="{P_NS}"><p:tnLst/></p:timing>"#).as_bytes(),
-                )
-                .expect("canonical media timing shell")
-            });
+            .get_or_insert_with(empty_media_timing);
         timing
             .add_media(
                 kind == MediaKind::Video,
@@ -978,6 +973,12 @@ pub(super) fn slide_relationship_ids(slide: &CT_Slide) -> Result<HashSet<String>
     relationship_ids(&xml)
         .map(|ids| ids.into_iter().collect())
         .map_err(|error| invalid_media_mutation("inspect media references", error.to_string()))
+}
+
+/// A slide timing that times nothing yet.
+pub(super) fn empty_media_timing() -> CT_Timing {
+    CT_Timing::from_xml(format!(r#"<p:timing xmlns:p="{P_NS}"><p:tnLst/></p:timing>"#).as_bytes())
+        .expect("canonical media timing shell")
 }
 
 pub(super) fn media_playback_settings(

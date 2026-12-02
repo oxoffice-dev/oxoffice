@@ -157,10 +157,10 @@ impl ShapeIdAllocator {
 }
 
 #[derive(Debug)]
-struct ShapeIdOccurrence {
-    range: Range<usize>,
-    id: u32,
-    defines_shape: bool,
+pub(crate) struct ShapeIdOccurrence {
+    pub(crate) range: Range<usize>,
+    pub(crate) id: u32,
+    pub(crate) defines_shape: bool,
 }
 
 /// Assigns fresh non-visual shape ids and rewrites connector endpoints.
@@ -214,7 +214,7 @@ pub fn rewrite_shape_ids_mapped(raw: &[u8]) -> Result<(Vec<u8>, HashMap<u32, u32
     Ok((rewritten, map))
 }
 
-fn shape_id_occurrences(
+pub(crate) fn shape_id_occurrences(
     raw: &[u8],
     inherited: NamespaceBindings,
 ) -> Result<Vec<ShapeIdOccurrence>> {
