@@ -424,6 +424,11 @@ impl CT_TextBody {
         self.list_style.as_deref()
     }
 
+    /// Replaces the list style, `None` for the empty `a:lstStyle`.
+    pub fn set_list_style(&mut self, list_style: Option<CT_TextListStyle>) {
+        self.list_style = list_style.map(Box::new);
+    }
+
     pub fn paragraph_count(&self) -> usize {
         self.paragraphs.len()
     }

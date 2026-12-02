@@ -324,6 +324,28 @@ pub struct CT_TextBodyProperties {
 }
 
 impl CT_TextBodyProperties {
+    /// Takes every modelled property `source` sets, as a shape does over its
+    /// placeholder's. Unmodelled attributes and children stay as they are.
+    pub fn overlay(&mut self, source: &Self) {
+        fn set<T: Clone>(target: &mut Option<T>, source: &Option<T>) {
+            if source.is_some() {
+                target.clone_from(source);
+            }
+        }
+        set(&mut self.left_inset, &source.left_inset);
+        set(&mut self.top_inset, &source.top_inset);
+        set(&mut self.right_inset, &source.right_inset);
+        set(&mut self.bottom_inset, &source.bottom_inset);
+        set(&mut self.anchor, &source.anchor);
+        set(&mut self.wrap, &source.wrap);
+        set(&mut self.vertical, &source.vertical);
+        set(
+            &mut self.space_first_last_paragraph,
+            &source.space_first_last_paragraph,
+        );
+        set(&mut self.autofit, &source.autofit);
+    }
+
     /// Parses one complete `a:bodyPr` element with any namespace prefix.
     pub fn from_xml(xml: &[u8]) -> Result<Self> {
         let mut reader = Reader::from_reader(xml);

@@ -293,6 +293,7 @@ use arrange::{
     tree_has_connector,
 };
 
+mod duplicate;
 mod shapes;
 mod tables;
 mod text;

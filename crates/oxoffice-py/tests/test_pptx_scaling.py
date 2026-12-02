@@ -365,6 +365,7 @@ TIMED = {
     "ShapeCollection.group": siblings(2, "group"),
     "ShapeCollection.align": siblings(2, "align", "left"),
     "ShapeCollection.distribute": siblings(3, "distribute", "horizontal"),
+    "ShapeCollection.duplicate": on_made(box, lambda prs, slide, shape: slide.shapes.duplicate(shape)),
     "ShapeCollection.remove": on_made(box, lambda prs, slide, shape: slide.shapes.remove(shape)),
     "ShapeCollection.move": each(lambda prs, slide: (box(prs, slide, 0), box(prs, slide, 1),
                                                      lambda k: slide.shapes.move(len(slide.shapes) - 1, 0))[2]),
@@ -704,3 +705,21 @@ def test_one_slide_read_cost_does_not_grow_with_the_deck(opened_decks, name):
         again = costs_ms(opened_decks, setup)
         small, large = min(small, again[0]), min(large, again[1])
     assert large < RATIO * small + FLOOR_MS, f"{name}: {large:.1f} ms at {4 * N} slides, {small:.1f} ms at {N}"
+
+
+def test_measuring_the_text_of_a_deck_does_not_read_its_pictures():
+    def measured(side):
+        prs = oxpptx.Presentation()
+        for k in range(8):
+            slide = prs.slides.add_slide(prs.slide_layouts[5])
+            slide.shapes.title.text = f"Slide {k}"
+            slide.shapes.add_picture(io.BytesIO(noise_png(side, k)), 0, 0)
+        times = []
+        for _ in range(CALLS):
+            start = time.perf_counter()
+            assert len(prs.text_layout()) == 8
+            times.append(1000 * (time.perf_counter() - start))
+        return min(times)
+
+    small, large = measured(8), measured(700)
+    assert large < RATIO * small + FLOOR_MS, f"{large:.1f} ms with large pictures, {small:.1f} ms with small ones"

@@ -1,6 +1,6 @@
 ---
 date: 2026-12-02
-status: accepted
+status: shipped
 scope: pptx, perf
 ---
 
@@ -73,6 +73,17 @@ calls it optional; with one-slide calls it matters less), skipping the
 picture check for text measurement (the check decides how a shape is
 resolved, so leaving it out needs its own proof), the timeline and
 animation exports, which stay whole-deck, and notes and handout pages.
+
+Done after (2026-12-02, same issue): text measurement reads no picture at
+all. A text frame depends on a picture only through its shape's fill, and a
+shape filled with a picture counts as opaque whether the picture draws or
+not, so `PrepareScope { lay_out: false }` skips the check, the decoding and
+the copy of the bytes. `text_layout()` on the 30-slide deck above goes from
+14.2 s to 0.22 s (both in the `scaling` profile, which is slower than a
+release build), and the 848 text frames of the repository's decks are the
+same before and after. The cache between two calls is dropped: an unchanged
+deck costs 0.2 s again, and a cache would have to be invalidated by every
+edit.
 
 ## Plan
 

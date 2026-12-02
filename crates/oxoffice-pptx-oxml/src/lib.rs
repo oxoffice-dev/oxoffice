@@ -12,6 +12,7 @@ pub mod picture;
 pub mod placeholder;
 pub mod presentation;
 pub mod relmap;
+pub mod shape_copy;
 pub mod shape_tree;
 pub mod slide_parts;
 pub mod timing;
