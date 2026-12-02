@@ -286,6 +286,9 @@ pub fn check_writings_in(
         }
     }
     for (entry, _) in known.iter().zip(&matched).filter(|(_, matched)| !**matched) {
+        let present = inputs.iter().any(|(name, _)| names(entry, name));
+        // A walk that tries each input in some writings says nothing of an
+        // entry of the others.
         let ran = cases.iter().any(|&(index, writing)| {
             names(entry, &inputs[index].0) && entry["writing"] == writing.name()
         });
@@ -295,7 +298,7 @@ pub fn check_writings_in(
             .iter()
             .any(|(name, _)| kind(name) == kind(&entry["input"]));
         if (ran && (full || !entry["input"].starts_with('*')))
-            || (full && ours && !ran)
+            || (full && ours && !present)
             || !Writing::ALL.iter().any(|w| w.name() == entry["writing"])
         {
             unexpected.push(format!(

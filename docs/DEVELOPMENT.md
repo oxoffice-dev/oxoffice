@@ -239,7 +239,7 @@ merge variant).
 
 - A pull request runs lint, the Rust and Python tests on Linux and a smoke on
   macOS and Windows; a push to `main` runs the whole suites on the three. The
-  full sets (about an hour) run on demand: before a release, and on a pull
+  full sets (about 23 minutes) run on demand: before a release, and on a pull
   request that moves `GROWING`, the corpus walks, a snapshot or the render
   (`gh workflow run full-checks.yml --ref BRANCH`).
 - Nothing on `main` stops a merge while a check is red or queued: whoever merges

@@ -20,6 +20,15 @@ const DATE: &str = "2026-11-25T00:00:00Z";
 /// writings differ most from Word's.
 const SAMPLE: [&str; 2] = ["google/form.docx", "libreoffice/contract.docx"];
 
+/// The inputs built here.
+const PRODUCER_SHAPES: &str = "built/producer-shapes.docx";
+const THESIS: &str = "built/small-thesis.docx";
+
+/// Whether a pull request runs the input `name`.
+fn sampled(name: &str) -> bool {
+    name == PRODUCER_SHAPES || SAMPLE.contains(&name)
+}
+
 /// The shapes behind #656 and #413 in a few lines, written as Word would: an
 /// empty inline content control (Google Docs leaves them in paragraphs), a
 /// page field with empty run properties (LibreOffice), text outside ASCII, a
@@ -94,21 +103,33 @@ fn costly(path: &str) -> bool {
     path.contains("/long-") || path.ends_with("/thesis.docx")
 }
 
+/// The inputs of the full checks by name, in the order of the walk.
+fn every_name() -> Vec<String> {
+    let files = corpus_files("docx").into_iter().map(|file| file.path);
+    let mut files = files.filter(|path| !costly(path)).collect::<Vec<_>>();
+    files.sort();
+    let built = [PRODUCER_SHAPES, THESIS].map(str::to_owned);
+    built.into_iter().chain(files).collect()
+}
+
+/// Every input under the full checks; the producer shapes, which hold the
+/// table of contents of the small thesis, and the sample on a pull request.
 fn inputs() -> Vec<Input> {
-    let mut inputs = vec![("built/producer-shapes.docx".into(), producer_shapes())];
-    // A pull request does not run the small thesis: the producer shapes hold
-    // its table of contents.
-    if every_copy() {
-        inputs.push(("built/small-thesis.docx".into(), small_thesis()));
-    }
-    let mut files = corpus_files("docx");
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    for file in files {
-        if (every_copy() && !costly(&file.path)) || SAMPLE.contains(&file.path.as_str()) {
-            inputs.push((file.path.clone(), file.bytes()));
-        }
-    }
-    inputs
+    let files = corpus_files("docx");
+    let wanted = |name: &String| every_copy() || sampled(name);
+    let names = every_name().into_iter().filter(wanted);
+    let inputs = names.map(|name| {
+        let bytes = match name.as_str() {
+            PRODUCER_SHAPES => producer_shapes(),
+            THESIS => small_thesis(),
+            path => {
+                let file = files.iter().find(|file| file.path == path);
+                file.expect("a file of the corpus").bytes()
+            }
+        };
+        (name, bytes)
+    });
+    inputs.collect()
 }
 
 /// The writings the walk tries input `index`, `name`, in. What a pull
@@ -118,7 +139,7 @@ fn inputs() -> Vec<Input> {
 /// for one shape of `tag-spacing` that other prefixes met too
 /// (`specs/2026-11-25-full-checks-on-demand.md`, 2026-12-02).
 fn writings_of(index: usize, name: &str) -> Vec<Writing> {
-    if name == "built/producer-shapes.docx" || SAMPLE.contains(&name) {
+    if sampled(name) {
         return Writing::ALL.to_vec();
     }
     let others = Writing::ALL.map(|writing| (writing != Writing::OtherPrefixes).then_some(writing));
@@ -291,20 +312,15 @@ fn every_equivalent_writing_of_a_document_gives_the_same_result() {
 }
 
 // The full checks try each copy in three writings: a corpus that grows or
-// loses a file keeps every writing on the copies of each main producer.
+// loses a file keeps every writing on the copies of each main producer, those
+// a pull request tries in all of them left out.
 #[test]
 fn the_full_checks_try_every_writing_on_the_copies_of_each_producer() {
-    let mut names = corpus_files("docx")
-        .into_iter()
-        .map(|file| file.path)
-        .filter(|path| !costly(path))
-        .collect::<Vec<_>>();
-    names.sort();
+    let names = every_name();
     for producer in ["authored/", "google/", "libreoffice/", "word/"] {
-        // After the two built inputs.
-        let copies = names.iter().enumerate().map(|(at, name)| (at + 2, name));
+        let copies = names.iter().enumerate();
         let tried = copies
-            .filter(|(_, name)| name.starts_with(producer))
+            .filter(|(_, name)| name.starts_with(producer) && !sampled(name))
             .flat_map(|(index, name)| writings_of(index, name))
             .collect::<Vec<_>>();
         for writing in Writing::ALL {

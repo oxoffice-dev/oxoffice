@@ -162,7 +162,7 @@ jobs:
         run: |
           cd crates/oxoffice-py/tests
           python -m pytest test_docx_block_handles.py test_docx_tracked_changes.py test_docx_comment_edits.py \
-            test_docx_*_in_place.py -v -n auto --durations=60
+            test_docx_*_in_place.py -q -n auto --durations=20
 
   # The stack a user's script needs, measured on a release-profile wheel
   # (frame sizes depend on optimisation) over the whole corpus, on the main
