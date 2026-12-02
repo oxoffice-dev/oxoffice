@@ -1330,6 +1330,73 @@ mod tests {
         );
     }
 
+    /// A field is a story item of its own after its paragraph's: the mark of
+    /// the paragraph before an inserted block is found past it, so that
+    /// rejecting the insertion gives back the cell it was made in.
+    #[test]
+    fn a_tracked_block_added_after_a_field_is_rejected_whole() {
+        let field = format!(
+            r#"<w:tc xmlns:w="{WORD_NAMESPACE}"><w:p><w:r><w:t>page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:tc>"#
+        );
+        for nested in [false, true] {
+            let mut document = with_table();
+            document
+                .replace_cell_xml_in_block(0, (1, 1), &field)
+                .unwrap();
+            let mut document = reopened(&document);
+            document
+                .start_tracked_changes(
+                    &TrackedChanges::new("Reviewer", RevisionDate::Undated).unwrap(),
+                )
+                .unwrap();
+            let paragraphs = |document: &Document| {
+                let table = document.table(0).unwrap();
+                table.cell(1, 1).unwrap().paragraph_count()
+            };
+            assert_eq!(paragraphs(&document), 1);
+            let add = |d: &mut Document| match nested {
+                true => d.add_cell_table_in_block(0, (1, 1), 1, 1),
+                false => d
+                    .add_cell_paragraph_in_block(0, (1, 1), "added")
+                    .map(|added| added.map(|_| ())),
+            };
+            // `held` gives the document back, so the edit is made again.
+            held(&mut document, add);
+            add(&mut document).unwrap().unwrap();
+            assert!(paragraphs(&document) > 1);
+            let mut document = reopened(&document);
+            document.reject_all().unwrap();
+            assert_eq!(paragraphs(&document), 1, "nested table: {nested}");
+        }
+    }
+
+    /// The save drops a picture only the removed row held, as it does for
+    /// any other picture an edit in place removed since the file was opened.
+    #[test]
+    fn a_removed_row_takes_the_picture_only_it_held() {
+        let media = |document: &Document| {
+            oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(saved(document)))
+                .unwrap()
+                .parts
+                .keys()
+                .filter(|name| name.contains("/media/"))
+                .count()
+        };
+        let mut document = with_table();
+        let location = document.direct_table_location(0).unwrap();
+        let story = document.story_table_cell(&location, 1, 1).unwrap();
+        document
+            .insert_cell_picture_in_block(0, (1, 1), &story, PNG, "dot.png", None, None, None)
+            .unwrap();
+        let mut document = reopened(&document);
+        assert_eq!(media(&document), 1);
+        // `held` gives the document back, so the edit is made again.
+        held(&mut document, |d| d.remove_table_row_in_block(0, 1));
+        assert_eq!(media(&document), 1);
+        document.remove_table_row_in_block(0, 1).unwrap().unwrap();
+        assert_eq!(media(&document), 0);
+    }
+
     /// A table of a content control or of another table is not a direct body
     /// block.
     #[test]

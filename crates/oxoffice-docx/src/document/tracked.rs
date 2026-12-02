@@ -971,6 +971,18 @@ impl Document {
         Ok(())
     }
 
+    /// The last direct block of `story` before its item `index`.
+    fn story_block_before(&self, story: &StoryId, index: usize) -> Result<Option<ContentLocation>> {
+        let (source, owner, layout) = self.story_source_owner_and_layout(story, true)?;
+        let items = story_owner_items(source.xml.as_ref(), &owner, layout.as_ref())?;
+        Ok(items
+            .iter()
+            .take(index)
+            .enumerate()
+            .rfind(|(_, item)| item.direct_owner_child)
+            .map(|(index, item)| ContentLocation::new(story.clone(), item.kind, vec![index])))
+    }
+
     /// The blocks `count` from `location`, in a story other than the body,
     /// and the mark before them, each written as inserted with its ids, and
     /// where it goes: what [`Self::mark_story_insertion`] writes. Its
@@ -1013,7 +1025,7 @@ impl Document {
                 "an insertion inside a block of a story",
             ));
         };
-        let (blocks, before) = {
+        let (blocks, last) = {
             let items = self.story_items(&location.story)?;
             let blocks = items
                 .get(start..start + count)
@@ -1025,15 +1037,16 @@ impl Document {
                 && blocks
                     .last()
                     .is_some_and(|last| last.item_kind == StoryItemKind::Paragraph);
-            let before = start
-                .checked_sub(1)
-                .and_then(|before| items.get(before))
-                .filter(|item| ends && item.kind() == StoryItemKind::Paragraph)
-                .map(|item| item.location().clone());
-            (blocks, ends.then_some(before))
+            (blocks, ends)
         };
-        let last = before.is_some();
-        let before = before.flatten();
+        // The block before, past the fields, drawings and controls inside
+        // it, which are story items of their own.
+        let before = match last {
+            true => self
+                .story_block_before(&location.story, start)?
+                .filter(|before| before.item_kind == StoryItemKind::Paragraph),
+            false => None,
+        };
         let previous = before
             .as_ref()
             .map(|before| self.standalone_story_item_xml(before))

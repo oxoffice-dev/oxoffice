@@ -932,11 +932,15 @@ The 15 calls left in `GROWING` (`Table.add_row`, `clone_row`, `remove_row`,
 body block that holds the table; `GROWING` is empty.
 
 - **Facade (`table_edits_in_place.rs`)**: each `…_in_block` route runs under
-  `EditUnit::BodyBlocks { slot, count: 1 }` (plus `Parts` for a picture),
-  shares its model change with the staged route (`insert_checked_column`,
-  `split_logical_cell`, `take_table_row`, `copy_table_row`), writes and reads
-  back the table alone, and answers what the staged route does, which debug
-  builds run as the oracle. Tracked edits redline inside the edit
+  `EditUnit::BodyBlocks { slot, count: 1 }` (the part and the
+  relationship of a picture are journaled), shares its model change with the
+  staged route (`insert_checked_column`, `split_logical_cell`,
+  `take_table_row`, `copy_table_row`), writes and reads back the table alone,
+  and answers what the staged route does, which debug builds run as the
+  oracle. One difference is meant: the document still knows the file it was
+  opened from, so its save drops a picture or link that only the removed
+  content held, which a staged edit leaves in the package. The oracle compares
+  both saves with that file. Tracked edits redline inside the edit
   (`cell_text_redlined`, `cell_replacement_redlined`), so revision ids undo
   with it. `Reservation::NestedStoryRelationship` journals the relationship id
   a picture takes in its cell's story.

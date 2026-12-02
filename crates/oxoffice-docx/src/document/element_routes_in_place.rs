@@ -778,6 +778,15 @@ impl Document {
             Ok(Some(answer)) => Ok(value(answer)),
             Err(error) => Err(Error::Other(error.to_string())),
         };
+        // A save drops the pictures and links an edit removed since the file
+        // was opened. The staged route forgets that file when it reopens its
+        // copy, so it would keep them: its save compares with the same file.
+        let opened = before.parsed.clone();
+        let staged = |document: &mut Self| {
+            let answer = staged(document)?;
+            document.parsed = opened;
+            Ok(answer)
+        };
         if declarations_aside {
             self.assert_in_place_matches_staged_declarations_aside(before, &answer, staged);
         } else {

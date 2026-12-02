@@ -722,10 +722,6 @@ impl PyTable {
         self.document.bind(py).is(document.bind(py))
     }
 
-    /// Apply one checked native table edit without advancing the revision.
-    /// A body table whose edit changes properties only is edited in place,
-    /// and its owners stay as they are; any other edit is published from a
-    /// candidate document.
     /// The handle of row `row`, which an edit in place of this body table
     /// just added.
     fn row_added_in_place(
@@ -746,6 +742,10 @@ impl PyTable {
         )
     }
 
+    /// Apply one checked native table edit without advancing the revision.
+    /// A body table whose edit changes properties only is edited in place,
+    /// and its owners stay as they are; any other edit is published from a
+    /// candidate document.
     fn edit<T>(
         &self,
         py: Python<'_>,
