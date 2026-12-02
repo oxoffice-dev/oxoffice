@@ -128,7 +128,8 @@ pub(super) fn compute_fields(
 }
 
 /// Read the stored result of each run that is one field: the runs it draws
-/// when nothing is computed instead, its length, its legacy form mark.
+/// (when no value is computed, or when it holds a note reference), its length,
+/// its legacy form mark.
 pub(super) fn stored_displays(
     ctx: &ParagraphContext<'_>,
     projected_runs: &[ProjectedRun<'_>],
