@@ -210,6 +210,7 @@ impl Presentation {
                 true,
                 &crate::caller_font_files(font_files),
                 false,
+                super::PrepareScope::DECK,
             )?,
             slide_count: self.slides.len(),
             fallback: options.media_fallback,

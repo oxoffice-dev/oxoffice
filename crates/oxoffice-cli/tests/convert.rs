@@ -190,17 +190,30 @@ fn a_render_names_the_system_font_it_took_or_says_none_was_found() {
 
 // The deck's image commands take the same switch and say the same: with it
 // the deck's Han text is boxes that name the switch; without it, it is drawn
-// with a system font that a line names, or boxes on a machine with none.
+// with a system font that a line names, or boxes on a machine with none. A
+// thumbnail draws slide one only and speaks of it only: it is given the deck
+// with a slide of Han text moved first, and the deck as it is, whose first
+// slide has none.
 #[test]
 fn the_deck_image_commands_take_the_bundled_fonts_only_switch() {
-    for command in ["render", "thumbnail"] {
+    let source = corpus("powerpoint/multilingual.pptx");
+    let mut deck = oxoffice_pptx::Presentation::open(&source).unwrap();
+    deck.move_slide(3, 0).unwrap();
+    let han_first = scratch("multilingual-han-first.pptx");
+    let _ = std::fs::remove_file(&han_first);
+    deck.save(&han_first).unwrap();
+    for (command, deck, han) in [
+        ("render", &source, true),
+        ("thumbnail", &han_first, true),
+        ("thumbnail", &source, false),
+    ] {
+        let has_han = han;
         for bundled in [true, false] {
-            let dir = scratch(&format!("deck-{command}-{bundled}"));
+            let dir = scratch(&format!("deck-{command}-{han}-{bundled}"));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let mut run = Command::new(env!("CARGO_BIN_EXE_oxoffice"));
-            run.args(["pptx", command])
-                .arg(corpus("powerpoint/multilingual.pptx"));
+            run.args(["pptx", command]).arg(deck);
             if bundled {
                 run.arg("--bundled-fonts-only");
             }
@@ -215,10 +228,13 @@ fn the_deck_image_commands_take_the_bundled_fonts_only_switch() {
                 .expect("oxoffice runs");
             assert!(output.status.success(), "{command}: {}", stderr(&output));
             let stderr = stderr(&output);
-            let han = stderr
+            let han_line = stderr
                 .lines()
-                .find(|line| line.starts_with("Chinese, Japanese or Korean ideograph (Han) text"))
-                .unwrap_or_else(|| panic!("{command} {bundled}: {stderr}"));
+                .find(|line| line.starts_with("Chinese, Japanese or Korean ideograph (Han) text"));
+            let Some(han) = han_line.filter(|_| has_han) else {
+                assert_eq!(han_line, None, "{command} {bundled}: {stderr}");
+                continue;
+            };
             if bundled {
                 assert!(
                     han.contains("drop --bundled-fonts-only"),

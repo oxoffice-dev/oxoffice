@@ -138,8 +138,8 @@ use oxoffice_pptx_render::timeline::{
 };
 #[cfg(feature = "render")]
 use oxoffice_pptx_render::{
-    MediaData, RenderInput, layout_presentation_with_displayed_numbers,
-    layout_presentation_with_font_manager_and_text_directions_mut,
+    MediaData, RenderInput, layout_presentation_with_font_manager_and_text_directions_mut,
+    layout_selected_slides,
 };
 use quick_xml::events::{BytesStart as XmlBytesStart, Event as XmlEvent};
 use quick_xml::name::{Namespace as XmlNamespace, ResolveResult as XmlResolveResult};
@@ -179,7 +179,7 @@ pub use render::{
 };
 #[cfg(feature = "render")]
 use render::{
-    PreparedSlideAssembly, caller_font_files, prepare_render_context, render_failure,
+    PrepareScope, PreparedSlideAssembly, caller_font_files, prepare_render_context, render_failure,
     render_prepared_timeline_request,
 };
 
@@ -1463,7 +1463,12 @@ struct TimelineRequest {
 #[cfg(feature = "render")]
 struct PreparedRenderAssembly {
     first_slide_number: usize,
+    /// The zero-based position in the deck of each prepared slide, parallel to
+    /// `input.slides`, `slides` and `text_directions`.
+    slide_indices: Vec<usize>,
     input: RenderInput,
+    /// The pages of the prepared slides; empty when the scope did not lay
+    /// them out.
     layout: LayoutResult,
     font_manager: FontManager,
     slides: Vec<PreparedSlideAssembly>,

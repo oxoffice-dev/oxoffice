@@ -184,6 +184,14 @@ pub fn render_page_to_png(layout: &LayoutResult, page_index: usize, dpi: f64) ->
     pixmap.encode_png().ok()
 }
 
+/// Render a single page to its RGBA pixels (premultiplied, row by row), with
+/// no image encoding: for comparing two renders, where it says what
+/// comparing their PNGs would, at a fraction of the cost.
+pub fn render_page_to_rgba(layout: &LayoutResult, page_index: usize, dpi: f64) -> Option<Vec<u8>> {
+    let page = layout.pages.get(page_index)?;
+    Some(render_page_to_pixmap_with_background(page, &layout.fonts, dpi, false)?.take())
+}
+
 /// Render all pages to PNG bytes.
 pub fn render_all_pages(layout: &LayoutResult, dpi: f64) -> Vec<Vec<u8>> {
     layout

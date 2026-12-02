@@ -277,6 +277,23 @@ impl Presentation {
         &self,
         preserve_unchanged_modelled_parts: bool,
     ) -> Result<OpcPackage> {
+        self.stage_package(preserve_unchanged_modelled_parts, None)
+    }
+
+    /// The package to read `slides` (ascending, distinct) from, as
+    /// `staged_package(false)` gives them: the other slides keep the bytes
+    /// the package holds, and the document properties and the thumbnail are
+    /// not brought up to date, so that reading one slide does not cost the
+    /// deck. Never saved.
+    pub(super) fn staged_package_for_slides(&self, slides: &[usize]) -> Result<OpcPackage> {
+        self.stage_package(false, Some(slides))
+    }
+
+    fn stage_package(
+        &self,
+        preserve_unchanged_modelled_parts: bool,
+        only_slides: Option<&[usize]>,
+    ) -> Result<OpcPackage> {
         if self.core_properties_dirty
             && self
                 .package
@@ -493,7 +510,10 @@ impl Presentation {
         let mut counts_changed = slide_list_changed;
         let mut text_changed = slide_list_changed;
         let mut visibility_changed = false;
-        for record in &self.slides {
+        for (index, record) in self.slides.iter().enumerate() {
+            if only_slides.is_some_and(|slides| slides.binary_search(&index).is_err()) {
+                continue;
+            }
             // A record parsed from the bytes its parts still hold is unchanged
             // without parsing them again.
             let parsed = self
@@ -571,6 +591,9 @@ impl Presentation {
                     .content_types
                     .add_override(&comments.part_name, content_types::POWERPOINT_COMMENTS);
             }
+        }
+        if only_slides.is_some() {
+            return Ok(package);
         }
         if appearance_changed {
             crate::properties::drop_thumbnail(&mut package);

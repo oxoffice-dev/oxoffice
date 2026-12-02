@@ -312,14 +312,46 @@ pub fn layout_presentation_with_displayed_numbers(
     text_directions: Option<&[ResolvedSlideTextDirections]>,
     first_slide_number: usize,
 ) -> Result<LayoutResult, RenderInputError> {
+    let slide_indices = (0..input.slides.len()).collect::<Vec<_>>();
+    layout_selected_slides(
+        input,
+        font_manager,
+        text_directions,
+        first_slide_number,
+        &slide_indices,
+    )
+}
+
+/// Lays out `input.slides`, which hold only some slides of a deck:
+/// `slide_indices[k]` is the zero-based position in the deck of
+/// `input.slides[k]`, and gives its displayed number, its page number and the
+/// slide named in diagnostics, as a whole-deck layout would.
+#[doc(hidden)]
+pub fn layout_selected_slides(
+    input: &RenderInput,
+    font_manager: &mut FontManager,
+    text_directions: Option<&[ResolvedSlideTextDirections]>,
+    first_slide_number: usize,
+    slide_indices: &[usize],
+) -> Result<LayoutResult, RenderInputError> {
+    if slide_indices.len() != input.slides.len() {
+        return Err(RenderInputError::TextLayout {
+            detail: format!(
+                "{} slide positions for {} slides",
+                slide_indices.len(),
+                input.slides.len()
+            ),
+        });
+    }
     font_manager.begin_layout();
     let mut shaping_diagnostics = Vec::new();
     let pages = (0..input.slides.len())
         .map(|index| {
+            let deck_index = slide_indices[index];
             layout_resolved_slide_with_diagnostics(
                 input,
                 &input.slides[index],
-                first_slide_number.checked_add(index).ok_or_else(|| {
+                first_slide_number.checked_add(deck_index).ok_or_else(|| {
                     RenderInputError::TextLayout {
                         detail: "displayed slide number overflow".into(),
                     }
@@ -331,9 +363,9 @@ pub fn layout_presentation_with_displayed_numbers(
                 None,
                 &mut shaping_diagnostics,
             )
-            .map_err(|error| text_layout_context(error, &format!("slide {}, ", index + 1)))
+            .map_err(|error| text_layout_context(error, &format!("slide {}, ", deck_index + 1)))
             .map(|mut page| {
-                page.page_number = index + 1;
+                page.page_number = deck_index + 1;
                 Arc::new(page)
             })
         })
@@ -341,12 +373,12 @@ pub fn layout_presentation_with_displayed_numbers(
     let mut diagnostics: Vec<Diagnostic> = input
         .slides
         .iter()
-        .enumerate()
-        .flat_map(|(index, slide)| {
+        .zip(slide_indices)
+        .flat_map(|(slide, deck_index)| {
             let summary = (slide.unresolved_member_count > 0).then(|| Diagnostic {
                 message: format!(
                     "slide {} incomplete: {} unresolved members",
-                    index + 1,
+                    deck_index + 1,
                     slide.unresolved_member_count
                 ),
             });

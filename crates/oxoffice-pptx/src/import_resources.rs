@@ -368,6 +368,7 @@ impl Presentation {
         source_package: &OpcPackage,
         names: &HashSet<String>,
         copies: &mut HashMap<String, String>,
+        diagnostics: &mut Vec<String>,
     ) -> Result<()> {
         let source_active = source
             .presentation
@@ -390,18 +391,32 @@ impl Presentation {
             }
             return Ok(());
         }
-        if !destination_active && self.presentation.embedded_fonts().next().is_some() {
-            return Err(Error::InvalidFontEmbedding(
-                "activating imported fonts would activate unrelated inactive destination programs"
-                    .into(),
-            ));
-        }
         let source_entries = source
             .presentation
             .embedded_fonts()
             .filter(|entry| names.contains(&entry.typeface().to_lowercase()))
             .cloned()
             .collect::<Vec<_>>();
+        // A destination that does not embed fonts (embedTrueTypeFonts="0",
+        // or absent with faces it keeps unused) keeps its choice, as
+        // PowerPoint does: the slides come with their font names, not the
+        // faces, which draw where the font is installed.
+        let destination_declines = !destination_active
+            && (self
+                .presentation
+                .embed_true_type_fonts()
+                .map_err(font_model_error)?
+                == Some(false)
+                || self.presentation.embedded_fonts().next().is_some());
+        if destination_declines {
+            diagnostics.extend(source_entries.iter().map(|entry| {
+                format!(
+                    "embedded font {} not imported: the destination does not embed fonts",
+                    entry.typeface()
+                )
+            }));
+            return Ok(());
+        }
         let source_relationships = source_package
             .get_part_rels(&source.presentation_part)
             .cloned()
@@ -535,16 +550,6 @@ impl Presentation {
                 .set_part_rels(&self.presentation_part, relationships);
         }
         if transferred {
-            if self
-                .presentation
-                .embed_true_type_fonts()
-                .map_err(font_model_error)?
-                == Some(false)
-            {
-                return Err(Error::InvalidFontEmbedding(
-                    "destination disables retaining imported embedded fonts".into(),
-                ));
-            }
             self.presentation.set_embed_true_type_fonts(Some(true));
         }
         Ok(())

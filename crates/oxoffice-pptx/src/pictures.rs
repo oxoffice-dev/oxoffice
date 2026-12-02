@@ -428,6 +428,32 @@ impl Presentation {
             .map_err(|error| invalid_shape_mutation("owned image references", error.to_string()))
     }
 
+    /// Drops the relationships of `owner` that `before` named and its part
+    /// no longer names, and the parts only they reached.
+    pub(super) fn release_owner_relationships(
+        &mut self,
+        owner: ShapeOwner,
+        before: &HashSet<String>,
+    ) -> Result<()> {
+        let after = self.owner_relationship_ids(owner)?;
+        let part = self.owner_part_name(owner)?.to_owned();
+        let mut candidates = HashSet::new();
+        if let Some(relationships) = self.package.get_part_rels_mut(&part) {
+            relationships.items.retain(|relationship| {
+                if !before.contains(&relationship.id) || after.contains(&relationship.id) {
+                    return true;
+                }
+                if !relationship_is_external(relationship) {
+                    candidates.insert(OpcPackage::resolve_rel_target(&part, &relationship.target));
+                }
+                false
+            });
+        }
+        prune_unreachable_parts(&mut self.package, &candidates);
+        self.media_store = self.media_store.rescan(&self.package);
+        Ok(())
+    }
+
     pub(super) fn release_unused_owner_images(
         &mut self,
         owner: ShapeOwner,
