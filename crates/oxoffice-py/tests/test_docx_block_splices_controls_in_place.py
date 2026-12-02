@@ -519,9 +519,15 @@ def test_block_splices_and_controls_rollback_on_injected_failure(monkeypatch, mo
 
 def test_insert_html_links_to_existing_document_bookmark():
     doc = oxdocx.Document()
-    p0 = doc.add_paragraph("Target section")
-    p0.add_bookmark("existing_target")
-    p1 = doc.add_paragraph("After")
+    doc.add_paragraph("Target section")
+    doc.add_paragraph("After")
+    doc.add_bookmark(
+        "existing_target",
+        oxdocx.RunRange(
+            start=oxdocx.RunPosition(body_index=0, run_index=0),
+            end=oxdocx.RunPosition(body_index=0, run_index=1),
+        ),
+    )
     doc = reopened(doc)
     p0, p1 = doc.paragraphs[0], doc.paragraphs[1]
 
@@ -530,9 +536,10 @@ def test_insert_html_links_to_existing_document_bookmark():
     assert p1.text == "After"
     saved = reopened(doc)
     assert [p.text for p in saved.paragraphs] == ["Target section", "Jump", "After"]
-    links = saved.paragraphs[1].hyperlinks
+    links = saved.hyperlinks
     assert len(links) == 1
     assert links[0].anchor == "existing_target"
+    assert links[0].text == "Jump"
 
 
 def test_insert_content_control_after_insert_content_has_unique_ids():
