@@ -631,12 +631,39 @@ pub(super) fn assert_kept_owners_name_their_elements_but(
                     && new.get(at..at + edited_after.len()) == Some(edited_after.as_slice())
             })
     };
-    let same = |old: Option<&Vec<u8>>, new: Option<&Vec<u8>>, what: &str| {
+    // A thread names a comment by the `w14:paraId` of its last paragraph: a
+    // reply gives one to a paragraph that has none (python-docx writes none).
+    // The paragraph is the same but for that attribute.
+    let gains_its_paragraph_id = |old: &[u8], new: &[u8]| {
+        const PARAGRAPH_ID: &[u8] =
+            b" http://schemas.microsoft.com/office/word/2010/wordml}paraId=";
+        let find = |event: &[u8]| {
+            event
+                .windows(PARAGRAPH_ID.len())
+                .position(|window| window == PARAGRAPH_ID)
+        };
+        let (old, mut new) = (events(old), events(new));
+        let (Some(before), Some(after)) = (old.first(), new.first_mut()) else {
+            return false;
+        };
+        let (None, Some(at)) = (find(before), find(after)) else {
+            return false;
+        };
+        // The attribute ends where the next one starts, or the event does.
+        let value = at + PARAGRAPH_ID.len();
+        let end = after[value..]
+            .iter()
+            .position(|byte| *byte == b' ')
+            .map_or(after.len(), |length| value + length);
+        after.drain(at..end);
+        old == new
+    };
+    let same = |old: Option<&Vec<u8>>, new: Option<&Vec<u8>>, what: &str, comment: bool| {
         let (Some(old), Some(new)) = (old, new) else {
             panic!("kept {what} has no element before or after the edit");
         };
         assert!(
-            holds_edit(old, new),
+            holds_edit(old, new) || comment && gains_its_paragraph_id(old, new),
             "kept {what} names another element after the edit"
         );
     };
@@ -680,11 +707,13 @@ pub(super) fn assert_kept_owners_name_their_elements_but(
                 old_read.elements.paragraphs.get(&key(a)),
                 new_read.elements.paragraphs.get(&key(b)),
                 "paragraph",
+                a.story().kind() == oxoffice_docx::StoryKind::Comment,
             ),
             (WordOwnerLocation::Table(a), WordOwnerLocation::Table(b)) => same(
                 old_read.elements.items.get(&key(a)),
                 new_read.elements.items.get(&key(b)),
                 "table",
+                false,
             ),
             (
                 WordOwnerLocation::Cell { story: a, .. },
@@ -694,6 +723,7 @@ pub(super) fn assert_kept_owners_name_their_elements_but(
                     old_read.elements.stories.get(&story_key(a)),
                     new_read.elements.stories.get(&story_key(b)),
                     "cell",
+                    false,
                 );
             }
             (WordOwnerLocation::Run(a, path), WordOwnerLocation::Run(b, _)) => {
@@ -728,6 +758,7 @@ pub(super) fn assert_kept_owners_name_their_elements_but(
                     old_read.elements.links.get(&link(a, *ai)),
                     new_read.elements.links.get(&link(b, *bi)),
                     "hyperlink",
+                    false,
                 );
             }
             (WordOwnerLocation::Section(a), WordOwnerLocation::Section(b)) => assert_eq!(
