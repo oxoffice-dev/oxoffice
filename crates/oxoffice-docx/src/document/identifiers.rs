@@ -67,6 +67,12 @@ enum Reservation {
         owner: String,
         id: String,
     },
+    /// A relationship id authored in a story nested in the main part (a
+    /// table cell's).
+    NestedStoryRelationship {
+        owner: String,
+        id: String,
+    },
     /// A part name and content type override an edit retired, when it
     /// removed their part: the undo holds them again.
     RetiredPart {
@@ -700,6 +706,15 @@ impl Document {
                         authored.remove(&id);
                         if authored.is_empty() {
                             identifiers.authored_story_relationship_ids.remove(&owner);
+                        }
+                    }
+                }
+                Reservation::NestedStoryRelationship { owner, id } => {
+                    let nested = &mut identifiers.authored_nested_story_relationship_ids;
+                    if let Some(authored) = nested.get_mut(&owner) {
+                        authored.remove(&id);
+                        if authored.is_empty() {
+                            nested.remove(&owner);
                         }
                     }
                 }
@@ -1653,10 +1668,18 @@ impl DocumentIdentifiers {
         story: &StoryId,
         relationship_id: String,
     ) {
-        self.authored_nested_story_relationship_ids
-            .entry(relationship_owner_identity(&story.part_name))
+        let owner = relationship_owner_identity(&story.part_name);
+        if self
+            .authored_nested_story_relationship_ids
+            .entry(owner.clone())
             .or_default()
-            .insert(relationship_id);
+            .insert(relationship_id.clone())
+        {
+            self.record(|| Reservation::NestedStoryRelationship {
+                owner,
+                id: relationship_id,
+            });
+        }
     }
 
     pub(crate) fn retire_authored_story_relationships(

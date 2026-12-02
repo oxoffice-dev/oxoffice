@@ -19,15 +19,16 @@ use super::fragment_checks::{
 use super::story_text::bookmark_marker_spans;
 use super::*;
 
-/// Whether `incoming`, the XML that replaces the paragraph XML `previous`,
-/// names the same comment and bookmark markers in the same order, every
-/// note `previous` references, and no id the registry does not hold for
-/// `previous` (drawing, bookmark, content control and permission ids, each
-/// at most as often). Then the replacement removes no note, comment or
-/// bookmark another part of the body could still name, and reserves no id:
-/// nothing outside the paragraph needs reading. `false` for anything else,
-/// and for XML these scans do not read, which the staged route answers.
-fn same_paragraph_identities(previous: &[u8], incoming: &[u8]) -> bool {
+/// Whether `incoming`, the XML that replaces the XML `previous` of a
+/// paragraph, a run, a table or a cell, names the same comment and bookmark
+/// markers in the same order, every note `previous` references, and no id
+/// the registry does not hold for `previous` (drawing, bookmark, content
+/// control and permission ids, each at most as often). Then the replacement
+/// removes no note, comment or bookmark another part of the body could still
+/// name, and reserves no id: nothing outside the element needs reading.
+/// `false` for anything else, and for XML these scans do not read, which the
+/// staged route answers.
+pub(super) fn same_element_identities(previous: &[u8], incoming: &[u8]) -> bool {
     let comments = |xml: &[u8]| {
         crate::comments::comment_source_markers(xml).map(|markers| {
             markers
@@ -131,6 +132,13 @@ pub(super) fn without_declarations_in_scope(
     Some(out)
 }
 
+/// A direct body block read from the XML an edit wrote, and whether the edit
+/// declares no namespace the block did not declare but Word's extensions.
+pub(super) struct EditedBlock {
+    pub(super) block: BodyContent,
+    same_declarations: bool,
+}
+
 impl Document {
     /// The direct body paragraph a location names, written alone in its
     /// block ([`Self::body_block_item`]), when `location` is a paragraph of
@@ -169,20 +177,21 @@ impl Document {
         )
     }
 
-    /// Swap in the paragraph `fragment` holds for the direct body paragraph
-    /// of `source` at `slot`, whose namespace-complete XML is `previous`, as
-    /// the staged element replacement splices it: `Some(changed)`. `None`,
-    /// changing nothing, when the replacement changes a marker or an id
-    /// ([`same_paragraph_identities`]) or does not read back as it writes.
-    fn swap_checked_paragraph_in_block(
+    /// Swap in the paragraph or table `fragment` holds for the direct body
+    /// block of `source` at `slot`, an item of `story` whose
+    /// namespace-complete XML is `previous`, as the staged element
+    /// replacement splices it: `Some(changed)`. `None`, changing nothing,
+    /// when the replacement changes a marker or an id
+    /// ([`same_element_identities`]) or does not read back as it writes.
+    pub(super) fn swap_checked_item_in_block(
         &mut self,
-        location: &ContentLocation,
+        story: &StoryId,
         slot: usize,
         source: &BodyBlockItem,
         previous: &[u8],
         fragment: ContentFragment,
     ) -> Result<Option<bool>> {
-        if !same_paragraph_identities(previous, &fragment.xml) {
+        if !same_element_identities(previous, &fragment.xml) {
             return Ok(None);
         }
         let scope = story_namespace_scope_at(&source.xml, source.item.start)?;
@@ -193,7 +202,7 @@ impl Document {
         {
             return Err(Error::Other("element XML changed or introduced paragraph-owned section properties are unsupported, use the checked section owner".into()));
         }
-        let replacement = content_fragment_for_insertion(self, &location.story, &fragment)?;
+        let replacement = content_fragment_for_insertion(self, story, &fragment)?;
         let replacement = close_content_fragment_namespaces(&replacement, &scope)?;
         let mut updated = source.xml.clone();
         updated.splice(source.item.clone(), replacement);
@@ -204,12 +213,25 @@ impl Document {
     /// direct body block at `slot`: `Some(changed)`. `None`, changing
     /// nothing, when the edit changed the head or the tail of the part or the
     /// block does not read back as it writes.
-    fn swap_block_xml(
+    pub(super) fn swap_block_xml(
         &mut self,
         slot: usize,
         source: &BodyBlockItem,
         updated: &[u8],
     ) -> Result<Option<bool>> {
+        self.edited_block(source, updated)?
+            .map(|edited| self.swap_edited_block(slot, edited))
+            .transpose()
+    }
+
+    /// The direct body block that `updated`, an edit of `source`'s XML,
+    /// reads as. `None` when the edit changed the head or the tail of the
+    /// part or the block does not read back as it writes.
+    pub(super) fn edited_block(
+        &self,
+        source: &BodyBlockItem,
+        updated: &[u8],
+    ) -> Result<Option<EditedBlock>> {
         if updated.len() < source.head.len() + source.tail
             || updated[..source.head.len()] != source.head[..]
             || updated[updated.len() - source.tail..] != *source.tail_bytes()
@@ -226,14 +248,22 @@ impl Document {
         else {
             return Ok(None);
         };
+        Ok(Some(EditedBlock {
+            same_declarations: crate::content_control::declares_only_word_extensions(
+                source.block_of(&source.xml),
+                &block,
+            ),
+            block: parsed,
+        }))
+    }
+
+    /// Swap in `edited` for the direct body block at `slot` it was read from,
+    /// and answer whether the body changed.
+    pub(super) fn swap_edited_block(&mut self, slot: usize, edited: EditedBlock) -> Result<bool> {
         // `body_block_item` answered that the body saves after a typed edit;
         // keep that answer only when the swap introduces no non-Word namespace
         // declaration and neither the old nor the new block holds a retained
         // nested namespace owner.
-        let same_declarations = crate::content_control::declares_only_word_extensions(
-            source.block_of(&source.xml),
-            &block,
-        );
         let old_held_owner = self
             .document
             .body
@@ -242,16 +272,16 @@ impl Document {
             .map(|existing| self.block_holds_nested_namespace_owner(existing))
             .transpose()?
             .unwrap_or(false);
-        let new_holds_owner = self.block_holds_nested_namespace_owner(&parsed)?;
-        let changed = self.replace_body_block_in_place(slot, parsed)?;
+        let new_holds_owner = self.block_holds_nested_namespace_owner(&edited.block)?;
+        let changed = self.replace_body_block_in_place(slot, edited.block)?;
         if changed {
-            if !same_declarations || old_held_owner || new_holds_owner {
+            if !edited.same_declarations || old_held_owner || new_holds_owner {
                 self.invalidate_layout();
             } else {
                 self.keep_body_savable_after_swap();
             }
         }
-        Ok(Some(changed))
+        Ok(changed)
     }
 
     /// [`Self::replace_paragraph_xml`] on a direct body paragraph, the block
@@ -301,7 +331,7 @@ impl Document {
         };
         if self.tracking.is_some() {
             let mut paragraph = CT_P::from_xml_fragment_checked(xml.as_bytes())?;
-            if !same_paragraph_identities(&selected, xml.as_bytes()) {
+            if !same_element_identities(&selected, xml.as_bytes()) {
                 return Ok(None);
             }
             let Some(BodyContent::Paragraph(current)) = self.document.body.content.get(block.slot)
@@ -374,7 +404,7 @@ impl Document {
             relationships: Vec::new(),
             markers: FragmentMarkers::default(),
         };
-        self.swap_checked_paragraph_in_block(location, block.slot, &source, &selected, fragment)
+        self.swap_checked_item_in_block(&location.story, block.slot, &source, &selected, fragment)
     }
 
     /// [`Self::replace_run_xml`] on a run of a direct body paragraph, the
@@ -463,7 +493,7 @@ impl Document {
         )?;
         // The run's markers and ids are those of the paragraph around it:
         // the paragraph check below answers for them.
-        if !same_paragraph_identities(&current_xml, xml.as_bytes()) {
+        if !same_element_identities(&current_xml, xml.as_bytes()) {
             return Ok(None);
         }
         if !paragraph.replace_accepted_run(&path, replacement)? {
@@ -473,7 +503,7 @@ impl Document {
         fragment.source_part_name = Some(location.story.part_name.clone());
         fragment.source_story_kind = Some(location.story.kind);
         fragment.source_owner_index = Some(location.story.owner_index);
-        self.swap_checked_paragraph_in_block(location, block.slot, &source, &snapshot, fragment)
+        self.swap_checked_item_in_block(&location.story, block.slot, &source, &snapshot, fragment)
     }
 
     /// The scoped text replacement of [`Self::try_replace_text_at`] in a
@@ -546,13 +576,11 @@ impl Document {
             if let Some(expected) = expected
                 && found != expected
             {
-                return Ok(Some(Err(ReplacementCountMismatch {
-                    index: 0,
-                    placeholder: placeholder.into(),
+                return Ok(Some(Err(ReplacementCountMismatch::in_item(
+                    placeholder,
                     expected,
                     found,
-                    unreached: 0,
-                })));
+                ))));
             }
             if found == 0 {
                 return Ok(Some(Ok(0)));
@@ -608,13 +636,11 @@ impl Document {
         if let Some(expected) = expected
             && count != expected
         {
-            return Ok(Some(Err(ReplacementCountMismatch {
-                index: 0,
-                placeholder: placeholder.into(),
+            return Ok(Some(Err(ReplacementCountMismatch::in_item(
+                placeholder,
                 expected,
-                found: count,
-                unreached: 0,
-            })));
+                count,
+            ))));
         }
         if count == 0 {
             return Ok(Some(Ok(0)));
@@ -732,7 +758,7 @@ impl Document {
     /// `declarations_aside` (the staged splice declares the part's
     /// namespaces again on the block it writes).
     #[cfg(debug_assertions)]
-    fn assert_block_route_matches_staged<U, T: PartialEq + std::fmt::Debug>(
+    pub(super) fn assert_block_route_matches_staged<U, T: PartialEq + std::fmt::Debug>(
         &self,
         before: Self,
         result: &Result<Option<U>>,

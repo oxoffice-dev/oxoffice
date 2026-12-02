@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyList, PySlice, PyTuple};
 use smallvec::smallvec;
 
-use crate::document::PyDocument;
+use crate::document::{BlockRetention, PyDocument, TableRetention};
 use crate::paragraph::PyParagraph;
 use crate::{
     LengthUnit, color_hex, color_object, docx_to_pyerr, enum_object, length_argument,
@@ -164,6 +164,30 @@ fn prepared_table_location(
         }
         None => native().map_err(|error| docx_to_pyerr(py, error)),
     }
+}
+
+/// Run `edit`, a facade edit in place of a direct body table, for a handle
+/// whose route outside the body is `related`, and publish the table's owners
+/// alone. `None`, the document and every handle as they were, for a table
+/// elsewhere and an edit or a shape the in-place route does not take: the
+/// caller then takes its staged route.
+fn edit_body_table_in_place<T: Send>(
+    py: Python<'_>,
+    document: &mut PyDocument,
+    related: &Option<oxoffice_docx::ContentLocation>,
+    operation: &'static str,
+    retention: TableRetention,
+    edit: impl FnOnce(&mut oxoffice_docx::Document) -> oxoffice_docx::Result<Option<T>> + Send,
+) -> PyResult<Option<T>> {
+    if related.is_some() {
+        return Ok(None);
+    }
+    document.publish_blocks_edited_in_place(
+        py,
+        operation,
+        BlockRetention::EditedTable(retention),
+        edit,
+    )
 }
 
 /// `path` of a body handle bound to `owner`, its body block followed to
@@ -702,6 +726,26 @@ impl PyTable {
     /// A body table whose edit changes properties only is edited in place,
     /// and its owners stay as they are; any other edit is published from a
     /// candidate document.
+    /// The handle of row `row`, which an edit in place of this body table
+    /// just added.
+    fn row_added_in_place(
+        &self,
+        py: Python<'_>,
+        document: PyRefMut<'_, PyDocument>,
+        row: usize,
+    ) -> PyResult<Py<PyRow>> {
+        let mut segments =
+            followed_path(&document, &self.path, self.owner.as_ref(), &self.related).segs;
+        segments.push(PathSeg::Row(row));
+        let path = document.revisions.capture(segments);
+        drop(document);
+        Py::new(
+            py,
+            PyRow::new(self.document.clone_ref(py), path, None)
+                .bind_current(py, self.furniture_scope.clone())?,
+        )
+    }
+
     fn edit<T>(
         &self,
         py: Python<'_>,
@@ -785,8 +829,22 @@ impl PyTable {
     }
 
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
-        self.validate(py)?;
+        let table = self.validate(py)?;
+        let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        if self.owner.is_some()
+            && edit_body_table_in_place(
+                py,
+                &mut document,
+                &current_related,
+                "Table.replace_xml",
+                TableRetention::XML,
+                |document| document.replace_table_xml_in_block(table, xml),
+            )?
+            .is_some()
+        {
+            return Ok(());
+        }
         let owner = self
             .owner
             .as_ref()
@@ -1275,7 +1333,32 @@ impl PyTable {
         let (row, col) = self.cell_coordinates(py, row, col)?;
         let table_index = self.validate(py)?;
         let current_related = self.current_related(py)?;
+        // The same span rewrites the cell's properties alone; another takes
+        // cells away or gives them back.
+        let same_span = current_related.is_none()
+            && self
+                .document
+                .borrow(py)
+                .inner
+                .table(table_index)
+                .and_then(|table| Some(table.cell(row, col)?.grid_span().unwrap_or(1)))
+                == Some(span.unwrap_or(1));
+        if same_span && !self.document.borrow(py).inner.tracks_changes() {
+            return self.edit(py, |table| table.set_cell_grid_span_checked(row, col, span));
+        }
         let mut document = self.document.borrow_mut(py);
+        if edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Table.set_cell_grid_span",
+            TableRetention::GRID,
+            |document| document.set_table_cell_grid_span_in_block(table_index, (row, col), span),
+        )?
+        .is_some()
+        {
+            return Ok(());
+        }
         let mut candidate = document.inner.clone_for_staging();
         let changed = {
             TableLocation::new(table_index, &current_related.clone())
@@ -1324,6 +1407,16 @@ impl PyTable {
         let index = self.validate(py)?;
         let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        if let Some(row) = edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Table.add_row",
+            TableRetention::GRID,
+            |document| document.add_table_row_in_block(index),
+        )? {
+            return self.row_added_in_place(py, document, row);
+        }
         let mut candidate = document.inner.clone_for_staging();
         let tracked = candidate.tracks_changes();
         if tracked && current_related.is_some() {
@@ -1393,6 +1486,18 @@ impl PyTable {
         }
         let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        if edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Table.insert_column",
+            TableRetention::GRID,
+            |document| document.insert_table_column_in_block(table_index, index, before),
+        )?
+        .is_some()
+        {
+            return Ok(());
+        }
         let mut candidate = document.inner.clone_for_staging();
         match &current_related.clone() {
             None => candidate.insert_table_column(table_index, index, before),
@@ -1419,6 +1524,18 @@ impl PyTable {
         let table_index = self.validate(py)?;
         let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        if edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Table.delete_column",
+            TableRetention::GRID,
+            |document| document.delete_table_column_in_block(table_index, index),
+        )?
+        .is_some()
+        {
+            return Ok(());
+        }
         let mut candidate = document.inner.clone_for_staging();
         match &current_related.clone() {
             None => candidate.delete_table_column(table_index, index),
@@ -1446,15 +1563,25 @@ impl PyTable {
         let result = {
             let current_related = self.current_related(py)?;
             let mut document = self.document.borrow_mut(py);
-            let mut candidate = document.inner.clone_for_staging();
             let row_count = TableLocation::new(table_index, &current_related.clone())
-                .read(&candidate, |table| table.row_count())
+                .read(&document.inner, |table| table.row_count())
                 .map_err(|error| docx_to_pyerr(py, error))?;
             let source = normalize_index(index, row_count, "row")?;
             let insert_at = at.unwrap_or(source + 1);
             if insert_at > row_count {
                 return Err(PyIndexError::new_err("row insertion index out of range"));
             }
+            if let Some(row) = edit_body_table_in_place(
+                py,
+                &mut document,
+                &current_related,
+                "Table.clone_row",
+                TableRetention::GRID,
+                |document| document.clone_table_row_in_block(table_index, source, insert_at),
+            )? {
+                return self.row_added_in_place(py, document, row);
+            }
+            let mut candidate = document.inner.clone_for_staging();
             let tracked = candidate.tracks_changes();
             if tracked && current_related.is_some() {
                 return Err(docx_to_pyerr(
@@ -1515,11 +1642,23 @@ impl PyTable {
         let table_index = self.validate(py)?;
         let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
-        let mut candidate = document.inner.clone_for_staging();
         let row_count = TableLocation::new(table_index, &current_related.clone())
-            .read(&candidate, |table| table.row_count())
+            .read(&document.inner, |table| table.row_count())
             .map_err(|error| docx_to_pyerr(py, error))?;
         let row_index = normalize_index(index, row_count, "row")?;
+        if edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Table.remove_row",
+            TableRetention::GRID,
+            |document| document.remove_table_row_in_block(table_index, row_index),
+        )?
+        .is_some()
+        {
+            return Ok(());
+        }
+        let mut candidate = document.inner.clone_for_staging();
         // Under a session, the row stays, written as removed.
         if candidate.tracks_changes() {
             if current_related.is_some() {
@@ -2437,8 +2576,22 @@ impl PyCell {
     }
 
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
-        self.validate(py)?;
+        let (table, row, cell) = self.validate(py)?;
+        let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        if self.owner.is_some()
+            && edit_body_table_in_place(
+                py,
+                &mut document,
+                &current_related,
+                "Cell.replace_xml",
+                TableRetention::cell_content(row, cell),
+                |document| document.replace_cell_xml_in_block(table, (row, cell), xml),
+            )?
+            .is_some()
+        {
+            return Ok(());
+        }
         let owner = self
             .owner
             .as_ref()
@@ -2487,6 +2640,39 @@ impl PyCell {
                 .map(oxoffice_docx::Length::emu);
         let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        let options = options.map(|options| options.inner.clone());
+        if current_related.is_none() {
+            document.ensure_word_authority(py)?;
+        }
+        if let Some(story) = document.body_cell_story(&current_related, table, row, cell)
+            && let Some(picture) = edit_body_table_in_place(
+                py,
+                &mut document,
+                &current_related,
+                "Cell.add_picture",
+                TableRetention::cell_content(row, cell),
+                |document| {
+                    document.insert_cell_picture_in_block(
+                        table,
+                        (row, cell),
+                        &story,
+                        &data,
+                        &filename,
+                        width,
+                        height,
+                        options.clone(),
+                    )
+                },
+            )?
+        {
+            return Py::new(
+                py,
+                crate::document::PyPicture {
+                    inner: picture,
+                    binding: document.capture_snapshot(smallvec![])?,
+                },
+            );
+        }
         let direct = current_related
             .is_none()
             .then(|| document.inner.content_index_of_table(table))
@@ -2510,13 +2696,7 @@ impl PyCell {
         let candidate = document.inner.clone_for_staging();
         let (candidate, location, pictures) = candidate
             .insert_picture_to_story_with_options_and_inventory_owned(
-                &story,
-                None,
-                &data,
-                &filename,
-                width,
-                height,
-                options.map(|o| o.inner.clone()),
+                &story, None, &data, &filename, width, height, options,
             )
             .map_err(|error| docx_to_pyerr(py, error))?;
         let picture = pictures
@@ -2554,7 +2734,19 @@ impl PyCell {
         expect: Option<usize>,
     ) -> PyResult<usize> {
         let (table, row, cell) = self.validate(py)?;
-        let related = match &self.current_related(py)? {
+        let current_related = self.current_related(py)?;
+        if let Some(replaced) = edit_body_table_in_place(
+            py,
+            &mut self.document.borrow_mut(py),
+            &current_related,
+            "Cell.replace_text",
+            TableRetention::cell_content(row, cell),
+            |document| document.replace_cell_text_in_block(table, (row, cell), old, new, expect),
+        )? {
+            return replaced
+                .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, false));
+        }
+        let related = match &current_related {
             Some(location) => {
                 let document = self.document.borrow(py);
                 let location = TableLocation::refreshed(&document.inner, location)
@@ -2601,6 +2793,33 @@ impl PyCell {
         let related = this.current_related(py)?;
         let other_related = other.current_related(py)?;
         let mut document = this.document.borrow_mut(py);
+        if related.is_none() && other_related.is_none() && table == other_table {
+            if (row, cell) == (other_row, other_cell) {
+                return Ok(slf.clone().unbind());
+            }
+            if let Some((row, cell)) = edit_body_table_in_place(
+                py,
+                &mut document,
+                &related,
+                "Cell.merge",
+                TableRetention::GRID,
+                |document| {
+                    document.merge_table_cells_in_block(table, (row, cell), (other_row, other_cell))
+                },
+            )? {
+                let path = document.revisions.capture(smallvec![
+                    PathSeg::Body(table),
+                    PathSeg::Row(row),
+                    PathSeg::Cell(cell)
+                ]);
+                drop(document);
+                return Py::new(
+                    py,
+                    PyCell::new(this.document.clone_ref(py), path, None)
+                        .bind_current(py, this.furniture_scope.clone())?,
+                );
+            }
+        }
         let location = TableLocation::new(table, &related)
             .native(&document.inner)
             .map_err(|e| docx_to_pyerr(py, e))?;
@@ -2671,6 +2890,34 @@ impl PyCell {
         }
         let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        // The grid column the cell starts at, which a body table splits by.
+        let logical_column = match &current_related {
+            Some(_) => 0,
+            None => document
+                .inner
+                .table(table)
+                .and_then(|table| {
+                    let row = table.row(row)?;
+                    (0..cell).try_fold(row.grid_before().unwrap_or(0) as usize, |column, index| {
+                        column.checked_add(row.cell(index)?.grid_span().unwrap_or(1) as usize)
+                    })
+                })
+                .ok_or_else(|| {
+                    PyValueError::new_err("cell has no checked logical grid position")
+                })?,
+        };
+        if edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Cell.split",
+            TableRetention::GRID,
+            |document| document.split_table_cell_in_block(table, row, logical_column),
+        )?
+        .is_some()
+        {
+            return Ok(());
+        }
         let mut candidate = document.inner.clone_for_staging();
         match &current_related.clone() {
             Some(location) => {
@@ -2681,26 +2928,9 @@ impl PyCell {
                     Ok(())
                 })
             }
-            None => {
-                let logical_column = candidate
-                    .table(table)
-                    .and_then(|table| {
-                        let row = table.row(row)?;
-                        (0..cell).try_fold(
-                            row.grid_before().unwrap_or(0) as usize,
-                            |column, index| {
-                                column
-                                    .checked_add(row.cell(index)?.grid_span().unwrap_or(1) as usize)
-                            },
-                        )
-                    })
-                    .ok_or_else(|| {
-                        PyValueError::new_err("cell has no checked logical grid position")
-                    })?;
-                candidate
-                    .split_table_cell(table, row, logical_column)
-                    .map(|_| ())
-            }
+            None => candidate
+                .split_table_cell(table, row, logical_column)
+                .map(|_| ()),
         }
         .map_err(|error| docx_to_pyerr(py, error))?;
         let prepared = document.prepare_word_revision(
@@ -2760,6 +2990,31 @@ impl PyCell {
         let (table, row, cell) = self.validate(py)?;
         let current_related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
+        if edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Cell.add_table",
+            TableRetention::cell_content(row, cell),
+            |document| document.add_cell_table_in_block(table, (row, cell), rows, cols),
+        )?
+        .is_some()
+        {
+            // The table goes at the end of the cell.
+            let location = document
+                .body_cell_tables(table, row, cell)
+                .and_then(|tables| tables.last().cloned())
+                .ok_or_else(|| PyValueError::new_err("nested table was not published"))?;
+            let path = document
+                .revisions
+                .capture(smallvec![PathSeg::Body(location.index_path()[0])]);
+            drop(document);
+            return Py::new(
+                py,
+                PyTable::for_story(self.document.clone_ref(py), path, location)
+                    .bind_current(py, self.furniture_scope.clone())?,
+            );
+        }
         let mut candidate = document.inner.clone_for_staging();
         let story = self.physical_story(py, &candidate, &current_related, table, row, cell)?;
         let before = candidate
@@ -2862,6 +3117,18 @@ impl PyCell {
         {
             return Ok(());
         }
+        if edit_body_table_in_place(
+            py,
+            &mut document,
+            &current_related,
+            "Cell.text",
+            TableRetention::cell_text(row, cell),
+            |document| document.set_cell_text_in_block(table, (row, cell), value),
+        )?
+        .is_some()
+        {
+            return Ok(());
+        }
         let mut candidate = document.inner.clone_for_staging();
         match &current_related.clone() {
             Some(_) => {
@@ -2918,6 +3185,27 @@ impl PyCell {
         let result = {
             let current_related = self.current_related(py)?;
             let mut document = self.document.borrow_mut(py);
+            if let Some(paragraph) = edit_body_table_in_place(
+                py,
+                &mut document,
+                &current_related,
+                "Cell.add_paragraph",
+                TableRetention::cell_content(row, cell),
+                |document| document.add_cell_paragraph_in_block(table, (row, cell), text),
+            )? {
+                let path = document.revisions.capture(smallvec![
+                    PathSeg::Body(table),
+                    PathSeg::Row(row),
+                    PathSeg::Cell(cell),
+                    PathSeg::Para(paragraph)
+                ]);
+                drop(document);
+                return Py::new(
+                    py,
+                    PyParagraph::new(self.document.clone_ref(py), path)
+                        .bind_current(py, self.furniture_scope.clone())?,
+                );
+            }
             let mut candidate = document.inner.clone_for_staging();
             let paragraph = TableLocation::new(table, &current_related.clone())
                 .edit(&mut candidate, |table| {

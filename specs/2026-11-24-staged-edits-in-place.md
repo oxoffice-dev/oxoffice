@@ -923,6 +923,50 @@ two-range block publication.
   `direct_body_slot_for_location` and publish via `BlockRetention::Spliced` /
   `remove_body_blocks_local` / `publish_body_block_move`.
 
+#### As built (amended 2026-12-02, body tables & cells)
+
+The 15 calls left in `GROWING` (`Table.add_row`, `clone_row`, `remove_row`,
+`insert_column`, `delete_column`, `set_cell_grid_span`, `replace_xml`;
+`Cell.text`, `add_paragraph`, `add_table`, `add_picture`, `replace_text`,
+`replace_xml`, `merge`, `split`) and their tracked twins edit the one direct
+body block that holds the table; `GROWING` is empty.
+
+- **Facade (`table_edits_in_place.rs`)**: each `…_in_block` route runs under
+  `EditUnit::BodyBlocks { slot, count: 1 }` (plus `Parts` for a picture),
+  shares its model change with the staged route (`insert_checked_column`,
+  `split_logical_cell`, `take_table_row`, `copy_table_row`), writes and reads
+  back the table alone, and answers what the staged route does, which debug
+  builds run as the oracle. Tracked edits redline inside the edit
+  (`cell_text_redlined`, `cell_replacement_redlined`), so revision ids undo
+  with it. `Reservation::NestedStoryRelationship` journals the relationship id
+  a picture takes in its cell's story.
+- **Left to the staged route** (`Ok(None)`, nothing changed): a table in a
+  content control, in another table or in another story, a body whose save is
+  known to fail, a block that declares its own namespaces, and an edit that
+  would remove a comment, bookmark or note marker (`OwnedMarkers`), whose part
+  or other end is outside the table. `delete_column` declines any table that
+  holds a bookmark.
+- **Binding**: `BlockRetention::EditedTable(TableRetention)` plans a 1 -> 1
+  `BlocksSplice` whose `kept` owners carry the states they keep:
+
+  | Edit | Kept in the table | Document epoch |
+  |---|---|---|
+  | rows, columns, merges, splits, spans | the table | retires |
+  | `Table.replace_xml` | the table | kept |
+  | `Cell.text` (tracked, or not one plain cell) | the table, the cell, the other cells and what they hold | retires |
+  | other cell edits | the same | kept |
+
+  Every owner outside the table keeps its states. The epoch retires where the
+  staged publication retired it, so run handles, which read it, go stale there
+  as before. Before, `insert_column`, `delete_column`, `clone_row`, `split`,
+  `replace_text`, `add_picture` and a span change made every handle stale.
+- **`Cell.merge` in a table that holds a link or a picture**: the staged route
+  refused it, for its XML fragment names relationships of the story. The
+  in-place route merges the typed cells, which stay in their story, and makes
+  the edit.
+- **Not done**: the edits of a paragraph or a run inside a cell still cost the
+  body (the `docx-edit-cost-grows` limitation).
+
 ### What we do not do
 
 - No change to which handles of the touched story retire.

@@ -22,6 +22,19 @@ pub struct ReplacementCountMismatch {
     pub unreached: usize,
 }
 
+impl ReplacementCountMismatch {
+    /// The mismatch of a replacement in one item, which reached all it read.
+    pub(crate) fn in_item(placeholder: &str, expected: usize, found: usize) -> Self {
+        Self {
+            index: 0,
+            placeholder: placeholder.to_owned(),
+            expected,
+            found,
+            unreached: 0,
+        }
+    }
+}
+
 /// How a count mismatch names the occurrences out of reach, if any.
 pub(crate) fn out_of_reach(unreached: usize) -> String {
     if unreached == 0 {
