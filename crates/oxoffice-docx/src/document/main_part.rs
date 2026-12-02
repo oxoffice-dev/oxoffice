@@ -2471,6 +2471,30 @@ pub(super) fn parse_one_child(head: &[u8], tail: &[u8], child: &[u8]) -> Option<
     parsed.body.content.pop()
 }
 
+/// Parse zero or more body children wrapped in `head`..`tail`, returning `None`
+/// if parsing fails or if any child does not serialize back cleanly without
+/// losing bytes (setting aside redundant root namespace declarations on each
+/// child).
+pub(super) fn parse_body_children(
+    head: &[u8],
+    tail: &[u8],
+    children: &[u8],
+) -> Option<Vec<BodyContent>> {
+    let mut xml = Vec::with_capacity(head.len() + children.len() + tail.len());
+    xml.extend_from_slice(head);
+    xml.extend_from_slice(children);
+    xml.extend_from_slice(tail);
+    let parsed = CT_Document::from_xml(&xml).ok()?;
+    let mut again = Vec::with_capacity(children.len());
+    for block in &parsed.body.content {
+        again.extend_from_slice(&parsed.body_item_xml(block).ok()?);
+    }
+    if again.as_slice() != children {
+        return None;
+    }
+    Some(parsed.body.content)
+}
+
 impl BodyBlockScan {
     pub(super) fn from_source(bytes: Vec<u8>) -> Self {
         Self {

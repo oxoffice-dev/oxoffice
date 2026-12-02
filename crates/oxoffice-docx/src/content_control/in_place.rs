@@ -288,6 +288,411 @@ impl Document {
             "the block route names another control than the staged route"
         );
     }
+
+    /// Insert a block or paragraph content control before direct body block
+    /// `dest_slot` (or at the end when `dest_slot == content.len()`) in place.
+    #[doc(hidden)]
+    pub fn insert_block_content_control_in_body(
+        &mut self,
+        dest_slot: usize,
+        spec: ContentControlSpec,
+    ) -> Result<Option<()>> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        #[cfg(debug_assertions)]
+        let staged_spec = spec.clone();
+        let result = self.insert_block_content_control_in_body_unchecked(dest_slot, spec);
+        #[cfg(debug_assertions)]
+        if !matches!(result, Ok(None)) {
+            let dest_loc = before.direct_body_dest_location(dest_slot);
+            let oracle_result = match &result {
+                Ok(_) => Ok(()),
+                Err(error) => Err(Error::Other(error.to_string())),
+            };
+            self.assert_in_place_matches_staged_declarations_aside(
+                before,
+                &oracle_result,
+                |staged| staged.insert_content_control(&dest_loc, staged_spec),
+            );
+        }
+        result
+    }
+
+    fn insert_block_content_control_in_body_unchecked(
+        &mut self,
+        dest_slot: usize,
+        spec: ContentControlSpec,
+    ) -> Result<Option<()>> {
+        reject_control_text("content-control tag", spec.tag.as_deref())?;
+        reject_control_text("content-control alias", spec.alias.as_deref())?;
+        let kind_name = plain_or_rich(spec.kind)?;
+        if !matches!(
+            spec.placement,
+            ContentControlPlacement::Block | ContentControlPlacement::Paragraph
+        ) {
+            return Ok(None);
+        }
+        if self.tracks_changes() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        let len = self.document.body.content.len();
+        if dest_slot > len {
+            return Ok(None);
+        }
+        if dest_slot < len
+            && !matches!(
+                self.document.body.content[dest_slot],
+                BodyContent::Paragraph(_) | BodyContent::Table(_) | BodyContent::ContentControl(_)
+            )
+        {
+            return Ok(None);
+        }
+        let insert_slot = if dest_slot == len {
+            len
+        } else {
+            self.block_insertion_index(dest_slot)
+        };
+        let savable_before = self.body_known_savable();
+        self.edit_in_place(
+            &[crate::EditUnit::BodyBlocks {
+                slot: insert_slot,
+                count: 0,
+            }],
+            |document| {
+                let id = document.identifiers.reserve_content_control_id()?;
+                let shell = control_shell(&spec, id, kind_name)?;
+                let control = parse_control(&shell)?;
+                document
+                    .document
+                    .body
+                    .content
+                    .insert(insert_slot, BodyContent::ContentControl(Box::new(control)));
+                document.record_body_unit_after(0, 1);
+                Ok(())
+            },
+        )?;
+        self.keep_body_savable_after_splice(insert_slot, 1, savable_before, true);
+        Ok(Some(()))
+    }
+
+    /// Check whether direct body block `slot` is a direct block content
+    /// control that may be removed in place via `remove_body_blocks_local`.
+    #[doc(hidden)]
+    pub fn can_remove_block_content_control_in_body(&self, slot: usize) -> Result<Option<()>> {
+        if self.tracks_changes() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        if !matches!(
+            self.document.body.content.get(slot),
+            Some(BodyContent::ContentControl(_))
+        ) {
+            return Ok(None);
+        }
+        let Some(item) = self.framed_body_block_item(
+            slot,
+            (StoryKind::Body, 0),
+            0,
+            StoryItemKind::ContentControl,
+        )?
+        else {
+            return Ok(None);
+        };
+        if last_repeating_item(&item.xml, &item.item)? {
+            return Err(Error::Other(
+                "cannot remove the last repeating section item".to_owned(),
+            ));
+        }
+        if !control_parent_is_block(&item.xml, &item.item)? {
+            return Ok(None);
+        }
+        Ok(Some(()))
+    }
+
+    /// Unwrap the direct body block content control at `slot` in place,
+    /// replacing it with its inner `w:sdtContent` children under one
+    /// `BodyBlocks { slot, count: 1 }` unit.
+    #[doc(hidden)]
+    pub fn unwrap_content_control_in_block(&mut self, slot: usize) -> Result<Option<()>> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.unwrap_content_control_in_block_unchecked(slot);
+        #[cfg(debug_assertions)]
+        if !matches!(result, Ok(None)) {
+            let loc = before
+                .direct_body_item_location(slot)
+                .expect("direct body control has a checked location")
+                .expect("direct body control has a location");
+            let oracle_result = match &result {
+                Ok(_) => Ok(()),
+                Err(error) => Err(Error::Other(error.to_string())),
+            };
+            self.assert_in_place_matches_staged_declarations_aside(
+                before,
+                &oracle_result,
+                |staged| staged.unwrap_content_control(&loc),
+            );
+        }
+        result
+    }
+
+    fn unwrap_content_control_in_block_unchecked(&mut self, slot: usize) -> Result<Option<()>> {
+        if self.tracks_changes() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        let Some(existing) = self.document.body.content.get(slot) else {
+            return Ok(None);
+        };
+        if !matches!(existing, BodyContent::ContentControl(_))
+            || self.block_holds_custom_nested_namespace_owner(existing)?
+        {
+            return Ok(None);
+        }
+        let Some(source) =
+            self.body_block_item(slot, (StoryKind::Body, 0), 0, StoryItemKind::ContentControl)?
+        else {
+            return Ok(None);
+        };
+        let inner = super::structure::sdt_content_bytes(&source.xml, &source.item)?;
+        if !unwrap_keeps_repeating_context(&source.xml, &source.item)?
+            || !parent_can_hold(&source.xml, &source.item, &inner)?
+        {
+            return Err(Error::Other(
+                "content control unwrap leaves content the parent cannot hold".to_owned(),
+            ));
+        }
+        let root_scope = crate::document::block_splices_in_place::empty_body_root_scope(
+            &source.head,
+            source.tail_bytes(),
+        )?;
+        let Some(stripped) =
+            crate::document::block_splices_in_place::strip_root_scope_from_children(
+                &inner,
+                &root_scope,
+            )
+        else {
+            return Ok(None);
+        };
+        let Some(parsed) =
+            Self::reparse_body_children(&source.head, source.tail_bytes(), &stripped)
+        else {
+            return Ok(None);
+        };
+        for block in &parsed {
+            if self.block_holds_custom_nested_namespace_owner(block)? {
+                return Ok(None);
+            }
+        }
+        let same_declarations =
+            declares_only_word_extensions(source.block_of(&source.xml), &stripped);
+        let savable_before = self.body_known_savable();
+        let inserted = parsed.len();
+        self.edit_in_place(
+            &[crate::EditUnit::BodyBlocks { slot, count: 1 }],
+            |document| {
+                document
+                    .document
+                    .body
+                    .content
+                    .splice(slot..slot + 1, parsed);
+                document.record_body_unit_after(0, inserted);
+                Ok(())
+            },
+        )?;
+        self.keep_body_savable_after_splice(slot, inserted, savable_before, same_declarations);
+        Ok(Some(()))
+    }
+
+    /// Check whether direct body block `from_slot` is a direct block content
+    /// control that may be moved within the body via `publish_body_block_move`.
+    #[doc(hidden)]
+    pub fn can_move_block_content_control_in_body(&self, from_slot: usize) -> Result<Option<()>> {
+        if self.tracks_changes() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        if !matches!(
+            self.document.body.content.get(from_slot),
+            Some(BodyContent::ContentControl(_))
+        ) {
+            return Ok(None);
+        }
+        let Some(item) = self.framed_body_block_item(
+            from_slot,
+            (StoryKind::Body, 0),
+            0,
+            StoryItemKind::ContentControl,
+        )?
+        else {
+            return Ok(None);
+        };
+        if last_repeating_item(&item.xml, &item.item)? {
+            return Err(Error::Other(
+                "cannot move the last repeating section item".to_owned(),
+            ));
+        }
+        if !control_parent_is_block(&item.xml, &item.item)? {
+            return Ok(None);
+        }
+        if !control_matches_context(ParentSlot::Block, false, &item.xml, &item.item)? {
+            return Err(Error::Other(
+                "content control placement does not match its parent".to_owned(),
+            ));
+        }
+        Ok(Some(()))
+    }
+
+    /// Check whether direct body block `from_slot` is a direct block content
+    /// control that may be cloned within the body via `clone_body_block_in_place`.
+    #[doc(hidden)]
+    pub fn can_clone_block_content_control_in_body(&self, from_slot: usize) -> Result<Option<()>> {
+        if self.tracks_changes() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        if !matches!(
+            self.document.body.content.get(from_slot),
+            Some(BodyContent::ContentControl(_))
+        ) {
+            return Ok(None);
+        }
+        let Some(item) = self.framed_body_block_item(
+            from_slot,
+            (StoryKind::Body, 0),
+            0,
+            StoryItemKind::ContentControl,
+        )?
+        else {
+            return Ok(None);
+        };
+        if !control_parent_is_block(&item.xml, &item.item)? {
+            return Ok(None);
+        }
+        if !control_matches_context(ParentSlot::Block, false, &item.xml, &item.item)? {
+            return Err(Error::Other(
+                "content control placement does not match its parent".to_owned(),
+            ));
+        }
+        Ok(Some(()))
+    }
+
+    /// Clone the first repeating item inside the direct body repeating-section
+    /// content control at `slot` and append it in place under one
+    /// `BodyBlocks { slot, count: 1 }` unit.
+    #[doc(hidden)]
+    pub fn repeat_content_control_in_block(&mut self, slot: usize) -> Result<Option<()>> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.repeat_content_control_in_block_unchecked(slot);
+        #[cfg(debug_assertions)]
+        if !matches!(result, Ok(None)) {
+            let loc = before
+                .direct_body_item_location(slot)
+                .expect("direct body control has a checked location")
+                .expect("direct body control has a location");
+            let oracle_result = match &result {
+                Ok(_) => Ok(()),
+                Err(error) => Err(Error::Other(error.to_string())),
+            };
+            self.assert_in_place_matches_staged_declarations_aside(
+                before,
+                &oracle_result,
+                |staged| staged.repeat_content_control(&loc),
+            );
+        }
+        result
+    }
+
+    fn repeat_content_control_in_block_unchecked(&mut self, slot: usize) -> Result<Option<()>> {
+        if self.tracks_changes() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        let Some(existing) = self.document.body.content.get(slot) else {
+            return Ok(None);
+        };
+        if !matches!(existing, BodyContent::ContentControl(_))
+            || self.block_holds_custom_nested_namespace_owner(existing)?
+        {
+            return Ok(None);
+        }
+        let Some(source) =
+            self.body_block_item(slot, (StoryKind::Body, 0), 0, StoryItemKind::ContentControl)?
+        else {
+            return Ok(None);
+        };
+        let elems = index_elements(&source.xml)?;
+        let section = element_at(&elems, &source.item)?;
+        if !sdt_is_repeating_section(&elems, section) {
+            return Err(Error::Other(
+                "repeat_content_control addresses a repeating section".to_owned(),
+            ));
+        }
+        let Some(item_range) = first_repeating_item_range(&elems, section) else {
+            return Err(Error::Other(
+                "repeating section has no item to clone".to_owned(),
+            ));
+        };
+        let bytes = source
+            .xml
+            .get(item_range)
+            .ok_or_else(|| Error::Other("content control bytes are missing".to_owned()))?
+            .to_vec();
+        let content = sdt_content_elem(&elems, section)
+            .ok_or_else(|| Error::Other("repeating section has no item to clone".to_owned()))?;
+        let content_range = content.range.clone();
+        let root_scope = crate::document::block_splices_in_place::empty_body_root_scope(
+            &source.head,
+            source.tail_bytes(),
+        )?;
+        let savable_before = self.body_known_savable();
+
+        let mut declined = false;
+        let mut same_declarations = false;
+        let edit = self.edit_in_place(
+            &[crate::EditUnit::BodyBlocks { slot, count: 1 }],
+            |document| {
+                let fresh = freshen_control(document, &bytes)?;
+                let replacement = insert_into_element(&source.xml, &content_range, &fresh)?;
+                let mut updated = source.xml.clone();
+                updated.splice(content_range.clone(), replacement);
+                if updated.len() < source.head.len() + source.tail
+                    || updated[..source.head.len()] != source.head[..]
+                    || updated[updated.len() - source.tail..] != *source.tail_bytes()
+                {
+                    declined = true;
+                    return Err(Error::Other(String::new()));
+                }
+                let Some(block_bytes) =
+                    crate::document::block_splices_in_place::strip_root_scope_from_children(
+                        source.block_of(&updated),
+                        &root_scope,
+                    )
+                else {
+                    declined = true;
+                    return Err(Error::Other(String::new()));
+                };
+                let Some(parsed) =
+                    Self::reparse_body_block(&source.head, source.tail_bytes(), &block_bytes)
+                else {
+                    declined = true;
+                    return Err(Error::Other(String::new()));
+                };
+                if document.block_holds_custom_nested_namespace_owner(&parsed)? {
+                    declined = true;
+                    return Err(Error::Other(String::new()));
+                }
+                same_declarations =
+                    declares_only_word_extensions(source.block_of(&source.xml), &block_bytes);
+                document.document.body.content[slot] = parsed;
+                Ok(())
+            },
+        );
+        if declined {
+            return Ok(None);
+        }
+        edit?;
+        if savable_before && same_declarations {
+            self.keep_body_savable_after_swap();
+        }
+        Ok(Some(()))
+    }
 }
 
 /// Whether `updated` declares the namespaces `original` declares, in the
@@ -486,5 +891,32 @@ mod tests {
             None
         );
         assert_eq!(live.clone_for_staging().to_bytes().unwrap(), unchanged);
+    }
+
+    #[test]
+    fn repeating_section_repeats_twice_in_place() {
+        let mut doc = Document::new();
+        doc.add_paragraph("before");
+        doc.add_paragraph("after");
+        let mut doc = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+        let spec = ContentControlSpec {
+            placement: ContentControlPlacement::Block,
+            kind: SdtType::RichText,
+            tag: Some("rep".into()),
+            alias: None,
+            lock: None,
+            appearance: None,
+            placeholder: None,
+        };
+        doc.insert_block_content_control_in_body(1, spec)
+            .unwrap()
+            .expect("insert control");
+        let loc = doc.direct_body_item_location(1).unwrap().unwrap();
+        doc.set_content_control_type(&loc, ContentControlTypePayload::RepeatingSection)
+            .unwrap();
+        for k in 0..3 {
+            let res = doc.repeat_content_control_in_block(1).unwrap();
+            assert_eq!(res, Some(()), "repeat #{k} should stay in place");
+        }
     }
 }

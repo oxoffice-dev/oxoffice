@@ -19,7 +19,6 @@ pub(crate) fn import_document_fragment_content(
     Vec<u8>,
     Option<Arc<oxoffice_docx_oxml::document::ScopedWordSource>>,
 )> {
-    let mut identity_state = BodyIdentityState::from_documents(std::slice::from_ref(document))?;
     import_fragment_content_with_state(
         document,
         bytes,
@@ -27,7 +26,7 @@ pub(crate) fn import_document_fragment_content(
         true,
         policy,
         destination_part,
-        &mut identity_state,
+        None,
         true,
         source_owned_numbering,
         note_copy_sources,
@@ -384,7 +383,7 @@ pub(super) fn import_fragment_content_with_state(
     allow_external_relationships: bool,
     policy: FragmentConflictPolicy,
     destination_part: &str,
-    identity_state: &mut BodyIdentityState,
+    mut identity_state: Option<&mut BodyIdentityState>,
     keep_free_names: bool,
     source_owned_numbering: bool,
     note_copy_sources: &mut Vec<(StoryKind, String, i32, String, i32)>,
@@ -1329,10 +1328,12 @@ pub(super) fn import_fragment_content_with_state(
     )? {
         identity_xml.extend(comments);
     }
-    let (_, mut identity_remap) = remap_fragment_xml_identities(
+    let mut lazy_state: Option<BodyIdentityState> = None;
+    let (_, mut identity_remap) = remap_fragment_xml_identities_lazy(
         &wrap_fragment_companion(&identity_xml),
-        &mut document.identifiers,
-        identity_state,
+        document,
+        identity_state.as_deref_mut(),
+        &mut lazy_state,
         false,
         keep_free_names,
     )?;
@@ -1354,10 +1355,11 @@ pub(super) fn import_fragment_content_with_state(
             wrap_fragment_companion(document.package.get_part(copied).ok_or_else(|| {
                 Error::Other(format!("copied fragment part {copied} is missing"))
             })?);
-        let (xml, remap) = fragment_identity_remap(
+        let (xml, remap) = fragment_identity_remap_lazy(
             &xml,
-            &mut document.identifiers,
-            identity_state,
+            document,
+            identity_state.as_deref_mut(),
+            &mut lazy_state,
             true,
             keep_free_names,
         )?;
@@ -3053,10 +3055,7 @@ pub(crate) fn copy_fragment_part(
         .identifiers
         .preserve_fragment_part(&destination_part);
     if let Some(content_type) = source.content_types.content_type_for(source_part) {
-        destination
-            .package
-            .content_types
-            .add_override(&destination_part, content_type);
+        destination.add_override_journaled(&destination_part, content_type);
         destination
             .identifiers
             .register_content_type_override(&destination_part);
@@ -3066,11 +3065,12 @@ pub(crate) fn copy_fragment_part(
         relationships.sort_by(|left, right| left.id.cmp(&right.id));
         for relationship in relationships {
             if !crate::document::relationship_is_internal(&relationship) {
-                destination
-                    .package
-                    .get_or_create_part_rels(&destination_part)
-                    .items
-                    .push(relationship);
+                destination.add_external_relationship_journaled(
+                    &destination_part,
+                    &relationship.id,
+                    &relationship.rel_type,
+                    &relationship.target,
+                );
                 continue;
             }
             let child_source = OpcPackage::resolve_rel_target(source_part, &relationship.target);
@@ -3088,10 +3088,12 @@ pub(crate) fn copy_fragment_part(
                         "rich mail merge relationship allocation failed for {destination_part}: {error}"
                     ))
                 })?;
-            destination
-                .package
-                .get_or_create_part_rels(&destination_part)
-                .add_with_id(&destination_id, &relationship.rel_type, &target);
+            destination.add_relationship_journaled(
+                Some(&destination_part),
+                &destination_id,
+                &relationship.rel_type,
+                &target,
+            );
         }
     }
     Ok(destination_part)
@@ -3195,6 +3197,9 @@ impl BodyIdentityState {
             state.use_bookmark_names(values.bookmark_names);
             state.use_names(values.reference_names);
             for (part_name, bytes) in &document.package.parts {
+                if !part_name.ends_with(".xml") || part_name == &document.doc_part_name {
+                    continue;
+                }
                 if let Ok(values) = body_identity_values(&wrap_fragment_companion(bytes)) {
                     state.use_content_control_ids(&values.content_control_ids);
                     state.used_non_visual_drawing_ids.extend(
@@ -3345,6 +3350,128 @@ fn remap_fragment_xml_identities(
     )?;
     let updated = patch_body_identity_attributes(&xml, &remap)?;
     Ok((updated, remap))
+}
+
+fn document_has_glossary_part(document: &Document) -> bool {
+    document
+        .package
+        .parts
+        .keys()
+        .any(|part| part.starts_with("/word/glossary/"))
+}
+
+fn remap_fragment_xml_identities_lazy(
+    source: &[u8],
+    document: &mut Document,
+    eager_state: Option<&mut BodyIdentityState>,
+    lazy_state: &mut Option<BodyIdentityState>,
+    drop_paragraph_identities: bool,
+    keep_free_names: bool,
+) -> Result<(Vec<u8>, BodyIdentityRemap)> {
+    let (xml, remap) = fragment_identity_remap_lazy(
+        source,
+        document,
+        eager_state,
+        lazy_state,
+        drop_paragraph_identities,
+        keep_free_names,
+    )?;
+    let updated = patch_body_identity_attributes(&xml, &remap)?;
+    Ok((updated, remap))
+}
+
+fn fragment_identity_remap_lazy(
+    source: &[u8],
+    document: &mut Document,
+    eager_state: Option<&mut BodyIdentityState>,
+    lazy_state: &mut Option<BodyIdentityState>,
+    drop_paragraph_identities: bool,
+    keep_free_names: bool,
+) -> Result<(Vec<u8>, BodyIdentityRemap)> {
+    let xml = uniquify_drawing_ids_in_xml(source)?;
+    let values = body_identity_values(&xml)?;
+    let mut remap = BodyIdentityRemap {
+        drop_paragraph_identities,
+        ..Default::default()
+    };
+    for value in values.bookmark_ids {
+        if let std::collections::btree_map::Entry::Vacant(entry) = remap.bookmark_ids.entry(value) {
+            entry.insert(document.identifiers.reserve_bookmark_id()?.to_string());
+        }
+    }
+    let use_registry_for_controls = eager_state.is_none() && !document_has_glossary_part(document);
+    let needs_state = (!use_registry_for_controls && !values.content_control_ids.is_empty())
+        || !values.non_visual_drawing_ids.is_empty()
+        || !values.bookmark_names.is_empty();
+    for value in values.drawing_ids {
+        if let std::collections::btree_map::Entry::Vacant(entry) = remap.drawing_ids.entry(value) {
+            entry.insert(document.identifiers.reserve_drawing_id()?.to_string());
+        }
+    }
+    if use_registry_for_controls {
+        for value in &values.content_control_ids {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                remap.content_control_ids.entry(value.clone())
+            {
+                entry.insert(
+                    document
+                        .identifiers
+                        .reserve_content_control_id()?
+                        .to_string(),
+                );
+            }
+        }
+        if !needs_state {
+            return Ok((xml, remap));
+        }
+    } else if !needs_state {
+        return Ok((xml, remap));
+    }
+    let state = match eager_state {
+        Some(state) => state,
+        None => {
+            if lazy_state.is_none() {
+                *lazy_state = Some(BodyIdentityState::from_documents(std::slice::from_ref(
+                    document,
+                ))?);
+            }
+            lazy_state
+                .as_mut()
+                .expect("lazy identity state initialized")
+        }
+    };
+    if !use_registry_for_controls {
+        for value in &values.content_control_ids {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                remap.content_control_ids.entry(value.clone())
+            {
+                entry.insert(state.allocate_content_control_id()?);
+            }
+        }
+    }
+    for value in values.non_visual_drawing_ids {
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            remap.non_visual_drawing_ids.entry(value)
+        {
+            entry.insert(state.allocate_non_visual_drawing_id()?);
+        }
+    }
+    let mut renamed = Vec::new();
+    for value in values.bookmark_names {
+        if remap.bookmark_names.contains_key(&value) {
+            continue;
+        }
+        if keep_free_names && state.keep_free_name(&value) {
+            remap.bookmark_names.insert(value.clone(), value);
+        } else if !renamed.contains(&value) {
+            renamed.push(value);
+        }
+    }
+    for value in renamed {
+        let name = state.allocate_name(&value)?;
+        remap.bookmark_names.insert(value, name);
+    }
+    Ok((xml, remap))
 }
 
 /// The fresh identities `source` takes, and `source` with its repeated
@@ -3963,7 +4090,6 @@ pub(crate) fn freshen_content_fragment_identities(
             "content fragment bookmark ownership is incomplete or ambiguous".to_owned(),
         ));
     }
-    let mut state = BodyIdentityState::from_documents(std::slice::from_ref(document))?;
     let mut remap = BodyIdentityRemap {
         drop_paragraph_identities: true,
         ..Default::default()
@@ -3973,30 +4099,67 @@ pub(crate) fn freshen_content_fragment_identities(
             entry.insert(document.identifiers.reserve_bookmark_id()?.to_string());
         }
     }
-    for value in values.content_control_ids {
-        if let std::collections::btree_map::Entry::Vacant(entry) =
-            remap.content_control_ids.entry(value)
-        {
-            entry.insert(state.allocate_content_control_id()?);
-        }
-    }
+    let use_registry_for_controls = !document_has_glossary_part(document);
+    let needs_state = (!use_registry_for_controls && !values.content_control_ids.is_empty())
+        || !values.non_visual_drawing_ids.is_empty()
+        || !values.bookmark_names.is_empty();
     for value in values.drawing_ids {
         if let std::collections::btree_map::Entry::Vacant(entry) = remap.drawing_ids.entry(value) {
             entry.insert(document.identifiers.reserve_drawing_id()?.to_string());
         }
     }
-    for value in values.non_visual_drawing_ids {
-        if let std::collections::btree_map::Entry::Vacant(entry) =
-            remap.non_visual_drawing_ids.entry(value)
-        {
-            entry.insert(state.allocate_non_visual_drawing_id()?);
+    if use_registry_for_controls {
+        for value in values.content_control_ids {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                remap.content_control_ids.entry(value)
+            {
+                entry.insert(
+                    document
+                        .identifiers
+                        .reserve_content_control_id()?
+                        .to_string(),
+                );
+            }
         }
-    }
-    for value in values.bookmark_names {
-        if let std::collections::btree_map::Entry::Vacant(entry) =
-            remap.bookmark_names.entry(value.clone())
-        {
-            entry.insert(state.allocate_name(&value)?);
+        if needs_state {
+            let mut state = BodyIdentityState::from_documents(std::slice::from_ref(document))?;
+            for value in values.non_visual_drawing_ids {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    remap.non_visual_drawing_ids.entry(value)
+                {
+                    entry.insert(state.allocate_non_visual_drawing_id()?);
+                }
+            }
+            for value in values.bookmark_names {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    remap.bookmark_names.entry(value.clone())
+                {
+                    entry.insert(state.allocate_name(&value)?);
+                }
+            }
+        }
+    } else if needs_state {
+        let mut state = BodyIdentityState::from_documents(std::slice::from_ref(document))?;
+        for value in values.content_control_ids {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                remap.content_control_ids.entry(value)
+            {
+                entry.insert(state.allocate_content_control_id()?);
+            }
+        }
+        for value in values.non_visual_drawing_ids {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                remap.non_visual_drawing_ids.entry(value)
+            {
+                entry.insert(state.allocate_non_visual_drawing_id()?);
+            }
+        }
+        for value in values.bookmark_names {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                remap.bookmark_names.entry(value.clone())
+            {
+                entry.insert(state.allocate_name(&value)?);
+            }
         }
     }
     patch_body_identity_attributes(wrapped_fragment, &remap)
@@ -4120,7 +4283,16 @@ pub(crate) fn freshen_taken_content_fragment_identities(
         .filter(|(id, start)| !*start && starts.contains(id.as_str()))
         .map(|(id, _)| id.clone())
         .collect::<HashSet<_>>();
-    let mut state = BodyIdentityState::from_documents(std::slice::from_ref(document))?;
+    let needs_state = !values.content_control_ids.is_empty()
+        || !values.non_visual_drawing_ids.is_empty()
+        || !values.bookmark_names.is_empty();
+    let mut state = if needs_state {
+        Some(BodyIdentityState::from_documents(std::slice::from_ref(
+            document,
+        ))?)
+    } else {
+        None
+    };
     // What the document holds is taken; the rest is kept, and held before
     // any fresh id is given, so that no fresh id repeats a kept one.
     let bookmark_taken = |value: &String| {
@@ -4136,18 +4308,6 @@ pub(crate) fn freshen_taken_content_fragment_identities(
             .parse::<u32>()
             .is_ok_and(|id| document.identifiers.holds_drawing_id(id))
     };
-    let control_taken = |value: &String| {
-        value
-            .trim()
-            .parse::<i64>()
-            .is_ok_and(|id| state.taken_content_control_ids.contains(&id))
-    };
-    let non_visual_taken = |value: &String| {
-        value
-            .trim()
-            .parse::<u32>()
-            .is_ok_and(|id| state.used_non_visual_drawing_ids.contains(&id))
-    };
     let taken_bookmarks = values
         .bookmark_ids
         .iter()
@@ -4160,18 +4320,36 @@ pub(crate) fn freshen_taken_content_fragment_identities(
         .filter(|value| drawing_taken(value))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let taken_controls = values
-        .content_control_ids
-        .iter()
-        .filter(|value| control_taken(value))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let taken_non_visual = values
-        .non_visual_drawing_ids
-        .iter()
-        .filter(|value| non_visual_taken(value))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let taken_controls = if let Some(state_ref) = state.as_ref() {
+        values
+            .content_control_ids
+            .iter()
+            .filter(|value| {
+                value
+                    .trim()
+                    .parse::<i64>()
+                    .is_ok_and(|id| state_ref.taken_content_control_ids.contains(&id))
+            })
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
+    let taken_non_visual = if let Some(state_ref) = state.as_ref() {
+        values
+            .non_visual_drawing_ids
+            .iter()
+            .filter(|value| {
+                value
+                    .trim()
+                    .parse::<u32>()
+                    .is_ok_and(|id| state_ref.used_non_visual_drawing_ids.contains(&id))
+            })
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
     let kept_bookmarks = values
         .bookmark_ids
         .iter()
@@ -4185,13 +4363,15 @@ pub(crate) fn freshen_taken_content_fragment_identities(
     document
         .identifiers
         .hold_kept_ids(&kept_bookmarks, &kept_drawings);
-    state.use_content_control_ids(&values.content_control_ids);
-    state.used_non_visual_drawing_ids.extend(
-        values
-            .non_visual_drawing_ids
-            .iter()
-            .filter_map(|value| value.trim().parse::<u32>().ok()),
-    );
+    if let Some(state_mut) = state.as_mut() {
+        state_mut.use_content_control_ids(&values.content_control_ids);
+        state_mut.used_non_visual_drawing_ids.extend(
+            values
+                .non_visual_drawing_ids
+                .iter()
+                .filter_map(|value| value.trim().parse::<u32>().ok()),
+        );
+    }
     let mut remap = BodyIdentityRemap {
         drop_paragraph_identities: true,
         ..Default::default()
@@ -4200,28 +4380,32 @@ pub(crate) fn freshen_taken_content_fragment_identities(
         let fresh = document.identifiers.reserve_bookmark_id()?.to_string();
         remap.bookmark_ids.insert(value, fresh);
     }
-    for value in taken_controls {
-        let fresh = state.allocate_content_control_id()?;
-        remap.content_control_ids.insert(value, fresh);
+    if let Some(state_mut) = state.as_mut() {
+        for value in taken_controls {
+            let fresh = state_mut.allocate_content_control_id()?;
+            remap.content_control_ids.insert(value, fresh);
+        }
     }
     for value in taken_drawings {
         let fresh = document.identifiers.reserve_drawing_id()?.to_string();
         remap.drawing_ids.insert(value, fresh);
     }
-    for value in taken_non_visual {
-        let fresh = state.allocate_non_visual_drawing_id()?;
-        remap.non_visual_drawing_ids.insert(value, fresh);
-    }
-    for value in values.bookmark_names {
-        if remap.bookmark_names.contains_key(&value) {
-            continue;
+    if let Some(state_mut) = state.as_mut() {
+        for value in taken_non_visual {
+            let fresh = state_mut.allocate_non_visual_drawing_id()?;
+            remap.non_visual_drawing_ids.insert(value, fresh);
         }
-        let name = if state.keep_free_name(&value) {
-            value.clone()
-        } else {
-            state.allocate_name(&value)?
-        };
-        remap.bookmark_names.insert(value, name);
+        for value in values.bookmark_names {
+            if remap.bookmark_names.contains_key(&value) {
+                continue;
+            }
+            let name = if state_mut.keep_free_name(&value) {
+                value.clone()
+            } else {
+                state_mut.allocate_name(&value)?
+            };
+            remap.bookmark_names.insert(value, name);
+        }
     }
     patch_body_identity_attributes(wrapped_fragment, &remap)
 }

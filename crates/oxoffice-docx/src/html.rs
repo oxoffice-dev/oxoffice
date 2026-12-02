@@ -413,7 +413,9 @@ pub(crate) fn project_html_fragment(
         link_targets: dom_link_targets(&dom),
         bookmark_names: HashSet::new(),
     };
-    importer.bookmark_names = importer.existing_bookmark_names();
+    if !importer.link_targets.is_empty() {
+        importer.bookmark_names = importer.existing_bookmark_names();
+    }
     importer.record_parser_repairs()?;
     importer.record_head_resources()?;
     importer.collect_styles()?;

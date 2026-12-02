@@ -199,40 +199,11 @@ impl PyDocument {
             return Ok(None);
         }
         if let Ok(location) = value.cast::<PyContentLocation>() {
-            let location = location.borrow();
-            if location.story.binding.is_some()
-                && location.story.kind == "body"
-                && location.story.owner_index == 0
-            {
-                let mut document = slf.borrow_mut(py);
-                document.validate_owned_story(py, &location.story)?;
-                if location.story.part_name != document.inner.body_item_context().part_name() {
-                    return Ok(None);
-                }
-                if location.is_end {
-                    return Ok((allow_end && location.index_path.is_empty())
-                        .then_some(document.inner.content_count()));
-                }
-                if location.index_path.len() == 1 {
-                    let kind = story_item_kind_from_name(&location.kind)?;
-                    let native = oxoffice_docx::ContentLocation::new(
-                        oxoffice_docx::StoryId::new(
-                            oxoffice_docx::StoryKind::Body,
-                            location.story.part_name.clone(),
-                            0,
-                        ),
-                        kind,
-                        location.index_path.clone(),
-                    );
-                    if let Some(block) = document.story_item_block(py, &native)?
-                        && block.item_index == 0
-                        && slot_matches_kind(&document, block.slot, kind)
-                    {
-                        return Ok(Some(block.slot));
-                    }
-                }
-            }
-            return Ok(None);
+            return slf.borrow_mut(py).direct_body_slot_for_location(
+                py,
+                &location.borrow(),
+                allow_end,
+            );
         }
         if !value.is_instance_of::<PyBool>()
             && value.is_instance_of::<pyo3::types::PyInt>()
@@ -244,6 +215,64 @@ impl PyDocument {
             }
         }
         Ok(None)
+    }
+
+    /// Resolve a `PyContentLocation` to a direct body block slot (or
+    /// `content_count()` when `allow_end` is true) without scanning stories.
+    pub(crate) fn direct_body_slot_for_location(
+        &mut self,
+        py: Python<'_>,
+        location: &PyContentLocation,
+        allow_end: bool,
+    ) -> PyResult<Option<usize>> {
+        if location.story.binding.is_none()
+            || location.story.kind != "body"
+            || location.story.owner_index != 0
+        {
+            return Ok(None);
+        }
+        self.validate_owned_story(py, &location.story)?;
+        if location.story.part_name != self.inner.body_item_context().part_name() {
+            return Ok(None);
+        }
+        if location.is_end {
+            return Ok(
+                (allow_end && location.index_path.is_empty()).then_some(self.inner.content_count())
+            );
+        }
+        if location.index_path.len() != 1 {
+            return Ok(None);
+        }
+        let kind = story_item_kind_from_name(&location.kind)?;
+        let native = oxoffice_docx::ContentLocation::new(
+            oxoffice_docx::StoryId::new(
+                oxoffice_docx::StoryKind::Body,
+                location.story.part_name.clone(),
+                0,
+            ),
+            kind,
+            location.index_path.clone(),
+        );
+        let Some(block) = self.story_item_block(py, &native)? else {
+            return Ok(None);
+        };
+        if block.item_index != 0 {
+            return Ok(None);
+        }
+        let matches_kind = matches!(
+            (self.inner.body_children().get(block.slot), kind),
+            (
+                Some(oxoffice_docx_oxml::BodyContent::Paragraph(_)),
+                oxoffice_docx::StoryItemKind::Paragraph
+            ) | (
+                Some(oxoffice_docx_oxml::BodyContent::Table(_)),
+                oxoffice_docx::StoryItemKind::Table
+            ) | (
+                Some(oxoffice_docx_oxml::BodyContent::ContentControl(_)),
+                oxoffice_docx::StoryItemKind::ContentControl
+            )
+        );
+        Ok(matches_kind.then_some(block.slot))
     }
 
     pub(crate) fn location_argument(

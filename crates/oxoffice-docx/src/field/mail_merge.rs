@@ -1034,7 +1034,7 @@ fn import_rich_fragment(
         false,
         FragmentConflictPolicy::rename_all().with_style_reuse(true),
         &document.doc_part_name.clone(),
-        identity_state,
+        Some(identity_state),
         false,
         false,
         &mut Vec::new(),

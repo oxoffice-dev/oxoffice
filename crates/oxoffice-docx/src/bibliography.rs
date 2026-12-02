@@ -755,8 +755,24 @@ fn style_info(collection: &BibliographyCollection) -> Option<BibliographyStyleIn
 }
 
 fn attach_style_metadata(candidate: &mut Document, style: BibliographyStyle) -> Result<()> {
+    attach_style_metadata_inner(candidate, style, false)
+}
+
+fn attach_style_metadata_inner(
+    candidate: &mut Document,
+    style: BibliographyStyle,
+    in_place: bool,
+) -> Result<()> {
     if bibliography_collection(&candidate.package, &candidate.doc_part_name)?.is_none() {
-        create_collection(candidate)?;
+        if in_place {
+            add_custom_xml_store_in_place(
+                candidate,
+                format!("<b:Sources xmlns:b=\"{BIB_NS}\"></b:Sources>").as_bytes(),
+                &[],
+            )?;
+        } else {
+            create_collection(candidate)?;
+        }
     }
     let collection = bibliography_collection(&candidate.package, &candidate.doc_part_name)?
         .ok_or_else(|| bibliography_error("source collection creation failed"))?;
@@ -974,6 +990,102 @@ impl Document {
         candidate.insert_content(position, crate::ContentFragment::paragraph(paragraph)?)?;
         candidate.prepare_staged_package()?;
         publish_source_collection(self, candidate)
+    }
+
+    /// Insert a bibliography paragraph before direct body block `dest_slot`
+    /// (or at the end when `dest_slot == content.len()`) in place under
+    /// `BodyBlocks` + `Parts`. Returns `Ok(None)` without changing anything
+    /// when the staged route is required.
+    #[doc(hidden)]
+    pub fn insert_bibliography_in_body(
+        &mut self,
+        dest_slot: usize,
+        options: &BibliographyOptions,
+    ) -> Result<Option<()>> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        let result = self.insert_bibliography_in_body_unchecked(dest_slot, options);
+        #[cfg(debug_assertions)]
+        if !matches!(result, Ok(None)) {
+            let dest_loc = before.direct_body_dest_location(dest_slot);
+            let oracle_result = match &result {
+                Ok(_) => Ok(()),
+                Err(error) => Err(Error::Other(error.to_string())),
+            };
+            self.assert_in_place_matches_staged_declarations_aside(
+                before,
+                &oracle_result,
+                |staged| staged.insert_bibliography(&dest_loc, options),
+            );
+        }
+        result
+    }
+
+    fn insert_bibliography_in_body_unchecked(
+        &mut self,
+        dest_slot: usize,
+        options: &BibliographyOptions,
+    ) -> Result<Option<()>> {
+        let switches = bibliography_option_switches(options)?;
+        let instruction =
+            oxoffice_docx_oxml::text::FieldInstruction::new("BIBLIOGRAPHY", Vec::new(), switches)?;
+        let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
+        let mut run = oxoffice_docx_oxml::text::CT_R::new("");
+        run.content = vec![oxoffice_docx_oxml::text::RunContent::Field(
+            oxoffice_docx_oxml::text::Field::from_instruction(
+                instruction,
+                oxoffice_docx_oxml::text::FieldForm::Complex,
+                Vec::new(),
+            )?,
+        )];
+        paragraph.runs.push(run);
+
+        if self.tracking.is_some() || self.unsavable_body_edit().is_some() {
+            return Ok(None);
+        }
+        let len = self.document.body.content.len();
+        if dest_slot > len {
+            return Ok(None);
+        }
+        if dest_slot < len
+            && !matches!(
+                self.document.body.content[dest_slot],
+                oxoffice_docx_oxml::document::BodyContent::Paragraph(_)
+                    | oxoffice_docx_oxml::document::BodyContent::Table(_)
+                    | oxoffice_docx_oxml::document::BodyContent::ContentControl(_)
+            )
+        {
+            return Ok(None);
+        }
+
+        let insert_slot = if dest_slot == len {
+            len
+        } else {
+            self.block_insertion_index(dest_slot)
+        };
+        let savable_before = self.body_known_savable();
+
+        self.edit_in_place(
+            &[
+                crate::EditUnit::BodyBlocks {
+                    slot: insert_slot,
+                    count: 0,
+                },
+                crate::EditUnit::Parts,
+            ],
+            |document| {
+                attach_style_metadata_inner(document, options.style, true)?;
+                settle_source_collection(document)?;
+                document.document.body.content.insert(
+                    insert_slot,
+                    oxoffice_docx_oxml::document::BodyContent::Paragraph(Box::new(paragraph)),
+                );
+                document.record_body_unit_after(0, 1);
+                Ok(())
+            },
+        )?;
+        self.keep_body_savable_after_splice(insert_slot, 1, savable_before, true);
+        Ok(Some(()))
     }
 }
 

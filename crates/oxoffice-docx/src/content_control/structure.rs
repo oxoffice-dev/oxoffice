@@ -158,7 +158,7 @@ pub(super) fn control_item(
         .map_err(control_fault)
 }
 
-fn sdt_content_bytes(xml: &[u8], sdt_range: &Range<usize>) -> Result<Vec<u8>> {
+pub(super) fn sdt_content_bytes(xml: &[u8], sdt_range: &Range<usize>) -> Result<Vec<u8>> {
     let elems = index_elements(xml)?;
     let sdt = element_at(&elems, sdt_range)?;
     let Some(content) = elems

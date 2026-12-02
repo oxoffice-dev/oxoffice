@@ -881,6 +881,10 @@ impl WordBodyItems {
             old.2 += item.counts.2;
             old.3 += item.links;
         }
+        let mut last_slot = start
+            .checked_sub(1)
+            .and_then(|before| self.items.get(before))
+            .map_or(0, |item| item.slot());
         let mut added = (0, 0, 0, 0);
         let placed = new
             .items
@@ -894,7 +898,10 @@ impl WordBodyItems {
                 }
                 shape.index += first;
                 shape.slot = shape.slot.map(|relative| relative + slot);
-                shape.previous_slot += slot;
+                if let Some(placed_slot) = shape.slot {
+                    last_slot = placed_slot;
+                }
+                shape.previous_slot = last_slot;
                 shape.before = (
                     shape.before.0 + paragraphs,
                     shape.before.1 + tables,
@@ -919,6 +926,12 @@ impl WordBodyItems {
         };
         for item in &self.items[start..] {
             item.shift(shift);
+        }
+        for item in &self.items[start..] {
+            if item.has_slot {
+                break;
+            }
+            item.slot.store(last_slot, Relaxed);
         }
         self.items.splice(start..start, placed);
         self.totals.0 = self.totals.0 + added.0 - old.0;

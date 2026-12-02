@@ -393,11 +393,19 @@ impl Document {
         result
     }
 
-    /// [`Self::edit_numbering_journaled`], keeping the edit.
+    /// [`Self::edit_numbering_journaled`], keeping the edit. When an outer
+    /// [`Self::edit_in_place`] is already open (covering `EditUnit::Numbering`
+    /// and `EditUnit::Parts`), runs under that outer journal instead of opening
+    /// a nested reservation journal.
     pub(super) fn edit_numbering<T: Clone + PartialEq + std::fmt::Debug>(
         &mut self,
         edit: impl Fn(&mut Self) -> Result<T>,
     ) -> Result<T> {
+        if self.in_place_is_open() {
+            let value = edit(self)?;
+            self.drop_numbering_layout();
+            return Ok(value);
+        }
         self.edit_numbering_journaled(edit)
             .map(|(value, _kept)| value)
     }
@@ -1699,8 +1707,39 @@ impl Document {
         if validate_list_level(level, &spec).is_err() {
             return false;
         }
+        if self.in_place_is_open() {
+            return self
+                .edit_in_place(&[EditUnit::Numbering, EditUnit::Parts], |document| {
+                    let updated = document.apply_list_level_edit(num_id, level, &spec);
+                    if !updated {
+                        return Ok(false);
+                    }
+                    document.reserve_numbering_bundle()?;
+                    if document.validate_numbering_graph().is_err() {
+                        return Err(Error::Other("invalid numbering graph".to_owned()));
+                    }
+                    document.drop_numbering_layout();
+                    Ok(true)
+                })
+                .unwrap_or(false);
+        }
         let mut candidate = self.clone_for_staging();
-        let updated = candidate.numbering.as_mut().is_some_and(|numbering| {
+        let updated = candidate.apply_list_level_edit(num_id, level, &spec);
+        if updated {
+            candidate
+                .reserve_numbering_bundle()
+                .expect("an in-memory document can allocate a numbering part");
+            if candidate.validate_numbering_graph().is_err() {
+                return false;
+            }
+            candidate.invalidate_layout();
+            self.commit_staged_mutation(candidate);
+        }
+        updated
+    }
+
+    fn apply_list_level_edit(&mut self, num_id: u32, level: u32, spec: &ListLevel) -> bool {
+        self.numbering.as_mut().is_some_and(|numbering| {
             let Some(abstract_id) = numbering
                 .nums
                 .iter()
@@ -1723,23 +1762,12 @@ impl Document {
             else {
                 return false;
             };
-            let Ok(updated) = merge_list_level(&definition.levels[index], &spec) else {
+            let Ok(updated) = merge_list_level(&definition.levels[index], spec) else {
                 return false;
             };
             definition.levels[index] = updated;
             true
-        });
-        if updated {
-            candidate
-                .reserve_numbering_bundle()
-                .expect("an in-memory document can allocate a numbering part");
-            if candidate.validate_numbering_graph().is_err() {
-                return false;
-            }
-            candidate.invalidate_layout();
-            self.commit_staged_mutation(candidate);
-        }
-        updated
+        })
     }
 
     /// Atomically associate a paragraph style with one concrete numbering level.

@@ -1773,8 +1773,11 @@ impl DocumentIdentifiers {
     }
 
     pub(crate) fn preserve_fragment_part(&mut self, part_name: &str) {
-        self.preserved_part_names
-            .insert(part_name_identity(part_name));
+        let identity = part_name_identity(part_name);
+        if !self.preserved_part_names.contains(&identity) {
+            self.record(|| Reservation::PreservedPartName(identity.clone()));
+            self.preserved_part_names.insert(identity);
+        }
     }
 
     /// Hold a part name the package graph names, as preserved when it is new.

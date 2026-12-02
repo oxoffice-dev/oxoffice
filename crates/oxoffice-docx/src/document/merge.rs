@@ -247,12 +247,21 @@ impl Document {
                 .insert(insert_at + i, content.clone());
         }
 
-        self.remap_merged_numbering(
+        match self.remap_merged_numbering(
             other,
             insert_at,
             reuse_equivalent_numbering,
             source_owned_numbering,
-        )
+        ) {
+            Ok(remap) => Ok(remap),
+            Err(error) => {
+                self.document
+                    .body
+                    .content
+                    .drain(insert_at..insert_at + other.document.body.content.len());
+                Err(error)
+            }
+        }
     }
 
     fn reserve_merge_bundles(&mut self, other: &Document) -> Result<()> {
