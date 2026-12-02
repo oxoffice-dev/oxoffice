@@ -28,6 +28,36 @@ pub struct SlotHit {
 }
 
 const STYLE_ELEMENTS: &[&[u8]] = &[b"pStyle", b"rStyle", b"tblStyle"];
+/// The revision elements and move range marks the resolver selects by `w:id`
+/// (`revision::is_annotation_revision`, customXml range marks aside).
+pub(crate) const REVISION_ELEMENTS: &[&[u8]] = &[
+    b"ins",
+    b"del",
+    b"moveFrom",
+    b"moveTo",
+    b"rPrChange",
+    b"pPrChange",
+    b"tblPrChange",
+    b"tblPrExChange",
+    b"tblGridChange",
+    b"trPrChange",
+    b"tcPrChange",
+    b"sectPrChange",
+    b"numberingChange",
+    b"cellIns",
+    b"cellDel",
+    b"cellMerge",
+    b"moveFromRangeStart",
+    b"moveFromRangeEnd",
+    b"moveToRangeStart",
+    b"moveToRangeEnd",
+];
+const MOVE_RANGE_MARKS: &[&[u8]] = &[
+    b"moveFromRangeStart",
+    b"moveFromRangeEnd",
+    b"moveToRangeStart",
+    b"moveToRangeEnd",
+];
 const COMMENT_ELEMENTS: &[&[u8]] = &[
     b"commentRangeStart",
     b"commentRangeEnd",
@@ -307,6 +337,38 @@ impl WrittenVisitor for RelationshipSearch<'_> {
     }
 }
 
+/// Whether any block holds a named-move range mark.
+struct MoveRangeSearch {
+    found: bool,
+}
+
+impl WrittenVisitor for MoveRangeSearch {
+    fn raw(&mut self, xml: &[u8]) {
+        if !self.found && raw_element_present(xml, MOVE_RANGE_MARKS) {
+            self.found = true;
+        }
+    }
+}
+
+/// Whether any start or empty element in `xml` has a local name in `elements`,
+/// whatever its prefix (skipping comments, CDATA and processing instructions).
+fn raw_element_present(xml: &[u8], elements: &[&[u8]]) -> bool {
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
+    loop {
+        match reader.read_event() {
+            Ok(
+                quick_xml::events::Event::Start(element) | quick_xml::events::Event::Empty(element),
+            ) => {
+                if elements.contains(&element.local_name().as_ref()) {
+                    return true;
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// Whether a block holds a content control tagged with one of `tags`.
 struct TagSearch<'a> {
     tags: &'a [String],
@@ -445,6 +507,19 @@ impl Document {
     /// comments `ids`.
     #[doc(hidden)]
     pub fn body_slots_referencing_comments(&self, ids: &HashSet<i32>) -> Vec<SlotHit> {
+        self.body_slots_counting_comment_references(ids)
+            .into_iter()
+            .map(|(hit, _)| hit)
+            .collect()
+    }
+
+    /// [`Self::body_slots_referencing_comments`], with how many range marks
+    /// and reference runs of those comments the typed owners of each block
+    /// hold.
+    pub(crate) fn body_slots_counting_comment_references(
+        &self,
+        ids: &HashSet<i32>,
+    ) -> Vec<(SlotHit, usize)> {
         let raw_id = |value: i32| ids.contains(&value);
         let typed_run = |content: &RunContent| matches!(content, RunContent::CommentReference { id, .. } if ids.contains(id));
         let hits = search_slots(self, &mut |block| {
@@ -461,7 +536,7 @@ impl Document {
         });
         #[cfg(debug_assertions)]
         self.assert_slots_match_serialized(&hits, COMMENT_ELEMENTS, &raw_id);
-        hits.into_iter().map(|(hit, _)| hit).collect()
+        hits
     }
 
     /// The body blocks that hold a content control whose tag is one of
@@ -496,6 +571,100 @@ impl Document {
             }
         }
         slots
+    }
+
+    /// The body blocks that hold a revision element of id `id` (an
+    /// insertion, a deletion, a move, a property change). Every revision is
+    /// written from bytes the model keeps, so each hit is raw.
+    #[doc(hidden)]
+    pub fn body_slots_with_revision_id(&self, id: i32) -> Vec<SlotHit> {
+        let raw_id = move |value: i32| value == id;
+        let typed_run = |_: &RunContent| false;
+        let hits = search_slots(self, &mut |block| {
+            let mut search = ReferenceSearch {
+                elements: REVISION_ELEMENTS,
+                raw_id: &raw_id,
+                typed_run: &typed_run,
+                comment_ranges: false,
+                typed: 0,
+                raw_hit: false,
+            };
+            block.visit_written(&mut search);
+            (search.typed, search.raw_hit)
+        });
+        #[cfg(debug_assertions)]
+        self.assert_slots_match_serialized(&hits, REVISION_ELEMENTS, &raw_id);
+        hits.into_iter().map(|(hit, _)| hit).collect()
+    }
+
+    /// Whether what the main part writes outside its body's blocks (the
+    /// background, the body's final section properties) holds a revision
+    /// element of id `id`.
+    pub(crate) fn main_part_frame_has_revision_id(&self, id: i32) -> bool {
+        let raw_id = move |value: i32| value == id;
+        let typed_run = |_: &RunContent| false;
+        let mut search = ReferenceSearch {
+            elements: REVISION_ELEMENTS,
+            raw_id: &raw_id,
+            typed_run: &typed_run,
+            comment_ranges: false,
+            typed: 0,
+            raw_hit: false,
+        };
+        self.document.visit_written_outside_body(&mut search);
+        search.raw_hit
+    }
+
+    /// Whether any block of the body writes a `moveFromRangeStart`,
+    /// `moveFromRangeEnd`, `moveToRangeStart` or `moveToRangeEnd` mark:
+    /// named moves resolve as one group across the whole main part.
+    pub(crate) fn body_holds_move_range_marks(&self) -> bool {
+        let mut search = MoveRangeSearch { found: false };
+        for block in &self.document.body.content {
+            block.visit_written(&mut search);
+            if search.found {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether a story part besides the main part (a header, a footer, the
+    /// comments, the footnotes or the endnotes) holds an element of `elements`
+    /// with `id` attribute equal to `id`, read from its bytes: `None` when
+    /// such a part is missing. A part costs its own length, not the body's.
+    pub(crate) fn story_parts_hold_element_id(&self, elements: &[&[u8]], id: i32) -> Option<bool> {
+        let Some(relationships) = self.package.get_part_rels(&self.doc_part_name) else {
+            return Some(false);
+        };
+        for relationship in &relationships.items {
+            if !matches!(
+                relationship.rel_type.as_str(),
+                rel_types::HEADER
+                    | rel_types::FOOTER
+                    | rel_types::COMMENTS
+                    | rel_types::FOOTNOTES
+                    | rel_types::ENDNOTES
+            ) || !relationship_is_internal(relationship)
+            {
+                continue;
+            }
+            let part_name =
+                OpcPackage::resolve_rel_target(&self.doc_part_name, &relationship.target);
+            let bytes = self.package.get_part(&part_name)?;
+            if raw_attribute_values(bytes, elements, b"id", &mut |value| {
+                value.trim().parse::<i32>() == Ok(id)
+            }) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Whether a story part besides the main part holds a comment range or
+    /// reference mark for comment `id`.
+    pub(crate) fn story_parts_hold_comment_id(&self, id: i32) -> Option<bool> {
+        self.story_parts_hold_element_id(COMMENT_ELEMENTS, id)
     }
 
     /// Debug proof of a slot query: the blocks of the serialized main part

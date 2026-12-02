@@ -528,7 +528,12 @@ paragraphs publish through the BLK lane's block replacement.
   Amended 2026-11-25: the call still grows with the body (x4.3 to x4.4 at 16N on
   Linux, macOS and Windows alike, Full checks run 45604597209, 12.0 ms
   against 53.3 on Linux), so it is back in `GROWING` until the part that
-  grows is found.
+  grows is found. Amended 2026-12-01: `reread_body_blocks_in_place` wiped
+  `unsavable_body_edit_cache` via `invalidate_layout()`, forcing a full-body
+  savability scan on every call; switching it to
+  `invalidate_layout_keeping_body_answer()` makes `Run.add_picture` flat
+  again (11.8 ms at 25p, 12.0 ms at 400p), leaving only
+  `Run.add_picture (tracked)` in `GROWING`.
 - **`Document.set_picture_size` on a picture of a direct body paragraph**
   finds the picture in its block alone (the binding finds the block from
   its pieces, `story_item_block`), writes its extents in that block's bytes
@@ -699,6 +704,60 @@ releases them).
   the model keeps verbatim still compares byte for byte. A whitespace
   change inside `w:t` or a text node that is not only whitespace still
   fails the oracle.
+
+### SEC: replies, comment moves and revision ids (amended 2026-12-01)
+
+`reply_to`, `move_comment`, `accept_revision_id` and `reject_revision_id`
+edit the direct body paragraphs that hold their marks in place, one
+`BodyBlocks { slot, count: 1 }` unit per paragraph (plus `Comments`,
+`Footnotes`, `Styles`, `Parts` for `reply_to`), and publish those
+paragraphs together under one revision
+(`publish_body_paragraphs_and_optional_story`, plus the story splice of
+the new comment for `reply_to`). Each edited paragraph keeps its owner and
+its run handles go; every other handle is kept.
+
+The route is decided before the edit, at the cost of the paragraphs that
+hold the marks and the related story parts, by a hidden predicate the
+facade and the binding share (`reply_in_place_slots`,
+`move_comment_in_place_slots`, `revision_id_in_place_slots`); a "no" takes
+today's staged route, which pays nothing of the in-place attempt. The
+predicates find the paragraphs with the written-fragment walk (#637) and
+answer "no" for:
+
+- a reply: an unsavable body; a parent anchored outside the body (or also
+  holding marks in another story part), in a table cell or a text box; a
+  mark or the reference inside a hyperlink, control, smart tag or revision
+  (a raw hit); a reference that is not the accepted run right after the
+  parent's end; a start that would land in a revision or control;
+- a move: an unsavable body; a comment with replies (threads) or also
+  holding marks in another story part; a source spanning more than one
+  paragraph or outside the direct body paragraphs; a destination spanning
+  more than one paragraph or outside the direct body paragraphs; a
+  reference run carrying other content;
+- a revision id: an unsavable body; an id also written in a header,
+  footer, note, comment or the final or background section properties (a
+  byte scan of those parts, which do not grow with the body); a body
+  holding `moveFromRangeStart`/`moveToRangeStart` named move range marks
+  (which resolve as one group across the main part); a table,
+  control or section; a paragraph-mark revision (it joins paragraphs);
+  comment marks, note references, fields or note custody bookmarks in the
+  paragraph; a dirty notes or comments model; the comparison comment
+  record; a paragraph the resolver rewrites in bytes the model would not
+  write back;
+- in the binding: several changed paragraphs when one of them changes its
+  body item count (which moves the later ones' item indices).
+
+A revision paragraph is resolved alone: the main part's own resolver runs
+on the paragraph in its frame (root, body, final section properties) and
+the result is reparsed as exactly one paragraph.
+
+The debug oracle compares with the staged route under `oracle_normal_form`
+(`assert_in_place_matches_staged_declarations_aside`), so producer-framed
+documents (Word, Google Docs, python-docx) resolve in place too.
+
+`insert_section`, `remove_section` and `move_content` follow with the XML
+and text replacements work: they share `EditUnit::BodySection` and
+two-range block publication.
 
 ### What we do not do
 

@@ -362,7 +362,9 @@ mod edit_in_place;
 mod picture_edits_in_place;
 #[cfg(debug_assertions)]
 pub(crate) use edit_in_place::without_namespace_declarations;
+mod comment_moves_in_place;
 mod relationships;
+mod revisions_in_place;
 mod staged_output;
 mod staging;
 use edit_in_place::InPlaceState;
@@ -2022,6 +2024,24 @@ mod tests {
         doc.keep_body_savable_after_typed_edits(0..2, true);
         assert!(doc.unsavable_body_edit_cache.get().is_none());
         doc.keep_body_savable_after_typed_edits(0..1, true);
+        assert_eq!(doc.unsavable_body_edit_cache.get(), Some(&None));
+    }
+
+    #[test]
+    fn rereading_a_changed_body_block_keeps_the_savable_answer() {
+        let body = format!("<w:p><w:r><w:t>one</w:t></w:r></w:p>{}", control_owner());
+        let mut doc = read_with_body(&body);
+        assert_eq!(doc.unsavable_body_edit(), None, "the body is savable");
+        // An empty run text entry makes the typed block differ from its reread
+        // while keeping the exact same serialized XML, so `reread_body_blocks_in_place`
+        // actually replaces the block and must still keep the savable cache.
+        if let BodyContent::Paragraph(paragraph) = &mut doc.document.body.content[0] {
+            paragraph.runs[0]
+                .extra_xml
+                .push(br#"<w:t>extra</w:t>"#.to_vec());
+            paragraph.runs[0].extra_xml_positions.push(1);
+        }
+        assert!(doc.reread_body_blocks_in_place(0, 1).unwrap());
         assert_eq!(doc.unsavable_body_edit_cache.get(), Some(&None));
     }
 

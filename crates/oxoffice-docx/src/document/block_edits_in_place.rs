@@ -94,7 +94,7 @@ impl Document {
         for (slot, block) in reread {
             self.document.body.content[slot] = block;
         }
-        self.invalidate_layout();
+        self.invalidate_layout_keeping_body_answer();
         Ok(true)
     }
 

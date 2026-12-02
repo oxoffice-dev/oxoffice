@@ -6,13 +6,13 @@ use std::io::Cursor;
 
 use oxoffice_docx::paragraph::ParagraphItemRef;
 use oxoffice_docx::{
-    CommentDate, CommentRef, ContentLocation, Document, HalfPoint, RunItemRef, RunPosition,
-    RunRange, StoryKind, StoryRangeKind, StoryRunPosition, StoryRunRange, StyleBuilder, StyleType,
-    TextCommentOptions, Twips,
+    CommentDate, CommentRef, ContentLocation, ControlBlock, Document, HalfPoint, RunItemRef,
+    RunPosition, RunRange, StoryKind, StoryRangeKind, StoryRunPosition, StoryRunRange,
+    StyleBuilder, StyleType, TextCommentOptions, Twips,
 };
 use oxoffice_opc::OpcPackage;
 
-use crate::support::{doc_with, doc_with_body, reopen, texts};
+use crate::support::{doc_with, doc_with_body, reopen, texts, with_body};
 
 /// Runs `start_run..end_run`, from body paragraph `start` to body paragraph `end`.
 fn run_range(start: usize, start_run: usize, end: usize, end_run: usize) -> RunRange {
@@ -306,6 +306,188 @@ fn a_thread_keeps_every_reply_under_its_root() {
             (nested, Some(root)),
         ]
     );
+}
+
+/// Reply to `parent` as `Ben`, undated, holding the edit's undo: the reply
+/// and the body slots the edit changed in place, none on the staged route.
+fn reply_in_place(doc: &mut Document, parent: i32) -> (i32, Vec<usize>) {
+    doc.hold_edit_undo();
+    let reply = doc
+        .reply_to_with_date(parent, "Ben", "reply", CommentDate::Undated)
+        .unwrap();
+    let slots = doc
+        .take_edit_undo()
+        .map(|undo| {
+            undo.report()
+                .body_blocks
+                .iter()
+                .map(|change| change.slot)
+                .collect()
+        })
+        .unwrap_or_default();
+    (reply, slots)
+}
+
+#[test]
+fn a_reply_in_one_body_paragraph_writes_its_marks_in_place() {
+    let mut doc = doc_with(&["before", "Hello brave world", "after"]);
+    let root = doc
+        .add_comment_on_text(
+            "brave",
+            "Ada",
+            "root",
+            TextCommentOptions {
+                date: CommentDate::Undated,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(doc.reply_in_place_slots(root), Some(vec![1]));
+    let (reply, slots) = reply_in_place(&mut doc, root);
+    assert_eq!(slots, [1]);
+    // A reply to the reply has its own marks around the thread's.
+    assert_eq!(doc.reply_in_place_slots(reply), Some(vec![1]));
+    let (nested, _) = reply_in_place(&mut doc, reply);
+
+    let doc = reopen(&mut doc);
+    assert_eq!(texts(&doc), ["before", "Hello brave world", "after"]);
+    for id in [root, reply, nested] {
+        assert_eq!(
+            doc.comment_anchor_text(id).unwrap().as_deref(),
+            Some("brave")
+        );
+    }
+    assert_eq!(comment(&doc, reply).parent_id(), Some(root));
+    assert_eq!(comment(&doc, nested).parent_id(), Some(root));
+    // Each start follows its parent's; each end and reference follows the
+    // parent's reference.
+    assert_eq!(
+        comment_marks(&doc),
+        [
+            root, reply, nested, root, root, reply, reply, nested, nested
+        ]
+    );
+}
+
+#[test]
+fn a_reply_to_a_range_over_paragraphs_edits_its_first_and_last_paragraph_in_place() {
+    for (end, expected) in [(1, "first\nsecond"), (2, "first\nsecond\nthird")] {
+        let mut doc = doc_with(&["first", "second", "third", "fourth"]);
+        let root = doc
+            .add_comment(run_range(0, 0, end, 1), "Ada", None, "span")
+            .unwrap();
+        assert_eq!(doc.reply_in_place_slots(root), Some(vec![0, end]));
+        let (reply, slots) = reply_in_place(&mut doc, root);
+        assert_eq!(slots, [0, end]);
+
+        let doc = reopen(&mut doc);
+        assert_eq!(texts(&doc), ["first", "second", "third", "fourth"]);
+        assert_eq!(
+            doc.comment_anchor_text(reply).unwrap().as_deref(),
+            Some(expected)
+        );
+        assert_eq!(comment(&doc, reply).parent_id(), Some(root));
+    }
+}
+
+#[test]
+fn a_reply_around_bookmarks_and_links_writes_the_staged_marks_in_place() {
+    let mut doc = doc_with(&["text"]);
+    let root = doc
+        .add_comment(run_range(0, 0, 0, 1), "Ada", None, "root")
+        .unwrap();
+    let saved = doc.to_bytes().unwrap();
+    let start = format!(r#"<w:commentRangeStart w:id="{root}"/>"#);
+    let end = format!(
+        r#"<w:commentRangeEnd w:id="{root}"/><w:r><w:commentReference w:id="{root}"/></w:r>"#
+    );
+    for (body, anchored) in [
+        // The reply's start goes back before the bookmark, after the
+        // parent's start, as the staged route moves it.
+        (
+            format!(
+                r#"<w:p>{start}<w:bookmarkStart w:id="0" w:name="b"/><w:r><w:t>text</w:t></w:r><w:bookmarkEnd w:id="0"/>{end}</w:p>"#
+            ),
+            "text",
+        ),
+        (
+            format!(
+                r#"<w:p><w:r><w:t>a </w:t></w:r>{start}<w:hyperlink w:anchor="b"><w:r><w:t>link</w:t></w:r></w:hyperlink>{end}<w:r><w:t> z</w:t></w:r></w:p>"#
+            ),
+            "link",
+        ),
+        (
+            format!(
+                r#"<w:p>{start}<w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r><w:bookmarkStart w:id="0" w:name="b"/><w:bookmarkEnd w:id="0"/>{end}</w:p>"#
+            ),
+            "one\ntwo",
+        ),
+    ] {
+        let mut doc = Document::from_bytes(&with_body(saved.clone(), &body)).unwrap();
+        let expected = doc.reply_in_place_slots(root).expect("in place");
+        let (reply, slots) = reply_in_place(&mut doc, root);
+        assert_eq!(slots, expected, "{body}");
+        let doc = reopen(&mut doc);
+        assert_eq!(
+            doc.comment_anchor_text(reply).unwrap().as_deref(),
+            Some(anchored),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_reply_to_a_comment_outside_direct_body_paragraphs_takes_the_staged_route() {
+    // A header.
+    let mut doc = doc_with(&["body text"]);
+    doc.set_header("Header words");
+    let header = story_paragraph(&doc, StoryKind::Header, 0);
+    let root = doc
+        .add_story_comment_with_date(
+            story_range(&header, 0, 1),
+            "Ada",
+            None,
+            "On the header",
+            CommentDate::Undated,
+        )
+        .unwrap();
+    assert_eq!(doc.reply_in_place_slots(root), None);
+    let (reply, slots) = reply_in_place(&mut doc, root);
+    assert!(slots.is_empty());
+    let reopened = reopen(&mut doc);
+    assert_eq!(anchor_kind(&reopened, reply), StoryKind::Header);
+    assert_eq!(
+        reopened.comment_anchor_text(reply).unwrap().as_deref(),
+        Some("Header words")
+    );
+
+    // A parent whose reference run a tracked insertion holds: a raw hit.
+    let mut doc = doc_with(&["text"]);
+    let root = doc
+        .add_comment(run_range(0, 0, 0, 1), "Ada", None, "root")
+        .unwrap();
+    let bytes = with_body(
+        doc.to_bytes().unwrap(),
+        &format!(
+            concat!(
+                r#"<w:p><w:commentRangeStart w:id="{id}"/><w:r><w:t>text</w:t></w:r>"#,
+                r#"<w:commentRangeEnd w:id="{id}"/><w:ins w:id="90" w:author="a" "#,
+                r#"w:date="2024-01-01T00:00:00Z"><w:r><w:commentReference w:id="{id}"/>"#,
+                r#"</w:r></w:ins></w:p>"#
+            ),
+            id = root
+        ),
+    );
+    let mut doc = Document::from_bytes(&bytes).unwrap();
+    assert_eq!(doc.reply_in_place_slots(root), None);
+    let (reply, slots) = reply_in_place(&mut doc, root);
+    assert!(slots.is_empty());
+    let doc = reopen(&mut doc);
+    assert_eq!(
+        doc.comment_anchor_text(reply).unwrap().as_deref(),
+        Some("text")
+    );
+    assert_eq!(comment(&doc, reply).parent_id(), Some(root));
 }
 
 #[test]
@@ -1636,4 +1818,351 @@ fn a_comment_reads_back_its_durable_id_and_utc_date() {
         Some("2026-11-27T17:52:00Z")
     );
     assert_eq!(metadata[&undated].durable_id.as_deref(), Some("00000002"));
+}
+
+/// The location of body paragraph `slot`, in a body whose items are its
+/// direct paragraphs.
+fn body_paragraph(doc: &Document, slot: usize) -> ContentLocation {
+    let body = doc
+        .stories()
+        .unwrap()
+        .into_iter()
+        .find(|story| story.kind() == StoryKind::Body)
+        .unwrap();
+    doc.story_items(&body).unwrap()[slot].location().clone()
+}
+
+/// The direct body block of body paragraph `slot`.
+fn paragraph_block(slot: usize) -> ControlBlock {
+    ControlBlock {
+        slot,
+        owner_index: 0,
+        item_index: 0,
+    }
+}
+
+/// Move comment `id` onto `range` of body paragraph `slot` holding the
+/// edit's undo, in place when the facade takes it, else by the staged
+/// route: the body slots changed in place.
+fn move_in_place(doc: &mut Document, id: i32, range: StoryRunRange, slot: usize) -> Vec<usize> {
+    doc.hold_edit_undo();
+    let moved = doc
+        .move_comment_in_block(id, &range, paragraph_block(slot))
+        .unwrap();
+    let slots = doc
+        .take_edit_undo()
+        .map(|undo| {
+            undo.report()
+                .body_blocks
+                .iter()
+                .map(|change| change.slot)
+                .collect()
+        })
+        .unwrap_or_default();
+    if moved.is_none() {
+        doc.move_comment(id, range).unwrap();
+    }
+    slots
+}
+
+/// A comment of `Ada` on "beta" in "alpha beta gamma", the second of three
+/// paragraphs.
+fn comment_on_beta() -> (Document, i32) {
+    let mut doc = doc_with(&["before", "alpha beta gamma", "after"]);
+    let id = doc
+        .add_comment_on_text(
+            "beta",
+            "Ada",
+            "on beta",
+            TextCommentOptions {
+                date: CommentDate::Undated,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    (doc, id)
+}
+
+#[test]
+fn a_comment_moved_within_its_body_paragraph_is_moved_in_place() {
+    // Runs "alpha ", "beta", the reference, " gamma": before the reference,
+    // on it and after it.
+    for (start, end, anchored) in [
+        (0, 1, "alpha "),
+        (0, 2, "alpha beta"),
+        (2, 4, " gamma"),
+        (0, 4, "alpha beta gamma"),
+    ] {
+        let (mut doc, id) = comment_on_beta();
+        let location = body_paragraph(&doc, 1);
+        let range = story_range(&location, start, end);
+        assert_eq!(
+            doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+            Some(vec![1]),
+            "{start}..{end}"
+        );
+        assert_eq!(move_in_place(&mut doc, id, range, 1), [1], "{start}..{end}");
+
+        let doc = reopen(&mut doc);
+        assert_eq!(texts(&doc), ["before", "alpha beta gamma", "after"]);
+        assert_eq!(
+            doc.comment_anchor_text(id).unwrap().as_deref(),
+            Some(anchored),
+            "{start}..{end}"
+        );
+        assert_eq!(comment_marks(&doc), [id, id, id]);
+    }
+}
+
+#[test]
+fn a_comment_moved_onto_its_own_range_changes_nothing() {
+    let (mut doc, id) = comment_on_beta();
+    let range = doc.comment_anchor(id).unwrap().unwrap();
+    let saved = doc.to_bytes().unwrap();
+    assert_eq!(
+        doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+        Some(vec![])
+    );
+    assert!(move_in_place(&mut doc, id, range, 1).is_empty());
+    assert_eq!(doc.to_bytes().unwrap(), saved);
+}
+
+#[test]
+fn a_comment_moved_to_another_body_paragraph_is_moved_in_place() {
+    // Forward (slot 1 -> slot 2) and backward (slot 1 -> slot 0).
+    for (dest, expected_slots, anchored) in [(2, vec![1, 2], "after"), (0, vec![0, 1], "before")] {
+        let (mut doc, id) = comment_on_beta();
+        let range = story_range(&body_paragraph(&doc, dest), 0, 1);
+        assert_eq!(
+            doc.move_comment_in_place_slots(id, &range, paragraph_block(dest)),
+            Some(expected_slots.clone()),
+            "dest={dest}"
+        );
+        assert_eq!(
+            move_in_place(&mut doc, id, range, dest),
+            expected_slots,
+            "dest={dest}"
+        );
+        let reopened = reopen(&mut doc);
+        assert_eq!(texts(&reopened), ["before", "alpha beta gamma", "after"]);
+        assert_eq!(
+            reopened.comment_anchor_text(id).unwrap().as_deref(),
+            Some(anchored),
+            "dest={dest}"
+        );
+        assert_eq!(comment_marks(&reopened), [id, id, id]);
+    }
+}
+
+#[test]
+fn a_reversed_range_crossing_the_reference_run_is_refused() {
+    // Runs: "alpha " (0), "beta" (1), commentReference (2), " gamma" (3).
+    // (3, 2) is reversed before rebasing and would collapse to (2, 2) after rebasing.
+    let (mut doc, id) = comment_on_beta();
+    let saved = doc.to_bytes().unwrap();
+    let range = story_range(&body_paragraph(&doc, 1), 3, 2);
+    assert_eq!(
+        doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+        None
+    );
+    assert_eq!(
+        doc.move_comment_in_block(id, &range, paragraph_block(1))
+            .unwrap(),
+        None
+    );
+    assert!(doc.move_comment(id, range).is_err());
+    assert_eq!(doc.to_bytes().unwrap(), saved);
+}
+
+#[test]
+fn a_comment_with_mixed_case_para_id_reply_takes_the_staged_route() {
+    let (mut doc, root) = comment_on_beta();
+    let reply = doc
+        .reply_to_with_date(root, "Ben", "reply", CommentDate::Undated)
+        .unwrap();
+    let bytes = doc.to_bytes().unwrap();
+    let mut package =
+        oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).expect("package opens");
+    let ext = String::from_utf8(
+        package
+            .get_part("word/commentsExtended.xml")
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    // Flip paraId/paraIdParent hex letters to lowercase so they differ in case
+    // from comments.xml while still naming the same reply relationship.
+    let mut lower = String::with_capacity(ext.len());
+    let mut rest = ext.as_str();
+    while let Some(pos) = rest.find("paraId") {
+        let after = &rest[pos..];
+        let eq = after.find('"').unwrap();
+        let val_start = pos + eq + 1;
+        let val_end = val_start + rest[val_start..].find('"').unwrap();
+        lower.push_str(&rest[..val_start]);
+        lower.push_str(&rest[val_start..val_end].to_ascii_lowercase());
+        rest = &rest[val_end..];
+    }
+    lower.push_str(rest);
+    package.set_part("word/commentsExtended.xml", lower.into_bytes());
+    let mut saved = Vec::new();
+    package
+        .write_to(std::io::Cursor::new(&mut saved))
+        .expect("package saves");
+
+    let doc = Document::from_bytes(&saved).unwrap();
+    let range = story_range(&body_paragraph(&doc, 1), 0, 1);
+    assert_eq!(
+        doc.move_comment_in_place_slots(root, &range, paragraph_block(1)),
+        None,
+        "root with mixed-case reply must not move alone"
+    );
+    assert_eq!(
+        doc.move_comment_in_place_slots(reply, &range, paragraph_block(1)),
+        None,
+        "reply with mixed-case paraId must not move alone"
+    );
+}
+
+#[test]
+fn a_comment_move_out_of_its_story_takes_the_staged_route() {
+    // To a header.
+    let (mut doc, id) = comment_on_beta();
+    doc.set_header("Header words");
+    let header = story_paragraph(&doc, StoryKind::Header, 0);
+    let range = story_range(&header, 0, 1);
+    assert_eq!(
+        doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+        None
+    );
+    doc.move_comment(id, range).unwrap();
+    let reopened = reopen(&mut doc);
+    assert_eq!(anchor_kind(&reopened, id), StoryKind::Header);
+
+    // From a header.
+    let mut doc = doc_with(&["body text"]);
+    doc.set_header("Header words");
+    let header = story_paragraph(&doc, StoryKind::Header, 0);
+    let id = doc
+        .add_story_comment_with_date(
+            story_range(&header, 0, 1),
+            "Ada",
+            None,
+            "On the header",
+            CommentDate::Undated,
+        )
+        .unwrap();
+    let range = story_range(&body_paragraph(&doc, 0), 0, 1);
+    assert_eq!(
+        doc.move_comment_in_place_slots(id, &range, paragraph_block(0)),
+        None
+    );
+    assert!(move_in_place(&mut doc, id, range, 0).is_empty());
+    let reopened = reopen(&mut doc);
+    assert_eq!(anchor_kind(&reopened, id), StoryKind::Body);
+}
+
+#[test]
+fn a_comment_with_a_reply_moves_by_the_staged_route() {
+    let (mut doc, id) = comment_on_beta();
+    let reply = doc
+        .reply_to_with_date(id, "Ben", "reply", CommentDate::Undated)
+        .unwrap();
+    let range = story_range(&body_paragraph(&doc, 1), 0, 1);
+    assert_eq!(
+        doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+        None
+    );
+    assert!(move_in_place(&mut doc, id, range, 1).is_empty());
+    let reopened = reopen(&mut doc);
+    for moved in [id, reply] {
+        assert_eq!(
+            reopened.comment_anchor_text(moved).unwrap().as_deref(),
+            Some("alpha ")
+        );
+    }
+}
+
+#[test]
+fn a_comment_whose_source_paragraph_holds_only_its_marks_is_left_to_the_staged_route() {
+    let mut doc = doc_with(&["text"]);
+    let id = doc
+        .add_comment(run_range(0, 0, 0, 1), "Ada", None, "root")
+        .unwrap();
+    let body = format!(
+        concat!(
+            r#"<w:p><w:commentRangeStart w:id="{id}"/><w:commentRangeEnd w:id="{id}"/>"#,
+            r#"<w:r><w:commentReference w:id="{id}"/></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>text</w:t></w:r></w:p>"#
+        ),
+        id = id
+    );
+    let mut doc = Document::from_bytes(&with_body(doc.to_bytes().unwrap(), &body)).unwrap();
+    let saved = doc.to_bytes().unwrap();
+    let range = story_range(&body_paragraph(&doc, 1), 0, 1);
+    assert_eq!(
+        doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+        None
+    );
+    assert_eq!(
+        doc.move_comment_in_block(id, &range, paragraph_block(1))
+            .unwrap(),
+        None
+    );
+    assert_eq!(doc.to_bytes().unwrap(), saved);
+}
+
+#[test]
+fn a_comment_move_the_staged_route_refuses_is_refused_unchanged() {
+    let (mut doc, id) = comment_on_beta();
+    let saved = doc.to_bytes().unwrap();
+    // Past the last run, and a reversed range.
+    for (start, end) in [(0, 9), (3, 1)] {
+        let range = story_range(&body_paragraph(&doc, 1), start, end);
+        assert_eq!(
+            doc.move_comment_in_place_slots(id, &range, paragraph_block(1)),
+            None
+        );
+        assert!(doc.move_comment(id, range).is_err());
+        assert_eq!(doc.to_bytes().unwrap(), saved);
+    }
+    // An unknown comment.
+    let range = story_range(&body_paragraph(&doc, 1), 0, 1);
+    assert_eq!(
+        doc.move_comment_in_place_slots(id + 100, &range, paragraph_block(1)),
+        None
+    );
+}
+
+#[test]
+fn a_reference_run_with_root_attributes_travels_whole_in_place() {
+    let mut doc = doc_with(&["text"]);
+    let id = doc
+        .add_comment(run_range(0, 0, 0, 1), "Ada", None, "root")
+        .unwrap();
+    let body = format!(
+        concat!(
+            r#"<w:p w:rsidR="00AB0001"><w:commentRangeStart w:id="{id}"/>"#,
+            r#"<w:r w:rsidR="00AB0002"><w:t>commented</w:t></w:r><w:commentRangeEnd w:id="{id}"/>"#,
+            r#"<w:r w:rsidR="00AB0003"><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr>"#,
+            r#"<w:commentReference w:id="{id}"/></w:r><w:r><w:t> tail</w:t></w:r></w:p>"#
+        ),
+        id = id
+    );
+    for (start, end, anchored) in [(0, 0, ""), (2, 3, " tail"), (0, 3, "commented tail")] {
+        let mut doc = Document::from_bytes(&with_body(doc.to_bytes().unwrap(), &body)).unwrap();
+        let range = story_range(&body_paragraph(&doc, 0), start, end);
+        assert_eq!(
+            doc.move_comment_in_place_slots(id, &range, paragraph_block(0)),
+            Some(vec![0])
+        );
+        assert_eq!(move_in_place(&mut doc, id, range, 0), [0]);
+        let doc = reopen(&mut doc);
+        assert_eq!(texts(&doc), ["commented tail"]);
+        assert_eq!(
+            doc.comment_anchor_text(id).unwrap().as_deref(),
+            Some(anchored),
+            "{start}..{end}"
+        );
+    }
 }
