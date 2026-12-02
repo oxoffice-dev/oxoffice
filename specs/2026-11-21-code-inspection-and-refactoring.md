@@ -379,6 +379,8 @@ touch Rust touch one of them. Four files are split, by the method above:
   [Not in this item](#not-in-this-item) to be. Not a pure move: the bodies
   keep their order and arithmetic, and the proof is the corpus rendered to
   PDF and PNG with the CLI before and after, bytes compared.
+- **The 6,000-line rule is a test** (`crates/oxoffice-core/tests/file_sizes.rs`),
+  added after the splits, so that they last.
 - **The development guide** keeps the everyday loop (36.8 KB to 15.2 KB);
   testing, CI and the JavaScript package get their own pages, and `CLAUDE.md`
   says to read the section a task needs. Agents opened the whole guide in 30

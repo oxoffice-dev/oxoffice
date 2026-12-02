@@ -217,7 +217,15 @@ impl Document {
         cell: usize,
         text: &str,
     ) -> Result<()> {
-        let mut edited = self.read_cell(table, row, cell, Clone::clone)?;
+        let before = self.read_cell(table, row, cell, Clone::clone)?;
+        let after = self.cell_text_redlined(&before, text)?;
+        self.commit_redlined_cell((table, row, cell), &before, after)
+    }
+
+    /// Cell `before` with its text set to `text`, its one paragraph written
+    /// as tracked changes.
+    pub(super) fn cell_text_redlined(&mut self, before: &CT_Tc, text: &str) -> Result<CT_Tc> {
+        let mut edited = before.clone();
         if edited.content.len() != 1 {
             return Err(super::redline::refused("a change of a cell's paragraphs"));
         }
@@ -226,11 +234,11 @@ impl Document {
             return Err(super::redline::refused("a change of a cell's paragraphs"));
         };
         let edited = edited.clone();
-        self.edit_cell_paragraphs_tracked(table, row, cell, 0..1, |paragraph| {
+        self.cell_paragraphs_redlined(before, 0..1, |paragraph| {
             *paragraph = edited.clone();
             Ok(0)
         })
-        .map(|_| ())
+        .map(|(_, after)| after)
     }
 
     /// [`Self::try_replace_text_in_cell`] under a session: each paragraph of
@@ -244,16 +252,37 @@ impl Document {
         replacement: &str,
         expected: Option<usize>,
     ) -> Result<std::result::Result<usize, ReplacementCountMismatch>> {
-        let count = self.read_cell(table, row, cell, |cell| {
-            cell.content
-                .iter()
-                .map(|content| match content {
-                    CellContent::Paragraph(_) => Ok(()),
-                    _ => Err(super::redline::refused("a replacement in a nested table")),
-                })
-                .collect::<Result<Vec<_>>>()
-                .map(|paragraphs| paragraphs.len())
-        })??;
+        let before = self.read_cell(table, row, cell, Clone::clone)?;
+        let (found, after) =
+            self.cell_replacement_redlined(&before, paragraph, placeholder, replacement)?;
+        self.commit_redlined_cell((table, row, cell), &before, after)?;
+        Ok(match expected {
+            Some(expected) if expected != found => Err(ReplacementCountMismatch::in_item(
+                placeholder,
+                expected,
+                found,
+            )),
+            _ => Ok(found),
+        })
+    }
+
+    /// Cell `before` with each `placeholder` of its paragraphs, or of the one
+    /// given, replaced as tracked changes, and how many were found.
+    pub(super) fn cell_replacement_redlined(
+        &mut self,
+        before: &CT_Tc,
+        paragraph: Option<usize>,
+        placeholder: &str,
+        replacement: &str,
+    ) -> Result<(usize, CT_Tc)> {
+        if before
+            .content
+            .iter()
+            .any(|content| !matches!(content, CellContent::Paragraph(_)))
+        {
+            return Err(super::redline::refused("a replacement in a nested table"));
+        }
+        let count = before.content.len();
         let paragraphs = match paragraph {
             Some(paragraph) if paragraph < count => paragraph..paragraph + 1,
             Some(paragraph) => {
@@ -264,10 +293,10 @@ impl Document {
             None => 0..count,
         };
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
-        let found = self.with_replace_pattern(
+        self.with_replace_pattern(
             || ReplacePattern::literal(placeholder, replacement),
             |document| {
-                document.edit_cell_paragraphs_tracked(table, row, cell, paragraphs, |paragraph| {
+                document.cell_paragraphs_redlined(before, paragraphs, |paragraph| {
                     Ok(oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
                         paragraph,
                         placeholder,
@@ -275,32 +304,18 @@ impl Document {
                     )?)
                 })
             },
-        )?;
-        Ok(match expected {
-            Some(expected) if expected != found => Err(ReplacementCountMismatch {
-                index: 0,
-                placeholder: placeholder.to_owned(),
-                expected,
-                found,
-                unreached: 0,
-            }),
-            _ => Ok(found),
-        })
+        )
     }
 
-    /// `edit` on each paragraph `paragraphs` of the cell, its result written
-    /// as tracked changes of the paragraph before it, and the cell published
-    /// through one staged transaction, as [`Self::try_set_cell_text`]
-    /// publishes it. The sum of what `edit` returns.
-    fn edit_cell_paragraphs_tracked(
+    /// `edit` on each paragraph `paragraphs` of cell `before`, its result
+    /// written as tracked changes of the paragraph before it. The sum of what
+    /// `edit` returns, and the cell as it becomes.
+    fn cell_paragraphs_redlined(
         &mut self,
-        table: usize,
-        row: usize,
-        cell: usize,
+        before: &CT_Tc,
         paragraphs: Range<usize>,
         mut edit: impl FnMut(&mut CT_P) -> Result<usize>,
-    ) -> Result<usize> {
-        let before = self.read_cell(table, row, cell, Clone::clone)?;
+    ) -> Result<(usize, CT_Tc)> {
         let mut after = before.clone();
         let mut sum = 0;
         for index in paragraphs {
@@ -317,8 +332,20 @@ impl Document {
                 *new = self.redline_edited_paragraph(old, new.clone())?;
             }
         }
-        if after == before {
-            return Ok(sum);
+        Ok((sum, after))
+    }
+
+    /// Cell `after` in the place of `before`, published through one staged
+    /// transaction as [`Self::try_set_cell_text`] publishes it; nothing when
+    /// the two are equal.
+    fn commit_redlined_cell(
+        &mut self,
+        (table, row, cell): (usize, usize, usize),
+        before: &CT_Tc,
+        after: CT_Tc,
+    ) -> Result<()> {
+        if after == *before {
+            return Ok(());
         }
         let mut candidate = self.clone_for_staging();
         *nth_table_in_body(&mut candidate.document.body.content, &mut table.clone())
@@ -326,7 +353,7 @@ impl Document {
             .ok_or_else(|| Error::Other(format!("cell {row}:{cell} is out of range")))? = after;
         let reopened = candidate.prepare_and_reopen_staged()?;
         self.commit_staged_mutation(reopened);
-        Ok(sum)
+        Ok(())
     }
 
     /// `read` on cell `cell` of row `row` of body table `table`.
@@ -944,6 +971,18 @@ impl Document {
         Ok(())
     }
 
+    /// The last direct block of `story` before its item `index`.
+    fn story_block_before(&self, story: &StoryId, index: usize) -> Result<Option<ContentLocation>> {
+        let (source, owner, layout) = self.story_source_owner_and_layout(story, true)?;
+        let items = story_owner_items(source.xml.as_ref(), &owner, layout.as_ref())?;
+        Ok(items
+            .iter()
+            .take(index)
+            .enumerate()
+            .rfind(|(_, item)| item.direct_owner_child)
+            .map(|(index, item)| ContentLocation::new(story.clone(), item.kind, vec![index])))
+    }
+
     /// The blocks `count` from `location`, in a story other than the body,
     /// and the mark before them, each written as inserted with its ids, and
     /// where it goes: what [`Self::mark_story_insertion`] writes. Its
@@ -986,7 +1025,7 @@ impl Document {
                 "an insertion inside a block of a story",
             ));
         };
-        let (blocks, before) = {
+        let (blocks, last) = {
             let items = self.story_items(&location.story)?;
             let blocks = items
                 .get(start..start + count)
@@ -998,15 +1037,16 @@ impl Document {
                 && blocks
                     .last()
                     .is_some_and(|last| last.item_kind == StoryItemKind::Paragraph);
-            let before = start
-                .checked_sub(1)
-                .and_then(|before| items.get(before))
-                .filter(|item| ends && item.kind() == StoryItemKind::Paragraph)
-                .map(|item| item.location().clone());
-            (blocks, ends.then_some(before))
+            (blocks, ends)
         };
-        let last = before.is_some();
-        let before = before.flatten();
+        // The block before, past the fields, drawings and controls inside
+        // it, which are story items of their own.
+        let before = match last {
+            true => self
+                .story_block_before(&location.story, start)?
+                .filter(|before| before.item_kind == StoryItemKind::Paragraph),
+            false => None,
+        };
         let previous = before
             .as_ref()
             .map(|before| self.standalone_story_item_xml(before))
@@ -1348,7 +1388,7 @@ impl Document {
 }
 
 /// `block` written alone, with its namespace declarations.
-fn block_xml(block: &BodyContent) -> Result<String> {
+pub(super) fn block_xml(block: &BodyContent) -> Result<String> {
     let fragment = match block {
         BodyContent::Paragraph(paragraph) => ContentFragment::paragraph((**paragraph).clone())?,
         BodyContent::Table(table) => ContentFragment::table((**table).clone())?,

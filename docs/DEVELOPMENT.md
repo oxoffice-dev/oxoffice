@@ -266,4 +266,7 @@ The code should stay easy to reason about from one file.
 - No new trait, generic parameter or feature flag without two users today.
 - No wrapper that only forwards. Smallest diff that solves the problem.
 - Match the conventions of the file you edit.
+- A Rust file has at most 6,000 lines (a test of `oxoffice-core` checks it):
+  past that, it is split into modules by pure moves
+  ([how](../specs/2026-11-21-code-inspection-and-refactoring.md#how-a-split-is-done)).
 - Excel for Mac oracle kits (what each answers, how to run, why actions fail): [tools/excel-oracle/README.md](../tools/excel-oracle/README.md).

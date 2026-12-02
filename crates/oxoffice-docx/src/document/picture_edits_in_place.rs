@@ -27,7 +27,7 @@ fn unfingerprinted(location: &ContentLocation) -> ContentLocation {
 
 /// `picture` with its location's story unfingerprinted, so that a picture
 /// read from one block compares with one read from the whole part.
-fn unfingerprinted_picture(picture: &PictureOccurrence) -> PictureOccurrence {
+pub(super) fn unfingerprinted_picture(picture: &PictureOccurrence) -> PictureOccurrence {
     PictureOccurrence {
         location: unfingerprinted(&picture.location),
         ..picture.clone()

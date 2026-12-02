@@ -4,8 +4,132 @@
 //! the records of the body items after them move once.
 
 use super::block_edits_in_place::HeldUndo;
-use super::paragraph_in_place::{BlockRetention, BlocksPublication, debug_fail_block_splice};
+use super::paragraph_in_place::{
+    BlockRetention, BlocksPublication, TableRetention, debug_fail_block_splice,
+};
 use super::*;
+
+/// What the owner of an edited block keeps of the owner it stands for.
+#[derive(Clone, Copy)]
+struct KeptOwner {
+    /// The key of the old owner.
+    key: usize,
+    /// Which of its states survive, in the order of
+    /// [`WordOwnerLocation::scopes`]: the others retire and are born again.
+    states: [bool; 3],
+}
+
+/// The block a splice edits where it stands, whose owners keep states.
+#[derive(Clone, Copy)]
+enum EditedBlock {
+    /// A paragraph: its owner and properties states survive.
+    Paragraph,
+    /// A table.
+    Table(TableRetention),
+}
+
+/// The owner that stands for each owner of `new` in `old`, two readings of
+/// one table whose cell `edited` changed: the owner at the same place of the
+/// same cell. `None` for the owners inside the edited cell, and for the
+/// whole when an owner outside it has no counterpart.
+fn owners_outside_cell(
+    old: &PlacedBlocks,
+    new: &PlacedBlocks,
+    edited: (usize, usize),
+) -> Option<Vec<Option<usize>>> {
+    /// An owner among those of its parent.
+    #[derive(PartialEq, Eq, Hash)]
+    enum Place<'a> {
+        Table(&'a [usize]),
+        Cell(usize, usize),
+        Paragraph(&'a [usize]),
+        Run(&'a oxoffice_docx::AcceptedRunPath),
+        Hyperlink(&'a [usize], usize),
+    }
+    // A hyperlink names its paragraph and has no parent: it goes by the cell
+    // whose story holds it.
+    fn places(blocks: &PlacedBlocks) -> Option<Vec<(Option<usize>, Place<'_>)>> {
+        let cells = blocks
+            .addresses
+            .iter()
+            .enumerate()
+            .filter_map(|(index, address)| match &address.location {
+                WordOwnerLocation::Cell { story, .. } => Some((story.owner_index(), index)),
+                _ => None,
+            })
+            .collect::<HashMap<_, _>>();
+        blocks
+            .addresses
+            .iter()
+            .map(|address| {
+                Some(match &address.location {
+                    WordOwnerLocation::Table(location) => {
+                        (address.parent, Place::Table(location.index_path()))
+                    }
+                    WordOwnerLocation::Cell { row, cell, .. } => {
+                        (address.parent, Place::Cell(*row, *cell))
+                    }
+                    WordOwnerLocation::Paragraph(location) => {
+                        (address.parent, Place::Paragraph(location.index_path()))
+                    }
+                    WordOwnerLocation::Run(_, path) => (address.parent, Place::Run(path)),
+                    WordOwnerLocation::Hyperlink(location, link) => (
+                        Some(*cells.get(&location.story().owner_index())?),
+                        Place::Hyperlink(location.index_path(), *link),
+                    ),
+                    WordOwnerLocation::Section(_) => return None,
+                })
+            })
+            .collect()
+    }
+    /// Whether owner `index` is inside the edited cell of the table, owner 0.
+    fn inside(
+        places: &[(Option<usize>, Place<'_>)],
+        mut index: usize,
+        edited: (usize, usize),
+    ) -> bool {
+        while let Some(parent) = places[index].0 {
+            if places[parent].0 == Some(0) && places[parent].1 == Place::Cell(edited.0, edited.1) {
+                return true;
+            }
+            index = parent;
+        }
+        false
+    }
+    let (old, new) = (places(old)?, places(new)?);
+    let mut by_place = HashMap::with_capacity(old.len());
+    let mut outside = 0;
+    for (index, (parent, place)) in old.iter().enumerate() {
+        if !inside(&old, index, edited) {
+            outside += 1;
+            by_place.insert((*parent, place), index);
+        }
+    }
+    // A parent is matched before what it holds.
+    let mut order = (0..new.len()).collect::<Vec<_>>();
+    let depth = |mut index: usize| {
+        let mut depth = 0;
+        while let Some(parent) = new[index].0 {
+            depth += 1;
+            index = parent;
+        }
+        depth
+    };
+    order.sort_by_cached_key(|index| depth(*index));
+    let mut matched = vec![None; new.len()];
+    for index in order {
+        if inside(&new, index, edited) {
+            continue;
+        }
+        let (parent, place) = &new[index];
+        let parent = match parent {
+            Some(parent) => Some(matched[*parent]?),
+            None => None,
+        };
+        matched[index] = Some(by_place.remove(&(parent, place))?);
+    }
+    (by_place.is_empty() && matched.iter().flatten().count() == outside).then_some(matched)
+}
 
 /// The owners of some direct body blocks read alone, placed as the first
 /// blocks of an empty body: body story items, slots, cell stories and every
@@ -217,6 +341,49 @@ fn placed_blocks(
     Some(placed)
 }
 
+/// What each owner of `new`, the reading of a table edited where it stands,
+/// keeps of the owners of `old`, its reading before, whose keys are
+/// `old_keys`. The table keeps its owner state. With the edited cell `cell`,
+/// that cell does too, and every owner outside it keeps all its states:
+/// `None` when one has no counterpart.
+fn kept_table_owners(
+    old: &PlacedBlocks,
+    new: &PlacedBlocks,
+    old_keys: &[usize],
+    cell: Option<(usize, usize)>,
+) -> Option<Vec<Option<KeptOwner>>> {
+    const OWNER: [bool; 3] = [true, false, false];
+    let Some((row, column)) = cell else {
+        let mut kept = vec![None; new.addresses.len()];
+        kept[0] = Some(KeptOwner {
+            key: *old_keys.first()?,
+            states: OWNER,
+        });
+        return Some(kept);
+    };
+    let edited = new.addresses.iter().position(|address| {
+        address.parent == Some(0)
+            && matches!(
+                &address.location,
+                WordOwnerLocation::Cell { row: at_row, cell: at_cell, .. }
+                    if (*at_row, *at_cell) == (row, column)
+            )
+    })?;
+    let matched = owners_outside_cell(old, new, (row, column))?;
+    Some(
+        matched
+            .into_iter()
+            .enumerate()
+            .map(|(index, old)| {
+                old.map(|old| KeptOwner {
+                    key: old_keys[old],
+                    states: if index == edited { OWNER } else { [true; 3] },
+                })
+            })
+            .collect(),
+    )
+}
+
 /// A splice of direct body blocks, planned from the inventory alone.
 pub(crate) struct BlocksSplice {
     slot: usize,
@@ -232,10 +399,11 @@ pub(crate) struct BlocksSplice {
     /// The facade paragraph index of the slot.
     paragraph: usize,
     pieces: Vec<WordBlockOwners>,
-    /// When `Some`, the key of `old_keys[0]` (the single direct body paragraph
-    /// edited in place) whose owner and properties states survive on `born[0]`
-    /// while its content state, runs and hyperlinks retire and are born again.
-    pub(super) keep_paragraph: Option<usize>,
+    /// What each owner of `born` keeps, when the splice edits a block where
+    /// it stands; empty when it removes or inserts blocks.
+    kept: Vec<Option<KeptOwner>>,
+    /// The block the splice edits where it stands, if it does.
+    edited: Option<EditedBlock>,
     /// The states that retire and the scopes born, the snapshot scope aside.
     pub(super) retired: Vec<RevisionState>,
     pub(super) births: Vec<RevisionScope>,
@@ -243,17 +411,68 @@ pub(crate) struct BlocksSplice {
 
 #[cfg(debug_assertions)]
 impl BlocksSplice {
-    /// The owners the splice retires and those it bears (excluding any kept
-    /// paragraph owner, whose generation is returned separately).
-    pub(super) fn counts(&self, owners: &[WordOwner]) -> (usize, usize, Option<u64>) {
-        match self.keep_paragraph {
-            Some(key) => (
-                self.old_keys.len() - 1,
-                self.born.len() - 1,
-                Some(owners[key].owner.generation()),
-            ),
-            None => (self.old_keys.len(), self.born.len(), None),
+    /// The owners the splice retires and those it bears, and the generation
+    /// of each owner it keeps over an edit of its element with which of its
+    /// states survive.
+    pub(super) fn counts(&self, owners: &[WordOwner]) -> (usize, usize, EditedOwners) {
+        let kept = self.kept.iter().flatten().count();
+        // The edited block's own owner comes first: what it holds changed,
+        // even when it keeps every state.
+        let edited = self
+            .kept
+            .iter()
+            .enumerate()
+            .filter_map(|(index, kept)| Some((index, kept.as_ref()?)))
+            .map(|(index, kept)| (index, kept, owners[kept.key].scope_states().count()))
+            .filter(|(index, kept, scopes)| {
+                *index == 0 || !kept.states[..*scopes].iter().all(|kept| *kept)
+            })
+            .map(|(_, kept, scopes)| {
+                (
+                    owners[kept.key].owner.generation(),
+                    kept.states[..scopes].to_vec(),
+                )
+            })
+            .collect();
+        (self.old_keys.len() - kept, self.born.len() - kept, edited)
+    }
+}
+
+/// The owners a splice keeps over an edit of their element, by generation:
+/// which of their states survive.
+#[cfg(debug_assertions)]
+pub(super) type EditedOwners = HashMap<u64, Vec<bool>>;
+
+impl BlocksSplice {
+    /// Whether the splice edits a paragraph where it stands.
+    pub(super) fn edits_a_paragraph(&self) -> bool {
+        matches!(self.edited, Some(EditedBlock::Paragraph))
+    }
+
+    /// Whether the document epoch survives.
+    pub(super) fn keeps_epoch(&self) -> bool {
+        match self.edited {
+            None => false,
+            Some(EditedBlock::Paragraph) => true,
+            Some(EditedBlock::Table(retention)) => retention.keeps_epoch(),
         }
+    }
+
+    /// The scopes of each owner of `born` that are born, in order.
+    fn births_of(&self, index: usize) -> impl Iterator<Item = RevisionScope> + use<> {
+        let kept = self
+            .kept
+            .get(index)
+            .copied()
+            .flatten()
+            .map_or([false; 3], |kept| kept.states);
+        self.born[index]
+            .location
+            .scopes()
+            .iter()
+            .zip(kept)
+            .filter(|(_, kept)| !kept)
+            .map(|(scope, _)| *scope)
     }
 }
 
@@ -267,7 +486,7 @@ impl PyDocument {
         previous: &[oxoffice_docx_oxml::BodyContent],
         inserted: usize,
     ) -> Option<BlocksSplice> {
-        self.plan_blocks_splice_inner(slot, previous, inserted, false, false)
+        self.plan_blocks_splice_inner(slot, previous, inserted, false, None)
     }
 
     pub(super) fn plan_blocks_splice_with(
@@ -277,7 +496,7 @@ impl PyDocument {
         inserted: usize,
         allow_section_break: bool,
     ) -> Option<BlocksSplice> {
-        self.plan_blocks_splice_inner(slot, previous, inserted, allow_section_break, false)
+        self.plan_blocks_splice_inner(slot, previous, inserted, allow_section_break, None)
     }
 
     /// Plan a 1→1 direct body paragraph edit that keeps the paragraph's owner
@@ -290,7 +509,32 @@ impl PyDocument {
         previous: &[oxoffice_docx_oxml::BodyContent],
         inserted: usize,
     ) -> Option<BlocksSplice> {
-        self.plan_blocks_splice_inner(slot, previous, inserted, false, true)
+        self.plan_blocks_splice_inner(
+            slot,
+            previous,
+            inserted,
+            false,
+            Some(EditedBlock::Paragraph),
+        )
+    }
+
+    /// Plan an edit of one direct body table where it stands: the owners
+    /// `retention` names keep their states, the others retire and are born
+    /// again.
+    pub(super) fn plan_blocks_splice_keeping_table(
+        &self,
+        slot: usize,
+        previous: &[oxoffice_docx_oxml::BodyContent],
+        inserted: usize,
+        retention: TableRetention,
+    ) -> Option<BlocksSplice> {
+        self.plan_blocks_splice_inner(
+            slot,
+            previous,
+            inserted,
+            false,
+            Some(EditedBlock::Table(retention)),
+        )
     }
 
     fn plan_blocks_splice_inner(
@@ -299,7 +543,7 @@ impl PyDocument {
         previous: &[oxoffice_docx_oxml::BodyContent],
         inserted: usize,
         allow_section_break: bool,
-        keep_paragraph: bool,
+        edited: Option<EditedBlock>,
     ) -> Option<BlocksSplice> {
         let indexes = &self.indexes;
         let items = &indexes.items;
@@ -392,63 +636,85 @@ impl PyDocument {
             .iter()
             .map(|address| bases.address(address))
             .collect::<Vec<WordOwnerAddress>>();
-        let kept_paragraph = if keep_paragraph {
-            if removed != 1
-                || inserted != 1
-                || (old.items != new.items && items.links_after(first))
-                || !matches!(previous[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
-                || !matches!(new_blocks[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
-                || !old.tables.is_empty()
-                || !new.tables.is_empty()
-                || old.cells != 0
-                || new.cells != 0
-                || old.paragraphs.len() != 1
-                || new.paragraphs.len() != 1
-                || old_keys.is_empty()
-                || born.is_empty()
-                || !matches!(
-                    (&bases.address(&old.addresses[0]).location, &born[0].location),
-                    (
-                        WordOwnerLocation::Paragraph(old_loc),
-                        WordOwnerLocation::Paragraph(new_loc),
-                    ) if same_content_owner(old_loc, new_loc)
-                )
-                || self.owners[old_keys[0]].content.is_none()
-                || self.owners[old_keys[0]].properties.is_none()
-            {
-                return None;
+        let kept = match edited {
+            None => Vec::new(),
+            Some(EditedBlock::Paragraph) => {
+                if removed != 1
+                    || inserted != 1
+                    || (old.items != new.items && items.links_after(first))
+                    || !matches!(previous[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
+                    || !matches!(new_blocks[0], oxoffice_docx_oxml::BodyContent::Paragraph(_))
+                    || !old.tables.is_empty()
+                    || !new.tables.is_empty()
+                    || old.cells != 0
+                    || new.cells != 0
+                    || old.paragraphs.len() != 1
+                    || new.paragraphs.len() != 1
+                    || old_keys.is_empty()
+                    || born.is_empty()
+                    || !matches!(
+                        (&bases.address(&old.addresses[0]).location, &born[0].location),
+                        (
+                            WordOwnerLocation::Paragraph(old_loc),
+                            WordOwnerLocation::Paragraph(new_loc),
+                        ) if same_content_owner(old_loc, new_loc)
+                    )
+                    || self.owners[old_keys[0]].content.is_none()
+                    || self.owners[old_keys[0]].properties.is_none()
+                {
+                    return None;
+                }
+                let mut kept = vec![None; born.len()];
+                kept[0] = Some(KeptOwner {
+                    key: old_keys[0],
+                    states: [true, false, true],
+                });
+                kept
             }
-            Some(old_keys[0])
-        } else {
-            None
+            Some(EditedBlock::Table(retention)) => {
+                if removed != 1
+                    || inserted != 1
+                    || !matches!(previous[0], oxoffice_docx_oxml::BodyContent::Table(_))
+                    || !matches!(new_blocks[0], oxoffice_docx_oxml::BodyContent::Table(_))
+                    || !matches!(
+                        (old.addresses.first()?, new.addresses.first()?),
+                        (
+                            WordOwnerAddress {
+                                location: WordOwnerLocation::Table(_),
+                                ..
+                            },
+                            WordOwnerAddress {
+                                location: WordOwnerLocation::Table(_),
+                                ..
+                            },
+                        )
+                    )
+                {
+                    return None;
+                }
+                kept_table_owners(&old, &new, &old_keys, retention.cell())?
+            }
         };
-        // The old owners retire, the new ones are born (keeping the paragraph's
-        // owner and properties states when `kept_paragraph` is set).
+        // The old owners retire and the new ones are born, but for the states
+        // an edited block keeps.
+        let surviving = kept
+            .iter()
+            .flatten()
+            .map(|kept| (kept.key, kept.states))
+            .collect::<HashMap<_, _>>();
         let mut retired = Vec::new();
         retired.try_reserve(old_keys.len() * 3).ok()?;
-        if let Some(kept) = kept_paragraph {
-            retired.push(self.owners[kept].content.clone()?);
-            for key in &old_keys[1..] {
-                retired.extend(self.owners[*key].scope_states().cloned());
-            }
-        } else {
-            for key in &old_keys {
-                retired.extend(self.owners[*key].scope_states().cloned());
-            }
+        for key in &old_keys {
+            let kept = surviving.get(key).copied().unwrap_or_default();
+            retired.extend(
+                self.owners[*key]
+                    .scope_states()
+                    .zip(kept)
+                    .filter(|(_, kept)| !kept)
+                    .map(|(state, _)| state.clone()),
+            );
         }
-        let mut births = Vec::new();
-        births.try_reserve(born.len() * 3).ok()?;
-        if kept_paragraph.is_some() {
-            births.push(RevisionScope::Text);
-            for address in &born[1..] {
-                births.extend_from_slice(address.location.scopes());
-            }
-        } else {
-            for address in &born {
-                births.extend_from_slice(address.location.scopes());
-            }
-        }
-        Some(BlocksSplice {
+        let mut plan = BlocksSplice {
             slot,
             removed,
             inserted,
@@ -459,10 +725,18 @@ impl PyDocument {
             born,
             paragraph,
             pieces: new_owners,
-            keep_paragraph: kept_paragraph,
+            kept,
+            edited,
             retired,
-            births,
-        })
+            births: Vec::new(),
+        };
+        let mut births = Vec::new();
+        births.try_reserve(plan.born.len() * 3).ok()?;
+        for index in 0..plan.born.len() {
+            births.extend(plan.births_of(index));
+        }
+        plan.births = births;
+        Some(plan)
     }
 
     /// The body story item index of an insertion at direct body `slot`, read
@@ -607,7 +881,7 @@ impl PyDocument {
             born,
             paragraph,
             pieces,
-            keep_paragraph,
+            kept,
             ..
         } = plan;
         let indexes = &mut self.indexes;
@@ -657,38 +931,34 @@ impl PyDocument {
                     .collect()
             }),
         );
-        let kept_states = keep_paragraph.map(|key| {
-            let owner = &self.owners[key];
-            (
-                owner.owner.clone(),
-                owner
-                    .properties
-                    .clone()
-                    .expect("kept paragraph has properties"),
-            )
-        });
+        // The states an edited block keeps, before its old owners go.
+        let mut kept = kept
+            .into_iter()
+            .map(|kept| {
+                kept.map(|kept| {
+                    self.owners[kept.key]
+                        .scope_states()
+                        .zip(kept.states)
+                        .map(|(state, kept)| kept.then(|| state.clone()))
+                        .collect::<smallvec::SmallVec<[_; 3]>>()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter();
         self.remove_owners(&old_keys);
         // The new owners take keys after every current one.
         let base = self.owners.len();
-        let mut offset = 0;
-        for (index, mut address) in born.into_iter().enumerate() {
-            let owner = if index == 0
-                && let Some((owner_state, properties_state)) = kept_states.as_ref()
-            {
-                let content_state = &states[offset];
-                offset += 1;
-                let scopes = [
-                    owner_state.clone(),
-                    content_state.clone(),
-                    properties_state.clone(),
-                ];
-                WordOwner::new(address, &scopes, &self.indexes.items)
-            } else {
-                let scopes = &states[offset..offset + address.location.scopes().len()];
-                offset += scopes.len();
-                address.parent = address.parent.map(|parent| base + parent);
-                WordOwner::new(address, scopes, &self.indexes.items)
-            };
+        let mut states = states.iter();
+        for mut address in born {
+            let kept = kept.next().flatten().unwrap_or_default();
+            let scopes = (0..address.location.scopes().len())
+                .map(|scope| match kept.get(scope) {
+                    Some(Some(state)) => state.clone(),
+                    _ => states.next().expect("a state for each birth").clone(),
+                })
+                .collect::<smallvec::SmallVec<[RevisionState; 3]>>();
+            address.parent = address.parent.map(|parent| base + parent);
+            let owner = WordOwner::new(address, &scopes, &self.indexes.items);
             self.indexes.index_owner(self.owners.len(), &owner);
             self.owners.push(owner);
         }
@@ -767,26 +1037,22 @@ impl PyDocument {
 
     /// Under debug assertions, after a splice: the inventory equals its
     /// rebuild, every kept owner names its own element, and the splice kept
-    /// every owner outside the blocks and only those, as "body handles follow
-    /// their element" keeps them (plus the kept paragraph owner when editing
-    /// a paragraph with links in place).
+    /// every owner outside the blocks, those `edited` with the states it
+    /// names, and the owners of an edited table outside its edited cell.
     #[cfg(debug_assertions)]
     pub(super) fn assert_blocks_splice(
         &self,
         (document, owners): &(oxoffice_docx::Document, Vec<WordOwner>),
         retired: usize,
         born: usize,
-        kept_paragraph: Option<u64>,
+        edited: &EditedOwners,
     ) {
         self.assert_word_inventory_rebuilds(false);
-        let edited = kept_paragraph
-            .into_iter()
-            .collect::<std::collections::HashSet<_>>();
         super::block_edits::assert_kept_owners_name_their_elements_but(
             (document, owners),
             (&self.inner, &self.owners),
             None,
-            &edited,
+            &edited.keys().copied().collect(),
         );
         let before = owners
             .iter()
@@ -796,28 +1062,20 @@ impl PyDocument {
         for owner in &self.owners {
             if let Some(old) = before.get(&owner.owner.generation()) {
                 kept += 1;
-                if Some(owner.owner.generation()) == kept_paragraph {
-                    assert!(
-                        old.owner.same_state(&owner.owner)
-                            && old
-                                .properties
-                                .as_ref()
-                                .zip(owner.properties.as_ref())
-                                .is_some_and(|(old, new)| old.same_state(new))
-                            && !old
-                                .content
-                                .as_ref()
-                                .zip(owner.content.as_ref())
-                                .is_some_and(|(old, new)| old.same_state(new)),
-                        "a kept edited paragraph keeps owner and properties and retires content"
-                    );
-                } else {
-                    assert!(
-                        old.scope_states()
-                            .zip(owner.scope_states())
-                            .all(|(old, new)| old.same_state(new)),
+                let states = old
+                    .scope_states()
+                    .zip(owner.scope_states())
+                    .map(|(old, new)| old.same_state(new))
+                    .collect::<Vec<_>>();
+                match edited.get(&owner.owner.generation()) {
+                    Some(expected) => assert_eq!(
+                        &states, expected,
+                        "a kept edited owner keeps the states of its edit and no other"
+                    ),
+                    None => assert!(
+                        states.iter().all(|kept| *kept),
                         "a kept owner keeps its states"
-                    );
+                    ),
                 }
             }
         }
@@ -1489,7 +1747,8 @@ impl PyDocument {
             born: Vec::new(),
             paragraph: paragraph_remove,
             pieces: Vec::new(),
-            keep_paragraph: None,
+            kept: Vec::new(),
+            edited: None,
             retired,
             births: Vec::new(),
         };
@@ -1504,7 +1763,8 @@ impl PyDocument {
             born,
             paragraph: paragraph_insert,
             pieces: new_owners,
-            keep_paragraph: None,
+            kept: Vec::new(),
+            edited: None,
             retired: Vec::new(),
             births,
         };

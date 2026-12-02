@@ -235,20 +235,11 @@ impl Document {
         before: bool,
     ) -> Result<()> {
         let mut candidate = self.clone_for_staging();
-        let mut table = candidate
-            .table_mut(table_index)
-            .ok_or_else(|| Error::Other(format!("table index {table_index} is out of range")))?;
-        let columns = table
-            .inner
-            .grid
-            .as_ref()
-            .map_or(0, |grid| grid.columns.len());
-        if index >= columns {
-            return Err(Error::Other(
-                "column insertion index is out of range".into(),
-            ));
-        }
-        table.insert_column(index, before, None)?;
+        insert_checked_column(
+            &mut candidate.checked_table_mut(table_index)?,
+            index,
+            before,
+        )?;
         let reopened = candidate.prepare_and_reopen_staged()?;
         self.commit_staged_mutation(reopened);
         Ok(())
@@ -323,32 +314,11 @@ impl Document {
         logical_column: usize,
     ) -> Result<bool> {
         let mut candidate = self.clone_for_staging();
-        let mut table = candidate
-            .table_mut(table_index)
-            .ok_or_else(|| Error::Other(format!("table index {table_index} is out of range")))?;
-        let columns = table
-            .inner
-            .grid
-            .as_ref()
-            .map_or(0, |grid| grid.columns.len());
-        if crate::table::table_holds_controls(table.inner) {
-            return Err(Error::Other(
-                "a table cell cannot be split while rows or cells sit in content controls"
-                    .to_owned(),
-            ));
-        }
-        let source_row = table
-            .inner
-            .rows
-            .get(row)
-            .ok_or_else(|| Error::Other("table row index is out of range".to_owned()))?;
-        let cell = crate::table::row_cell_ranges(source_row, columns)?
-            .iter()
-            .position(|(start, end)| (*start..*end).contains(&logical_column))
-            .ok_or_else(|| Error::Other("logical column has no physical cell".to_owned()))?;
-        let before = table.inner.clone();
-        table.split_cell(row, cell)?;
-        if table.inner == &before {
+        if !split_logical_cell(
+            &mut candidate.checked_table_mut(table_index)?,
+            row,
+            logical_column,
+        )? {
             return Ok(false);
         }
         let reopened = candidate.prepare_and_reopen_staged()?;
@@ -376,11 +346,22 @@ impl Document {
         insert_at: usize,
     ) -> Result<usize> {
         let mut candidate = self.clone_for_staging();
+        candidate.copy_table_row(table_index, source, insert_at)?;
+        let reopened = candidate.prepare_and_reopen_staged()?;
+        self.commit_staged_mutation(reopened);
+        Ok(insert_at)
+    }
+
+    /// [`Self::clone_table_row`] on the live model and its identifiers: the
+    /// caller undoes what a refusal leaves.
+    pub(super) fn copy_table_row(
+        &mut self,
+        table_index: usize,
+        source: usize,
+        insert_at: usize,
+    ) -> Result<()> {
         let source_row = {
-            let table = candidate
-                .table_mut(table_index)
-                .ok_or_else(|| Error::Other(format!("table index {table_index} is out of range")))?
-                .inner;
+            let table = self.checked_table_mut(table_index)?.inner;
             let row_count = TableRef { inner: table }.row_count();
             if source >= row_count {
                 return Err(Error::Other(format!(
@@ -394,16 +375,19 @@ impl Document {
             }
             table.rows[own_copied_row(table, source)?].clone()
         };
-        let copied_row = candidate.fresh_table_row_copy(source_row)?;
-        let table = candidate
+        let copied_row = self.fresh_table_row_copy(source_row)?;
+        let table = self
             .table_mut(table_index)
             .expect("the checked table remains available")
             .inner;
         insert_copied_row(table, insert_at, copied_row)?;
-        validate_table_topology(table)?;
-        let reopened = candidate.prepare_and_reopen_staged()?;
-        self.commit_staged_mutation(reopened);
-        Ok(insert_at)
+        validate_table_topology(table)
+    }
+
+    /// [`Self::table_mut`], an index out of range being an error.
+    pub(super) fn checked_table_mut(&mut self, index: usize) -> Result<Table<'_>> {
+        self.table_mut(index)
+            .ok_or_else(|| Error::Other(format!("table index {index} is out of range")))
     }
 
     /// Remove one row from a table and report whether it was removed.
@@ -419,43 +403,7 @@ impl Document {
     pub fn remove_table_row(&mut self, table_index: usize, row_index: usize) -> Result<bool> {
         let mut candidate = self.clone_for_staging();
         let before = candidate.document.to_xml()?;
-        let table = candidate
-            .table_mut(table_index)
-            .ok_or_else(|| Error::Other(format!("table index {table_index} is out of range")))?
-            .inner;
-        let row_count = TableRef { inner: table }.row_count();
-        if row_index >= row_count {
-            return Err(Error::Other(format!(
-                "row index {row_index} is out of range for a table with {row_count} rows"
-            )));
-        }
-        let row_index = own_removed_row(table, row_index)?;
-        if table.rows.len() == 1 {
-            return Err(Error::Other(
-                "a table keeps at least one row, so its only row cannot be removed".to_owned(),
-            ));
-        }
-        crate::table::hand_on_vertical_restarts(table, row_index)?;
-        let raw_before_removed = table
-            .extra_xml
-            .iter()
-            .filter(|(position, _)| *position == row_index)
-            .count();
-        for (position, _) in &mut table.extra_xml {
-            if *position > row_index {
-                *position -= 1;
-            }
-        }
-        for (position, raw_before, _) in &mut table.content_controls {
-            if *position > row_index {
-                if *position == row_index + 1 {
-                    *raw_before += raw_before_removed;
-                }
-                *position -= 1;
-            }
-        }
-        table.rows.remove(row_index);
-        validate_table_topology(table)?;
+        take_table_row(candidate.checked_table_mut(table_index)?.inner, row_index)?;
         let after = candidate.document.to_xml()?;
         candidate.remove_unreferenced_notes(&before, &after)?;
         candidate.reconcile_comment_removal(self)?;
@@ -524,33 +472,7 @@ impl Document {
                 "rich table row index is out of range".to_owned(),
             ));
         }
-        let row_index = own_removed_row(&table, row_index)?;
-        if table.rows.len() == 1 {
-            return Err(Error::Other(
-                "a table keeps at least one row, so its only row cannot be removed".to_owned(),
-            ));
-        }
-        crate::table::hand_on_vertical_restarts(&mut table, row_index)?;
-        let raw_before = table
-            .extra_xml
-            .iter()
-            .filter(|(position, _)| *position == row_index)
-            .count();
-        for (position, _) in &mut table.extra_xml {
-            if *position > row_index {
-                *position -= 1;
-            }
-        }
-        for (position, raw, _) in &mut table.content_controls {
-            if *position > row_index {
-                if *position == row_index + 1 {
-                    *raw += raw_before;
-                }
-                *position -= 1;
-            }
-        }
-        table.rows.remove(row_index);
-        validate_table_topology(&table)?;
+        take_table_row(&mut table, row_index)?;
         // The replacement takes the notes only the removed cells referenced.
         candidate.replace_story_content(location, ContentFragment::table(table)?)?;
         candidate.reconcile_comment_removal(self)?;
@@ -667,6 +589,94 @@ fn own_removed_row(table: &CT_Tbl, index: usize) -> Result<usize> {
             "a row inside a row content control cannot be removed; remove its control".to_owned(),
         )
     })
+}
+
+/// Insert a column beside column `index`, which the grid must hold.
+pub(super) fn insert_checked_column(
+    table: &mut Table<'_>,
+    index: usize,
+    before: bool,
+) -> Result<()> {
+    let columns = table
+        .inner
+        .grid
+        .as_ref()
+        .map_or(0, |grid| grid.columns.len());
+    if index >= columns {
+        return Err(Error::Other(
+            "column insertion index is out of range".into(),
+        ));
+    }
+    table.insert_column(index, before, None)
+}
+
+/// Split the merge of the cell of row `row` that covers `logical_column`;
+/// `false` when no merge holds it.
+pub(super) fn split_logical_cell(
+    table: &mut Table<'_>,
+    row: usize,
+    logical_column: usize,
+) -> Result<bool> {
+    let columns = table
+        .inner
+        .grid
+        .as_ref()
+        .map_or(0, |grid| grid.columns.len());
+    if crate::table::table_holds_controls(table.inner) {
+        return Err(Error::Other(
+            "a table cell cannot be split while rows or cells sit in content controls".to_owned(),
+        ));
+    }
+    let source_row = table
+        .inner
+        .rows
+        .get(row)
+        .ok_or_else(|| Error::Other("table row index is out of range".to_owned()))?;
+    let cell = crate::table::row_cell_ranges(source_row, columns)?
+        .iter()
+        .position(|(start, end)| (*start..*end).contains(&logical_column))
+        .ok_or_else(|| Error::Other("logical column has no physical cell".to_owned()))?;
+    let before = table.inner.clone();
+    table.split_cell(row, cell)?;
+    Ok(table.inner != &before)
+}
+
+/// Take row `row_index`, counted as [`TableRef::row`] counts rows, out of
+/// `table`: what [`Document::remove_table_row`] does to the model.
+pub(super) fn take_table_row(table: &mut CT_Tbl, row_index: usize) -> Result<()> {
+    let row_count = TableRef { inner: table }.row_count();
+    if row_index >= row_count {
+        return Err(Error::Other(format!(
+            "row index {row_index} is out of range for a table with {row_count} rows"
+        )));
+    }
+    let row_index = own_removed_row(table, row_index)?;
+    if table.rows.len() == 1 {
+        return Err(Error::Other(
+            "a table keeps at least one row, so its only row cannot be removed".to_owned(),
+        ));
+    }
+    crate::table::hand_on_vertical_restarts(table, row_index)?;
+    let raw_before_removed = table
+        .extra_xml
+        .iter()
+        .filter(|(position, _)| *position == row_index)
+        .count();
+    for (position, _) in &mut table.extra_xml {
+        if *position > row_index {
+            *position -= 1;
+        }
+    }
+    for (position, raw_before, _) in &mut table.content_controls {
+        if *position > row_index {
+            if *position == row_index + 1 {
+                *raw_before += raw_before_removed;
+            }
+            *position -= 1;
+        }
+    }
+    table.rows.remove(row_index);
+    validate_table_topology(table)
 }
 
 /// Insert `row` among the table's own rows before row `insert_at`, rows

@@ -313,6 +313,25 @@ impl PyDocument {
         Some(table.clone())
     }
 
+    /// The story of cell `(row, cell)` of body table `table`, from the
+    /// inventory alone; `None` for a table outside the body (`related`).
+    pub(crate) fn body_cell_story(
+        &self,
+        related: &Option<oxoffice_docx::ContentLocation>,
+        table: usize,
+        row: usize,
+        cell: usize,
+    ) -> Option<oxoffice_docx::StoryId> {
+        if related.is_some() {
+            return None;
+        }
+        let table = self.indexed_table_location(table, &None, None)?;
+        match self.indexed_cell_location(&table, row, cell)? {
+            WordOwnerLocation::Cell { story, .. } => Some(story),
+            _ => None,
+        }
+    }
+
     pub(crate) fn indexed_cell_location(
         &self,
         table: &oxoffice_docx::ContentLocation,
@@ -495,21 +514,35 @@ impl PyDocument {
         if !matches!(owner.route_shape(), WordOwnerLocation::Cell { .. }) {
             return None;
         }
-        Some(
-            self.indexes
-                .tables_by_parent
-                .get(&index)
-                .into_iter()
-                .flatten()
-                .map(|index| {
-                    let WordOwnerLocation::Table(location) = &*self.owners[*index].location()
-                    else {
-                        unreachable!("table index contains tables");
-                    };
-                    location.clone()
-                })
-                .collect(),
-        )
+        Some(self.cell_tables(index))
+    }
+
+    /// The tables of cell `(row, cell)` of body table `table`.
+    pub(crate) fn body_cell_tables(
+        &self,
+        table: usize,
+        row: usize,
+        cell: usize,
+    ) -> Option<Vec<oxoffice_docx::ContentLocation>> {
+        let table = self.indexed_table_location(table, &None, None)?;
+        let cell = self.indexed_cell_location(&table, row, cell)?;
+        Some(self.cell_tables(self.indexes.find(&self.owners, &cell)?))
+    }
+
+    /// The tables of the cell whose owner has key `cell`.
+    fn cell_tables(&self, cell: usize) -> Vec<oxoffice_docx::ContentLocation> {
+        self.indexes
+            .tables_by_parent
+            .get(&cell)
+            .into_iter()
+            .flatten()
+            .map(|index| {
+                let WordOwnerLocation::Table(location) = &*self.owners[*index].location() else {
+                    unreachable!("table index contains tables");
+                };
+                location.clone()
+            })
+            .collect()
     }
 }
 

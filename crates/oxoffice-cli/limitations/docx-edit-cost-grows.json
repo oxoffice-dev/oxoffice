@@ -2,8 +2,8 @@
   "id": "docx-edit-cost-grows",
   "format": "docx",
   "area": "performance",
-  "title": "Edits cost more as the document grows, most on files saved by Word or Google Docs",
-  "symptom": "Run.text, Paragraph.text, add_run, Table.add_row, remove_content and notes cost the whole body: tens of milliseconds per call, up to seconds on long reports",
-  "workaround": "batch the edits, or build the content aside and insert it once",
-  "issue": 6
+  "title": "Some edits of table cells, and edits of nested tables, cost more as the document grows",
+  "symptom": "Run.text, Run.bold, Paragraph.text or Paragraph.add_run on the content of a table cell take milliseconds in most documents, but up to seconds in a long one where an element of the body, such as a content control, declares its own XML namespace; Cell.text, Table.add_row and the other cell and table calls cost the whole body in a table inside another table or a content control; in a table directly in the body most cost that table alone, but not an edit that removes a comment, bookmark or note mark, delete_column in a table that holds a bookmark, or a change of columns, spans or merges under tracked changes",
+  "workaround": "in a table directly in the body, set the whole cell with Cell.text, or write its XML with Cell.replace_xml; for a nested table, write the outer table once with Table.replace_xml",
+  "issue": 862
 }

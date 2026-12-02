@@ -1900,6 +1900,31 @@ fn a_ruby_inside_a_run_draws_as_a_ruby_in_its_paragraph() {
     assert_eq!(drawn(&in_run), drawn(&in_paragraph));
 }
 
+// Emphasis marks and text combined or set vertically replace the plain text
+// of their run, they do not come with it.
+#[test]
+fn emphasised_combined_and_vertical_text_is_drawn_once() {
+    let body: String = [
+        r#"<w:em w:val="dot"/>"#,
+        r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#,
+        r#"<w:eastAsianLayout w:id="2" w:vert="1"/>"#,
+    ]
+    .iter()
+    .zip(["JQ", "VX", "WZ"])
+    .map(|(properties, text)| {
+        format!(r#"<w:p><w:r><w:rPr>{properties}</w:rPr><w:t>{text}</w:t></w:r></w:p>"#)
+    })
+    .collect();
+    let drawn: String = pdf_of(&doc_with_body(&body))
+        .drawn(0)
+        .iter()
+        .map(|piece| piece.text.as_str())
+        .collect();
+    for letter in "JQVXWZ".chars() {
+        assert_eq!(drawn.matches(letter).count(), 1, "{letter} in {drawn:?}");
+    }
+}
+
 // ---- Headers, footers and notes ----
 
 #[test]

@@ -79,7 +79,9 @@ struct ParagraphProperties {
     base_direction: TextDirection,
     automatic_hyphenation: bool,
     grid_char_space_pt: f64,
-    grid_line_pitch_pt: Option<f64>,
+    /// The line pitch of the section's grid. The paragraph's own lines take
+    /// [`LineSetup::grid_line_pitch_pt`], which an exact line rule clears.
+    section_line_pitch_pt: Option<f64>,
     shading: Option<Color>,
     /// The colour of text in the automatic colour, black or white.
     automatic_color: Color,
@@ -184,6 +186,7 @@ struct LineSetup {
     jc: Option<oxoffice_layout::Align>,
     line_params: oxoffice_layout::LineBreakParams,
     paragraph_mark: Option<oxoffice_layout::FontMetrics>,
+    /// The grid pitch the lines snap to, if they do.
     grid_line_pitch_pt: Option<f64>,
 }
 

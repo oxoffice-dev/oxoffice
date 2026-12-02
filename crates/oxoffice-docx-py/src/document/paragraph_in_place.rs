@@ -4,7 +4,60 @@
 //! body items after them, never the rest of the inventory.
 
 use super::blocks_spliced::BlocksSplice;
+#[cfg(debug_assertions)]
+use super::blocks_spliced::EditedOwners;
 use super::*;
+
+/// Which owners of a direct body table edited where it stands keep their
+/// states. The table always keeps its owner state.
+#[derive(Clone, Copy)]
+pub(crate) struct TableRetention {
+    cell: Option<(usize, usize)>,
+    keeps_epoch: bool,
+}
+
+impl TableRetention {
+    /// Rows, columns or merges changed: every row, cell and block of the
+    /// table is born again, and the document epoch retires.
+    pub(crate) const GRID: Self = Self {
+        cell: None,
+        keeps_epoch: false,
+    };
+    /// The table's XML was replaced: its rows, cells and blocks are born
+    /// again.
+    pub(crate) const XML: Self = Self {
+        cell: None,
+        keeps_epoch: true,
+    };
+
+    /// The text of cell `(row, cell)` was set: the cell keeps its owner
+    /// state and what it holds is born again, every owner outside it keeps
+    /// its states, and the document epoch retires.
+    pub(crate) fn cell_text(row: usize, cell: usize) -> Self {
+        Self {
+            cell: Some((row, cell)),
+            keeps_epoch: false,
+        }
+    }
+
+    /// The content of cell `(row, cell)` changed in another way: as
+    /// [`Self::cell_text`], and the document epoch survives.
+    pub(crate) fn cell_content(row: usize, cell: usize) -> Self {
+        Self {
+            cell: Some((row, cell)),
+            keeps_epoch: true,
+        }
+    }
+
+    /// The one cell that changed, if the edit is one of a cell.
+    pub(super) fn cell(self) -> Option<(usize, usize)> {
+        self.cell
+    }
+
+    pub(super) fn keeps_epoch(self) -> bool {
+        self.keeps_epoch
+    }
+}
 
 /// Which owners of a replaced block keep their states.
 #[derive(Clone, Copy)]
@@ -23,6 +76,9 @@ pub(crate) enum BlockRetention {
     /// state, as the staged run publications keep the handles of the
     /// paragraph and of its runs. Any other shape takes the whole route.
     EditedRunsKeepTheirOwners,
+    /// One table edited where it stands: its owner keeps its owner state,
+    /// and the owners the retention names keep theirs.
+    EditedTable(TableRetention),
 }
 
 /// What [`PyDocument::publish_body_blocks_replaced`] did.
@@ -43,7 +99,8 @@ pub(crate) enum BlocksPlan {
     Unchanged,
     /// One paragraph edited where it stands.
     Paragraph(ReplacedBlock, Box<ParagraphPlan>),
-    /// Blocks removed or inserted.
+    /// Blocks removed or inserted, or one block edited where it stands
+    /// whose owners are spliced.
     Spliced(Box<BlocksSplice>),
 }
 
@@ -69,14 +126,14 @@ impl BlocksPlan {
     /// Whether the document epoch survives (a revision prepared local): an
     /// edit keeps it, a splice that removes or inserts blocks retires it.
     pub(crate) fn keeps_epoch(&self) -> bool {
-        !matches!(self, Self::Spliced(plan) if plan.keep_paragraph.is_none())
+        !matches!(self, Self::Spliced(plan) if !plan.keeps_epoch())
     }
 
     /// Debug builds fail or panic before the commit on request, so that tests
     /// see the old blocks put back.
     pub(crate) fn debug_fail(&self) -> PyResult<()> {
         match self {
-            Self::Spliced(plan) if plan.keep_paragraph.is_none() => debug_fail_block_splice(),
+            Self::Spliced(plan) if !plan.edits_a_paragraph() => debug_fail_block_splice(),
             _ => debug_fail_paragraph_splice(),
         }
     }
@@ -90,11 +147,11 @@ pub(crate) enum BlocksSummary {
     Paragraph(ReplacedBlock),
     /// A paragraph whose runs kept their owners.
     RunsKept(ReplacedBlock),
-    /// The owners retired and born, and any kept edited paragraph's generation.
+    /// The owners retired and born, and those kept over an edit.
     Spliced {
         retired: usize,
         born: usize,
-        kept_paragraph: Option<u64>,
+        edited: EditedOwners,
     },
 }
 
@@ -109,11 +166,11 @@ impl BlocksPlan {
             }
             Self::Paragraph(target, _) => BlocksSummary::Paragraph(target.clone()),
             Self::Spliced(plan) => {
-                let (retired, born, kept_paragraph) = plan.counts(owners);
+                let (retired, born, edited) = plan.counts(owners);
                 BlocksSummary::Spliced {
                     retired,
                     born,
-                    kept_paragraph,
+                    edited,
                 }
             }
         }
@@ -257,7 +314,8 @@ impl PyDocument {
     /// keeping the paragraph owner); with [`BlockRetention::Spliced`], any
     /// number of direct body paragraphs, tables and block content controls
     /// replaced by any number of them, none holding a text box or a section
-    /// break. Any other shape, an inventory whose body records are not
+    /// break; with [`BlockRetention::EditedTable`], one such table replaced
+    /// by one. Any other shape, an inventory whose body records are not
     /// anchored, or pieces not aligned with `previous` answers
     /// [`BlocksPublication::WholeRoute`] with nothing changed: the caller
     /// puts `previous` back and takes the whole route. An error leaves the
@@ -418,8 +476,8 @@ impl PyDocument {
 
     /// Whether `block` at `slot` is a direct body paragraph that
     /// [`BlockRetention::EditedParagraphKeepsItsOwner`] can publish (either as
-    /// a plain paragraph or via `BlocksSplice` with `keep_paragraph` when it
-    /// holds hyperlinks).
+    /// a plain paragraph or via [`BlocksSplice`] when it holds
+    /// hyperlinks).
     fn publishable_paragraph_block(
         &self,
         slot: usize,
@@ -590,6 +648,16 @@ impl PyDocument {
         if new == old {
             return Ok(Some(BlocksPlan::Unchanged));
         }
+        if let BlockRetention::EditedTable(retention) = retention {
+            let Some(plan) =
+                self.plan_blocks_splice_keeping_table(slot, previous, inserted, retention)
+            else {
+                return Ok(None);
+            };
+            #[cfg(debug_assertions)]
+            self.assert_old_owners_are_the_blocks_closure(&plan);
+            return Ok(Some(BlocksPlan::Spliced(Box::new(plan))));
+        }
         let keeps_runs = matches!(retention, BlockRetention::EditedRunsKeepTheirOwners);
         if let Some(target) = self.replaced_block(slot, old)
             && let Some(plan) = self.plan_paragraph_owners(&target, keeps_runs)?
@@ -661,9 +729,9 @@ impl PyDocument {
             BlocksSummary::Spliced {
                 retired,
                 born,
-                kept_paragraph,
+                edited,
             } => {
-                self.assert_blocks_splice(before, *retired, *born, *kept_paragraph);
+                self.assert_blocks_splice(before, *retired, *born, edited);
             }
         }
     }
