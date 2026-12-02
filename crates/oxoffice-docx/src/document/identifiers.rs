@@ -291,6 +291,51 @@ impl DocumentIdentifiers {
         result
     }
 
+    /// Reserve every story identifier carried by raw story XML (`w:hdr`,
+    /// `w:ftr`) that was not already reserved when its drawings were rewritten,
+    /// so later allocations and save checks see them immediately.
+    pub(super) fn hold_story_xml_identifiers(&mut self, xml: &[u8]) -> Result<()> {
+        if !identifier_xml_is_well_formed(xml) {
+            return Ok(());
+        }
+        let categories = STORY_CATEGORIES.into_iter().collect::<HashSet<_>>();
+        let mut definitions = Vec::new();
+        Self::scan_xml_definitions(xml, &categories, &mut definitions)?;
+        for definition in definitions {
+            match definition {
+                IdentifierDefinition::Drawing(id) => {
+                    if self.drawing_ids.insert(id) {
+                        self.record(|| Reservation::DrawingId(id));
+                    }
+                }
+                IdentifierDefinition::Bookmark(id) => {
+                    if self.bookmark_ids.insert(id) {
+                        self.record(|| Reservation::BookmarkId(id));
+                    }
+                }
+                IdentifierDefinition::ContentControl(id) => {
+                    if self.content_control_ids.insert(id) {
+                        self.record(|| Reservation::ContentControlId(id));
+                    }
+                }
+                IdentifierDefinition::Permission(id) => {
+                    if self.permission_ids.insert(id) {
+                        self.record(|| Reservation::PermissionId(id));
+                    }
+                }
+                IdentifierDefinition::Revision(id) => {
+                    if self.revision_ids.insert(id) {
+                        self.record(|| Reservation::RevisionId(id));
+                    }
+                }
+                IdentifierDefinition::Comment(_)
+                | IdentifierDefinition::AbstractNumbering(_)
+                | IdentifierDefinition::NumberingInstance(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Mark `part_name` as a story part this document authored.
     pub(super) fn author_story_part(&mut self, part_name: &str) {
         if self.authored_story_parts.insert(part_name.to_owned()) {
@@ -2228,5 +2273,38 @@ mod tests {
             document.identifiers.reserve_content_control_id().unwrap(),
             5
         );
+    }
+
+    #[test]
+    fn raw_header_and_footer_reserve_their_story_identifiers_immediately() {
+        let mut doc = Document::new();
+        doc.add_paragraph("cover");
+        let header = concat!(
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:p><w:bookmarkStart w:id="0" w:name="HdrMark"/><w:r><w:t>H</w:t></w:r><w:bookmarkEnd w:id="0"/>"#,
+            r#"<w:permStart w:id="0" w:edGrp="everyone"/><w:permEnd w:id="0"/>"#,
+            r#"<w:ins w:id="1" w:author="A"><w:r><w:t>i</w:t></w:r></w:ins></w:p>"#,
+            r#"</w:hdr>"#,
+        );
+        let footer = concat!(
+            r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:sdt><w:sdtPr><w:id w:val="1"/><w:tag w:val="f"/></w:sdtPr>"#,
+            r#"<w:sdtContent><w:p><w:r><w:t>F</w:t></w:r></w:p></w:sdtContent></w:sdt>"#,
+            r#"</w:ftr>"#,
+        );
+        doc.set_raw_header_with_images(header.as_bytes().to_vec(), &[], HdrFtrType::Default);
+        doc.set_raw_footer_with_images(footer.as_bytes().to_vec(), &[], HdrFtrType::Default);
+
+        assert!(doc.identifiers.bookmark_ids.contains(&0));
+        assert!(doc.identifiers.permission_ids.contains(&0));
+        assert!(doc.identifiers.revision_ids.contains(&1));
+        assert!(doc.identifiers.content_control_ids.contains(&1));
+        assert_eq!(doc.identifiers.free_revision_ids(1).unwrap(), vec![2]);
+        assert_eq!(doc.identifiers.reserve_bookmark_id().unwrap(), 2);
+        assert_eq!(doc.identifiers.reserve_permission_id().unwrap(), 1);
+        assert_eq!(doc.identifiers.reserve_content_control_id().unwrap(), 2);
+
+        doc.insert_section(1).expect("section appends in place");
+        doc.to_bytes().expect("document saves cleanly");
     }
 }
