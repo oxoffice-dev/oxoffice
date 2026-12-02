@@ -316,3 +316,20 @@ fn a_save_by_google_alone_is_no_change_of_the_replies() {
         .collect();
     assert_eq!(replies, [("reply_added", Some("Answered in Google"))]);
 }
+
+#[test]
+fn googles_threads_follow_their_cells_and_keep_the_ids_google_knows_them_by() {
+    let mut workbook = open();
+    let mut ws = workbook.sheet_mut("Orders").unwrap();
+    ws.insert_rows("1:2").unwrap();
+    ws.insert_columns("A").unwrap();
+    ws.delete_rows("16").unwrap();
+    assert_eq!(
+        lines(&workbook),
+        [E5.replacen("E5", "F7", 1), G9.replacen("G9", "H11", 1)]
+    );
+    let comments = &parts_of(&workbook)["xl/comments1.xml"];
+    for id in ["doco.A", "doco.B", "doco.C", "doco.D"] {
+        assert!(comments.contains(&format!("ID#{id}\n")), "{id}");
+    }
+}
