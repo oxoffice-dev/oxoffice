@@ -1942,3 +1942,116 @@ fn saved_parts(prs: &Presentation) -> Vec<String> {
         .map(|(name, _)| name)
         .collect()
 }
+
+// ---- A new slide and the footers it inherits ----
+// Templates in the field give a footer placeholder no size of its own, or two
+// of them; PowerPoint adds the slide anyway.
+
+/// `xml` with the `<a:xfrm>` of its first footer placeholder removed.
+fn without_footer_transform(xml: &str) -> String {
+    let at = xml.find("type=\"ftr\"").expect("a footer placeholder");
+    let start = xml[..at].rfind("<p:sp>").unwrap();
+    let end = at + xml[at..].find("</p:sp>").unwrap();
+    let shape = &xml[start..end];
+    let shape = match (shape.find("<a:xfrm"), shape.find("</a:xfrm>")) {
+        (Some(open), Some(close)) => {
+            format!("{}{}", &shape[..open], &shape[close + "</a:xfrm>".len()..])
+        }
+        _ => shape.to_owned(),
+    };
+    format!("{}{shape}{}", &xml[..start], &xml[end..])
+}
+
+/// `xml` with one more footer placeholder at the end of its shape tree.
+fn with_second_footer(xml: &str, id: u32) -> String {
+    let shape = format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Footer {id}\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"ftr\" \
+         sz=\"quarter\" idx=\"{id}\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"100\" y=\"100\"/><a:ext \
+         cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr \
+         lang=\"en-US\"/></a:p></p:txBody></p:sp>"
+    );
+    xml.replacen("</p:spTree>", &format!("{shape}</p:spTree>"), 1)
+}
+
+/// `xml` without its footer placeholders.
+fn without_footers(mut xml: String) -> String {
+    while let Some(at) = xml.find("type=\"ftr\"") {
+        let start = xml[..at].rfind("<p:sp>").unwrap();
+        let end = at + xml[at..].find("</p:sp>").unwrap() + "</p:sp>".len();
+        xml.replace_range(start..end, "");
+    }
+    xml
+}
+
+#[test]
+fn a_new_slide_never_fails_on_the_footers_it_inherits() {
+    const MASTER: &str = "/ppt/slideMasters/slideMaster1.xml";
+    const LAYOUT: &str = "/ppt/slideLayouts/slideLayout2.xml";
+    type Edit = fn(&str) -> String;
+    let keep: Edit = str::to_owned;
+    // (case, master edit, layout edit, footers the new slide holds)
+    let cases: [(&str, Edit, Edit, usize); 5] = [
+        (
+            "no footer size anywhere",
+            without_footer_transform,
+            without_footer_transform,
+            0,
+        ),
+        (
+            "a footer size only on the master",
+            keep,
+            without_footer_transform,
+            1,
+        ),
+        (
+            "two footers on the layout",
+            keep,
+            |xml| with_second_footer(xml, 50),
+            1,
+        ),
+        (
+            "two on the master, none on the layout",
+            |xml| with_second_footer(xml, 60),
+            |xml| without_footers(xml.to_owned()),
+            1,
+        ),
+        (
+            "two on the master, one without size on the layout",
+            |xml| with_second_footer(xml, 60),
+            without_footer_transform,
+            1,
+        ),
+    ];
+    for (case, master, layout, footers) in cases {
+        let bytes = deck_with_titles(&["One"]).to_bytes().unwrap();
+        let mut package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+        let xml = String::from_utf8(package.get_part(MASTER).unwrap().to_vec()).unwrap();
+        let xml = master(&xml).replacen("<p:txStyles>", "<p:hf hdr=\"0\"/><p:txStyles>", 1);
+        package.set_part(MASTER, xml.into_bytes());
+        let xml = String::from_utf8(package.get_part(LAYOUT).unwrap().to_vec()).unwrap();
+        package.set_part(LAYOUT, layout(&xml).into_bytes());
+        let mut out = Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        let mut prs = Presentation::from_bytes(&out.into_inner()).unwrap();
+
+        prs.add_slide(1)
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let slide = saved_part_text(&prs, "/ppt/slides/slide2.xml").unwrap();
+        assert_eq!(slide.matches("type=\"ftr\"").count(), footers, "{case}");
+        let issues = reopen(&prs).validate();
+        assert!(issues.is_empty(), "{case}: {issues:?}");
+
+        // Asked for explicitly, a footer is placed from the first template
+        // of two, and refused only when nothing gives it a size.
+        let footer = HeaderFooter {
+            slide_number: false,
+            footer: Some("Draft".to_owned()),
+            date: HeaderFooterDate::Off,
+        };
+        assert_eq!(
+            prs.set_header_footer(&footer, false).is_ok(),
+            footers == 1,
+            "{case}"
+        );
+    }
+}

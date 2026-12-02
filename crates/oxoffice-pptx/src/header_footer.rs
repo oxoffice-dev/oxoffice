@@ -485,42 +485,31 @@ fn latent_template<'a>(
         })
 }
 
-/// Finds the unique inherited placeholder without guessing a kind from its name.
+/// Finds the inherited placeholder without guessing a kind from its name:
+/// the first in document order, groups included, when a template holds more
+/// than one, as `find_latent` and `copy_footer_template` take it.
 fn footer_geometry_owner<'a>(
     children: &'a [ShapeTreeChild],
     key: &PlaceholderKey,
-) -> Result<Option<&'a CT_Shape>> {
-    let mut found = None;
-    for child in children {
-        let candidate = match child {
-            ShapeTreeChild::Shape(shape) => shape
-                .placeholder
-                .as_ref()
-                .is_some_and(|placeholder| {
-                    if matches!(
-                        key.ph_type,
-                        PhType::DateTime | PhType::Footer | PhType::SlideNumber
-                    ) {
-                        key.ph_type == placeholder.key().ph_type
-                    } else {
-                        key.matches(&placeholder.key())
-                    }
-                })
-                .then_some(shape),
-            ShapeTreeChild::GroupShape(group) => footer_geometry_owner(&group.children, key)?,
-            _ => None,
-        };
-        if let Some(candidate) = candidate {
-            if found.is_some() {
-                return Err(invalid_slide_mutation(
-                    "set the header and footer",
-                    "ambiguous inherited footer geometry",
-                ));
-            }
-            found = Some(candidate);
-        }
-    }
-    Ok(found)
+) -> Option<&'a CT_Shape> {
+    children.iter().find_map(|child| match child {
+        ShapeTreeChild::Shape(shape) => shape
+            .placeholder
+            .as_ref()
+            .is_some_and(|placeholder| {
+                if matches!(
+                    key.ph_type,
+                    PhType::DateTime | PhType::Footer | PhType::SlideNumber
+                ) {
+                    key.ph_type == placeholder.key().ph_type
+                } else {
+                    key.matches(&placeholder.key())
+                }
+            })
+            .then_some(shape),
+        ShapeTreeChild::GroupShape(group) => footer_geometry_owner(&group.children, key),
+        _ => None,
+    })
 }
 
 /// Uses the same whole-transform precedence as slide rendering. An incomplete
@@ -536,7 +525,7 @@ fn validate_footer_geometry(
         && let Some(layout_shape) = footer_geometry_owner(
             &layout.common_slide_data.shape_tree.children,
             &placeholder.key(),
-        )?
+        )
     {
         transform = layout_shape.shape_properties.transform.as_ref();
         if transform.is_none()
@@ -546,7 +535,7 @@ fn validate_footer_geometry(
             transform = footer_geometry_owner(
                 &master.common_slide_data.shape_tree.children,
                 &layout_placeholder.key(),
-            )?
+            )
             .and_then(|owner| owner.shape_properties.transform.as_ref());
         }
     }
@@ -671,19 +660,7 @@ fn apply_to_slide(
                         ),
                     )
                 })?;
-            if footer_placeholder_count(&layout.common_slide_data.shape_tree.children, &kind) > 1
-                || (footer_placeholder_count(&layout.common_slide_data.shape_tree.children, &kind)
-                    == 0
-                    && footer_placeholder_count(
-                        &master.common_slide_data.shape_tree.children,
-                        &kind,
-                    ) > 1)
-            {
-                return Err(invalid_slide_mutation(
-                    "set the header and footer",
-                    "ambiguous template footer placeholder",
-                ));
-            }
+            // A template with two placeholders of a kind gives its first.
             validate_footer_geometry(template, layout, Some(master))?;
             let source_xml = template.to_xml().map_err(|error| {
                 invalid_slide_mutation("set the header and footer", error.to_string())
@@ -934,33 +911,14 @@ impl Presentation {
                 None => find_latent(&layout.common_slide_data.shape_tree.children, &kind)
                     .map(|shape| (shape, false)),
             };
-            if enabled && template.is_none() {
-                return Err(invalid_slide_mutation(
-                    "add slide",
-                    "enabled footer policy has no qualified template",
-                ));
-            }
-            let layout_count =
-                footer_placeholder_count(&layout.common_slide_data.shape_tree.children, &kind);
-            if enabled
-                && (layout_count > 1
-                    || (layout_count == 0
-                        && master.as_ref().is_some_and(|master| {
-                            footer_placeholder_count(
-                                &master.common_slide_data.shape_tree.children,
-                                &kind,
-                            ) > 1
-                        })))
-            {
-                return Err(invalid_slide_mutation(
-                    "add slide",
-                    "ambiguous enabled footer template",
-                ));
-            }
+            // As PowerPoint does, a new slide never fails on what it
+            // inherits: a template with two placeholders of a kind gives its
+            // first, and a kind with no template, or no size anywhere along
+            // the layout and master, is left off the slide.
             if let Some((template, from_master)) = template
                 && enabled
+                && validate_footer_geometry(template, layout, master.as_ref()).is_ok()
             {
-                validate_footer_geometry(template, layout, master.as_ref())?;
                 let source = if from_master {
                     &master
                         .as_ref()
