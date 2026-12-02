@@ -131,9 +131,12 @@ compute instead.
   that each in-place edit saves what the staged route saves and that every
   kept handle names its element, and the tests that make a publication fail
   on request are skipped on any other wheel. A sample, as the whole Word
-  suite takes more than 25 minutes: `test_docx_block_handles.py`,
-  `test_docx_tracked_changes.py`, `test_docx_comment_edits.py` and every
-  `test_docx_*_in_place.py`.
+  suite takes 31 minutes (1,144 tests, all passing in run 46970399838):
+  `test_docx_block_handles.py`, `test_docx_tracked_changes.py`,
+  `test_docx_comment_edits.py` and every `test_docx_*_in_place.py`, but for
+  two parametrised tests of them that take 3 minutes and that `ci.yml` runs
+  on its wheels (the reads of the saved file after an edit, the removals
+  that keep the staged route).
 - Budget: about 23 minutes, the longest job, not an hour.
 
 The timings before and after are in the pull request.
