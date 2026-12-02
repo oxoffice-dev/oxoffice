@@ -7,7 +7,7 @@ use smallvec::smallvec;
 
 use crate::dml::{FillTarget, PyFillFormat};
 use crate::normalize_index;
-use crate::presentation::{PyComment, PyPresentation};
+use crate::presentation::{PyClassicComment, PyComment, PyPresentation};
 use crate::replacement_count_to_pyerr;
 use crate::shape::{PyPlaceholderCollection, PyShapeCollection};
 use crate::validate_path;
@@ -959,6 +959,36 @@ impl PySlide {
             false,
         )?;
         presentation.publish_owners(candidate, prepared)
+    }
+
+    #[getter]
+    fn classic_comments<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let index = self.validate(py)?;
+        let presentation = self.presentation.borrow(py);
+        let authors = presentation
+            .inner
+            .classic_comment_authors()
+            .map_err(|error| crate::pptx_to_pyerr(py, error))?;
+        let comments = presentation
+            .inner
+            .classic_comments(index)
+            .map_err(|error| crate::pptx_to_pyerr(py, error))?;
+        PyTuple::new(
+            py,
+            comments.into_iter().map(|comment| {
+                let author = authors.iter().find(|author| author.id == comment.author_id);
+                PyClassicComment {
+                    author_id: comment.author_id,
+                    idx: comment.idx,
+                    author: author.map_or_else(String::new, |author| author.name.clone()),
+                    initials: author.map_or_else(String::new, |author| author.initials.clone()),
+                    date: comment.date,
+                    text: comment.text,
+                    parent: comment.parent,
+                    position: comment.position,
+                }
+            }),
+        )
     }
 
     #[getter]

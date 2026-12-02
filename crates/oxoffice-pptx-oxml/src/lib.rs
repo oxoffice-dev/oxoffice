@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types)]
 
+pub mod classic_comments;
 pub mod comments;
 pub mod connector;
 pub mod diagram;

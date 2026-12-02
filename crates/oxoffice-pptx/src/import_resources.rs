@@ -2,9 +2,6 @@
 
 use super::*;
 
-const CLASSIC_COMMENT_AUTHORS_RELATIONSHIP: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors";
-
 impl Presentation {
     pub(super) fn adopt_source_layout(
         &mut self,

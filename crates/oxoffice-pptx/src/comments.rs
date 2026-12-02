@@ -411,3 +411,400 @@ fn comment_text_context_count(children: &[ShapeTreeChild], text: &str) -> usize 
         })
         .sum()
 }
+
+/// What a modern comment loses when it becomes a classic one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum CommentConversionLoss {
+    /// The thread was resolved; classic comments have no resolved state, so
+    /// it is converted as open.
+    ResolvedState,
+    /// The comment was anchored to a shape; a classic comment has only a
+    /// position on the slide.
+    ShapeAnchor,
+    /// The comment was anchored to a range of a shape's text; a classic
+    /// comment has only a position on the slide.
+    TextRangeAnchor,
+}
+
+impl CommentConversionLoss {
+    /// The snake_case name, as Python and the CLI give it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::ResolvedState => "resolved_state",
+            Self::ShapeAnchor => "shape_anchor",
+            Self::TextRangeAnchor => "text_range_anchor",
+        }
+    }
+}
+
+impl std::fmt::Display for CommentConversionLoss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ResolvedState => {
+                "the thread was resolved; classic comments have no resolved state, so it is open"
+            }
+            Self::ShapeAnchor => {
+                "the anchor on a shape is dropped; a classic comment has a position only"
+            }
+            Self::TextRangeAnchor => {
+                "the anchor on a range of text is dropped; a classic comment has a position only"
+            }
+        })
+    }
+}
+
+/// One modern comment or reply converted to a classic comment.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConvertedComment {
+    /// Zero-based slide index.
+    pub slide: usize,
+    /// The modern comment or reply id.
+    pub id: String,
+    /// The modern thread id, for a reply.
+    pub parent_id: Option<String>,
+    /// The classic author id the comment took.
+    pub author_id: u32,
+    /// The classic `idx` the comment took.
+    pub idx: u32,
+    pub losses: Vec<CommentConversionLoss>,
+}
+
+/// Initials for a classic author whose modern record has none: the first
+/// letter of each word of the name.
+fn initials_of(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// The slide, id, thread id and losses of one converted comment.
+type ConversionReport = (usize, String, Option<String>, Vec<CommentConversionLoss>);
+
+fn classic_position(comment: &Comment) -> (i64, i64) {
+    comment.position_emu().map_or((0, 0), |(x, y)| {
+        (
+            (x as f64 / EMU_PER_CLASSIC_POSITION_UNIT).round() as i64,
+            (y as f64 / EMU_PER_CLASSIC_POSITION_UNIT).round() as i64,
+        )
+    })
+}
+
+impl Presentation {
+    /// Returns the classic comment authors (`commentAuthors.xml`, PowerPoint
+    /// 2007 to 2019), empty when the deck has none.
+    pub fn classic_comment_authors(&self) -> Result<Vec<ClassicAuthor>> {
+        let Some(part) = related_internal_part(
+            &self.package,
+            &self.presentation_part,
+            CLASSIC_COMMENT_AUTHORS_RELATIONSHIP,
+        )?
+        else {
+            return Ok(Vec::new());
+        };
+        read_classic_authors(required_part(&self.package, &part)?).map_err(|error| {
+            Error::MalformedPart {
+                part_name: part,
+                message: error.to_string(),
+            }
+        })
+    }
+
+    /// Returns the classic comments of one slide in document order, empty
+    /// when it has none. A reply names its thread in `parent`.
+    pub fn classic_comments(&self, slide_index: usize) -> Result<Vec<ClassicComment>> {
+        self.require_slide_index(slide_index)?;
+        let slide = &self.slides[slide_index].part_name;
+        let Some(part) = related_internal_part(&self.package, slide, rel_types::COMMENTS)? else {
+            return Ok(Vec::new());
+        };
+        read_classic_comments(required_part(&self.package, &part)?).map_err(|error| {
+            Error::MalformedPart {
+                part_name: part,
+                message: error.to_string(),
+            }
+        })
+    }
+
+    /// Converts every modern comment of the deck to a classic one (the format
+    /// PowerPoint 2007 to 2019 wrote), for Google Slides, which shows classic
+    /// comments only, atomically.
+    ///
+    /// A reply becomes a classic comment that names its thread
+    /// (`p15:threadingInfo`). Each author becomes the classic author with the
+    /// same name and initials. A slide that already has classic comments
+    /// keeps them, the converted ones after. The modern comment parts and
+    /// `authors.xml` go. Returns each converted comment, with what it lost.
+    pub fn convert_comments_to_classic(&mut self) -> Result<Vec<ConvertedComment>> {
+        let has_modern = self.slides.iter().any(|slide| slide.comments.is_some());
+        if !has_modern && self.comment_authors_part.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut staged = self.clone();
+        let authors = staged
+            .comment_authors
+            .authors
+            .iter()
+            .map(|author| {
+                (
+                    author.id.clone(),
+                    (
+                        author.name.clone(),
+                        author
+                            .initials
+                            .clone()
+                            .unwrap_or_else(|| initials_of(&author.name)),
+                    ),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let author_of = |id: &str| {
+            authors.get(id).cloned().ok_or_else(|| {
+                invalid_presentation_mutation(
+                    "convert comments",
+                    format!("unknown comment author id {id}"),
+                )
+            })
+        };
+        // Every classic part of the deck, for each author's next idx.
+        let mut classic_parts = Vec::new();
+        for record in &staged.slides {
+            if let Some(part) =
+                related_internal_part(&staged.package, &record.part_name, rel_types::COMMENTS)?
+            {
+                classic_parts.push((record.part_name.clone(), part));
+            }
+        }
+        // Per classic part: the slide of its first comment, the part when the
+        // slide has one, and the comments to append, with what each reports.
+        let mut batches: Vec<(usize, Option<String>, Vec<NewClassicComment>)> = Vec::new();
+        let mut reports: Vec<Vec<ConversionReport>> = Vec::new();
+        for (slide_index, record) in staged.slides.iter().enumerate() {
+            let Some(comments) = &record.comments else {
+                continue;
+            };
+            let mut batch = Vec::new();
+            let mut report = Vec::new();
+            for comment in &comments.comments.comments {
+                let (name, initials) = author_of(&comment.author_id)?;
+                let position = classic_position(comment);
+                let mut losses = Vec::new();
+                if comment.status.as_deref() == Some("resolved") {
+                    losses.push(CommentConversionLoss::ResolvedState);
+                }
+                match comment.anchor_kind() {
+                    CommentAnchorKind::Shape => losses.push(CommentConversionLoss::ShapeAnchor),
+                    CommentAnchorKind::TextRange => {
+                        losses.push(CommentConversionLoss::TextRangeAnchor);
+                    }
+                    _ => {}
+                }
+                let thread = batch.len();
+                batch.push(NewClassicComment {
+                    author_name: name,
+                    author_initials: initials,
+                    date: comment.created.clone(),
+                    text: comment.text(),
+                    position,
+                    parent: None,
+                });
+                report.push((slide_index, comment.id.clone(), None, losses));
+                for reply in comment.replies() {
+                    let (name, initials) = author_of(&reply.author_id)?;
+                    batch.push(NewClassicComment {
+                        author_name: name,
+                        author_initials: initials,
+                        date: reply.created.clone(),
+                        text: reply.text(),
+                        position,
+                        parent: Some(thread),
+                    });
+                    report.push((
+                        slide_index,
+                        reply.id.clone(),
+                        Some(comment.id.clone()),
+                        Vec::new(),
+                    ));
+                }
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            let classic = classic_parts
+                .iter()
+                .find(|(slide, _)| *slide == record.part_name)
+                .map(|(_, part)| part.clone());
+            // Slides that share one classic part (decks copied relationship
+            // by relationship do) append to it in one batch, so that no
+            // slide's comments overwrite another's.
+            if let Some(index) = classic.as_ref().and_then(|classic| {
+                batches.iter().position(
+                    |(_, part, _): &(usize, Option<String>, Vec<NewClassicComment>)| {
+                        part.as_ref() == Some(classic)
+                    },
+                )
+            }) {
+                let offset = batches[index].2.len();
+                batches[index]
+                    .2
+                    .extend(batch.into_iter().map(|mut comment| {
+                        comment.parent = comment.parent.map(|parent| parent + offset);
+                        comment
+                    }));
+                reports[index].extend(report);
+                continue;
+            }
+            batches.push((slide_index, classic, batch));
+            reports.push(report);
+        }
+        let authors_part = related_internal_part(
+            &staged.package,
+            &staged.presentation_part,
+            CLASSIC_COMMENT_AUTHORS_RELATIONSHIP,
+        )?;
+        let mut distinct_parts = classic_parts
+            .iter()
+            .map(|(_, part)| part.as_str())
+            .collect::<Vec<_>>();
+        distinct_parts.sort_unstable();
+        distinct_parts.dedup();
+        let deck_parts = distinct_parts
+            .into_iter()
+            .map(|part| required_part(&staged.package, part))
+            .collect::<Result<Vec<_>>>()?;
+        let inputs = batches
+            .iter()
+            .map(|(_, part, batch)| {
+                Ok((
+                    part.as_deref()
+                        .map(|part| required_part(&staged.package, part))
+                        .transpose()?,
+                    batch.clone(),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let appended = append_classic_comments(
+            authors_part
+                .as_deref()
+                .map(|part| required_part(&staged.package, part))
+                .transpose()?,
+            &deck_parts,
+            &inputs,
+        )
+        .map_err(|error| invalid_presentation_mutation("convert comments", error.to_string()))?;
+
+        // The classic authors, when there is a comment to convert.
+        let authors_part = match authors_part {
+            _ if batches.is_empty() => None,
+            Some(part) => Some(part),
+            None => {
+                // PowerPoint's name, when it is free.
+                let part = if staged.package.contains_part("/ppt/commentAuthors.xml") {
+                    fresh_related_part_name(&staged.package, "/ppt/commentAuthors.xml")
+                } else {
+                    "/ppt/commentAuthors.xml".to_owned()
+                };
+                let target = relative_part_target(&staged.presentation_part, &part);
+                staged
+                    .package
+                    .get_or_create_part_rels(&staged.presentation_part)
+                    .add(CLASSIC_COMMENT_AUTHORS_RELATIONSHIP, &target);
+                Some(part)
+            }
+        };
+        if let Some(authors_part) = authors_part {
+            staged.package.set_part(&authors_part, appended.authors_xml);
+            staged
+                .package
+                .content_types
+                .add_override(&authors_part, CLASSIC_COMMENT_AUTHORS_CONTENT_TYPE);
+        }
+
+        // The classic comment parts, named before the modern ones go so that
+        // no name is reused.
+        let mut converted = Vec::new();
+        for (((slide_index, part, _), xml), (report, identities)) in batches
+            .iter()
+            .zip(appended.comment_parts)
+            .zip(reports.into_iter().zip(appended.identities))
+        {
+            let slide_part = staged.slides[*slide_index].part_name.clone();
+            let part = match part {
+                Some(part) => part.clone(),
+                None => {
+                    let part = MediaNamer::scan(
+                        "/ppt/comments",
+                        "comment",
+                        staged.package.parts.keys().map(String::as_str),
+                    )
+                    .next_part_name("xml");
+                    staged.package.get_or_create_part_rels(&slide_part).add(
+                        rel_types::COMMENTS,
+                        &relative_part_target(&slide_part, &part),
+                    );
+                    part
+                }
+            };
+            staged.package.set_part(&part, xml);
+            staged
+                .package
+                .content_types
+                .add_override(&part, CLASSIC_COMMENTS_CONTENT_TYPE);
+            for ((slide, id, parent_id, losses), (author_id, idx)) in
+                report.into_iter().zip(identities)
+            {
+                converted.push(ConvertedComment {
+                    slide,
+                    id,
+                    parent_id,
+                    author_id,
+                    idx,
+                    losses,
+                });
+            }
+        }
+
+        // The modern parts go.
+        for index in 0..staged.slides.len() {
+            let Some(comments) = staged.slides[index].comments.clone() else {
+                continue;
+            };
+            let slide_part = staged.slides[index].part_name.clone();
+            staged.package.remove_part(&comments.part_name);
+            staged.package.remove_part_rels(&comments.part_name);
+            staged
+                .package
+                .remove_content_type_override(&comments.part_name);
+            staged
+                .package
+                .remove_relationships_where(&slide_part, |relationship| {
+                    relationship.rel_type == rel_types::POWERPOINT_COMMENTS
+                });
+            let record = Arc::make_mut(&mut staged.slides[index]);
+            record
+                .slide
+                .remove_modern_comment_relationship()
+                .map_err(|error| Error::MalformedPart {
+                    part_name: slide_part.clone(),
+                    message: error.to_string(),
+                })?;
+            record.comments = None;
+        }
+        if let Some(part) = staged.comment_authors_part.take() {
+            staged.package.remove_part(&part);
+            staged.package.remove_part_rels(&part);
+            staged.package.remove_content_type_override(&part);
+            let presentation_part = staged.presentation_part.clone();
+            staged
+                .package
+                .remove_relationships_where(&presentation_part, |relationship| {
+                    relationship.rel_type == rel_types::POWERPOINT_AUTHORS
+                });
+        }
+        staged.comment_authors = CommentAuthorList::default();
+        staged.comment_authors_dirty = false;
+        self.commit_candidate(staged)?;
+        Ok(converted)
+    }
+}

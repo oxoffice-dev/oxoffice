@@ -301,7 +301,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect and mutate modern PowerPoint comment threads
+    /// List what another application drops or shows differently in a deck
+    ///
+    /// Only what was checked in that application is listed: for Google
+    /// Slides, modern comments, equations, soft edges, glow and artistic
+    /// effects.
+    Check {
+        file: PathBuf,
+        /// The application the deck is for
+        #[arg(long, value_parser = ["google-slides"])]
+        target: String,
+        /// Output the items as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect and mutate PowerPoint comment threads
     Comment {
         #[command(subcommand)]
         command: CommentCommand,
@@ -489,7 +503,7 @@ enum MetaCommand {
 
 #[derive(Subcommand)]
 enum CommentCommand {
-    /// List modern comments and their replies in slide order
+    /// List comments and their replies in slide order, modern then classic
     List {
         file: PathBuf,
         #[arg(long)]
@@ -544,6 +558,23 @@ enum CommentCommand {
         /// Comment id of the thread
         #[arg(long)]
         id: String,
+        #[arg(long, short = 'o')]
+        output: PathBuf,
+        /// Output the operation record as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Convert every modern comment to a classic one (the format PowerPoint
+    /// 2007 to 2019 wrote), for Google Slides, which shows classic comments only
+    ///
+    /// Replies become classic comments that name their thread. A resolved
+    /// thread becomes open, and an anchor on a shape or on text becomes a
+    /// position: each loss is listed.
+    Convert {
+        file: PathBuf,
+        /// Convert to classic comments (the one conversion there is)
+        #[arg(long, required = true)]
+        classic: bool,
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -820,6 +851,7 @@ pub fn run(cli: Cli) {
             force,
             json,
         ),
+        Command::Check { file, target, json } => commands::check(&file, &target, json),
         Command::Comment { command } => match command {
             CommentCommand::List { file, json } => commands::comment_list(&file, json),
             CommentCommand::Add {
@@ -875,6 +907,12 @@ pub fn run(cli: Cli) {
                 output,
                 json,
             } => commands::comment_remove(&file, &id, &output, json),
+            CommentCommand::Convert {
+                file,
+                classic: _,
+                output,
+                json,
+            } => commands::comment_convert_classic(&file, &output, json),
         },
         Command::Slide { command } => match command {
             SlideCommand::Import {
