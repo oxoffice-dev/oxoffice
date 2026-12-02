@@ -365,6 +365,7 @@ mod owner_snapshots;
 pub use owner_snapshots::resolved_xml_events;
 mod edit_in_place;
 mod picture_edits_in_place;
+mod table_edits_in_place;
 #[cfg(debug_assertions)]
 pub(crate) use edit_in_place::without_namespace_declarations;
 mod comment_moves_in_place;

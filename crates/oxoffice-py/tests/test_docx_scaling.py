@@ -1,6 +1,6 @@
 """docx: every public mutating call of oxoffice.docx should cost about the same in a document of N paragraphs and in
-one of 16N: an edit touches its element and, for a picture or a note, its own part. The calls of GROWING do not yet
-(oxoffice-dev/oxoffice#6): each is a strict xfail, so a fix shows as an XPASS to remove from the set, and one that
+one of 16N: an edit touches its element and, for a picture or a note, its own part. A call of GROWING, empty today,
+does not yet: each is a strict xfail, so a fix shows as an XPASS to remove from the set, and one that
 grows faster than the body still fails. `test_every_mutating_call_is_timed` keeps the list complete as the API grows;
 two reads whose cost grows with the body are timed the same way (READS_TIMED).
 
@@ -911,18 +911,13 @@ def documents(tmp_path_factory):
             edit_cost_docx(folder / "large.docx", LARGE * N, picture_side=100, header_fields=True))
 
 
-# Calls whose cost grows with the body (oxoffice-dev/oxoffice#6), measured on a build without debug assertions
-# (2026-11-21, Linux; Windows in main run 44858823180): over FIXED, none over LINEAR. A call leaves the set when a
-# fix makes it flat, which the strict xfail reports as an XPASS.
-GROWING = {
-    "Cell.add_paragraph", "Cell.add_picture", "Cell.add_table", "Cell.merge", "Cell.replace_text", "Cell.replace_xml",
-    "Cell.split", "Cell.text",
-    "Table.add_row", "Table.clone_row", "Table.delete_column", "Table.insert_column",
-    "Table.remove_row", "Table.replace_xml", "Table.set_cell_grid_span",
-}
+# Calls whose cost grows with the body, measured on a build without debug assertions: over FIXED, none over LINEAR.
+# Empty since body tables are edited in their own block; a call enters it with an issue, and leaves it when a fix
+# makes it flat, which the strict xfail reports as an XPASS.
+GROWING = set()
 # A tracked call costs what its untracked call does, so it grows only where that one does.
 GROWING |= {f"{name} (tracked)" for name in GROWING if f"{name} (tracked)" in TIMED}
-GROWS = "cost grows with the body, see oxoffice-dev/oxoffice#6"
+GROWS = "cost grows with the body"
 
 # A body splice costs its own block (oxoffice-dev/oxoffice#466): these calls are held to SPLICE_RATIO times plus
 # SPLICE_FLOOR_MS, a band the cost of indexing every owner again fails, on top of the fixed cost of reading a
