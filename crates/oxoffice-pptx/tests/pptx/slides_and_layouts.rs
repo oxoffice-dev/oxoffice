@@ -2072,8 +2072,16 @@ fn a_footer_that_links_is_copied_with_its_link() {
         let xml = xml.replacen("<p:txStyles>", "<p:hf hdr=\"0\"/><p:txStyles>", 1);
         package.set_part(MASTER, xml.into_bytes());
         let mut rels = package.get_part_rels(LAYOUT).cloned().unwrap();
+        // An id the new slide would not give it, so that a copy that keeps
+        // the layout's ids names nothing on the slide.
         let link = if held {
-            rels.add_external(oxoffice_opc::relationship::rel_types::HYPERLINK, SITE)
+            rels.items.push(oxoffice_opc::relationship::Relationship {
+                id: "rId42".to_owned(),
+                rel_type: oxoffice_opc::relationship::rel_types::HYPERLINK.to_owned(),
+                target: SITE.to_owned(),
+                target_mode: Some("External".to_owned()),
+            });
+            "rId42".to_owned()
         } else {
             "rId99".to_owned()
         };
@@ -2141,6 +2149,17 @@ fn a_footer_that_links_is_copied_with_its_link() {
             let issues = reopen(&prs).validate();
             assert!(issues.is_empty(), "{case}: {issues:?}");
             prs.set_slide_header_footer(1, &footer(None)).unwrap();
+            assert_eq!(slide_links(&prs), (0, 0), "{case}");
+            let issues = reopen(&prs).validate();
+            assert!(issues.is_empty(), "{case}: {issues:?}");
+
+            // Apply to All does the same on every slide.
+            prs.set_header_footer(&footer(Some("Draft")), false)
+                .unwrap();
+            assert_eq!(slide_links(&prs), (1, 1), "{case}");
+            let issues = reopen(&prs).validate();
+            assert!(issues.is_empty(), "{case}: {issues:?}");
+            prs.set_header_footer(&footer(None), false).unwrap();
             assert_eq!(slide_links(&prs), (0, 0), "{case}");
             let issues = reopen(&prs).validate();
             assert!(issues.is_empty(), "{case}: {issues:?}");

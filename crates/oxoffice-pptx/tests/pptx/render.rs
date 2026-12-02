@@ -2012,6 +2012,10 @@ fn a_slide_drawn_alone_keeps_its_number_and_place_in_the_deck() {
     );
     assert_eq!(prs.slide_png_deterministic(3, DPI).unwrap(), None);
 
+    let before_frames = prs
+        .text_layout_slides_with_fonts(&[0], 1.0, &[])
+        .unwrap()
+        .len();
     // A slide changed since it was last drawn is drawn as it now stands,
     // and a slide added after it changes nothing on it.
     prs.slide_mut(0)
@@ -2026,6 +2030,18 @@ fn a_slide_drawn_alone_keeps_its_number_and_place_in_the_deck() {
     assert_eq!(
         changed.as_ref(),
         prs.slide_pngs_deterministic(DPI).unwrap().first()
+    );
+    let measured = prs.text_layout_slides_with_fonts(&[0], 1.0, &[]).unwrap();
+    let expected: Vec<_> = prs
+        .text_layout_deterministic(1.0)
+        .unwrap()
+        .into_iter()
+        .filter(|frame| frame.slide_index == 0)
+        .collect();
+    assert_eq!(measured, expected);
+    assert!(
+        measured.len() > before_frames,
+        "the frame added is measured"
     );
     prs.remove_slide(3).expect("the added slide is removed");
 
