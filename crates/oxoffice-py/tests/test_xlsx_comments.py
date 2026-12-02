@@ -83,6 +83,9 @@ def test_a_thread_google_sheets_saved_as_a_note_is_read_and_answered():
         ("C3", "thread", None, "First", [(None, "Second")]),
         note,
     ]
+    repaired = oxlsx.Workbook.from_bytes(wb.to_bytes())
+    assert (repaired.repair_threads(), repaired.repair_threads()) == (2, 0)
+    assert [c.text for c in repaired.sheets[0].comments] == ["Why?", "First", note[3]]
     at = datetime.datetime(2026, 12, 3, 8, 0)
     for cell in ("B2", "C3"):
         ws.reply(cell, "John Roe", "Answer", at)

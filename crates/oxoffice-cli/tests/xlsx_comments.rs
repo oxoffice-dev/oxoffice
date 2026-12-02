@@ -189,6 +189,14 @@ fn a_thread_google_sheets_saved_as_a_note_is_listed_and_answered() {
     ]);
     let listed = "Sheet1!B2 (thread) Jane Doe: Why?\n  reply John Roe: Because\n";
     assert_eq!(run(&["comments", &path("1.xlsx")]), listed);
+    let repair = |from: &str, to: &str| {
+        let output = run(&["repair-threads", &path(from), "-o", &path(to), "--json"]);
+        let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+        output["repaired"].clone()
+    };
+    assert_eq!(repair("1.xlsx", "repaired.xlsx"), 1);
+    assert_eq!(repair("repaired.xlsx", "again.xlsx"), 0);
+    assert_eq!(run(&["comments", &path("repaired.xlsx")]), listed);
     run(&[
         "comment",
         &path("1.xlsx"),

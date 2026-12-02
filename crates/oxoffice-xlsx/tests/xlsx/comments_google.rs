@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use oxoffice_xlsx::{DateTime, DiffOptions, Workbook, diff};
+use oxoffice_xlsx::{CommentKind, DateTime, DiffOptions, Workbook, diff};
 
 use crate::support::{corpus_bytes, package_parts, zip_of};
 
@@ -431,6 +431,124 @@ fn a_comments_part_without_authors_is_answered() {
     ws.reply("E5", "Ann", "Thanks", at(8)).unwrap();
     assert_eq!(lines(&workbook)[0], format!("{E5} / Ann 08:00:00: Thanks"));
     assert!(parts_of(&workbook)["xl/comments1.xml"].contains("<authors><author>tc={"));
+}
+
+#[test]
+fn repair_makes_every_thread_google_saved_one_of_excel_again() {
+    let mut workbook = open();
+    assert_eq!(workbook.repair_threads().unwrap(), 2);
+    assert_eq!(lines(&workbook), [E5, G9, A14]);
+    let parts = parts_of(&workbook);
+    let threaded = &parts["xl/threadedComments/threadedComment1.xml"];
+    assert_eq!(threaded.matches("<threadedComment ").count(), 5);
+    let comments = &parts["xl/comments1.xml"];
+    assert!(!comments.contains("fwlink"), "{comments}");
+    // The note is as it was.
+    let before = &parts_of(&open())["xl/comments1.xml"];
+    let note = &before[before.find(r#"<comment authorId="1" ref="A14""#).unwrap()..];
+    assert!(comments.contains(&note[..note.find("</comment>").unwrap()]));
+    // And nothing is left to do.
+    assert_eq!(workbook.repair_threads().unwrap(), 0);
+    assert_eq!(parts_of(&workbook), parts);
+}
+
+#[test]
+fn repair_writes_the_copies_excel_put_its_notice_in_and_nothing_else() {
+    let mut workbook = Workbook::from_bytes(&corpus_bytes("excel/threads.xlsx")).unwrap();
+    let threads = |workbook: &Workbook| {
+        (workbook.sheets())
+            .flat_map(|sheet| sheet.comments().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let (read, before) = (threads(&workbook), parts_of(&workbook));
+    let count = (read.iter())
+        .filter(|comment| comment.kind == CommentKind::Thread)
+        .count();
+    assert!(count > 1);
+    assert_eq!(workbook.repair_threads().unwrap(), count);
+    assert_eq!(threads(&workbook), read);
+    let after = parts_of(&workbook);
+    // The workbook also asks for a calculation, as after any edit.
+    let changed: Vec<&String> = (before.keys())
+        .filter(|name| {
+            ["drawing", "omment", "persons", "sheets/"]
+                .iter()
+                .any(|part| name.contains(part))
+        })
+        .filter(|name| before.get(*name) != after.get(*name))
+        .collect();
+    assert_eq!(changed, ["xl/comments1.xml"]);
+    assert!(!after["xl/comments1.xml"].contains("fwlink"));
+    assert_eq!(after["xl/comments1.xml"].matches("======\n").count(), count);
+}
+
+#[test]
+fn repair_gives_a_thread_its_copy_back_but_not_beside_another_note() {
+    let threads = |cells: [&str; 2]| {
+        let mut workbook = Workbook::new();
+        let name = workbook.sheets().next().unwrap().name().to_owned();
+        let mut ws = workbook.sheet_mut(&name).unwrap();
+        for cell in cells {
+            ws.add_thread(cell, "Jane Doe", "Why?", at(8)).unwrap();
+        }
+        package_parts(&workbook.to_bytes().unwrap())
+    };
+    let mut parts = threads(["B2", "C3"]);
+    let comments = String::from_utf8(parts["xl/comments1.xml"].clone()).unwrap();
+    // B2 has no copy, C3 a note of somebody's.
+    let copy = |cell: &str| {
+        let start = comments.find(&format!("<comment ref=\"{cell}\"")).unwrap();
+        let end = start + comments[start..].find("</comment>").unwrap() + "</comment>".len();
+        comments[start..end].to_owned()
+    };
+    let note = r#"<comment ref="C3" authorId="0" shapeId="0"><text><t>Mine</t></text></comment>"#;
+    let changed = (comments.replace(&copy("B2"), "").replace(&copy("C3"), note)).replacen(
+        "<author>tc={",
+        "<author>Ann {",
+        1,
+    );
+    parts.insert("xl/comments1.xml".to_owned(), changed.into_bytes());
+    let entries: Vec<(&str, &[u8])> = (parts.iter())
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    assert_eq!(workbook.repair_threads().unwrap(), 1);
+    let comments = &parts_of(&workbook)["xl/comments1.xml"];
+    assert_eq!(comments.matches("<comment ").count(), 2, "{comments}");
+    assert!(comments.contains(note));
+    assert!(comments.contains("======\nJane Doe    (2026-12-03 08:00:00)\nWhy?"));
+    assert_eq!(workbook.repair_threads().unwrap(), 0);
+}
+
+#[test]
+fn repair_covers_every_sheet_or_changes_nothing() {
+    let text = "======\nJane Doe    (2026-12-02 09:00:00)\nPrice?";
+    let mut workbook = Workbook::new();
+    workbook.add_sheet("Other").unwrap();
+    let names: Vec<String> = (workbook.sheets())
+        .map(|sheet| sheet.name().to_owned())
+        .collect();
+    for name in &names {
+        let mut ws = workbook.sheet_mut(name).unwrap();
+        ws.add_note("B2", "x", text).unwrap();
+    }
+    let saved = package_parts(&workbook.to_bytes().unwrap());
+    assert_eq!(workbook.repair_threads().unwrap(), 2);
+    let parts = parts_of(&workbook);
+    assert!(parts.contains_key("xl/threadedComments/threadedComment2.xml"));
+    // One person for both.
+    let persons = &parts["xl/persons/person.xml"];
+    assert_eq!(persons.matches("<person ").count(), 1);
+
+    let mut broken = saved;
+    broken.insert("xl/comments2.xml".to_owned(), b"<comments".to_vec());
+    let entries: Vec<(&str, &[u8])> = (broken.iter())
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    let mut workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    let before = parts_of(&workbook);
+    workbook.repair_threads().unwrap_err();
+    assert_eq!(parts_of(&workbook), before);
 }
 
 #[test]

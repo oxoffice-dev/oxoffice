@@ -1,13 +1,14 @@
 //! `comment`: write a note or a comment thread (piece 6 of #724), and the
 //! entries of the edit map that do the same.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use oxoffice_cli_support::ensure_output_paths_allowed;
 use oxoffice_xlsx::{DateTime, DateValue, WorksheetMut};
 use serde_json::{Map, Value, json};
 
 use crate::layout::edit_sheet;
-use crate::{OutputArgs, Result};
+use crate::{Output, OutputArgs, Result};
 
 /// The author a comment has when none is given.
 pub(crate) const DEFAULT_AUTHOR: &str = "oxoffice";
@@ -275,4 +276,13 @@ pub(crate) fn run(
         operation.apply(cell, sheet)?;
         Ok(json!({"action": action, "cell": cell}))
     })
+}
+
+/// `repair-threads FILE`.
+pub(crate) fn repair(file: &Path, output: OutputArgs) -> Result<()> {
+    let output: Output = output.into();
+    ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
+    let mut workbook = crate::open_workbook(file)?;
+    let repaired = workbook.repair_threads()?;
+    output.save(&workbook, "repair-threads", json!({"repaired": repaired}))
 }

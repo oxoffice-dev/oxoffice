@@ -386,6 +386,14 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
+    /// Makes every comment thread one that Excel and Google Sheets both show; the number of threads
+    /// changed.
+    fn repair_threads(&mut self, py: Python<'_>) -> PyResult<usize> {
+        self.inner
+            .repair_threads()
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
     /// Moves a sheet to the 0-based tab position `to` it has once moved.
     fn move_sheet(&mut self, py: Python<'_>, name: &str, to: usize) -> PyResult<()> {
         self.require_sheet(name)?;

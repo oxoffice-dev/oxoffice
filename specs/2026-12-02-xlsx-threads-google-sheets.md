@@ -102,13 +102,23 @@ hangs on the comments (`commentsmeta0`), which nothing would relate to.
 signatures) is kept as it is. Tried both ways on files replaced in place in
 Drive; see Learnings.
 
-**Not done**: converting every Google thread of a workbook at once; matching
-the authors of a thread Google saved with those of an older file.
+**Repair a workbook.** `Workbook::repair_threads` (CLI `xlsx repair-threads`,
+Python `repair_threads`) does for every thread what an answer does for one,
+without changing a comment: the notes Google saved threads in are threads
+again, and the copies that do not say their thread in Google's form are
+written. It returns how many it changed; a second call changes nothing. Not at
+each save: an edit writes only what it was asked to. A thread without a copy
+gets one (Excel drops such a thread); beside a note that is not its copy it
+is left alone. The indexes are read once, so the cost follows the number of
+threads (4,000 in half a second).
+
+**Not done**: matching the authors of a thread Google saved with those of an
+older file.
 
 **What stays a limitation** (`xlsx-threads-google-sheets`): Excel writes its
 notice again at each save, so Google shows `tc={GUID}` after it; Google
 destroys the threads when it saves, so Excel shows notes until oxoffice
-touches them. Google's form has no resolved state: a thread resolved in Excel
+repairs or touches them. Google's form has no resolved state: a thread resolved in Excel
 or by oxoffice is open in Google, and one resolved in Google is left out of
 the file it saves.
 
