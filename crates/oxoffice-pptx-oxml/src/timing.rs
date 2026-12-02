@@ -4,7 +4,7 @@
 //! remains the serialization source so unsupported siblings, attributes, and
 //! relationship-bearing extensions survive byte for byte.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
 use oxoffice_core::OxmlError;
@@ -414,6 +414,117 @@ impl CT_Timing {
         }
         *self = Self::from_fragment(&raw, &inherited)?;
         Ok(())
+    }
+
+    /// Removes what animates the shapes `shape_ids` names, as PowerPoint
+    /// does when they are deleted: every effect whose targets include one of
+    /// them (its text too), every interactive sequence one of them
+    /// triggers, and their build entries; then every time-node list and
+    /// build list left empty, with the node that holds it. Returns how many
+    /// effects and sequences went, and `true` when nothing is left to time,
+    /// so the slide's `p:timing` should go. Other XML is kept byte for byte.
+    pub fn remove_shape_effects(&mut self, shape_ids: &HashSet<u32>) -> Result<(usize, bool)> {
+        let tree = RawTree::parse(&self.raw_xml)?;
+        let nodes = &tree.nodes;
+        // Every pass is linear: a parent comes before its children in
+        // document order, so a backward pass sees the children first.
+        let mut targeted = vec![false; nodes.len()];
+        for index in (0..nodes.len()).rev() {
+            if nodes[index].spid.is_some_and(|id| shape_ids.contains(&id)) {
+                targeted[index] = true;
+            }
+            if targeted[index]
+                && let Some(parent) = nodes[index].parent
+            {
+                targeted[parent] = true;
+            }
+        }
+        let is_build =
+            |name: &str| matches!(name, "bldP" | "bldDgm" | "bldOleChart" | "bldGraphic");
+        let mut removed = vec![false; nodes.len()];
+        let mut covered = vec![false; nodes.len()];
+        let mut count = 0;
+        for (index, node) in nodes.iter().enumerate() {
+            if let Some(parent) = node.parent {
+                covered[index] = covered[parent] || removed[parent];
+            }
+            let doomed = match node.name.as_str() {
+                // An effect: the node whose time node carries a preset class.
+                "par" => {
+                    targeted[index]
+                        && tree
+                            .child(index, "cTn")
+                            .is_some_and(|ctn| nodes[ctn].preset_class)
+                }
+                // An interactive sequence, started by a click on a shape.
+                "seq" => tree.child(index, "cTn").is_some_and(|ctn| {
+                    nodes[ctn].interactive
+                        && tree
+                            .child(ctn, "stCondLst")
+                            .is_some_and(|conditions| targeted[conditions])
+                }),
+                name if is_build(name) => targeted[index],
+                _ => false,
+            };
+            if doomed && !covered[index] {
+                removed[index] = true;
+                if !is_build(&node.name) {
+                    count += 1;
+                }
+            }
+        }
+        // A list may not be empty: one left so goes with what holds it, up
+        // to the whole timing. Backward, so a holder is reached after the
+        // list it holds, and its own list after it.
+        let mut gone = removed.clone();
+        let mut empty = false;
+        for index in (0..nodes.len()).rev() {
+            let node = &nodes[index];
+            if gone[index]
+                || !matches!(node.name.as_str(), "childTnLst" | "tnLst" | "bldLst")
+                || node.children.is_empty()
+                || node.children.iter().any(|child| !gone[*child])
+            {
+                continue;
+            }
+            match node.name.as_str() {
+                "bldLst" => gone[index] = true,
+                "tnLst" => {
+                    gone[index] = true;
+                    empty = true;
+                }
+                _ => {
+                    // childTnLst sits in a cTn, which sits in its par or seq.
+                    let holder = node
+                        .parent
+                        .and_then(|ctn| nodes[ctn].parent)
+                        .ok_or(OxmlError::MissingElement("p:cTn".to_owned()))?;
+                    gone[holder] = true;
+                }
+            }
+        }
+        let removed = gone;
+        if count == 0 && !removed.iter().any(|flag| *flag) {
+            return Ok((0, false));
+        }
+        // The outermost removed elements, in document order.
+        let mut ranges = Vec::new();
+        let mut inside = vec![false; nodes.len()];
+        for (index, node) in nodes.iter().enumerate() {
+            if let Some(parent) = node.parent {
+                inside[index] = inside[parent] || removed[parent];
+            }
+            if removed[index] && !inside[index] {
+                ranges.push(node.range.clone());
+            }
+        }
+        let mut raw = self.raw_xml.clone();
+        for range in ranges.into_iter().rev() {
+            raw.drain(range);
+        }
+        let inherited = NamespaceBindings::from_entries(&self.inherited_namespaces);
+        *self = Self::from_fragment(&raw, &inherited)?;
+        Ok((count, empty))
     }
 
     /// Returns whether one parsed common-node condition contains a target element.
@@ -4537,4 +4648,86 @@ fn out_of_order(name: &str) -> OxmlError {
 
 fn local_name(name: &[u8]) -> &[u8] {
     name.rsplit(|byte| *byte == b':').next().unwrap_or(name)
+}
+
+/// The elements of a timing fragment with their byte ranges, for removals
+/// that keep every other byte.
+struct RawTree {
+    nodes: Vec<RawNode>,
+}
+
+struct RawNode {
+    /// Local name.
+    name: String,
+    range: std::ops::Range<usize>,
+    parent: Option<usize>,
+    children: Vec<usize>,
+    /// The shape an `spid` attribute names.
+    spid: Option<u32>,
+    /// A `cTn` with a `presetClass`: the time node of one effect.
+    preset_class: bool,
+    /// A `cTn` of node type `interactiveSeq`.
+    interactive: bool,
+}
+
+impl RawTree {
+    fn parse(xml: &[u8]) -> Result<Self> {
+        let mut reader = Reader::from_reader(xml);
+        let mut buffer = Vec::new();
+        let mut nodes: Vec<RawNode> = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        loop {
+            let before = reader.buffer_position() as usize;
+            let event = reader.read_event_into(&mut buffer)?;
+            let after = reader.buffer_position() as usize;
+            let empty = matches!(event, Event::Empty(_));
+            match event {
+                Event::Start(start) | Event::Empty(start) => {
+                    let attributes = all_attributes(&start)?;
+                    let attribute = |wanted: &str| {
+                        attributes
+                            .iter()
+                            .find(|(name, _)| name.rsplit(':').next() == Some(wanted))
+                            .map(|(_, value)| value.trim())
+                    };
+                    let index = nodes.len();
+                    let parent = open.last().copied();
+                    nodes.push(RawNode {
+                        name: String::from_utf8_lossy(local_name(start.name().as_ref()))
+                            .into_owned(),
+                        range: before..after,
+                        parent,
+                        children: Vec::new(),
+                        spid: attribute("spid").and_then(|value| value.parse().ok()),
+                        preset_class: attribute("presetClass").is_some(),
+                        interactive: attribute("nodeType") == Some("interactiveSeq"),
+                    });
+                    if let Some(parent) = parent {
+                        nodes[parent].children.push(index);
+                    }
+                    if !empty {
+                        open.push(index);
+                    }
+                }
+                Event::End(_) => {
+                    let index = open
+                        .pop()
+                        .ok_or(OxmlError::MissingElement("p:timing".to_owned()))?;
+                    nodes[index].range.end = after;
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+            buffer.clear();
+        }
+        Ok(Self { nodes })
+    }
+
+    fn child(&self, index: usize, name: &str) -> Option<usize> {
+        self.nodes[index]
+            .children
+            .iter()
+            .copied()
+            .find(|child| self.nodes[*child].name == name)
+    }
 }

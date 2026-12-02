@@ -66,9 +66,10 @@ impl Presentation {
     /// Removes one immediate slide child and the package parts only it used.
     ///
     /// Connectors attached to a removed shape are detached, as PowerPoint does
-    /// on delete. The media timing a removed media picture owns goes with it.
-    /// A shape that other slide animations still target is rejected without
-    /// any change.
+    /// on delete. The media timing a removed media picture owns goes with it,
+    /// and so do the effects that animate the shape or its members, the
+    /// interactive sequences it triggers and their build entries. A shape
+    /// the timing still names in another way is rejected without any change.
     pub fn remove_shape(&mut self, slide_index: usize, shape_index: usize) -> Result<()> {
         self.remove_shape_at(ShapeOwner::Slide(slide_index), shape_index)
     }
@@ -127,23 +128,32 @@ impl Presentation {
                     .timing
             }
         };
-        if let Some(timing) = timing {
+        if let Some(slide_timing) = timing.as_mut() {
             for media_id in media_ids {
-                timing
+                slide_timing
                     .remove_media(media_id)
                     .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?;
             }
-            if let Some(animated) = removed_ids
+            // As PowerPoint does, the effects that animate a removed shape go
+            // with it, and a timing left with nothing to time goes too.
+            let (_, empty) = slide_timing
+                .remove_shape_effects(&removed_ids)
+                .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?;
+            if empty {
+                *timing = None;
+            }
+        }
+        if let Some(timing) = timing.as_ref()
+            && let Some(animated) = removed_ids
                 .iter()
                 .copied()
                 .filter(|id| timing.references_shape(*id))
                 .min()
-            {
-                return Err(invalid_shape_mutation(
-                    OPERATION,
-                    format!("slide animations still target shape id {animated}"),
-                ));
-            }
+        {
+            return Err(invalid_shape_mutation(
+                OPERATION,
+                format!("slide animations still target shape id {animated}"),
+            ));
         }
         detach_connectors(
             &mut staged.owner_data_mut(owner)?.shape_tree.children,

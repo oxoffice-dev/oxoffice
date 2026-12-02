@@ -1830,3 +1830,135 @@ fn an_empty_element_written_with_an_end_tag_keeps_it_across_a_shape_edit() {
         assert!(slide.contains(expected), "{to}: {slide}");
     }
 }
+
+// ---- Removing an animated shape ----
+// PowerPoint deletes a shape's animation effects with the shape.
+
+/// One click effect (an entrance) on shape `spid`, with time node ids from `id`.
+fn entrance(spid: u32, id: u32) -> String {
+    format!(
+        "<p:par><p:cTn id=\"{id}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst>\
+         <p:childTnLst><p:par><p:cTn id=\"{}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst>\
+         <p:childTnLst><p:par><p:cTn id=\"{}\" presetID=\"1\" presetClass=\"entr\" presetSubtype=\"0\" \
+         fill=\"hold\" nodeType=\"clickEffect\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>\
+         <p:set><p:cBhvr><p:cTn id=\"{}\" dur=\"1\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/>\
+         </p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl><p:attrNameLst><p:attrName>\
+         style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val=\"visible\"/></p:to>\
+         </p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>",
+        id + 1,
+        id + 2,
+        id + 3
+    )
+}
+
+/// A slide with two text boxes, each with its own click entrance and build
+/// entry, the way PowerPoint saves them.
+fn deck_with_two_animated_boxes() -> (Presentation, [u32; 2]) {
+    let mut prs = new_deck();
+    prs.add_slide(6).unwrap();
+    for top in [IN, 3 * IN] {
+        prs.slide_mut(0)
+            .unwrap()
+            .add_textbox(Emu(IN), Emu(top), Emu(4 * IN), Emu(IN))
+            .unwrap()
+            .set_text("animated")
+            .unwrap();
+    }
+    let ids = [0, 1].map(|k| {
+        prs.slide(0)
+            .unwrap()
+            .shape(k)
+            .unwrap()
+            .non_visual_id()
+            .unwrap()
+    });
+    let timing = format!(
+        "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" restart=\"never\" nodeType=\"tmRoot\">\
+         <p:childTnLst><p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" \
+         nodeType=\"mainSeq\"><p:childTnLst>{}{}</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" \
+         delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond \
+         evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>\
+         </p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst><p:bldP spid=\"{}\" grpId=\"0\"/><p:bldP \
+         spid=\"{}\" grpId=\"0\"/></p:bldLst></p:timing>",
+        entrance(ids[0], 3),
+        entrance(ids[1], 7),
+        ids[0],
+        ids[1]
+    );
+    let mut package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    let part = "/ppt/slides/slide1.xml";
+    let xml = String::from_utf8(package.get_part(part).unwrap().to_vec()).unwrap();
+    let xml = xml.replacen("</p:sld>", &format!("{timing}</p:sld>"), 1);
+    package.set_part(part, xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    (Presentation::from_bytes(&out.into_inner()).unwrap(), ids)
+}
+
+#[test]
+fn removing_an_animated_shape_removes_its_effects_and_keeps_the_others() {
+    let (mut prs, ids) = deck_with_two_animated_boxes();
+    prs.remove_shape(0, 0)
+        .expect("an animated shape is removed");
+    let slide = saved_part(&prs, "/ppt/slides/slide1.xml");
+    assert!(!slide.contains(&format!("spid=\"{}\"", ids[0])), "{slide}");
+    assert_eq!(
+        slide.matches(&format!("spid=\"{}\"", ids[1])).count(),
+        2,
+        "{slide}"
+    );
+    assert_eq!(slide.matches("presetClass=").count(), 1, "{slide}");
+    assert!(reopen(&prs).validate().is_empty());
+
+    prs.remove_shape(0, 0)
+        .expect("the last animated shape is removed");
+    let slide = saved_part(&prs, "/ppt/slides/slide1.xml");
+    assert!(
+        !slide.contains("<p:timing"),
+        "nothing is left to time: {slide}"
+    );
+    assert!(reopen(&prs).validate().is_empty());
+}
+
+/// A click on shape 2 that starts an emphasis of shape 3 (an interactive
+/// sequence), next to a main-sequence entrance of shape 3: removing shape 2
+/// takes its trigger away, the entrance of shape 3 stays.
+#[test]
+fn removing_a_trigger_shape_removes_the_sequence_it_starts() {
+    use std::collections::HashSet;
+
+    use oxoffice_pptx_oxml::timing::CT_Timing;
+
+    let interactive = format!(
+        "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"20\" restart=\"whenNotActive\" fill=\"hold\" \
+         evtFilter=\"cancelBubble\" nodeType=\"interactiveSeq\"><p:stCondLst><p:cond evt=\"onClick\" \
+         delay=\"0\"><p:tgtEl><p:spTgt spid=\"2\"/></p:tgtEl></p:cond></p:stCondLst><p:endSync \
+         evt=\"end\" delay=\"0\"><p:rtn val=\"all\"/></p:endSync><p:childTnLst>{}</p:childTnLst></p:cTn>\
+         <p:nextCondLst><p:cond evt=\"onClick\" delay=\"0\"><p:tgtEl><p:spTgt spid=\"2\"/></p:tgtEl>\
+         </p:cond></p:nextCondLst></p:seq>",
+        entrance(3, 21)
+    );
+    let xml = format!(
+        "<p:timing xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:tnLst><p:par>\
+         <p:cTn id=\"1\" dur=\"indefinite\" restart=\"never\" nodeType=\"tmRoot\"><p:childTnLst><p:seq \
+         concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\">\
+         <p:childTnLst>{}</p:childTnLst></p:cTn></p:seq>{interactive}</p:childTnLst></p:cTn></p:par>\
+         </p:tnLst><p:bldLst><p:bldP spid=\"3\" grpId=\"0\"/></p:bldLst></p:timing>",
+        entrance(3, 3)
+    );
+    let mut timing = CT_Timing::from_xml(xml.as_bytes()).unwrap();
+    let (removed, empty) = timing.remove_shape_effects(&HashSet::from([2])).unwrap();
+    assert_eq!((removed, empty), (1, false));
+    let raw = String::from_utf8(timing.to_xml()).unwrap();
+    assert!(
+        !raw.contains("interactiveSeq") && !raw.contains("spid=\"2\""),
+        "{raw}"
+    );
+    assert!(
+        raw.contains("nodeType=\"mainSeq\"") && raw.contains("<p:bldP spid=\"3\""),
+        "{raw}"
+    );
+
+    let (removed, empty) = timing.remove_shape_effects(&HashSet::from([3])).unwrap();
+    assert_eq!((removed, empty), (1, true));
+}
