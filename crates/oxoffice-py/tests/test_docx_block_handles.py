@@ -915,19 +915,22 @@ FIELD_START = (
 FIELD_END = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
 FIELD_BEGINS = p("see ", *FIELD_START, "1")
 FIELD_ENDS = p("2", FIELD_END, " tail")
-FIELD_PARAGRAPHS = {"simple field": (1, "fldSimple"), "field begins": (2, 'fldCharType="begin"'),
-                    "field ends": (3, 'fldCharType="end"')}
+# The paragraphs of the cell between p0 and pz, the one edited and the field it holds. None comes after another field,
+# which would put it at another place than its ordinal.
+FIELD_PARAGRAPHS = {"simple field": ([p("page ", FIELD)], 0, "fldSimple"),
+                    "field begins": ([FIELD_BEGINS, FIELD_ENDS], 0, 'fldCharType="begin"'),
+                    "field ends": ([FIELD_BEGINS, FIELD_ENDS], 1, 'fldCharType="end"')}
 
 
 @pytest.mark.parametrize("edit", ["Paragraph.alignment", "Run.bold"])
 @pytest.mark.parametrize("place", sorted(FIELD_PARAGRAPHS))
 def test_a_property_edit_of_a_cell_paragraph_holding_a_field_keeps_the_field_and_every_handle(place, edit):
     """A property edit of a cell paragraph holding a field, or one half of a field that spans two paragraphs, keeps the
-    story items the paragraph yields: a paragraph after none of them takes the local route of a cell paragraph."""
-    cell = p("p0") + p("page ", FIELD) + FIELD_BEGINS + FIELD_ENDS + p("p4")
-    doc = document(table(cell, p("other")) + p("last"))
+    story items the paragraph yields: it takes the local route of a cell paragraph."""
+    held, edited, field = FIELD_PARAGRAPHS[place]
+    doc = document(table(p("p0") + "".join(held) + p("pz"), p("other")) + p("last"))
     apply, applied = PROPERTY_EDITS[edit]
-    index, field = FIELD_PARAGRAPHS[place]
+    index = 1 + edited
     paragraphs = doc.tables[0].cell(0, 0).paragraphs
     texts = [paragraph.text for paragraph in paragraphs]
     runs = [paragraph.runs[0] for paragraph in paragraphs]
@@ -939,11 +942,11 @@ def test_a_property_edit_of_a_cell_paragraph_holding_a_field_keeps_the_field_and
     assert [run.text for run in runs] == run_texts
     assert [paragraph.text for paragraph in paragraphs] == texts
     runs[index].italic = True
-    paragraphs[4].text = "p4 edited"
+    paragraphs[-1].text = "pz edited"
     doc.tables[0].cell(0, 1).text = "next"
     reopened = oxdocx.Document.from_bytes(doc.to_bytes()).tables[0]
     cell = reopened.cell(0, 0).paragraphs
-    assert [paragraph.text for paragraph in cell] == texts[:4] + ["p4 edited"]
+    assert [paragraph.text for paragraph in cell] == texts[:-1] + ["pz edited"]
     assert applied(cell[index]) and cell[index].runs[0].italic is True and field in cell[index].xml
     assert reopened.cell(0, 1).text == "next"
 
