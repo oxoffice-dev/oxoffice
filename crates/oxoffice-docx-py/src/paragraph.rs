@@ -1275,13 +1275,16 @@ impl PyParagraph {
             .map(crate::formatting::alignment_from_int)
             .transpose()?;
         let mut document = self.document.borrow_mut(py);
-        location
-            .edit(&mut document.inner, |paragraph| {
+        crate::formatting::edit_paragraph_properties(
+            py,
+            &mut document,
+            &location,
+            "Paragraph.alignment",
+            |paragraph| {
                 paragraph.set_alignment_value(value);
                 Ok(())
-            })
-            .map_err(|error| crate::docx_to_pyerr(py, error))?;
-        Ok(())
+            },
+        )
     }
 
     fn add_run(&self, py: Python<'_>, text: &str) -> PyResult<Py<PyRun>> {

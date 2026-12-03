@@ -298,6 +298,7 @@ impl FontSnapshot {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum FontUpdate<'a> {
     Name(Option<&'a str>),
     Size(Option<f64>),
@@ -494,12 +495,36 @@ pub(crate) fn apply_run_update(
     update: FontUpdate<'_>,
 ) -> PyResult<()> {
     let mut document = document.borrow_mut(py);
+    edit_paragraph_properties(py, &mut document, &location, "Font", |paragraph| {
+        let mut result = Ok(());
+        paragraph.edit_run(run_path, |run| result = update.clone().apply(run))?;
+        result
+    })
+}
+
+/// Apply `edit`, a property edit of the paragraph at `location` or of one of
+/// its runs, which moves no content: every handle stays. A direct paragraph
+/// of a direct body table cell takes the local cell route, which keeps the
+/// cached table in step with the document, so the next edit of a cell stays
+/// as cheap as the cell instead of reading the whole table again. Any other
+/// paragraph, and a cell that route does not take (tracked changes, content
+/// controls, nested content), is edited where it lives.
+pub(crate) fn edit_paragraph_properties<T>(
+    py: Python<'_>,
+    document: &mut PyDocument,
+    location: &ParagraphLocation,
+    operation: &'static str,
+    edit: impl Fn(&mut oxoffice_docx::Paragraph<'_>) -> oxoffice_docx::Result<T>,
+) -> PyResult<T> {
+    if let ParagraphLocation::Cell { .. } = location
+        && let Ok(native) = document.paragraph_route(location, None)
+        && let Some(value) =
+            document.try_local_cell_paragraph_edit(py, &native, operation, None, &edit)?
+    {
+        return Ok(value);
+    }
     location
-        .edit(&mut document.inner, |paragraph| {
-            let mut result = Ok(());
-            paragraph.edit_run(run_path, |run| result = update.apply(run))?;
-            result
-        })
+        .edit(&mut document.inner, edit)
         .map_err(|error| crate::docx_to_pyerr(py, error))
 }
 
@@ -1001,6 +1026,7 @@ impl ParagraphSnapshot {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum ParagraphUpdate {
     Style(Option<String>),
     Numbering(Option<(u32, u32)>),
@@ -1332,9 +1358,13 @@ pub(crate) fn apply_paragraph_update(
             crate::document::WordPublication::ParagraphText(native),
         );
     }
-    location
-        .edit(&mut document.inner, |paragraph| update.apply(paragraph))
-        .map_err(|error| crate::docx_to_pyerr(py, error))
+    edit_paragraph_properties(
+        py,
+        &mut document,
+        &location,
+        "ParagraphFormat",
+        |paragraph| update.clone().apply(paragraph),
+    )
 }
 
 #[pymethods]

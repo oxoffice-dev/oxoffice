@@ -687,6 +687,57 @@ def test_a_cell_paragraph_edit_on_the_local_cell_route_keeps_the_runs_elsewhere(
     check(doc, handles, [], [])
 
 
+PROPERTY_EDITS = {
+    "Font.size": (lambda paragraph: setattr(paragraph.runs[0].font, "size", oxdocx.Pt(8)),
+                  lambda paragraph: paragraph.runs[0].font.size == oxdocx.Pt(8)),
+    "Run.bold": (lambda paragraph: setattr(paragraph.runs[0], "bold", True),
+                 lambda paragraph: paragraph.runs[0].bold is True),
+    "ParagraphFormat.space_after": (lambda paragraph: setattr(paragraph.paragraph_format, "space_after", oxdocx.Pt(2)),
+                                    lambda paragraph: paragraph.paragraph_format.space_after == oxdocx.Pt(2)),
+    "Paragraph.alignment": (lambda paragraph: setattr(paragraph, "alignment", oxdocx.WD_ALIGN_PARAGRAPH.CENTER),
+                            lambda paragraph: paragraph.alignment == oxdocx.WD_ALIGN_PARAGRAPH.CENTER),
+}
+
+
+@LOCAL
+@pytest.mark.parametrize("edit", sorted(PROPERTY_EDITS))
+def test_a_cell_paragraph_or_run_property_edit_on_the_local_cell_route_keeps_every_handle(kind, edit):
+    doc = plain_table_document(kind)
+    apply, applied = PROPERTY_EDITS[edit]
+    paragraph = doc.tables[0].cell(0, 0).paragraphs[0]
+    run, font = paragraph.runs[0], paragraph.runs[0].font
+    other = doc.tables[0].cell(0, 1).paragraphs[0].runs[0]
+    first = doc.paragraphs[0].runs[0]
+
+    apply(paragraph)
+
+    assert applied(doc.tables[0].cell(0, 0).paragraphs[0])
+    assert applied(paragraph)
+    assert (run.text, other.text, first.text) == ("cell", "other", "first")
+    # The handles taken before the edit still edit their own element, and the next cell edit takes the local route.
+    font.italic = True
+    run.text = "edited"
+    doc.tables[0].cell(0, 1).text = "next"
+    reopened = oxdocx.Document.from_bytes(doc.to_bytes())
+    cell = reopened.tables[0].cell(0, 0).paragraphs[0]
+    assert applied(cell)
+    assert (cell.runs[0].text, cell.runs[0].italic) == ("edited", True)
+    assert reopened.tables[0].cell(0, 1).text == "next"
+
+
+@pytest.mark.parametrize("edit", ["Font.size", "Run.bold"])
+def test_a_cell_run_property_edit_under_tracked_changes_writes_its_revision(edit):
+    doc = plain_table_document("new")
+    doc.track_changes("Reviewer", timestamp="2026-10-01T12:00:00Z")
+    apply, applied = PROPERTY_EDITS[edit]
+
+    apply(doc.tables[0].cell(0, 0).paragraphs[0])
+
+    paragraph = oxdocx.Document.from_bytes(doc.to_bytes()).tables[0].cell(0, 0).paragraphs[0]
+    assert applied(paragraph)
+    assert "<w:rPrChange" in paragraph.runs[0].xml
+
+
 @LOCAL
 def test_setting_the_text_a_cell_paragraph_already_has_on_the_local_cell_route_keeps_every_handle(kind):
     doc = plain_table_document(kind)
