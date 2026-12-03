@@ -582,6 +582,17 @@ fn tail_sheet(edit: impl FnOnce(&mut oxoffice_xlsx::WorksheetMut<'_>)) -> Workbo
     })
 }
 
+/// A sheet with values in A1:A8 and only what `edit` adds.
+fn plain_sheet(edit: impl FnOnce(&mut oxoffice_xlsx::WorksheetMut<'_>)) -> Workbook {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    for row in 1..=8 {
+        sheet.set_value(&format!("A{row}"), "r").unwrap();
+    }
+    edit(&mut sheet);
+    Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap()
+}
+
 /// Row 10 bold and column H filled: the cell they share is written, bold
 /// and filled.
 fn styled_row_and_column() -> Workbook {
@@ -844,9 +855,41 @@ fn the_form_is_compared_resolved_grouped_and_with_the_rows_aligned() {
             ],
         ),
         (
-            "the last value cleared, no form below to tell: in place",
-            base(),
-            form_sheet(|s| s.clear("A8", Clear::Contents).unwrap()),
+            "rules alone below the values move with the last value row deleted",
+            plain_sheet(|s| {
+                s.set_validation("D10:D12", list("x")).unwrap();
+                s.add_conditional_format("E10:E12", greater_than("5"), bold())
+                    .unwrap();
+            }),
+            plain_sheet(|s| {
+                s.set_validation("D10:D12", list("x")).unwrap();
+                s.add_conditional_format("E10:E12", greater_than("5"), bold())
+                    .unwrap();
+                s.delete_rows("8").unwrap();
+            }),
+            vec![],
+        ),
+        (
+            "a note below tells the last value row deleted from a row that changed",
+            plain_sheet(|s| {
+                s.add_note("F11", "QA", "below").unwrap();
+                s.set_row_height("12", 30.0).unwrap();
+            }),
+            plain_sheet(|s| {
+                s.add_note("F11", "QA", "below").unwrap();
+                s.set_row_height("12", 30.0).unwrap();
+                s.delete_rows("8").unwrap();
+                s.set_row_height("11", 40.0).unwrap();
+            }),
+            vec!["row changed 11 height 30.0 -> 40.0"],
+        ),
+        (
+            "the last value cleared, nothing below to tell: in place",
+            plain_sheet(|s| s.set_row_height("8", 20.0).unwrap()),
+            plain_sheet(|s| {
+                s.set_row_height("8", 20.0).unwrap();
+                s.clear("A8", Clear::Contents).unwrap();
+            }),
             vec![],
         ),
         (

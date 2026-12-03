@@ -198,8 +198,8 @@ fn cells_by_row(sheet: Worksheet<'_>) -> Result<Cells> {
 /// value row, the value alignment says. Below it, the rows moved as much as
 /// the alignment's operations moved them (the last value rows were edited
 /// in place: typed, cleared) or as much as the end of the values moved (they
-/// were inserted or deleted): the values cannot tell, so the form of the
-/// rows below decides, the alignment's reading on a tie.
+/// were inserted or deleted): the values cannot tell, so the form below
+/// votes ([`form_votes`]), the alignment's reading winning a tie.
 struct Rows<'a> {
     alignment: &'a Alignment,
     /// How far the rows below the values moved.
@@ -216,12 +216,9 @@ struct Rows<'a> {
 }
 
 impl<'a> Rows<'a> {
-    fn new(
-        alignment: &'a Alignment,
-        sides: (&Side<'_>, &Side<'_>),
-        cells: (&Cells, &Cells),
-        styles: &mut Styles,
-    ) -> Self {
+    /// `votes(shift, op)`: how much of the form below the values finds
+    /// itself again `shift` rows away, the rules read with `op` as well.
+    fn new(alignment: &'a Alignment, mut votes: impl FnMut(i64, Option<RowOp>) -> usize) -> Self {
         let old_end = alignment.to_new.len() as i64;
         let moved = alignment.inserted_rows.len() as i64 - old_end;
         let in_place: i64 = alignment
@@ -237,18 +234,20 @@ impl<'a> Rows<'a> {
             op: None,
             old_rows: HashMap::new(),
         };
-        if moved != in_place && agreeing(sides, cells, styles, old_end, moved, in_place) {
+        if moved != in_place {
             let count = (moved - in_place).unsigned_abs() as u32;
-            if moved < in_place {
+            let (deleted, inserted, op) = if moved < in_place {
                 let first = old_end as u32 - count;
-                rows.deleted = (first, count);
-                rows.op = Some((false, (i64::from(first) + in_place) as u32, count));
+                let at = (i64::from(first) + in_place) as u32;
+                ((first, count), (0, 0), (false, at, count))
             } else {
                 let first = (old_end + moved) as u32 - count;
-                rows.inserted = (first, count);
-                rows.op = Some((true, first, count));
+                ((0, 0), (first, count), (true, first, count))
+            };
+            if votes(moved, Some(op)) > votes(in_place, None) {
+                (rows.deleted, rows.inserted, rows.op) = (deleted, inserted, Some(op));
+                rows.shift = moved;
             }
-            rows.shift = moved;
         }
         rows.old_rows = (0..old_end as u32)
             .filter_map(|old| Some((rows.new_row(old)?, old)))
@@ -288,33 +287,82 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// Whether more of the old rows below the values that have a form find
-/// the same form `moved` rows away than `in_place` rows away.
-fn agreeing(
-    sides: (&Side<'_>, &Side<'_>),
-    cells: (&Cells, &Cells),
+/// The votes of the form below the old sheet's last value row (`old_end`)
+/// for a reading of the rows there: `shift` rows away, the rules read with
+/// the row operations and `op`. A row with a form (size, state, outline,
+/// own style, cell styles) votes when the new row there has the same, a
+/// note when the new sheet has one at that cell, a validation or a
+/// conditional format when the new sheet has the same rule on that range.
+fn form_votes(
+    (before, after): (&Side<'_>, &Side<'_>),
+    (old_cells, new_cells): (&Cells, &Cells),
+    (old_notes, new_notes): (&Boxes, &Boxes),
+    (old, new): (Worksheet<'_>, Worksheet<'_>),
+    row_ops: &[(String, RowOp)],
+    old_end: u32,
     styles: &mut Styles,
-    old_end: i64,
-    moved: i64,
-    in_place: i64,
-) -> bool {
-    let below: BTreeSet<u32> = sides
-        .0
+) -> impl FnMut(i64, Option<RowOp>) -> usize {
+    let below: BTreeSet<u32> = before
         .rows
-        .range(old_end as u32..)
+        .range(old_end..)
         .map(|(row, _)| *row)
-        .chain(cells.0.range(old_end as u32..).map(|(row, _)| *row))
+        .chain(old_cells.range(old_end..).map(|(row, _)| *row))
         .collect();
-    let mut count = |shift: i64| {
-        below
+    let mut new_rules: HashMap<String, usize> = HashMap::new();
+    for key in rule_keys(new, None) {
+        *new_rules.entry(key).or_default() += 1;
+    }
+    move |shift, op| {
+        let at = |row: u32| u32::try_from(i64::from(row) + shift).ok();
+        let sides = (before, after);
+        let rows = below
             .iter()
             .filter(|&&row| {
-                u32::try_from(i64::from(row) + shift)
-                    .is_ok_and(|now| same_row(sides, cells, styles, (row, now)))
+                at(row)
+                    .is_some_and(|now| same_row(sides, (old_cells, new_cells), styles, (row, now)))
             })
-            .count()
-    };
-    count(moved) > count(in_place)
+            .count();
+        let notes = old_notes
+            .range((old_end, 0)..)
+            .filter(|((row, column), _)| {
+                at(*row).is_some_and(|now| new_notes.contains_key(&(now, *column)))
+            })
+            .count();
+        let mut ops = row_ops.to_vec();
+        ops.extend(op.map(|op| (old.name().to_owned(), op)));
+        let mut unmatched = new_rules.clone();
+        let rules = rule_keys(old, Some((old.name(), &ops)))
+            .into_iter()
+            .filter(|key| {
+                unmatched.get_mut(key).is_some_and(|left| {
+                    *left > 0 && {
+                        *left -= 1;
+                        true
+                    }
+                })
+            })
+            .count();
+        rows + notes + rules
+    }
+}
+
+/// The validations and conditional formats of a sheet by the key they are
+/// matched on first (range and rule), the old ones read with `at_old`.
+fn rule_keys(sheet: Worksheet<'_>, at_old: Option<(&str, &[(String, RowOp)])>) -> Vec<String> {
+    let mut keys: Vec<String> = sheet
+        .validations()
+        .iter()
+        .filter_map(|rule| validation(rule, at_old))
+        .map(|item| format!("v{}", item.same_rule()))
+        .collect();
+    keys.extend(
+        sheet
+            .conditional_formats()
+            .iter()
+            .filter_map(|format| conditional_format(format, at_old))
+            .map(|item| format!("c{}", item.same_rule())),
+    );
+    keys
 }
 
 /// Whether an old row and a new one have the same form: size, state,
@@ -373,8 +421,18 @@ pub(crate) fn form_changes(
 ) -> Result<()> {
     let (before, after) = (Side::read(old)?, Side::read(new)?);
     let (old_cells, new_cells) = (cells_by_row(old)?, cells_by_row(new)?);
+    let (old_notes, new_notes) = (note_boxes(old)?, note_boxes(new)?);
     let sides = (&before, &after);
-    let rows = Rows::new(alignment, sides, (&old_cells, &new_cells), styles);
+    let votes = form_votes(
+        sides,
+        (&old_cells, &new_cells),
+        (&old_notes, &new_notes),
+        (old, new),
+        row_ops,
+        alignment.to_new.len() as u32,
+        styles,
+    );
+    let rows = Rows::new(alignment, votes);
     let mut found: Vec<(FormPart, FormChangeKind, Option<String>, Changes)> = Vec::new();
     let changed = FormChangeKind::Changed;
 
@@ -467,7 +525,7 @@ pub(crate) fn form_changes(
         }
     }
 
-    for (cell, changes) in note_changes(old, new, &rows)? {
+    for (cell, changes) in note_changes((&old_notes, &new_notes), &rows) {
         found.push((FormPart::Note, changed, Some(cell), changes));
     }
 
@@ -633,14 +691,9 @@ fn cell_style_changes(
 
 /// The boxes of the notes both versions have that differ, by the cell in
 /// the new sheet.
-fn note_changes(
-    old: Worksheet<'_>,
-    new: Worksheet<'_>,
-    rows: &Rows<'_>,
-) -> Result<Vec<(String, Changes)>> {
-    let (before, after) = (note_boxes(old)?, note_boxes(new)?);
+fn note_changes((before, after): (&Boxes, &Boxes), rows: &Rows<'_>) -> Vec<(String, Changes)> {
     let mut found = Vec::new();
-    for ((row, column), a) in &before {
+    for ((row, column), a) in before {
         let Some(now) = rows.new_row(*row) else {
             continue;
         };
@@ -676,7 +729,7 @@ fn note_changes(
             found.push((CellRef::new(now, *column).to_string(), changes));
         }
     }
-    Ok(found)
+    found
 }
 
 /// A width or a height to the hundredth.
@@ -822,6 +875,11 @@ impl Item {
         serde_json::to_string(&self.compared).expect("JSON of strings and numbers")
     }
 
+    /// The key of the same range and rule.
+    fn same_rule(&self) -> String {
+        format!("{}\u{0}{}", self.key, self.compared_text())
+    }
+
     /// The keys an added or removed rule lists: its kind, and those not at
     /// their neutral value.
     fn listed(&self) -> BTreeMap<String, Json> {
@@ -905,7 +963,7 @@ fn rule_changes(
     before: Vec<Item>,
     after: Vec<Item>,
 ) -> Vec<(FormChangeKind, String, Changes)> {
-    let same_rule = |item: &Item| format!("{}\u{0}{}", item.key, item.compared_text());
+    let same_rule = Item::same_rule;
     let same_range = |item: &Item| match part {
         FormPart::ConditionalFormat => {
             format!(
@@ -989,9 +1047,12 @@ struct NoteBox {
     anchor: Option<[i64; 8]>,
 }
 
+/// The note boxes of a sheet by the row and column of their cell.
+type Boxes = BTreeMap<(u32, u32), NoteBox>;
+
 /// The boxes of the sheet's notes (and of the copies of its threads), by
 /// cell.
-fn note_boxes(sheet: Worksheet<'_>) -> Result<BTreeMap<(u32, u32), NoteBox>> {
+fn note_boxes(sheet: Worksheet<'_>) -> Result<Boxes> {
     let workbook = sheet.workbook;
     let mut boxes = BTreeMap::new();
     for part in related_parts(&workbook.package, &sheet.entry().part, VML_REL) {

@@ -65,10 +65,15 @@ form, so they keep a tool of their own that reads everything again through
 - Below the last value row the values cannot tell an edit in place from a
   structural one: the alignment pairs the last rows in place (a row cleared
   or typed), while deleting or inserting the last value rows moves the rows
-  below by the change of the value extent. Both shifts are tried on the old
-  rows below the values that have a form (size, state, outline, own style,
-  cell styles); the one under which more of them find the same form in the
-  new sheet wins, the alignment's on a tie. When the extent's change wins,
+  below by the change of the value extent. The form of the old sheet below
+  the values votes for one of the two shifts: a row with a form (size,
+  state, outline, own style, cell styles) when the new row that far away has
+  the same, a note when the new sheet has one at that cell, a validation or
+  a conditional format when the new sheet has the same rule on its range
+  read with that shift. The shift with more votes wins, the alignment's on
+  a tie. When nothing else below votes, a single formatted row below that
+  also changed is such a tie: its change shows, read in place (two row
+  lines, its old place and its new one). When the extent's change wins,
   the last value rows are the deleted (or inserted) ones, and that
   operation is added to the row operations the old ranges and formulas of
   the rules are read with. The value diff is unchanged.
@@ -133,14 +138,17 @@ conditional format changed and extended, a rule formula spelled another
 way, an unwritten cell under a styled row and column, a default height and
 a row that writes none, note box resized, note box without size or anchor,
 inserted row, the last value row deleted, a row inserted with the last
-deleted, a value row inserted at the end, the last value cleared), one CLI
+deleted, a value row inserted at the end, rules alone below the last value
+row deleted, a note below with a row that changed, the last value cleared
+with nothing below), one CLI
 test (the text, the JSON, `--exit-code` with and without `--form`) and one
 Python test. Mutation checks: comparing by `cellXfs` index, dropping the
 alignment, dropping the rectangles, dropping the moved-rule pass, dropping
 the messages, the column's style before the row's, no formula key, sizes
 compared when neither side writes one, note sizes and anchors compared when
-one side has none, the tail always in place and the form left out of
-`Summary::total` each fail their case.
+one side has none, the tail always in place, a tie to the extent, rules or
+notes left out of the vote and the form left out of `Summary::total` each
+fail their case.
 
 ## Links
 
