@@ -52,6 +52,6 @@ own, inherited, then a restyle), one Python test, one CLI assertion.
 
 ## Links
 
-- Pull request: see the one that adds this spec.
+- #903, this change.
 - `specs/2026-12-03-xlsx-stored-default-column-width.md`, the same field
   report.
