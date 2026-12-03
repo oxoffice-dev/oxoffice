@@ -922,13 +922,20 @@ FIELD_PARAGRAPHS = {"simple field": ([p("page ", FIELD)], 0, "fldSimple"),
                     "field ends": ([FIELD_BEGINS, FIELD_ENDS], 1, 'fldCharType="end"')}
 
 
+# A cell's properties are a story item of the cell of their own, before its paragraphs.
+CELL_PROPERTIES = pytest.mark.parametrize(
+    "properties", ["", '<w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>'], ids=["bare cell", "cell properties"]
+)
+
+
+@CELL_PROPERTIES
 @pytest.mark.parametrize("edit", ["Paragraph.alignment", "Run.bold"])
 @pytest.mark.parametrize("place", sorted(FIELD_PARAGRAPHS))
-def test_a_property_edit_of_a_cell_paragraph_holding_a_field_keeps_the_field_and_every_handle(place, edit):
+def test_a_property_edit_of_a_cell_paragraph_holding_a_field_keeps_the_field_and_every_handle(place, edit, properties):
     """A property edit of a cell paragraph holding a field, or one half of a field that spans two paragraphs, keeps the
     story items the paragraph yields: it takes the local route of a cell paragraph."""
     held, edited, field = FIELD_PARAGRAPHS[place]
-    doc = document(table(p("p0") + "".join(held) + p("pz"), p("other")) + p("last"))
+    doc = document(table(properties + p("p0") + "".join(held) + p("pz"), p("other")) + p("last"))
     apply, applied = PROPERTY_EDITS[edit]
     index = 1 + edited
     paragraphs = doc.tables[0].cell(0, 0).paragraphs
@@ -959,7 +966,7 @@ TEXT_EDITED_FIELDS = {
 }
 
 
-def field_or_picture_cell(place):
+def field_or_picture_cell(place, properties):
     """A table whose first cell holds p0, the paragraph of `place`, a1 and a2, and the index of the one to edit."""
     if place == "picture alone":
         doc = oxdocx.Document()
@@ -969,15 +976,16 @@ def field_or_picture_cell(place):
         cell.add_paragraph("a1")
         cell.add_paragraph("a2")
         return oxdocx.Document.from_bytes(doc.to_bytes()), 1
-    cell = p("p0") + TEXT_EDITED_FIELDS[place] + p("a1") + p("a2")
+    cell = properties + p("p0") + TEXT_EDITED_FIELDS[place] + p("a1") + p("a2")
     return document(table(cell, p("other")) + p("last")), 1
 
 
+@CELL_PROPERTIES
 @pytest.mark.parametrize("place", sorted(TEXT_EDITED_FIELDS) + ["picture alone"])
-def test_text_set_on_a_cell_paragraph_holding_a_field_or_a_picture_keeps_the_paragraphs_after_it(place):
+def test_text_set_on_a_cell_paragraph_holding_a_field_or_a_picture_keeps_the_paragraphs_after_it(place, properties):
     """Setting the text drops the field or the picture, story items of the cell of their own: the paragraphs after it
     move and still name their own element."""
-    doc, index = field_or_picture_cell(place)
+    doc, index = field_or_picture_cell(place, properties)
     paragraphs = doc.tables[0].cell(0, 0).paragraphs
     later = paragraphs[-2]
 

@@ -182,7 +182,8 @@ impl PyDocument {
         }
         // The paragraph yields as many story items as before (a text edit that
         // drops a field or a drawing yields fewer), so the paragraphs after it
-        // keep their places; the last one has none after it.
+        // keep their places; the last one has none after it. In the frame, the
+        // items before the paragraph are the cell's own (its properties).
         let Some((before_routes, _)) = &before.cell_paragraphs else {
             return Ok(false);
         };
@@ -191,7 +192,10 @@ impl PyDocument {
         };
         if let Some(next) = cell_routes.get(ordinal + 1)
             && (next.index_path().len() != 1
-                || next.index_path()[0].checked_sub(location.index_path()[0]) != after.cell_items)
+                || next.index_path()[0].checked_sub(location.index_path()[0])
+                    != after
+                        .cell_items
+                        .and_then(|items| items.checked_sub(frame_location.index_path()[0])))
         {
             return Ok(false);
         }

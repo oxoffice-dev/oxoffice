@@ -74,8 +74,9 @@ today, but still linear in the cell per edit, so still quadratic.
   paragraph is a story item of the cell of its own, after the paragraph, so
   the paragraphs after it sit further on than their ordinal. The route
   checks that the edited paragraph yields as many items as before (the
-  frame's count of cell items against the next paragraph's place in the
-  piece's routes), so the paragraphs after it keep their places. A
+  frame's cell items from the paragraph on, past the cell's own items such
+  as its properties, against the next paragraph's place in the piece's
+  routes), so the paragraphs after it keep their places. A
   `Paragraph.text` that drops a field or a picture falls back. A property
   edit keeps them: a paragraph holding a field, or one half of a field that
   spans paragraphs, stays on the route, and the frame read sets the piece's
