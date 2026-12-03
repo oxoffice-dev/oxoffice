@@ -13,17 +13,19 @@ One manual workflow, no manual tags, no hand-edited changelog.
    this is where snapshot drift shows. It is a habit, not a gate: the release
    does not check it, and a small change after the last green run (docs, the
    release tooling) needs no new run.
-2. Check that the skills give what the release has: build the Python package
-   of that commit in a fresh virtual environment (`maturin develop --release
-   -m crates/oxoffice-py/Cargo.toml`), then, in a checkout of
+2. Check that the skills give what the release has: in a fresh, activated
+   virtual environment with `maturin` installed, build the Python package of
+   that commit (`maturin develop --release -m crates/oxoffice-py/Cargo.toml`),
+   then, in a checkout of
    [oxoffice-skills](https://github.com/oxoffice-dev/oxoffice-skills), run
    `python tests/check_names.py plugin/skills --coverage` with that
    environment first on `PATH`. It lists what the skills cite that is gone,
    a section they point to that is missing, and every public class,
    property, method and CLI command no skill names. Each gap goes into the
    skills in a pull request there, published per its `RELEASE.md` once this
-   release is on PyPI (the floor raised when the skills cite something new),
-   so that agents do not guess at a new name. A habit, like the full checks.
+   release is on PyPI; raise the skills' `oxoffice>=` floor when they now
+   cite something new. Agents then do not guess at a new name. A habit, like
+   the full checks.
 3. Write the highlights: three to six Markdown bullets on the big changes of
    the release, for a reader in a hurry (what a user can now do, what got
    faster, what breaks), each with its pull request. Then Actions,
