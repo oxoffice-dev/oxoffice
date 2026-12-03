@@ -214,6 +214,56 @@ def test_handles_kept_by_a_cell_edit_still_edit_their_own_element(body, call):
     check_reopens(doc)
 
 
+PARAGRAPHS = {
+    "cell paragraph": lambda doc: doc.tables[0].cell(1, 2).paragraphs[0],
+    "second paragraph": lambda doc: doc.tables[0].cell(0, 3).paragraphs[1],
+    "nested paragraph": lambda doc: doc.tables[0].cell(2, 2).tables[0].cell(1, 1).paragraphs[0],
+    "other table paragraph": lambda doc: doc.tables[1].cell(3, 3).paragraphs[0],
+    "header paragraph": lambda doc: doc.section(0).header.paragraphs[-1],
+}
+
+
+def owner_reads(paragraph):
+    """What a paragraph handle reads through its owner's story: its format, then its XML."""
+    paragraph_format = paragraph.paragraph_format
+    return paragraph_format.alignment, paragraph_format.space_after, paragraph.xml
+
+
+@pytest.mark.parametrize("call", CELL_EDITS)
+def test_kept_paragraphs_read_their_format_and_xml_after_edits_of_their_story_and_others(body, call):
+    """A handle into a cell, a nested table or a header finds its owner's story again after edits that change that
+    story (a format set on the paragraph) or another one (an edit of cell (1, 1), which also shifts the cells after it
+    when it adds a table): it reads what a new handle reads, and what the saved document reads. A handle the cell edit
+    retires (the related ones, for some calls) is fetched again."""
+    doc = opened(body)
+    doc.section(0).header.add_paragraph("header")
+    doc = oxdocx.Document.from_bytes(doc.to_bytes())
+    kept = {label: pick(doc) for label, pick in PARAGRAPHS.items()}
+    for paragraph in kept.values():
+        owner_reads(paragraph)
+    kept["cell paragraph"].alignment = oxdocx.WD_ALIGN_PARAGRAPH.CENTER
+    kept["header paragraph"].paragraph_format.alignment = oxdocx.WD_ALIGN_PARAGRAPH.RIGHT
+    kept["nested paragraph"].paragraph_format.space_after = oxdocx.Pt(3)
+    kept["second paragraph"].paragraph_format.space_after = oxdocx.Pt(5)
+    CELL_EDITS[call](doc.tables[0].cell(1, 1))
+    kept = {label: PARAGRAPHS[label](doc) if outcome(lambda: paragraph.text) == STALE else paragraph
+            for label, paragraph in kept.items()}
+    kept["cell paragraph"].paragraph_format.space_after = oxdocx.Pt(4)
+    assert [owner_reads(kept[label])[:2] for label in PARAGRAPHS] == [
+        (oxdocx.WD_ALIGN_PARAGRAPH.CENTER, oxdocx.Pt(4)), (None, oxdocx.Pt(5)), (None, oxdocx.Pt(3)), (None, None),
+        (oxdocx.WD_ALIGN_PARAGRAPH.RIGHT, None)]
+    reopened = oxdocx.Document.from_bytes(doc.to_bytes())
+    for label, paragraph in kept.items():
+        assert owner_reads(paragraph) == owner_reads(PARAGRAPHS[label](doc)), label
+        assert owner_reads(paragraph)[:2] == owner_reads(PARAGRAPHS[label](reopened))[:2], label
+    # A change of rows retires the handles of the table's cells and what they hold, and no other.
+    doc.tables[0].remove_row(3)
+    for label, paragraph in kept.items():
+        expected = STALE if label in ("cell paragraph", "second paragraph", "nested paragraph") else owner_reads(
+            PARAGRAPHS[label](doc))
+        assert outcome(lambda: owner_reads(paragraph)) == expected, label
+
+
 def test_the_handles_an_edit_returns_name_what_it_added(body):
     doc = opened(body)
     table = doc.tables[0]

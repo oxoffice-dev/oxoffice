@@ -96,23 +96,7 @@ impl TableLocation {
         document: &oxoffice_docx::Document,
         location: &oxoffice_docx::ContentLocation,
     ) -> oxoffice_docx::Result<oxoffice_docx::ContentLocation> {
-        let owner = location.story();
-        let story = document
-            .stories()?
-            .into_iter()
-            .find(|story| {
-                story.kind() == owner.kind()
-                    && story.part_name() == owner.part_name()
-                    && story.owner_index() == owner.owner_index()
-            })
-            .ok_or_else(|| {
-                oxoffice_docx::Error::Other("rich table owner disappeared".to_owned())
-            })?;
-        Ok(oxoffice_docx::ContentLocation::new(
-            story,
-            location.item_kind(),
-            location.index_path().to_vec(),
-        ))
+        crate::paragraph::refreshed(document, location, "table")
     }
     fn read<T>(
         &self,
@@ -806,7 +790,8 @@ impl PyTable {
             .as_ref()
             .ok_or_else(|| PyValueError::new_err("table XML owner route is unsupported"))?;
         let current = || -> PyResult<Vec<u8>> {
-            let location = document.current_table_owner(owner)?;
+            let location =
+                document.refreshed_owner(&document.current_table_owner(owner)?, "table")?;
             document
                 .inner
                 .table_element_xml(&location)
@@ -849,7 +834,7 @@ impl PyTable {
             .owner
             .as_ref()
             .ok_or_else(|| PyValueError::new_err("table XML owner route is unsupported"))?;
-        let location = document.current_table_owner(owner)?;
+        let location = document.refreshed_owner(&document.current_table_owner(owner)?, "table")?;
         let mut candidate = document.inner.clone_for_staging();
         candidate
             .replace_table_xml(&location, xml)
@@ -2550,6 +2535,7 @@ impl PyCell {
             .ok_or_else(|| PyValueError::new_err("cell XML owner route is unsupported"))?;
         let current = || -> PyResult<Vec<u8>> {
             let (location, row, cell) = document.current_cell_owner(owner)?;
+            let location = document.refreshed_owner(&location, "table")?;
             document
                 .inner
                 .cell_element_xml(&location, row, cell)
@@ -2597,6 +2583,7 @@ impl PyCell {
             .as_ref()
             .ok_or_else(|| PyValueError::new_err("cell XML owner route is unsupported"))?;
         let (location, row, cell) = document.current_cell_owner(owner)?;
+        let location = document.refreshed_owner(&location, "table")?;
         let story = document
             .inner
             .story_table_cell(&location, row, cell)

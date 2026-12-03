@@ -1037,6 +1037,7 @@ def table_documents(tmp_path_factory):
     paths = []
     for rows in (TABLE_ROWS, LARGE_TABLE * TABLE_ROWS):
         d = docx.Document()
+        d.sections[0].header.paragraphs[0].text = "header"
         for i in range(20):
             d.add_paragraph(f"paragraph {i}")
         table = d.add_table(rows=rows, cols=4)
@@ -1049,12 +1050,12 @@ def table_documents(tmp_path_factory):
     return paths
 
 
-def table_costs_ms(paths, name):
-    call = TABLE_SETTERS[name]
+def table_costs_ms(paths, name, calls=TABLE_SETTERS, pick=lambda doc: doc.tables[0]):
+    call = calls[name]
     docs = [oxdocx.Document.open(path) for path in paths]
     for doc in docs if name.endswith("(tracked)") else ():
         doc.track_changes("Reviewer", timestamp=STAMP)
-    tables = [doc.tables[0] for doc in docs]
+    tables = [pick(doc) for doc in docs]
     best = [float("inf")] * len(paths)
     for k in range(TABLE_CALLS):
         for i, table in enumerate(tables):
@@ -1074,6 +1075,44 @@ def test_row_and_cell_setters_cost_does_not_grow_with_the_table(table_documents,
         if large < RATIO * small + TABLE_FLOOR_MS:
             break
         again = table_costs_ms(table_documents, name)
+        small, large = min(small, again[0]), min(large, again[1])
+    assert large < RATIO * small + TABLE_FLOOR_MS, (
+        f"{name}: {large:.2f} ms at {LARGE_TABLE * TABLE_ROWS} rows, {small:.2f} ms at {TABLE_ROWS}")
+
+
+def owner_read(target, attr):
+    """A getter of the object `target` reaches from the document, reached untimed."""
+    def make(doc, k):
+        obj = target(doc)
+        return lambda: getattr(obj, attr)
+    return make
+
+
+def header_paragraph(doc):
+    return doc.section(0).header.paragraphs[0]
+
+
+# The getters of a paragraph in the body, in a cell or in a header find their owner without listing the document's
+# stories, and a header's story is read alone, so their cost does not grow with the table either. Timed like the
+# setters above.
+OWNER_READS = {
+    "Paragraph.paragraph_format in the body": owner_read(lambda d: d.paragraphs[3], "paragraph_format"),
+    "Paragraph.paragraph_format in a cell": owner_read(lambda d: d.tables[0].cell(1, 2).paragraphs[0],
+                                                       "paragraph_format"),
+    "Paragraph.paragraph_format in a header": owner_read(header_paragraph, "paragraph_format"),
+    "Paragraph.alignment in a header": owner_read(header_paragraph, "alignment"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(OWNER_READS))
+def test_owner_reads_cost_does_not_grow_with_the_table(table_documents, name):
+    if not os.environ.get("OXOFFICE_SCALING"):
+        pytest.skip("timed with OXOFFICE_SCALING only")
+    small, large = table_costs_ms(table_documents, name, OWNER_READS, pick=lambda doc: doc)
+    for _ in range(REMEASURE):
+        if large < RATIO * small + TABLE_FLOOR_MS:
+            break
+        again = table_costs_ms(table_documents, name, OWNER_READS, pick=lambda doc: doc)
         small, large = min(small, again[0]), min(large, again[1])
     assert large < RATIO * small + TABLE_FLOOR_MS, (
         f"{name}: {large:.2f} ms at {LARGE_TABLE * TABLE_ROWS} rows, {small:.2f} ms at {TABLE_ROWS}")

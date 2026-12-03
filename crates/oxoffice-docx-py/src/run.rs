@@ -237,6 +237,7 @@ impl PyRun {
             .ok_or_else(|| PyValueError::new_err("run XML owner route is unsupported"))?;
         let current = || -> PyResult<Vec<u8>> {
             let (location, path) = document.current_run_owner(owner)?;
+            let location = document.refreshed_owner(&location, "paragraph")?;
             document
                 .inner
                 .run_element_xml(&location, &path)
@@ -293,6 +294,7 @@ impl PyRun {
             return Ok(());
         }
         let (location, path) = document.current_run_owner(owner)?;
+        let location = document.refreshed_owner(&location, "paragraph")?;
         let current = document
             .inner
             .story_range_paragraph_snapshot(&location)
