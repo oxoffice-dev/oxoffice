@@ -269,29 +269,58 @@ impl PyDocument {
         Ok(())
     }
 
+    /// The location the inventory stores for the current owner `state`,
+    /// found by its generation, as `pick` reads it.
+    ///
+    /// The story it names is the owner's own, as kind, part and ordinal, but
+    /// its fingerprint may predate an edit of that story (a body story's is
+    /// never kept). Owner lookups and captures compare stories without it; a
+    /// facade call refreshes it first, through [`ParagraphLocation::Related`],
+    /// `TableLocation::Related` or [`Self::refreshed_owner`], so that finding
+    /// the owner costs no walk of the document's stories.
+    fn current_owner<T>(
+        &self,
+        state: &RevisionState,
+        pick: impl Fn(&WordOwnerLocation) -> Option<T>,
+    ) -> Option<T> {
+        if let Some((_, owner)) = self.indexed_owner(state)
+            && let Some(found) = pick(&owner.location())
+        {
+            return Some(found);
+        }
+        self.owners
+            .iter()
+            .filter(|owner| owner.owner.same_state(state))
+            .find_map(|owner| pick(&owner.location()))
+    }
+
+    /// `location`, as [`Self::current_owner`] stores it, with its story's
+    /// current fingerprint, for a facade call that checks it; `what` names
+    /// the owner in the error when that story is gone.
+    pub(crate) fn refreshed_owner(
+        &self,
+        location: &oxoffice_docx::ContentLocation,
+        what: &str,
+    ) -> PyResult<oxoffice_docx::ContentLocation> {
+        crate::paragraph::refreshed(&self.inner, location, what)
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// The stored location of the current paragraph owner `state`; see
+    /// [`Self::current_owner`].
     pub(crate) fn current_paragraph_owner(
         &self,
         state: &RevisionState,
     ) -> PyResult<oxoffice_docx::ContentLocation> {
-        self.owners
-            .iter()
-            .find_map(|owner| {
-                if !owner.owner.same_state(state) {
-                    return None;
-                }
-                match &*owner.location() {
-                    WordOwnerLocation::Paragraph(location) => Some(location.clone()),
-                    _ => None,
-                }
-            })
-            .ok_or_else(|| PyValueError::new_err("paragraph physical owner is no longer current"))
-            .and_then(|location| {
-                ParagraphLocation::Related(location)
-                    .native(&self.inner)
-                    .map_err(|error| PyValueError::new_err(error.to_string()))
-            })
+        self.current_owner(state, |location| match location {
+            WordOwnerLocation::Paragraph(location) => Some(location.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| PyValueError::new_err("paragraph physical owner is no longer current"))
     }
 
+    /// The stored location and run path of the current run owner `state`;
+    /// see [`Self::current_owner`].
     pub(crate) fn current_run_owner(
         &self,
         state: &RevisionState,
@@ -299,75 +328,39 @@ impl PyDocument {
         oxoffice_docx::ContentLocation,
         oxoffice_docx_oxml::text::AcceptedRunPath,
     )> {
-        self.owners
-            .iter()
-            .find_map(|owner| {
-                if !owner.owner.same_state(state) {
-                    return None;
-                }
-                match &*owner.location() {
-                    WordOwnerLocation::Run(location, path) => {
-                        Some((location.clone(), path.clone()))
-                    }
-                    _ => None,
-                }
-            })
-            .ok_or_else(|| PyValueError::new_err("run physical owner is no longer current"))
-            .and_then(|(location, path)| {
-                ParagraphLocation::Related(location)
-                    .native(&self.inner)
-                    .map(|location| (location, path))
-                    .map_err(|error| PyValueError::new_err(error.to_string()))
-            })
+        self.current_owner(state, |location| match location {
+            WordOwnerLocation::Run(location, path) => Some((location.clone(), path.clone())),
+            _ => None,
+        })
+        .ok_or_else(|| PyValueError::new_err("run physical owner is no longer current"))
     }
 
+    /// The stored location of the current table owner `state`; see
+    /// [`Self::current_owner`].
     pub(crate) fn current_table_owner(
         &self,
         state: &RevisionState,
     ) -> PyResult<oxoffice_docx::ContentLocation> {
-        self.owners
-            .iter()
-            .find_map(|owner| {
-                if !owner.owner.same_state(state) {
-                    return None;
-                }
-                match &*owner.location() {
-                    WordOwnerLocation::Table(location) => Some(location.clone()),
-                    _ => None,
-                }
-            })
-            .ok_or_else(|| PyValueError::new_err("table physical owner is no longer current"))
-            .and_then(|location| {
-                crate::table::TableLocation::Related(location)
-                    .native(&self.inner)
-                    .map_err(|error| PyValueError::new_err(error.to_string()))
-            })
+        self.current_owner(state, |location| match location {
+            WordOwnerLocation::Table(location) => Some(location.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| PyValueError::new_err("table physical owner is no longer current"))
     }
 
+    /// The stored location of the table of the current cell owner `state`,
+    /// with the cell's row and index; see [`Self::current_owner`].
     pub(crate) fn current_cell_owner(
         &self,
         state: &RevisionState,
     ) -> PyResult<(oxoffice_docx::ContentLocation, usize, usize)> {
-        self.owners
-            .iter()
-            .find_map(|owner| {
-                if !owner.owner.same_state(state) {
-                    return None;
-                }
-                match &*owner.location() {
-                    WordOwnerLocation::Cell {
-                        table, row, cell, ..
-                    } => Some((table.clone(), *row, *cell)),
-                    _ => None,
-                }
-            })
-            .ok_or_else(|| PyValueError::new_err("cell physical owner is no longer current"))
-            .and_then(|(table, row, cell)| {
-                crate::table::TableLocation::Related(table)
-                    .native(&self.inner)
-                    .map(|table| (table, row, cell))
-                    .map_err(|error| PyValueError::new_err(error.to_string()))
-            })
+        self.current_owner(state, |location| match location {
+            WordOwnerLocation::Cell {
+                table, row, cell, ..
+            } => Some((table.clone(), *row, *cell)),
+            _ => None,
+        })
+        .ok_or_else(|| PyValueError::new_err("cell physical owner is no longer current"))
     }
 
     pub(crate) fn prepare_plain_paragraph_xml(

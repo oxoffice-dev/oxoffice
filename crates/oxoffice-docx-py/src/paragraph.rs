@@ -171,28 +171,34 @@ pub(crate) enum ParagraphLocation {
     },
 }
 
+/// `location` with the current fingerprint of its story, the owner of the
+/// same kind and ordinal in the same part. Only that part's stories are
+/// listed: a header, a note or a comment is read alone, without the main part.
+/// `what` names the owner in the error when that story is gone.
+pub(crate) fn refreshed(
+    document: &oxoffice_docx::Document,
+    location: &oxoffice_docx::ContentLocation,
+    what: &str,
+) -> oxoffice_docx::Result<oxoffice_docx::ContentLocation> {
+    let owner = location.story();
+    let story = document
+        .stories_in_part(owner.part_name())?
+        .into_iter()
+        .find(|story| story.kind() == owner.kind() && story.owner_index() == owner.owner_index())
+        .ok_or_else(|| oxoffice_docx::Error::Other(format!("rich {what} owner disappeared")))?;
+    Ok(oxoffice_docx::ContentLocation::new(
+        story,
+        location.item_kind(),
+        location.index_path().to_vec(),
+    ))
+}
+
 impl ParagraphLocation {
     fn refreshed(
         document: &oxoffice_docx::Document,
         location: &oxoffice_docx::ContentLocation,
     ) -> oxoffice_docx::Result<oxoffice_docx::ContentLocation> {
-        let owner = location.story();
-        let story = document
-            .stories()?
-            .into_iter()
-            .find(|s| {
-                s.kind() == owner.kind()
-                    && s.part_name() == owner.part_name()
-                    && s.owner_index() == owner.owner_index()
-            })
-            .ok_or_else(|| {
-                oxoffice_docx::Error::Other("rich paragraph owner disappeared".to_owned())
-            })?;
-        Ok(oxoffice_docx::ContentLocation::new(
-            story,
-            location.item_kind(),
-            location.index_path().to_vec(),
-        ))
+        refreshed(document, location, "paragraph")
     }
 
     pub(crate) fn native(
@@ -882,7 +888,8 @@ impl PyParagraph {
             .as_ref()
             .ok_or_else(|| PyValueError::new_err("paragraph XML owner route is unsupported"))?;
         let current = || -> PyResult<Vec<u8>> {
-            let location = document.current_paragraph_owner(owner)?;
+            let location =
+                document.refreshed_owner(&document.current_paragraph_owner(owner)?, "paragraph")?;
             document
                 .inner
                 .paragraph_element_xml(&location)
@@ -1008,7 +1015,8 @@ impl PyParagraph {
         {
             return Ok(());
         }
-        let location = document.current_paragraph_owner(owner)?;
+        let location =
+            document.refreshed_owner(&document.current_paragraph_owner(owner)?, "paragraph")?;
         let mut candidate = document.inner.clone_for_staging();
         candidate
             .replace_paragraph_xml(&location, xml)
