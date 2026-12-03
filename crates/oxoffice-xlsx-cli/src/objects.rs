@@ -601,112 +601,12 @@ pub fn table(table: &Table) -> Value {
     })
 }
 
-pub fn validation_record(rule: &Validation) -> Value {
-    json!({
-        "range": rule.range,
-        "type": rule.kind.as_str(),
-        "operator": rule.operator.as_str(),
-        "value": rule.value1,
-        "value2": rule.value2,
-        "allow_blank": rule.allow_blank,
-        "dropdown": rule.show_dropdown,
-        "show_input": rule.show_input_message,
-        "show_error": rule.show_error_message,
-        "error_style": rule.error_style.as_str(),
-        "input_title": rule.input_title,
-        "input_message": rule.input_message,
-        "error_title": rule.error_title,
-        "error_message": rule.error_message,
-    })
-}
-
-fn rule_record(rule: &Rule) -> Value {
-    match rule {
-        Rule::CellIs {
-            operator,
-            value1,
-            value2,
-        } => {
-            json!({"rule": "cellIs", "operator": operator.as_str(), "value": value1, "value2": value2})
-        }
-        Rule::Expression { formula } => json!({"rule": "expression", "formula": formula}),
-        Rule::Text { matching, text } => json!({"rule": matching.as_str(), "text": text}),
-        Rule::Duplicates => json!({"rule": "duplicateValues"}),
-        Rule::Unique => json!({"rule": "uniqueValues"}),
-        Rule::Top {
-            rank,
-            percent,
-            bottom,
-        } => json!({"rule": "top10", "rank": rank, "percent": percent, "bottom": bottom}),
-        Rule::Average { below, equal } => {
-            json!({"rule": "aboveAverage", "below": below, "equal": equal})
-        }
-        Rule::ColorScale {
-            colors,
-            threshold_type,
-            thresholds,
-        } => json!({
-            "rule": "colorScale", "colors": colors, "threshold_type": threshold_type,
-            "thresholds": thresholds
-        }),
-        Rule::DataBar {
-            color,
-            threshold_type,
-            thresholds,
-        } => json!({
-            "rule": "dataBar", "color": color, "threshold_type": threshold_type,
-            "thresholds": thresholds
-        }),
-        Rule::IconSet {
-            icons,
-            threshold_type,
-            thresholds,
-            reverse,
-            show_value,
-        } => json!({
-            "rule": "iconSet", "icons": icons, "threshold_type": threshold_type,
-            "thresholds": thresholds, "reverse": reverse, "show_value": show_value
-        }),
-        Rule::Other { kind } => json!({"rule": "other", "kind": kind}),
-    }
-}
-
-pub fn conditional_format(format: &ConditionalFormat) -> Value {
-    let style = &format.style;
-    let mut record = rule_record(&format.rule);
-    let object = record.as_object_mut().expect("a rule record is an object");
-    object.insert("range".to_owned(), json!(format.range));
-    object.insert("priority".to_owned(), json!(format.priority));
-    object.insert("stop_if_true".to_owned(), json!(format.stop_if_true));
-    object.insert(
-        "style".to_owned(),
-        json!({
-            "bold": style.bold,
-            "italic": style.italic,
-            "underline": style.underline,
-            "strike": style.strike,
-            "font_color": style.font_color,
-            "fill": style.fill,
-            "border_left": style.border_left,
-            "border_left_color": style.border_left_color,
-            "border_right": style.border_right,
-            "border_right_color": style.border_right_color,
-            "border_top": style.border_top,
-            "border_top_color": style.border_top_color,
-            "border_bottom": style.border_bottom,
-            "border_bottom_color": style.border_bottom_color,
-            "number_format": style.number_format,
-        }),
-    );
-    record
-}
-
 /// The records of a sheet's tables, validations and conditional formats.
 pub fn sheet_objects(sheet: &oxoffice_xlsx::Worksheet<'_>) -> Value {
     json!({
         "tables": sheet.tables().iter().map(table).collect::<Vec<_>>(),
-        "validations": sheet.validations().iter().map(validation_record).collect::<Vec<_>>(),
-        "conditional_formats": sheet.conditional_formats().iter().map(conditional_format).collect::<Vec<_>>(),
+        "validations": sheet.validations().iter().map(Validation::to_json_value).collect::<Vec<_>>(),
+        "conditional_formats": sheet.conditional_formats().iter().map(ConditionalFormat::to_json_value).collect::<Vec<_>>(),
         "hyperlinks": sheet.hyperlinks().unwrap_or_default().iter().map(crate::hyperlink::record).collect::<Vec<_>>(),
     })
 }

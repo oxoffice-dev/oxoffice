@@ -212,6 +212,7 @@ oxoffice xlsx csv review.xlsx --sheet Orders -o orders.csv
 oxoffice xlsx comments review.xlsx
 oxoffice xlsx grid review.xlsx --json                      # column widths (characters), row heights (points), hidden rows and who hid them
 oxoffice xlsx diff old.xlsx new.xlsx                       # changed sheets, cells, formulas, comments (--json, --exit-code)
+oxoffice xlsx diff old.xlsx new.xlsx --form                # also the form: styles, widths, heights, validations, conditional formats, note boxes (columns at their address: one inserted or deleted shows those after it as changed)
 oxoffice xlsx comment review.xlsx edit E5 "Checked" -o edited.xlsx             # add (note), thread, reply, edit, resolve, remove; --author, --at
 oxoffice xlsx set review.xlsx "Orders!D2" 12 -o edited.xlsx     # VALUE read as a CSV field: 007 stays text
 oxoffice xlsx set review.xlsx G2 "D2*E2" --formula -o edited.xlsx

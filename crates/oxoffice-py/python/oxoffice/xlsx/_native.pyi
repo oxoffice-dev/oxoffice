@@ -1553,7 +1553,9 @@ class PageSetup:
     def print_titles(self) -> str | None: ...
 
 
-def diff_json(old: object, new: object, sheets: list[str] | None = None, align: str = "auto") -> str: ...
+def diff_json(
+    old: object, new: object, sheets: list[str] | None = None, align: str = "auto", form: bool = False
+) -> str: ...
 
 
 class SheetFormat:

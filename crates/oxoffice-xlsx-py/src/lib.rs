@@ -2646,13 +2646,14 @@ fn displayed_texts(
 
 /// The JSON of the diff of two workbooks, each a `Workbook` or a path.
 #[pyfunction]
-#[pyo3(signature = (old, new, sheets = None, align = "auto"))]
+#[pyo3(signature = (old, new, sheets = None, align = "auto", form = false))]
 fn diff_json(
     py: Python<'_>,
     old: &Bound<'_, PyAny>,
     new: &Bound<'_, PyAny>,
     sheets: Option<Vec<String>>,
     align: &str,
+    form: bool,
 ) -> PyResult<String> {
     let align = match align {
         "auto" => oxoffice_xlsx::Align::Auto,
@@ -2674,7 +2675,11 @@ fn diff_json(
             .map_err(|error| xlsx_to_pyerr(py, error))
     };
     let (old, new) = (load(old)?, load(new)?);
-    let options = oxoffice_xlsx::DiffOptions { sheets, align };
+    let options = oxoffice_xlsx::DiffOptions {
+        sheets,
+        align,
+        form,
+    };
     oxoffice_xlsx::diff(&old, &new, &options)
         .map(|diff| diff.to_json())
         .map_err(|error| xlsx_to_pyerr(py, error))

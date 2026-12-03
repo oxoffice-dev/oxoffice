@@ -858,6 +858,16 @@ impl<'a> Worksheet<'a> {
         }
     }
 
+    /// The cells that hold a value, a formula or a style of their own (see
+    /// [`Worksheet::cells_including_styled`]), row by row.
+    pub(crate) fn styled_cells(&self) -> Result<Vec<Cell>> {
+        let reader = self.reader()?;
+        match reader.used_extent(true)? {
+            Some(range) => reader.cells(range, true),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// The cells of `range` that hold a value or a formula, row by row.
     pub(crate) fn cells_in(&self, range: CellRange) -> Result<Vec<Cell>> {
         self.reader()?.cells(range, false)

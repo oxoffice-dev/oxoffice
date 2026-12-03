@@ -139,6 +139,101 @@ pub struct ConditionalFormat {
     pub style: StylePatch,
 }
 
+impl Rule {
+    /// The rule's keys of [`ConditionalFormat::to_json_value`]: `rule` (the
+    /// `cfRule` type) and its own.
+    fn to_json_value(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            Rule::CellIs {
+                operator,
+                value1,
+                value2,
+            } => {
+                json!({"rule": "cellIs", "operator": operator.as_str(), "value": value1, "value2": value2})
+            }
+            Rule::Expression { formula } => json!({"rule": "expression", "formula": formula}),
+            Rule::Text { matching, text } => json!({"rule": matching.as_str(), "text": text}),
+            Rule::Duplicates => json!({"rule": "duplicateValues"}),
+            Rule::Unique => json!({"rule": "uniqueValues"}),
+            Rule::Top {
+                rank,
+                percent,
+                bottom,
+            } => json!({"rule": "top10", "rank": rank, "percent": percent, "bottom": bottom}),
+            Rule::Average { below, equal } => {
+                json!({"rule": "aboveAverage", "below": below, "equal": equal})
+            }
+            Rule::ColorScale {
+                colors,
+                threshold_type,
+                thresholds,
+            } => json!({
+                "rule": "colorScale", "colors": colors, "threshold_type": threshold_type,
+                "thresholds": thresholds
+            }),
+            Rule::DataBar {
+                color,
+                threshold_type,
+                thresholds,
+            } => json!({
+                "rule": "dataBar", "color": color, "threshold_type": threshold_type,
+                "thresholds": thresholds
+            }),
+            Rule::IconSet {
+                icons,
+                threshold_type,
+                thresholds,
+                reverse,
+                show_value,
+            } => json!({
+                "rule": "iconSet", "icons": icons, "threshold_type": threshold_type,
+                "thresholds": thresholds, "reverse": reverse, "show_value": show_value
+            }),
+            Rule::Other { kind } => json!({"rule": "other", "kind": kind}),
+        }
+    }
+}
+
+impl ConditionalFormat {
+    /// The format as the JSON record `xlsx objects --json` and `diff --form`
+    /// give: the rule's keys (`rule` and its own), `range`, `priority`,
+    /// `stop_if_true` and `style` (the font effects and colour, fill,
+    /// borders and number format it sets, `null` for a part it leaves).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        let style = &self.style;
+        let mut record = self.rule.to_json_value();
+        let object = record.as_object_mut().expect("a rule record is an object");
+        object.insert("range".to_owned(), serde_json::json!(self.range));
+        object.insert("priority".to_owned(), serde_json::json!(self.priority));
+        object.insert(
+            "stop_if_true".to_owned(),
+            serde_json::json!(self.stop_if_true),
+        );
+        object.insert(
+            "style".to_owned(),
+            serde_json::json!({
+                "bold": style.bold,
+                "italic": style.italic,
+                "underline": style.underline,
+                "strike": style.strike,
+                "font_color": style.font_color,
+                "fill": style.fill,
+                "border_left": style.border_left,
+                "border_left_color": style.border_left_color,
+                "border_right": style.border_right,
+                "border_right_color": style.border_right_color,
+                "border_top": style.border_top,
+                "border_top_color": style.border_top_color,
+                "border_bottom": style.border_bottom,
+                "border_bottom_color": style.border_bottom_color,
+                "number_format": style.number_format,
+            }),
+        );
+        record
+    }
+}
+
 /// What a conditional format takes besides its rule and its style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConditionalFormatOptions {

@@ -147,3 +147,4 @@ dependency bumps and documentation.
 | 2026-12-03 | [The default column width as the sheet stores it](2026-12-03-xlsx-stored-default-column-width.md) | accepted |
 | 2026-12-03 | [A save over the source refuses a file that changed since the open](2026-12-03-save-over-source-if-unchanged.md) | accepted |
 | 2026-12-03 | [Whether a cell font sets its own size or inherits it](2026-12-03-xlsx-font-size-own-or-inherited.md) | accepted |
+| 2026-12-03 | [diff --form: the form of two versions of a workbook](2026-12-03-xlsx-diff-form.md) | accepted |

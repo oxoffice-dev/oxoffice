@@ -167,6 +167,7 @@ __all__ = [
     "Fill",
     "FilterOutcome",
     "Font",
+    "FormChange",
     "Formula",
     "GradientStop",
     "HeaderFooter",
@@ -335,8 +336,27 @@ class RowChange:
 
 
 @_dataclasses.dataclass(frozen=True)
+class FormChange:
+    """A change to the form of a sheet, with ``diff(..., form=True)``.
+
+    ``part`` is ``format`` (the default column width and row height, ``ref`` ``None``), ``column``, ``row``,
+    ``style`` (cells ``B2:D6``, whole columns ``C:E`` or rows ``5:7``), ``validation``, ``conditional_format`` or
+    ``note`` (its box); ``kind`` is ``changed``, or ``added`` / ``removed`` for a rule. ``changes`` maps each key
+    that differs to ``(old, new)``: a style's keys are those of ``Style.to_dict(compact=True)``, a key a side does
+    not set at its default; a rule added or removed lists the keys it sets, ``None`` on the other side.
+    """
+
+    sheet: str
+    part: str
+    kind: str
+    ref: str | None
+    changes: dict[str, tuple[_Any, _Any]]
+
+
+@_dataclasses.dataclass(frozen=True)
 class DiffSummary:
-    """How many changes there are, those beyond the 100,000 listed included."""
+    """How many changes there are, those beyond the 100,000 listed included; ``form`` is ``None`` when the form
+    was not compared."""
 
     sheets: int
     cells: int
@@ -345,6 +365,7 @@ class DiffSummary:
     rows: int
     recalculated: int
     truncated: bool
+    form: int | None = None
 
 
 @_dataclasses.dataclass(frozen=True)
@@ -358,6 +379,7 @@ class Diff:
     rows: tuple[RowChange, ...]
     summary: DiffSummary
     _json: str = _dataclasses.field(repr=False, compare=False)
+    form: tuple[FormChange, ...] = ()
 
     def to_json(self) -> str:
         """The diff as schema-1 JSON, as ``oxoffice xlsx diff --json`` prints it."""
@@ -365,7 +387,7 @@ class Diff:
 
     def __bool__(self) -> bool:
         s = self.summary
-        return bool(s.sheets or s.cells or s.comments or s.merges or s.rows)
+        return bool(s.sheets or s.cells or s.comments or s.merges or s.rows or s.form)
 
 
 def diff(
@@ -374,6 +396,7 @@ def diff(
     *,
     sheets: "list[str] | None" = None,
     align: str = "auto",
+    form: bool = False,
 ) -> Diff:
     """What changed between two versions of a workbook: sheets, cells, formulas, comments, merged ranges and rows.
 
@@ -382,8 +405,13 @@ def diff(
     ``align="auto"`` aligns the rows when some were inserted or deleted between the versions: they are listed in
     ``rows``, the cells below them are not all changed and the old formulas are read with the rows moved;
     ``align="none"`` compares each cell with the cell at its address; any other value raises ``ValueError``.
+    ``form=True`` also compares the form of the sheets into ``form`` (:class:`FormChange`): cell, column and row
+    styles resolved (the same look under other style indices is no change, a restyled block is one range), column
+    widths, row heights, hidden and outlined columns and rows, the default sizes, validations, conditional formats
+    and note boxes, rows aligned as the values are; columns are compared at their address, so a column inserted
+    or deleted shows the columns after it as changed.
     """
-    text = _diff_json(old, new, sheets, align)
+    text = _diff_json(old, new, sheets, align, form)
     data = _json.loads(text)
     return Diff(
         sheets=tuple(SheetChange(c["sheet"], c["kind"], c["old"], c["new"]) for c in data["sheets"]),
@@ -408,4 +436,10 @@ def diff(
         rows=tuple(RowChange(c["sheet"], c["kind"], c["first"], c["count"]) for c in data["rows"]),
         summary=DiffSummary(**data["summary"]),
         _json=text,
+        form=tuple(
+            FormChange(
+                c["sheet"], c["part"], c["kind"], c["ref"], {k: tuple(v) for k, v in c["changes"].items()}
+            )
+            for c in data.get("form", ())
+        ),
     )

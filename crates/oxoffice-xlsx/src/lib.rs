@@ -79,6 +79,7 @@ mod cond_format;
 mod csv_import;
 mod diff;
 mod diff_align;
+mod diff_form;
 mod dimensions;
 mod edit;
 mod filter;
@@ -137,8 +138,8 @@ pub use cond_format::{ConditionalFormat, ConditionalFormatOptions, Rule, TextMat
 pub use csv_import::CsvImport;
 pub use diff::{
     Align, CellChange, CellChangeKind, CommentChange, CommentChangeKind, Diff, DiffOptions,
-    MergeChange, MergeChangeKind, RowChange, RowChangeKind, SheetChange, SheetChangeKind, Summary,
-    diff,
+    FormChange, FormChangeKind, FormPart, MergeChange, MergeChangeKind, RowChange, RowChangeKind,
+    SheetChange, SheetChangeKind, Summary, diff,
 };
 pub use dimensions::{ColumnDimension, HiddenBy, HiddenRow, RowDimension, SheetFormat};
 pub use edit::WorksheetMut;
