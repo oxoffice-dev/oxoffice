@@ -124,8 +124,11 @@ document.save("approved.docx")
 
 Unlike python-docx, `save` refuses to replace the file the document was opened
 from, so an edit never silently overwrites its input. Save under another name,
-or pass `overwrite_source=True` to replace it on purpose. The file is written
-atomically: a failed save leaves the destination as it was.
+or pass `overwrite_source=True` to replace it on purpose. Even then the save
+raises `PackageError` and writes nothing when the file holds other bytes than
+the document was opened from (someone else saved it since): open it again and
+redo the edits. The file is written atomically: a failed save leaves the
+destination as it was.
 
 ## Package XML escape hatch
 

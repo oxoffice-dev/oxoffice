@@ -127,7 +127,7 @@ impl Document {
             embedded_invalidated_signatures: self.embedded_invalidated_signatures.clone(),
             freed_relationships: self.freed_relationships.clone(),
             package_signatures_invalidated: self.package_signatures_invalidated,
-            source_path: self.source_path.clone(),
+            source: self.source.clone(),
             glossary: self.glossary.clone(),
             glossary_part_name: self.glossary_part_name.clone(),
             glossary_dirty: self.glossary_dirty,
@@ -320,7 +320,7 @@ impl Document {
     }
 
     pub(crate) fn commit_staged_mutation(&mut self, candidate: Self) {
-        let source_path = self.source_path.take();
+        let source = self.source.take();
         *self = Self::finish_staged_candidate(
             &self.package,
             self.package_signatures_invalidated,
@@ -328,6 +328,6 @@ impl Document {
             &mut self.bundled_fallback_layout_engine,
             candidate,
         );
-        self.source_path = source_path;
+        self.source = source;
     }
 }

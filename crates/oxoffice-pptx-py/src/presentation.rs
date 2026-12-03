@@ -1075,7 +1075,8 @@ impl PyPresentation {
     }
 
     /// Save to a path. A presentation opened from a file refuses to replace
-    /// that file unless `overwrite_source` is true, unlike python-pptx.
+    /// that file unless `overwrite_source` is true, unlike python-pptx, and
+    /// then only while the file holds the bytes it was opened from.
     #[pyo3(signature = (path, *, overwrite_source = false))]
     fn save(&self, path: PathBuf, overwrite_source: bool, py: Python<'_>) -> PyResult<()> {
         if path

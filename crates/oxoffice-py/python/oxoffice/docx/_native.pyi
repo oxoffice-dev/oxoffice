@@ -1438,7 +1438,12 @@ class Document:
     @staticmethod
     def open_markdown(path: _Path, *, template: Document | _Path | None = None, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[Document, tuple[HtmlDiagnostic, ...]]: ...
     def insert_html(self, html: str, *, after: Paragraph, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[HtmlDiagnostic, ...]: ...
-    def save(self, path: _Path | _BinaryIO, *, overwrite_source: bool = False) -> None: ...
+    def save(self, path: _Path | _BinaryIO, *, overwrite_source: bool = False) -> None:
+        """Saves to ``path``, which refuses the file the document was opened from
+        unless ``overwrite_source`` is true. Even then it raises ``PackageError``,
+        writing nothing, if that file holds other bytes than the document was opened
+        from (someone else saved it since): open it again and redo the edits."""
+
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
         """Saves to ``path`` protected by ``password``, as ``save`` does."""
 

@@ -60,6 +60,12 @@ pub enum Error {
     )]
     OverwritesSource { path: std::path::PathBuf },
 
+    #[error(
+        "refusing to save over {}: the file changed since this document was opened; open it again and redo the edits",
+        path.display()
+    )]
+    SourceChanged { path: std::path::PathBuf },
+
     #[error("story location error: {0}")]
     Story(#[from] crate::document::StoryError),
 

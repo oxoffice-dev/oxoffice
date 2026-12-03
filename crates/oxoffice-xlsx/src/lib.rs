@@ -11,7 +11,7 @@
 //! already fails verification gets its mark, as in docx and pptx). A save is
 //! staged in a sibling file and renamed over its path, and refuses the file
 //! the workbook was opened from unless [`SaveOptions::overwrite_source`] is
-//! set.
+//! set, and then only while the file holds the bytes it was opened from.
 //!
 //! A cell reads as a snapshot ([`Cell`]): its value (for a formula, the
 //! value its producer cached), its formula in the form Excel displays and
@@ -251,6 +251,12 @@ pub enum Error {
     OverwritesSource { path: PathBuf },
 
     #[error(
+        "refusing to save over {}: the file changed since this workbook was opened; open it again and redo the edits",
+        path.display()
+    )]
+    SourceChanged { path: PathBuf },
+
+    #[error(
         "{} cannot be written: the workbook carries a VBA project and the extension names a macro-free workbook, save it as .xlsm or .xltm",
         path.display()
     )]
@@ -300,8 +306,9 @@ pub enum DateSystem {
 #[derive(Clone, Debug)]
 pub struct Workbook {
     package: OpcPackage,
-    /// The file the workbook was opened from, which a save refuses.
-    source_path: Option<PathBuf>,
+    /// The file the workbook was opened from and what it held, which a save
+    /// refuses, or refuses when it changed.
+    source: Option<oxoffice_opc::OpenedSource>,
     /// The main part, `/xl/workbook.xml` in every producer's files.
     workbook_part: String,
     class: WorkbookClass,

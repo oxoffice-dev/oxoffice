@@ -5,9 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
-use oxoffice_pptx::SaveOptions;
-use oxoffice_pptx::{Error, Presentation};
+use oxoffice_pptx::{Error, Presentation, SaveOptions};
 
 /// A folder of its own under the system temporary folder, removed on drop.
 struct Scratch(PathBuf);
@@ -384,5 +382,74 @@ fn save_encrypted_refuses_the_file_the_presentation_was_opened_from_unless_asked
         },
     )
     .unwrap();
-    assert!(Presentation::open_encrypted(&path, "secret").is_ok());
+    // The digest of an encrypted source is of the encrypted file.
+    let opened = Presentation::open_encrypted(&path, "secret").unwrap();
+    let options = SaveOptions {
+        overwrite_source: true,
+    };
+    opened
+        .save_encrypted_with_options(&path, "secret", options)
+        .unwrap();
+    fs::write(&path, b"another writer").unwrap();
+    assert!(matches!(
+        opened.save_encrypted_with_options(&path, "secret", options),
+        Err(Error::SourceChanged { .. })
+    ));
+}
+
+/// What someone else does to the source between the open and the save.
+enum Elsewhere {
+    Nothing,
+    Rewrites,
+    TouchesOnly,
+    ReplacesByRename,
+    Deletes,
+}
+
+#[test]
+fn a_save_over_the_source_needs_the_file_to_hold_what_was_opened() {
+    use Elsewhere::*;
+    let theirs = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/corpus/files/powerpoint/pitch.pptx"),
+    )
+    .unwrap();
+    let options = SaveOptions {
+        overwrite_source: true,
+    };
+    for (name, change, refused) in [
+        ("unchanged", Nothing, false),
+        ("rewritten with other content", Rewrites, true),
+        ("rewritten with the same bytes", TouchesOnly, false),
+        ("replaced by a rename", ReplacesByRename, true),
+        ("deleted", Deletes, false),
+    ] {
+        let scratch = Scratch::new("changed-source");
+        let path = scratch.deck("deck.pptx");
+        let original = fs::read(&path).unwrap();
+        let mut prs = Presentation::open(&path).unwrap();
+        prs.add_slide(0).unwrap();
+        match change {
+            Nothing => {}
+            Rewrites => fs::write(&path, &theirs).unwrap(),
+            TouchesOnly => fs::write(&path, &original).unwrap(),
+            ReplacesByRename => {
+                let staged = scratch.0.join("theirs.tmp");
+                fs::write(&staged, &theirs).unwrap();
+                fs::rename(&staged, &path).unwrap();
+            }
+            Deletes => fs::remove_file(&path).unwrap(),
+        }
+        let saved = prs.save_with_options(&path, options);
+        if refused {
+            assert!(matches!(saved, Err(Error::SourceChanged { .. })), "{name}");
+            assert_eq!(fs::read(&path).unwrap(), theirs, "{name}");
+            continue;
+        }
+        saved.expect(name);
+        assert_eq!(fs::read(&path).unwrap(), prs.to_bytes().unwrap(), "{name}");
+        // The save is the new source: a second one passes.
+        prs.add_slide(0).unwrap();
+        prs.save_with_options(&path, options).expect(name);
+    }
 }

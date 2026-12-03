@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use oxoffice_chart::{CT_ChartSpace, ChartData, ChartKind};
@@ -1012,7 +1012,7 @@ pub struct Document {
     pub(crate) package_signatures_invalidated: bool,
     /// The file this document was opened from, canonical, which `save`
     /// refuses to replace. Every staged clone and reopened candidate carries it.
-    source_path: Option<PathBuf>,
+    pub(crate) source: Option<oxoffice_opc::OpenedSource>,
     /// Relationship-resolved glossary and building-block entries.
     pub(crate) glossary: Option<oxoffice_docx_oxml::glossary::CT_GlossaryDocument>,
     /// Existing glossary relationship target.
@@ -1738,7 +1738,7 @@ impl Document {
             embedded_invalidated_signatures: HashSet::new(),
             freed_relationships: Vec::new(),
             package_signatures_invalidated: false,
-            source_path: None,
+            source: None,
             glossary: None,
             glossary_part_name: None,
             glossary_dirty: false,

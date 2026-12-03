@@ -10,6 +10,7 @@ import pytest
 
 import oxoffice.docx as oxdocx
 import oxoffice.pptx as oxpptx
+import oxoffice.xlsx as oxxlsx
 
 CORPUS = Path(__file__).resolve().parents[3] / "tests" / "corpus" / "files"
 
@@ -116,3 +117,18 @@ def test_a_presentation_overwrites_its_source_when_asked(deck):
 def test_a_presentation_from_bytes_has_no_source(deck):
     prs = oxpptx.Presentation.from_bytes(deck.read_bytes())
     prs.save(deck)
+
+
+@pytest.mark.parametrize("module, name, make, opener", [
+    (oxdocx, "a.docx", oxdocx.Document, oxdocx.Document),
+    (oxpptx, "a.pptx", oxpptx.Presentation, oxpptx.Presentation),
+    (oxxlsx, "a.xlsx", lambda: oxxlsx.Workbook(sheets=["S"]), oxxlsx.Workbook),
+])
+def test_overwrite_source_refuses_a_source_someone_else_changed(tmp_path, module, name, make, opener):
+    path = tmp_path / name
+    make().save(path)
+    opened = opener(path)
+    path.write_bytes(path.read_bytes() + b"\0")  # another writer saved the file meanwhile
+    with pytest.raises(module.PackageError, match="changed since"):
+        opened.save(path, overwrite_source=True)
+    assert path.read_bytes().endswith(b"\0")

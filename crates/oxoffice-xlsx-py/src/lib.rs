@@ -901,7 +901,8 @@ impl PyWorkbook {
     }
 
     /// Saves to `path`. A workbook opened from a file refuses to replace that
-    /// file unless `overwrite_source` is true; `drop_cached_values` leaves
+    /// file unless `overwrite_source` is true, and then only while the file
+    /// holds the bytes it was opened from; `drop_cached_values` leaves
     /// every formula to be calculated on open.
     #[pyo3(signature = (path, *, overwrite_source = false, drop_cached_values = false))]
     fn save(

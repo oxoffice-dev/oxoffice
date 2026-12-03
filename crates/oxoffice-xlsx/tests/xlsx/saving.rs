@@ -164,6 +164,70 @@ fn a_workbook_refuses_to_replace_its_source_unless_asked() {
     workbook.save(dir.join("copy.xlsx")).unwrap();
 }
 
+/// What someone else does to the source between the open and the save.
+enum Elsewhere {
+    Nothing,
+    Rewrites,
+    TouchesOnly,
+    ReplacesByRename,
+    Deletes,
+}
+
+#[test]
+fn a_save_over_the_source_needs_the_file_to_hold_what_was_opened() {
+    use Elsewhere::*;
+    let original = corpus_bytes("libreoffice/review.xlsx");
+    let theirs = corpus_bytes("excel/budget.xlsx");
+    let options = SaveOptions {
+        overwrite_source: true,
+        ..SaveOptions::default()
+    };
+    for (name, change, refused) in [
+        ("unchanged", Nothing, false),
+        ("rewritten with other content", Rewrites, true),
+        ("rewritten with the same bytes", TouchesOnly, false),
+        ("replaced by a rename", ReplacesByRename, true),
+        ("deleted", Deletes, false),
+    ] {
+        let dir = scratch("changed-source");
+        let path = dir.join("book.xlsx");
+        fs::write(&path, &original).unwrap();
+        let mut workbook = Workbook::open(&path).unwrap();
+        let sheet = workbook.sheets().next().unwrap().name().to_owned();
+        workbook
+            .sheet_mut(&sheet)
+            .unwrap()
+            .set_value("A1", "edited")
+            .unwrap();
+        match change {
+            Nothing => {}
+            Rewrites => fs::write(&path, &theirs).unwrap(),
+            TouchesOnly => fs::write(&path, &original).unwrap(),
+            ReplacesByRename => {
+                let staged = dir.join("theirs.tmp");
+                fs::write(&staged, &theirs).unwrap();
+                fs::rename(&staged, &path).unwrap();
+            }
+            Deletes => fs::remove_file(&path).unwrap(),
+        }
+        let saved = workbook.save_with_options(&path, options);
+        if refused {
+            assert!(matches!(saved, Err(Error::SourceChanged { .. })), "{name}");
+            assert_eq!(fs::read(&path).unwrap(), theirs, "{name}");
+            continue;
+        }
+        saved.expect(name);
+        assert_eq!(fs::read(&path).unwrap(), workbook.to_bytes().unwrap());
+        // The save is the new source: a second one passes.
+        workbook
+            .sheet_mut(&sheet)
+            .unwrap()
+            .set_value("A1", "edited again")
+            .unwrap();
+        workbook.save_with_options(&path, options).expect(name);
+    }
+}
+
 #[test]
 fn a_password_protected_workbook_opens_with_its_password_and_saves_protected() {
     let dir = scratch("encrypted");
@@ -181,6 +245,17 @@ fn a_password_protected_workbook_opens_with_its_password_and_saves_protected() {
         opened.save_encrypted(&path, "secret"),
         Err(Error::OverwritesSource { .. })
     ));
+    // The digest is of the encrypted file: another writer's file is refused.
+    let options = SaveOptions {
+        overwrite_source: true,
+        ..SaveOptions::default()
+    };
+    fs::write(&path, b"another writer").unwrap();
+    assert!(matches!(
+        opened.save_encrypted_with_options(&path, "secret", options),
+        Err(Error::SourceChanged { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"another writer");
     assert!(matches!(
         Workbook::from_encrypted_bytes(&workbook.to_bytes().unwrap(), "secret"),
         Err(Error::NotPasswordProtected)

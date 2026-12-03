@@ -283,7 +283,7 @@ impl EmbeddedHost for Presentation {
         staged.embedded_invalidated_signatures = self.embedded_invalidated_signatures.clone();
         staged.package_signatures_invalidated = self.package_signatures_invalidated;
         staged.signature_baseline = self.signature_baseline.clone();
-        staged.source_path = self.source_path.clone();
+        staged.source = self.source.clone();
         Ok(staged)
     }
 
@@ -313,7 +313,7 @@ impl EmbeddedHost for Presentation {
         reopened.package_signatures_invalidated = package_signatures_invalidated;
         reopened.signature_baseline = self.signature_baseline.clone();
         package_embedded::inventory(&reopened)?;
-        reopened.source_path = self.source_path.take();
+        reopened.source = self.source.take();
         *self = reopened;
         Ok(())
     }

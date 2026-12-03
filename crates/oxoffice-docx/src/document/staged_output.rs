@@ -463,7 +463,7 @@ impl Document {
         let embedded_invalidated_signatures = self.embedded_invalidated_signatures.clone();
         let freed_relationships = self.freed_relationships.clone();
         let package_signatures_invalidated = self.package_signatures_invalidated;
-        let source_path = self.source_path.clone();
+        let source = self.source.clone();
         let opened = self.parsed.as_deref().filter(|_| in_memory);
         let mut reopened = match opened {
             Some(opened) => Self::from_package_reusing(
@@ -510,7 +510,7 @@ impl Document {
         reopened.embedded_invalidated_signatures = embedded_invalidated_signatures;
         reopened.freed_relationships = freed_relationships;
         reopened.package_signatures_invalidated = package_signatures_invalidated;
-        reopened.source_path = source_path;
+        reopened.source = source;
         reopened.install_carried_body_scans(carried_scans);
         reopened.install_carried_blocks(carried_blocks);
         Ok(reopened)

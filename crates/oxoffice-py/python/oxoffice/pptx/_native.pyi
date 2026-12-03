@@ -490,7 +490,12 @@ class Presentation:
     def to_pdfa(self, profile: _Literal["pdfa-2b", "pdfa-3b"] = "pdfa-2b", *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes: ...
     def to_handout_pdf(self, slides_per_page: int = 6, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes: ...
     def render_all_handouts(self, slides_per_page: int = 6, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]: ...
-    def save(self, path: _Path, *, overwrite_source: bool = False) -> None: ...
+    def save(self, path: _Path, *, overwrite_source: bool = False) -> None:
+        """Saves to ``path``, which refuses the file the presentation was opened from
+        unless ``overwrite_source`` is true. Even then it raises ``PackageError``,
+        writing nothing, if that file holds other bytes than the presentation was
+        opened from (someone else saved it since): open it again and redo the edits."""
+
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
         """Saves to ``path`` protected by ``password``, as ``save`` does."""
 
