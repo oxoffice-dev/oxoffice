@@ -1557,6 +1557,9 @@ class SheetFormat:
     def default_column_width(self) -> float:
         """In characters, read as ``ColumnDimension.width`` is (a Mac default of 8.83203125 reads 8.14)."""
     @property
+    def stored_default_column_width(self) -> float | None:
+        """``defaultColWidth`` as the file writes it, in 256ths of a digit; ``None`` when the sheet writes none."""
+    @property
     def default_row_height(self) -> float:
         """In points."""
     @property

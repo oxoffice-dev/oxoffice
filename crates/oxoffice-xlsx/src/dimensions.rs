@@ -30,6 +30,12 @@ pub struct SheetFormat {
     /// written on another digit (a Mac default of `8.83203125` reads
     /// `8.14`).
     pub default_column_width: f64,
+    /// `defaultColWidth` as the file writes it, with the padding and in
+    /// 256ths of a digit: exact. `None` when the sheet writes none (or has
+    /// no `sheetFormatPr`, or holds no cells), where
+    /// [`default_column_width`](Self::default_column_width) still gives
+    /// Excel's default.
+    pub stored_default_column_width: Option<f64>,
     /// The height of a row that writes no `ht`, in points
     /// (`defaultRowHeight`, 15 when absent).
     pub default_row_height: f64,
@@ -235,6 +241,7 @@ impl Worksheet<'_> {
                 default_column_width(format.as_ref(), digit),
                 digit,
             ),
+            stored_default_column_width: tag.and_then(|tag| tag.f64("defaultColWidth")),
             default_row_height: tag
                 .and_then(|tag| tag.f64("defaultRowHeight"))
                 .unwrap_or(DEFAULT_ROW_HEIGHT),
