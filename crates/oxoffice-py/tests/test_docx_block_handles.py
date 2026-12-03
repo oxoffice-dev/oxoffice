@@ -14,8 +14,10 @@ import zipfile
 import pytest
 
 import oxoffice.docx as oxdocx
+from builders import noise_png
 
 STALE = "stale"
+PNG = noise_png(8, 1)
 
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 NAMESPACES = {
@@ -775,3 +777,227 @@ def test_setting_the_text_a_cell_paragraph_already_has_on_the_local_cell_route_k
 
     assert outcome(lambda: run.text) == "same"
     assert outcome(lambda: other.text) == "first"
+
+
+def long_cell_document(kind):
+    """A 1x2 table between two body paragraphs whose first cell holds eight paragraphs: p0 to p5 of one run each, an
+    empty one and one of two runs. An edit of one of them takes the local route of a cell paragraph."""
+    doc = oxdocx.Document()
+    doc.add_paragraph("first")
+    table = doc.add_table(1, 2)
+    cell = table.cell(0, 0)
+    cell.text = "p0"
+    for index in range(1, 6):
+        cell.add_paragraph(f"p{index}")
+    cell.add_paragraph("p6").runs[0].remove()
+    cell.add_paragraph("p7").add_run(" second")
+    table.cell(0, 1).text = "other"
+    doc.add_paragraph("last")
+    return oxdocx.Document.from_bytes(doc.to_bytes()) if kind == "reopened" else doc
+
+
+LONG_CELL = ["p0", "p1", "p2", "p3", "p4", "p5", "", "p7 second"]
+
+
+def cell_texts(doc):
+    table = doc.tables[0]
+    return [paragraph.text for paragraph in table.cell(0, 0).paragraphs], table.cell(0, 1).text
+
+
+@LOCAL
+def test_a_text_edit_of_one_paragraph_of_a_long_cell_keeps_the_rest_of_the_cell(kind):
+    doc = long_cell_document(kind)
+    table = doc.tables[0]
+    paragraphs = table.cell(0, 0).paragraphs
+    assert [paragraph.text for paragraph in paragraphs] == LONG_CELL
+    edited, edited_run = paragraphs[2], paragraphs[2].runs[0]
+    neighbours = {index: (paragraphs[index], paragraphs[index].runs[0]) for index in (0, 1, 3, 5)}
+    other, first = table.cell(0, 1).paragraphs[0].runs[0], doc.paragraphs[0].runs[0]
+
+    edited.text = "new text"
+
+    expected = LONG_CELL[:2] + ["new text"] + LONG_CELL[3:]
+    assert cell_texts(doc) == (expected, "other")
+    handles = {
+        "edited paragraph": (lambda: edited.text, lambda: "new text"),
+        "its run": (lambda: edited_run.text, STALE),
+        "its new run": (lambda: edited.runs[0].text, lambda: "new text"),
+        "other cell": (lambda: other.text, lambda: "other"),
+        "first": (lambda: first.text, lambda: "first"),
+    }
+    for index, (paragraph, run) in neighbours.items():
+        handles[f"paragraph {index}"] = (lambda h=paragraph: h.text, lambda t=LONG_CELL[index]: t)
+        handles[f"run {index}"] = (lambda h=run: h.text, lambda t=LONG_CELL[index]: t)
+    check(doc, handles, [], [])
+    # The kept handles read their XML, which their stored story no longer names, and edit their own element; the
+    # next cell edit and a checked edit of the table follow, after which the paragraph handles of the cell still edit
+    # their own paragraph (a cell text edit retires run handles everywhere, as before).
+    assert "p3" in neighbours[3][0].xml and "p3" in neighbours[3][1].xml and "new text" in edited.xml
+    neighbours[3][1].text = "p3 edited"
+    neighbours[5][1].bold = True
+    neighbours[1][0].alignment = oxdocx.WD_ALIGN_PARAGRAPH.CENTER
+    neighbours[0][0].replace_xml(neighbours[0][0].xml.replace(">p0<", ">p0 replaced<"))
+    table.cell(0, 1).text = "next"
+    table.cell(0, 1).add_table(1, 1)
+    edited.runs[0].italic = True
+    neighbours[1][0].paragraph_format.space_after = oxdocx.Pt(3)
+
+    expected = ["p0 replaced", "p1", "new text", "p3 edited"] + LONG_CELL[4:]
+    for reread in (doc, oxdocx.Document.from_bytes(doc.to_bytes())):
+        paragraphs = reread.tables[0].cell(0, 0).paragraphs
+        assert [paragraph.text for paragraph in paragraphs] == expected
+        assert paragraphs[1].alignment == oxdocx.WD_ALIGN_PARAGRAPH.CENTER
+        assert paragraphs[1].paragraph_format.space_after == oxdocx.Pt(3)
+        assert paragraphs[5].runs[0].bold is True and paragraphs[2].runs[0].italic is True
+        assert reread.tables[0].cell(0, 1).paragraphs[0].text == "next"
+
+
+@LOCAL
+@pytest.mark.parametrize("edit", sorted(PROPERTY_EDITS))
+def test_a_property_edit_of_one_paragraph_of_a_long_cell_keeps_every_handle(kind, edit):
+    doc = long_cell_document(kind)
+    apply, applied = PROPERTY_EDITS[edit]
+    paragraphs = doc.tables[0].cell(0, 0).paragraphs
+    runs = [paragraph.runs[0] for paragraph in paragraphs[:6]]
+
+    apply(paragraphs[2])
+
+    assert applied(doc.tables[0].cell(0, 0).paragraphs[2]) and applied(paragraphs[2])
+    assert [run.text for run in runs] == LONG_CELL[:6]
+    # The run of the edited paragraph and those of its neighbours still edit their own element.
+    runs[2].text = "p2 edited"
+    runs[3].italic = True
+    paragraphs[4].text = "p4 edited"
+    reopened = oxdocx.Document.from_bytes(doc.to_bytes())
+    cell = reopened.tables[0].cell(0, 0).paragraphs
+    assert [paragraph.text for paragraph in cell] == ["p0", "p1", "p2 edited", "p3", "p4 edited"] + LONG_CELL[5:]
+    assert applied(cell[2]) and cell[3].runs[0].italic is True
+
+
+@LOCAL
+def test_text_set_on_an_empty_paragraph_of_a_long_cell_gives_it_a_run_of_its_own(kind):
+    doc = long_cell_document(kind)
+    paragraphs = doc.tables[0].cell(0, 0).paragraphs
+    empty, neighbour = paragraphs[6], paragraphs[5].runs[0]
+    assert len(empty.runs) == 0 and empty.text == ""
+
+    empty.text = "filled"
+
+    assert empty.text == "filled" and [run.text for run in empty.runs] == ["filled"]
+    empty.runs[0].bold = True
+    neighbour.text = "p5 edited"
+    reopened = oxdocx.Document.from_bytes(doc.to_bytes())
+    paragraphs = reopened.tables[0].cell(0, 0).paragraphs
+    assert [paragraph.text for paragraph in paragraphs] == LONG_CELL[:5] + ["p5 edited", "filled", "p7 second"]
+    assert paragraphs[6].runs[0].bold is True
+
+
+@LOCAL
+def test_a_text_edit_that_drops_runs_of_a_long_cell_paragraph_still_lands(kind):
+    """A paragraph of two runs set to one text loses a run: the paragraph route leaves that edit to the routes that
+    retire what it removes."""
+    doc = long_cell_document(kind)
+    paragraphs = doc.tables[0].cell(0, 0).paragraphs
+
+    paragraphs[7].text = "one run"
+
+    assert [run.text for run in paragraphs[7].runs] == ["one run"]
+    expected = LONG_CELL[:7] + ["one run"]
+    assert cell_texts(doc) == (expected, "other")
+    assert cell_texts(oxdocx.Document.from_bytes(doc.to_bytes())) == (expected, "other")
+
+
+FIELD_START = (
+    '<w:r><w:fldChar w:fldCharType="begin"/></w:r>',
+    '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>',
+    '<w:r><w:fldChar w:fldCharType="separate"/></w:r>',
+)
+FIELD_END = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+FIELD_BEGINS = p("see ", *FIELD_START, "1")
+FIELD_ENDS = p("2", FIELD_END, " tail")
+# The paragraphs of the cell between p0 and pz, the one edited and the field it holds. None comes after another field,
+# which would put it at another place than its ordinal.
+FIELD_PARAGRAPHS = {"simple field": ([p("page ", FIELD)], 0, "fldSimple"),
+                    "field begins": ([FIELD_BEGINS, FIELD_ENDS], 0, 'fldCharType="begin"'),
+                    "field ends": ([FIELD_BEGINS, FIELD_ENDS], 1, 'fldCharType="end"')}
+
+
+# A cell's properties are a story item of the cell of their own, before its paragraphs.
+CELL_PROPERTIES = pytest.mark.parametrize(
+    "properties", ["", '<w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>'], ids=["bare cell", "cell properties"]
+)
+
+
+@CELL_PROPERTIES
+@pytest.mark.parametrize("edit", ["Paragraph.alignment", "Run.bold"])
+@pytest.mark.parametrize("place", sorted(FIELD_PARAGRAPHS))
+def test_a_property_edit_of_a_cell_paragraph_holding_a_field_keeps_the_field_and_every_handle(place, edit, properties):
+    """A property edit of a cell paragraph holding a field, or one half of a field that spans two paragraphs, keeps the
+    story items the paragraph yields: it takes the local route of a cell paragraph."""
+    held, edited, field = FIELD_PARAGRAPHS[place]
+    doc = document(table(properties + p("p0") + "".join(held) + p("pz"), p("other")) + p("last"))
+    apply, applied = PROPERTY_EDITS[edit]
+    index = 1 + edited
+    paragraphs = doc.tables[0].cell(0, 0).paragraphs
+    texts = [paragraph.text for paragraph in paragraphs]
+    runs = [paragraph.runs[0] for paragraph in paragraphs]
+    run_texts = [run.text for run in runs]
+
+    apply(paragraphs[index])
+
+    assert applied(doc.tables[0].cell(0, 0).paragraphs[index]) and applied(paragraphs[index])
+    assert [run.text for run in runs] == run_texts
+    assert [paragraph.text for paragraph in paragraphs] == texts
+    runs[index].italic = True
+    paragraphs[-1].text = "pz edited"
+    doc.tables[0].cell(0, 1).text = "next"
+    reopened = oxdocx.Document.from_bytes(doc.to_bytes()).tables[0]
+    cell = reopened.cell(0, 0).paragraphs
+    assert [paragraph.text for paragraph in cell] == texts[:-1] + ["pz edited"]
+    assert applied(cell[index]) and cell[index].runs[0].italic is True and field in cell[index].xml
+    assert reopened.cell(0, 1).text == "next"
+
+
+# Setting the text of one half of a field that spans paragraphs is refused.
+TEXT_EDITED_FIELDS = {
+    "simple field alone": p(FIELD),
+    "simple field after text": p("page ", FIELD),
+    "closed complex field": p("x ", *FIELD_START, "1", FIELD_END),
+}
+
+
+def field_or_picture_cell(place, properties):
+    """A table whose first cell holds p0, the paragraph of `place`, a1 and a2, and the index of the one to edit."""
+    if place == "picture alone":
+        doc = oxdocx.Document()
+        cell = doc.add_table(1, 2).cell(0, 0)
+        cell.text = "p0"
+        cell.add_picture(PNG, "dot.png")
+        cell.add_paragraph("a1")
+        cell.add_paragraph("a2")
+        return oxdocx.Document.from_bytes(doc.to_bytes()), 1
+    cell = properties + p("p0") + TEXT_EDITED_FIELDS[place] + p("a1") + p("a2")
+    return document(table(cell, p("other")) + p("last")), 1
+
+
+@CELL_PROPERTIES
+@pytest.mark.parametrize("place", sorted(TEXT_EDITED_FIELDS) + ["picture alone"])
+def test_text_set_on_a_cell_paragraph_holding_a_field_or_a_picture_keeps_the_paragraphs_after_it(place, properties):
+    """Setting the text drops the field or the picture, story items of the cell of their own: the paragraphs after it
+    move and still name their own element."""
+    doc, index = field_or_picture_cell(place, properties)
+    paragraphs = doc.tables[0].cell(0, 0).paragraphs
+    later = paragraphs[-2]
+
+    paragraphs[index].text = "new"
+
+    texts = [paragraph.text for paragraph in doc.tables[0].cell(0, 0).paragraphs]
+    assert texts[index] == "new" and texts[-2:] == ["a1", "a2"]
+    assert ">a1<" in later.xml and ">a2<" not in later.xml
+    later.text = "a1 edited"
+    doc.tables[0].cell(0, 0).paragraphs[-1].runs[0].italic = True
+    texts[-2] = "a1 edited"
+    assert [paragraph.text for paragraph in doc.tables[0].cell(0, 0).paragraphs] == texts
+    reopened = oxdocx.Document.from_bytes(doc.to_bytes()).tables[0].cell(0, 0).paragraphs
+    assert [paragraph.text for paragraph in reopened] == texts
+    assert reopened[-1].runs[0].italic is True and reopened[-2].runs[0].italic is not True

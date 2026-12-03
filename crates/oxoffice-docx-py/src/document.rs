@@ -106,6 +106,7 @@ pub(crate) use block_edits::BlockShift;
 use block_edits::assert_kept_owners_name_their_elements;
 use block_edits::block_retention;
 pub(crate) use body_splice::{BodySplice, PreparedBodySplice, SplicedBodyItem, StagedAppend};
+use cell_paragraph_edits::LocalCellParagraph;
 use inventory_matches::{
     append_word_owners_with_states, indexed_inventory_matches, property_owner_key,
     relocated_property_owners, word_owners_with_states,
@@ -134,6 +135,7 @@ use publication::{
 };
 
 mod arguments;
+mod cell_paragraph_edits;
 mod construction;
 mod inventory_reads;
 mod methods;
@@ -523,9 +525,8 @@ pub(crate) fn assert_indexed_route(
 fn unfingerprinted_location(
     location: &oxoffice_docx::ContentLocation,
 ) -> oxoffice_docx::ContentLocation {
-    let story = location.story();
     oxoffice_docx::ContentLocation::new(
-        oxoffice_docx::StoryId::new(story.kind(), story.part_name(), story.owner_index()),
+        unfingerprinted_story(location.story()),
         location.item_kind(),
         location.index_path().to_vec(),
     )
@@ -555,14 +556,29 @@ fn unfingerprinted_owner_location(location: &WordOwnerLocation) -> WordOwnerLoca
             table: unfingerprinted_location(table),
             row: *row,
             cell: *cell,
-            story: oxoffice_docx::StoryId::new(
-                story.kind(),
-                story.part_name(),
-                story.owner_index(),
-            ),
+            story: unfingerprinted_story(story),
         },
         WordOwnerLocation::Section(index) => WordOwnerLocation::Section(*index),
     }
+}
+
+#[cfg(debug_assertions)]
+fn unfingerprinted_story(story: &oxoffice_docx::StoryId) -> oxoffice_docx::StoryId {
+    oxoffice_docx::StoryId::new(story.kind(), story.part_name(), story.owner_index())
+}
+
+/// `routes` with their story fingerprints set aside.
+#[cfg(debug_assertions)]
+fn unfingerprinted_routes(routes: &CellParagraphRoutes) -> CellParagraphRoutes {
+    routes
+        .iter()
+        .map(|(key, locations)| {
+            (
+                *key,
+                locations.iter().map(unfingerprinted_location).collect(),
+            )
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -606,6 +622,9 @@ struct WordBlockOwners {
     local_table_membership: bool,
     cell_paragraphs: Option<(CellParagraphRoutes, bool)>,
     holds_field: bool,
+    /// The top-level items of the item's table cell stories, where read: a
+    /// paragraph and each field or drawing it holds are items of their own.
+    cell_items: Option<usize>,
 }
 
 /// The part of a body table an in-place property edit changes: the table's
@@ -630,42 +649,9 @@ pub(crate) struct WordPieces {
 }
 
 #[cfg(debug_assertions)]
-fn owner_location_without_body(location: &WordOwnerLocation) -> WordOwnerLocation {
-    let content = |location: &oxoffice_docx::ContentLocation| {
-        if location.story().kind() == oxoffice_docx::StoryKind::Body {
-            unfingerprinted_location(location)
-        } else {
-            location.clone()
-        }
-    };
-    match location {
-        WordOwnerLocation::Paragraph(location) => WordOwnerLocation::Paragraph(content(location)),
-        WordOwnerLocation::Table(location) => WordOwnerLocation::Table(content(location)),
-        WordOwnerLocation::Run(location, path) => {
-            WordOwnerLocation::Run(content(location), path.clone())
-        }
-        WordOwnerLocation::Hyperlink(location, index) => {
-            WordOwnerLocation::Hyperlink(content(location), *index)
-        }
-        WordOwnerLocation::Cell {
-            table,
-            row,
-            cell,
-            story,
-        } => WordOwnerLocation::Cell {
-            table: content(table),
-            row: *row,
-            cell: *cell,
-            story: story.clone(),
-        },
-        WordOwnerLocation::Section(index) => WordOwnerLocation::Section(*index),
-    }
-}
-
-#[cfg(debug_assertions)]
-fn body_unfingerprinted_address(address: &WordOwnerAddress) -> WordOwnerAddress {
+fn unfingerprinted_address(address: &WordOwnerAddress) -> WordOwnerAddress {
     WordOwnerAddress {
-        location: owner_location_without_body(&address.location),
+        location: unfingerprinted_owner_location(&address.location),
         parent: address.parent,
         body_slot: address.body_slot,
         projection_ordinal: address.projection_ordinal,
@@ -674,8 +660,9 @@ fn body_unfingerprinted_address(address: &WordOwnerAddress) -> WordOwnerAddress 
 }
 
 /// Debug proof that a piece inventory matches the full inventory.
-/// Body story fingerprints are set aside. Other fields and projections compare
-/// as the full path publishes them.
+/// Story fingerprints are set aside: the inventory keeps neither the body's
+/// nor, after a local edit of one of its paragraphs, a cell's. Other fields
+/// and projections compare as the full path publishes them.
 #[cfg(debug_assertions)]
 fn assert_word_pieces_rebuild(
     document: &oxoffice_docx::Document,
@@ -687,11 +674,11 @@ fn assert_word_pieces_rebuild(
     assert_eq!(
         locations
             .iter()
-            .map(body_unfingerprinted_address)
+            .map(unfingerprinted_address)
             .collect::<Vec<_>>(),
         expected
             .iter()
-            .map(body_unfingerprinted_address)
+            .map(unfingerprinted_address)
             .collect::<Vec<_>>(),
         "Word owner inventory from pieces"
     );
@@ -710,7 +697,8 @@ fn assert_word_pieces_rebuild(
         "body paragraph projection from pieces"
     );
     assert_eq!(
-        &projections.cell_paragraphs, &expected.cell_paragraphs,
+        unfingerprinted_routes(&projections.cell_paragraphs),
+        unfingerprinted_routes(&expected.cell_paragraphs),
         "cell paragraph projection from pieces"
     );
     assert_eq!(

@@ -142,3 +142,4 @@ dependency bumps and documentation.
 | 2026-12-02 | [Workbooks: comment threads that Google Sheets shows, and reading them back](2026-12-02-xlsx-threads-google-sheets.md) | accepted |
 | 2026-12-02 | [Duplicate one shape](2026-12-02-pptx-duplicate-shape.md) | shipped |
 | 2026-12-03 | [Finding a handle's story without listing every story](2026-12-03-docx-owner-story-lookup.md) | shipped |
+| 2026-12-03 | [An edit of one cell paragraph costs that paragraph](2026-12-03-docx-cell-paragraph-edit.md) | accepted |
