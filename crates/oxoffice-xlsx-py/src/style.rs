@@ -329,6 +329,8 @@ pub struct PyStyle {
     #[pyo3(get)]
     font: PyFont,
     #[pyo3(get)]
+    font_size_inherited: bool,
+    #[pyo3(get)]
     fill: PyFill,
     #[pyo3(get)]
     border: PyBorder,
@@ -369,6 +371,7 @@ impl From<&ResolvedStyle> for PyStyle {
         PyStyle {
             number_format: style.number_format.clone(),
             font: (&style.font).into(),
+            font_size_inherited: style.font_size_inherited,
             fill: (&style.fill).into(),
             border: (&style.border).into(),
             alignment: (&style.alignment).into(),

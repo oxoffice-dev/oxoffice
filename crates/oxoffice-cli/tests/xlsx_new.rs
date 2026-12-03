@@ -445,6 +445,7 @@ fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
         (c1["text"].clone(), c1["style"]["font"]["bold"].clone()),
         (json!("3.00"), json!(true))
     );
+    assert_eq!(c1["style"]["font_size_inherited"], json!(false));
     // One side and an indent (which makes the general alignment left).
     let c2 = read.iter().find(|cell| cell["ref"] == "C2").unwrap();
     assert_eq!(c2["style"]["border"]["bottom"]["style"], "thin");

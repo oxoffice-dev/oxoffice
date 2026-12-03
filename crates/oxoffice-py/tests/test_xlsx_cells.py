@@ -130,6 +130,28 @@ def test_the_default_column_width_reads_as_stored_and_as_absent(tmp_path):
     assert oxlsx.Workbook(plain).sheet("S").sheet_format.stored_default_column_width is None
 
 
+def test_a_font_without_a_size_reads_the_first_fonts_and_says_so(tmp_path):
+    plain = tmp_path / "plain.xlsx"
+    wb = oxlsx.Workbook(sheets=["S"])
+    ws = wb.sheet("S")
+    ws.set_value("A1", "x")
+    ws.set_value("B1", "y")
+    ws.set_style("B1", bold=True)  # appends a font of its own
+    wb.save(plain)
+    bare = tmp_path / "bare.xlsx"
+    with zipfile.ZipFile(plain) as source, zipfile.ZipFile(bare, "w") as target:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "xl/styles.xml":
+                head, last = data.rsplit(b"<font>", 1)  # the last font loses its size
+                data = head + b"<font>" + re.sub(rb'<sz val="[^"]*"/>', b"", last, count=1)
+            target.writestr(info, data)
+    for path, own in ((plain, True), (bare, False)):
+        b1 = oxlsx.Workbook(path).sheet("S").cell("B1").style
+        assert (b1.font.size, b1.font_size_inherited, b1.to_dict()["font_size_inherited"]) == (11.0, not own, not own)
+    assert oxlsx.Workbook(bare).sheet("S").cell("A1").style.font_size_inherited is False
+
+
 def test_column_widths_row_heights_and_hidden_rows_read_as_the_facade_reads_them(tmp_path):
     wb = oxlsx.Workbook(CORPUS / "excel" / "budget.xlsx")
     ws = wb.sheets[0]

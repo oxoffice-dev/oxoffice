@@ -164,6 +164,10 @@ pub struct ResolvedStyle {
     /// takes the code of this id, and leaves a code the file writes alone.
     pub built_in_format: Option<u32>,
     pub font: Font,
+    /// Whether `font.size` comes from the workbook's first font because the
+    /// cell's own font writes no `sz` (Google's fonts without one). `false`
+    /// when the font writes its size, or no font gives one.
+    pub font_size_inherited: bool,
     pub fill: Fill,
     pub border: Border,
     pub alignment: Alignment,
@@ -244,6 +248,7 @@ impl Default for ResolvedStyle {
             number_format: "General".to_owned(),
             built_in_format: None,
             font: Font::default(),
+            font_size_inherited: false,
             fill: Fill::default(),
             border: Border::default(),
             alignment: Alignment::default(),
