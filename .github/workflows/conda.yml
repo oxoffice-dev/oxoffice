@@ -9,7 +9,7 @@ name: Conda
 # `oxoffice --version`), from the wheel the release published (checked against its SHA256SUMS) and the recipe and
 # licences of the tag; `publish`, on Linux only, uploads them through the channel's trusted publisher with an
 # attestation. Only Linux uploads: on macOS, rattler-build reaches Sigstore through the system TLS stack, which has
-# no TLS 1.3, and Sigstore's TUF repository accepts nothing older (0.14.1). See
+# no TLS 1.3, and Sigstore's TUF repository accepts nothing older (seen at 0.14.1). See
 # specs/2026-12-03-conda-published-from-linux.md.
 
 on:
@@ -83,8 +83,18 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$WHEEL" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
           test "$(ls *.whl | wc -l)" -eq 1 || { echo "::error::$TAG has no single wheel matching $WHEEL"; exit 1; }
-          # What was downloaded is what the release says it published.
-          sha256sum --check --ignore-missing SHA256SUMS
+          # What was downloaded is what the release says it published: its line in SHA256SUMS, compared by hand as
+          # install.sh does, since macOS has no GNU sha256sum and the BSD one passes when no line matches.
+          wheel="$(ls *.whl)"
+          expected="$(awk -v f="$wheel" '$2 == f || $2 == "*" f { print $1 }' SHA256SUMS)"
+          test -n "$expected" || { echo "::error::$wheel is not listed in SHA256SUMS"; exit 1; }
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$wheel" | awk '{ print $1 }')"
+          else
+            actual="$(shasum -a 256 "$wheel" | awk '{ print $1 }')"
+          fi
+          test "$actual" = "$expected" || { echo "::error::$wheel does not match SHA256SUMS"; exit 1; }
+          echo "$wheel: $actual"
           mkdir -p "$GITHUB_WORKSPACE/conda/dist"
           mv ./*.whl "$GITHUB_WORKSPACE/conda/dist/"
       - name: Licences
@@ -111,7 +121,6 @@ jobs:
           name: conda-${{ matrix.subdir }}
           path: ${{ runner.temp }}/package/*.conda
           if-no-files-found: error
-          retention-days: 7
 
   # Uploads only what every build made and tested. The same rattler-build on Linux, where Sigstore is reachable.
   publish:
@@ -129,19 +138,26 @@ jobs:
         with:
           pattern: conda-*
           path: packages
-          merge-multiple: true
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           pixi-version: v0.84.2
           run-install: false
           cache: false
-      # One package per upload: an attestation is made for each one.
+      # One package per upload: an attestation is made for each one. A package already on the channel is skipped
+      # before the upload, which would sign it (a Sigstore log entry for bytes nobody can download) before skipping.
       - name: Upload with attestations
         run: |
-          ls -l packages
-          test "$(ls packages/*.conda | wc -l)" -eq 5 || { echo "::error::expected five packages"; exit 1; }
-          for package in packages/*.conda; do
+          ls -lR packages
+          test "$(ls packages/conda-*/*.conda | wc -l)" -eq 5 || { echo "::error::expected five packages"; exit 1; }
+          for package in packages/conda-*/*.conda; do
+            subdir="$(basename "$(dirname "$package")")"; subdir="${subdir#conda-}"
+            name="$(basename "$package")"
+            if curl -fsSL "https://prefix.dev/$CONDA_CHANNEL/$subdir/repodata.json" \
+                | jq -e --arg f "$name" '.["packages.conda"][$f]' >/dev/null; then
+              echo "$name: already on https://prefix.dev/$CONDA_CHANNEL, skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
             pixi exec -s "$RATTLER_BUILD" rattler-build upload prefix --channel "$CONDA_CHANNEL" \
               --generate-attestation --skip-existing "$package"
-            echo "$(basename "$package"): on https://prefix.dev/$CONDA_CHANNEL" >> "$GITHUB_STEP_SUMMARY"
+            echo "$name: published to https://prefix.dev/$CONDA_CHANNEL" >> "$GITHUB_STEP_SUMMARY"
           done

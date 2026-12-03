@@ -32,7 +32,8 @@ release keeps the workflow of its commit, so no fix on `main` reaches it.
     the `.conda` as an artifact;
   - `publish`, Linux only, environment `conda`: uploads each package with
     `rattler-build upload prefix --generate-attestation --skip-existing`, one
-    package per call.
+    package per call, after skipping the packages the channel's
+    `repodata.json` already lists (rattler-build signs before it skips).
 - Every platform uploads from Linux, not only macOS: one job holds the OIDC
   token, and the next TLS change on another runner cannot hit us the same
   way.

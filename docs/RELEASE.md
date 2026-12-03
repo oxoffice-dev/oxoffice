@@ -89,7 +89,8 @@ is done: the push is the last step but the GitHub release.
   replaces all of it.
 - **PyPI fails** after the GitHub release: **Re-run failed jobs**: it skips
   files already uploaded.
-- **prefix.dev fails** after the GitHub release: **Re-run failed jobs**, or
+- **prefix.dev fails** after the GitHub release: **Re-run failed jobs**
+  (the built packages are kept as artifacts for 90 days), or
   run **Conda** (`conda.yml`) from Actions with the release's tag: it builds
   each package again from the wheels the release published (checked against
   its `SHA256SUMS`) and the recipe of the tag, tests it on its platform, and
