@@ -532,6 +532,47 @@ mod tests {
                     r#"<col min="4" max="4" width="9"/></cols>"#
                 ),
             ),
+            (
+                "a later span sharing only the last column of an earlier one",
+                after(
+                    r#"<cols><col min="1" max="5" width="9"/><col min="5" max="6" width="5"/></cols>"#,
+                ),
+                r#"<cols><col min="1" max="5" width="9"/><col min="6" max="6" width="5"/></cols>"#,
+            ),
+            (
+                "a span inside an earlier one leaves the reach of the earlier one",
+                after(concat!(
+                    r#"<cols><col min="1" max="10" width="9"/><col min="3" max="3" width="5"/>"#,
+                    r#"<col min="5" max="12" width="7"/></cols>"#
+                )),
+                r#"<cols><col min="1" max="10" width="9"/><col min="11" max="12" width="7"/></cols>"#,
+            ),
+            (
+                "a cut span that reaches further moves the reach",
+                after(concat!(
+                    r#"<cols><col min="1" max="5" width="9"/><col min="3" max="9" width="5"/>"#,
+                    r#"<col min="7" max="8" width="7"/></cols>"#
+                )),
+                r#"<cols><col min="1" max="5" width="9"/><col min="6" max="9" width="5"/></cols>"#,
+            ),
+            (
+                "spans out of order",
+                after(concat!(
+                    r#"<cols><col min="5" max="6" width="2"/><col min="1" max="8" width="1"/>"#,
+                    r#"<col min="3" max="7" width="3"/></cols>"#
+                )),
+                concat!(
+                    r#"<cols><col min="1" max="4" width="1"/><col min="5" max="6" width="2"/>"#,
+                    r#"<col min="7" max="8" width="1"/></cols>"#
+                ),
+            ),
+            (
+                "neighbours that do not overlap stay as they are",
+                after(
+                    r#"<cols><col min="1" max="2" width="9"/><col min="3" max="3" width="5"/></cols>"#,
+                ),
+                r#"<cols><col min="1" max="2" width="9"/><col min="3" max="3" width="5"/></cols>"#,
+            ),
         ] {
             assert_eq!(got, expected, "{case}");
         }
