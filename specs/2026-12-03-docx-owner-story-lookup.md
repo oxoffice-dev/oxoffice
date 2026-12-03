@@ -14,8 +14,9 @@ Each one refreshed the location the inventory stores with
 `ParagraphLocation::refreshed` or `TableLocation::refreshed`, which call
 `Document::stories()`: that serializes the main part and lists every story of
 the document, one per table cell, to read the fingerprint of one story. So
-`Paragraph.paragraph_format` on a cell paragraph cost the whole table, and the
-getters of a header paragraph cost the body (#891). A profile put about 93 %
+`Paragraph.paragraph_format` cost the whole document, on a body paragraph as
+on a cell paragraph, and the getters of a header paragraph cost the body
+(#891). A profile put about 93 %
 of the getter in `stories()`, most of it the serialization of the main part.
 
 Measured on a `--profile scaling` build, a body table of 4 and of 256 rows of
@@ -23,9 +24,10 @@ Measured on a `--profile scaling` build, a body table of 4 and of 256 rows of
 
 | Call | 4 rows | 256 rows |
 | --- | --- | --- |
-| `Paragraph.paragraph_format` in a cell | 0.43 ms | 12.2 ms |
-| `Paragraph.paragraph_format` in a header | 0.87 ms | 23.6 ms |
-| `Paragraph.alignment` in a header | 1.43 ms | 25.0 ms |
+| `Paragraph.paragraph_format` in the body | 0.42 ms | 11.71 ms |
+| `Paragraph.paragraph_format` in a cell | 0.42 ms | 11.71 ms |
+| `Paragraph.paragraph_format` in a header | 0.84 ms | 23.49 ms |
+| `Paragraph.alignment` in a header | 1.38 ms | 24.18 ms |
 
 ## Decision
 
@@ -59,7 +61,7 @@ Measured on a `--profile scaling` build, a body table of 4 and of 256 rows of
 One pull request:
 
 - `test_owner_reads_cost_does_not_grow_with_the_table` in
-  `test_docx_scaling.py` times the three calls above on the table documents
+  `test_docx_scaling.py` times the four calls above on the table documents
   of the row and cell setters, which now have a header (`OXOFFICE_SCALING`
   only); it fails on `main` with the numbers above.
 - `test_kept_paragraphs_read_their_format_and_xml_after_edits_of_their_story_and_others`
@@ -74,14 +76,19 @@ The same calls after the change, same build and documents:
 
 | Call | 4 rows | 256 rows |
 | --- | --- | --- |
+| `Paragraph.paragraph_format` in the body | 0.004 ms | 0.004 ms |
 | `Paragraph.paragraph_format` in a cell | 0.005 ms | 0.005 ms |
-| `Paragraph.paragraph_format` in a header | 0.003 ms | 0.003 ms |
-| `Paragraph.alignment` in a header | 0.58 ms | 0.65 ms |
+| `Paragraph.paragraph_format` in a header | 0.003 ms | 0.004 ms |
+| `Paragraph.alignment` in a header | 0.61 ms | 0.69 ms |
 
 The reproduction of #891 (the format of every cell paragraph of a table of 20
 and of 80 rows of 5) went from 0.11 s and 1.44 s to under 0.01 s for both.
 `xml` of a cell paragraph or run and the cells of a nested table still grow,
 by about 3.5 times from 20 to 80 rows (about 4.6 ms and 17 ms per call).
+Without the refresh before a direct facade call, `xml` of a cell paragraph
+fails on a stale `TableCell` fingerprint after an edit of the cell: the
+inventory's fingerprints of the main part's stories do go stale, so they are
+not trusted.
 
 ## Links
 
