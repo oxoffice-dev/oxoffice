@@ -19,7 +19,8 @@ source:
   path: dist
 
 build:
-  # 1: the Windows command is made at install (entry_points), 0.14.1 published again with it.
+  # Raised to publish a version already out again, with a packaging fix (1: 0.14.1, the Windows command, #896). A new
+  # version may keep it: the file names differ by version.
   number: 1
   python:
     version_independent: true

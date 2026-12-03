@@ -97,7 +97,9 @@ is done: the push is the last step but the GitHub release.
   platform, and uploads from Linux, skipping packages already on the channel.
   A fix of the packaging reaches a release already out that way, with a new
   build number in `conda/recipe.yaml`; `dry_run` builds and tests on every
-  platform without uploading, to check such a fix on its branch. A fix of the
+  platform without uploading, to check such a fix on its branch. Publish
+  from `main` only: the recipe and licences of the ref the run is on are
+  the ones packaged, whatever the tag. A fix of the
   workflow ships that way, once it is on `main` (a re-run keeps the workflow
   of the release's commit).
 

@@ -1,7 +1,8 @@
 """Install the release wheel staged in conda/dist into the conda prefix, as it is, without its launcher.
 
 The recipe's entry_points make the installer write the `oxoffice` launcher on the user's machine. The one pip writes
-here names the build machine's Python, which nothing rewrites inside a Windows .exe.
+here names the build machine's Python, which nothing rewrites inside a Windows .exe. The wheel's RECORD still lists it,
+which nothing reads in a conda package (no pip uninstall, no pip check).
 """
 
 import subprocess
@@ -18,7 +19,7 @@ subprocess.run(
     check=True,
 )
 scripts = Path(sysconfig.get_path("scripts"))
-launchers = [p for p in scripts.glob("oxoffice*") if p.stem == "oxoffice" or p.name == "oxoffice"]
+launchers = [p for p in scripts.glob("oxoffice*") if p.stem == "oxoffice"]
 if not launchers:
     sys.exit(f"pip wrote no oxoffice launcher in {scripts}")
 for launcher in launchers:

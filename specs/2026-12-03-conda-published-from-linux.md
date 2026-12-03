@@ -26,7 +26,8 @@ release keeps the workflow of its commit, so no fix on `main` reaches it.
 - A `conda.yml` workflow, called by `release.yml` after the GitHub release
   (as `pages.yml` is) and dispatchable with the tag of an existing release:
   - `build`, one job per platform: checks the tag, checks out the tag (recipe
-    and licences of the release), downloads the platform's wheel from the
+    and licences of the release; superseded, see Learnings: the ref the
+    workflow runs on), downloads the platform's wheel from the
     release and checks it against `SHA256SUMS`, builds the package with
     `rattler-build build` (the recipe's tests run on the platform), uploads
     the `.conda` as an artifact;
@@ -59,7 +60,8 @@ matches the second, a call from `release.yml` matches either.
    Repository Access).
 3. After the merge, dispatch `conda.yml` with `v0.14.1`: the Linux and
    Windows packages are skipped, the macOS ones published with their
-   attestations. That run is the check.
+   attestations. That run is the check. (It failed on win-64, see Learnings:
+   0.14.1 goes out again as build 1 on all five platforms.)
 
 ## Links
 
