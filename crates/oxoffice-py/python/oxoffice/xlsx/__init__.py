@@ -408,7 +408,8 @@ def diff(
     ``form=True`` also compares the form of the sheets into ``form`` (:class:`FormChange`): cell, column and row
     styles resolved (the same look under other style indices is no change, a restyled block is one range), column
     widths, row heights, hidden and outlined columns and rows, the default sizes, validations, conditional formats
-    and note boxes, rows aligned as the values are.
+    and note boxes, rows aligned as the values are; columns are compared at their address, so a column inserted
+    or deleted shows the columns after it as changed.
     """
     text = _diff_json(old, new, sheets, align, form)
     data = _json.loads(text)

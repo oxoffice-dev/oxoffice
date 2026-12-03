@@ -140,9 +140,9 @@ pub struct ConditionalFormat {
 }
 
 impl Rule {
-    /// The rule's keys of [`ConditionalFormat::to_json`]: `rule` (the
+    /// The rule's keys of [`ConditionalFormat::to_json_value`]: `rule` (the
     /// `cfRule` type) and its own.
-    fn to_json(&self) -> serde_json::Value {
+    fn to_json_value(&self) -> serde_json::Value {
         use serde_json::json;
         match self {
             Rule::CellIs {
@@ -200,9 +200,9 @@ impl ConditionalFormat {
     /// give: the rule's keys (`rule` and its own), `range`, `priority`,
     /// `stop_if_true` and `style` (the font effects and colour, fill,
     /// borders and number format it sets, `null` for a part it leaves).
-    pub fn to_json(&self) -> serde_json::Value {
+    pub fn to_json_value(&self) -> serde_json::Value {
         let style = &self.style;
-        let mut record = self.rule.to_json();
+        let mut record = self.rule.to_json_value();
         let object = record.as_object_mut().expect("a rule record is an object");
         object.insert("range".to_owned(), serde_json::json!(self.range));
         object.insert("priority".to_owned(), serde_json::json!(self.priority));

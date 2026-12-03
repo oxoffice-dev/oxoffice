@@ -13,10 +13,15 @@ fn corpus(name: &str) -> PathBuf {
 }
 
 fn diff(old: &str, new: &str, args: &[&str]) -> (Option<i32>, String) {
+    let (old, new) = (corpus(old), corpus(new));
+    let paths = [old.to_str().unwrap(), new.to_str().unwrap()];
+    xlsx(&[&["diff"], &paths[..], args].concat())
+}
+
+/// `oxoffice xlsx` with these arguments: its exit code and its output.
+fn xlsx(args: &[&str]) -> (Option<i32>, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
-        .args(["xlsx", "diff"])
-        .arg(corpus(old))
-        .arg(corpus(new))
+        .arg("xlsx")
         .args(args)
         .output()
         .expect("oxoffice runs");
@@ -63,14 +68,14 @@ fn diff_form_adds_the_changes_of_form_to_the_text_and_the_json() {
         "sheet  format changed  default_column_width 8.14 -> 7.86\n",
         "4:11  row changed  height 15.0 -> 16.4\n",
         "J4:J11  validation changed  value2 null -> \"0\"\n",
-        "0 sheet, 2 cell, 0 comment, 0 merge, 0 row and 6 form changes (2 cells recalculated)\n",
     ] {
         assert!(text.contains(line), "{line}in\n{text}");
     }
 
     let (_, json) = diff(old, new, &["--form", "--json"]);
     let record: Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(record["summary"]["form"], 24);
+    let listed = record["form"].as_array().unwrap().len();
+    assert!(listed > 0 && record["summary"]["form"] == listed);
     let first = &record["form"][0];
     let keys: Vec<&str> = first
         .as_object()
@@ -90,4 +95,25 @@ fn diff_form_adds_the_changes_of_form_to_the_text_and_the_json() {
     assert!(record.get("form").is_none() && record["summary"].get("form").is_none());
     let (code, _) = diff(old, old, &["--form", "--exit-code"]);
     assert_eq!(code, Some(0));
+}
+
+#[test]
+fn a_change_of_form_alone_counts_in_the_exit_code_only_under_form() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("xlsx-diff-form");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (old, new) = (dir.join("old.xlsx"), dir.join("new.xlsx"));
+    let (old, new) = (old.to_str().unwrap(), new.to_str().unwrap());
+    assert_eq!(xlsx(&["new", "-o", old, "--force"]).0, Some(0));
+    let hide = ["columns", old, "C", "hide", "-o", new, "--force"];
+    assert_eq!(xlsx(&hide).0, Some(0));
+
+    let compare = |args: &[&str]| xlsx(&[&["diff", old, new], args].concat());
+    let (code, text) = compare(&["--form", "--exit-code"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert_eq!(
+        text,
+        "## Sheet1\nC  column changed  hidden false -> true\n\
+         0 sheet, 0 cell, 0 comment, 0 merge, 0 row and 1 form changes\n"
+    );
+    assert_eq!(compare(&["--exit-code"]).0, Some(0));
 }

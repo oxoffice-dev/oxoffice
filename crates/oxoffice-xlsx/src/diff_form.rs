@@ -5,13 +5,14 @@
 //!
 //! Rows follow the alignment of the values: the form of a row that moved
 //! with an insertion is compared with the row it was, and the rows inserted
-//! or deleted are the row change, not changes of form. Columns are compared
-//! at their address. A style is compared resolved, through its compact
-//! record ([`style_json::style`]), never by its `cellXfs` index: the reader
-//! shares one resolved style per index, so each pair of styles met is
-//! compared once, whatever the number of cells.
+//! or deleted are the row change, not changes of form; below the last value
+//! row, the form of the rows tells an edit in place from a structural one
+//! ([`Rows`]). Columns are compared at their address. A style is compared
+//! resolved, through its compact record ([`style_json::style`]), never by
+//! its `cellXfs` index: the reader shares one resolved style per index, so
+//! each pair of styles met is compared once, whatever the number of cells.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use oxoffice_xlsx_oxml::reference::column_letters;
@@ -180,34 +181,185 @@ impl<'a> Side<'a> {
     }
 }
 
-/// The rows of the old sheet the rows of the new one are: the inverse of
-/// [`Alignment::new_row`].
-struct OldRows {
-    rows: Vec<Option<u32>>,
-    shift: i64,
+/// The styles of the cells a sheet writes with a value, a formula or a
+/// style of its own, by row and column.
+type Cells = BTreeMap<u32, BTreeMap<u32, Arc<ResolvedStyle>>>;
+
+fn cells_by_row(sheet: Worksheet<'_>) -> Result<Cells> {
+    let mut cells = Cells::new();
+    for cell in sheet.styled_cells()? {
+        let (row, column) = (cell.address.row, cell.address.column);
+        cells.entry(row).or_default().insert(column, cell.style);
+    }
+    Ok(cells)
 }
 
-impl OldRows {
-    fn new(alignment: &Alignment) -> Self {
-        let mut rows = vec![None; alignment.inserted_rows.len()];
-        for (old, new) in alignment.to_new.iter().enumerate() {
-            if let Some(row) = new.and_then(|new| rows.get_mut(new as usize)) {
-                *row = Some(old as u32);
+/// Where the rows of the old sheet are in the new one. Down to the last
+/// value row, the value alignment says. Below it, the rows moved as much as
+/// the alignment's operations moved them (the last value rows were edited
+/// in place: typed, cleared) or as much as the end of the values moved (they
+/// were inserted or deleted): the values cannot tell, so the form of the
+/// rows below decides, the alignment's reading on a tie.
+struct Rows<'a> {
+    alignment: &'a Alignment,
+    /// How far the rows below the values moved.
+    shift: i64,
+    /// The last value rows deleted (old) or inserted (new) when the end of
+    /// the values moved: `(first, count)`.
+    deleted: (u32, u32),
+    inserted: (u32, u32),
+    /// That deletion or insertion as an operation, for the ranges and
+    /// formulas of the rules.
+    op: Option<RowOp>,
+    /// The old row of each new row down to the last value row.
+    old_rows: HashMap<u32, u32>,
+}
+
+impl<'a> Rows<'a> {
+    fn new(
+        alignment: &'a Alignment,
+        sides: (&Side<'_>, &Side<'_>),
+        cells: (&Cells, &Cells),
+        styles: &mut Styles,
+    ) -> Self {
+        let old_end = alignment.to_new.len() as i64;
+        let moved = alignment.inserted_rows.len() as i64 - old_end;
+        let in_place: i64 = alignment
+            .ops
+            .iter()
+            .map(|&(insert, _, count)| if insert { 1 } else { -1 } * i64::from(count))
+            .sum();
+        let mut rows = Rows {
+            alignment,
+            shift: in_place,
+            deleted: (0, 0),
+            inserted: (0, 0),
+            op: None,
+            old_rows: HashMap::new(),
+        };
+        if moved != in_place && agreeing(sides, cells, styles, old_end, moved, in_place) {
+            let count = (moved - in_place).unsigned_abs() as u32;
+            if moved < in_place {
+                let first = old_end as u32 - count;
+                rows.deleted = (first, count);
+                rows.op = Some((false, (i64::from(first) + in_place) as u32, count));
+            } else {
+                let first = (old_end + moved) as u32 - count;
+                rows.inserted = (first, count);
+                rows.op = Some((true, first, count));
             }
+            rows.shift = moved;
         }
-        // A row past the ones listed keeps its distance from the end.
-        let shift = alignment.to_new.last().copied().flatten().map_or(0, |new| {
-            i64::from(new) - (alignment.to_new.len() as i64 - 1)
-        });
-        OldRows { rows, shift }
+        rows.old_rows = (0..old_end as u32)
+            .filter_map(|old| Some((rows.new_row(old)?, old)))
+            .collect();
+        rows
     }
 
-    fn get(&self, new: u32) -> Option<u32> {
-        match self.rows.get(new as usize) {
-            Some(old) => *old,
-            None => u32::try_from(i64::from(new) - self.shift).ok(),
+    /// The row an old row is in the new sheet, `None` when it was deleted.
+    fn new_row(&self, old: u32) -> Option<u32> {
+        let (first, count) = self.deleted;
+        if (first..first + count).contains(&old) {
+            return None;
         }
+        if (old as usize) < self.alignment.to_new.len() {
+            return self.alignment.new_row(old);
+        }
+        u32::try_from(i64::from(old) + self.shift).ok()
     }
+
+    /// The row a new row was in the old sheet, `None` when it was inserted
+    /// (or the old sheet has none).
+    fn old_row(&self, new: u32) -> Option<u32> {
+        if self.was_inserted(new) {
+            return None;
+        }
+        if let Some(old) = self.old_rows.get(&new) {
+            return Some(*old);
+        }
+        u32::try_from(i64::from(new) - self.shift)
+            .ok()
+            .filter(|old| *old as usize >= self.alignment.to_new.len())
+    }
+
+    fn was_inserted(&self, new: u32) -> bool {
+        let (first, count) = self.inserted;
+        self.alignment.row_was_inserted(new) || (first..first + count).contains(&new)
+    }
+}
+
+/// Whether more of the old rows below the values that have a form find
+/// the same form `moved` rows away than `in_place` rows away.
+fn agreeing(
+    sides: (&Side<'_>, &Side<'_>),
+    cells: (&Cells, &Cells),
+    styles: &mut Styles,
+    old_end: i64,
+    moved: i64,
+    in_place: i64,
+) -> bool {
+    let below: BTreeSet<u32> = sides
+        .0
+        .rows
+        .range(old_end as u32..)
+        .map(|(row, _)| *row)
+        .chain(cells.0.range(old_end as u32..).map(|(row, _)| *row))
+        .collect();
+    let mut count = |shift: i64| {
+        below
+            .iter()
+            .filter(|&&row| {
+                u32::try_from(i64::from(row) + shift)
+                    .is_ok_and(|now| same_row(sides, cells, styles, (row, now)))
+            })
+            .count()
+    };
+    count(moved) > count(in_place)
+}
+
+/// Whether an old row and a new one have the same form: size, state,
+/// outline, own style, and the look of every cell either writes.
+fn same_row(
+    (before, after): (&Side<'_>, &Side<'_>),
+    (old_cells, new_cells): (&Cells, &Cells),
+    styles: &mut Styles,
+    (old, new): (u32, u32),
+) -> bool {
+    let a = before.rows.get(&old).copied().unwrap_or_default();
+    let b = after.rows.get(&new).copied().unwrap_or_default();
+    let shape = |line: Line| {
+        (
+            line.size.map(rounded),
+            line.hidden,
+            line.outline_level,
+            line.collapsed,
+        )
+    };
+    if shape(a) != shape(b)
+        || styles
+            .between(
+                before.style(a.style.unwrap_or(0)),
+                after.style(b.style.unwrap_or(0)),
+            )
+            .is_some()
+    {
+        return false;
+    }
+    let none = BTreeMap::new();
+    let (x, y) = (
+        old_cells.get(&old).unwrap_or(&none),
+        new_cells.get(&new).unwrap_or(&none),
+    );
+    let columns: BTreeSet<u32> = x.keys().chain(y.keys()).copied().collect();
+    columns.into_iter().all(|column| {
+        let a = x
+            .get(&column)
+            .unwrap_or_else(|| before.unwritten(Some(old), column));
+        let b = y
+            .get(&column)
+            .unwrap_or_else(|| after.unwritten(Some(new), column));
+        styles.between(a, b).is_none()
+    })
 }
 
 /// The changes of form of a pair of sheets, rows aligned by `alignment`.
@@ -220,6 +372,9 @@ pub(crate) fn form_changes(
     out: &mut Out,
 ) -> Result<()> {
     let (before, after) = (Side::read(old)?, Side::read(new)?);
+    let (old_cells, new_cells) = (cells_by_row(old)?, cells_by_row(new)?);
+    let sides = (&before, &after);
+    let rows = Rows::new(alignment, sides, (&old_cells, &new_cells), styles);
     let mut found: Vec<(FormPart, FormChangeKind, Option<String>, Changes)> = Vec::new();
     let changed = FormChangeKind::Changed;
 
@@ -231,15 +386,14 @@ pub(crate) fn form_changes(
     // Columns at their address, rows aligned: those of the old sheet at the
     // row they are now, none of a row inserted or deleted.
     let columns = paired(&before.columns, &after.columns, Some, |_| true);
-    let rows = paired(
+    let lines = paired(
         &before.rows,
         &after.rows,
-        |row| alignment.new_row(row),
-        |row| !alignment.row_was_inserted(row),
+        |row| rows.new_row(row),
+        |row| !rows.was_inserted(row),
     );
     let defaults = |format: &SheetFormat| (format.default_column_width, format.default_row_height);
     let (old_default, new_default) = (defaults(&before.format), defaults(&after.format));
-    let sides = (&before, &after);
     let (column_sizes, column_styles) = line_changes(
         columns,
         "width",
@@ -248,7 +402,7 @@ pub(crate) fn form_changes(
         styles,
     );
     let (row_sizes, row_styles) = line_changes(
-        rows,
+        lines,
         "height",
         (old_default.1, new_default.1),
         sides,
@@ -270,13 +424,20 @@ pub(crate) fn form_changes(
     for (first, last, id) in row_styles {
         restyled.push((span(first, last, true, row_name), id));
     }
-    restyled.extend(cell_style_changes(old, new, sides, alignment, styles)?);
+    restyled.extend(cell_style_changes(
+        sides,
+        (old_cells, new_cells),
+        &rows,
+        styles,
+    ));
     for (range, id) in restyled {
         let changes = styles.changes[id].clone();
         found.push((FormPart::Style, changed, Some(range), changes));
     }
 
-    let at_old = Some((old.name(), row_ops));
+    let mut row_ops = row_ops.to_vec();
+    row_ops.extend(rows.op.map(|op| (old.name().to_owned(), op)));
+    let at_old = Some((old.name(), row_ops.as_slice()));
     for (part, before, after) in [
         (
             FormPart::Validation,
@@ -306,7 +467,7 @@ pub(crate) fn form_changes(
         }
     }
 
-    for (cell, changes) in note_changes(old, new, alignment)? {
+    for (cell, changes) in note_changes(old, new, &rows)? {
         found.push((FormPart::Note, changed, Some(cell), changes));
     }
 
@@ -424,31 +585,32 @@ fn line_changes(
 /// either version writes, by their address in the new sheet, a side that
 /// does not write one giving it its row's or column's style.
 fn cell_style_changes(
-    old: Worksheet<'_>,
-    new: Worksheet<'_>,
     (before, after): (&Side<'_>, &Side<'_>),
-    alignment: &Alignment,
+    (old_cells, new_cells): (Cells, Cells),
+    rows: &Rows<'_>,
     styles: &mut Styles,
-) -> Result<Vec<(String, usize)>> {
+) -> Vec<(String, usize)> {
     type Both = (Option<Arc<ResolvedStyle>>, Option<Arc<ResolvedStyle>>);
     let mut cells: BTreeMap<(u32, u32), Both> = BTreeMap::new();
-    for cell in old.styled_cells()? {
-        if let Some(row) = alignment.new_row(cell.address.row) {
-            cells.entry((row, cell.address.column)).or_default().0 = Some(cell.style);
+    for (row, columns) in old_cells {
+        if let Some(now) = rows.new_row(row) {
+            for (column, style) in columns {
+                cells.entry((now, column)).or_default().0 = Some(style);
+            }
         }
     }
-    for cell in new.styled_cells()? {
-        if !alignment.row_was_inserted(cell.address.row) {
-            let at = (cell.address.row, cell.address.column);
-            cells.entry(at).or_default().1 = Some(cell.style);
+    for (row, columns) in new_cells {
+        if !rows.was_inserted(row) {
+            for (column, style) in columns {
+                cells.entry((row, column)).or_default().1 = Some(style);
+            }
         }
     }
-    let old_rows = OldRows::new(alignment);
     let mut changed = Vec::new();
     for ((row, column), (a, b)) in &cells {
         let a = a
             .as_ref()
-            .unwrap_or_else(|| before.unwritten(old_rows.get(*row), *column));
+            .unwrap_or_else(|| before.unwritten(rows.old_row(*row), *column));
         let b = b
             .as_ref()
             .unwrap_or_else(|| after.unwritten(Some(*row), *column));
@@ -456,7 +618,7 @@ fn cell_style_changes(
             changed.push((*row, *column, id));
         }
     }
-    Ok(rectangles(&changed)
+    rectangles(&changed)
         .into_iter()
         .map(|(first, last, id)| {
             let range = if first == last {
@@ -466,7 +628,7 @@ fn cell_style_changes(
             };
             (range, id)
         })
-        .collect())
+        .collect()
 }
 
 /// The boxes of the notes both versions have that differ, by the cell in
@@ -474,21 +636,24 @@ fn cell_style_changes(
 fn note_changes(
     old: Worksheet<'_>,
     new: Worksheet<'_>,
-    alignment: &Alignment,
+    rows: &Rows<'_>,
 ) -> Result<Vec<(String, Changes)>> {
     let (before, after) = (note_boxes(old)?, note_boxes(new)?);
     let mut found = Vec::new();
     for ((row, column), a) in &before {
-        let Some(now) = alignment.new_row(*row) else {
+        let Some(now) = rows.new_row(*row) else {
             continue;
         };
         let Some(b) = after.get(&(now, *column)) else {
             continue;
         };
         let mut changes = Changes::new();
+        // A size or an anchor one side does not write (Google writes no
+        // size) is not a change of its own: the other one tells the box.
         for (key, x, y) in [("width", a.width, b.width), ("height", a.height, b.height)] {
-            let (x, y) = (x.map(rounded), y.map(rounded));
-            if x != y {
+            if let (Some(x), Some(y)) = (x.map(rounded), y.map(rounded))
+                && x != y
+            {
                 changes.insert(key.to_owned(), (json!(x), json!(y)));
             }
         }
@@ -504,7 +669,7 @@ fn note_changes(
                 numbers
             })
         };
-        if from(a.anchor, *row) != from(b.anchor, now) {
+        if a.anchor.is_some() && b.anchor.is_some() && from(a.anchor, *row) != from(b.anchor, now) {
             changes.insert("anchor".to_owned(), (json!(a.anchor), json!(b.anchor)));
         }
         if !changes.is_empty() {
@@ -709,8 +874,8 @@ fn validation(rule: &Validation, old: Option<(&str, &[(String, RowOp)])>) -> Opt
     }
     Item::new(
         &rule.range,
-        rule.to_json(),
-        record_fields(neutral.to_json()),
+        rule.to_json_value(),
+        record_fields(neutral.to_json_value()),
         "type",
         &formulas,
         old,
@@ -723,7 +888,7 @@ fn conditional_format(
 ) -> Option<Item> {
     Item::new(
         &format.range,
-        format.to_json(),
+        format.to_json_value(),
         BTreeMap::new(),
         "rule",
         &["value", "value2", "formula"],

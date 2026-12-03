@@ -605,8 +605,8 @@ pub fn table(table: &Table) -> Value {
 pub fn sheet_objects(sheet: &oxoffice_xlsx::Worksheet<'_>) -> Value {
     json!({
         "tables": sheet.tables().iter().map(table).collect::<Vec<_>>(),
-        "validations": sheet.validations().iter().map(Validation::to_json).collect::<Vec<_>>(),
-        "conditional_formats": sheet.conditional_formats().iter().map(ConditionalFormat::to_json).collect::<Vec<_>>(),
+        "validations": sheet.validations().iter().map(Validation::to_json_value).collect::<Vec<_>>(),
+        "conditional_formats": sheet.conditional_formats().iter().map(ConditionalFormat::to_json_value).collect::<Vec<_>>(),
         "hyperlinks": sheet.hyperlinks().unwrap_or_default().iter().map(crate::hyperlink::record).collect::<Vec<_>>(),
     })
 }

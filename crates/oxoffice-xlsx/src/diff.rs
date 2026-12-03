@@ -285,8 +285,8 @@ pub struct FormChange {
     /// A style's keys are those of the compact style record
     /// ([`style_json::style`](crate::style_json::style)), a key a side does
     /// not set at its default (`bold` false, `fill` null); a rule's those of
-    /// [`Validation::to_json`](crate::Validation::to_json) and
-    /// [`ConditionalFormat::to_json`](crate::ConditionalFormat::to_json),
+    /// [`Validation::to_json_value`](crate::Validation::to_json_value) and
+    /// [`ConditionalFormat::to_json_value`](crate::ConditionalFormat::to_json_value),
     /// its style's keys among them, and `ref` when its range changed.
     pub changes: BTreeMap<String, (Json, Json)>,
 }

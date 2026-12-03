@@ -330,7 +330,9 @@ enum Command {
     /// (the keys of `cells --compact`, a restyled block one range), column
     /// widths, row heights, hidden and outlined columns and rows, the default
     /// sizes, validations, conditional formats and note boxes, one line per
-    /// change: `B2:D6  style changed  bold false -> true`.
+    /// change: `B2:D6  style changed  bold false -> true`. Columns are compared
+    /// at their address: a column inserted or deleted shows the columns after
+    /// it as changed.
     Diff {
         old: PathBuf,
         new: PathBuf,
@@ -345,7 +347,8 @@ enum Command {
         align: AlignArg,
         /// Also compare the form: cell, column and row styles, widths, heights,
         /// hidden and outlined columns and rows, default sizes, validations,
-        /// conditional formats and note boxes (rows aligned as the values)
+        /// conditional formats and note boxes (rows aligned as the values,
+        /// columns at their address: an inserted column shifts the ones after)
         #[arg(long)]
         form: bool,
         /// Output schema-1 JSON

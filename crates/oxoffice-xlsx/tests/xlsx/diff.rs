@@ -571,6 +571,45 @@ fn form_sheet(edit: impl FnOnce(&mut oxoffice_xlsx::WorksheetMut<'_>)) -> Workbo
     Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap()
 }
 
+/// [`form_sheet`] with a form below its values (row 12 taller, A12:C13
+/// filled) and a validation on G7, the row above the last value row.
+fn tail_sheet(edit: impl FnOnce(&mut oxoffice_xlsx::WorksheetMut<'_>)) -> Workbook {
+    form_sheet(|s| {
+        s.set_validation("G7", list("x")).unwrap();
+        s.set_row_height("12", 30.0).unwrap();
+        s.set_style("A12:C13", &fill("FFFF00")).unwrap();
+        edit(s);
+    })
+}
+
+/// Row 10 bold and column H filled: the cell they share is written, bold
+/// and filled.
+fn styled_row_and_column() -> Workbook {
+    form_sheet(|s| {
+        s.set_style("H:H", &fill("FFFF00")).unwrap();
+        s.set_style("10:10", &bold()).unwrap();
+    })
+}
+
+/// `workbook` with the text of one of its parts edited.
+fn part_edited(workbook: &Workbook, part: &str, edit: impl FnOnce(&str) -> String) -> Workbook {
+    let mut parts = crate::support::package_parts(&workbook.to_bytes().unwrap());
+    let bytes = parts.get_mut(part).unwrap();
+    *bytes = edit(std::str::from_utf8(bytes).unwrap()).into_bytes();
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    Workbook::from_bytes(&crate::support::zip_of(&entries)).unwrap()
+}
+
+/// The text without its first piece from `start` to `end`, both included.
+fn cut(text: &str, start: &str, end: &str) -> String {
+    let from = text.find(start).unwrap();
+    let to = from + text[from..].find(end).unwrap() + end.len();
+    format!("{}{}", &text[..from], &text[to..])
+}
+
 fn fill(colour: &str) -> StylePatch {
     StylePatch {
         fill: Some(colour.to_owned()),
@@ -590,6 +629,12 @@ fn list(items: &str) -> Validation {
         kind: ValidationKind::List,
         value1: items.to_owned(),
         ..Validation::default()
+    }
+}
+
+fn expression(formula: &str) -> Rule {
+    Rule::Expression {
+        formula: formula.to_owned(),
     }
 }
 
@@ -722,6 +767,96 @@ fn the_form_is_compared_resolved_grouped_and_with_the_rows_aligned() {
                 "note changed A2 anchor [1,15,0,10,3,15,4,4] -> [1,15,0,10,5,1,6,16]; \
                  height 59.25 -> 100.0; width 108.0 -> 200.0",
             ],
+        ),
+        (
+            "a validation changed in its message only",
+            base(),
+            form_sheet(|s| {
+                let message = Some("a or b".to_owned());
+                let rule = Validation {
+                    error_message: message,
+                    ..list("a,b")
+                };
+                s.set_validation("E2:E8", rule).unwrap();
+            }),
+            vec!["validation changed E2:E8 error_message null -> \"a or b\""],
+        ),
+        (
+            "a formula of a rule spelled another way",
+            form_sheet(|s| {
+                s.add_conditional_format("G2:G4", expression("sum(a1) > 1"), bold())
+                    .unwrap()
+            }),
+            form_sheet(|s| {
+                s.add_conditional_format("G2:G4", expression("SUM(A1)>1"), bold())
+                    .unwrap()
+            }),
+            vec![],
+        ),
+        (
+            "a cell not written takes its row's style before its column's",
+            part_edited(
+                &styled_row_and_column(),
+                "xl/worksheets/sheet1.xml",
+                |xml| cut(xml, r#"<c r="H10" "#, "/>"),
+            ),
+            styled_row_and_column(),
+            vec!["style changed H10 fill null -> \"FFFF00\""],
+        ),
+        (
+            "a default height leaves a row that writes none",
+            form_sheet(|s| s.hide_rows("12").unwrap()),
+            form_sheet(|s| {
+                s.hide_rows("12").unwrap();
+                s.set_default_row_height(20.0).unwrap();
+            }),
+            vec!["format changed - default_row_height 15.0 -> 20.0"],
+        ),
+        (
+            "the last value row deleted moves the form below",
+            tail_sheet(|_| {}),
+            tail_sheet(|s| s.delete_rows("8").unwrap()),
+            vec![],
+        ),
+        (
+            "a row inserted and the last value row deleted",
+            tail_sheet(|_| {}),
+            tail_sheet(|s| {
+                s.insert_rows("3").unwrap();
+                s.set_value("A3", "new").unwrap();
+                s.delete_rows("9").unwrap();
+            }),
+            vec![],
+        ),
+        (
+            "a value row inserted at the end moves the form below",
+            tail_sheet(|_| {}),
+            tail_sheet(|s| {
+                s.insert_rows("9").unwrap();
+                s.set_value("A9", "r9").unwrap();
+                s.set_row_height("9", 30.0).unwrap();
+            }),
+            // The insertion grew the rules that end above it; the row's own
+            // height is the row inserted.
+            vec![
+                "validation changed E2:E9 ref \"E2:E8\" -> \"E2:E9\"",
+                "conditional_format changed F2:F9 ref \"F2:F8\" -> \"F2:F9\"",
+            ],
+        ),
+        (
+            "the last value cleared, no form below to tell: in place",
+            base(),
+            form_sheet(|s| s.clear("A8", Clear::Contents).unwrap()),
+            vec![],
+        ),
+        (
+            "a note box with no size and no anchor, as Google writes it",
+            base(),
+            part_edited(&base(), "xl/drawings/vmlDrawing1.vml", |vml| {
+                let vml = cut(&cut(vml, "width:", ";"), "height:", ";");
+                cut(&vml, "<x:Anchor>", "</x:Anchor>")
+            }),
+            vec![],
         ),
         (
             "a row inserted moves the form with it",

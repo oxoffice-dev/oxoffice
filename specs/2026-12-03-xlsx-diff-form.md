@@ -54,12 +54,24 @@ form, so they keep a tool of their own that reads everything again through
   - **notes**: the box of a note both versions have, from its VML shape:
     `width` and `height` in points (the style, as `set_note_size` writes
     them) and the `anchor`, compared from the note's cell so that it moves
-    with the rows. The text, author and replies stay in `comments`.
+    with the rows. Each is compared only when both sides write it (Google
+    writes no size): the other one tells the box. The text, author and
+    replies stay in `comments`.
 - Rows reuse the alignment of the values (`diff_align.rs`): the form of a
   row that moved is compared with the row it was, an inserted or deleted
   row is the `rows_inserted` / `rows_removed` change and none of its form
   is listed. Columns are compared at their address (the diff aligns no
   columns).
+- Below the last value row the values cannot tell an edit in place from a
+  structural one: the alignment pairs the last rows in place (a row cleared
+  or typed), while deleting or inserting the last value rows moves the rows
+  below by the change of the value extent. Both shifts are tried on the old
+  rows below the values that have a form (size, state, outline, own style,
+  cell styles); the one under which more of them find the same form in the
+  new sheet wins, the alignment's on a tie. When the extent's change wins,
+  the last value rows are the deleted (or inserted) ones, and that
+  operation is added to the row operations the old ranges and formulas of
+  the rules are read with. The value diff is unchanged.
 - Cost: the reader shares one resolved style per `cellXfs` index, so a pair
   of styles is compared once whatever the number of cells (a cache keyed by
   the pair), and grouping sorts the cells changed once. Measured on two
@@ -85,14 +97,21 @@ form, so they keep a tool of their own that reads everything again through
     of `(old, new)`; `Diff.form`; `DiffSummary.form`.
   - `--exit-code` counts the form only under `--form` (it counts what the
     summary counts).
-- `Validation::to_json` and `ConditionalFormat::to_json` move from the CLI
-  (`objects --json`) into the library, one vocabulary for both.
+- `Validation::to_json_value` and `ConditionalFormat::to_json_value` move
+  from the CLI (`objects --json`) into the library, one vocabulary for both
+  (`to_json_value` as in the docx crate: `Diff::to_json` returns text).
 
 Out of scope: number formats compared as written (`"$"#,##0` and
 `\$#,##0` differ), colours as resolved RGB (an automatic border colour and
 an explicit black differ), the shown/hidden state of a note, the order of
 conditional formats, column alignment (a column inserted shows its
-neighbours as changed), sheet views (freeze panes, zoom, gridlines), page
+neighbours as changed), the contents of a conditional format the library
+reads as `Other` (dates occurring, blanks, errors, duplicates: compared by
+range and type only, their own attributes and formulas are not modelled),
+the parts of a format's `dxf` the format model does not read (a fill's
+pattern type, a gradient), a tail edit that both moves rows and edits some
+in place (values ending at row 8, a row inserted at 10: neither shift fits,
+the alignment's is kept), sheet views (freeze panes, zoom, gridlines), page
 setup, tab colour, protection of the sheet, tables, hyperlinks, pictures and
 charts, and the workbook's default (Normal) style as a change of its own (a
 changed Normal font shows on the cells and columns written).
@@ -109,11 +128,19 @@ two outside the crate.
 One pull request: `diff_form.rs` beside `diff.rs`, the CLI flag and its
 lines, Python's `form=True`, one table-driven Rust test over the kinds
 (restyled block, same look under other style indices, width, height, hidden
-column, validation added, changed and removed, conditional format changed
-and extended, note box resized, inserted row), one CLI test and one Python
-test. Mutation checks: comparing by `cellXfs` index, dropping the alignment,
-dropping the rectangles and dropping the moved-rule pass each fail their
-case.
+column, validation added, changed, changed in its message only and removed,
+conditional format changed and extended, a rule formula spelled another
+way, an unwritten cell under a styled row and column, a default height and
+a row that writes none, note box resized, note box without size or anchor,
+inserted row, the last value row deleted, a row inserted with the last
+deleted, a value row inserted at the end, the last value cleared), one CLI
+test (the text, the JSON, `--exit-code` with and without `--form`) and one
+Python test. Mutation checks: comparing by `cellXfs` index, dropping the
+alignment, dropping the rectangles, dropping the moved-rule pass, dropping
+the messages, the column's style before the row's, no formula key, sizes
+compared when neither side writes one, note sizes and anchors compared when
+one side has none, the tail always in place and the form left out of
+`Summary::total` each fail their case.
 
 ## Links
 

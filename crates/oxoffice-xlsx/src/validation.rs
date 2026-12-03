@@ -175,7 +175,7 @@ impl Validation {
     /// give: `range`, `type`, `operator`, `value`, `value2`, `allow_blank`,
     /// `dropdown`, `show_input`, `show_error`, `error_style` and the titles
     /// and messages.
-    pub fn to_json(&self) -> serde_json::Value {
+    pub fn to_json_value(&self) -> serde_json::Value {
         serde_json::json!({
             "range": self.range,
             "type": self.kind.as_str(),
