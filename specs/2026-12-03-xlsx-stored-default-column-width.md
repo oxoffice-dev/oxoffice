@@ -34,7 +34,13 @@ reads the sheet's XML for it.
 struct literal must add the field. Nothing in the workspace outside the
 crate does.
 
-## Tests
+## Plan
 
-One Rust test (stored, `sheetFormatPr` without it, no `sheetFormatPr`) and
-one Python assertion pair.
+One pull request, #901: the field in Rust, `grid --json` and Python, one
+Rust test (stored, `sheetFormatPr` without it, no `sheetFormatPr`) and one
+Python assertion pair.
+
+## Links
+
+- Issue #899, pull request #901.
+- `ColumnDimension::stored_width`, the same reading for a `col`.
