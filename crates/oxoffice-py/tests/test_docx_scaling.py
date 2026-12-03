@@ -1080,6 +1080,75 @@ def test_row_and_cell_setters_cost_does_not_grow_with_the_table(table_documents,
         f"{name}: {large:.2f} ms at {LARGE_TABLE * TABLE_ROWS} rows, {small:.2f} ms at {TABLE_ROWS}")
 
 
+# An edit of one paragraph of a cell costs that paragraph, so neither does its cost grow with the paragraphs of the cell:
+# timed like the setters above, on a body table whose first cell holds CELL_PARAGRAPHS paragraphs and on one whose cell
+# holds LARGE_TABLE times as many, the edit landing on the paragraph in the middle; then a cell text edit of the other
+# cell right after one, which keeps the local cell route.
+CELL_PARAGRAPHS = 4
+
+
+def middle_paragraph(table):
+    paragraphs = table.cell(0, 0).paragraphs
+    return paragraphs[len(paragraphs) // 2]
+
+
+def middle_paragraph_edit(edit):
+    def make(table, k):
+        target, attr, value = edit
+        obj = target(middle_paragraph(table))
+        return lambda: setattr(obj, attr, value(k))
+    return make
+
+
+def text_after_middle(edit):
+    def make(table, k):
+        target, attr, value = edit
+        setattr(target(middle_paragraph(table)), attr, value(k))
+        return lambda: setattr(table.cell(0, 1), "text", f"value {k}")
+    return make
+
+
+LONG_CELL_EDITS = dict(CELL_PARAGRAPH_EDITS, **{
+    "Paragraph.text": (lambda paragraph: paragraph, "text", lambda k: f"value {k}"),
+    "Run.bold": (lambda paragraph: paragraph.runs[0], "bold", lambda k: k % 2 == 0),
+})
+LONG_CELL_SETTERS = {f"{name} in a long cell": middle_paragraph_edit(edit) for name, edit in LONG_CELL_EDITS.items()}
+LONG_CELL_SETTERS.update({f"Cell.text after {name} in a long cell": text_after_middle(edit)
+                          for name, edit in LONG_CELL_EDITS.items()})
+
+
+@pytest.fixture(scope="module")
+def long_cell_documents(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("cell-scaling")
+    paths = []
+    for count in (CELL_PARAGRAPHS, LARGE_TABLE * CELL_PARAGRAPHS):
+        d = docx.Document()
+        d.add_paragraph("before")
+        table = d.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = "paragraph 0"
+        for i in range(1, count):
+            table.cell(0, 0).add_paragraph(f"paragraph {i}")
+        table.cell(0, 1).text = "other"
+        d.add_paragraph("after")
+        paths.append(folder / f"{count}.docx")
+        d.save(paths[-1])
+    return paths
+
+
+@pytest.mark.parametrize("name", sorted(LONG_CELL_SETTERS))
+def test_cell_paragraph_edits_cost_does_not_grow_with_the_cell(long_cell_documents, name):
+    if not os.environ.get("OXOFFICE_SCALING"):
+        pytest.skip("timed with OXOFFICE_SCALING only")
+    small, large = table_costs_ms(long_cell_documents, name, LONG_CELL_SETTERS)
+    for _ in range(REMEASURE):
+        if large < RATIO * small + TABLE_FLOOR_MS:
+            break
+        again = table_costs_ms(long_cell_documents, name, LONG_CELL_SETTERS)
+        small, large = min(small, again[0]), min(large, again[1])
+    assert large < RATIO * small + TABLE_FLOOR_MS, (
+        f"{name}: {large:.2f} ms at {LARGE_TABLE * CELL_PARAGRAPHS} paragraphs, {small:.2f} ms at {CELL_PARAGRAPHS}")
+
+
 def owner_read(target, attr):
     """A getter of the object `target` reaches from the document, reached untimed."""
     def make(doc, k):

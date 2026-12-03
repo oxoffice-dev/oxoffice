@@ -328,6 +328,42 @@ impl Document {
         cell: usize,
         edit: impl FnOnce(&mut crate::table::Cell<'_>) -> Result<()>,
     ) -> Result<Option<CT_Tbl>> {
+        let Some((source, source_row, selected)) =
+            self.local_body_table_cell(body_slot, row, cell)?
+        else {
+            return Ok(None);
+        };
+        let mut edited = selected.clone();
+        edit(&mut crate::table::Cell { inner: &mut edited })?;
+        // A run style an edited paragraph names by its built-in id takes the
+        // document's localized one, as the checked route writes it
+        // (edit_cell_paragraph). Paragraphs the edit left alone stay as read.
+        let renames = story_source_edits::localized_run_style_ids(&self.styles);
+        if !renames.is_empty() {
+            let rewritten = edited.content.len() != selected.content.len();
+            for (index, item) in edited.content.iter_mut().enumerate() {
+                let changed = rewritten || selected.content.get(index) != Some(&*item);
+                if let oxoffice_docx_oxml::table::CellContent::Paragraph(paragraph) = item
+                    && changed
+                {
+                    story_source_edits::rename_run_styles(paragraph, &renames);
+                }
+            }
+        }
+        local_cell_frame(source, source_row, edited).map(Some)
+    }
+
+    /// The direct body table at `body_slot`, its row `row` and its cell
+    /// `cell`, when the local cell route may edit that cell: no tracked
+    /// changes, the opened main part still the one the route was qualified
+    /// on, no row or cell content control in the table, and a cell that
+    /// holds paragraphs alone, none with a content control.
+    fn local_body_table_cell(
+        &self,
+        body_slot: usize,
+        row: usize,
+        cell: usize,
+    ) -> Result<Option<(&CT_Tbl, &oxoffice_docx_oxml::table::CT_Row, &CT_Tc)>> {
         let source = self
             .document
             .body
@@ -361,51 +397,90 @@ impl Document {
         if selected.content.iter().any(|item| !matches!(item, oxoffice_docx_oxml::table::CellContent::Paragraph(paragraph) if paragraph.content_controls.is_empty())) {
             return Ok(None);
         }
-        let mut edited = selected.clone();
-        edit(&mut crate::table::Cell { inner: &mut edited })?;
-        // A run style an edited paragraph names by its built-in id takes the
-        // document's localized one, as the checked route writes it
-        // (edit_cell_paragraph). Paragraphs the edit left alone stay as read.
-        let renames = story_source_edits::localized_run_style_ids(&self.styles);
-        if !renames.is_empty() {
-            let rewritten = edited.content.len() != selected.content.len();
-            for (index, item) in edited.content.iter_mut().enumerate() {
-                let changed = rewritten || selected.content.get(index) != Some(&*item);
-                if let oxoffice_docx_oxml::table::CellContent::Paragraph(paragraph) = item
-                    && changed
-                {
-                    story_source_edits::rename_run_styles(paragraph, &renames);
-                }
-            }
+        Ok(Some((source, source_row, selected)))
+    }
+
+    /// Prepare one owner-free edit of paragraph `paragraph` of a direct-body
+    /// cell without changing this document: the cell is admitted as by
+    /// [`Self::direct_body_table_cell_candidate`], and only the paragraph is
+    /// copied and edited.
+    ///
+    /// Returns the edited paragraph alone in a frame of its cell: the
+    /// table's properties and grid, one row with the row's properties, and
+    /// one cell with the cell's properties and this paragraph. The frame is
+    /// validated as a body holding it alone; the paths through the paragraph
+    /// are the same in the frame and in the table. `None` as well for a cell
+    /// with raw children, whose places the frame would not keep.
+    #[doc(hidden)]
+    pub fn direct_body_table_cell_paragraph_candidate(
+        &self,
+        body_slot: usize,
+        row: usize,
+        cell: usize,
+        paragraph: usize,
+        edit: impl FnOnce(&mut crate::Paragraph<'_>) -> Result<()>,
+    ) -> Result<Option<CT_Tbl>> {
+        let Some((source, source_row, selected)) =
+            self.local_body_table_cell(body_slot, row, cell)?
+        else {
+            return Ok(None);
+        };
+        let Some(oxoffice_docx_oxml::table::CellContent::Paragraph(original)) =
+            selected.content.get(paragraph)
+        else {
+            return Ok(None);
+        };
+        if !selected.extra_xml.is_empty() {
+            return Ok(None);
         }
-        let frame = CT_Tbl {
-            properties: source.properties.clone(),
-            grid: source.grid.clone(),
-            rows: vec![oxoffice_docx_oxml::table::CT_Row {
-                table_property_exception: source_row.table_property_exception.clone(),
-                properties: source_row.properties.clone(),
-                cells: vec![edited],
-                // The start tag attributes, not the raw children between cells.
-                extra_xml: source_row
-                    .extra_xml
-                    .iter()
-                    .filter(|(at, _)| *at == usize::MAX)
-                    .cloned()
-                    .collect(),
-                content_controls: Vec::new(),
-            }],
+        let mut edited = original.clone();
+        edit(&mut crate::Paragraph { inner: &mut edited })?;
+        // As the cell candidate: an edited paragraph's run styles take the
+        // document's localized ids.
+        if edited != *original {
+            let renames = story_source_edits::localized_run_style_ids(&self.styles);
+            story_source_edits::rename_run_styles(&mut edited, &renames);
+        }
+        let frame = CT_Tc {
+            properties: selected.properties.clone(),
+            content: vec![oxoffice_docx_oxml::table::CellContent::Paragraph(edited)],
             extra_xml: Vec::new(),
-            content_controls: Vec::new(),
         };
-        let mut body = CT_Body {
-            content: vec![BodyContent::Table(Box::new(frame))],
-            sect_pr: None,
+        local_cell_frame(source, source_row, frame).map(Some)
+    }
+
+    /// The frame of a prepared paragraph edit
+    /// ([`Self::direct_body_table_cell_paragraph_candidate`]) widened to the
+    /// whole cell, its paragraph `paragraph` replaced by the frame's: what
+    /// [`Self::direct_body_table_cell_candidate`] prepares for the same edit.
+    #[doc(hidden)]
+    pub fn direct_body_table_cell_paragraph_frame(
+        &self,
+        body_slot: usize,
+        row: usize,
+        cell: usize,
+        paragraph: usize,
+        frame: &CT_Tbl,
+    ) -> Result<Option<CT_Tbl>> {
+        let Some((source, source_row, selected)) =
+            self.local_body_table_cell(body_slot, row, cell)?
+        else {
+            return Ok(None);
         };
-        body.validate_resource_limits()?;
-        let BodyContent::Table(table) = body.content.pop().expect("singleton table") else {
-            unreachable!()
+        let Some(oxoffice_docx_oxml::table::CellContent::Paragraph(edited)) = frame
+            .rows
+            .first()
+            .and_then(|row| row.cells.first())
+            .and_then(|cell| cell.content.first())
+        else {
+            return Ok(None);
         };
-        Ok(Some(*table))
+        let mut whole = selected.clone();
+        let Some(slot) = whole.content.get_mut(paragraph) else {
+            return Ok(None);
+        };
+        *slot = oxoffice_docx_oxml::table::CellContent::Paragraph(edited.clone());
+        local_cell_frame(source, source_row, whole).map(Some)
     }
 
     /// Install the cell of a prepared frame at `row` and `cell` of the table,
@@ -433,6 +508,44 @@ impl Document {
             .and_then(|row| row.cells.into_iter().next())
             .expect("a prepared cell frame");
         existing.rows[row].cells[cell] = edited;
+        self.invalidate_layout();
+        self.unsavable_body_edit_cache = OnceLock::from(None);
+    }
+
+    /// Install the paragraph of a prepared paragraph frame
+    /// ([`Self::direct_body_table_cell_paragraph_candidate`]) as paragraph
+    /// `paragraph` of the cell, under the same exclusive source
+    /// qualification.
+    #[doc(hidden)]
+    pub fn commit_direct_body_table_cell_paragraph(
+        &mut self,
+        body_slot: usize,
+        row: usize,
+        cell: usize,
+        paragraph: usize,
+        frame: CT_Tbl,
+    ) {
+        assert!(
+            self.local_cell_source
+                .as_ref()
+                .is_some_and(|proof| proof.applies(self))
+        );
+        let BodyContent::Table(existing) = &mut self.document.body.content[body_slot] else {
+            panic!("qualified direct table changed kind")
+        };
+        let edited = frame
+            .rows
+            .into_iter()
+            .next()
+            .and_then(|row| row.cells.into_iter().next())
+            .and_then(|cell| cell.content.into_iter().next())
+            .expect("a prepared paragraph frame");
+        let target = &mut existing.rows[row].cells[cell].content[paragraph];
+        assert!(matches!(
+            target,
+            oxoffice_docx_oxml::table::CellContent::Paragraph(_)
+        ));
+        *target = edited;
         self.invalidate_layout();
         self.unsavable_body_edit_cache = OnceLock::from(None);
     }
@@ -1056,6 +1169,41 @@ impl Document {
         self.commit_staged_mutation(reopened);
         Ok(end - start + markers)
     }
+}
+
+/// `cell` alone in a frame of its table: the table's properties and grid,
+/// and one row with the row's properties and `cell`, validated as a body
+/// holding it alone. The model limits bound the nesting along each path, and
+/// the paths through `cell` are the same in the frame and in the table.
+fn local_cell_frame(source: &CT_Tbl, source_row: &CT_Row, cell: CT_Tc) -> Result<CT_Tbl> {
+    let frame = CT_Tbl {
+        properties: source.properties.clone(),
+        grid: source.grid.clone(),
+        rows: vec![CT_Row {
+            table_property_exception: source_row.table_property_exception.clone(),
+            properties: source_row.properties.clone(),
+            cells: vec![cell],
+            // The start tag attributes, not the raw children between cells.
+            extra_xml: source_row
+                .extra_xml
+                .iter()
+                .filter(|(at, _)| *at == usize::MAX)
+                .cloned()
+                .collect(),
+            content_controls: Vec::new(),
+        }],
+        extra_xml: Vec::new(),
+        content_controls: Vec::new(),
+    };
+    let mut body = CT_Body {
+        content: vec![BodyContent::Table(Box::new(frame))],
+        sect_pr: None,
+    };
+    body.validate_resource_limits()?;
+    let BodyContent::Table(table) = body.content.pop().expect("singleton table") else {
+        unreachable!()
+    };
+    Ok(*table)
 }
 
 /// The footnote and endnote ids some references name.

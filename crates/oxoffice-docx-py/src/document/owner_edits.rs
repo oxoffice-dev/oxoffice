@@ -1052,13 +1052,15 @@ impl PyDocument {
     }
 
     /// Run `edit` on the direct paragraph at `location` of a direct body
-    /// table cell, on that cell alone, and publish the cell with
-    /// [`Self::apply_local_cell_edit`]: the cost of the cell, not of the
-    /// table or the document. `publication` `None` keeps every handle, for
-    /// an edit that moves no content (a paragraph or run property).
-    /// `None`, with nothing changed and `edit` not run on the document, when
-    /// the local route does not take it: the caller then takes its own
-    /// route.
+    /// table cell, on that paragraph alone, and publish it with
+    /// [`Self::publish_local_cell_paragraph`]: the cost of the paragraph, not
+    /// of the cell, the table or the document. A paragraph that route does
+    /// not take alone is published with its cell by
+    /// [`Self::apply_local_cell_edit`]. `publication` `None` keeps every
+    /// handle, for an edit that moves no content (a paragraph or run
+    /// property); `ParagraphEdit` is the only other one taken. `None`, with
+    /// nothing changed and `edit` not run on the document, when the local
+    /// route does not take it: the caller then takes its own route.
     pub(crate) fn try_local_cell_paragraph_edit<T>(
         &mut self,
         py: Python<'_>,
@@ -1070,6 +1072,135 @@ impl PyDocument {
         if location.index_path().len() != 1 {
             return Ok(None);
         }
+        let Some(index) = self.indexes.find(
+            &self.owners,
+            &WordOwnerLocation::Paragraph(location.clone()),
+        ) else {
+            return Ok(None);
+        };
+        let Some(parent) = self.owners[index].parent else {
+            return Ok(None);
+        };
+        let Some((slot, table, row, cell)) = self.local_cell_route(&self.owners[parent].owner)
+        else {
+            return Ok(None);
+        };
+        // The paragraph's ordinal in its cell, from its own record, read
+        // against the cell's routes. In a cell of paragraphs alone, which the
+        // facade admits, it is also the paragraph's index in the cell.
+        let ordinal = self.owners[index].projection_ordinal().filter(|ordinal| {
+            self.indexes
+                .cell_paragraphs
+                .get(table)
+                .and_then(|cells| cells.get(&(row, cell)))
+                .and_then(|routes| routes.get(*ordinal))
+                .is_some_and(|route| route.names(location))
+        });
+        let Some(ordinal) = ordinal else {
+            return self.try_local_cell_edit_of_paragraph(
+                py,
+                location,
+                operation,
+                publication,
+                edit,
+            );
+        };
+        let mut edit = Some(edit);
+        let mut value = None;
+        let candidate = self
+            .inner
+            .direct_body_table_cell_paragraph_candidate(slot, row, cell, ordinal, |paragraph| {
+                let edit = edit.take().expect("one paragraph edit");
+                value = Some(edit(paragraph)?);
+                Ok(())
+            })
+            .map_err(|error| docx_to_pyerr(py, error))?;
+        let Some(frame) = candidate else {
+            // Not run: a cell the paragraph route does not admit takes the
+            // cell route.
+            let edit = edit.take().expect("an edit the candidate did not run");
+            return self.try_local_cell_edit_of_paragraph(
+                py,
+                location,
+                operation,
+                publication,
+                edit,
+            );
+        };
+        let value = value.expect("a prepared candidate ran the edit");
+        // An edit that leaves the paragraph as it was changes nothing: no
+        // publication.
+        if let Some(oxoffice_docx_oxml::BodyContent::Table(current)) =
+            self.inner.body_children().get(slot)
+            && let (Some(before), Some(after)) = (
+                current
+                    .rows
+                    .get(row)
+                    .and_then(|current| current.cells.get(cell))
+                    .and_then(|current| current.content.get(ordinal)),
+                frame
+                    .rows
+                    .first()
+                    .and_then(|row| row.cells.first())
+                    .and_then(|cell| cell.content.first()),
+            )
+            && before == after
+        {
+            return Ok(Some(value));
+        }
+        let block = oxoffice_docx_oxml::BodyContent::Table(Box::new(frame));
+        if self.publish_local_cell_paragraph(
+            py,
+            LocalCellParagraph {
+                body_slot: slot,
+                table_ordinal: table,
+                row,
+                cell,
+                paragraph: index,
+                ordinal,
+            },
+            &block,
+            operation,
+            publication.as_ref(),
+        )? {
+            return Ok(Some(value));
+        }
+        let oxoffice_docx_oxml::BodyContent::Table(frame) = block else {
+            unreachable!()
+        };
+        // The cell route, with the cell this edit makes.
+        let Some(candidate) = self
+            .inner
+            .direct_body_table_cell_paragraph_frame(slot, row, cell, ordinal, &frame)
+            .map_err(|error| docx_to_pyerr(py, error))?
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .apply_local_cell_edit(
+                py,
+                slot,
+                table,
+                row,
+                cell,
+                candidate,
+                operation,
+                publication,
+            )?
+            .then_some(value))
+    }
+
+    /// [`Self::try_local_cell_paragraph_edit`] on the cell route alone: the
+    /// edit runs on a copy of the cell, published with
+    /// [`Self::apply_local_cell_edit`].
+    fn try_local_cell_edit_of_paragraph<T>(
+        &mut self,
+        py: Python<'_>,
+        location: &oxoffice_docx::ContentLocation,
+        operation: &'static str,
+        publication: Option<WordPublication>,
+        edit: impl FnOnce(&mut oxoffice_docx::Paragraph<'_>) -> oxoffice_docx::Result<T>,
+    ) -> PyResult<Option<T>> {
         let Some(index) = self.indexes.find(
             &self.owners,
             &WordOwnerLocation::Paragraph(location.clone()),
@@ -1864,8 +1995,9 @@ impl PyDocument {
     }
 
     /// Debug proof that the piece of the body table at `body_slot` holds the
-    /// facts a full read of the table gives, body story fingerprints aside.
-    /// Returns that full read.
+    /// facts a full read of the table gives, story fingerprints aside: the
+    /// piece keeps neither the body's nor, after a local edit of one of its
+    /// paragraphs, a cell's. Returns that full read.
     #[cfg(debug_assertions)]
     fn assert_table_piece_reads_fresh(&self, body_slot: usize) -> WordBlockOwners {
         let fresh = word_block_owners(&self.inner, &self.inner.body_children()[body_slot])
@@ -1875,13 +2007,7 @@ impl PyDocument {
             .owners
             .as_ref()
             .expect("piece owners");
-        let content = |location: &oxoffice_docx::ContentLocation| {
-            if location.story().kind() == oxoffice_docx::StoryKind::Body {
-                unfingerprinted_location(location)
-            } else {
-                location.clone()
-            }
-        };
+        let content = unfingerprinted_location;
         let facts = |facts: &WordOwnerFacts| {
             (
                 facts
@@ -1896,11 +2022,23 @@ impl PyDocument {
                 facts
                     .cells
                     .iter()
-                    .map(|(table, row, cell, story)| (content(table), *row, *cell, story.clone()))
+                    .map(|(table, row, cell, story)| {
+                        (content(table), *row, *cell, unfingerprinted_story(story))
+                    })
                     .collect::<Vec<_>>(),
-                facts.paragraphs.clone(),
-                facts.links.clone(),
+                facts
+                    .paragraphs
+                    .iter()
+                    .map(|(location, text, runs)| (content(location), text.clone(), runs.clone()))
+                    .collect::<Vec<_>>(),
+                facts.links.iter().map(content).collect::<Vec<_>>(),
             )
+        };
+        let routes = |owners: &WordBlockOwners| {
+            owners
+                .cell_paragraphs
+                .as_ref()
+                .map(|(routes, complete)| (unfingerprinted_routes(routes), *complete))
         };
         assert_eq!(
             facts(&piece.facts),
@@ -1916,7 +2054,7 @@ impl PyDocument {
                 &piece.paragraphs,
                 piece.tables,
                 piece.local_table_membership,
-                &piece.cell_paragraphs,
+                routes(piece),
             ),
             (
                 &fresh.relationships,
@@ -1926,7 +2064,7 @@ impl PyDocument {
                 &fresh.paragraphs,
                 fresh.tables,
                 fresh.local_table_membership,
-                &fresh.cell_paragraphs,
+                routes(&fresh),
             ),
             "table piece counts"
         );
@@ -1935,11 +2073,11 @@ impl PyDocument {
     }
 
     /// Debug proof that a local cell publication leaves what a full read of
-    /// the table gives: the piece facts the inventory reads, body story
-    /// fingerprints aside, and the inventory records and cell paragraph
-    /// routes of its owners.
+    /// the table gives: the piece facts the inventory reads, and the
+    /// inventory records and cell paragraph routes of its owners, story
+    /// fingerprints aside.
     #[cfg(debug_assertions)]
-    fn assert_local_cell_publication(
+    pub(super) fn assert_local_cell_publication(
         &self,
         body_slot: usize,
         table_index: usize,
@@ -1979,8 +2117,8 @@ impl PyDocument {
             format!(
                 "{:?}",
                 (
-                    owner_location_without_body(&address.location),
-                    parent.map(owner_location_without_body),
+                    unfingerprinted_owner_location(&address.location),
+                    parent.map(unfingerprinted_owner_location),
                     address.body_slot,
                     address.projection_ordinal,
                     &address.read_facts,
@@ -1990,7 +2128,7 @@ impl PyDocument {
         let mut wanted = expected
             .iter()
             .map(|address| {
-                let mut address = body_unfingerprinted_address(address);
+                let mut address = unfingerprinted_address(address);
                 if address.parent.is_none() {
                     address.projection_ordinal = Some(table_ordinal);
                 }
@@ -2033,9 +2171,14 @@ impl PyDocument {
                         .and_then(|cells| cells.get(&(*row, *cell)))
                         .map(|routes| routes
                             .iter()
-                            .map(AnchoredRoute::location)
+                            .map(|route| unfingerprinted_location(&route.location()))
                             .collect::<Vec<_>>()),
-                    Some(routes.iter().map(place).collect::<Vec<_>>()),
+                    Some(
+                        routes
+                            .iter()
+                            .map(|route| unfingerprinted_location(&place(route)))
+                            .collect::<Vec<_>>()
+                    ),
                     "local cell paragraph routes"
                 );
             }
