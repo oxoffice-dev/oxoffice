@@ -170,6 +170,31 @@ pub struct Validation {
     pub error_message: Option<String>,
 }
 
+impl Validation {
+    /// The rule as the JSON record `xlsx objects --json` and `diff --form`
+    /// give: `range`, `type`, `operator`, `value`, `value2`, `allow_blank`,
+    /// `dropdown`, `show_input`, `show_error`, `error_style` and the titles
+    /// and messages.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "range": self.range,
+            "type": self.kind.as_str(),
+            "operator": self.operator.as_str(),
+            "value": self.value1,
+            "value2": self.value2,
+            "allow_blank": self.allow_blank,
+            "dropdown": self.show_dropdown,
+            "show_input": self.show_input_message,
+            "show_error": self.show_error_message,
+            "error_style": self.error_style.as_str(),
+            "input_title": self.input_title,
+            "input_message": self.input_message,
+            "error_title": self.error_title,
+            "error_message": self.error_message,
+        })
+    }
+}
+
 impl Default for Validation {
     fn default() -> Self {
         Validation {

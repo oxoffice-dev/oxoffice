@@ -53,3 +53,41 @@ fn diff_lists_the_changes_and_its_exit_code_says_whether_they_differ() {
     assert_eq!(code, Some(0));
     assert!(text.starts_with("0 sheet, 0 cell"), "{text}");
 }
+
+#[test]
+fn diff_form_adds_the_changes_of_form_to_the_text_and_the_json() {
+    let (old, new) = ("excel/budget.xlsx", "libreoffice/budget.xlsx");
+    let (code, text) = diff(old, new, &["--form", "--sheet", "Budget"]);
+    assert_eq!(code, Some(0));
+    for line in [
+        "sheet  format changed  default_column_width 8.14 -> 7.86\n",
+        "4:11  row changed  height 15.0 -> 16.4\n",
+        "J4:J11  validation changed  value2 null -> \"0\"\n",
+        "0 sheet, 2 cell, 0 comment, 0 merge, 0 row and 6 form changes (2 cells recalculated)\n",
+    ] {
+        assert!(text.contains(line), "{line}in\n{text}");
+    }
+
+    let (_, json) = diff(old, new, &["--form", "--json"]);
+    let record: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(record["summary"]["form"], 24);
+    let first = &record["form"][0];
+    let keys: Vec<&str> = first
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["changes", "kind", "part", "ref", "sheet"]);
+    assert_eq!(
+        first["changes"]["default_column_width"],
+        serde_json::json!([8.14, 7.86])
+    );
+
+    // Without --form, the form is neither listed nor counted.
+    let (_, json) = diff(old, new, &["--json"]);
+    let record: Value = serde_json::from_str(&json).unwrap();
+    assert!(record.get("form").is_none() && record["summary"].get("form").is_none());
+    let (code, _) = diff(old, old, &["--form", "--exit-code"]);
+    assert_eq!(code, Some(0));
+}

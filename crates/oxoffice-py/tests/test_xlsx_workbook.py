@@ -161,3 +161,19 @@ def test_diff_lists_what_changed_between_two_workbooks():
     assert changes.cells[1].recalculated and changes.cells[1].new == 949531.33
     assert oxlsx.diff(old, new, sheets=[]).cells == changes.cells
     assert changes and not oxlsx.diff(old, old) and '"schema": 1' in changes.to_json()
+
+
+def test_diff_compares_the_form_only_when_asked():
+    old = oxlsx.Workbook()
+    old.sheets[0].set_value("A1", 1)
+    new = oxlsx.Workbook.from_bytes(old.to_bytes())
+    new.sheets[0].set_style("A1:B3", bold=True)
+    new.sheets[0].set_column_width("C", 20)
+    plain = oxlsx.diff(old, new)
+    assert not plain and plain.form == () and plain.summary.form is None
+    form = oxlsx.diff(old, new, form=True)
+    assert [(c.part, c.kind, c.ref, c.changes) for c in form.form] == [
+        ("column", "changed", "C", {"width": (8.43, 20.0)}),
+        ("style", "changed", "A1:B3", {"bold": (False, True)}),
+    ]
+    assert form and form.summary.form == 2 and '"form": [' in form.to_json()

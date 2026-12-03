@@ -325,6 +325,12 @@ enum Command {
     /// to 15 significant digits). A value that differs under an equal formula
     /// is marked recalculated: another producer cached it, or the cache is
     /// stale. At most 100,000 changes are listed; the summary counts all.
+    ///
+    /// `--form` also compares the form of the sheets: cell styles resolved
+    /// (the keys of `cells --compact`, a restyled block one range), column
+    /// widths, row heights, hidden and outlined columns and rows, the default
+    /// sizes, validations, conditional formats and note boxes, one line per
+    /// change: `B2:D6  style changed  bold false -> true`.
     Diff {
         old: PathBuf,
         new: PathBuf,
@@ -337,6 +343,11 @@ enum Command {
         /// `none` compares each cell with the cell at its address
         #[arg(long, value_enum, default_value = "auto")]
         align: AlignArg,
+        /// Also compare the form: cell, column and row styles, widths, heights,
+        /// hidden and outlined columns and rows, default sizes, validations,
+        /// conditional formats and note boxes (rows aligned as the values)
+        #[arg(long)]
+        form: bool,
         /// Output schema-1 JSON
         #[arg(long)]
         json: bool,
@@ -866,9 +877,10 @@ pub fn run(cli: Cli) {
             new,
             sheet,
             align,
+            form,
             json,
             exit_code: _,
-        } => diff(&old, &new, &sheet, align, json).map(|found| differs = found),
+        } => diff(&old, &new, &sheet, align, form, json).map(|found| differs = found),
         Command::Inspect { file, json } => inspect(&file, json),
         Command::Convert {
             file,
@@ -2118,8 +2130,30 @@ fn diff_value(value: &Option<Value>) -> String {
     }
 }
 
+/// What a change of form says, in a `diff` line: `key old -> new` for a
+/// change, `key value` for a rule added or removed, values as JSON.
+fn form_detail(change: &oxoffice_xlsx::FormChange) -> String {
+    change
+        .changes
+        .iter()
+        .map(|(key, (old, new))| match change.kind {
+            oxoffice_xlsx::FormChangeKind::Added => format!("{key} {new}"),
+            oxoffice_xlsx::FormChangeKind::Removed => format!("{key} {old}"),
+            oxoffice_xlsx::FormChangeKind::Changed => format!("{key} {old} -> {new}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The `diff` of two workbooks, printed; whether they differ.
-fn diff(old: &Path, new: &Path, specs: &[String], align: AlignArg, as_json: bool) -> Result<bool> {
+fn diff(
+    old: &Path,
+    new: &Path,
+    specs: &[String],
+    align: AlignArg,
+    form: bool,
+    as_json: bool,
+) -> Result<bool> {
     let (before, after) = (crate::open_workbook(old)?, crate::open_workbook(new)?);
     // A name, or a number from 1: each workbook names the sheet it has.
     let mut names: Vec<String> = Vec::new();
@@ -2144,6 +2178,7 @@ fn diff(old: &Path, new: &Path, specs: &[String], align: AlignArg, as_json: bool
             AlignArg::Auto => oxoffice_xlsx::Align::Auto,
             AlignArg::None => oxoffice_xlsx::Align::None,
         },
+        form,
     };
     let changes = oxoffice_xlsx::diff(&before, &after, &options)?;
     let mut out = io::stdout().lock();
@@ -2159,7 +2194,8 @@ fn diff(old: &Path, new: &Path, specs: &[String], align: AlignArg, as_json: bool
         .chain(changes.cells.iter().map(|change| &change.sheet))
         .chain(changes.comments.iter().map(|change| &change.sheet))
         .chain(changes.merges.iter().map(|change| &change.sheet))
-        .chain(changes.rows.iter().map(|change| &change.sheet));
+        .chain(changes.rows.iter().map(|change| &change.sheet))
+        .chain(changes.form.iter().map(|change| &change.sheet));
     for name in named {
         if !order.contains(&name.as_str()) {
             order.push(name);
@@ -2249,16 +2285,31 @@ fn diff(old: &Path, new: &Path, specs: &[String], align: AlignArg, as_json: bool
             };
             writeln!(out, "{rows}  {}", change.kind.as_str())?;
         }
+        for change in changes.form.iter().filter(|change| change.sheet == name) {
+            writeln!(
+                out,
+                "{}  {} {}  {}",
+                change.range.as_deref().unwrap_or("sheet"),
+                change.part.as_str(),
+                change.kind.as_str(),
+                form_detail(change)
+            )?;
+        }
     }
     let summary = &changes.summary;
+    let counts = match summary.form {
+        None => format!(
+            "{} sheet, {} cell, {} comment, {} merge and {} row changes",
+            summary.sheets, summary.cells, summary.comments, summary.merges, summary.rows,
+        ),
+        Some(form) => format!(
+            "{} sheet, {} cell, {} comment, {} merge, {} row and {form} form changes",
+            summary.sheets, summary.cells, summary.comments, summary.merges, summary.rows,
+        ),
+    };
     writeln!(
         out,
-        "{} sheet, {} cell, {} comment, {} merge and {} row changes{}{}",
-        summary.sheets,
-        summary.cells,
-        summary.comments,
-        summary.merges,
-        summary.rows,
+        "{counts}{}{}",
         if summary.recalculated > 0 {
             format!(" ({} cells recalculated)", summary.recalculated)
         } else {

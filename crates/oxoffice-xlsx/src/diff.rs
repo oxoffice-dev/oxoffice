@@ -1,6 +1,6 @@
 //! What changed between two versions of a workbook: sheets, cells (values and
 //! formulas), comments, merged ranges and the rows inserted or deleted
-//! between them.
+//! between them, and on request the form of the sheets (`diff_form`).
 //!
 //! Everything is read through the facade as it stands: a cell's cached value
 //! is never recomputed, so a copy saved by another producer differs where its
@@ -14,6 +14,7 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::comments_google::{to_the_second, unix_lines};
 use crate::diff_align::{self, Alignment, RowOp};
+use crate::diff_form;
 use crate::{Cell, Error, Reply, Result, SheetKind, SheetState, Value, Workbook, Worksheet};
 
 /// The most changes a [`Diff`] lists; its [`Summary`] counts all.
@@ -27,6 +28,12 @@ pub struct DiffOptions {
     pub sheets: Option<Vec<String>>,
     /// How rows inserted or deleted between the versions are read.
     pub align: Align,
+    /// Also compare the form of the sheets both workbooks have: the
+    /// resolved styles of cells, columns and rows, column widths and row
+    /// heights, hidden and outlined columns and rows, the default sizes,
+    /// data validations, conditional formats and the boxes of notes
+    /// ([`Diff::form`]).
+    pub form: bool,
 }
 
 /// How [`diff`] reads rows inserted or deleted between two versions.
@@ -210,6 +217,80 @@ pub struct MergeChange {
     pub kind: MergeChangeKind,
 }
 
+/// What part of a sheet's form a [`FormChange`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FormPart {
+    /// The sheet's default column width and row height; no range.
+    Format,
+    /// The width, hidden state and outline of columns.
+    Column,
+    /// The height, hidden state and outline of rows.
+    Row,
+    /// The resolved style of cells (`B2:D6`), or of whole columns (`C:E`)
+    /// or rows (`5:7`): the style the cells they do not write take.
+    Style,
+    Validation,
+    ConditionalFormat,
+    /// The box of a note: its size in points and its anchor.
+    Note,
+}
+
+impl FormPart {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FormPart::Format => "format",
+            FormPart::Column => "column",
+            FormPart::Row => "row",
+            FormPart::Style => "style",
+            FormPart::Validation => "validation",
+            FormPart::ConditionalFormat => "conditional_format",
+            FormPart::Note => "note",
+        }
+    }
+}
+
+/// A part of the form added, removed or changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FormChangeKind {
+    /// A validation or a conditional format the old sheet does not have.
+    Added,
+    Removed,
+    Changed,
+}
+
+impl FormChangeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FormChangeKind::Added => "added",
+            FormChangeKind::Removed => "removed",
+            FormChangeKind::Changed => "changed",
+        }
+    }
+}
+
+/// A change to the form of a sheet both workbooks have ([`DiffOptions::form`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormChange {
+    pub sheet: String,
+    pub part: FormPart,
+    pub kind: FormChangeKind,
+    /// Where, in the new sheet (a removed rule: its old range, with the rows
+    /// inserted and deleted between the versions): cells `B2:D6`, columns
+    /// `C:E` (`C` alone for one column), rows `5:7` (`5` alone for one row;
+    /// whole columns and rows of a style are `C:C` and `5:5`), the range of a
+    /// rule, the cell of a note; `None` for [`FormPart::Format`].
+    pub range: Option<String>,
+    /// Each key that differs, with its old and its new value; `null` on the
+    /// missing side of a rule added or removed, which lists the keys it sets.
+    /// A style's keys are those of the compact style record
+    /// ([`style_json::style`](crate::style_json::style)), a key a side does
+    /// not set at its default (`bold` false, `fill` null); a rule's those of
+    /// [`Validation::to_json`](crate::Validation::to_json) and
+    /// [`ConditionalFormat::to_json`](crate::ConditionalFormat::to_json),
+    /// its style's keys among them, and `ref` when its range changed.
+    pub changes: BTreeMap<String, (Json, Json)>,
+}
+
 /// How many changes there are, those beyond [`MAX_LISTED_CHANGES`] included.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -222,12 +303,15 @@ pub struct Summary {
     pub recalculated: usize,
     /// Some changes are counted and not listed.
     pub truncated: bool,
+    /// The changes of form; `None` when the form was not compared
+    /// ([`DiffOptions::form`]).
+    pub form: Option<usize>,
 }
 
 impl Summary {
     /// Every change counted.
     pub fn total(&self) -> usize {
-        self.sheets + self.cells + self.comments + self.merges + self.rows
+        self.sheets + self.cells + self.comments + self.merges + self.rows + self.form.unwrap_or(0)
     }
 }
 
@@ -239,6 +323,10 @@ pub struct Diff {
     pub comments: Vec<CommentChange>,
     pub merges: Vec<MergeChange>,
     pub rows: Vec<RowChange>,
+    /// The changes of form, when they were compared ([`DiffOptions::form`]):
+    /// a sheet's format, then its columns, rows, styles, validations,
+    /// conditional formats and notes.
+    pub form: Vec<FormChange>,
     pub summary: Summary,
 }
 
@@ -248,7 +336,8 @@ impl Diff {
         self.summary.total() == 0
     }
 
-    /// The diff as schema-1 JSON, pretty-printed.
+    /// The diff as schema-1 JSON, pretty-printed. The form, when it was
+    /// compared, adds `summary.form` and a `form` list.
     pub fn to_json(&self) -> String {
         let value = |value: &Option<Value>| match value {
             None | Some(Value::Empty) => Json::Null,
@@ -285,7 +374,7 @@ impl Diff {
                 Json::Object(record)
             })
             .collect();
-        let record = json!({
+        let mut record = json!({
             "schema": 1,
             "summary": {
                 "sheets": self.summary.sheets,
@@ -324,6 +413,27 @@ impl Diff {
                 "count": change.count,
             })).collect::<Vec<_>>(),
         });
+        if let Some(count) = self.summary.form {
+            record["summary"]["form"] = json!(count);
+            record["form"] = self
+                .form
+                .iter()
+                .map(|change| {
+                    let changes: Map<String, Json> = change
+                        .changes
+                        .iter()
+                        .map(|(key, (old, new))| (key.clone(), json!([old, new])))
+                        .collect();
+                    json!({
+                        "sheet": change.sheet,
+                        "part": change.part.as_str(),
+                        "kind": change.kind.as_str(),
+                        "ref": change.range,
+                        "changes": changes,
+                    })
+                })
+                .collect();
+        }
         serde_json::to_string_pretty(&record).expect("JSON of strings and numbers")
     }
 }
@@ -335,7 +445,8 @@ impl Diff {
 /// and the other sheets without cells are listed as sheets only. A cell that
 /// holds neither a value nor a formula is the same as one the sheet does not
 /// write. The date system (1900 or 1904) is not compared: values are
-/// compared as stored.
+/// compared as stored. With [`DiffOptions::form`], the form of the
+/// worksheets both have too ([`FormChange`]), rows aligned as the values.
 pub fn diff(old: &Workbook, new: &Workbook, options: &DiffOptions) -> Result<Diff> {
     diff_capped(old, new, options, MAX_LISTED_CHANGES)
 }
@@ -370,6 +481,10 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
         cap,
         ..Out::default()
     };
+    if options.form {
+        out.diff.summary.form = Some(0);
+    }
+    let mut styles = diff_form::Styles::default();
     let pairs = match_sheets(old, new);
     let moved = moved_sheets(&pairs);
     // The cells of each matched pair, and the rows the two versions share.
@@ -442,6 +557,9 @@ fn diff_capped(old: &Workbook, new: &Workbook, options: &DiffOptions, cap: usize
         );
         comment_changes(before, after, alignment, &mut out)?;
         merge_changes(before, after, &row_ops, &mut out)?;
+        if options.form {
+            diff_form::form_changes(before, after, alignment, &row_ops, &mut styles, &mut out)?;
+        }
     }
     Ok(out.diff)
 }
@@ -466,7 +584,7 @@ fn read_cells(sheet: Worksheet<'_>) -> Result<BTreeMap<CellRef, Cell>> {
 
 /// A formula of the old workbook, written on `home`, as the rows inserted
 /// and deleted between the versions leave it.
-fn old_formula(home: &str, formula: &str, row_ops: &[(String, RowOp)]) -> String {
+pub(crate) fn old_formula(home: &str, formula: &str, row_ops: &[(String, RowOp)]) -> String {
     let mut text = formula.to_owned();
     for (sheet, (insert, at, count)) in row_ops {
         let (at, count) = (*at, *count);
@@ -621,28 +739,42 @@ fn same_number(a: f64, b: f64) -> bool {
 /// relative parts of the same address are then the same in R1C1. A shared
 /// formula's member is read already moved to its own cell.
 fn same_formula(a: Option<&str>, b: Option<&str>) -> bool {
-    let tokens = |formula: &str| -> Option<Vec<String>> {
-        Some(
-            oxoffice_xlsx_formula::tokenize(formula)
-                .ok()?
-                .iter()
-                .filter(|token| token.kind != oxoffice_xlsx_formula::TokenKind::Whitespace)
-                .map(|token| {
-                    let text = &formula[token.span.clone()];
-                    match token.kind {
-                        oxoffice_xlsx_formula::TokenKind::Reference
-                        | oxoffice_xlsx_formula::TokenKind::Function
-                        | oxoffice_xlsx_formula::TokenKind::Name => text.to_uppercase(),
-                        _ => text.to_owned(),
-                    }
-                })
-                .collect(),
-        )
-    };
     match (a, b) {
-        (Some(a), Some(b)) => a == b || tokens(a).zip(tokens(b)).is_some_and(|(a, b)| a == b),
+        (Some(a), Some(b)) => {
+            a == b
+                || formula_tokens(a)
+                    .zip(formula_tokens(b))
+                    .is_some_and(|(a, b)| a == b)
+        }
         (a, b) => a == b,
     }
+}
+
+/// The tokens of a formula without its spacing, its references, functions
+/// and names in upper case; `None` for one that does not read.
+fn formula_tokens(formula: &str) -> Option<Vec<String>> {
+    Some(
+        oxoffice_xlsx_formula::tokenize(formula)
+            .ok()?
+            .iter()
+            .filter(|token| token.kind != oxoffice_xlsx_formula::TokenKind::Whitespace)
+            .map(|token| {
+                let text = &formula[token.span.clone()];
+                match token.kind {
+                    oxoffice_xlsx_formula::TokenKind::Reference
+                    | oxoffice_xlsx_formula::TokenKind::Function
+                    | oxoffice_xlsx_formula::TokenKind::Name => text.to_uppercase(),
+                    _ => text.to_owned(),
+                }
+            })
+            .collect(),
+    )
+}
+
+/// A key equal for two formulas exactly when [`same_formula`] reads them
+/// the same.
+pub(crate) fn formula_key(formula: &str) -> String {
+    formula_tokens(formula).map_or_else(|| formula.to_owned(), |tokens| tokens.join("\u{1f}"))
 }
 
 fn same_value(a: &Value, b: &Value) -> bool {
@@ -874,24 +1006,7 @@ fn merge_changes(
     let key = |range: &CellRange| (range.first, range.last);
     // The old merges with the rows inserted and deleted between the versions.
     let moved = |range: CellRange| -> Option<CellRange> {
-        let mut text = range.to_string();
-        for (sheet, (insert, at, count)) in row_ops {
-            if !sheet.eq_ignore_ascii_case(old.name()) {
-                continue;
-            }
-            let (at, count) = (*at, *count);
-            let change = if *insert {
-                Change::InsertRows { sheet, at, count }
-            } else {
-                Change::DeleteRows { sheet, at, count }
-            };
-            let rewritten = rewrite_area(&text, sheet, &change).ok()?;
-            if rewritten.text.is_empty() {
-                return None;
-            }
-            text = rewritten.text;
-        }
-        CellRange::parse(&text)
+        CellRange::parse(&moved_area(&range.to_string(), old.name(), row_ops)?)
     };
     let before: BTreeMap<_, _> = old
         .merged_ranges()?
@@ -927,9 +1042,33 @@ fn merge_changes(
     Ok(())
 }
 
+/// An area of the old sheet `home` (`B2:D4`), as the rows inserted and
+/// deleted between the versions leave it; `None` when they deleted all its
+/// rows.
+pub(crate) fn moved_area(area: &str, home: &str, row_ops: &[(String, RowOp)]) -> Option<String> {
+    let mut text = area.to_owned();
+    for (sheet, (insert, at, count)) in row_ops {
+        if !sheet.eq_ignore_ascii_case(home) {
+            continue;
+        }
+        let (at, count) = (*at, *count);
+        let change = if *insert {
+            Change::InsertRows { sheet, at, count }
+        } else {
+            Change::DeleteRows { sheet, at, count }
+        };
+        let rewritten = rewrite_area(&text, sheet, &change).ok()?;
+        if rewritten.text.is_empty() {
+            return None;
+        }
+        text = rewritten.text;
+    }
+    Some(text)
+}
+
 /// The diff under construction: lists capped, counts not.
 #[derive(Default)]
-struct Out {
+pub(crate) struct Out {
     cap: usize,
     diff: Diff,
 }
@@ -942,6 +1081,7 @@ impl Out {
             + diff.comments.len()
             + diff.merges.len()
             + diff.rows.len()
+            + diff.form.len()
     }
 
     /// Whether one more change may be listed; counts it as truncated if not.
@@ -984,6 +1124,13 @@ impl Out {
         self.diff.summary.merges += 1;
         if self.room() {
             self.diff.merges.push(change);
+        }
+    }
+
+    pub(crate) fn form(&mut self, change: FormChange) {
+        *self.diff.summary.form.get_or_insert(0) += 1;
+        if self.room() {
+            self.diff.form.push(change);
         }
     }
 }

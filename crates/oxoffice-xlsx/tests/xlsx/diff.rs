@@ -3,7 +3,7 @@
 
 use oxoffice_xlsx::{
     Align, CellChange, CellChangeKind, CellInput, Clear, Diff, DiffOptions, FormulaOptions,
-    RowChangeKind, Value, Workbook, diff,
+    Operator, RowChangeKind, Rule, StylePatch, Validation, ValidationKind, Value, Workbook, diff,
 };
 
 use crate::support::{corpus_bytes, edited};
@@ -546,4 +546,200 @@ fn rows_inserted_or_deleted_between_the_versions_are_the_only_change_when_aligne
     let edited: Vec<_> = found.cells.iter().filter(|c| !c.recalculated).collect();
     assert_eq!(edited.len(), 1, "{:?}", lines(&found));
     assert_eq!(edited[0].address.to_string(), "B8");
+}
+
+/// A small sheet with each part of the form: a filled block of empty
+/// cells, a column width, a row height, a validation, a conditional format
+/// and a note; `edit` changes it before it is saved and read again.
+fn form_sheet(edit: impl FnOnce(&mut oxoffice_xlsx::WorksheetMut<'_>)) -> Workbook {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    for row in 1..=8 {
+        sheet
+            .set_value(&format!("A{row}"), format!("r{row}").as_str())
+            .unwrap();
+    }
+    sheet.set_style("B2:D6", &fill("DDEEFF")).unwrap();
+    sheet.set_column_width("C", 12.0).unwrap();
+    sheet.set_row_height("3", 20.0).unwrap();
+    sheet.set_validation("E2:E8", list("a,b")).unwrap();
+    sheet
+        .add_conditional_format("F2:F8", greater_than("5"), bold())
+        .unwrap();
+    sheet.add_note("A2", "QA", "checked").unwrap();
+    edit(&mut sheet);
+    Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap()
+}
+
+fn fill(colour: &str) -> StylePatch {
+    StylePatch {
+        fill: Some(colour.to_owned()),
+        ..StylePatch::default()
+    }
+}
+
+fn bold() -> StylePatch {
+    StylePatch {
+        bold: Some(true),
+        ..StylePatch::default()
+    }
+}
+
+fn list(items: &str) -> Validation {
+    Validation {
+        kind: ValidationKind::List,
+        value1: items.to_owned(),
+        ..Validation::default()
+    }
+}
+
+fn greater_than(value: &str) -> Rule {
+    Rule::CellIs {
+        operator: Operator::GreaterThan,
+        value1: value.to_owned(),
+        value2: None,
+    }
+}
+
+/// Two cells styled in the opposite order: the same look under other
+/// `cellXfs` indices.
+fn styled_in_order(bold_first: bool) -> Workbook {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    let edits = [("A1", bold()), ("B1", fill("FFFF00"))];
+    for (cell, patch) in if bold_first {
+        edits.iter().collect::<Vec<_>>()
+    } else {
+        edits.iter().rev().collect()
+    } {
+        sheet.set_style(cell, patch).unwrap();
+    }
+    Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap()
+}
+
+fn form_lines(diff: &Diff) -> Vec<String> {
+    diff.form
+        .iter()
+        .map(|change| {
+            let changes: Vec<String> = change
+                .changes
+                .iter()
+                .map(|(key, (old, new))| format!("{key} {old} -> {new}"))
+                .collect();
+            format!(
+                "{} {} {} {}",
+                change.part.as_str(),
+                change.kind.as_str(),
+                change.range.as_deref().unwrap_or("-"),
+                changes.join("; ")
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_form_is_compared_resolved_grouped_and_with_the_rows_aligned() {
+    let form = DiffOptions {
+        form: true,
+        ..DiffOptions::default()
+    };
+    type Case = (&'static str, Workbook, Workbook, Vec<&'static str>);
+    let base = || form_sheet(|_| {});
+    let cases: Vec<Case> = vec![
+        (
+            "a restyled block is one range",
+            base(),
+            form_sheet(|s| s.set_style("B2:C6", &bold()).unwrap()),
+            vec!["style changed B2:C6 bold false -> true"],
+        ),
+        (
+            "the same look under other style indices",
+            styled_in_order(true),
+            styled_in_order(false),
+            vec![],
+        ),
+        (
+            "a column width",
+            base(),
+            form_sheet(|s| s.set_column_width("C", 20.0).unwrap()),
+            vec!["column changed C width 12.0 -> 20.0"],
+        ),
+        (
+            "a row height",
+            base(),
+            form_sheet(|s| s.set_row_height("3", 30.0).unwrap()),
+            vec!["row changed 3 height 20.0 -> 30.0"],
+        ),
+        (
+            "a hidden column",
+            base(),
+            form_sheet(|s| s.hide_columns("D").unwrap()),
+            vec!["column changed D hidden false -> true"],
+        ),
+        (
+            "a validation added",
+            base(),
+            form_sheet(|s| s.set_validation("G2:G4", list("x,y")).unwrap()),
+            vec!["validation added G2:G4 type null -> \"list\"; value null -> \"x,y\""],
+        ),
+        (
+            "a validation changed",
+            base(),
+            form_sheet(|s| s.set_validation("E2:E8", list("a,b,c")).unwrap()),
+            vec!["validation changed E2:E8 value \"a,b\" -> \"a,b,c\""],
+        ),
+        (
+            "a validation removed",
+            base(),
+            form_sheet(|s| s.remove_validation("E2:E8").unwrap()),
+            vec!["validation removed E2:E8 type \"list\" -> null; value \"a,b\" -> null"],
+        ),
+        (
+            "a conditional format changed",
+            base(),
+            form_sheet(|s| {
+                s.remove_conditional_format("F2:F8", None).unwrap();
+                s.add_conditional_format("F2:F8", greater_than("6"), bold())
+                    .unwrap();
+            }),
+            vec!["conditional_format changed F2:F8 value \"5\" -> \"6\""],
+        ),
+        (
+            "a conditional format extended",
+            base(),
+            form_sheet(|s| {
+                s.remove_conditional_format("F2:F8", None).unwrap();
+                s.add_conditional_format("F2:F9", greater_than("5"), bold())
+                    .unwrap();
+            }),
+            vec!["conditional_format changed F2:F9 ref \"F2:F8\" -> \"F2:F9\""],
+        ),
+        (
+            "a note box resized",
+            base(),
+            form_sheet(|s| s.set_note_size("A2", 200.0, 100.0).unwrap()),
+            vec![
+                "note changed A2 anchor [1,15,0,10,3,15,4,4] -> [1,15,0,10,5,1,6,16]; \
+                 height 59.25 -> 100.0; width 108.0 -> 200.0",
+            ],
+        ),
+        (
+            "a row inserted moves the form with it",
+            base(),
+            form_sheet(|s| {
+                s.insert_rows("2").unwrap();
+                s.set_value("A2", "new").unwrap();
+            }),
+            vec![],
+        ),
+    ];
+    for (name, old, new, expected) in cases {
+        let found = diff(&old, &new, &form).unwrap();
+        assert_eq!(form_lines(&found), expected, "{name}");
+        assert_eq!(found.summary.form, Some(expected.len()), "{name}");
+    }
+    // Without the switch the form is neither compared nor counted.
+    let found = diff(&base(), &styled_in_order(true), &DiffOptions::default()).unwrap();
+    assert!(found.form.is_empty() && found.summary.form.is_none());
+    assert!(!found.to_json().contains("\"form\""));
 }
