@@ -13,7 +13,18 @@ One manual workflow, no manual tags, no hand-edited changelog.
    this is where snapshot drift shows. It is a habit, not a gate: the release
    does not check it, and a small change after the last green run (docs, the
    release tooling) needs no new run.
-2. Write the highlights: three to six Markdown bullets on the big changes of
+2. Check that the skills give what the release has: build the Python package
+   of that commit in a fresh virtual environment (`maturin develop --release
+   -m crates/oxoffice-py/Cargo.toml`), then, in a checkout of
+   [oxoffice-skills](https://github.com/oxoffice-dev/oxoffice-skills), run
+   `python tests/check_names.py plugin/skills --coverage` with that
+   environment first on `PATH`. It lists what the skills cite that is gone,
+   a section they point to that is missing, and every public class,
+   property, method and CLI command no skill names. Each gap goes into the
+   skills in a pull request there, published per its `RELEASE.md` once this
+   release is on PyPI (the floor raised when the skills cite something new),
+   so that agents do not guess at a new name. A habit, like the full checks.
+3. Write the highlights: three to six Markdown bullets on the big changes of
    the release, for a reader in a hurry (what a user can now do, what got
    faster, what breaks), each with its pull request. Then Actions,
    **Release**, **Run workflow** from `main`, with the version and the
@@ -35,7 +46,7 @@ One manual workflow, no manual tags, no hand-edited changelog.
    (`scripts/js_package_smoke.py --reference-cli`), and the demo page with the
    package inside is used in a browser (`scripts/js_demo_check.py`). The stack
    a script needs is measured by the full checks, not here.
-3. Only once all of that is green, the last job sets the version again on
+4. Only once all of that is green, the last job sets the version again on
    the dispatched commit, prepends the release's section to `CHANGELOG.md`
    with git-cliff, commits
    `chore(release): vX.Y.Z` on top of that commit and tags it: the tag holds
