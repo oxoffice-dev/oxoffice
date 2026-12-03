@@ -67,6 +67,27 @@ fn a_width_or_height_the_setters_write_reads_back_as_set() {
 }
 
 #[test]
+fn the_default_column_width_reads_as_stored_and_as_absent() {
+    for (format, stored, characters) in [
+        (
+            r#"<sheetFormatPr defaultColWidth="8.83203125" defaultRowHeight="15"/>"#,
+            Some(8.83203125),
+            8.14,
+        ),
+        (r#"<sheetFormatPr defaultRowHeight="15"/>"#, None, 8.43),
+        ("", None, 8.43),
+    ] {
+        let workbook = workbook_with_sheet(&sheet_xml(
+            format,
+            r#"<row r="1"><c r="A1"><v>1</v></c></row>"#,
+        ));
+        let read = workbook.sheet_at(0).unwrap().sheet_format().unwrap();
+        assert_eq!(read.stored_default_column_width, stored, "{format}");
+        assert_eq!(read.default_column_width, characters, "{format}");
+    }
+}
+
+#[test]
 fn what_a_sheet_writes_reads_as_the_producer_meant_it() {
     let xml = sheet_xml(
         r#"<sheetFormatPr baseColWidth="10" defaultRowHeight="15" outlineLevelRow="2" zeroHeight="1"/><cols><col min="1" max="2" width="14.6640625" customWidth="1"/><col min="3" max="3" width="9.140625" style="4"/><col min="5" max="6" width="0" hidden="1" outlineLevel="1" collapsed="1" bestFit="1"/></cols>"#,
@@ -78,6 +99,7 @@ fn what_a_sheet_writes_reads_as_the_producer_meant_it() {
         sheet.sheet_format().unwrap(),
         SheetFormat {
             default_column_width: 10.71,
+            stored_default_column_width: None,
             default_row_height: 15.0,
             custom_height: false,
             zero_height: true,

@@ -110,6 +110,26 @@ def test_styles_comments_and_page_setup_are_frozen_snapshots(tmp_path):
     assert sheet.page_setup.paper_size == 1
 
 
+def test_the_default_column_width_reads_as_stored_and_as_absent(tmp_path):
+    plain = tmp_path / "plain.xlsx"
+    wb = oxlsx.Workbook(sheets=["S"])
+    wb.sheet("S").set_value("A1", "x")
+    wb.save(plain)
+    stored = tmp_path / "stored.xlsx"
+    with zipfile.ZipFile(plain) as source, zipfile.ZipFile(stored, "w") as target:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                data = data.replace(
+                    b'<sheetFormatPr defaultRowHeight="15"/>',
+                    b'<sheetFormatPr defaultColWidth="8.83203125" defaultRowHeight="15"/>',
+                    1,
+                )
+            target.writestr(info, data)
+    assert oxlsx.Workbook(stored).sheet("S").sheet_format.stored_default_column_width == 8.83203125
+    assert oxlsx.Workbook(plain).sheet("S").sheet_format.stored_default_column_width is None
+
+
 def test_column_widths_row_heights_and_hidden_rows_read_as_the_facade_reads_them(tmp_path):
     wb = oxlsx.Workbook(CORPUS / "excel" / "budget.xlsx")
     ws = wb.sheets[0]

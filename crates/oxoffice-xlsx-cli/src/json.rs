@@ -182,6 +182,7 @@ pub fn column_letters(column: u32) -> String {
 pub fn sheet_format(format: &SheetFormat) -> Json {
     json!({
         "default_column_width": format.default_column_width,
+        "stored_default_column_width": format.stored_default_column_width,
         "default_row_height": format.default_row_height,
         "custom_height": format.custom_height,
         "zero_height": format.zero_height,

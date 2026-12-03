@@ -16,6 +16,7 @@ use oxoffice_xlsx::{ColumnDimension, HiddenRow, RowDimension, SheetFormat};
 #[derive(Clone, PartialEq)]
 pub struct PySheetFormat {
     default_column_width: f64,
+    stored_default_column_width: Option<f64>,
     default_row_height: f64,
     custom_height: bool,
     zero_height: bool,
@@ -113,6 +114,7 @@ impl From<&SheetFormat> for PySheetFormat {
     fn from(format: &SheetFormat) -> Self {
         PySheetFormat {
             default_column_width: format.default_column_width,
+            stored_default_column_width: format.stored_default_column_width,
             default_row_height: format.default_row_height,
             custom_height: format.custom_height,
             zero_height: format.zero_height,
