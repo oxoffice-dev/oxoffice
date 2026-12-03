@@ -1047,21 +1047,48 @@ impl PyDocument {
         location: &oxoffice_docx::ContentLocation,
         text: &str,
     ) -> PyResult<bool> {
+        Ok(self
+            .try_local_cell_paragraph_edit(
+                py,
+                location,
+                "Paragraph.text",
+                Some(WordPublication::ParagraphEdit(location.clone())),
+                |paragraph| paragraph.set_text(text),
+            )?
+            .is_some())
+    }
+
+    /// Run `edit` on the direct paragraph at `location` of a direct body
+    /// table cell, on that cell alone, and publish the cell with
+    /// [`Self::apply_local_cell_edit`]: the cost of the cell, not of the
+    /// table or the document. `publication` `None` keeps every handle, for
+    /// an edit that moves no content (a paragraph or run property).
+    /// `None`, with nothing changed and `edit` not run on the document, when
+    /// the local route does not take it: the caller then takes its own
+    /// route.
+    pub(crate) fn try_local_cell_paragraph_edit<T>(
+        &mut self,
+        py: Python<'_>,
+        location: &oxoffice_docx::ContentLocation,
+        operation: &'static str,
+        publication: Option<WordPublication>,
+        edit: impl FnOnce(&mut oxoffice_docx::Paragraph<'_>) -> oxoffice_docx::Result<T>,
+    ) -> PyResult<Option<T>> {
         if location.index_path().len() != 1 {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(index) = self.indexes.find(
             &self.owners,
             &WordOwnerLocation::Paragraph(location.clone()),
         ) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(parent) = self.owners[index].parent else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some((slot, table, row, cell)) = self.local_cell_route(&self.owners[parent].owner)
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(paragraphs) = self
             .indexes
@@ -1069,7 +1096,7 @@ impl PyDocument {
             .get(table)
             .and_then(|cells| cells.get(&(row, cell)))
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let paragraphs = paragraphs
             .iter()
@@ -1079,26 +1106,28 @@ impl PyDocument {
             .iter()
             .position(|candidate| same_content_owner(candidate, location))
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let ordinal = paragraphs[..position]
             .iter()
             .filter(|location| location.index_path().len() == 1)
             .count();
+        let mut value = None;
         let Some(candidate) = self
             .inner
             .direct_body_table_cell_candidate(slot, row, cell, |cell| {
-                cell.paragraph_mut(ordinal)
-                    .ok_or_else(|| {
-                        oxoffice_docx::Error::Other("paragraph index out of range".into())
-                    })?
-                    .set_text(text)
+                value = Some(edit(&mut cell.paragraph_mut(ordinal).ok_or_else(
+                    || oxoffice_docx::Error::Other("paragraph index out of range".into()),
+                )?)?);
+                Ok(())
             })
             .map_err(|error| docx_to_pyerr(py, error))?
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        // Text the cell already holds changes nothing: no publication.
+        let value = value.expect("a prepared candidate ran the edit");
+        // An edit that leaves the cell as it was changes nothing: no
+        // publication.
         if let Some(oxoffice_docx_oxml::BodyContent::Table(current)) =
             self.inner.body_children().get(slot)
             && let (Some(before), Some(after)) = (
@@ -1110,18 +1139,20 @@ impl PyDocument {
             )
             && before == after
         {
-            return Ok(true);
+            return Ok(Some(value));
         }
-        self.apply_local_cell_edit(
-            py,
-            slot,
-            table,
-            row,
-            cell,
-            candidate,
-            "Paragraph.text",
-            Some(WordPublication::ParagraphEdit(location.clone())),
-        )
+        Ok(self
+            .apply_local_cell_edit(
+                py,
+                slot,
+                table,
+                row,
+                cell,
+                candidate,
+                operation,
+                publication,
+            )?
+            .then_some(value))
     }
 
     /// Publish one prepared direct-body cell edit, touching only the owners of

@@ -981,9 +981,9 @@ def test_whole_document_read_grows_no_faster_than_the_document(large_documents, 
         f"{name}: {large:.1f} ms at {40 * N} paragraphs, {small:.1f} ms at {10 * N}")
 
 
-# Row and cell setters edit their row or cell, so their cost does not grow with the table; nor does a cell text edit
-# right after a row setter of the same table, which keeps the local cell route, nor, under a session, the tracked
-# changes they write. Timed with OXOFFICE_SCALING only, on a
+# Row and cell setters edit their row or cell, so their cost does not grow with the table, nor do the property edits of
+# a cell paragraph or run; nor does a cell text edit right after a row setter or one of those property edits in the
+# same table, which keeps the local cell route, nor, under a session, the tracked changes they write. Timed with OXOFFICE_SCALING only, on a
 # body table of TABLE_ROWS rows and one of LARGE_TABLE times as many: the setters cost well under FLOOR_MS, so the floor
 # here is TABLE_FLOOR_MS, and the fastest of TABLE_CALLS calls counts.
 TABLE_ROWS, LARGE_TABLE, TABLE_CALLS, TABLE_FLOOR_MS = 4, 64, 10, 0.3
@@ -994,11 +994,40 @@ def text_after_row_height(table, k):
     return lambda: setattr(table.cell(2, 1), "text", f"value {k}")
 
 
+def text_after(edit):
+    """A cell text edit right after a property edit of another cell's paragraph or run."""
+    def make(table, k):
+        target, attr, value = edit
+        setattr(target(table.cell(2, 2).paragraphs[0]), attr, value(k))
+        return lambda: setattr(table.cell(2, 1), "text", f"value {k}")
+    return make
+
+
+# The property edits of a cell paragraph or run: the object edited, reached from the paragraph untimed, the attribute
+# and its value for k.
+CELL_PARAGRAPH_EDITS = {
+    "Font.size": (lambda paragraph: paragraph.runs[0].font, "size", lambda k: Pt(8 + k)),
+    "ParagraphFormat.space_after": (lambda paragraph: paragraph.paragraph_format, "space_after", lambda k: Pt(k)),
+    "Paragraph.alignment": (lambda paragraph: paragraph, "alignment",
+                            lambda k: WD_ALIGN_PARAGRAPH.CENTER if k % 2 else WD_ALIGN_PARAGRAPH.RIGHT),
+}
+
+
+def cell_paragraph_edit(edit):
+    def make(table, k):
+        target, attr, value = edit
+        obj = target(table.cell(1, 2).paragraphs[0])
+        return lambda: setattr(obj, attr, value(k))
+    return make
+
+
 TABLE_SETTERS = {
     "Row.height": lambda table, k: lambda: setattr(table.rows[1], "height", Pt(20 + k)),
     "Cell.shading": lambda table, k: lambda: setattr(table.cell(1, 1), "shading", RGBColor(k, 0, 0)),
     "Cell.text after Row.height": text_after_row_height,
 }
+TABLE_SETTERS.update({f"{name} in a cell": cell_paragraph_edit(edit) for name, edit in CELL_PARAGRAPH_EDITS.items()})
+TABLE_SETTERS.update({f"Cell.text after {name}": text_after(edit) for name, edit in CELL_PARAGRAPH_EDITS.items()})
 TABLE_SETTERS.update({f"{name} (tracked)": TABLE_SETTERS[name] for name in ("Row.height", "Cell.shading")})
 
 
