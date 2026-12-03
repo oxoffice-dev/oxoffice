@@ -101,7 +101,9 @@ impl WorksheetMut<'_> {
             }
             Axis::Columns => {
                 let mut lines = Lines::new(false, format.summary_right, MAX_COLUMNS);
-                for run in sheet.column_dimensions()? {
+                // Last to first, so that where `col` elements overlap the
+                // first one names the column, as everywhere else.
+                for run in sheet.column_dimensions()?.into_iter().rev() {
                     for column in run.first.max(first)..=run.last.min(last) {
                         lines.put(
                             column,

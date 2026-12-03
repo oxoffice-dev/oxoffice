@@ -118,6 +118,37 @@ fn hiding_and_showing_write_the_attribute_and_give_back_the_original_bytes() {
 }
 
 #[test]
+fn a_column_two_col_elements_name_is_shown_as_the_first_one_reads() {
+    // Written by a third-party tool: A:Z hidden, then G again, visible. G
+    // reads hidden (the first `col`), so showing it writes it shown, once.
+    let base = doc(concat!(
+        r#"<cols><col min="1" max="26" width="14" hidden="1" customWidth="1"/>"#,
+        r#"<col min="7" max="7" width="12" customWidth="1"/></cols>"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#
+    ));
+    assert!(
+        open(&base)
+            .sheet_at(0)
+            .unwrap()
+            .column_dimension("G")
+            .unwrap()
+            .hidden
+    );
+    let shown = run(&base, "show_columns G").unwrap();
+    assert_eq!(
+        shown.matches(r#"<col min="7" max="7""#).count(),
+        1,
+        "{shown}"
+    );
+    let column = open(&shown)
+        .sheet_at(0)
+        .unwrap()
+        .column_dimension("G")
+        .unwrap();
+    assert!(!column.hidden, "{shown}");
+}
+
+#[test]
 fn a_sheet_that_hides_the_rows_it_does_not_write_shows_a_row_by_writing_it() {
     let base = doc(
         r#"<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><sheetData><row r="1"/><row r="2"/><row r="3"/></sheetData>"#,

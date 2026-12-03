@@ -6,7 +6,9 @@
 //! style splits the spans the columns cross, writes it on the part inside
 //! the range and keeps everything else a span says (its style or width,
 //! whether it is hidden), and merges neighbours that came to say the same,
-//! as Excel writes them.
+//! as Excel writes them. Where `col` elements overlap (third-party writers),
+//! the first one in document order names the column, as it is read
+//! everywhere else; a later one is cut around it before any edit.
 
 use crate::reference::MAX_COLUMNS;
 use crate::xml::{Element, Node, Tag, prefix_of_name, qualified};
@@ -125,7 +127,8 @@ pub fn set_style(
 /// `cols` with each span's part inside `first..=last` edited by `inside`,
 /// and the columns of the range no span names given a span of their own when
 /// `gap` (given its tag with `min` and `max`) says so; neighbours that came
-/// to say the same merge.
+/// to say the same merge. Overlapping spans are first resolved as
+/// [`read_spans`] does.
 pub(super) fn edit_spans(
     cols: Option<Element>,
     prefix: &str,
@@ -137,17 +140,7 @@ pub(super) fn edit_spans(
     let mut cols = cols.unwrap_or_else(|| Element::new(&qualified(prefix, "cols")));
     let prefix = prefix_of_name(&cols.tag.name()).to_owned();
 
-    let mut spans = Vec::new();
-    let mut kept = Vec::new();
-    for node in std::mem::take(&mut cols.children) {
-        match &node {
-            Node::Element(element) => match Span::read(element) {
-                Some(span) => spans.push(span),
-                None => kept.push(node),
-            },
-            _ => kept.push(node),
-        }
-    }
+    let (spans, kept) = read_spans(&mut cols);
 
     let mut written = Vec::new();
     for span in spans {
@@ -219,14 +212,42 @@ pub(super) fn edit_spans(
     cols
 }
 
-/// The spans of `cols` read, and the nodes that are no span, kept.
+/// The spans of `cols` read, and the nodes that are no span, kept. Where
+/// `col` elements overlap, the first one in document order keeps the columns
+/// it names (as the readers read them) and a later one is cut around them,
+/// into several pieces or none, so each column is named by one span.
 fn read_spans(cols: &mut Element) -> (Vec<Span>, Vec<Node>) {
-    let mut spans = Vec::new();
+    let mut spans: Vec<Span> = Vec::new();
     let mut kept = Vec::new();
+    // The last column the spans read so far name: a span that starts after
+    // it, as in any file Excel writes, overlaps none of them.
+    let mut reach: Option<u32> = None;
     for node in std::mem::take(&mut cols.children) {
         match &node {
             Node::Element(element) => match Span::read(element) {
-                Some(span) => spans.push(span),
+                Some(span) if reach.is_none_or(|reach| span.first > reach) => {
+                    reach = Some(span.last);
+                    spans.push(span);
+                }
+                Some(span) => {
+                    reach = reach.max(Some(span.last));
+                    let mut from = span.first;
+                    let mut taken: Vec<(u32, u32)> = spans
+                        .iter()
+                        .filter(|before| before.last >= span.first && before.first <= span.last)
+                        .map(|before| (before.first, before.last))
+                        .collect();
+                    taken.sort_unstable();
+                    for (first, last) in taken {
+                        if first > from {
+                            spans.push(span.cut(from, first - 1));
+                        }
+                        from = from.max(last.saturating_add(1));
+                    }
+                    if from <= span.last {
+                        spans.push(span.cut(from, span.last));
+                    }
+                }
                 None => kept.push(node),
             },
             _ => kept.push(node),
@@ -472,6 +493,88 @@ mod tests {
             ),
         ] {
             assert_eq!(restyle(before, first, last, style), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn overlapping_spans_are_cut_so_the_first_one_names_each_column() {
+        let wide = r#"<col min="1" max="26" width="14" style="1" customWidth="1"/>"#;
+        let narrow = r#"<col min="7" max="7" width="12.22" style="1" customWidth="1"/>"#;
+        let overlap = format!("<cols>{wide}{narrow}</cols>");
+        let after = |xml: &str| {
+            String::from_utf8(delete_columns(cols(xml).unwrap(), 30, 1).to_xml()).unwrap()
+        };
+        for (case, got, expected) in [
+            (
+                "a width on the overlapped column",
+                set(&overlap, 6, 6, 13.29),
+                concat!(
+                    r#"<cols><col min="1" max="6" width="14" style="1" customWidth="1"/>"#,
+                    r#"<col min="7" max="7" width="13.29" style="1" customWidth="1"/>"#,
+                    r#"<col min="8" max="26" width="14" style="1" customWidth="1"/></cols>"#
+                ),
+            ),
+            (
+                "a width that crosses the wide span but not the overlapped column",
+                set(&overlap, 0, 2, 9.0),
+                concat!(
+                    r#"<cols><col min="1" max="3" width="9" style="1" customWidth="1"/>"#,
+                    r#"<col min="4" max="26" width="14" style="1" customWidth="1"/></cols>"#
+                ),
+            ),
+            (
+                "a later span inside an earlier one names nothing, a later one reaching out names the rest",
+                after(
+                    r#"<cols><col min="2" max="3" width="5"/><col min="1" max="4" width="9"/></cols>"#,
+                ),
+                concat!(
+                    r#"<cols><col min="1" max="1" width="9"/><col min="2" max="3" width="5"/>"#,
+                    r#"<col min="4" max="4" width="9"/></cols>"#
+                ),
+            ),
+            (
+                "a later span sharing only the last column of an earlier one",
+                after(
+                    r#"<cols><col min="1" max="5" width="9"/><col min="5" max="6" width="5"/></cols>"#,
+                ),
+                r#"<cols><col min="1" max="5" width="9"/><col min="6" max="6" width="5"/></cols>"#,
+            ),
+            (
+                "a span inside an earlier one leaves the reach of the earlier one",
+                after(concat!(
+                    r#"<cols><col min="1" max="10" width="9"/><col min="3" max="3" width="5"/>"#,
+                    r#"<col min="5" max="12" width="7"/></cols>"#
+                )),
+                r#"<cols><col min="1" max="10" width="9"/><col min="11" max="12" width="7"/></cols>"#,
+            ),
+            (
+                "a cut span that reaches further moves the reach",
+                after(concat!(
+                    r#"<cols><col min="1" max="5" width="9"/><col min="3" max="9" width="5"/>"#,
+                    r#"<col min="7" max="8" width="7"/></cols>"#
+                )),
+                r#"<cols><col min="1" max="5" width="9"/><col min="6" max="9" width="5"/></cols>"#,
+            ),
+            (
+                "spans out of order",
+                after(concat!(
+                    r#"<cols><col min="5" max="6" width="2"/><col min="1" max="8" width="1"/>"#,
+                    r#"<col min="3" max="7" width="3"/></cols>"#
+                )),
+                concat!(
+                    r#"<cols><col min="1" max="4" width="1"/><col min="5" max="6" width="2"/>"#,
+                    r#"<col min="7" max="8" width="1"/></cols>"#
+                ),
+            ),
+            (
+                "neighbours that do not overlap stay as they are",
+                after(
+                    r#"<cols><col min="1" max="2" width="9"/><col min="3" max="3" width="5"/></cols>"#,
+                ),
+                r#"<cols><col min="1" max="2" width="9"/><col min="3" max="3" width="5"/></cols>"#,
+            ),
+        ] {
+            assert_eq!(got, expected, "{case}");
         }
     }
 
