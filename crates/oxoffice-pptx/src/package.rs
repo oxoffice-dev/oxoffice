@@ -637,28 +637,50 @@ impl Presentation {
 
     /// Saves to a path, as [`Presentation::save`] does, with `options`.
     pub fn save_with_options<P: AsRef<Path>>(&self, path: P, options: SaveOptions) -> Result<()> {
-        if !options.overwrite_source
-            && let Some(source) = &self.source_path
-            && oxoffice_opc::is_same_file(source, path.as_ref())
-        {
-            return Err(Error::OverwritesSource {
-                path: path.as_ref().to_path_buf(),
-            });
-        }
+        self.check_source(path.as_ref(), options)?;
         debug_assert!(
             self.save_invariants_preserved(),
             "invalid presentation at path save boundary: {:?}",
             self.validate()
         );
+        let bytes = self.to_bytes_for_path(path.as_ref())?;
         write_atomic_file(
             path.as_ref(),
-            &self.to_bytes_for_path(path.as_ref())?,
+            &bytes,
             "oxoffice",
             "invalid PowerPoint package file name",
             "could not allocate PowerPoint package save staging file",
         )
         .map_err(OpcError::from)?;
+        self.record_save(path.as_ref(), &bytes);
         Ok(())
+    }
+
+    /// Refuses a save to `path` that replaces the source, unless
+    /// `options` allow it and the file still holds what the presentation was
+    /// opened from.
+    fn check_source(&self, path: &Path, options: SaveOptions) -> Result<()> {
+        let Some(source) = self.source.as_ref().filter(|source| source.is_source(path)) else {
+            return Ok(());
+        };
+        if !options.overwrite_source {
+            return Err(Error::OverwritesSource {
+                path: path.to_path_buf(),
+            });
+        }
+        if source.changed_since_open(path).map_err(OpcError::from)? {
+            return Err(Error::SourceChanged {
+                path: path.to_path_buf(),
+            });
+        }
+        Ok(())
+    }
+
+    /// After a save over the source, the source is what that save wrote.
+    fn record_save(&self, path: &Path, bytes: &[u8]) {
+        if let Some(source) = &self.source {
+            source.record_save(path, bytes);
+        }
     }
 
     /// Saves a password-protected presentation through an atomic path publication.
@@ -680,14 +702,7 @@ impl Presentation {
         password: &str,
         options: SaveOptions,
     ) -> Result<()> {
-        if !options.overwrite_source
-            && let Some(source) = &self.source_path
-            && oxoffice_opc::is_same_file(source, path.as_ref())
-        {
-            return Err(Error::OverwritesSource {
-                path: path.as_ref().to_path_buf(),
-            });
-        }
+        self.check_source(path.as_ref(), options)?;
         let bytes = self.to_encrypted_bytes(password)?;
         write_atomic_file(
             path.as_ref(),
@@ -697,6 +712,7 @@ impl Presentation {
             "could not allocate encrypted-save staging file",
         )
         .map_err(OpcError::from)?;
+        self.record_save(path.as_ref(), &bytes);
         Ok(())
     }
 
@@ -713,14 +729,17 @@ impl Presentation {
         path: P,
         class: PresentationPackageClass,
     ) -> Result<()> {
+        let bytes = self.to_bytes_as(class)?;
         write_atomic_file(
             path.as_ref(),
-            &self.to_bytes_as(class)?,
+            &bytes,
             "oxoffice",
             "invalid PowerPoint package file name",
             "could not allocate PowerPoint package save staging file",
         )
         .map_err(OpcError::from)?;
+        // Written over the source, this is what the source holds now.
+        self.record_save(path.as_ref(), &bytes);
         Ok(())
     }
 }
@@ -768,14 +787,14 @@ impl Presentation {
             let mut output = Cursor::new(Vec::new());
             package.write_to(&mut output)?;
             let mut reopened = Self::from_bytes(output.get_ref())?;
-            reopened.source_path = self.source_path.clone();
+            reopened.source = self.source.clone();
             return Ok(reopened);
         };
         let package = package.reread(&parsed.package)?;
         let mut reopened = Self::from_package_reusing(package, Some((parsed, &self.media_store)))?;
         reopened.parsed = Some(Arc::new(Parsed::of(&reopened, Some(parsed))));
         reopened.baseline = Some(Arc::new(reopened.package.clone()));
-        reopened.source_path = self.source_path.clone();
+        reopened.source = self.source.clone();
         Ok(reopened)
     }
 

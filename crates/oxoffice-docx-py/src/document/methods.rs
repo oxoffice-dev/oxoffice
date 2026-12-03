@@ -290,7 +290,8 @@ impl PyDocument {
 
     /// Save to a path or a binary stream. A document opened from a file
     /// refuses to replace that file unless `overwrite_source` is true, unlike
-    /// python-docx.
+    /// python-docx, and then only while the file holds the bytes it was
+    /// opened from.
     #[pyo3(signature = (path, *, overwrite_source = false))]
     fn save(
         &mut self,

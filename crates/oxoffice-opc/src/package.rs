@@ -4,8 +4,9 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use sha2::{Digest, Sha256};
 use zip::ZipWriter;
 use zip::read::ZipArchive;
 use zip::write::SimpleFileOptions;
@@ -436,6 +437,27 @@ impl OpcPackage {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let file = std::fs::File::open(path)?;
         Self::from_reader(file)
+    }
+
+    /// Open an OPC package from a file path, with the source a save over
+    /// that file checks. The file is read once: the bytes parsed are the
+    /// bytes hashed.
+    pub fn open_tracked<P: AsRef<Path>>(path: P) -> Result<(Self, Option<OpenedSource>)> {
+        let bytes = std::fs::read(path.as_ref())?;
+        let package = Self::from_reader(std::io::Cursor::new(&bytes))?;
+        Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
+    }
+
+    /// Open an agile-encrypted OPC package from a file path, with the source
+    /// a save over that file checks (the digest is of the encrypted file).
+    #[cfg(feature = "agile-encryption")]
+    pub fn open_encrypted_tracked<P: AsRef<Path>>(
+        path: P,
+        password: &str,
+    ) -> Result<(Self, Option<OpenedSource>)> {
+        let bytes = std::fs::read(path.as_ref())?;
+        let package = Self::from_encrypted_reader(std::io::Cursor::new(&bytes), password)?;
+        Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
     }
 
     /// Open an OPC package from any reader that implements Read + Seek.
@@ -1634,7 +1656,86 @@ pub fn write_atomic_file(
 pub struct SaveOptions {
     /// Replace the file the document was opened from. Off by default: `save`
     /// refuses that file, so an edit never silently replaces its own input.
+    /// Even then the save refuses, and writes nothing, when the file holds
+    /// other bytes than the document was opened from (see [`OpenedSource`]).
     pub overwrite_source: bool,
+}
+
+/// The file a document was opened from, and the SHA-256 of the bytes it held
+/// then, so a save over that file can tell that someone else changed it.
+///
+/// The digest is of the raw file (the ZIP, or the encrypted container of a
+/// password-protected file), not of the package, and is compared by content:
+/// a file that is touched or replaced by a rename with the same bytes is
+/// unchanged. A save over the file records the bytes it wrote, so a second
+/// save in the same session passes. A source deleted since the open is no
+/// longer the source, and is again once a save has written it.
+///
+/// A clone carries a copy of the digest, not a shared one: once the clone has
+/// saved over the source, the file holds bytes the original did not write,
+/// and the original's next save over it is refused.
+#[derive(Debug)]
+pub struct OpenedSource {
+    path: PathBuf,
+    digest: Mutex<[u8; 32]>,
+}
+
+impl Clone for OpenedSource {
+    fn clone(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            digest: Mutex::new(self.digest()),
+        }
+    }
+}
+
+impl OpenedSource {
+    /// The source of a document read from `bytes` at `path`. A path that
+    /// cannot be resolved records nothing.
+    pub fn new(path: &Path, bytes: &[u8]) -> Option<Self> {
+        Some(Self {
+            path: std::fs::canonicalize(path).ok()?,
+            digest: Mutex::new(Sha256::digest(bytes).into()),
+        })
+    }
+
+    /// The resolved path the document was opened from.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether `target` is the file this document was opened from.
+    pub fn is_source(&self, target: &Path) -> bool {
+        is_same_file(&self.path, target)
+    }
+
+    /// Whether `target` is the source and now holds other bytes than the
+    /// document was opened from, or than the last save over it wrote.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error of reading `target`.
+    pub fn changed_since_open(&self, target: &Path) -> std::io::Result<bool> {
+        if !self.is_source(target) {
+            return Ok(false);
+        }
+        let bytes = std::fs::read(target)?;
+        Ok(<[u8; 32]>::from(Sha256::digest(bytes)) != self.digest())
+    }
+
+    /// Records that a save wrote `bytes` to `target`: when `target` is the
+    /// source now (it was, or it was deleted and the save made it again),
+    /// the source is what the save wrote. Any other target changes nothing.
+    pub fn record_save(&self, target: &Path, bytes: &[u8]) {
+        if !self.is_source(target) {
+            return;
+        }
+        *self.digest.lock().unwrap_or_else(PoisonError::into_inner) = Sha256::digest(bytes).into();
+    }
+
+    fn digest(&self) -> [u8; 32] {
+        *self.digest.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// Whether `a` and `b` name the same existing file, whatever their spelling.

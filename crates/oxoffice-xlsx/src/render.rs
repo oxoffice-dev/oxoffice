@@ -289,7 +289,7 @@ impl Workbook {
     /// The file name and folder `&F` and `&Z` print: the options', else those
     /// of the path the workbook was opened from.
     fn file_identity(&self, options: &RenderOptions) -> (Option<String>, Option<String>) {
-        let from_path = self.source_path.as_deref();
+        let from_path = self.source.as_ref().map(oxoffice_opc::OpenedSource::path);
         let name = options.file_name.clone().or_else(|| {
             from_path
                 .and_then(|path| path.file_name())

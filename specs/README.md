@@ -145,4 +145,5 @@ dependency bumps and documentation.
 | 2026-12-03 | [An edit of one cell paragraph costs that paragraph](2026-12-03-docx-cell-paragraph-edit.md) | accepted |
 | 2026-12-03 | [Conda packages are built on each platform and published from Linux](2026-12-03-conda-published-from-linux.md) | accepted |
 | 2026-12-03 | [The default column width as the sheet stores it](2026-12-03-xlsx-stored-default-column-width.md) | accepted |
+| 2026-12-03 | [A save over the source refuses a file that changed since the open](2026-12-03-save-over-source-if-unchanged.md) | accepted |
 | 2026-12-03 | [Whether a cell font sets its own size or inherits it](2026-12-03-xlsx-font-size-own-or-inherited.md) | accepted |

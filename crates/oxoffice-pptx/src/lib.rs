@@ -374,6 +374,12 @@ pub enum Error {
     )]
     OverwritesSource { path: PathBuf },
 
+    #[error(
+        "refusing to save over {}: the file changed since this presentation was opened; open it again and redo the edits",
+        path.display()
+    )]
+    SourceChanged { path: PathBuf },
+
     #[error("unsupported presentation main content type: {content_type:?}")]
     UnsupportedPackageClass { content_type: Option<String> },
 
@@ -532,7 +538,7 @@ pub struct Presentation {
     signature_baseline: Option<Arc<OpcPackage>>,
     // The file this presentation was opened from, canonical, which `save`
     // refuses to replace. Clones and reopened candidates carry it.
-    source_path: Option<PathBuf>,
+    source: Option<oxoffice_opc::OpenedSource>,
     // Slide, layout and master records are shared between clones and copied
     // on write, so a candidate copy costs one pointer per part and an edit
     // copies only its own part.

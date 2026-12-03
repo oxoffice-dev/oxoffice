@@ -5,7 +5,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use oxoffice_opc::{CompoundFile, OpcError, OpcPackage, compound_file};
+use oxoffice_opc::{CompoundFile, OpcError, OpcPackage, OpenedSource, compound_file};
 use oxoffice_xlsx_oxml::namespaces::{content_types, rel_types, transitional_relationship_type};
 use oxoffice_xlsx_oxml::workbook::WorkbookXml;
 
@@ -22,7 +22,7 @@ impl Workbook {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let bytes = std::fs::read(path.as_ref())?;
         let mut workbook = Self::from_bytes(&bytes)?;
-        workbook.remember_source(path.as_ref());
+        workbook.source = OpenedSource::new(path.as_ref(), &bytes);
         Ok(workbook)
     }
 
@@ -37,7 +37,7 @@ impl Workbook {
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
         let bytes = std::fs::read(path.as_ref())?;
         let mut workbook = Self::from_encrypted_bytes(&bytes, password)?;
-        workbook.remember_source(path.as_ref());
+        workbook.source = OpenedSource::new(path.as_ref(), &bytes);
         Ok(workbook)
     }
 
@@ -54,12 +54,6 @@ impl Workbook {
         }
         let package = OpcPackage::from_encrypted_reader(Cursor::new(bytes), password)?;
         Self::from_package(package)
-    }
-
-    /// Records `path` as the file this workbook was opened from. A path that
-    /// cannot be resolved records nothing.
-    fn remember_source(&mut self, path: &Path) {
-        self.source_path = std::fs::canonicalize(path).ok();
     }
 
     /// The workbook a package holds, or the refusal its main content type
@@ -98,7 +92,7 @@ impl Workbook {
         let signature_baseline = signature::baseline(&package);
         Ok(Workbook {
             package,
-            source_path: None,
+            source: None,
             workbook_part,
             class,
             workbook,

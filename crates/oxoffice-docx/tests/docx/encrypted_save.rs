@@ -31,6 +31,20 @@ fn save_encrypted_refuses_the_file_the_document_was_opened_from_unless_asked() {
             },
         )
         .unwrap();
-    assert!(Document::open_encrypted(&path, "secret").is_ok());
+    // The digest of an encrypted source is of the encrypted file.
+    let opened = Document::open_encrypted(&path, "secret").unwrap();
+    let options = SaveOptions {
+        overwrite_source: true,
+    };
+    for _ in 0..2 {
+        opened
+            .save_encrypted_with_options(&path, "secret", options)
+            .unwrap();
+    }
+    fs::write(&path, b"another writer").unwrap();
+    assert!(matches!(
+        opened.save_encrypted_with_options(&path, "secret", options),
+        Err(Error::SourceChanged { .. })
+    ));
     let _ = fs::remove_dir_all(&dir);
 }

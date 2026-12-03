@@ -8,26 +8,19 @@ impl Document {
     /// The document remembers the file, and [`Document::save`] refuses to
     /// replace it unless asked, see [`Document::save_with_options`].
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let package = OpcPackage::open(path.as_ref())?;
+        let (package, source) = OpcPackage::open_tracked(path.as_ref())?;
         let mut document = Self::from_opened_package(package, true, None)?;
-        document.remember_source(path.as_ref());
+        document.source = source;
         Ok(document)
     }
 
     /// Open a password-protected agile-encrypted document from a file path.
     #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
-        let file = std::fs::File::open(path.as_ref())?;
-        let package = OpcPackage::from_encrypted_reader(file, password)?;
+        let (package, source) = OpcPackage::open_encrypted_tracked(path.as_ref(), password)?;
         let mut document = Self::from_package(package)?;
-        document.remember_source(path.as_ref());
+        document.source = source;
         Ok(document)
-    }
-
-    /// Record `path` as the file this document was opened from. A path that
-    /// cannot be resolved records nothing.
-    pub(crate) fn remember_source(&mut self, path: &Path) {
-        self.source_path = std::fs::canonicalize(path).ok();
     }
 
     /// Open a document from bytes.
@@ -100,13 +93,42 @@ impl Document {
         class: WordPackageClass,
     ) -> Result<()> {
         let bytes = self.to_bytes_as(class)?;
+        self.publish_package_class(path.as_ref(), &bytes)?;
+        // Written over the source, this is what the source holds now.
+        if let Some(source) = &self.source {
+            source.record_save(path.as_ref(), &bytes);
+        }
+        Ok(())
+    }
+
+    fn publish_package_class(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         write_atomic_file(
-            path.as_ref(),
-            &bytes,
+            path,
+            bytes,
             "oxoffice",
             "invalid Word package file name",
             "could not allocate Word package save staging file",
         )?;
+        Ok(())
+    }
+
+    /// Refuses a save to `path` that replaces the source, unless
+    /// `options` allow it and the file still holds what the document was
+    /// opened from.
+    fn check_source(&self, path: &Path, options: SaveOptions) -> Result<()> {
+        let Some(source) = self.source.as_ref().filter(|source| source.is_source(path)) else {
+            return Ok(());
+        };
+        if !options.overwrite_source {
+            return Err(Error::OverwritesSource {
+                path: path.to_path_buf(),
+            });
+        }
+        if source.changed_since_open(path)? {
+            return Err(Error::SourceChanged {
+                path: path.to_path_buf(),
+            });
+        }
         Ok(())
     }
 
@@ -533,7 +555,7 @@ impl Document {
             embedded_invalidated_signatures: HashSet::new(),
             freed_relationships: Vec::new(),
             package_signatures_invalidated,
-            source_path: None,
+            source: None,
             glossary,
             glossary_part_name,
             glossary_dirty: false,
@@ -584,25 +606,33 @@ impl Document {
         options: SaveOptions,
     ) -> Result<()> {
         let path = path.as_ref();
-        if !options.overwrite_source
-            && let Some(source) = &self.source_path
-            && oxoffice_opc::is_same_file(source, path)
-        {
-            return Err(Error::OverwritesSource {
-                path: path.to_path_buf(),
-            });
-        }
+        self.check_source(path, options)?;
         self.validate_model_resource_limits()?;
-        if let Some(class) = self.package_class_for_path(path)? {
-            return self.save_as_package_class(path, class);
-        }
-        let (mut candidate, normalized) = self.staged_current_output()?;
-        if normalized {
-            candidate = candidate.reopen_prepared_staged()?;
-        }
-        candidate.package.save(path)?;
-        if normalized {
-            *self = candidate;
+        let written = if let Some(class) = self.package_class_for_path(path)? {
+            let bytes = self.to_bytes_as(class)?;
+            self.publish_package_class(path, &bytes)?;
+            bytes
+        } else {
+            let (mut candidate, normalized) = self.staged_current_output()?;
+            if normalized {
+                candidate = candidate.reopen_prepared_staged()?;
+            }
+            let mut output = std::io::Cursor::new(Vec::new());
+            candidate.package.write_to(&mut output)?;
+            write_atomic_file(
+                path,
+                output.get_ref(),
+                "oxoffice-opc",
+                "invalid package file name",
+                "could not allocate package save staging file",
+            )?;
+            if normalized {
+                *self = candidate;
+            }
+            output.into_inner()
+        };
+        if let Some(source) = &self.source {
+            source.record_save(path, &written);
         }
         Ok(())
     }
@@ -1034,14 +1064,7 @@ impl Document {
         password: &str,
         options: SaveOptions,
     ) -> Result<()> {
-        if !options.overwrite_source
-            && let Some(source) = &self.source_path
-            && oxoffice_opc::is_same_file(source, path.as_ref())
-        {
-            return Err(Error::OverwritesSource {
-                path: path.as_ref().to_path_buf(),
-            });
-        }
+        self.check_source(path.as_ref(), options)?;
         let bytes = self.to_encrypted_bytes(password)?;
         write_atomic_file(
             path.as_ref(),
@@ -1050,6 +1073,9 @@ impl Document {
             "invalid file name",
             "could not allocate encrypted-save staging file",
         )?;
+        if let Some(source) = &self.source {
+            source.record_save(path.as_ref(), &bytes);
+        }
         Ok(())
     }
 

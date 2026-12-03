@@ -17,18 +17,18 @@ impl Presentation {
     /// refuses to replace it unless asked, see
     /// [`Presentation::save_with_options`].
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let mut presentation = Self::from_read_package(OpcPackage::open(path.as_ref())?)?;
-        presentation.source_path = std::fs::canonicalize(path).ok();
+        let (package, source) = OpcPackage::open_tracked(path.as_ref())?;
+        let mut presentation = Self::from_read_package(package)?;
+        presentation.source = source;
         Ok(presentation)
     }
 
     /// Opens a password-protected Agile-encrypted presentation from a path.
     #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
-        let file = std::fs::File::open(path.as_ref()).map_err(OpcError::from)?;
-        let mut presentation =
-            Self::from_read_package(OpcPackage::from_encrypted_reader(file, password)?)?;
-        presentation.source_path = std::fs::canonicalize(path).ok();
+        let (package, source) = OpcPackage::open_encrypted_tracked(path.as_ref(), password)?;
+        let mut presentation = Self::from_read_package(package)?;
+        presentation.source = source;
         Ok(presentation)
     }
 
@@ -221,7 +221,7 @@ impl Presentation {
             embedded_invalidated_signatures: HashSet::new(),
             package_signatures_invalidated,
             signature_baseline,
-            source_path: None,
+            source: None,
             layouts,
             masters,
             themes,

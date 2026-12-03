@@ -17,7 +17,9 @@ use crate::{Error, Result, Workbook};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SaveOptions {
     /// Replace the file the workbook was opened from. Off by default: a save
-    /// refuses that file, so an edit never silently replaces its input.
+    /// refuses that file, so an edit never silently replaces its input. Even
+    /// then the save refuses ([`Error::SourceChanged`]) when the file holds
+    /// other bytes than it was opened from.
     /// Saves to bytes ignore it.
     pub overwrite_source: bool,
     /// Drop the cached value of every formula (and of every cell of an array
@@ -135,19 +137,26 @@ impl Workbook {
     /// the spelling of `path` (a symbolic link, a relative path, a hard
     /// link), with [`Error::OverwritesSource`];
     /// [`Workbook::save_with_options`] with
-    /// [`SaveOptions::overwrite_source`] replaces it.
+    /// [`SaveOptions::overwrite_source`] replaces it, unless the file holds
+    /// other bytes than the workbook was opened from (someone else saved it
+    /// since), which is [`Error::SourceChanged`] with nothing written.
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         self.save_with_options(path, SaveOptions::default())
     }
 
-    /// Saves to `path`, as [`Workbook::save`] does, with `options`.
+    /// Saves to `path`, as [`Workbook::save`] does, with `options`. Over the
+    /// source, `overwrite_source` saves only when the file still holds the
+    /// bytes the workbook was opened from, or that the last save over it
+    /// wrote.
     pub fn save_with_options<P: AsRef<Path>>(&self, path: P, options: SaveOptions) -> Result<()> {
         let path = path.as_ref();
-        self.refuse_source(path, options)?;
+        self.check_source(path, options)?;
         let mut bytes = Cursor::new(Vec::new());
         self.saved_package(options, self.class_for_path(path)?)?
             .write_to(&mut bytes)?;
-        publish(path, bytes.get_ref())
+        publish(path, bytes.get_ref())?;
+        self.record_save(path, bytes.get_ref());
+        Ok(())
     }
 
     /// The bytes of the workbook protected by `password` (Agile encryption).
@@ -186,23 +195,40 @@ impl Workbook {
         options: SaveOptions,
     ) -> Result<()> {
         let path = path.as_ref();
-        self.refuse_source(path, options)?;
+        self.check_source(path, options)?;
         let mut bytes = Vec::new();
         self.saved_package(options, self.class_for_path(path)?)?
             .write_encrypted_to(&mut bytes, password)?;
-        publish(path, &bytes)
+        publish(path, &bytes)?;
+        self.record_save(path, &bytes);
+        Ok(())
     }
 
-    fn refuse_source(&self, path: &Path, options: SaveOptions) -> Result<()> {
-        if !options.overwrite_source
-            && let Some(source) = &self.source_path
-            && oxoffice_opc::is_same_file(source, path)
-        {
+    /// Refuses a save to `path` that replaces the source, unless
+    /// `options` allow it and the file still holds what the workbook was
+    /// opened from.
+    fn check_source(&self, path: &Path, options: SaveOptions) -> Result<()> {
+        let Some(source) = self.source.as_ref().filter(|source| source.is_source(path)) else {
+            return Ok(());
+        };
+        if !options.overwrite_source {
             return Err(Error::OverwritesSource {
                 path: path.to_path_buf(),
             });
         }
+        if source.changed_since_open(path).map_err(OpcError::from)? {
+            return Err(Error::SourceChanged {
+                path: path.to_path_buf(),
+            });
+        }
         Ok(())
+    }
+
+    /// After a save over the source, the source is what that save wrote.
+    fn record_save(&self, path: &Path, bytes: &[u8]) {
+        if let Some(source) = &self.source {
+            source.record_save(path, bytes);
+        }
     }
 
     /// The class a save to `path` writes, when it is not the workbook's.

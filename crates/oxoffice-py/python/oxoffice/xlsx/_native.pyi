@@ -256,7 +256,9 @@ class Workbook:
         class; one that names another format (``.xls``, ``.xlsb``, ``.ods``,
         ``.csv``, ``.docx``, ``.pdf``...) raises ``XlsxError``, since the file
         is an Open XML workbook. A workbook opened from a file refuses to replace it unless
-        ``overwrite_source`` is true. ``drop_cached_values`` drops the cached
+        ``overwrite_source`` is true, and then raises ``PackageError``, writing nothing,
+        if the file holds other bytes than the workbook was opened from (someone else
+        saved it since). ``drop_cached_values`` drops the cached
         value of every formula, so that LibreOffice, which does not calculate
         on open by default, computes them (a function it lacks then shows an
         error); Excel and Google Sheets calculate an edited workbook anyway.

@@ -42,7 +42,8 @@ Transitional or Strict Open XML.
 - Saving without an edit writes every part back byte for byte, except that
   a package signature that already fails verification gets its mark, as in
   docx and pptx. A save is atomic and never replaces the file the workbook
-  was opened from unless asked; the extension selects the workbook, template
+  was opened from unless asked, and then only while that file holds the bytes
+  it was opened from; the extension selects the workbook, template
   or macro-enabled class, and one that names another format (`.xls`, `.csv`,
   `.ods`, `.docx`, `.pdf`...) is refused.
 - Sheets renamed, removed, moved, inserted at a position, hidden and shown
