@@ -506,18 +506,16 @@ impl<'a> Resolver<'a> {
         (!self.palette.number_formats.contains_key(&id) && follows_locale(id)).then_some(id)
     }
 
-    /// Whether font `index` leaves out `sz` and takes its size from font 0.
+    /// Whether font `index` leaves out `sz` and takes its size from font 0,
+    /// as [`Self::font`] reads it: a `sz` of its own that does not parse is
+    /// no size, not font 0's.
     fn font_size_inherited(&self, index: u32) -> bool {
-        let size = |element: Option<&Element>| {
-            element?
-                .child("sz")?
-                .tag
-                .get("val")
+        let value = |element: Option<&Element>| element?.child("sz")?.tag.get("val");
+        value(self.record(StyleList::Fonts, index)).is_none()
+            && value(self.record(StyleList::Fonts, 0))
                 .as_deref()
                 .and_then(oxoffice_xlsx_oxml::parse_f64)
-        };
-        size(self.record(StyleList::Fonts, index)).is_none()
-            && size(self.record(StyleList::Fonts, 0)).is_some()
+                .is_some()
     }
 
     fn font(&self, index: u32) -> Font {

@@ -198,22 +198,23 @@ fn a_theme_that_does_not_read_leaves_its_colours_unresolved() {
 
 #[test]
 fn a_font_without_a_size_takes_the_first_fonts_and_says_so() {
-    // Font 0 (Normal) at 11, font 1 at 14, font 2 with no `sz` (Google's).
+    // Font 0 (Normal) at 11, font 1 at 14, font 2 with no `sz` (Google's),
+    // font 3 with a `sz` that does not parse (its own, so no size).
     let mut parts = package_parts(&Workbook::new().to_bytes().unwrap());
     let styles = String::from_utf8(parts["xl/styles.xml"].clone())
         .unwrap()
-        .replace(r#"<fonts count="1">"#, r#"<fonts count="3">"#)
+        .replace(r#"<fonts count="1">"#, r#"<fonts count="4">"#)
         .replace(
             "</fonts>",
-            r#"<font><sz val="14"/><name val="Arial"/></font><font><name val="Arial"/></font></fonts>"#,
+            r#"<font><sz val="14"/><name val="Arial"/></font><font><name val="Arial"/></font><font><sz val="abc"/><name val="Arial"/></font></fonts>"#,
         )
-        .replace(r#"<cellXfs count="1">"#, r#"<cellXfs count="3">"#)
+        .replace(r#"<cellXfs count="1">"#, r#"<cellXfs count="4">"#)
         .replace(
             "</cellXfs>",
-            r#"<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
+            r#"<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
         );
     parts.insert("xl/styles.xml".to_owned(), styles.into_bytes());
-    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="0"><v>1</v></c><c r="B1" s="1"><v>1</v></c><c r="C1" s="2"><v>1</v></c></row></sheetData></worksheet>"#;
+    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="0"><v>1</v></c><c r="B1" s="1"><v>1</v></c><c r="C1" s="2"><v>1</v></c><c r="D1" s="3"><v>1</v></c></row></sheetData></worksheet>"#;
     parts.insert(
         "xl/worksheets/sheet1.xml".to_owned(),
         sheet.as_bytes().to_vec(),
@@ -224,11 +225,16 @@ fn a_font_without_a_size_takes_the_first_fonts_and_says_so() {
         .collect();
     let workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
     let sheet = workbook.sheet_at(0).unwrap();
-    for (cell, size, inherited) in [("A1", 11.0, false), ("B1", 14.0, false), ("C1", 11.0, true)] {
+    for (cell, size, inherited) in [
+        ("A1", Some(11.0), false),
+        ("B1", Some(14.0), false),
+        ("C1", Some(11.0), true),
+        ("D1", None, false),
+    ] {
         let style = sheet.cell(cell).unwrap().style;
         assert_eq!(
             (style.font.size, style.font_size_inherited),
-            (Some(size), inherited),
+            (size, inherited),
             "{cell}"
         );
     }
@@ -241,7 +247,7 @@ fn a_font_without_a_size_takes_the_first_fonts_and_says_so() {
         .unwrap();
     let saved = package_parts(&workbook.to_bytes().unwrap());
     let styles = String::from_utf8(saved["xl/styles.xml"].clone()).unwrap();
-    assert_eq!(styles.matches("<sz ").count(), 2, "{styles}");
+    assert_eq!(styles.matches("<sz ").count(), 3, "{styles}");
     let sheet = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
     let style = sheet.sheet_at(0).unwrap().cell("C1").unwrap().style;
     assert_eq!(
