@@ -4,7 +4,7 @@
 
 use oxoffice_xlsx::{Color, ColorSource, Fill, ResolvedStyle, Workbook};
 
-use crate::support::{corpus_bytes, edited, with_part};
+use crate::support::{corpus_bytes, edited, package_parts, patch, with_part, zip_of};
 
 /// A style in one line: `font | fill | left/right/top/bottom | alignment |
 /// style name`.
@@ -194,4 +194,58 @@ fn a_theme_that_does_not_read_leaves_its_colours_unresolved() {
     assert_eq!(cell.text, "Item");
     let color = cell.style.font.color.clone().unwrap();
     assert_eq!((color.rgb, color.source), (None, ColorSource::Theme(1)));
+}
+
+#[test]
+fn a_font_without_a_size_takes_the_first_fonts_and_says_so() {
+    // Font 0 (Normal) at 11, font 1 at 14, font 2 with no `sz` (Google's).
+    let mut parts = package_parts(&Workbook::new().to_bytes().unwrap());
+    let styles = String::from_utf8(parts["xl/styles.xml"].clone())
+        .unwrap()
+        .replace(r#"<fonts count="1">"#, r#"<fonts count="3">"#)
+        .replace(
+            "</fonts>",
+            r#"<font><sz val="14"/><name val="Arial"/></font><font><name val="Arial"/></font></fonts>"#,
+        )
+        .replace(r#"<cellXfs count="1">"#, r#"<cellXfs count="3">"#)
+        .replace(
+            "</cellXfs>",
+            r#"<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
+        );
+    parts.insert("xl/styles.xml".to_owned(), styles.into_bytes());
+    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="0"><v>1</v></c><c r="B1" s="1"><v>1</v></c><c r="C1" s="2"><v>1</v></c></row></sheetData></worksheet>"#;
+    parts.insert(
+        "xl/worksheets/sheet1.xml".to_owned(),
+        sheet.as_bytes().to_vec(),
+    );
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    let workbook = Workbook::from_bytes(&zip_of(&entries)).unwrap();
+    let sheet = workbook.sheet_at(0).unwrap();
+    for (cell, size, inherited) in [("A1", 11.0, false), ("B1", 14.0, false), ("C1", 11.0, true)] {
+        let style = sheet.cell(cell).unwrap().style;
+        assert_eq!(
+            (style.font.size, style.font_size_inherited),
+            (Some(size), inherited),
+            "{cell}"
+        );
+    }
+    // An edit that restyles a cell writes no `sz` on the font that had none.
+    let mut workbook = workbook;
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_style("C1", &patch(|p| p.bold = Some(true)))
+        .unwrap();
+    let saved = package_parts(&workbook.to_bytes().unwrap());
+    let styles = String::from_utf8(saved["xl/styles.xml"].clone()).unwrap();
+    assert_eq!(styles.matches("<sz ").count(), 2, "{styles}");
+    let sheet = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+    let style = sheet.sheet_at(0).unwrap().cell("C1").unwrap().style;
+    assert_eq!(
+        (style.font.size, style.font_size_inherited, style.font.bold),
+        (Some(11.0), true, true)
+    );
 }
