@@ -622,6 +622,9 @@ struct WordBlockOwners {
     local_table_membership: bool,
     cell_paragraphs: Option<(CellParagraphRoutes, bool)>,
     holds_field: bool,
+    /// The top-level items of the item's table cell stories, where read: a
+    /// paragraph and each field or drawing it holds are items of their own.
+    cell_items: Option<usize>,
 }
 
 /// The part of a body table an in-place property edit changes: the table's

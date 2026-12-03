@@ -180,6 +180,21 @@ impl PyDocument {
         {
             return Ok(false);
         }
+        // The paragraph yields as many story items as before (a text edit that
+        // drops a field or a drawing yields fewer), so the paragraphs after it
+        // keep their places; the last one has none after it.
+        let Some((before_routes, _)) = &before.cell_paragraphs else {
+            return Ok(false);
+        };
+        let Some(cell_routes) = before_routes.get(&(0, row, cell)) else {
+            return Ok(false);
+        };
+        if let Some(next) = cell_routes.get(ordinal + 1)
+            && (next.index_path().len() != 1
+                || next.index_path()[0].checked_sub(location.index_path()[0]) != after.cell_items)
+        {
+            return Ok(false);
+        }
         // Its fact in the piece, in the numbering of the table alone: the
         // paragraphs of the cell stories are in story order.
         let story_ordinal =

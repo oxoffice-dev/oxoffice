@@ -54,6 +54,14 @@ pub(super) fn word_block_owners(
         return Ok(None);
     }
     let body_items = owners.items.iter().filter(body).count();
+    let cell_items = owners
+        .items
+        .iter()
+        .filter(|snapshot| {
+            snapshot.location().story().kind() == oxoffice_docx::StoryKind::TableCell
+                && snapshot.location().index_path().len() == 1
+        })
+        .count();
     let relationships = link_relationships(&owners.links);
     let Some(facts) = word_owner_facts(owners, |snapshot| word_table_facts(snapshot.xml()))? else {
         return Ok(None);
@@ -69,6 +77,7 @@ pub(super) fn word_block_owners(
         tables,
         cell_paragraphs,
         holds_field,
+        cell_items: Some(cell_items),
     }))
 }
 
@@ -110,6 +119,7 @@ pub(super) fn plain_paragraph_owners(
         local_table_membership: false,
         cell_paragraphs: Some((HashMap::new(), true)),
         holds_field: false,
+        cell_items: None,
     }
 }
 
@@ -147,6 +157,7 @@ pub(super) fn table_owners(facts: WordOwnerFacts, cells: usize) -> Option<WordBl
         cell_paragraphs: Some((routes, true)),
         facts,
         holds_field: false,
+        cell_items: None,
     })
 }
 

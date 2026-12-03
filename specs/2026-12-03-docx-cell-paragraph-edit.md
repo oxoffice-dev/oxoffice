@@ -70,15 +70,27 @@ today, but still linear in the cell per edit, so still quadratic.
   inventory's rebuild check (`assert_word_inventory_rebuilds`) already does.
   The piece's block is still compared whole with the live one before any
   local edit (`aligned_block`), which covers what the fingerprint said.
+- **The story items of the paragraph stay.** A field or a drawing in a
+  paragraph is a story item of the cell of its own, after the paragraph, so
+  the paragraphs after it sit further on than their ordinal. The route
+  checks that the edited paragraph yields as many items as before (the
+  frame's count of cell items against the next paragraph's place in the
+  piece's routes), so the paragraphs after it keep their places. A
+  `Paragraph.text` that drops a field or a picture falls back. A property
+  edit keeps them: a paragraph holding a field, or one half of a field that
+  spans paragraphs, stays on the route, and the frame read sets the piece's
+  `holds_field` flag as the cell route does.
 - **Fallback.** A paragraph that the frame read does not admit alone (a
-  field, a text box, a link, a raw cell child, a shift other than `k`, or
+  text box, a link, a raw cell child, a place other than `k` in the cell,
+  as after a field or a drawing, an edit that changes its story items, or
   any check of today's route) goes to today's cell route with the same
   edited paragraph, so nothing that the local route takes today leaves it.
   `Cell.text` and the other whole-cell edits keep the cell route.
 - **Not done.** The admission still checks the kinds of the cell's items
   and the piece is still compared whole with the live table (`aligned_block`):
   no copy, no serialization, about 7 % of an edit in a cell of 1600
-  paragraphs. A paragraph that falls back still costs its cell. The fixed
+  paragraphs. A paragraph that falls back still costs its cell: one after a
+  field or a drawing of its cell, or in a cell with a raw child. The fixed
   cost of an edit is now the checked read of the one-paragraph frame, about
   90 % of it.
 
@@ -93,7 +105,8 @@ One pull request.
    of one cell (fails on `main`), for `Paragraph.text` and the cell property
    setters, then a `Cell.text` of another cell (the piece stays aligned);
    handle and correctness tests (neighbours, runs retired or kept, a checked
-   edit of the table afterwards, cell `Paragraph.xml` through the refresh).
+   edit of the table afterwards, cell `Paragraph.xml` through the refresh,
+   fields and pictures kept by a property edit or dropped by a text edit).
 4. Checks: clippy (dev and scaling), fmt, the targeted files under debug
    assertions, the full checks on the branch.
 
