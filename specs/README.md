@@ -143,3 +143,4 @@ dependency bumps and documentation.
 | 2026-12-02 | [Duplicate one shape](2026-12-02-pptx-duplicate-shape.md) | shipped |
 | 2026-12-03 | [Finding a handle's story without listing every story](2026-12-03-docx-owner-story-lookup.md) | shipped |
 | 2026-12-03 | [An edit of one cell paragraph costs that paragraph](2026-12-03-docx-cell-paragraph-edit.md) | accepted |
+| 2026-12-03 | [Conda packages are built on each platform and published from Linux](2026-12-03-conda-published-from-linux.md) | accepted |

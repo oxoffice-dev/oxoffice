@@ -87,8 +87,15 @@ is done: the push is the last step but the GitHub release.
   deploys. A fix of the page ships
   that way, once it is on `main`. The site has no state: each deployment
   replaces all of it.
-- **PyPI or prefix.dev fails** after the GitHub release: **Re-run failed
-  jobs**: both skip files already uploaded.
+- **PyPI fails** after the GitHub release: **Re-run failed jobs**: it skips
+  files already uploaded.
+- **prefix.dev fails** after the GitHub release: **Re-run failed jobs**, or
+  run **Conda** (`conda.yml`) from Actions with the release's tag: it builds
+  each package again from the wheels the release published (checked against
+  its `SHA256SUMS`) and the recipe of the tag, tests it on its platform, and
+  uploads from Linux, skipping packages already on the channel. A fix of the
+  workflow ships that way, once it is on `main` (a re-run keeps the workflow
+  of the release's commit).
 
 ## Versions
 
@@ -118,7 +125,12 @@ Check a downloaded file with `sha256sum -c SHA256SUMS --ignore-missing` and
 
 The same wheels and the sdist go to PyPI, and the wheels are repackaged for
 conda and uploaded to the `hadim/oxoffice` channel on prefix.dev, both through
-trusted publishers (environments `pypi` and `conda`) with attestations.
+trusted publishers (environments `pypi` and `conda`) with attestations. Each
+conda package is built and tested on its own platform, and all of them are
+uploaded from Linux (`conda.yml`): on macOS, rattler-build reaches Sigstore
+through the system TLS stack, which has no TLS 1.3, and Sigstore's TUF
+repository accepts nothing older. The channel's trusted publishers name both
+`release.yml` and `conda.yml`, environment `conda`.
 The JavaScript package is published nowhere else: the release asset is the
 distribution (npm publish, and with it jsDelivr and unpkg, only if people ask).
 GitHub Pages (<https://oxoffice-dev.github.io/oxoffice/>, source "GitHub
