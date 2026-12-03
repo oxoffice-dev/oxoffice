@@ -10,9 +10,9 @@ name: Conda
 # `oxoffice --version`), from the wheel the release published (checked against its SHA256SUMS) and the recipe and
 # licences of the ref the workflow runs on (the release's commit when release.yml calls it), so that a fix
 # of the packaging reaches a release already out, with a new build number; `publish`, on Linux only, uploads
-# them through the channel's trusted publisher with an attestation. Only Linux uploads: on macOS, rattler-build reaches Sigstore through the system TLS stack, which has
-# no TLS 1.3, and Sigstore's TUF repository accepts nothing older (seen at 0.14.1). See
-# specs/2026-12-03-conda-published-from-linux.md.
+# them through the channel's trusted publisher with an attestation. Only Linux uploads: on macOS, rattler-build
+# reaches Sigstore through the system TLS stack, which has no TLS 1.3, and Sigstore's TUF repository accepts
+# nothing older (seen at 0.14.1). See specs/2026-12-03-conda-published-from-linux.md.
 
 on:
   workflow_call:
