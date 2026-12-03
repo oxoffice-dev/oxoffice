@@ -47,7 +47,9 @@ fingerprints the file.
   bytes just written, so a second save over the source in the same session
   passes. The fingerprint sits behind a `Mutex` (`oxoffice_opc::OpenedSource`),
   as `save` takes `&self` in xlsx and pptx; the types stay `Send` and `Sync`.
-  A clone of a document carries a copy of the fingerprint.
+  A clone of a document carries a copy of the fingerprint: once the clone has
+  saved over the source, the original's next save over it is refused, as the
+  file did change.
 - The source deleted since the open: the path is no longer the source, the
   save writes as it does today, there is nothing to lose. The file written
   is the source again afterwards and its bytes become the fingerprint. A
@@ -64,10 +66,12 @@ fingerprints the file.
   then stages and renames over it; a writer that lands in between is still
   lost. Closing it needs a lock the synced-folder clients do not honour, so
   it is documented, not attempted.
-- `save_as_package_class` / `save_as_show` (docx, pptx), the other exports
-  (`save_odt`, `save_rtf`, ...) and PDF output do not honour
-  `overwrite_source` today: they write wherever they are told, the source
-  included, as before. They are untouched.
+- `save_as_package_class` / `save_as_show` (docx, pptx) do not honour
+  `overwrite_source` and add no refusal: they write wherever they are told,
+  the source included, as before. When they write the source, they record
+  the bytes written, so a following checked save does not refuse a file this
+  document wrote. The other exports (`save_odt`, `save_rtf`, ...) and PDF
+  output are untouched and record nothing.
 - The CLI never writes over its input (`-o` is never the input), so no
   command changes: Rule 3 asks for the CLI where it makes sense, and here it
   does not.

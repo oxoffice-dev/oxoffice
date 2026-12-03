@@ -1670,6 +1670,10 @@ pub struct SaveOptions {
 /// unchanged. A save over the file records the bytes it wrote, so a second
 /// save in the same session passes. A source deleted since the open is no
 /// longer the source, and is again once a save has written it.
+///
+/// A clone carries a copy of the digest, not a shared one: once the clone has
+/// saved over the source, the file holds bytes the original did not write,
+/// and the original's next save over it is refused.
 #[derive(Debug)]
 pub struct OpenedSource {
     path: PathBuf,

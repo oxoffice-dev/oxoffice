@@ -387,9 +387,11 @@ fn save_encrypted_refuses_the_file_the_presentation_was_opened_from_unless_asked
     let options = SaveOptions {
         overwrite_source: true,
     };
-    opened
-        .save_encrypted_with_options(&path, "secret", options)
-        .unwrap();
+    for _ in 0..2 {
+        opened
+            .save_encrypted_with_options(&path, "secret", options)
+            .unwrap();
+    }
     fs::write(&path, b"another writer").unwrap();
     assert!(matches!(
         opened.save_encrypted_with_options(&path, "secret", options),
@@ -452,4 +454,19 @@ fn a_save_over_the_source_needs_the_file_to_hold_what_was_opened() {
         prs.add_slide(0).unwrap();
         prs.save_with_options(&path, options).expect(name);
     }
+}
+
+#[test]
+fn a_slideshow_saved_over_the_source_is_what_the_next_save_checks() {
+    let scratch = Scratch::new("show-over-source");
+    let path = scratch.deck("deck.pptx");
+    let prs = Presentation::open(&path).unwrap();
+    prs.save_as_show(&path).unwrap();
+    prs.save_with_options(
+        &path,
+        SaveOptions {
+            overwrite_source: true,
+        },
+    )
+    .unwrap();
 }

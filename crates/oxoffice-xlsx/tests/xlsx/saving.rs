@@ -250,6 +250,11 @@ fn a_password_protected_workbook_opens_with_its_password_and_saves_protected() {
         overwrite_source: true,
         ..SaveOptions::default()
     };
+    for _ in 0..2 {
+        opened
+            .save_encrypted_with_options(&path, "secret", options)
+            .unwrap();
+    }
     fs::write(&path, b"another writer").unwrap();
     assert!(matches!(
         opened.save_encrypted_with_options(&path, "secret", options),

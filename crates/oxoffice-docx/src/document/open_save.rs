@@ -93,7 +93,12 @@ impl Document {
         class: WordPackageClass,
     ) -> Result<()> {
         let bytes = self.to_bytes_as(class)?;
-        self.publish_package_class(path.as_ref(), &bytes)
+        self.publish_package_class(path.as_ref(), &bytes)?;
+        // Written over the source, this is what the source holds now.
+        if let Some(source) = &self.source {
+            source.record_save(path.as_ref(), &bytes);
+        }
+        Ok(())
     }
 
     fn publish_package_class(&self, path: &Path, bytes: &[u8]) -> Result<()> {

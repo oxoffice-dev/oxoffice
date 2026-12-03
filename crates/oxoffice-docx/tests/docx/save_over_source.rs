@@ -68,3 +68,54 @@ fn a_save_over_the_source_needs_the_file_to_hold_what_was_opened() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn a_package_class_saved_over_the_source_is_what_the_next_save_checks() {
+    let dir =
+        std::env::temp_dir().join(format!("oxoffice-docx-class-source-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("report.docx");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/word/report.docx"),
+        &path,
+    )
+    .unwrap();
+    let mut document = Document::open(&path).unwrap();
+    document
+        .save_as_package_class(&path, oxoffice_docx::WordPackageClass::Template)
+        .unwrap();
+    document
+        .save_with_options(
+            &path,
+            SaveOptions {
+                overwrite_source: true,
+            },
+        )
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_document_opened_from_flat_opc_saves_over_its_source_only_while_unchanged() {
+    let dir =
+        std::env::temp_dir().join(format!("oxoffice-docx-flat-source-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("report.xml");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/word");
+    let report = Document::open(corpus.join("report.docx")).unwrap();
+    report.save_flat_opc(&path).unwrap();
+    let options = SaveOptions {
+        overwrite_source: true,
+    };
+    let mut document = Document::open_flat_opc(&path).unwrap();
+    document.save_with_options(&path, options).unwrap();
+    document.save_with_options(&path, options).unwrap();
+    fs::write(&path, b"another writer").unwrap();
+    assert!(matches!(
+        document.save_with_options(&path, options),
+        Err(Error::SourceChanged { .. })
+    ));
+    let _ = fs::remove_dir_all(&dir);
+}

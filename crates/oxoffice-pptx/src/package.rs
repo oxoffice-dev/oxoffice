@@ -729,14 +729,17 @@ impl Presentation {
         path: P,
         class: PresentationPackageClass,
     ) -> Result<()> {
+        let bytes = self.to_bytes_as(class)?;
         write_atomic_file(
             path.as_ref(),
-            &self.to_bytes_as(class)?,
+            &bytes,
             "oxoffice",
             "invalid PowerPoint package file name",
             "could not allocate PowerPoint package save staging file",
         )
         .map_err(OpcError::from)?;
+        // Written over the source, this is what the source holds now.
+        self.record_save(path.as_ref(), &bytes);
         Ok(())
     }
 }
