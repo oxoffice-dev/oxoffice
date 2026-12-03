@@ -363,6 +363,21 @@ impl Document {
         }
         let mut edited = selected.clone();
         edit(&mut crate::table::Cell { inner: &mut edited })?;
+        // A run style an edited paragraph names by its built-in id takes the
+        // document's localized one, as the checked route writes it
+        // (edit_cell_paragraph). Paragraphs the edit left alone stay as read.
+        let renames = story_source_edits::localized_run_style_ids(&self.styles);
+        if !renames.is_empty() {
+            let rewritten = edited.content.len() != selected.content.len();
+            for (index, item) in edited.content.iter_mut().enumerate() {
+                let changed = rewritten || selected.content.get(index) != Some(&*item);
+                if let oxoffice_docx_oxml::table::CellContent::Paragraph(paragraph) = item
+                    && changed
+                {
+                    story_source_edits::rename_run_styles(paragraph, &renames);
+                }
+            }
+        }
         let frame = CT_Tbl {
             properties: source.properties.clone(),
             grid: source.grid.clone(),

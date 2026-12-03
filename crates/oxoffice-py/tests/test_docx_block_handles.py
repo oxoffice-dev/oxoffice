@@ -738,6 +738,31 @@ def test_a_cell_run_property_edit_under_tracked_changes_writes_its_revision(edit
     assert "<w:rPrChange" in paragraph.runs[0].xml
 
 
+def with_localized_hyperlink_style(data):
+    """The package with its built-in "Hyperlink" character style under the id a French Word gives it."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as zin, zipfile.ZipFile(out, "w") as zout:
+        for info in zin.infolist():
+            content = zin.read(info.filename)
+            if info.filename == "word/styles.xml":
+                content = content.replace(b"</w:styles>", b'<w:style w:type="character" w:styleId="LienHypertexte">'
+                                          b'<w:name w:val="Hyperlink"/></w:style></w:styles>')
+            zout.writestr(info, content)
+    return out.getvalue()
+
+
+def test_a_cell_run_style_on_the_local_cell_route_takes_the_localized_style_id():
+    doc = oxdocx.Document.from_bytes(with_localized_hyperlink_style(plain_table_document("new").to_bytes()))
+    run = doc.tables[0].cell(0, 0).paragraphs[0].runs[0]
+
+    run.style_id = "Hyperlink"
+
+    assert run.style_id == "LienHypertexte"
+    assert doc.tables[0].cell(0, 1).paragraphs[0].runs[0].style_id is None
+    assert oxdocx.Document.from_bytes(doc.to_bytes()).tables[0].cell(0, 0).paragraphs[0].runs[0].style_id == \
+        "LienHypertexte"
+
+
 @LOCAL
 def test_setting_the_text_a_cell_paragraph_already_has_on_the_local_cell_route_keeps_every_handle(kind):
     doc = plain_table_document(kind)
