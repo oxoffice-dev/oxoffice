@@ -3,14 +3,16 @@ name: Conda
 # The conda packages of a release, published to the oxoffice channel on prefix.dev. Each package repackages the
 # release's abi3 wheel for one platform (conda/recipe.yaml, no build).
 # - The release workflow calls it once the GitHub release is published, with the version's tag.
-# - A dispatch publishes the packages of an existing release again, for example after an upload failed: packages
-#   already on the channel are skipped.
+# - A dispatch publishes the packages of an existing release again, for example after an upload failed or a fix of
+#   the packaging: packages already on the channel are skipped. With `dry_run`, it builds and tests them on every
+#   platform and uploads nothing, which is how a pull request that changes the packaging is checked.
 # Two jobs: `build` makes and tests each package on its own platform (the recipe's tests: imports and
 # `oxoffice --version`), from the wheel the release published (checked against its SHA256SUMS) and the recipe and
-# licences of the tag; `publish`, on Linux only, uploads them through the channel's trusted publisher with an
-# attestation. Only Linux uploads: on macOS, rattler-build reaches Sigstore through the system TLS stack, which has
-# no TLS 1.3, and Sigstore's TUF repository accepts nothing older (seen at 0.14.1). See
-# specs/2026-12-03-conda-published-from-linux.md.
+# licences of the ref the workflow runs on (the release's commit when release.yml calls it), so that a fix
+# of the packaging reaches a release already out, with a new build number; `publish`, on Linux only, uploads
+# them through the channel's trusted publisher with an attestation. Only Linux uploads: on macOS, rattler-build
+# reaches Sigstore through the system TLS stack, which has no TLS 1.3, and Sigstore's TUF repository accepts
+# nothing older (seen at 0.14.1). See specs/2026-12-03-conda-published-from-linux.md.
 
 on:
   workflow_call:
@@ -25,6 +27,11 @@ on:
         description: "Release whose wheels are packaged, e.g. v0.14.1"
         required: true
         type: string
+      dry_run:
+        description: "Build and test on every platform, upload nothing"
+        required: false
+        type: boolean
+        default: false
 
 # One upload at a time, none cancelled half-way.
 concurrency:
@@ -70,10 +77,9 @@ jobs:
       - name: Check out with LF line endings
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
-      # The recipe and the licences of the release, whatever the workflow's ref.
+      # The recipe and the licences of the ref the workflow runs on.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
           persist-credentials: false
       - name: Get the wheel of the release
         env:
@@ -126,6 +132,8 @@ jobs:
   publish:
     name: Publish
     needs: build
+    # Absent (false) when release.yml calls the workflow.
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: conda
     permissions:

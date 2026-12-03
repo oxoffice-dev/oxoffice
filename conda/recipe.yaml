@@ -19,9 +19,15 @@ source:
   path: dist
 
 build:
-  number: 0
+  # Raised to publish a version already out again, with a packaging fix (1: 0.14.1, the Windows command, #896). A new
+  # version may keep it: the file names differ by version.
+  number: 1
   python:
     version_independent: true
+    # The installer writes the `oxoffice` launcher on the user's machine. The one pip writes (build.py removes it) runs
+    # the Python of the build machine on Windows, where nothing rewrites the path inside an .exe.
+    entry_points:
+      - oxoffice = oxoffice.__main__:main
   script:
     - if: win
       then: '"%PYTHON%" "%RECIPE_DIR%\build.py"'

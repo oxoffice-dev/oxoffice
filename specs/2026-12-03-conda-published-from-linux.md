@@ -26,7 +26,8 @@ release keeps the workflow of its commit, so no fix on `main` reaches it.
 - A `conda.yml` workflow, called by `release.yml` after the GitHub release
   (as `pages.yml` is) and dispatchable with the tag of an existing release:
   - `build`, one job per platform: checks the tag, checks out the tag (recipe
-    and licences of the release), downloads the platform's wheel from the
+    and licences of the release; superseded, see Learnings: the ref the
+    workflow runs on), downloads the platform's wheel from the
     release and checks it against `SHA256SUMS`, builds the package with
     `rattler-build build` (the recipe's tests run on the platform), uploads
     the `.conda` as an artifact;
@@ -59,9 +60,24 @@ matches the second, a call from `release.yml` matches either.
    Repository Access).
 3. After the merge, dispatch `conda.yml` with `v0.14.1`: the Linux and
    Windows packages are skipped, the macOS ones published with their
-   attestations. That run is the check.
+   attestations. That run is the check. (It failed on win-64, see Learnings:
+   0.14.1 goes out again as build 1 on all five platforms.)
 
 ## Links
 
 - [A short release](2026-11-22-a-short-release.md)
 - [The release pushes after the builds](2026-11-21-release-pushes-after-the-builds.md)
+
+## Learnings
+
+- The first dispatch on `v0.14.1` (run 47112937234) built and tested both
+  macOS packages, then failed on win-64 at the recipe's `oxoffice --version`:
+  the launcher pip writes names the build machine's Python, and nothing
+  rewrites a path inside a Windows `.exe`. Every win-64 package was shipped
+  that way, since `rattler-build publish` had never run the recipe's tests
+  (#896). The recipe now declares the command in `entry_points`, `build.py`
+  removes pip's launcher, and the build number goes to 1.
+- `conda.yml` therefore takes the recipe from the ref it runs on, not from
+  the tag: a fix of the packaging reaches a release already out, as a new
+  build. A `dry_run` input builds and tests on every platform without
+  uploading, to check such a fix on its branch.
