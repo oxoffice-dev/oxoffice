@@ -872,6 +872,7 @@ fn the_form_is_compared_resolved_grouped_and_with_the_rows_aligned() {
         let found = diff(&old, &new, &form).unwrap();
         assert_eq!(form_lines(&found), expected, "{name}");
         assert_eq!(found.summary.form, Some(expected.len()), "{name}");
+        assert!(expected.is_empty() || !found.is_empty(), "{name}");
     }
     // Without the switch the form is neither compared nor counted.
     let found = diff(&base(), &styled_in_order(true), &DiffOptions::default()).unwrap();
