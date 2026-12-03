@@ -474,6 +474,7 @@ impl<'a> Resolver<'a> {
             number_format: self.number_format(xf.num_fmt_id()),
             built_in_format: self.built_in_format(xf.num_fmt_id()),
             font: self.font(xf.font_id()),
+            font_size_inherited: self.font_size_inherited(xf.font_id()),
             fill: self.fill(xf.fill_id()),
             border: border_from_element(self.record(StyleList::Borders, xf.border_id()), &color),
             alignment: alignment_from_element(xf.alignment()),
@@ -503,6 +504,18 @@ impl<'a> Resolver<'a> {
     /// system's locale.
     fn built_in_format(&self, id: u32) -> Option<u32> {
         (!self.palette.number_formats.contains_key(&id) && follows_locale(id)).then_some(id)
+    }
+
+    /// Whether font `index` leaves out `sz` and takes its size from font 0,
+    /// as [`Self::font`] reads it: a `sz` of its own that does not parse is
+    /// no size, not font 0's.
+    fn font_size_inherited(&self, index: u32) -> bool {
+        let value = |element: Option<&Element>| element?.child("sz")?.tag.get("val");
+        value(self.record(StyleList::Fonts, index)).is_none()
+            && value(self.record(StyleList::Fonts, 0))
+                .as_deref()
+                .and_then(oxoffice_xlsx_oxml::parse_f64)
+                .is_some()
     }
 
     fn font(&self, index: u32) -> Font {

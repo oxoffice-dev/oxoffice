@@ -1423,6 +1423,10 @@ class Style:
     @property
     def font(self) -> Font: ...
     @property
+    def font_size_inherited(self) -> bool:
+        """``True`` when ``font.size`` is the workbook's first font's because the cell's font writes no ``sz``
+        (Google Sheets' fonts); ``False`` when the font writes its size. ``font.size`` reads the same either way."""
+    @property
     def fill(self) -> Fill: ...
     @property
     def border(self) -> Border: ...

@@ -100,6 +100,7 @@ pub fn style(style: &ResolvedStyle, compact: bool) -> Value {
     json!({
         "number_format": style.number_format,
         "font": font(&style.font),
+        "font_size_inherited": style.font_size_inherited,
         "fill": fill(&style.fill),
         "border": border(&style.border),
         "alignment": {
