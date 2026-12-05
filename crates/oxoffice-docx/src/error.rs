@@ -73,6 +73,15 @@ pub enum Error {
     Other(String),
 }
 
+impl Error {
+    /// The conversion of an I/O error on `path` (as given) to an error that
+    /// names it, for `map_err(Error::io_at(path))`.
+    pub fn io_at(path: impl AsRef<std::path::Path>) -> impl FnOnce(std::io::Error) -> Error {
+        let path = path.as_ref().to_path_buf();
+        move |source| Error::Opc(oxoffice_opc::OpcError::IoAt { path, source })
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// The message of a package error: a wrong password reads as plain as the
@@ -81,6 +90,8 @@ fn opc_message(error: &oxoffice_opc::OpcError) -> String {
     match error {
         #[cfg(feature = "agile-encryption")]
         oxoffice_opc::OpcError::InvalidPassword => error.to_string(),
+        // A file that could not be read or written: the path, then the reason.
+        oxoffice_opc::OpcError::IoAt { .. } => error.to_string(),
         _ => format!("OPC package error: {error}"),
     }
 }

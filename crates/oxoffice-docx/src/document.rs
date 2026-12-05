@@ -84,6 +84,7 @@ mod inspection;
 mod note_policy;
 mod numbering_types;
 mod package_class;
+mod page_lookup;
 mod render_options;
 mod story_types;
 mod text_parts;
@@ -122,6 +123,7 @@ use numbering_types::{
     xml_paragraph_numbering_properties, xml_references_numbering_instance,
 };
 pub use package_class::{WordCreationProfile, WordPackageClass};
+pub use page_lookup::{PageTarget, PagesHolding};
 pub use render_options::RenderOptions;
 use render_options::{
     FILLABLE_FORMS_NEED_ACCEPTED_VIEW, FONT_SWITCHES_EXCLUSIVE, FontPolicy,
@@ -163,6 +165,7 @@ mod notes;
 mod numbering;
 mod paragraph_routes;
 use paragraph_routes::{body_paragraph_routes, control_items};
+mod near_miss;
 mod replace;
 mod sections;
 mod styles;
@@ -174,7 +177,7 @@ use headers_footers::{
     materialize_header_footer_inheritance,
 };
 pub use numbering::{ListItemKind, NumberingJournal};
-pub use replace::ReplacementCountMismatch;
+pub use replace::{NearMiss, ReplacementCountMismatch};
 
 mod drawing_xml;
 mod hyperlink_edits_in_place;

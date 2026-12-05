@@ -194,7 +194,9 @@ impl Document {
                     expected,
                     found,
                     unreached: 0,
+                    near_misses: Vec::new(),
                 }
+                .with_near_misses(self, None)
                 .into()));
             }
             counts.push(found);

@@ -74,6 +74,9 @@ pub enum RasterError {
     InvalidDimensions,
     /// The rendered pixmap could not be encoded into the requested format.
     EncodeFailed { format: &'static str },
+    /// A contact sheet of this many pages cannot keep readable thumbnails
+    /// within the size cap.
+    ContactSheetTooSmall { pages: usize, max_size: u32 },
 }
 
 impl fmt::Display for RasterError {
@@ -101,6 +104,10 @@ impl fmt::Display for RasterError {
                 formatter.write_str("raster dimensions are invalid for the requested format")
             }
             Self::EncodeFailed { format } => write!(formatter, "{format} raster encoding failed"),
+            Self::ContactSheetTooSmall { pages, max_size } => write!(
+                formatter,
+                "a contact sheet of {pages} pages is unreadable within {max_size} pixels: select fewer pages or raise the maximum size (--max-size, max_size)"
+            ),
         }
     }
 }
@@ -336,7 +343,7 @@ fn opaque_rgb(pixmap: &Pixmap) -> Vec<u8> {
     rgb
 }
 
-fn render_page_to_pixmap_with_background(
+pub(crate) fn render_page_to_pixmap_with_background(
     page: &PageFrame,
     fonts: &[oxoffice_layout::FontData],
     dpi: f64,

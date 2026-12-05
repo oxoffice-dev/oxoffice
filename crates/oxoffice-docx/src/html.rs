@@ -793,7 +793,7 @@ fn open_local_import(
     template: Option<&Document>,
     markdown: bool,
 ) -> Result<HtmlReadResult> {
-    let mut input = File::open(path)?;
+    let mut input = File::open(path).map_err(crate::Error::io_at(path))?;
     let size = usize::try_from(input.metadata()?.len())
         .map_err(|_| html_error("input", "text input size is not representable"))?;
     let bytes = read_bounded(&mut input, size, MAX_INPUT_BYTES)?;
@@ -874,7 +874,7 @@ fn open_local_import(
                 "image path leaves the input directory",
             ));
         }
-        let mut file = File::open(&resolved)?;
+        let mut file = File::open(&resolved).map_err(crate::Error::io_at(&resolved))?;
         let size = usize::try_from(file.metadata()?.len())
             .map_err(|_| html_error("images", "image size is not representable"))?;
         let remaining = MAX_INPUT_BYTES
@@ -987,9 +987,17 @@ impl Document {
     /// Read bounded UTF-8 Markdown without resolving filesystem or network resources.
     pub fn open_markdown<P: AsRef<Path>>(path: P) -> Result<HtmlReadResult> {
         let path = path.as_ref();
-        let expected_size = usize::try_from(std::fs::metadata(path)?.len())
-            .map_err(|_| html_error("input", "Markdown input size is not representable"))?;
-        let bytes = read_bounded(&mut File::open(path)?, expected_size, MAX_INPUT_BYTES)?;
+        let expected_size = usize::try_from(
+            std::fs::metadata(path)
+                .map_err(crate::Error::io_at(path))?
+                .len(),
+        )
+        .map_err(|_| html_error("input", "Markdown input size is not representable"))?;
+        let bytes = read_bounded(
+            &mut File::open(path).map_err(crate::Error::io_at(path))?,
+            expected_size,
+            MAX_INPUT_BYTES,
+        )?;
         let markdown = std::str::from_utf8(&bytes)
             .map_err(|_| html_error("input", "Markdown input is not UTF-8"))?;
         Self::from_markdown(markdown)
@@ -1024,7 +1032,7 @@ impl Document {
     }
 
     pub fn open_html<P: AsRef<Path>>(path: P) -> Result<HtmlReadResult> {
-        let mut file = File::open(path)?;
+        let mut file = File::open(path.as_ref()).map_err(crate::Error::io_at(path.as_ref()))?;
         let size = usize::try_from(file.metadata()?.len())
             .map_err(|_| html_error("input", "HTML input size is not representable"))?;
         if size > MAX_INPUT_BYTES {
@@ -1041,7 +1049,7 @@ impl Document {
     }
 
     pub fn open_mhtml<P: AsRef<Path>>(path: P) -> Result<MhtmlReadResult> {
-        let mut file = File::open(path)?;
+        let mut file = File::open(path.as_ref()).map_err(crate::Error::io_at(path.as_ref()))?;
         let size = usize::try_from(file.metadata()?.len())
             .map_err(|_| mhtml_error(None, 0, "MHTML input size is not representable"))?;
         if size > MAX_INPUT_BYTES {

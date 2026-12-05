@@ -386,8 +386,10 @@ enum Command {
     /// author, extents, m:rad required children, relationship ids, note references
     /// and deleted text. Repeated bookmark ids are warnings, and so is each
     /// paragraph numbered by a numbering instance or level the document does
-    /// not define, which Word shows without a number. This is not a full schema
-    /// validator.
+    /// not define, which Word shows without a number. A bookmark start with no
+    /// end, or an end with no start, is a warning too (a start that shares its
+    /// name with a bookmark that has an end, as LibreOffice writes for a form
+    /// field, is not). This is not a full schema validator.
     Validate {
         /// Path to the DOCX file
         file: PathBuf,
@@ -447,6 +449,40 @@ enum Command {
         /// does not count. The `--json` record lists every note as `diagnostics`
         #[arg(long)]
         strict: bool,
+        /// Render only the pages that hold this text in the body (not in
+        /// headers, footers, text boxes or notes): every match, see
+        /// --max-pages; in a table the pages of the matching cells. Page
+        /// numbers are one-based and those of this render (system fonts
+        /// unless --bundled-fonts-only)
+        #[arg(long, conflicts_with_all = ["page", "pages", "body_index", "changed_from"])]
+        around: Option<String>,
+        /// Match --around without regard to case
+        #[arg(long, short = 'i', requires = "around")]
+        ignore_case: bool,
+        /// Render only the pages that hold this body item (the index
+        /// `layout` and `text --numbered` give; every page of a table)
+        #[arg(long, conflicts_with_all = ["page", "pages", "changed_from"])]
+        body_index: Option<usize>,
+        /// Render only the pages that differ from this other version of the
+        /// document (the check after an edit); pages are compared by
+        /// position, by what they draw
+        #[arg(long, conflicts_with_all = ["page", "pages"])]
+        changed_from: Option<PathBuf>,
+        /// The most pages --around, --body-index and --changed-from draw as
+        /// separate images
+        #[arg(long, default_value = "6")]
+        max_pages: usize,
+        /// Draw the selected pages (all by default) as numbered thumbnails
+        /// in one PNG, `<name>_contact.png`; --dpi is the most it uses
+        #[arg(long)]
+        contact_sheet: bool,
+        /// Thumbnails a row of the contact sheet (by default the number that
+        /// makes them largest)
+        #[arg(long, default_value = "0", requires = "contact_sheet")]
+        columns: usize,
+        /// Longest side of the contact sheet in pixels
+        #[arg(long, default_value = "1600", requires = "contact_sheet")]
+        max_size: u32,
         /// Output the files written as schema-1 JSON
         #[arg(long)]
         json: bool,
@@ -1172,6 +1208,14 @@ pub fn run(cli: Cli) {
             quality,
             transparent,
             strict,
+            around,
+            ignore_case,
+            body_index,
+            changed_from,
+            max_pages,
+            contact_sheet,
+            columns,
+            max_size,
             json,
         } => commands::render(
             &file,
@@ -1189,6 +1233,16 @@ pub fn run(cli: Cli) {
                 quality,
                 transparent,
                 strict,
+            },
+            commands::RenderView {
+                around: around.as_deref(),
+                ignore_case,
+                body_index,
+                changed_from: changed_from.as_deref(),
+                max_pages,
+                contact_sheet,
+                columns,
+                max_size,
             },
             json,
         ),

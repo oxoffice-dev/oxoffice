@@ -55,6 +55,22 @@ pub struct ImageOptions<'a> {
     pub strict: bool,
 }
 
+/// Which slides `render` draws and how, beyond `--slide`.
+#[derive(Default)]
+pub struct SlideView<'a> {
+    /// `--changed-from`: the slides that differ from this version.
+    pub changed_from: Option<&'a Path>,
+    /// `--max-slides`: the most slides `--changed-from` draws as separate
+    /// images.
+    pub max_slides: usize,
+    /// `--contact-sheet`: one image of the selected slides.
+    pub contact_sheet: bool,
+    /// `--columns` of the contact sheet, 0 to choose.
+    pub columns: usize,
+    /// `--max-size` of the contact sheet, in pixels.
+    pub max_size: u32,
+}
+
 /// The render options the image and PDF commands ask for.
 fn render_options(image: &ImageOptions<'_>) -> PptxRenderOptions {
     PptxRenderOptions::default().with_bundled_fonts_only(image.bundled_fonts_only)
@@ -816,9 +832,9 @@ pub fn replace(
             value,
             expect,
         }],
-        (None, Some(map)) if expect.is_none() => {
-            parse_replacement_map(&std::fs::read_to_string(map)?)?
-        }
+        (None, Some(map)) if expect.is_none() => parse_replacement_map(
+            &std::fs::read_to_string(map).map_err(oxoffice_cli_support::io_at(map))?,
+        )?,
         _ => return Err("give -p and -v, or --map without --expect".into()),
     };
     let refs = pairs
@@ -828,8 +844,12 @@ pub fn replace(
     let mut presentation = open_presentation(file)?;
     let counts = presentation.try_replace_all_expected(&refs)?.map_err(|m| {
         format!(
-            "pair {}: expected {} replacement(s) of \"{}\", found {}, nothing written",
-            m.index, m.expected, m.placeholder, m.found
+            "pair {}: expected {} replacement(s) of \"{}\", found {}{}, nothing written",
+            m.index,
+            m.expected,
+            m.placeholder,
+            m.found,
+            m.near_miss_note()
         )
     })?;
     for (index, (pair, count)) in pairs.iter().zip(&counts).enumerate() {
@@ -903,6 +923,7 @@ pub fn validate(file: &Path, as_json: bool) -> Result<bool> {
     Ok(issues.is_empty())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     file: &Path,
     output: Option<&Path>,
@@ -910,6 +931,7 @@ pub fn render(
     dpi: f64,
     format: &str,
     image: ImageOptions<'_>,
+    view: SlideView<'_>,
     as_json: bool,
 ) -> Result<()> {
     validate_dpi(dpi)?;
@@ -924,25 +946,160 @@ pub fn render(
         .map(|font| (font.family.as_str(), font.data.as_slice()))
         .collect::<Vec<_>>();
     let (format, extension) = parse_image_format(format, image.quality, image.transparent)?;
-    let selected = selected_zero_based_slides(presentation.len(), image.slides)?;
+    let mut selected = selected_zero_based_slides(presentation.len(), image.slides)?;
     let output = output.unwrap_or_else(|| Path::new("."));
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    // Only the selected slides are laid out: page k is slide selected[k].
+    // Comparing and labelling need every slide laid out, so that page k is
+    // slide k; otherwise only the selected slides are laid out and page k is
+    // slide selected[k].
+    let whole = view.changed_from.is_some() || view.contact_sheet;
+    let all = (0..presentation.len()).collect::<Vec<_>>();
     let mut layout = presentation.render_slides_layout_with_options(
-        &selected,
+        if whole { &all } else { &selected },
         &font_refs,
         render_options(&image),
     )?;
-    for (position, index) in selected.iter().enumerate() {
+    let mut selection_record = None;
+    if let Some(from) = view.changed_from {
+        let other = open_presentation(from)?;
+        let other_layout = if other.is_empty() {
+            oxoffice_layout::LayoutResult::new(Vec::new(), Vec::new(), None, Vec::new())
+        } else {
+            let others = (0..other.len()).collect::<Vec<_>>();
+            other.render_slides_layout_with_options(&others, &font_refs, render_options(&image))?
+        };
+        let changes = oxoffice_pdf::changed_pages(&other_layout, &layout);
+        let mut notes = Vec::new();
+        if changes.old_page_count != changes.page_count {
+            notes.push(format!(
+                "{} has {} slides, this deck {}: slides are compared by position",
+                from.display(),
+                changes.old_page_count,
+                changes.page_count
+            ));
+        }
+        let list = |slides: &[usize]| {
+            slides
+                .iter()
+                .map(|slide| (slide + 1).to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        notes.push(if changes.changed.is_empty() {
+            format!("No slide differs ({} slides)", changes.page_count)
+        } else {
+            format!(
+                "{} of {} slides differ: {}",
+                changes.changed.len(),
+                changes.page_count,
+                list(&changes.changed)
+            )
+        });
+        if changes.old_page_count > changes.page_count {
+            let removed = (changes.page_count..changes.old_page_count).collect::<Vec<_>>();
+            notes.push(format!(
+                "{} slide(s) of the other version are removed: {}",
+                removed.len(),
+                list(&removed)
+            ));
+        }
+        let mut record = json!({
+            "removed": (changes.page_count..changes.old_page_count).map(|s| s + 1).collect::<Vec<_>>(),
+            "mode": "changed-from", "from": from.display().to_string(),
+            "slide_count": changes.page_count, "from_slide_count": changes.old_page_count,
+            "changed": changes.changed.iter().map(|s| s + 1).collect::<Vec<_>>(),
+        });
+        selected = changes.changed;
+        let cap = view.max_slides.max(1);
+        if !view.contact_sheet && selected.len() > cap {
+            notes.push(format!(
+                "Drawing the first {cap} of {} slides (--max-slides raises it)",
+                selected.len()
+            ));
+            record["capped_to"] = json!(cap);
+            selected.truncate(cap);
+        }
+        if !as_json {
+            for note in &notes {
+                println!("{note}");
+            }
+        }
+        selection_record = Some(record);
+    }
+    let positions = if whole {
+        selected.clone()
+    } else {
+        (0..selected.len()).collect::<Vec<_>>()
+    };
+    for (position, index) in positions.iter().zip(&selected) {
         let page = layout
             .pages
-            .get(position)
+            .get(*position)
             .ok_or_else(|| format!("slide {} has no rendered page", index + 1))?;
         validate_raster_dimensions(page.width, page.height, dpi)?;
     }
-    let positions = (0..selected.len()).collect::<Vec<_>>();
     let raster_notes = oxoffice_pdf::raster_left_out_diagnostics(&layout, &positions);
     layout.diagnostics.extend(raster_notes);
+    let with_selection = |mut record: Value| {
+        if let Some(selection) = &selection_record {
+            record["selection"] = selection.clone();
+        }
+        record
+    };
+    if selected.is_empty() {
+        // `--changed-from` found no slide that differs: nothing to draw.
+        if as_json {
+            return print_json(with_selection(converted_json(
+                file,
+                format_name(extension),
+                Some(dpi),
+                Vec::new(),
+            )));
+        }
+        return Ok(());
+    }
+    if view.contact_sheet {
+        if !matches!(format, RasterFormat::Png { .. }) {
+            return Err("--contact-sheet writes a PNG".into());
+        }
+        let sheet = oxoffice_pdf::render_contact_sheet(
+            &layout,
+            &positions,
+            oxoffice_pdf::ContactSheetOptions {
+                dpi,
+                columns: view.columns,
+                max_width: view.max_size,
+                max_height: view.max_size,
+            },
+        )?;
+        let path = output.join(format!("{stem}_contact.png"));
+        ensure_output_paths_allowed(std::slice::from_ref(&path), file, force)?;
+        std::fs::create_dir_all(output)?;
+        let slides = selected.iter().map(|index| index + 1).collect::<Vec<_>>();
+        let mut record = written_json(&path, Some(&slides), sheet.png.len());
+        record["width"] = json!(sheet.width);
+        record["height"] = json!(sheet.height);
+        record["columns"] = json!(sheet.columns);
+        stage_and_publish(&[(path.clone(), sheet.png)], force)?;
+        if !as_json {
+            println!(
+                "Contact sheet of {} slide(s), {} x {} px, {} column(s) -> {}",
+                slides.len(),
+                sheet.width,
+                sheet.height,
+                sheet.columns,
+                path.display()
+            );
+        }
+        write_render_diagnostics(&layout.diagnostics)?;
+        if as_json {
+            print_json(with_diagnostics(
+                with_selection(converted_json(file, "png", Some(dpi), vec![record])),
+                &layout.diagnostics,
+            ))?;
+        }
+        return check_strict(image.strict, &layout.diagnostics);
+    }
     let mut written = Vec::new();
     let mut stdout = io::stdout().lock();
     match format {
@@ -996,7 +1153,12 @@ pub fn render(
     if as_json {
         drop(stdout);
         print_json(with_diagnostics(
-            converted_json(file, format_name(extension), Some(dpi), written),
+            with_selection(converted_json(
+                file,
+                format_name(extension),
+                Some(dpi),
+                written,
+            )),
             &layout.diagnostics,
         ))?;
     }
@@ -2419,10 +2581,13 @@ fn font_setting(value: Option<&str>) -> Result<Option<Option<bool>>> {
 fn read_font_file(path: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     const LIMIT: usize = 64 * 1024 * 1024;
-    if !std::fs::metadata(path)?.is_file() {
+    if !std::fs::metadata(path)
+        .map_err(oxoffice_cli_support::io_at(path))?
+        .is_file()
+    {
         return Err("font input must be a local regular file".into());
     }
-    let mut file = std::fs::File::open(path)?;
+    let mut file = std::fs::File::open(path).map_err(oxoffice_cli_support::io_at(path))?;
     if !file.metadata()?.is_file() {
         return Err("font input must be a local regular file".into());
     }
@@ -2589,7 +2754,8 @@ fn signing_material_file(path: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     const LIMIT: u64 = 1024 * 1024;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    std::fs::File::open(path)
+        .map_err(oxoffice_cli_support::io_at(path))?
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.is_empty() || bytes.len() as u64 > LIMIT {

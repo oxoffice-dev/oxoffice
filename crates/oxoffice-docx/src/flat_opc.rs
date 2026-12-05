@@ -69,7 +69,8 @@ impl Document {
     /// As with [`Document::open`], [`Document::save`] then refuses to replace
     /// that file.
     pub fn open_flat_opc<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let file = std::fs::File::open(path.as_ref())?;
+        let file =
+            std::fs::File::open(path.as_ref()).map_err(crate::Error::io_at(path.as_ref()))?;
         let encoded_limit = DEFAULT_LIMITS
             .max_total_uncompressed_bytes
             .saturating_mul(2)

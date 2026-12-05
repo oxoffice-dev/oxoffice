@@ -93,8 +93,7 @@ pub fn checked_font_input(font: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
         return copy(bytes.as_bytes());
     }
     if let Ok(path) = font.extract::<PathBuf>() {
-        let file = std::fs::File::open(path)
-            .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))?;
+        let file = std::fs::File::open(&path).map_err(|e| crate::os_error_at(&path, &e))?;
         if file
             .metadata()
             .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))?

@@ -435,7 +435,8 @@ impl OpcPackage {
 impl OpcPackage {
     /// Open an OPC package from a file path.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let file = std::fs::File::open(path)?;
+        refuse_directory(path.as_ref())?;
+        let file = std::fs::File::open(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         Self::from_reader(file)
     }
 
@@ -443,7 +444,8 @@ impl OpcPackage {
     /// that file checks. The file is read once: the bytes parsed are the
     /// bytes hashed.
     pub fn open_tracked<P: AsRef<Path>>(path: P) -> Result<(Self, Option<OpenedSource>)> {
-        let bytes = std::fs::read(path.as_ref())?;
+        refuse_directory(path.as_ref())?;
+        let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let package = Self::from_reader(std::io::Cursor::new(&bytes))?;
         Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
     }
@@ -455,7 +457,8 @@ impl OpcPackage {
         path: P,
         password: &str,
     ) -> Result<(Self, Option<OpenedSource>)> {
-        let bytes = std::fs::read(path.as_ref())?;
+        refuse_directory(path.as_ref())?;
+        let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let package = Self::from_encrypted_reader(std::io::Cursor::new(&bytes), password)?;
         Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
     }
@@ -1583,6 +1586,27 @@ pub fn write_atomic_file(
     invalid_name_message: &'static str,
     exhausted_message: &'static str,
 ) -> std::io::Result<()> {
+    // The error names the path as given, `path: reason`, with its kind kept.
+    write_atomic_file_unnamed(
+        path,
+        bytes,
+        staging_tag,
+        invalid_name_message,
+        exhausted_message,
+    )
+    .map_err(|error| {
+        let kind = error.kind();
+        std::io::Error::new(kind, format!("{}: {error}", path.display()))
+    })
+}
+
+fn write_atomic_file_unnamed(
+    path: &Path,
+    bytes: &[u8],
+    staging_tag: &str,
+    invalid_name_message: &'static str,
+    exhausted_message: &'static str,
+) -> std::io::Result<()> {
     // Renaming over a device or a FIFO would put a regular file in its place.
     // The kernel follows every link here, including /dev/stdout.
     if std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir()) {
@@ -1719,7 +1743,9 @@ impl OpenedSource {
         if !self.is_source(target) {
             return Ok(false);
         }
-        let bytes = std::fs::read(target)?;
+        let bytes = std::fs::read(target).map_err(|error| {
+            std::io::Error::new(error.kind(), format!("{}: {error}", target.display()))
+        })?;
         Ok(<[u8; 32]>::from(Sha256::digest(bytes)) != self.digest())
     }
 
@@ -1933,4 +1959,13 @@ fn part_name_to_rels_path(part_name: &str) -> String {
     } else {
         format!("_rels/{name}.rels")
     }
+}
+
+/// A directory given as a package, named as a missing file is, whatever the
+/// platform says on opening it (Windows: access denied).
+fn refuse_directory(path: &Path) -> Result<()> {
+    if std::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(OpcError::at(path)(std::io::Error::other("Is a directory")));
+    }
+    Ok(())
 }

@@ -79,7 +79,10 @@ pub use oxoffice_opc::{
 use oxoffice_opc::{OpcError, Relationships, write_atomic_file};
 pub use oxoffice_opc::{OpcPackage, PackageReadLimits, SaveOptions};
 #[cfg(feature = "render")]
-pub use oxoffice_pdf::{PdfConformance, RasterFormat, RasterOptions, RasterOutput};
+pub use oxoffice_pdf::{
+    ContactSheet, ContactSheetOptions, PageChanges, PdfConformance, RasterFormat, RasterOptions,
+    RasterOutput,
+};
 #[cfg(feature = "render")]
 pub use oxoffice_pptx_layout::timeline::{
     EvaluatedFrameState, EvaluatedMediaState, MediaPlaybackPhase, TimelinePosition,
@@ -312,7 +315,7 @@ pub use tables::{CellBorder, TableCellMut, TableCellRef};
 use tables::{invalid_table_mutation, table_properties_mut};
 use text::collect_text;
 pub use text::{
-    ReplacementCountMismatch, TextParagraphMut, TextParagraphRef, TextRunMut, TextRunRef,
+    NearMiss, ReplacementCountMismatch, TextParagraphMut, TextParagraphRef, TextRunMut, TextRunRef,
 };
 
 /// The presentation's relationship to its classic comment authors.

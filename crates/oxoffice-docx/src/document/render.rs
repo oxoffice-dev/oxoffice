@@ -747,7 +747,7 @@ impl Document {
         options: RenderOptions,
     ) -> Result<()> {
         let pdf_bytes = self.to_pdf_with_options(options)?;
-        std::fs::write(path, pdf_bytes)?;
+        std::fs::write(path.as_ref(), pdf_bytes).map_err(crate::Error::io_at(path.as_ref()))?;
         Ok(())
     }
 

@@ -9,6 +9,80 @@ pub struct ReplacementCountMismatch {
     pub placeholder: String,
     pub expected: usize,
     pub found: usize,
+    /// Where the slides hold the text with a look-alike character (a no-break
+    /// space for a space, a curly quote, a dash, a soft hyphen, a zero-width
+    /// character). Read only when fewer matches were found than expected.
+    pub near_misses: Vec<NearMiss>,
+}
+
+/// Text a counted replacement did not find as written, that a slide holds
+/// with one character of another spelling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NearMiss {
+    /// The slide's position, from 0.
+    pub slide: usize,
+    /// Whether the text is in the slide's speaker notes.
+    pub notes: bool,
+    /// The character that differs: the slide's, or the searched text's when
+    /// `in_search_text` is set.
+    pub character: char,
+    /// Its offset, in characters, in the text of the run segment: the
+    /// consecutive plain runs of one paragraph, which a replacement matches
+    /// within (a field, a break or a line break ends a segment, so this is
+    /// the paragraph's offset only for a paragraph of plain runs); the offset
+    /// of the match when the searched text holds it.
+    pub offset: usize,
+    /// Whether the difference is in the searched text, not in the slide.
+    pub in_search_text: bool,
+}
+
+impl ReplacementCountMismatch {
+    /// The sentence that says where the text is there but for one character,
+    /// to append to the count message; empty when no near miss was found.
+    pub fn near_miss_note(&self) -> String {
+        near_miss_note(&self.near_misses)
+    }
+}
+
+/// The sentence for `near_misses`, to append to a count message.
+pub fn near_miss_note(near_misses: &[NearMiss]) -> String {
+    {
+        const SHOWN: usize = 3;
+        if near_misses.is_empty() {
+            return String::new();
+        }
+        let mut note = String::from(", and the text is there but for one character: ");
+        note.push_str(
+            &near_misses
+                .iter()
+                .take(SHOWN)
+                .map(|miss| {
+                    let place = if miss.notes {
+                        format!("the notes of slide {}", miss.slide)
+                    } else {
+                        format!("slide {}", miss.slide)
+                    };
+                    let name = oxoffice_core::near_miss::character_name(miss.character);
+                    if miss.in_search_text {
+                        format!(
+                            "{place} holds it with a plain character where the text searched for has U+{:04X} ({name}), at offset {}",
+                            miss.character as u32, miss.offset
+                        )
+                    } else {
+                        format!(
+                            "{place} holds it with U+{:04X} ({name}) at offset {}",
+                            miss.character as u32, miss.offset
+                        )
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
+        if near_misses.len() > SHOWN {
+            note.push_str(&format!("; and {} more", near_misses.len() - SHOWN));
+        }
+        note
+    }
 }
 
 impl Presentation {
@@ -78,6 +152,11 @@ impl Presentation {
                     placeholder: placeholder.to_owned(),
                     expected,
                     found,
+                    near_misses: if found < expected {
+                        candidate.near_misses(placeholder)
+                    } else {
+                        Vec::new()
+                    },
                 }));
             }
             counts.push(found);
@@ -623,6 +702,103 @@ fn replace_text_in_slide_record(
         )
     });
     slide_count + notes_count
+}
+
+/// The text of each run segment of the paragraphs under `children`, as a
+/// replacement reads them.
+fn segment_texts(children: &[ShapeTreeChild], out: &mut Vec<String>) {
+    fn in_text_body(body: &CT_TextBody, out: &mut Vec<String>) {
+        for paragraph in body.paragraphs() {
+            for segment in paragraph
+                .runs
+                .split(|run| !matches!(run, TextRun::Run(_)))
+                .filter(|segment| !segment.is_empty())
+            {
+                out.push(
+                    segment
+                        .iter()
+                        .filter_map(|run| match run {
+                            TextRun::Run(run) => Some(run.text.value.as_str()),
+                            _ => None,
+                        })
+                        .collect(),
+                );
+            }
+        }
+    }
+    for child in children {
+        match child {
+            ShapeTreeChild::Shape(shape) => {
+                if let Some(body) = &shape.text_body {
+                    in_text_body(body, out);
+                }
+            }
+            ShapeTreeChild::GraphicFrame(frame) => {
+                if let GraphicDataPayload::Table(table) = frame.graphic_data.payload() {
+                    for body in table
+                        .rows
+                        .iter()
+                        .flat_map(|row| &row.cells)
+                        .filter_map(|cell| cell.text_body.as_ref())
+                    {
+                        in_text_body(body, out);
+                    }
+                }
+            }
+            ShapeTreeChild::GroupShape(group) => segment_texts(&group.children, out),
+            ShapeTreeChild::Picture(_)
+            | ShapeTreeChild::Connector(_)
+            | ShapeTreeChild::AlternateContent(_) => {}
+        }
+    }
+}
+
+impl Presentation {
+    /// The sentence that says where the slides (or only `slide`) hold
+    /// `placeholder` but for one character, to append to a count message that
+    /// found fewer matches than expected; empty when none does. Read on a
+    /// failed count only.
+    pub fn near_miss_note(&self, placeholder: &str, slide: Option<usize>) -> String {
+        let mut found = self.near_misses(placeholder);
+        if let Some(slide) = slide {
+            found.retain(|miss| miss.slide == slide);
+        }
+        near_miss_note(&found)
+    }
+
+    fn near_misses(&self, placeholder: &str) -> Vec<NearMiss> {
+        let mut found = Vec::new();
+        for (slide, record) in self.slides.iter().enumerate() {
+            for notes in [false, true] {
+                let mut texts = Vec::new();
+                if notes {
+                    if let Some(record) = &record.notes {
+                        segment_texts(
+                            &record.notes.common_slide_data.shape_tree.children,
+                            &mut texts,
+                        );
+                    }
+                } else {
+                    segment_texts(
+                        &record.slide.common_slide_data.shape_tree.children,
+                        &mut texts,
+                    );
+                }
+                for text in &texts {
+                    for miss in oxoffice_core::near_miss::look_alikes_in(text, placeholder) {
+                        found.push(NearMiss {
+                            slide,
+                            notes,
+                            character: miss.character,
+                            offset: miss.offset,
+                            in_search_text: miss.in_search_text,
+                        });
+                    }
+                }
+            }
+        }
+        found
+    }
 }
 
 /// Whether `replace_text_in_slide_record` would replace anything in a slide

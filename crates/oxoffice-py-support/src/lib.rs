@@ -1026,6 +1026,25 @@ pub fn public_exception_type<'py>(
         .and_then(|class| class.cast_into::<pyo3::types::PyType>().map_err(Into::into))
 }
 
+/// The `OSError` of an I/O error on the file `path`, as given: Python picks
+/// `FileNotFoundError`, `PermissionError`... from the errno and `filename`
+/// is the path, so the message names it.
+pub fn os_error_at(path: &std::path::Path, error: &std::io::Error) -> PyErr {
+    let errno = error.raw_os_error().unwrap_or(0);
+    let reason = error.to_string();
+    // "No such file or directory (os error 2)": the part before the code.
+    let reason = reason
+        .split(" (os error")
+        .next()
+        .unwrap_or(&reason)
+        .to_owned();
+    let filename = path.to_string_lossy().into_owned();
+    match errno {
+        0 => pyo3::exceptions::PyOSError::new_err(format!("{filename}: {reason}")),
+        errno => pyo3::exceptions::PyOSError::new_err((errno, reason, filename)),
+    }
+}
+
 /// An error of the public class `class_name` of `module`, or a `RuntimeError` when the class cannot be found.
 pub fn public_error(py: Python<'_>, module: &str, class_name: &str, message: String) -> PyErr {
     match public_exception_type(py, module, class_name) {

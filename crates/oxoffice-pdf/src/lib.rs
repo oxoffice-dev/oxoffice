@@ -8,6 +8,7 @@ mod font;
 mod forms;
 mod image;
 pub mod raster;
+mod sheet;
 mod structure;
 mod writer;
 
@@ -17,6 +18,10 @@ pub use forms::untypable_form_text;
 pub use image::{
     ImageDrawClass, MAX_DECODED_BYTES, MAX_JPEG_PIXELS, classify_image_draw, not_drawn_reason,
     raster_left_out_diagnostics, undrawn_image_diagnostics, undrawn_image_diagnostics_named,
+};
+
+pub use sheet::{
+    ContactSheet, ContactSheetOptions, PageChanges, changed_pages, render_contact_sheet,
 };
 
 pub use conformance::{PdfConformance, PdfError, PdfOptions};

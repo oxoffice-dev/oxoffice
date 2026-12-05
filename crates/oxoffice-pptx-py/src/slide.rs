@@ -784,7 +784,18 @@ impl PySlide {
             .detach(|| inner.try_replace_slide_text(index, placeholder, replacement, notes, expect))
             .map_err(|error| crate::pptx_to_pyerr(py, error))?;
         if let Some(expected) = expect.filter(|&expected| expected != count) {
-            return Err(replacement_count_to_pyerr(py, placeholder, expected, count));
+            let note = if count < expected {
+                presentation.inner.near_miss_note(placeholder, Some(index))
+            } else {
+                String::new()
+            };
+            return Err(replacement_count_to_pyerr(
+                py,
+                placeholder,
+                expected,
+                count,
+                &note,
+            ));
         }
         if count > 0 {
             let survivors = presentation.replaced_text_owners(&candidate)?;
