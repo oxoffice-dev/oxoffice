@@ -1113,7 +1113,12 @@ impl Document {
     ) -> Result<(Option<Vec<u8>>, Vec<oxoffice_layout::Diagnostic>)> {
         let layout = self.layout_with_font_policy(font_policy(options), font_files, options)?;
         let bytes = oxoffice_pdf::render_page_to_png(&layout.layout, page_index, dpi);
-        Ok((bytes, layout.layout.diagnostics.clone()))
+        let mut diagnostics = layout.layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout.layout,
+            &[page_index],
+        ));
+        Ok((bytes, diagnostics))
     }
 
     /// Paint every PNG page once and return the same bundle's ordered facts.
@@ -1125,7 +1130,13 @@ impl Document {
     ) -> Result<(Vec<Vec<u8>>, Vec<oxoffice_layout::Diagnostic>)> {
         let layout = self.layout_with_font_policy(font_policy(options), font_files, options)?;
         let bytes = oxoffice_pdf::render_all_pages(&layout.layout, dpi);
-        Ok((bytes, layout.layout.diagnostics.clone()))
+        let every_page = (0..layout.layout.pages.len()).collect::<Vec<_>>();
+        let mut diagnostics = layout.layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout.layout,
+            &every_page,
+        ));
+        Ok((bytes, diagnostics))
     }
 
     /// Paint explicit or all pages from one configured bundle, preserving TIFF.
@@ -1146,7 +1157,12 @@ impl Document {
             }
         };
         let bytes = oxoffice_pdf::render_pages(&layout.layout, selected, raster_options)?;
-        Ok((bytes, layout.layout.diagnostics.clone()))
+        let mut diagnostics = layout.layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout.layout,
+            selected,
+        ));
+        Ok((bytes, diagnostics))
     }
 
     /// Render one zero-based PNG page with caller fonts, under the font
@@ -1288,14 +1304,13 @@ impl Document {
                     let image_part =
                         OpcPackage::resolve_rel_target(part_name, &image_relationship.target);
                     if let Some(data) = self.package.get_part(&image_part) {
+                        let shown = svg_shown_size(
+                            self.package.get_part(part_name),
+                            &image_relationship.id,
+                        );
                         images.insert(
                             format!("{part_rel_id}\0{}", image_relationship.id),
-                            ImageData {
-                                data: data.to_vec(),
-                                content_type: oxoffice_media::resolve(data, &image_part)
-                                    .content_type()
-                                    .to_owned(),
-                            },
+                            layout_image(data, &image_part, shown),
                         );
                     }
                 }
@@ -1353,16 +1368,9 @@ impl Document {
                         let part_name =
                             OpcPackage::resolve_rel_target(&self.doc_part_name, &rel.target);
                         if let Some(data) = self.package.get_part(&part_name) {
-                            let content_type = oxoffice_media::resolve(data, &part_name)
-                                .content_type()
-                                .to_owned();
-                            images.insert(
-                                rel.id.clone(),
-                                ImageData {
-                                    data: data.to_vec(),
-                                    content_type,
-                                },
-                            );
+                            let shown =
+                                svg_shown_size(self.package.get_part(&self.doc_part_name), &rel.id);
+                            images.insert(rel.id.clone(), layout_image(data, &part_name, shown));
                         }
                     }
                     t if t == rel_types::CHART => {
@@ -1874,6 +1882,97 @@ impl Document {
     }
 }
 
+/// The largest size in EMU (`wp:extent`) any drawing of the part `xml` shows
+/// the image of relationship `relationship_id` at.
+pub(super) fn svg_shown_size(xml: Option<&[u8]>, relationship_id: &str) -> Option<(i64, i64)> {
+    let text = std::str::from_utf8(xml?).ok()?;
+    let needle = format!("embed=\"{relationship_id}\"");
+    let attribute = |tag: &str, name: &str| -> Option<i64> {
+        let start = tag.find(&format!("{name}=\""))? + name.len() + 2;
+        let end = tag[start..].find('"')? + start;
+        tag[start..end].parse().ok()
+    };
+    let mut largest: Option<(i64, i64)> = None;
+    for drawing in text.split("<w:drawing").skip(1) {
+        let drawing = drawing.split("</w:drawing>").next().unwrap_or(drawing);
+        if !drawing.contains(&needle) {
+            continue;
+        }
+        let Some(extent) = drawing.find("<wp:extent ") else {
+            continue;
+        };
+        let tag = &drawing[extent..drawing[extent..].find('>')? + extent];
+        if let (Some(cx), Some(cy)) = (attribute(tag, "cx"), attribute(tag, "cy")) {
+            let (width, height) = largest.unwrap_or((0, 0));
+            largest = Some((width.max(cx), height.max(cy)));
+        }
+    }
+    largest
+}
+
+/// The image a layout draws from a package image part: the part as it is,
+/// except an SVG, which is drawn from the PNG it rasterizes to, at the size
+/// it is shown at when that is known (`shown`, in EMU), else at its own.
+fn layout_image(
+    data: &[u8],
+    part_name: &str,
+    shown: Option<(i64, i64)>,
+) -> oxoffice_docx_layout::ImageData {
+    #[cfg(feature = "svg")]
+    if oxoffice_media::ImageFormat::sniff(data) == Some(oxoffice_media::ImageFormat::Svg) {
+        let fonts = oxoffice_layout::bundled_fonts::bundled_font_data();
+        let png = match shown.filter(|(width, height)| *width > 0 && *height > 0) {
+            Some((width, height)) => {
+                let (width_px, height_px) = oxoffice_media::fallback_pixels(width, height);
+                oxoffice_media::rasterize_svg(data, width_px, height_px, &fonts)
+            }
+            None => oxoffice_media::rasterize_svg_declared(data, &fonts),
+        };
+        if let Ok(png) = png {
+            return oxoffice_docx_layout::ImageData {
+                data: png,
+                content_type: "image/png".to_owned(),
+            };
+        }
+    }
+    let _ = shown;
+    oxoffice_docx_layout::ImageData {
+        data: data.to_vec(),
+        content_type: oxoffice_media::resolve(data, part_name)
+            .content_type()
+            .to_owned(),
+    }
+}
+
+/// The `wp:docPr` name of the first drawing of `xml` that shows the image of
+/// relationship `relationship_id`.
+fn picture_name(xml: &str, relationship_id: &str) -> Option<String> {
+    let needle = format!("embed=\"{relationship_id}\"");
+    for drawing in xml.split("<w:drawing").skip(1) {
+        let drawing = drawing.split("</w:drawing>").next().unwrap_or(drawing);
+        if !drawing.contains(&needle) {
+            continue;
+        }
+        let start = drawing.find("<wp:docPr ")?;
+        let tag = &drawing[start..drawing[start..].find('>')? + start];
+        let at = tag.find(" name=\"")? + 7;
+        let value = &tag[at..at + tag[at..].find('"')?];
+        if value.is_empty() {
+            return None;
+        }
+        return Some(
+            value
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\""),
+        );
+    }
+    None
+}
+
+/// Says, for each picture the page could not draw, which page it is on and
+/// why it is missing: `page 3: picture (rId5) left out of the render: ...`.
 fn annotate_undrawable_images(
     layout: &mut oxoffice_docx_layout::WordLayoutResult,
     input: &oxoffice_docx_layout::LayoutInput,
@@ -1886,23 +1985,53 @@ fn annotate_undrawable_images(
         let Some(image) = input.images.get(&key) else {
             continue;
         };
-        let detail = match oxoffice_pdf::classify_image_draw(&image.data, &image.content_type) {
+        let reason = match oxoffice_pdf::classify_image_draw(&image.data, &image.content_type) {
             oxoffice_pdf::ImageDrawClass::UnsupportedFormat { kind } => {
                 format!("uses unsupported image format {kind}")
             }
             oxoffice_pdf::ImageDrawClass::CouldNotDecode => "could not be decoded".to_owned(),
-            oxoffice_pdf::ImageDrawClass::Drawn | oxoffice_pdf::ImageDrawClass::NotThisDecoder => {
-                continue;
+            oxoffice_pdf::ImageDrawClass::NotThisDecoder => {
+                oxoffice_pdf::not_drawn_reason(&image.data)
             }
+            oxoffice_pdf::ImageDrawClass::Drawn => continue,
         };
-        let mut message = format!("picture relationship {id} {detail}");
+        let name = (story.is_none())
+            .then(|| {
+                let xml = input.document.to_xml().ok()?;
+                picture_name(&String::from_utf8_lossy(&xml), id)
+            })
+            .flatten();
+        let mut subject = match name {
+            Some(name) => format!("picture `{name}` ({id})"),
+            None => format!("picture ({id})"),
+        };
         if let Some(story) = story {
-            message.push_str(&format!(" in related story {story}"));
+            subject.push_str(&format!(" in related story {story}"));
         }
-        if !messages.contains(&message) {
-            messages.push(message);
+        // The pages that show it: the layout carries the picture's bytes by
+        // identity, so every page that draws these bytes is named.
+        let media = oxoffice_layout::MediaId::from_bytes(&image.data);
+        let mut pages = Vec::new();
+        for page in &layout.layout.pages {
+            let mut shown = false;
+            oxoffice_layout::walk(&page.elements, &mut |element, _| {
+                if let oxoffice_layout::PositionedElement::Image { media_id, .. } = element {
+                    shown |= *media_id == media;
+                }
+            });
+            if shown {
+                pages.push(page.page_number);
+            }
+        }
+        let diagnostic = oxoffice_layout::Diagnostic::left_out(&subject, &reason);
+        if pages.is_empty() {
+            messages.push(diagnostic.message.clone());
+        }
+        for page in pages {
+            messages.push(diagnostic.clone().at(&format!("page {page}")).message);
         }
     }
+    messages.dedup();
     for message in messages {
         if !layout
             .layout

@@ -97,6 +97,19 @@ themselves, on a few built documents and corpus files, always run. The
 update always renders the whole corpus and only rewrites the files that
 moved.
 
+**Content left out.** A render that cannot draw a picture says so, in a
+note that carries the marker `Diagnostic::LEFT_OUT` ("left out of the
+render"), the slide or page and the picture: `slide 2: picture `Logo`
+(rId4) left out of the render: ...`. The CLI's `--json` record of `render`
+and `convert` lists every note under `diagnostics`, and `--strict` exits
+with code 3 when one carries the marker, after writing the output. Font
+substitutions and the like are notes without the marker and never trip it.
+A note that is not drawn-content loss is a plain `Diagnostic`; one that is
+goes through `Diagnostic::left_out`, so the harness, `--strict` and the
+Python `to_pdf_with_diagnostics` agree on what counts. The tests of the
+behaviour are `crates/oxoffice-cli/tests/render_left_out.rs` and the
+`pictures` modules of the docx and pptx test binaries.
+
 **Workbook render.** The `render` module of the xlsx test binary
 (`crates/oxoffice-xlsx/tests/xlsx/render.rs`) renders the corpus the same way
 and also compares each file with the PDF Excel for Mac exported from it

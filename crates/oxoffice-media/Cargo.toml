@@ -12,3 +12,9 @@ homepage.workspace = true
 publish = true
 
 [dependencies]
+resvg = { version = "=0.48.1", default-features = false, features = ["text", "raster-images"], optional = true }
+
+[features]
+# Rasterizes an SVG picture to the PNG fallback Office writes beside it
+# (`svg` module). Off, an SVG picture is refused where it would be written.
+svg = ["dep:resvg"]

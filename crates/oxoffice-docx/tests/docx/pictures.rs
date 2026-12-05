@@ -2665,3 +2665,376 @@ fn pictures_shown_by_include_picture_fields_are_compared_by_what_they_show() {
         picture_payloads(&mut original())
     );
 }
+
+// ---- SVG, and pictures the render cannot draw ----
+
+const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>"#;
+
+/// The text of one part of the saved `doc`.
+fn saved_part(doc: &mut Document, name: &str) -> String {
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    String::from_utf8(package.get_part(name).unwrap().to_vec()).unwrap()
+}
+
+/// The PDF of `doc` and the notes that say content was left out.
+fn render_notes(doc: &Document) -> (Vec<u8>, Vec<String>) {
+    let (pdf, notes) = doc
+        .to_pdf_with_diagnostics(&[], oxoffice_docx::RenderOptions::default())
+        .unwrap();
+    let notes = notes
+        .into_iter()
+        .filter(|note| note.is_left_out())
+        .map(|note| note.message)
+        .collect();
+    (pdf, notes)
+}
+
+fn has_image(pdf: &[u8]) -> bool {
+    String::from_utf8_lossy(pdf).contains("/Subtype /Image")
+}
+
+#[test]
+fn an_added_svg_is_written_as_word_writes_it_and_renders_without_a_note() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        SVG,
+        "logo.svg",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(
+        body.contains("{96DAC541-7B7A-43D3-8B79-37D633B846F1}"),
+        "{body}"
+    );
+    assert!(body.contains("svgBlip"), "{body}");
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    // The PNG fallback is numbered first, the SVG second, both under the
+    // ordinary image relationship type.
+    assert!(package.get_part("/word/media/image1.png").is_some());
+    assert_eq!(package.get_part("/word/media/image2.svg"), Some(SVG));
+    let rels = package.get_part_rels("/word/document.xml").unwrap();
+    assert_eq!(
+        rels.items
+            .iter()
+            .filter(|rel| rel.rel_type == IMAGE)
+            .count(),
+        2
+    );
+    assert_eq!(
+        package
+            .content_types
+            .content_type_for("/word/media/image2.svg"),
+        Some("image/svg+xml")
+    );
+    // The fallback is 192 dpi at the displayed size: 192 px for one inch.
+    let png = package.get_part("/word/media/image1.png").unwrap();
+    assert_eq!(&png[16..24], &[0, 0, 0, 192, 0, 0, 0, 192]);
+    let (pdf, notes) = render_notes(&doc);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(has_image(&pdf));
+}
+
+#[test]
+fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        SVG,
+        "logo.svg",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let body = saved_part(&mut doc, "/word/document.xml");
+    let start = body.find("<a:blip ").expect("a blip");
+    let end = body[start..].find('>').unwrap() + start;
+    let stripped = format!("{}<a:blip{}", &body[..start], &body[end..]);
+    package.set_part("/word/document.xml", stripped.into_bytes());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    let doc = Document::from_bytes(&bytes.into_inner()).unwrap();
+    let (pdf, notes) = render_notes(&doc);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(has_image(&pdf));
+    // Drawn at the size it is shown (one inch, 192 dpi), not the 2 px the SVG declares.
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].pixels, (192, 192), "{:?}", pictures[0].pixels);
+}
+
+#[test]
+fn a_picture_the_render_cannot_decode_is_named_with_its_page_and_why() {
+    let mut broken = png(4, 4, 90);
+    let idat = broken.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    broken[idat..idat + 6].fill(0xFF);
+    let mut doc = Document::new();
+    doc.add_picture(
+        &broken,
+        "broken.png",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let doc = reopen(&mut doc);
+    let (_, notes) = render_notes(&doc);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("page 1: picture `Picture` (rId"),
+        "{}",
+        notes[0]
+    );
+    assert!(notes[0].contains("left out of the render"), "{}", notes[0]);
+}
+
+/// Every PNG under `word/media` as (width, height), and how many SVG parts
+/// the saved `doc` holds and how many relationships point at one.
+fn media_audit(doc: &mut Document) -> (Vec<(u32, u32)>, usize, usize) {
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let entries = package.zip_entries().unwrap();
+    let mut pngs = Vec::new();
+    let mut svg_parts = 0;
+    let mut svg_rels = 0;
+    for (name, data) in &entries {
+        if name.starts_with("word/media/") && name.ends_with(".png") {
+            let side = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+            pngs.push((side(16), side(20)));
+        } else if name.starts_with("word/media/") && name.ends_with(".svg") {
+            svg_parts += 1;
+        } else if name.ends_with(".rels") {
+            svg_rels += String::from_utf8_lossy(data).matches(".svg\"").count();
+        }
+    }
+    (pngs, svg_parts, svg_rels)
+}
+
+/// An SVG added through any route is written in the full form: a PNG fallback
+/// at 192 dpi of the displayed size, an SVG part that a relationship reaches.
+#[test]
+fn an_svg_added_anywhere_gets_a_fallback_at_its_displayed_size() {
+    let wide = Length::emu(2 * EMU_PER_INCH);
+    let high = Length::emu(EMU_PER_INCH);
+    type Route = (&'static str, fn(&mut Document, Length, Length), (u32, u32));
+    let routes: [Route; 4] = [
+        (
+            "body",
+            |doc, w, h| {
+                doc.add_picture(SVG, "a.svg", w, h);
+            },
+            (384, 192),
+        ),
+        (
+            "header",
+            |doc, w, h| doc.set_header_image(SVG, "a.svg", w, h),
+            (384, 192),
+        ),
+        (
+            "watermark",
+            |doc, w, h| {
+                doc.set_drawingml_image_watermark_for(
+                    0,
+                    HdrFtrType::Default,
+                    SVG,
+                    "a.svg",
+                    ImageWatermarkOptions {
+                        width: w,
+                        height: h,
+                        rotation_degrees: 0.0,
+                        opacity: 1.0,
+                    },
+                )
+                .unwrap();
+            },
+            (384, 192),
+        ),
+        (
+            "background",
+            |doc, _, _| {
+                doc.add_background_image(SVG, "a.svg");
+            },
+            // Letter paper, 8.5 x 11 in.
+            (1632, 2112),
+        ),
+    ];
+    for (route, add, size) in routes {
+        let mut doc = Document::new();
+        add(&mut doc, wide, high);
+        let mut doc = reopen(&mut doc);
+        let (pngs, svg_parts, svg_rels) = media_audit(&mut doc);
+        assert_eq!(pngs, vec![size], "{route}");
+        assert_eq!((svg_parts, svg_rels), (1, 1), "{route}");
+    }
+}
+
+/// Replacing the picture of an SVG picture keeps the pair whole or drops it.
+#[test]
+fn replacing_an_svg_picture_writes_a_new_pair_or_drops_the_svg() {
+    let other_svg: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="blue"/></svg>"#;
+    let rel_of_png = |doc: &mut Document| {
+        let body = saved_part(doc, "/word/document.xml");
+        let at = body.find("r:embed=\"").unwrap() + 9;
+        body[at..body[at..].find('"').unwrap() + at].to_string()
+    };
+    for (replacement, svg_kept) in [(other_svg, true), (&png(4, 4, 90)[..], false)] {
+        let mut doc = Document::new();
+        doc.add_picture(
+            SVG,
+            "a.svg",
+            Length::emu(2 * EMU_PER_INCH),
+            Length::emu(EMU_PER_INCH),
+        );
+        let mut doc = reopen(&mut doc);
+        let rel = rel_of_png(&mut doc);
+        doc.replace_image(&rel, replacement).unwrap();
+        let mut doc = reopen(&mut doc);
+        let body = saved_part(&mut doc, "/word/document.xml");
+        assert_eq!(body.contains("svgBlip"), svg_kept, "{body}");
+        let (_, svg_parts, svg_rels) = media_audit(&mut doc);
+        assert_eq!(
+            (svg_parts, svg_rels),
+            (svg_kept as usize, svg_kept as usize)
+        );
+        if svg_kept {
+            let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+            let held = package
+                .zip_entries()
+                .unwrap()
+                .into_iter()
+                .find(|(name, _)| name.ends_with(".svg"))
+                .unwrap();
+            assert_eq!(&held.1[..], other_svg);
+        }
+        let (_, notes) = render_notes(&doc);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}
+
+/// Word 365 writes an extension list in `wp:docPr` before every picture: the
+/// blip's own emptied list goes, the one of `wp:docPr` stays.
+#[test]
+fn dropping_an_svg_leaves_the_extension_list_of_the_drawing_properties() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        SVG,
+        "a.svg",
+        Length::emu(2 * EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    let at = body.find("r:embed=\"").unwrap() + 9;
+    let rel = body[at..body[at..].find('"').unwrap() + at].to_string();
+    let creation = "<a:extLst><a:ext uri=\"{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}\"><a16:creationId xmlns:a16=\"http://schemas.microsoft.com/office/drawing/2014/main\" id=\"{00000000-0000-0000-0000-000000000001}\"/></a:ext></a:extLst>";
+    let start = body.find("<wp:docPr").unwrap();
+    let tag_end = start + body[start..].find("/>").unwrap();
+    let with_creation = format!(
+        "{}>{creation}</wp:docPr>{}",
+        &body[..tag_end],
+        &body[tag_end + 2..]
+    );
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    package.set_part("/word/document.xml", with_creation.into_bytes());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    let mut doc = Document::from_bytes(&bytes.into_inner()).unwrap();
+    doc.replace_image(&rel, &png(4, 4, 90)).unwrap();
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(!body.contains("svgBlip"), "{body}");
+    assert_eq!(body.matches("extLst").count(), 2, "{body}");
+    assert!(body.contains("creationId"), "{body}");
+}
+
+/// An SVG embedded before its size is known (`embed_image`, then a run's
+/// `add_picture`) takes its PNG fallback from the size it is shown at: 192 dpi
+/// of 2 x 1 in.
+#[test]
+fn an_svg_embedded_before_its_size_is_known_gets_a_fallback_at_the_size_it_is_shown() {
+    let mut doc = Document::new();
+    let relationship = doc.embed_image(SVG, "a.svg");
+    doc.add_paragraph("").add_run("").add_picture(
+        &relationship,
+        Length::emu(2 * EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let (pngs, svg_parts, svg_rels) = media_audit(&mut doc);
+    assert_eq!(pngs, vec![(384, 192)]);
+    assert_eq!((svg_parts, svg_rels), (1, 1));
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(body.contains("svgBlip"), "{body}");
+}
+
+/// A raster picture that takes an SVG becomes the pair Word writes.
+#[test]
+fn replacing_a_raster_picture_by_an_svg_writes_the_png_and_svg_pair() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        &png(4, 4, 90),
+        "dot.png",
+        Length::emu(2 * EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(!body.contains("svgBlip"));
+    let at = body.find("r:embed=\"").unwrap() + 9;
+    let rel = body[at..body[at..].find('"').unwrap() + at].to_string();
+    doc.replace_image(&rel, SVG).unwrap();
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(body.contains("svgBlip"), "{body}");
+    let (pngs, svg_parts, svg_rels) = media_audit(&mut doc);
+    assert_eq!(pngs, vec![(384, 192)]);
+    assert_eq!((svg_parts, svg_rels), (1, 1));
+    let (_, notes) = render_notes(&doc);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// A grey PNG, `side` pixels square, black on its left half and white on its right.
+fn halves_png(side: u32) -> Vec<u8> {
+    let mut data = png(side, side, 0);
+    // The rows of `png` are all one grey: rebuild the IDAT with two.
+    let mut rows = Vec::new();
+    for _ in 0..side {
+        rows.push(0);
+        rows.extend((0..side).map(|x| if x < side / 2 { 0 } else { 255 }));
+    }
+    let idat = data.windows(4).position(|w| w == b"IDAT").unwrap() - 4;
+    let old = u32::from_be_bytes(data[idat..idat + 4].try_into().unwrap()) as usize;
+    let mut chunk = Vec::new();
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+    chunk.extend(u32::try_from(compressed.len()).unwrap().to_be_bytes());
+    chunk.extend(b"IDAT");
+    chunk.extend(&compressed);
+    chunk.extend(crc32(&chunk[4..]).to_be_bytes());
+    data.splice(idat..idat + old + 12, chunk);
+    data
+}
+
+#[test]
+fn a_png_over_the_decode_limit_is_drawn_at_the_size_it_is_shown_in_both_outputs() {
+    // 4100 x 4100 pixels are 64.1 MiB at four bytes a pixel, over the limit;
+    // the picture is one inch square: black on its left, white on its right.
+    let mut doc = Document::new();
+    doc.add_picture(
+        &halves_png(4100),
+        "big.png",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let doc = reopen(&mut doc);
+    let pdf = doc.to_pdf_deterministic().unwrap();
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    // 300 dpi of one inch, not one pixel and not the 4100 stored.
+    assert_eq!(pictures[0].pixels, (300, 300));
+    assert_eq!((pictures[0].data[0], pictures[0].data[299]), (0, 255));
+    // A page image at 72 dpi: the picture is the inch under the 1 inch margins.
+    let layout = doc.layout_deterministic().unwrap();
+    let page = oxoffice_pdf::render_page_to_png(&layout.layout, 0, 72.0).unwrap();
+    let pixels = oxoffice_render_test::fingerprint::Pixels::decode(&page);
+    let at = |x: u32, y: u32| pixels.rgba[((y * pixels.width + x) * 4) as usize];
+    assert!(at(85, 110) < 40, "left of the picture: {}", at(85, 110));
+    assert!(at(130, 110) > 215, "right of the picture: {}", at(130, 110));
+}

@@ -446,6 +446,9 @@ pub struct CT_Anchor {
     pub wrap: WrapType,
     /// Relationship ID referencing the image part.
     pub embed_id: String,
+    /// Relationship ID of the SVG beside the picture's PNG fallback
+    /// (`asvg:svgBlip/@r:embed`), for a picture written with one.
+    pub svg_embed_id: Option<String>,
     /// Relationship ID referencing an externally linked image.
     pub link_id: Option<String>,
     /// Relationship ID referencing a ChartML part.
@@ -1041,6 +1044,7 @@ impl CT_Anchor {
             dist_r: Emu(0),
             wrap: WrapType::None,
             embed_id: embed_id.to_string(),
+            svg_embed_id: None,
             link_id: None,
             chart_rel_id: None,
             relative_height: 0,
@@ -1338,6 +1342,7 @@ impl CT_Anchor {
             dist_r,
             wrap,
             embed_id: String::new(),
+            svg_embed_id: None,
             link_id: None,
             chart_rel_id: None,
             relative_height,
@@ -1369,7 +1374,11 @@ impl CT_Anchor {
             return Ok(());
         }
 
-        let payload = drawing_payload(&self.embed_id, self.chart_rel_id.as_deref())?;
+        let payload = drawing_payload(
+            &self.embed_id,
+            self.svg_embed_id.as_deref(),
+            self.chart_rel_id.as_deref(),
+        )?;
 
         let mut buf = itoa::Buffer::new();
         let mut anchor = crate::text::FieldXmlStart::new("wp:anchor", emission)?;
@@ -1490,6 +1499,9 @@ pub struct CT_Inline {
     pub extent_cy: Emu,
     /// Relationship ID referencing the image part
     pub embed_id: String,
+    /// Relationship ID of the SVG beside the picture's PNG fallback
+    /// (`asvg:svgBlip/@r:embed`), for a picture written with one.
+    pub svg_embed_id: Option<String>,
     /// Relationship ID referencing an externally linked image.
     pub link_id: Option<String>,
     /// Relationship ID referencing a ChartML part.
@@ -1525,6 +1537,7 @@ impl CT_Inline {
             extent_cx: Emu(width_emu),
             extent_cy: Emu(height_emu),
             embed_id: embed_id.to_string(),
+            svg_embed_id: None,
             link_id: None,
             chart_rel_id: None,
             description: None,
@@ -1545,6 +1558,7 @@ impl CT_Inline {
             extent_cx: Emu(width_emu),
             extent_cy: Emu(height_emu),
             embed_id: String::new(),
+            svg_embed_id: None,
             link_id: None,
             chart_rel_id: Some(chart_rel_id.to_owned()),
             description: None,
@@ -1712,6 +1726,7 @@ impl CT_Inline {
             extent_cx: cx,
             extent_cy: cy,
             embed_id: String::new(),
+            svg_embed_id: None,
             link_id: None,
             chart_rel_id: None,
             description,
@@ -1741,7 +1756,11 @@ impl CT_Inline {
             return Ok(());
         }
 
-        let payload = drawing_payload(&self.embed_id, self.chart_rel_id.as_deref())?;
+        let payload = drawing_payload(
+            &self.embed_id,
+            self.svg_embed_id.as_deref(),
+            self.chart_rel_id.as_deref(),
+        )?;
 
         // wp:inline
         let mut buf = itoa::Buffer::new();
@@ -1792,19 +1811,21 @@ impl CT_Inline {
 
 #[derive(Clone, Copy)]
 enum DrawingPayload<'a> {
-    Picture(&'a str),
+    /// The PNG (or other) image the picture shows, and the SVG beside it.
+    Picture(&'a str, Option<&'a str>),
     Chart(&'a str),
 }
 
 fn drawing_payload<'a>(
     embed_id: &'a str,
+    svg_embed_id: Option<&'a str>,
     chart_rel_id: Option<&'a str>,
 ) -> Result<DrawingPayload<'a>> {
     match (
         !embed_id.is_empty(),
         chart_rel_id.filter(|id| !id.is_empty()),
     ) {
-        (true, None) => Ok(DrawingPayload::Picture(embed_id)),
+        (true, None) => Ok(DrawingPayload::Picture(embed_id, svg_embed_id)),
         (false, Some(id)) => Ok(DrawingPayload::Chart(id)),
         (true, Some(_)) => Err(crate::OxmlError::InvalidValue(
             "a Word drawing cannot contain both picture and chart relationships".to_owned(),
@@ -1863,6 +1884,8 @@ fn chart_relationship_id(xml: &[u8]) -> Result<Option<String>> {
     }
 }
 
+use oxoffice_drawing::fill::SVG_BLIP_NS;
+
 fn image_relationship_ids(xml: &[u8]) -> Result<(String, Option<String>)> {
     let mut reader = NsReader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1875,8 +1898,15 @@ fn image_relationship_ids(xml: &[u8]) -> Result<(String, Option<String>)> {
     let mut blip_count = 0usize;
     let mut relationship_ids = None;
     let mut ambiguous = false;
+    // The SVG of a blip's `asvg:svgBlip`, and the depth of the blip it is in.
+    let mut svg_id: Option<String> = None;
+    let mut blip_depth: Option<usize> = None;
     loop {
         let (namespace, event) = reader.read_resolved_event_into(&mut buffer)?;
+        let svg_candidate = matches!(event, Event::Start(_) | Event::Empty(_))
+            && svg_id.is_none()
+            && blip_depth.is_some_and(|parent| depth > parent)
+            && namespace_matches(&namespace, SVG_BLIP_NS, b"asvg");
         match event {
             Event::Start(ref element) => {
                 if depth == 1
@@ -1908,6 +1938,7 @@ fn image_relationship_ids(xml: &[u8]) -> Result<(String, Option<String>)> {
                 {
                     blip_count += 1;
                     ambiguous |= blip_count > 1;
+                    blip_depth = Some(depth);
                     match blip_relationship_ids(&reader, element)? {
                         Some(ids) if blip_count == 1 => relationship_ids = Some(ids),
                         Some(_) | None => ambiguous = true,
@@ -1938,6 +1969,9 @@ fn image_relationship_ids(xml: &[u8]) -> Result<(String, Option<String>)> {
             }
             Event::End(ref element) => {
                 depth = depth.saturating_sub(1);
+                if blip_depth == Some(depth) {
+                    blip_depth = None;
+                }
                 if blip_fill_depth == Some(depth)
                     && namespace_matches(&namespace, drawing_ns::PIC, b"pic")
                     && matches_local_name(element.name().as_ref(), b"blipFill")
@@ -1967,10 +2001,23 @@ fn image_relationship_ids(xml: &[u8]) -> Result<(String, Option<String>)> {
                 return Ok(if ambiguous || picture_count != 1 || blip_count != 1 {
                     (String::new(), None)
                 } else {
-                    relationship_ids.unwrap_or_default()
+                    let (embed, link) = relationship_ids.unwrap_or_default();
+                    // A blip with only an SVG shows the SVG.
+                    match svg_id {
+                        Some(svg) if embed.is_empty() && link.is_none() => (svg, None),
+                        _ => (embed, link),
+                    }
                 });
             }
             _ => {}
+        }
+        if svg_candidate
+            && let Event::Start(ref element) | Event::Empty(ref element) = event
+            && matches_local_name(element.name().as_ref(), b"svgBlip")
+            && let Some((embed, _)) = blip_relationship_ids(&reader, element)?
+            && !embed.is_empty()
+        {
+            svg_id = Some(embed);
         }
         buffer.clear();
     }
@@ -2181,7 +2228,7 @@ fn write_graphic_element<W: std::io::Write>(
     gd.push(
         "uri",
         match payload {
-            DrawingPayload::Picture(_) => drawing_ns::PIC,
+            DrawingPayload::Picture(..) => drawing_ns::PIC,
             DrawingPayload::Chart(_) => drawing_ns::C,
         },
     )?;
@@ -2198,7 +2245,7 @@ fn write_graphic_element<W: std::io::Write>(
         return Ok(());
     }
 
-    let DrawingPayload::Picture(embed_id) = payload else {
+    let DrawingPayload::Picture(embed_id, svg_embed_id) = payload else {
         unreachable!();
     };
 
@@ -2219,7 +2266,23 @@ fn write_graphic_element<W: std::io::Write>(
     crate::text::FieldXmlStart::new("pic:blipFill", emission)?.write(writer, false)?;
     let mut blip = crate::text::FieldXmlStart::new("a:blip", emission)?;
     blip.push("r:embed", embed_id)?;
-    blip.write(writer, true)?;
+    if let Some(svg_embed_id) = svg_embed_id {
+        // As Word writes an SVG picture: the PNG above, the SVG in `a:extLst`.
+        blip.write(writer, false)?;
+        crate::text::FieldXmlStart::new("a:extLst", emission)?.write(writer, false)?;
+        let mut extension = crate::text::FieldXmlStart::new("a:ext", emission)?;
+        extension.push("uri", oxoffice_drawing::fill::SVG_BLIP_URI)?;
+        extension.write(writer, false)?;
+        let mut svg = crate::text::FieldXmlStart::new("asvg:svgBlip", emission)?;
+        svg.push("xmlns:asvg", oxoffice_drawing::fill::SVG_BLIP_NS)?;
+        svg.push("r:embed", svg_embed_id)?;
+        svg.write(writer, true)?;
+        writer.write_event(Event::End(BytesEnd::new("a:ext")))?;
+        writer.write_event(Event::End(BytesEnd::new("a:extLst")))?;
+        writer.write_event(Event::End(BytesEnd::new("a:blip")))?;
+    } else {
+        blip.write(writer, true)?;
+    }
     if let Some(source_rect) = source_rect {
         let mut rect = crate::text::FieldXmlStart::new("a:srcRect", emission)?;
         rect.push("l", buf.format(source_rect.left))?;

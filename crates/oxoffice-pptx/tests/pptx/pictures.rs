@@ -222,6 +222,7 @@ fn png_jpeg_and_gif_pictures_keep_their_bytes_and_content_type() {
 #[test]
 fn every_editors_deck_takes_an_image_with_both_sides_given_and_refuses_other_bytes() {
     let size = Some(Emu(INCH));
+    #[cfg(feature = "svg")]
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
     for name in [
         "powerpoint/deck.pptx",
@@ -259,6 +260,7 @@ fn every_editors_deck_takes_an_image_with_both_sides_given_and_refuses_other_byt
             size,
         )
         .unwrap();
+        #[cfg(feature = "svg")]
         prs.add_picture(1, svg, "logo.svg", Emu(0), Emu(0), size, size)
             .unwrap();
         let prs = reopen(&prs);
@@ -345,6 +347,7 @@ fn an_odp_picture_a_deck_cannot_hold_is_dropped_with_a_diagnostic() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_picture_on_a_layout_reads_back_and_takes_a_new_image_there() {
     let logo = png(10, 4, [250, 120, 0]);
     let mut prs = blank_deck(1);
@@ -406,19 +409,191 @@ fn svg_picture_deck(fallback: &[u8]) -> Presentation {
     Presentation::from_bytes(&bytes.into_inner()).expect("SVG picture deck opens")
 }
 
+/// The messages of a PDF render of `prs` that say content was left out.
+#[cfg(feature = "render")]
+fn left_out(prs: &Presentation) -> (Vec<u8>, Vec<String>) {
+    let options = oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true);
+    let (pdf, notes) = prs.to_pdf_with_diagnostics(&[], options).unwrap();
+    let notes = notes
+        .into_iter()
+        .filter(|note| note.is_left_out())
+        .map(|note| note.message)
+        .collect();
+    (pdf, notes)
+}
+
+/// The package of `prs`, opened for the tests that rewrite a part by hand.
+#[cfg(feature = "render")]
+fn package_of(prs: &Presentation) -> OpcPackage {
+    OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap()
+}
+
+#[cfg(feature = "render")]
+fn deck_of(package: &OpcPackage) -> Presentation {
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    Presentation::from_bytes(&bytes.into_inner()).unwrap()
+}
+
 #[test]
-fn an_svg_picture_needs_an_explicit_size() {
+#[cfg(feature = "svg")]
+fn an_svg_picture_takes_its_size_from_the_svg_when_none_is_given() {
+    // (width, height, shown at)
+    let cases = [
+        (None, None, (19_050, 19_050)),
+        (Some(INCH), None, (INCH, INCH)),
+        (None, Some(2 * INCH), (2 * INCH, 2 * INCH)),
+    ];
+    for (width, height, (shown_width, shown_height)) in cases {
+        let mut prs = blank_deck(1);
+        let picture = prs
+            .add_picture(
+                0,
+                SVG,
+                "logo.svg",
+                Emu(0),
+                Emu(0),
+                width.map(Emu),
+                height.map(Emu),
+            )
+            .unwrap();
+        assert_eq!(picture.size(), Some((Emu(shown_width), Emu(shown_height))));
+    }
+}
+
+#[test]
+#[cfg(feature = "render")]
+fn an_added_svg_is_written_as_powerpoint_writes_it_and_renders_without_a_note() {
     let mut prs = blank_deck(1);
-    let before = prs.to_bytes().unwrap();
-    let error = prs
-        .add_picture(0, SVG, "logo.svg", Emu(0), Emu(0), Some(Emu(INCH)), None)
-        .err()
-        .expect("refused");
+    prs.add_picture(
+        0,
+        SVG,
+        "logo.svg",
+        Emu(0),
+        Emu(0),
+        Some(Emu(INCH)),
+        Some(Emu(INCH)),
+    )
+    .unwrap();
+    let prs = reopen(&prs);
+    let package = package_of(&prs);
+    let slide =
+        String::from_utf8(package.get_part("/ppt/slides/slide1.xml").unwrap().to_vec()).unwrap();
     assert!(
-        matches!(error, Error::UnavailablePictureDimensions { .. }),
-        "{error}"
+        slide.contains("{96DAC541-7B7A-43D3-8B79-37D633B846F1}"),
+        "{slide}"
     );
-    assert_eq!(prs.to_bytes().unwrap(), before);
+    assert!(slide.contains("svgBlip"), "{slide}");
+    let media = media_parts(&prs);
+    assert_eq!(media.len(), 2, "{:?}", media.keys());
+    // The fallback is a PNG of 192 dpi at one inch, numbered before the SVG.
+    let png = media
+        .iter()
+        .find(|(name, _)| name.ends_with(".png"))
+        .unwrap()
+        .1;
+    assert_eq!(&png[16..24], &[0, 0, 0, 192, 0, 0, 0, 192]);
+    let (pdf, notes) = left_out(&prs);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+}
+
+#[test]
+#[cfg(feature = "render")]
+fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
+    // PowerPoint for Mac inserts an SVG with no `r:embed` on `a:blip`.
+    let mut package = package_of(&svg_picture_deck(&png(2, 2, [255, 0, 0])));
+    let slide = "/ppt/slides/slide1.xml";
+    let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec())
+        .unwrap()
+        .replacen("<a:blip r:embed=\"rId20\">", "<a:blip>", 1);
+    package.set_part(slide, xml.into_bytes());
+    let (pdf, notes) = left_out(&deck_of(&package));
+    assert!(notes.is_empty(), "{notes:?}");
+    // Drawn at the size it is shown (one inch at 192 dpi), not the 2 px declared.
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].pixels, (192, 192), "{:?}", pictures[0].pixels);
+}
+
+#[test]
+#[cfg(feature = "render")]
+fn a_picture_the_render_leaves_out_is_named_with_its_slide_and_why() {
+    let mut prs = blank_deck(2);
+    prs.add_picture(
+        1,
+        &gif(2, 2),
+        "dot.gif",
+        Emu(0),
+        Emu(0),
+        Some(Emu(INCH)),
+        Some(Emu(INCH)),
+    )
+    .unwrap();
+    let (_, notes) = left_out(&prs);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("slide 2: picture "), "{}", notes[0]);
+    assert!(notes[0].contains("left out of the render"), "{}", notes[0]);
+    assert!(notes[0].contains("gif"), "{}", notes[0]);
+}
+
+#[test]
+#[cfg(feature = "render")]
+fn a_png_over_the_decode_limit_is_drawn_at_the_size_it_is_shown_in_both_outputs() {
+    // 4100 x 4100 RGBA is 64.1 MiB decoded, just over the limit; the picture
+    // is one inch square: red on its left half, blue on its right.
+    let side = 4100u32;
+    let mut pixmap = tiny_skia::Pixmap::new(side, side).unwrap();
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(255, 0, 0, 255);
+    pixmap.fill_rect(
+        tiny_skia::Rect::from_xywh(0.0, 0.0, side as f32 / 2.0, side as f32).unwrap(),
+        &paint,
+        tiny_skia::Transform::identity(),
+        None,
+    );
+    paint.set_color_rgba8(0, 0, 255, 255);
+    pixmap.fill_rect(
+        tiny_skia::Rect::from_xywh(side as f32 / 2.0, 0.0, side as f32 / 2.0, side as f32).unwrap(),
+        &paint,
+        tiny_skia::Transform::identity(),
+        None,
+    );
+    let mut prs = blank_deck(1);
+    prs.add_picture(
+        0,
+        &pixmap.encode_png().unwrap(),
+        "big.png",
+        Emu(0),
+        Emu(0),
+        Some(Emu(INCH)),
+        Some(Emu(INCH)),
+    )
+    .unwrap();
+    let options = oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true);
+    let (pdf, notes) = prs.to_pdf_with_diagnostics(&[], options).unwrap();
+    assert!(notes.iter().all(|note| !note.is_left_out()), "{notes:?}");
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    // 300 dpi of one inch, not one pixel and not the 4100 stored.
+    assert_eq!(pictures[0].pixels, (300, 300));
+    assert_eq!(&pictures[0].data[..3], &[255, 0, 0]);
+    assert_eq!(&pictures[0].data[299 * 3..300 * 3], &[0, 0, 255]);
+    // A slide image at 72 dpi: the picture is the first inch.
+    let (png, _) = prs
+        .render_slide_to_png_with_diagnostics(0, 72.0, &[], options)
+        .unwrap();
+    let pixels = oxoffice_render_test::fingerprint::Pixels::decode(&png.unwrap());
+    let at = |x: u32, y: u32| {
+        let index = ((y * pixels.width + x) * 4) as usize;
+        [
+            pixels.rgba[index],
+            pixels.rgba[index + 1],
+            pixels.rgba[index + 2],
+        ]
+    };
+    assert_eq!(at(10, 36), [255, 0, 0]);
+    assert_eq!(at(62, 36), [0, 0, 255]);
 }
 
 #[test]
@@ -436,16 +611,39 @@ fn an_svg_picture_saved_by_powerpoint_reads_as_its_png_and_keeps_its_svg() {
 }
 
 #[test]
-fn an_svg_picture_refuses_a_new_image_and_takes_both_its_images_when_removed() {
-    let mut prs = svg_picture_deck(&png(2, 2, [255, 0, 0]));
-    let before = prs.to_bytes().unwrap();
-    // Replacing only the fallback would leave PowerPoint showing the SVG.
-    let error = prs
-        .replace_picture_image(0, 40, &png(2, 2, [0, 0, 255]))
-        .unwrap_err();
-    assert!(error.to_string().contains("second image"), "{error}");
-    assert_eq!(prs.to_bytes().unwrap(), before);
+#[cfg(feature = "render")]
+fn replacing_the_image_of_an_svg_picture_replaces_the_svg_too() {
+    let blue = png(2, 2, [0, 0, 255]);
+    let new_svg: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="blue"/></svg>"#;
+    // (new image, whether the picture keeps an svgBlip, media parts left)
+    let cases: [(&[u8], bool, usize); 2] = [(&blue, false, 1), (new_svg, true, 2)];
+    for (image, keeps_svg, media) in cases {
+        let mut prs = svg_picture_deck(&png(2, 2, [255, 0, 0]));
+        prs.replace_picture_image(0, 40, image).unwrap();
+        let prs = reopen(&prs);
+        assert!(prs.validate().is_empty(), "{:?}", prs.validate());
+        let picture = prs.slide(0).unwrap().shape(0).unwrap();
+        let xml = String::from_utf8(picture.xml().unwrap()).unwrap();
+        assert_eq!(xml.contains("svgBlip"), keeps_svg, "{xml}");
+        let stored = stored_media(&prs);
+        assert_eq!(stored.len(), media, "the old images are gone");
+        assert!(
+            stored.iter().all(|bytes| bytes.as_slice() != SVG),
+            "the old SVG is gone"
+        );
+        assert!(
+            stored
+                .iter()
+                .any(|bytes| bytes.as_slice() == image || keeps_svg)
+        );
+        let (_, notes) = left_out(&prs);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}
 
+#[test]
+fn an_svg_picture_takes_both_its_images_when_removed() {
+    let mut prs = svg_picture_deck(&png(2, 2, [255, 0, 0]));
     prs.remove_shape(0, 0).unwrap();
     let prs = reopen(&prs);
     assert!(prs.validate().is_empty(), "{:?}", prs.validate());

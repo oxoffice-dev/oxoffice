@@ -283,7 +283,11 @@ impl Presentation {
         let positions = (0..layout.pages.len()).collect::<Vec<_>>();
         let output = oxoffice_pdf::render_pages(&layout, &positions, options)
             .map_err(|error| render_failure(error.to_string()))?;
-        Ok((output, layout.diagnostics))
+        let mut diagnostics = layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout, &positions,
+        ));
+        Ok((output, diagnostics))
     }
 
     /// Render caller-selected fonts to a checked deterministic PDF.
@@ -323,7 +327,9 @@ impl Presentation {
         }
         let layout = self.render_slides_layout_with_options(&[slide_index], font_files, options)?;
         let bytes = render_export_png(&layout, 0, dpi)?;
-        Ok((bytes, layout.diagnostics))
+        let mut diagnostics = layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(&layout, &[0]));
+        Ok((bytes, diagnostics))
     }
 
     /// The slides drawn differently from the slide in the same position of
@@ -1618,12 +1624,14 @@ pub(super) fn render_prepared_timeline_request(
     )
     .map_err(|error| render_failure(error.to_string()))?;
     let mut incoming_diagnostics = incoming_frame.diagnostics.into_iter();
+    let incoming_place = format!("slide {}", request.slide_index + 1);
     let incoming_owner_diagnostics = incoming_diagnostics
         .by_ref()
         .take(
             incoming.slide.diagnostics.len()
                 + usize::from(incoming.slide.unresolved_member_count > 0),
         )
+        .map(|diagnostic| diagnostic.at(&incoming_place))
         .collect::<Vec<_>>();
     layout_diagnostics.extend(incoming_diagnostics);
     let mut outgoing_owner_diagnostics = Vec::new();
@@ -1649,10 +1657,16 @@ pub(super) fn render_prepared_timeline_request(
                 .get(index)
                 .ok_or(Error::UnknownSlideIndex { index, slide_count })?;
             let mut frame_diagnostics = frame.diagnostics.into_iter();
-            outgoing_owner_diagnostics.extend(frame_diagnostics.by_ref().take(
-                outgoing.slide.diagnostics.len()
-                    + usize::from(outgoing.slide.unresolved_member_count > 0),
-            ));
+            let outgoing_place = format!("slide {}", index + 1);
+            outgoing_owner_diagnostics.extend(
+                frame_diagnostics
+                    .by_ref()
+                    .take(
+                        outgoing.slide.diagnostics.len()
+                            + usize::from(outgoing.slide.unresolved_member_count > 0),
+                    )
+                    .map(|diagnostic| diagnostic.at(&outgoing_place)),
+            );
             layout_diagnostics.extend(frame_diagnostics);
             let mut page = frame.page;
             apply_smartart_clips(&mut page, &outgoing.slide, &source.smartart_clips)?;
@@ -5136,6 +5150,10 @@ fn render_part_resources(
     let mut hyperlinks = HashMap::new();
     let mut charts = HashMap::new();
     let diagrams = render_part_diagram_resources(package, source_part, shape_tree);
+    // The largest size each SVG picture of the part is shown at, so an SVG
+    // with no PNG beside it is drawn at that size and not at its own.
+    let mut svg_display = HashMap::new();
+    collect_svg_display_sizes(shape_tree, &mut svg_display);
     let Some(relationships) = package.get_part_rels(source_part) else {
         return Ok(RenderPartResources {
             media_ids,
@@ -5184,12 +5202,29 @@ fn render_part_resources(
             .to_owned();
         // A picture of the master or the layout is met again on every slide
         // that uses them: check each part once per preparation.
-        let check = match media_checks.get(&target) {
+        // An SVG is drawn from the PNG it rasterizes to, at twice its size.
+        let svg_png = match svg_media_png(bytes, svg_display.get(&relationship.id).copied()) {
+            Ok(png) => png,
+            Err(message) => {
+                media_failures.insert(relationship.id.clone(), message);
+                continue;
+            }
+        };
+        let (bytes, content_type) = match svg_png.as_deref() {
+            Some(png) => (png, "image/png".to_owned()),
+            None => (bytes, content_type),
+        };
+        // An SVG is drawn at the size it is shown at: one check for each.
+        let check_key = match (svg_png.is_some(), svg_display.get(&relationship.id)) {
+            (true, Some((width, height))) => format!("{target}@{width}x{height}"),
+            _ => target.clone(),
+        };
+        let check = match media_checks.get(&check_key) {
             Some(check) => *check,
             None => {
                 let check = render_compatible_media(bytes, &content_type)
                     .map(|drawn| drawn.then(|| MediaId::from_bytes(bytes)));
-                media_checks.insert(target.clone(), check);
+                media_checks.insert(check_key, check);
                 check
             }
         };
@@ -5292,17 +5327,80 @@ fn diagram_part_result<T>(part: DiagramPart<T>) -> std::result::Result<Box<T>, S
     }
 }
 
+/// The size in EMU of the largest picture of `shape_tree` for each
+/// relationship that carries an SVG, as the pictures' own frames give it.
+#[cfg(feature = "render")]
+fn collect_svg_display_sizes(
+    shape_tree: &[ShapeTreeChild],
+    sizes: &mut HashMap<String, (i64, i64)>,
+) {
+    for child in shape_tree {
+        match child {
+            ShapeTreeChild::Picture(picture) => {
+                let Some(blip) = picture
+                    .blip_fill
+                    .as_ref()
+                    .and_then(|fill| fill.blip.as_ref())
+                else {
+                    continue;
+                };
+                let Some(id) = blip.svg_embed().or_else(|| blip.embed.clone()) else {
+                    continue;
+                };
+                let Some(extent) = picture
+                    .shape_properties
+                    .transform
+                    .as_ref()
+                    .and_then(|transform| transform.extent.as_ref())
+                else {
+                    continue;
+                };
+                let entry = sizes.entry(id).or_insert((0, 0));
+                entry.0 = entry.0.max(extent.cx.0);
+                entry.1 = entry.1.max(extent.cy.0);
+            }
+            ShapeTreeChild::GroupShape(group) => collect_svg_display_sizes(&group.children, sizes),
+            _ => {}
+        }
+    }
+}
+
+/// The PNG an SVG image part is drawn from, `None` for any other image:
+/// at the size it is shown at when that is known, else at its own size.
+#[cfg(feature = "render")]
+fn svg_media_png(
+    bytes: &[u8],
+    display: Option<(i64, i64)>,
+) -> std::result::Result<Option<Vec<u8>>, String> {
+    if ImageFormat::sniff(bytes) != Some(ImageFormat::Svg) {
+        return Ok(None);
+    }
+    #[cfg(feature = "svg")]
+    {
+        let fonts = oxoffice_layout::bundled_fonts::bundled_font_data();
+        match display.filter(|(width, height)| *width > 0 && *height > 0) {
+            Some((width, height)) => {
+                let (width_px, height_px) = oxoffice_media::fallback_pixels(width, height);
+                oxoffice_media::rasterize_svg(bytes, width_px, height_px, &fonts)
+            }
+            None => oxoffice_media::rasterize_svg_declared(bytes, &fonts),
+        }
+        .map(Some)
+        .map_err(|error| error.to_string())
+    }
+    #[cfg(not(feature = "svg"))]
+    {
+        let _ = display;
+        Err("is an SVG, which this build does not draw".to_owned())
+    }
+}
+
 #[cfg(feature = "render")]
 fn render_compatible_media(
     bytes: &[u8],
     content_type: &str,
 ) -> std::result::Result<bool, &'static str> {
     let format = ImageFormat::sniff(bytes);
-    if let Some(format @ (ImageFormat::Png | ImageFormat::Jpeg)) = format
-        && !render_media_within_decode_bounds(bytes, format)?
-    {
-        return Err("could not be decoded");
-    }
     match oxoffice_pdf::classify_image_draw(bytes, content_type) {
         oxoffice_pdf::ImageDrawClass::UnsupportedFormat { kind: "emf" } => {
             return Err("uses unsupported image format emf");
@@ -5311,7 +5409,17 @@ fn render_compatible_media(
             return Err("uses unsupported image format wmf");
         }
         oxoffice_pdf::ImageDrawClass::CouldNotDecode => return Err("could not be decoded"),
-        oxoffice_pdf::ImageDrawClass::NotThisDecoder => return Ok(false),
+        oxoffice_pdf::ImageDrawClass::NotThisDecoder => {
+            // The format is named; the reasons are `'static` messages.
+            return Err(match format {
+                Some(ImageFormat::Svg) => "is an SVG with no PNG fallback, which is not drawn",
+                Some(ImageFormat::Gif) => "uses unsupported image format gif",
+                Some(ImageFormat::Bmp) => "uses unsupported image format bmp",
+                Some(ImageFormat::Tiff) => "uses unsupported image format tiff",
+                Some(ImageFormat::Webp) => "uses unsupported image format webp",
+                _ => "uses an unrecognised image format",
+            });
+        }
         oxoffice_pdf::ImageDrawClass::Drawn => {}
     }
     if format == Some(ImageFormat::Emf) {
@@ -5321,7 +5429,12 @@ fn render_compatible_media(
         return Err("could not be decoded");
     };
     if format == Some(ImageFormat::Jpeg) && (info.bit_depth != 8 || info.channels != 3) {
-        return Ok(false);
+        return Err("is a JPEG that is not 8-bit colour, which is not drawn");
+    }
+    // A picture of the size a deck rarely holds is drawn, not probed for
+    // invisibility (two page renders of its full size).
+    if (info.width_px as usize) * (info.height_px as usize) * 4 > oxoffice_pdf::MAX_DECODED_BYTES {
+        return Ok(true);
     }
     let width = f64::from(info.width_px);
     let height = f64::from(info.height_px);
@@ -5375,118 +5488,6 @@ fn render_compatible_media(
             .zip(oxoffice_pdf::render_page_to_rgba(&candidate, 0, 72.0))
             .is_some_and(|(baseline, candidate)| baseline != candidate)
     }))
-}
-
-#[cfg(feature = "render")]
-const MAX_RENDER_PREVIEW_BYTES: usize = 16 * 1024 * 1024;
-#[cfg(feature = "render")]
-const MAX_RENDER_PREVIEW_DECODED_BYTES: usize = 64 * 1024 * 1024;
-
-#[cfg(feature = "render")]
-fn render_media_within_decode_bounds(
-    bytes: &[u8],
-    format: ImageFormat,
-) -> std::result::Result<bool, &'static str> {
-    if bytes.len() > MAX_RENDER_PREVIEW_BYTES {
-        return Err("exceeds the 16 MiB encoded-image render limit");
-    }
-    let Some(info) = probe(bytes) else {
-        return Ok(false);
-    };
-    let Some(pixel_bytes) = usize::try_from(info.width_px)
-        .ok()
-        .and_then(|width| width.checked_mul(info.height_px as usize))
-        .and_then(|pixels| pixels.checked_mul(4))
-    else {
-        return Err("has dimensions that overflow the decoded-image size");
-    };
-    if pixel_bytes > MAX_RENDER_PREVIEW_DECODED_BYTES {
-        return Err("exceeds the 64 MiB decoded-image render limit");
-    }
-    if format != ImageFormat::Png {
-        return Ok(true);
-    }
-    let interlace = *bytes.get(28).ok_or("could not be decoded")?;
-    if interlace > 1 {
-        return Err("could not be decoded");
-    }
-    let expected = (|| {
-        let width = usize::try_from(info.width_px).ok()?;
-        let height = usize::try_from(info.height_px).ok()?;
-        let channels = usize::from(info.channels);
-        let passes: &[(usize, usize, usize, usize)] = match interlace {
-            0 => &[(0, 0, 1, 1)],
-            1 => &[
-                (0, 0, 8, 8),
-                (4, 0, 8, 8),
-                (0, 4, 4, 8),
-                (2, 0, 4, 4),
-                (0, 2, 2, 4),
-                (1, 0, 2, 2),
-                (0, 1, 1, 2),
-            ],
-            _ => return None,
-        };
-        passes.iter().try_fold(0usize, |total, &(x, y, dx, dy)| {
-            if width <= x || height <= y {
-                return Some(total);
-            }
-            let pass_width = (width - x).div_ceil(dx);
-            let pass_height = (height - y).div_ceil(dy);
-            total.checked_add(
-                pass_width
-                    .checked_mul(channels)?
-                    .checked_add(1)?
-                    .checked_mul(pass_height)?,
-            )
-        })
-    })();
-    let Some(expected) = expected else {
-        return Err("has dimensions that overflow the decoded-image size");
-    };
-    if expected > MAX_RENDER_PREVIEW_DECODED_BYTES {
-        return Err("exceeds the 64 MiB decoded-image render limit");
-    }
-    let mut idat = Vec::new();
-    let mut offset = 33usize;
-    while offset < bytes.len() {
-        let Some(length_bytes) = bytes.get(offset..offset.saturating_add(4)) else {
-            return Ok(false);
-        };
-        let length = u32::from_be_bytes(length_bytes.try_into().unwrap()) as usize;
-        let Some(kind_start) = offset.checked_add(4) else {
-            return Ok(false);
-        };
-        let Some(payload_start) = kind_start.checked_add(4) else {
-            return Ok(false);
-        };
-        let Some(payload_end) = payload_start.checked_add(length) else {
-            return Ok(false);
-        };
-        let Some(chunk_end) = payload_end.checked_add(4) else {
-            return Ok(false);
-        };
-        let (Some(kind), Some(payload), Some(_)) = (
-            bytes.get(kind_start..payload_start),
-            bytes.get(payload_start..payload_end),
-            bytes.get(payload_end..chunk_end),
-        ) else {
-            return Ok(false);
-        };
-        if kind == b"IDAT" {
-            if idat.len().saturating_add(payload.len()) > MAX_RENDER_PREVIEW_BYTES {
-                return Err("exceeds the 16 MiB encoded-image render limit");
-            }
-            idat.extend_from_slice(payload);
-        }
-        if kind == b"IEND" {
-            break;
-        }
-        offset = chunk_end;
-    }
-    Ok(!idat.is_empty()
-        && miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&idat, expected)
-            .is_ok_and(|decoded| decoded.len() >= expected))
 }
 
 #[cfg(feature = "render")]

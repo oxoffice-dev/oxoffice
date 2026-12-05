@@ -526,6 +526,37 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+impl Diagnostic {
+    /// The words that make a message say content is missing from the output.
+    pub const LEFT_OUT: &'static str = "left out of the render";
+
+    /// A note that content (a picture the renderer cannot draw) is missing
+    /// from the output. `subject` names it, `reason` says why:
+    /// `picture `Logo` (rId2) left out of the render: <reason>`. A strict
+    /// render fails on these and on no other note, such as a font
+    /// substitution.
+    pub fn left_out(subject: &str, reason: &str) -> Self {
+        Self {
+            message: format!("{subject} {}: {reason}", Self::LEFT_OUT),
+        }
+    }
+
+    /// Whether this note says content is missing from the output.
+    pub fn is_left_out(&self) -> bool {
+        self.message.contains(Self::LEFT_OUT)
+    }
+
+    /// Puts a left-out note at `place` (`slide 3`, `page 2`): `slide 3:
+    /// picture ...`. Any other note, and one already placed, is unchanged.
+    #[must_use]
+    pub fn at(mut self, place: &str) -> Self {
+        if self.is_left_out() && !self.message.starts_with(place) {
+            self.message = format!("{place}: {}", self.message);
+        }
+        self
+    }
+}
+
 /// An effect applied to a group.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]

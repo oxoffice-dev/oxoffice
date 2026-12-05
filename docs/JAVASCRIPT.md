@@ -58,6 +58,9 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   remembered in localStorage and applied by `site/theme.js`, a blocking script loaded first (an inline one is
   not allowed by the content security policy), so there is no flash. The check runs the flow under a dark
   system and with Light chosen, and asserts a token switched and the text keeps a contrast of 4.5.
+- The wasm crates leave the `svg` feature of `oxoffice-pptx` and `oxoffice-docx` off: an SVG
+  picture is refused with the format named, and an SVG-only picture is reported as left out of a
+  render. The size cost of resvg was not measured; turn the feature on there only after measuring.
 - CI builds the package, runs the smoke test against the CLI and the browser
   checks in four jobs (see [CI.md](CI.md)). A pull request runs them
   when its change touches a crate the bindings are built from (the list is

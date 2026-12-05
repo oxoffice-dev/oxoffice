@@ -4122,7 +4122,11 @@ impl<'a> Importer<'a> {
                     .map(|size| (Length::emu(size.width_emu), Length::emu(size.height_emu)))
             })
             .ok_or_else(|| odt_error(Some(&target), 0, "ODT image dimensions are unavailable"))?;
-        let relationship = self.document.embed_image(&bytes, &target);
+        let relationship = self.document.embed_image_sized(
+            &bytes,
+            &target,
+            Some((width.to_emu(), height.to_emu())),
+        );
         Ok(Some(InlinePiece::Image {
             relationship,
             width,
