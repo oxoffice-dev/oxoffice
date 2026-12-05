@@ -155,15 +155,19 @@ class CategorySeriesData:
 
     @property
     def name(self) -> str:
+        """The name of the series."""
+
         return self._name
 
     @property
     def values(self) -> Tuple[float, ...]:
+        """The values of the series, one ``float`` per category."""
+
         return self._values
 
     @property
     def number_format(self) -> Optional[str]:
-        """The series number format, or `None` to use the chart's."""
+        """The series number format, or ``None`` to use the chart's."""
 
         return self._number_format
 
@@ -182,10 +186,14 @@ class CategoryChartData:
 
     @property
     def number_format(self) -> str:
+        """The number format of the chart, ``"General"`` by default."""
+
         return self._number_format
 
     @property
     def categories(self) -> Tuple[str, ...]:
+        """The category labels, in order. Assign an iterable of ``str``, else ``TypeError``."""
+
         return tuple(self._categories)
 
     @categories.setter
@@ -222,20 +230,26 @@ class XySeriesData:
 
     @property
     def name(self) -> str:
+        """The name of the series."""
+
         return self._name
 
     @property
     def number_format(self) -> Optional[str]:
-        """The series number format, or `None` to use the chart's."""
+        """The series number format, or ``None`` to use the chart's."""
 
         return self._number_format
 
     @property
     def x_values(self) -> Tuple[float, ...]:
+        """The x values of the points, in the order they were added."""
+
         return tuple(x for x, _ in self._points)
 
     @property
     def y_values(self) -> Tuple[float, ...]:
+        """The y values of the points, in the order they were added."""
+
         return tuple(y for _, y in self._points)
 
     def add_data_point(self, x: float, y: float) -> None:
@@ -257,10 +271,12 @@ class XyChartData:
 
     @property
     def number_format(self) -> str:
+        """The number format of the chart, ``"General"`` by default."""
+
         return self._number_format
 
     def add_series(self, name: str, number_format: Optional[str] = None) -> XySeriesData:
-        """Append an empty series and return it for `add_data_point`."""
+        """Append an empty series and return it for ``add_data_point``."""
 
         series = XySeriesData(name, number_format)
         self._series.append(series)
