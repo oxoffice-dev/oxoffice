@@ -178,8 +178,9 @@ impl Document {
         owner: &str,
         image_data: &[u8],
         filename: &str,
+        display: Option<(i64, i64)>,
     ) -> Result<String> {
-        self.add_image_relationship_sized(owner, image_data, filename, None)
+        self.add_image_relationship_sized(owner, image_data, filename, display)
     }
 
     /// Adds an image relationship; `display` is the size (EMU) the picture is
@@ -249,7 +250,8 @@ impl Document {
             self.story_source_and_owner(story)?;
         }
         let owner = story.part_name.clone();
-        let relationship_id = self.add_image_relationship_checked(&owner, image_data, filename)?;
+        let relationship_id =
+            self.add_image_relationship_checked(&owner, image_data, filename, None)?;
         if owner == self.doc_part_name && story.kind != StoryKind::Body {
             self.identifiers
                 .register_nested_story_relationship(story, relationship_id.clone());
@@ -564,7 +566,7 @@ impl Document {
 impl Document {
     /// The relationship of the SVG beside the PNG fallback `relationship_id`
     /// of `owner`, for a picture an SVG was added as.
-    pub(super) fn svg_alternate(&self, owner: &str, relationship_id: &str) -> Option<String> {
+    pub(crate) fn svg_alternate(&self, owner: &str, relationship_id: &str) -> Option<String> {
         let svg = self
             .identifiers
             .svg_alternates
@@ -604,7 +606,7 @@ impl Document {
 
 /// The PNG an SVG picture shows: 192 dpi at the size it is shown at, or at
 /// its own size when none is given.
-fn svg_fallback_png(
+pub(super) fn svg_fallback_png(
     image_data: &[u8],
     filename: &str,
     display: Option<(i64, i64)>,

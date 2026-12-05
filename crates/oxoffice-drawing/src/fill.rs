@@ -694,6 +694,22 @@ impl Blip {
         true
     }
 
+    /// Drops the `svgBlip` extension, so the blip shows its own image alone.
+    /// Returns `false`, and changes nothing, when the blip has no SVG or its
+    /// extension list also holds extensions of other producers.
+    pub fn clear_svg_embed(&mut self) -> bool {
+        let holds_svg = |raw: &[u8]| String::from_utf8_lossy(raw).contains("svgBlip");
+        let alone = self.raw_children.iter().all(|raw| {
+            let text = String::from_utf8_lossy(raw);
+            !text.contains("svgBlip") || text.matches("<a:ext ").count() == 1
+        });
+        if !alone || self.svg_embed().is_none() {
+            return false;
+        }
+        self.raw_children.retain(|raw| !holds_svg(raw));
+        true
+    }
+
     fn from_start(start: &BytesStart<'_>) -> Self {
         Self {
             embed: get_attr(start, b"embed"),
@@ -1629,6 +1645,11 @@ mod tests {
         // One extension list only: a blip that has one is left as it is.
         assert!(!blip.set_svg_embed("rId10"));
         assert_eq!(blip.svg_embed().as_deref(), Some("rId9"));
+        // Dropped, the blip shows its own image alone and takes another.
+        assert!(blip.clear_svg_embed());
+        assert_eq!(blip.svg_embed(), None);
+        assert!(!blip.clear_svg_embed());
+        assert!(blip.set_svg_embed("rId11"));
     }
 
     /// A picture fill under `prefix`, bound to DrawingML above the fill,

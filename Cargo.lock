@@ -1334,6 +1334,7 @@ dependencies = [
  "oxoffice-layout",
  "oxoffice-media",
  "pdf-writer",
+ "png",
  "sha2",
  "subsetter",
  "tiff",

@@ -2,6 +2,7 @@
 is drawn from the PNG fallback written beside it."""
 
 import io
+import struct
 import zipfile
 
 import pytest
@@ -38,14 +39,17 @@ def test_a_deck_names_the_slide_and_picture_it_leaves_out():
 @pytest.mark.parametrize("package", ["pptx", "docx"])
 def test_an_svg_picture_is_saved_with_its_png_fallback_and_draws_without_a_note(package):
     if package == "pptx":
-        doc = deck_with((SVG, INCH, INCH))
+        doc = deck_with((SVG, 2 * INCH, INCH))
     else:
         doc = oxdocx.Document()
         doc.add_paragraph("Before the picture.")
-        doc.add_picture(SVG, "logo.svg", INCH, INCH)
+        doc.add_picture(SVG, "logo.svg", 2 * INCH, INCH)
     with zipfile.ZipFile(io.BytesIO(doc.to_bytes())) as archive:
         media = sorted(name for name in archive.namelist() if "/media/" in name)
         assert [name.rsplit(".", 1)[1] for name in media] == ["png", "svg"], media
         assert b"svgBlip" in archive.read("ppt/slides/slide1.xml" if package == "pptx" else "word/document.xml")
+        # The fallback is 192 dpi of the displayed 2 x 1 in, not the 40 x 20 the SVG declares.
+        png = archive.read(next(name for name in media if name.endswith(".png")))
+        assert struct.unpack(">II", png[16:24]) == (384, 192)
     _, notes = doc.to_pdf_with_diagnostics(bundled_fonts_only=True)
     assert not left_out(notes), notes

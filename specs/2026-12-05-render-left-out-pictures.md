@@ -40,11 +40,13 @@ AppleScript, files seen only there):
    size is over 64 MiB (four bytes a pixel) is inflated in 64 KiB pieces and
    averaged on the fly into a pixmap of the displayed size (300 dpi in a PDF,
    the transform's scale in a PNG render), with memory bounded by that
-   target plus a few rows. pptx's separate check is removed. What cannot be
-   bounded is reported as left out with that reason: an interlaced PNG over
-   the bound (Adam7 needs the whole grid), and a JPEG over 64 megapixels (the
-   JPEG decoder cannot stream; under that, the render decodes to RGB and
-   averages down).
+   target plus a few rows (an interlaced PNG is read row by row too, each
+   Adam7 pass averaged into the same grid, and 16-bit and 1/2/4-bit PNGs are
+   expanded to 8 bits as they are read). pptx's separate check is removed.
+   The limit applies only where pixels are decoded: a JPEG in a PDF is passed
+   through undecoded at any size. In a PNG render a JPEG over 64 megapixels
+   is not drawn (the decoder cannot stream); that is the limitation
+   `all-render-jpeg-over-64-megapixels`, linked to #906.
 2. **Left out is a note with a marker.** `Diagnostic` has over a hundred
    literal constructions, so it keeps its shape: a note about content left
    out carries `Diagnostic::LEFT_OUT` ("left out of the render") and is built
@@ -65,7 +67,8 @@ AppleScript, files seen only there):
    with the PNG's in the document so a save and an edit keep the pair. The
    fallback is 192 dpi of the displayed size (what Word wrote), longest side
    capped at 4096 px, at least 1 px: an SVG shown at 1 in is 192 px, a poster
-   is bounded at 4096. It is drawn by resvg (`=0.48.1`, `text` and
+   is bounded at 4096. This holds on every route, Rust and Python, body,
+   header, footer, watermark, page background and mail merge of docx. It is drawn by resvg (`=0.48.1`, `text` and
    `raster-images` only), with the bundled fonts, no system fonts, and no file
    read from the SVG. The size of the picture, when not given, comes from the
    SVG (96 CSS pixels to the inch).
@@ -78,11 +81,14 @@ AppleScript, files seen only there):
    explicitly on in the CLI and Python crates). The wasm crates leave it off,
    so the JavaScript package does not grow; its SVG pictures are refused with
    the format named. Not measured. The resvg tree was already in `Cargo.lock`.
-7. Not done here: replacing the image of an existing SVG picture, a picture
-   placeholder or a picture fill with an SVG (refused with the format named),
-   SVG in headers, footers, mail merge and the page background of docx (they
-   get the PNG fallback, not the `svgBlip`), `validate` reporting an
-   undrawable picture, and a vector SVG in the PDF.
+7. **Replacing the image of an SVG picture** (docx `replace_image`, pptx
+   `replace_picture_image`): given an SVG, a new PNG fallback and a new SVG
+   are written and the old pair goes; given a raster, the `svgBlip` is
+   dropped and the SVG part with it when nothing else references it.
+   `set_picture_fill` and `fill_picture_placeholder` refuse an SVG with the
+   format named, in both formats.
+8. Not done here: SVG in a picture fill or placeholder, `validate` reporting
+   an undrawable picture, and a vector SVG in the PDF.
 
 ## Plan
 

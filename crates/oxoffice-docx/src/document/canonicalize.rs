@@ -38,7 +38,17 @@ impl Document {
         }
         let mut result = Ok(());
         let main_part = self.doc_part_name.clone();
-        let svg_alternates = self.identifiers.svg_alternates.0.clone();
+        // The pairings that still hold: both relationships exist.
+        let svg_alternates: std::collections::HashMap<(String, String), String> = self
+            .identifiers
+            .svg_alternates
+            .0
+            .keys()
+            .filter_map(|(owner, png)| {
+                let svg = self.svg_alternate(owner, png)?;
+                Some(((owner.clone(), png.clone()), svg))
+            })
+            .collect();
         let identifiers = &mut self.identifiers;
         visit_authored_drawings_mut(&mut self.document.body.content, &mut |drawing| {
             if let Some(inline) = &mut drawing.inline

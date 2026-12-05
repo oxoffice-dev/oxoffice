@@ -1373,7 +1373,12 @@ fn decode_jpeg_pixmap(
         return Pixmap::from_vec(rgba, size);
     }
     // Too large for four bytes a pixel: decoded as RGB (three) and averaged
-    // down to the size it is shown at.
+    // down to the size it is shown at. The decoder reads the whole image, so
+    // a JPEG over MAX_JPEG_PIXELS is not decoded (a listed limitation); a
+    // PDF carries it as it is.
+    if (source_width as u64) * (source_height as u64) > crate::image::MAX_JPEG_PIXELS {
+        return None;
+    }
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
     let rgb = decoder.decode().ok()?;

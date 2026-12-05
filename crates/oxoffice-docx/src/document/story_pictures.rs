@@ -84,6 +84,7 @@ impl Document {
             position.location.story.part_name(),
             image_data,
             image_filename,
+            Some((options.width.to_emu(), options.height.to_emu())),
         )?;
         let drawing_id = candidate.identifiers.reserve_drawing_id()?;
         let drawing = candidate.picture_drawing_in(
@@ -354,8 +355,12 @@ impl Document {
                 direct_items.len(),
             ),
         };
-        let relationship_id =
-            candidate.add_image_relationship_checked(&part_name, image_data, image_filename)?;
+        let relationship_id = candidate.add_image_relationship_checked(
+            &part_name,
+            image_data,
+            image_filename,
+            Some((options.width.to_emu(), options.height.to_emu())),
+        )?;
         let drawing_id = candidate.identifiers.reserve_drawing_id()?;
 
         let drawing =
@@ -461,8 +466,12 @@ impl Document {
         candidate.flush_to_package()?;
         candidate.story_source_and_owner(story)?;
         let owner = story.part_name.clone();
-        let relationship_id =
-            candidate.add_image_relationship_checked(&owner, image_data, image_filename)?;
+        let relationship_id = candidate.add_image_relationship_checked(
+            &owner,
+            image_data,
+            image_filename,
+            Some((options.width.to_emu(), options.height.to_emu())),
+        )?;
         let drawing_id = candidate.identifiers.reserve_drawing_id()?;
         let drawing = candidate.picture_drawing_in(&owner, &relationship_id, drawing_id, &options);
         let mut paragraph = CT_P::new();
@@ -1177,7 +1186,7 @@ impl Document {
 
     /// How many internal relationships of the package, its own included,
     /// name `part`: a compare per relationship, never a part read.
-    fn internal_references_to(&self, part: &str) -> usize {
+    pub(super) fn internal_references_to(&self, part: &str) -> usize {
         std::iter::once(("/", &self.package.package_rels))
             .chain(
                 self.package

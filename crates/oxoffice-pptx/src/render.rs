@@ -5100,6 +5100,10 @@ fn render_part_resources(
     let mut hyperlinks = HashMap::new();
     let mut charts = HashMap::new();
     let diagrams = render_part_diagram_resources(package, source_part, shape_tree);
+    // The largest size each SVG picture of the part is shown at, so an SVG
+    // with no PNG beside it is drawn at that size and not at its own.
+    let mut svg_display = HashMap::new();
+    collect_svg_display_sizes(shape_tree, &mut svg_display);
     let Some(relationships) = package.get_part_rels(source_part) else {
         return Ok(RenderPartResources {
             media_ids,
@@ -5149,7 +5153,7 @@ fn render_part_resources(
         // A picture of the master or the layout is met again on every slide
         // that uses them: check each part once per preparation.
         // An SVG is drawn from the PNG it rasterizes to, at twice its size.
-        let svg_png = match svg_media_png(bytes) {
+        let svg_png = match svg_media_png(bytes, svg_display.get(&relationship.id).copied()) {
             Ok(png) => png,
             Err(message) => {
                 media_failures.insert(relationship.id.clone(), message);
@@ -5160,12 +5164,17 @@ fn render_part_resources(
             Some(png) => (png, "image/png".to_owned()),
             None => (bytes, content_type),
         };
-        let check = match media_checks.get(&target) {
+        // An SVG is drawn at the size it is shown at: one check for each.
+        let check_key = match (svg_png.is_some(), svg_display.get(&relationship.id)) {
+            (true, Some((width, height))) => format!("{target}@{width}x{height}"),
+            _ => target.clone(),
+        };
+        let check = match media_checks.get(&check_key) {
             Some(check) => *check,
             None => {
                 let check = render_compatible_media(bytes, &content_type)
                     .map(|drawn| drawn.then(|| MediaId::from_bytes(bytes)));
-                media_checks.insert(target.clone(), check);
+                media_checks.insert(check_key, check);
                 check
             }
         };
@@ -5268,21 +5277,70 @@ fn diagram_part_result<T>(part: DiagramPart<T>) -> std::result::Result<Box<T>, S
     }
 }
 
-/// The PNG an SVG image part is drawn from, `None` for any other image.
+/// The size in EMU of the largest picture of `shape_tree` for each
+/// relationship that carries an SVG, as the pictures' own frames give it.
 #[cfg(feature = "render")]
-fn svg_media_png(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, String> {
+fn collect_svg_display_sizes(
+    shape_tree: &[ShapeTreeChild],
+    sizes: &mut HashMap<String, (i64, i64)>,
+) {
+    for child in shape_tree {
+        match child {
+            ShapeTreeChild::Picture(picture) => {
+                let Some(blip) = picture
+                    .blip_fill
+                    .as_ref()
+                    .and_then(|fill| fill.blip.as_ref())
+                else {
+                    continue;
+                };
+                let Some(id) = blip.svg_embed().or_else(|| blip.embed.clone()) else {
+                    continue;
+                };
+                let Some(extent) = picture
+                    .shape_properties
+                    .transform
+                    .as_ref()
+                    .and_then(|transform| transform.extent.as_ref())
+                else {
+                    continue;
+                };
+                let entry = sizes.entry(id).or_insert((0, 0));
+                entry.0 = entry.0.max(extent.cx.0);
+                entry.1 = entry.1.max(extent.cy.0);
+            }
+            ShapeTreeChild::GroupShape(group) => collect_svg_display_sizes(&group.children, sizes),
+            _ => {}
+        }
+    }
+}
+
+/// The PNG an SVG image part is drawn from, `None` for any other image:
+/// at the size it is shown at when that is known, else at its own size.
+#[cfg(feature = "render")]
+fn svg_media_png(
+    bytes: &[u8],
+    display: Option<(i64, i64)>,
+) -> std::result::Result<Option<Vec<u8>>, String> {
     if ImageFormat::sniff(bytes) != Some(ImageFormat::Svg) {
         return Ok(None);
     }
     #[cfg(feature = "svg")]
     {
         let fonts = oxoffice_layout::bundled_fonts::bundled_font_data();
-        oxoffice_media::rasterize_svg_declared(bytes, &fonts)
-            .map(Some)
-            .map_err(|error| error.to_string())
+        match display.filter(|(width, height)| *width > 0 && *height > 0) {
+            Some((width, height)) => {
+                let (width_px, height_px) = oxoffice_media::fallback_pixels(width, height);
+                oxoffice_media::rasterize_svg(bytes, width_px, height_px, &fonts)
+            }
+            None => oxoffice_media::rasterize_svg_declared(bytes, &fonts),
+        }
+        .map(Some)
+        .map_err(|error| error.to_string())
     }
     #[cfg(not(feature = "svg"))]
     {
+        let _ = display;
         Err("is an SVG, which this build does not draw".to_owned())
     }
 }
@@ -5301,7 +5359,6 @@ fn render_compatible_media(
             return Err("uses unsupported image format wmf");
         }
         oxoffice_pdf::ImageDrawClass::CouldNotDecode => return Err("could not be decoded"),
-        oxoffice_pdf::ImageDrawClass::TooLarge => return Err(oxoffice_pdf::TOO_LARGE_REASON),
         oxoffice_pdf::ImageDrawClass::NotThisDecoder => {
             // The format is named; the reasons are `'static` messages.
             return Err(match format {

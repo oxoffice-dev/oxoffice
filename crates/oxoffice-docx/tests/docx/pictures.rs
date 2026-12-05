@@ -2758,6 +2758,10 @@ fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
     let (pdf, notes) = render_notes(&doc);
     assert!(notes.is_empty(), "{notes:?}");
     assert!(has_image(&pdf));
+    // Drawn at the size it is shown (one inch, 192 dpi), not the 2 px the SVG declares.
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].pixels, (192, 192), "{:?}", pictures[0].pixels);
 }
 
 #[test]
@@ -2775,22 +2779,180 @@ fn a_picture_the_render_cannot_decode_is_named_with_its_page_and_why() {
     let doc = reopen(&mut doc);
     let (_, notes) = render_notes(&doc);
     assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].starts_with("page 1: picture (rId"), "{}", notes[0]);
+    assert!(
+        notes[0].starts_with("page 1: picture `Picture` (rId"),
+        "{}",
+        notes[0]
+    );
     assert!(notes[0].contains("left out of the render"), "{}", notes[0]);
 }
 
+/// Every PNG under `word/media` as (width, height), and how many SVG parts
+/// the saved `doc` holds and how many relationships point at one.
+fn media_audit(doc: &mut Document) -> (Vec<(u32, u32)>, usize, usize) {
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let entries = package.zip_entries().unwrap();
+    let mut pngs = Vec::new();
+    let mut svg_parts = 0;
+    let mut svg_rels = 0;
+    for (name, data) in &entries {
+        if name.starts_with("word/media/") && name.ends_with(".png") {
+            let side = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+            pngs.push((side(16), side(20)));
+        } else if name.starts_with("word/media/") && name.ends_with(".svg") {
+            svg_parts += 1;
+        } else if name.ends_with(".rels") {
+            svg_rels += String::from_utf8_lossy(data).matches(".svg\"").count();
+        }
+    }
+    (pngs, svg_parts, svg_rels)
+}
+
+/// An SVG added through any route is written in the full form: a PNG fallback
+/// at 192 dpi of the displayed size, an SVG part that a relationship reaches.
 #[test]
-fn a_png_over_the_decode_limit_is_drawn_downsampled() {
-    // 4100 x 4100 pixels are 64.1 MiB at four bytes a pixel, over the limit.
+fn an_svg_added_anywhere_gets_a_fallback_at_its_displayed_size() {
+    let wide = Length::emu(2 * EMU_PER_INCH);
+    let high = Length::emu(EMU_PER_INCH);
+    type Route = (&'static str, fn(&mut Document, Length, Length), (u32, u32));
+    let routes: [Route; 4] = [
+        (
+            "body",
+            |doc, w, h| {
+                doc.add_picture(SVG, "a.svg", w, h);
+            },
+            (384, 192),
+        ),
+        (
+            "header",
+            |doc, w, h| doc.set_header_image(SVG, "a.svg", w, h),
+            (384, 192),
+        ),
+        (
+            "watermark",
+            |doc, w, h| {
+                doc.set_drawingml_image_watermark_for(
+                    0,
+                    HdrFtrType::Default,
+                    SVG,
+                    "a.svg",
+                    ImageWatermarkOptions {
+                        width: w,
+                        height: h,
+                        rotation_degrees: 0.0,
+                        opacity: 1.0,
+                    },
+                )
+                .unwrap();
+            },
+            (384, 192),
+        ),
+        (
+            "background",
+            |doc, _, _| {
+                doc.add_background_image(SVG, "a.svg");
+            },
+            // Letter paper, 8.5 x 11 in.
+            (1632, 2112),
+        ),
+    ];
+    for (route, add, size) in routes {
+        let mut doc = Document::new();
+        add(&mut doc, wide, high);
+        let mut doc = reopen(&mut doc);
+        let (pngs, svg_parts, svg_rels) = media_audit(&mut doc);
+        assert_eq!(pngs, vec![size], "{route}");
+        assert_eq!((svg_parts, svg_rels), (1, 1), "{route}");
+    }
+}
+
+/// Replacing the picture of an SVG picture keeps the pair whole or drops it.
+#[test]
+fn replacing_an_svg_picture_writes_a_new_pair_or_drops_the_svg() {
+    let other_svg: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="blue"/></svg>"#;
+    let rel_of_png = |doc: &mut Document| {
+        let body = saved_part(doc, "/word/document.xml");
+        let at = body.find("r:embed=\"").unwrap() + 9;
+        body[at..body[at..].find('"').unwrap() + at].to_string()
+    };
+    for (replacement, svg_kept) in [(other_svg, true), (&png(4, 4, 90)[..], false)] {
+        let mut doc = Document::new();
+        doc.add_picture(
+            SVG,
+            "a.svg",
+            Length::emu(2 * EMU_PER_INCH),
+            Length::emu(EMU_PER_INCH),
+        );
+        let mut doc = reopen(&mut doc);
+        let rel = rel_of_png(&mut doc);
+        doc.replace_image(&rel, replacement).unwrap();
+        let mut doc = reopen(&mut doc);
+        let body = saved_part(&mut doc, "/word/document.xml");
+        assert_eq!(body.contains("svgBlip"), svg_kept, "{body}");
+        let (_, svg_parts, svg_rels) = media_audit(&mut doc);
+        assert_eq!(
+            (svg_parts, svg_rels),
+            (svg_kept as usize, svg_kept as usize)
+        );
+        if svg_kept {
+            let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+            let held = package
+                .zip_entries()
+                .unwrap()
+                .into_iter()
+                .find(|(name, _)| name.ends_with(".svg"))
+                .unwrap();
+            assert_eq!(&held.1[..], other_svg);
+        }
+        let (_, notes) = render_notes(&doc);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}
+
+/// A grey PNG, `side` pixels square, black on its left half and white on its right.
+fn halves_png(side: u32) -> Vec<u8> {
+    let mut data = png(side, side, 0);
+    // The rows of `png` are all one grey: rebuild the IDAT with two.
+    let mut rows = Vec::new();
+    for _ in 0..side {
+        rows.push(0);
+        rows.extend((0..side).map(|x| if x < side / 2 { 0 } else { 255 }));
+    }
+    let idat = data.windows(4).position(|w| w == b"IDAT").unwrap() - 4;
+    let old = u32::from_be_bytes(data[idat..idat + 4].try_into().unwrap()) as usize;
+    let mut chunk = Vec::new();
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+    chunk.extend(u32::try_from(compressed.len()).unwrap().to_be_bytes());
+    chunk.extend(b"IDAT");
+    chunk.extend(&compressed);
+    chunk.extend(crc32(&chunk[4..]).to_be_bytes());
+    data.splice(idat..idat + old + 12, chunk);
+    data
+}
+
+#[test]
+fn a_png_over_the_decode_limit_is_drawn_at_the_size_it_is_shown_in_both_outputs() {
+    // 4100 x 4100 pixels are 64.1 MiB at four bytes a pixel, over the limit;
+    // the picture is one inch square: black on its left, white on its right.
     let mut doc = Document::new();
     doc.add_picture(
-        &png(4100, 4100, 128),
+        &halves_png(4100),
         "big.png",
         Length::emu(EMU_PER_INCH),
         Length::emu(EMU_PER_INCH),
     );
     let doc = reopen(&mut doc);
-    let (pdf, notes) = render_notes(&doc);
-    assert!(notes.is_empty(), "{notes:?}");
-    assert!(has_image(&pdf));
+    let pdf = doc.to_pdf_deterministic().unwrap();
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    // 300 dpi of one inch, not one pixel and not the 4100 stored.
+    assert_eq!(pictures[0].pixels, (300, 300));
+    assert_eq!((pictures[0].data[0], pictures[0].data[299]), (0, 255));
+    // A page image at 72 dpi: the picture is the inch under the 1 inch margins.
+    let layout = doc.layout_deterministic().unwrap();
+    let page = oxoffice_pdf::render_page_to_png(&layout.layout, 0, 72.0).unwrap();
+    let pixels = oxoffice_render_test::fingerprint::Pixels::decode(&page);
+    let at = |x: u32, y: u32| pixels.rgba[((y * pixels.width + x) * 4) as usize];
+    assert!(at(85, 110) < 40, "left of the picture: {}", at(85, 110));
+    assert!(at(130, 110) > 215, "right of the picture: {}", at(130, 110));
 }

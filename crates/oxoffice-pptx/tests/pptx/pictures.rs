@@ -501,7 +501,10 @@ fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
     package.set_part(slide, xml.into_bytes());
     let (pdf, notes) = left_out(&deck_of(&package));
     assert!(notes.is_empty(), "{notes:?}");
-    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+    // Drawn at the size it is shown (one inch at 192 dpi), not the 2 px declared.
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].pixels, (192, 192), "{:?}", pictures[0].pixels);
 }
 
 #[test]
@@ -525,12 +528,30 @@ fn a_picture_the_render_leaves_out_is_named_with_its_slide_and_why() {
 }
 
 #[test]
-fn a_png_over_the_decode_limit_is_drawn_downsampled() {
-    // 4100 x 4100 RGBA is 64.1 MiB decoded, just over the limit.
+fn a_png_over_the_decode_limit_is_drawn_at_the_size_it_is_shown_in_both_outputs() {
+    // 4100 x 4100 RGBA is 64.1 MiB decoded, just over the limit; the picture
+    // is one inch square: red on its left half, blue on its right.
+    let side = 4100u32;
+    let mut pixmap = tiny_skia::Pixmap::new(side, side).unwrap();
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(255, 0, 0, 255);
+    pixmap.fill_rect(
+        tiny_skia::Rect::from_xywh(0.0, 0.0, side as f32 / 2.0, side as f32).unwrap(),
+        &paint,
+        tiny_skia::Transform::identity(),
+        None,
+    );
+    paint.set_color_rgba8(0, 0, 255, 255);
+    pixmap.fill_rect(
+        tiny_skia::Rect::from_xywh(side as f32 / 2.0, 0.0, side as f32 / 2.0, side as f32).unwrap(),
+        &paint,
+        tiny_skia::Transform::identity(),
+        None,
+    );
     let mut prs = blank_deck(1);
     prs.add_picture(
         0,
-        &png(4100, 4100, [10, 120, 200]),
+        &pixmap.encode_png().unwrap(),
         "big.png",
         Emu(0),
         Emu(0),
@@ -538,9 +559,30 @@ fn a_png_over_the_decode_limit_is_drawn_downsampled() {
         Some(Emu(INCH)),
     )
     .unwrap();
-    let (pdf, notes) = left_out(&prs);
-    assert!(notes.is_empty(), "{notes:?}");
-    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+    let options = oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true);
+    let (pdf, notes) = prs.to_pdf_with_diagnostics(&[], options).unwrap();
+    assert!(notes.iter().all(|note| !note.is_left_out()), "{notes:?}");
+    let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+    assert_eq!(pictures.len(), 1);
+    // 300 dpi of one inch, not one pixel and not the 4100 stored.
+    assert_eq!(pictures[0].pixels, (300, 300));
+    assert_eq!(&pictures[0].data[..3], &[255, 0, 0]);
+    assert_eq!(&pictures[0].data[299 * 3..300 * 3], &[0, 0, 255]);
+    // A slide image at 72 dpi: the picture is the first inch.
+    let (png, _) = prs
+        .render_slide_to_png_with_diagnostics(0, 72.0, &[], options)
+        .unwrap();
+    let pixels = oxoffice_render_test::fingerprint::Pixels::decode(&png.unwrap());
+    let at = |x: u32, y: u32| {
+        let index = ((y * pixels.width + x) * 4) as usize;
+        [
+            pixels.rgba[index],
+            pixels.rgba[index + 1],
+            pixels.rgba[index + 2],
+        ]
+    };
+    assert_eq!(at(10, 36), [255, 0, 0]);
+    assert_eq!(at(62, 36), [0, 0, 255]);
 }
 
 #[test]
@@ -558,16 +600,38 @@ fn an_svg_picture_saved_by_powerpoint_reads_as_its_png_and_keeps_its_svg() {
 }
 
 #[test]
-fn an_svg_picture_refuses_a_new_image_and_takes_both_its_images_when_removed() {
-    let mut prs = svg_picture_deck(&png(2, 2, [255, 0, 0]));
-    let before = prs.to_bytes().unwrap();
-    // Replacing only the fallback would leave PowerPoint showing the SVG.
-    let error = prs
-        .replace_picture_image(0, 40, &png(2, 2, [0, 0, 255]))
-        .unwrap_err();
-    assert!(error.to_string().contains("second image"), "{error}");
-    assert_eq!(prs.to_bytes().unwrap(), before);
+fn replacing_the_image_of_an_svg_picture_replaces_the_svg_too() {
+    let blue = png(2, 2, [0, 0, 255]);
+    let new_svg: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="blue"/></svg>"#;
+    // (new image, whether the picture keeps an svgBlip, media parts left)
+    let cases: [(&[u8], bool, usize); 2] = [(&blue, false, 1), (new_svg, true, 2)];
+    for (image, keeps_svg, media) in cases {
+        let mut prs = svg_picture_deck(&png(2, 2, [255, 0, 0]));
+        prs.replace_picture_image(0, 40, image).unwrap();
+        let prs = reopen(&prs);
+        assert!(prs.validate().is_empty(), "{:?}", prs.validate());
+        let picture = prs.slide(0).unwrap().shape(0).unwrap();
+        let xml = String::from_utf8(picture.xml().unwrap()).unwrap();
+        assert_eq!(xml.contains("svgBlip"), keeps_svg, "{xml}");
+        let stored = stored_media(&prs);
+        assert_eq!(stored.len(), media, "the old images are gone");
+        assert!(
+            stored.iter().all(|bytes| bytes.as_slice() != SVG),
+            "the old SVG is gone"
+        );
+        assert!(
+            stored
+                .iter()
+                .any(|bytes| bytes.as_slice() == image || keeps_svg)
+        );
+        let (_, notes) = left_out(&prs);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}
 
+#[test]
+fn an_svg_picture_takes_both_its_images_when_removed() {
+    let mut prs = svg_picture_deck(&png(2, 2, [255, 0, 0]));
     prs.remove_shape(0, 0).unwrap();
     let prs = reopen(&prs);
     assert!(prs.validate().is_empty(), "{:?}", prs.validate());

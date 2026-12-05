@@ -496,7 +496,21 @@ impl Workbook {
             .into_iter()
             .map(|message| Diagnostic { message })
             .collect();
-        let undrawn = oxoffice_pdf::undrawn_image_diagnostics(&result);
+        // Each picture is named as the drawing names it.
+        let mut names = std::collections::HashMap::new();
+        for sheet in &input.sheets {
+            for drawing in &sheet.drawings {
+                if let oxoffice_xlsx_layout::DrawingContent::Picture { data, .. } = &drawing.content
+                    && !drawing.anchor.name.is_empty()
+                {
+                    names
+                        .entry(oxoffice_layout::MediaId::from_bytes(data))
+                        .or_insert_with(|| drawing.anchor.name.clone());
+                }
+            }
+        }
+        let undrawn =
+            oxoffice_pdf::undrawn_image_diagnostics_named(&result, &|id| names.get(&id).cloned());
         result.diagnostics.extend(undrawn);
         Ok(result)
     }

@@ -176,6 +176,7 @@ impl Document {
                     &part_name,
                     image_data,
                     image_filename,
+                    Some((options.width.to_emu(), options.height.to_emu())),
                 )?;
                 let drawing_id = document.identifiers.reserve_drawing_id()?;
                 let drawing =
@@ -614,6 +615,7 @@ impl Document {
                     &part_name,
                     image_data,
                     image_filename,
+                    Some((options.width.to_emu(), options.height.to_emu())),
                 )?;
                 let drawing_id = document.identifiers.reserve_drawing_id()?;
                 let drawing =

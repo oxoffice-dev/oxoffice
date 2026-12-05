@@ -709,7 +709,10 @@ impl Document {
                 "watermark image geometry or opacity is invalid".into(),
             ));
         }
-        if oxoffice_media::probe(image_data).is_none() {
+        if oxoffice_media::probe(image_data).is_none()
+            && oxoffice_media::ImageFormat::sniff(image_data)
+                != Some(oxoffice_media::ImageFormat::Svg)
+        {
             return Err(Error::Other("watermark image bytes are unsupported".into()));
         }
         if self.header_footer_stories_hold_comment_markers() {
@@ -815,13 +818,18 @@ impl Document {
                 &without_owner,
             )?;
         }
-        let relationship =
-            self.add_image_relationship_checked(&story.part_name, image_data, image_filename)?;
+        let relationship = self.add_image_relationship_checked(
+            &story.part_name,
+            image_data,
+            image_filename,
+            Some((options.width.to_emu(), options.height.to_emu())),
+        )?;
         let mut anchor = CT_Anchor::background(
             &relationship,
             options.width.to_emu(),
             options.height.to_emu(),
         );
+        anchor.svg_embed_id = self.svg_alternate(&story.part_name, &relationship);
         anchor.doc_pr_id = id;
         anchor.name = Some("RDOCX DrawingML Watermark".into());
         anchor.description = None;
@@ -832,20 +840,28 @@ impl Document {
         let mut drawing =
             String::from_utf8(writer.into_inner()).map_err(|e| Error::Other(e.to_string()))?;
         drawing = drawing.replacen("<w:drawing>", "<w:drawing xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">", 1);
-        let blip = format!("<a:blip r:embed=\"{relationship}\"/>");
         let alpha = (options.opacity * 100_000.0).round() as u32;
-        if !drawing.contains(&blip) || !drawing.contains("<a:xfrm>") {
+        let effect = format!("<a:alphaModFix amt=\"{alpha}\"/>");
+        // A plain blip is self-closing; an SVG one holds its extension list,
+        // which the effect has to precede.
+        let open = format!("<a:blip r:embed=\"{relationship}\"");
+        let blip_at = drawing.find(&open);
+        let shape_ok = blip_at.is_some() && drawing.contains("<a:xfrm>");
+        let Some(blip_at) = blip_at.filter(|_| shape_ok) else {
+            return Err(Error::Other(
+                "watermark image writer shape is unsupported".into(),
+            ));
+        };
+        let tag_end = blip_at + open.len();
+        if drawing[tag_end..].starts_with("/>") {
+            drawing.replace_range(tag_end..tag_end + 2, &format!(">{effect}</a:blip>"));
+        } else if drawing[tag_end..].starts_with('>') {
+            drawing.insert_str(tag_end + 1, &effect);
+        } else {
             return Err(Error::Other(
                 "watermark image writer shape is unsupported".into(),
             ));
         }
-        drawing = drawing.replacen(
-            &blip,
-            &format!(
-                "<a:blip r:embed=\"{relationship}\"><a:alphaModFix amt=\"{alpha}\"/></a:blip>"
-            ),
-            1,
-        );
         let rotation = (options.rotation_degrees.rem_euclid(360.0) * 60_000.0).round() as i32;
         drawing = drawing.replacen("<a:xfrm>", &format!("<a:xfrm rot=\"{rotation}\">"), 1);
         let checksum = structural_fingerprint(drawing.as_bytes())?;
@@ -1962,7 +1978,12 @@ impl Document {
         self.clear_authored_story_relationships(&part_name);
 
         let img_rel_id = self
-            .add_image_relationship_checked(&part_name, image_data, image_filename)
+            .add_image_relationship_checked(
+                &part_name,
+                image_data,
+                image_filename,
+                Some((width.to_emu(), height.to_emu())),
+            )
             .map_err(|error| {
                 Error::Other(format!(
                     "header or footer image relationship allocation failed: {error}"
@@ -1970,6 +1991,7 @@ impl Document {
             })?;
 
         let mut inline = CT_Inline::new(&img_rel_id, width.to_emu(), height.to_emu());
+        inline.svg_embed_id = self.svg_alternate(&part_name, &img_rel_id);
         inline.doc_pr_id = self.identifiers.reserve_drawing_id()?;
         let run = CT_R {
             alt_drawings: Vec::new(),

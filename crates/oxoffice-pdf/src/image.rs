@@ -23,15 +23,10 @@ pub(crate) struct DecodedImage {
 pub const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
 
 /// The most pixels of a JPEG decoded for a raster page (RGB, three bytes
-/// each, 192 MiB): above it the JPEG cannot be decoded within bounds. A PDF
-/// carries a JPEG as it is and has no such limit but this one, for the two
-/// outputs to agree.
+/// each, 192 MiB): above it the raster render leaves the JPEG out (a listed
+/// limitation). A PDF carries a JPEG as it is, decodes nothing and has no
+/// such limit.
 pub const MAX_JPEG_PIXELS: u64 = 64 * 1024 * 1024;
-
-/// Why a picture past the decode bounds is not drawn.
-pub const TOO_LARGE_REASON: &str = "is too large to decode within bounds (an interlaced PNG over \
-     64 MiB decoded, or a JPEG over 64 megapixels); save it without interlacing or at a lower \
-     resolution";
 
 /// Why image bytes no decoder here draws are left out: the format named when
 /// it is one that is known.
@@ -54,13 +49,8 @@ pub struct ImageTarget {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImageDrawClass {
     Drawn,
-    UnsupportedFormat {
-        kind: &'static str,
-    },
+    UnsupportedFormat { kind: &'static str },
     CouldNotDecode,
-    /// Too large to decode within the decoded-image bounds: an interlaced PNG
-    /// above [`MAX_DECODED_BYTES`], a JPEG above [`MAX_JPEG_PIXELS`].
-    TooLarge,
     NotThisDecoder,
 }
 
@@ -68,7 +58,6 @@ pub enum ImageDrawClass {
 pub fn classify_image_draw(data: &[u8], content_type: &str) -> ImageDrawClass {
     use ImageDrawClass::*;
     match ImageFormat::sniff(data) {
-        Some(ImageFormat::Png | ImageFormat::Jpeg) if exceeds_decode_bounds(data) => TooLarge,
         Some(ImageFormat::Png | ImageFormat::Jpeg) => {
             // An oversized PNG is averaged down to one pixel: the whole stream
             // is read and checked, one row in memory.
@@ -99,21 +88,6 @@ pub fn classify_image_draw(data: &[u8], content_type: &str) -> ImageDrawClass {
     }
 }
 
-/// Whether the image is past what any decode path takes: see
-/// [`ImageDrawClass::TooLarge`].
-fn exceeds_decode_bounds(data: &[u8]) -> bool {
-    let Some(info) = probe(data) else {
-        return false;
-    };
-    let pixels = u64::from(info.width_px) * u64::from(info.height_px);
-    match info.format {
-        ImageFormat::Jpeg => pixels > MAX_JPEG_PIXELS,
-        // The interlace byte of IHDR.
-        ImageFormat::Png => pixels * 4 > MAX_DECODED_BYTES as u64 && data.get(28) != Some(&0),
-        _ => false,
-    }
-}
-
 /// Decode image bytes into a format suitable for PDF embedding.
 ///
 /// JPEG images are passed through directly (the PDF viewer decodes them).
@@ -139,7 +113,7 @@ pub(crate) fn decode_image(
 
 fn decode_jpeg(data: &[u8]) -> Option<DecodedImage> {
     let info = probe(data)?;
-    if info.format != ImageFormat::Jpeg || exceeds_decode_bounds(data) {
+    if info.format != ImageFormat::Jpeg {
         return None;
     }
 
@@ -223,10 +197,14 @@ fn decode_png(data: &[u8], target: Option<ImageTarget>) -> Option<DecodedImage> 
     if width == 0
         || height == 0
         || idat_chunks.iter().all(|chunk| chunk.is_empty())
-        || bit_depth != 8
         || interlace > 1
     {
         return None;
+    }
+    // 16-bit and 1, 2 and 4-bit images are read by the `png` crate, which
+    // scales them to 8 bits.
+    if bit_depth != 8 {
+        return decode_png_expanded(data, target);
     }
 
     // Unfilter the scanlines
@@ -274,7 +252,7 @@ fn decode_png(data: &[u8], target: Option<ImageTarget>) -> Option<DecodedImage> 
     // allows: a stream that inflates further is not read further.
     if width_usize.checked_mul(height_usize)?.checked_mul(4)? > MAX_DECODED_BYTES {
         if interlace != 0 {
-            return None;
+            return decode_png_expanded(data, target);
         }
         return decode_png_downsampled(
             &idat_chunks,
@@ -1699,6 +1677,174 @@ fn decode_png_downsampled(
     })
 }
 
+/// The most output pixels of an oversized PNG read by [`decode_png_expanded`],
+/// whose accumulator holds a sum per output pixel because the rows of an
+/// interlaced image arrive in passes, not in order.
+const MAX_EXPANDED_TARGET_PIXELS: usize = 2 * 1024 * 1024;
+
+/// Decodes a PNG the streaming decoder above does not take: 16-bit and
+/// 1, 2 and 4-bit images (scaled to 8 bits and expanded to colour), and an
+/// interlaced image over [`MAX_DECODED_BYTES`]. What fits is decoded whole.
+/// A larger image is read row by row (each Adam7 row at its pass and line)
+/// and every pixel is added to the output pixel it falls in, so memory is
+/// the output plus a row.
+fn decode_png_expanded(data: &[u8], target: Option<ImageTarget>) -> Option<DecodedImage> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let (width, height) = {
+        let info = reader.info();
+        (info.width as usize, info.height as usize)
+    };
+    let interlaced = reader.info().interlaced;
+    let (color, depth) = reader.output_color_type();
+    if depth != png::BitDepth::Eight || width == 0 || height == 0 {
+        return None;
+    }
+    let channels = color.samples();
+    let gray = matches!(
+        color,
+        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha
+    );
+    let has_alpha = matches!(color, png::ColorType::GrayscaleAlpha | png::ColorType::Rgba);
+    // (red, green, blue, alpha) of one output sample.
+    let rgba = |pixel: &[u8]| match color {
+        png::ColorType::Grayscale => (pixel[0], pixel[0], pixel[0], 255),
+        png::ColorType::GrayscaleAlpha => (pixel[0], pixel[0], pixel[0], pixel[1]),
+        png::ColorType::Rgb => (pixel[0], pixel[1], pixel[2], 255),
+        _ => (pixel[0], pixel[1], pixel[2], pixel[3]),
+    };
+    let pixels = width.checked_mul(height)?;
+    if pixels.checked_mul(4)? <= MAX_DECODED_BYTES {
+        let mut buffer = vec![0u8; reader.output_buffer_size()?];
+        reader.next_frame(&mut buffer).ok()?;
+        let mut colour = Vec::with_capacity(pixels * if gray { 1 } else { 3 });
+        let mut alpha = Vec::with_capacity(if has_alpha { pixels } else { 0 });
+        for pixel in buffer.chunks_exact(channels).take(pixels) {
+            let (r, g, b, a) = rgba(pixel);
+            if gray {
+                colour.push(r);
+            } else {
+                colour.extend_from_slice(&[r, g, b]);
+            }
+            if has_alpha {
+                alpha.push(a);
+            }
+        }
+        let transparent = has_alpha && alpha.iter().any(|&a| a != 255);
+        return Some(DecodedImage {
+            data: colour,
+            alpha: transparent.then_some(alpha),
+            width: width as u32,
+            height: height as u32,
+            color_space: if gray { "DeviceGray" } else { "DeviceRGB" },
+            is_jpeg: false,
+        });
+    }
+
+    let (mut target_width, mut target_height) = bounded_target(
+        target.unwrap_or(ImageTarget {
+            width_px: 1,
+            height_px: 1,
+        }),
+        width,
+        height,
+    );
+    if target_width * target_height > MAX_EXPANDED_TARGET_PIXELS {
+        let shrink =
+            (MAX_EXPANDED_TARGET_PIXELS as f64 / (target_width * target_height) as f64).sqrt();
+        target_width = ((target_width as f64 * shrink) as usize).max(1);
+        target_height = ((target_height as f64 * shrink) as usize).max(1);
+    }
+    // Sums of premultiplied channels and of alpha, and a count, per output pixel.
+    let mut sums = vec![[0u64; 4]; target_width * target_height];
+    let mut counts = vec![0u32; target_width * target_height];
+    let column_cell: Vec<usize> = (0..width)
+        .map(|x| ((x as u64 * target_width as u64) / width as u64) as usize)
+        .collect();
+    let mut add = |x: usize, y: usize, pixel: &[u8]| {
+        let row = ((y as u64 * target_height as u64) / height as u64) as usize;
+        let cell = row * target_width + column_cell[x];
+        let (r, g, b, a) = rgba(pixel);
+        let weight = u64::from(a);
+        let sum = &mut sums[cell];
+        sum[0] += u64::from(r) * weight;
+        sum[1] += u64::from(g) * weight;
+        sum[2] += u64::from(b) * weight;
+        sum[3] += weight;
+        counts[cell] += 1;
+    };
+    if interlaced {
+        // The Adam7 passes in the order the rows come: first column and
+        // row, then the step of each.
+        const PASSES: [(usize, usize, usize, usize); 7] = [
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ];
+        for (x0, y0, dx, dy) in PASSES {
+            if x0 >= width || y0 >= height {
+                continue;
+            }
+            let pass_width = (width - 1 - x0) / dx + 1;
+            for y in (y0..height).step_by(dy) {
+                let row = reader.next_interlaced_row().ok()??;
+                let row = row.data();
+                if row.len() != pass_width * channels {
+                    return None;
+                }
+                for (column, pixel) in row.chunks_exact(channels).enumerate() {
+                    add(x0 + column * dx, y, pixel);
+                }
+            }
+        }
+    } else {
+        for y in 0..height {
+            let row = reader.next_row().ok()??;
+            if row.data().len() != width * channels {
+                return None;
+            }
+            for (x, pixel) in row.data().chunks_exact(channels).enumerate() {
+                add(x, y, pixel);
+            }
+        }
+    }
+    let mut colour = Vec::with_capacity(sums.len() * if gray { 1 } else { 3 });
+    let mut alpha = Vec::with_capacity(sums.len());
+    let mut transparent = false;
+    for (sum, &count) in sums.iter().zip(&counts) {
+        let weight = sum[3];
+        let pixels = u64::from(count).max(1);
+        let mean = |total: u64| {
+            if weight == 0 {
+                0
+            } else {
+                ((total * 2 + weight) / (weight * 2)).min(255) as u8
+            }
+        };
+        if gray {
+            colour.push(mean(sum[0]));
+        } else {
+            colour.extend_from_slice(&[mean(sum[0]), mean(sum[1]), mean(sum[2])]);
+        }
+        let coverage = ((weight * 2 + pixels) / (pixels * 2)).min(255) as u8;
+        transparent |= coverage != 255;
+        alpha.push(coverage);
+    }
+    Some(DecodedImage {
+        data: colour,
+        alpha: transparent.then_some(alpha),
+        width: target_width as u32,
+        height: target_height as u32,
+        color_space: if gray { "DeviceGray" } else { "DeviceRGB" },
+        is_jpeg: false,
+    })
+}
+
 /// Averages packed 8-bit RGB down to `target_width` by `target_height`.
 pub(crate) fn downsample_rgb(
     rgb: &[u8],
@@ -1760,6 +1906,15 @@ pub(crate) fn target_at(width_pt: f64, height_pt: f64, dpi: f64) -> ImageTarget 
 pub fn undrawn_image_diagnostics(
     layout: &oxoffice_layout::LayoutResult,
 ) -> Vec<oxoffice_layout::Diagnostic> {
+    undrawn_image_diagnostics_named(layout, &|_| None)
+}
+
+/// [`undrawn_image_diagnostics`] naming each picture with `name_of`, which
+/// gives the name its owner knows it by from the identity of its bytes.
+pub fn undrawn_image_diagnostics_named(
+    layout: &oxoffice_layout::LayoutResult,
+    name_of: &dyn Fn(oxoffice_layout::MediaId) -> Option<String>,
+) -> Vec<oxoffice_layout::Diagnostic> {
     use std::collections::HashMap;
     let mut verdicts: HashMap<oxoffice_layout::MediaId, Option<String>> = HashMap::new();
     let mut diagnostics = Vec::new();
@@ -1785,14 +1940,17 @@ pub fn undrawn_image_diagnostics(
                         Some(format!("uses unsupported image format {kind}"))
                     }
                     ImageDrawClass::CouldNotDecode => Some("could not be decoded".to_owned()),
-                    ImageDrawClass::TooLarge => Some(TOO_LARGE_REASON.to_owned()),
                     ImageDrawClass::NotThisDecoder => Some(not_drawn_reason(data)),
                 }
             });
             if let Some(reason) = verdict {
                 named.push(*media_id);
+                let subject = match name_of(*media_id) {
+                    Some(name) => format!("picture `{name}`"),
+                    None => "picture".to_owned(),
+                };
                 diagnostics.push(
-                    oxoffice_layout::Diagnostic::left_out("picture", reason)
+                    oxoffice_layout::Diagnostic::left_out(&subject, reason)
                         .at(&format!("page {}", page.page_number)),
                 );
             }
@@ -1809,7 +1967,18 @@ mod downsampling_tests {
         let mut bytes = (payload.len() as u32).to_be_bytes().to_vec();
         bytes.extend_from_slice(kind);
         bytes.extend_from_slice(payload);
-        bytes.extend_from_slice(&[0; 4]); // the checksum is not read
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in kind.iter().chain(payload) {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        bytes.extend_from_slice(&(!crc).to_be_bytes());
         bytes
     }
 
@@ -1856,14 +2025,160 @@ mod downsampling_tests {
         );
     }
 
+    /// Gray 8-bit pixels of a `side` square, black on the left half and
+    /// white on the right, as the filtered scanlines of each Adam7 pass.
+    fn adam7_halves(side: usize) -> Vec<u8> {
+        let mut rows = Vec::new();
+        for (x0, y0, dx, dy) in [
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ] {
+            for _ in (y0..side).step_by(dy) {
+                rows.push(0);
+                rows.extend(
+                    (x0..side)
+                        .step_by(dx)
+                        .map(|x| if x < side / 2 { 0 } else { 255 }),
+                );
+            }
+        }
+        rows
+    }
+
     #[test]
-    fn an_interlaced_png_over_the_bound_is_too_large() {
-        let mut data = png(4100, 4100, 0, &[0; 4101], 1);
+    fn an_interlaced_png_over_the_bound_is_averaged_to_the_size_it_is_shown_at() {
+        let side = 4100usize;
+        let mut data = png(side as u32, side as u32, 0, &adam7_halves(side), 3);
+        // Interlace method 1, in a header whose checksum is written again.
         data[28] = 1;
+        let header = chunk(b"IHDR", &data[16..29]);
+        data[8..33].copy_from_slice(&header);
+        let decoded = decode_image(&data, "image/png", target(4, 2)).unwrap();
+        assert_eq!((decoded.width, decoded.height), (4, 2));
+        assert_eq!(decoded.data, [0, 0, 255, 255, 0, 0, 255, 255]);
         assert_eq!(
             classify_image_draw(&data, "image/png"),
-            ImageDrawClass::TooLarge
+            ImageDrawClass::Drawn
         );
+    }
+
+    /// A PNG of the `png` crate: `color`, `depth` and the raw `rows`.
+    fn encoded(
+        (width, height): (u32, u32),
+        color: png::ColorType,
+        depth: png::BitDepth,
+        palette: Option<&[u8]>,
+        rows: &[u8],
+    ) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        if let Some(palette) = palette {
+            encoder.set_palette(palette.to_vec());
+        }
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(rows).unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    #[test]
+    fn png_depths_other_than_eight_bits_are_scaled_and_drawn() {
+        // 2 x 1 pixels: (stored image, expected colour data, colour space)
+        let cases = [
+            (
+                encoded(
+                    (2, 1),
+                    png::ColorType::Rgb,
+                    png::BitDepth::Sixteen,
+                    None,
+                    &[
+                        0xFF, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00,
+                    ],
+                ),
+                vec![255, 128, 0, 0, 255, 0],
+                "DeviceRGB",
+            ),
+            (
+                encoded(
+                    (2, 1),
+                    png::ColorType::Indexed,
+                    png::BitDepth::Four,
+                    Some(&[255, 0, 0, 0, 0, 255]),
+                    &[0x01],
+                ),
+                vec![255, 0, 0, 0, 0, 255],
+                "DeviceRGB",
+            ),
+            (
+                encoded(
+                    (2, 1),
+                    png::ColorType::Grayscale,
+                    png::BitDepth::One,
+                    None,
+                    &[0b0100_0000],
+                ),
+                vec![0, 255],
+                "DeviceGray",
+            ),
+        ];
+        for (data, colours, space) in cases {
+            assert_eq!(
+                classify_image_draw(&data, "image/png"),
+                ImageDrawClass::Drawn
+            );
+            let decoded = decode_image(&data, "image/png", None).unwrap();
+            assert_eq!((decoded.width, decoded.height), (2, 1));
+            assert_eq!(decoded.data, colours);
+            assert_eq!(decoded.color_space, space);
+        }
+    }
+
+    #[test]
+    fn a_sixteen_bit_png_over_the_bound_is_averaged_to_the_size_it_is_shown_at() {
+        let side = 4100usize;
+        let row: Vec<u8> = (0..side)
+            .flat_map(|x| if x < side / 2 { [0, 0] } else { [255, 255] })
+            .collect();
+        let data = encoded(
+            (side as u32, side as u32),
+            png::ColorType::Grayscale,
+            png::BitDepth::Sixteen,
+            None,
+            &row.repeat(side),
+        );
+        let decoded = decode_image(&data, "image/png", target(4, 2)).unwrap();
+        assert_eq!((decoded.width, decoded.height), (4, 2));
+        assert_eq!(decoded.data, [0, 0, 255, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_jpeg_over_64_megapixels_stays_in_a_pdf_as_it_is() {
+        // A real 8 x 8 JPEG whose frame header claims 9000 x 9000: a PDF
+        // carries the bytes and decodes none of it.
+        let mut data = Vec::new();
+        jpeg_encoder::Encoder::new(&mut data, 80)
+            .encode(&[128; 8 * 8 * 3], 8, 8, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        let sof = data
+            .windows(2)
+            .position(|pair| pair == [0xFF, 0xC0])
+            .unwrap();
+        data[sof + 5..sof + 9].copy_from_slice(&[0x23, 0x28, 0x23, 0x28]);
+        assert_eq!(
+            classify_image_draw(&data, "image/jpeg"),
+            ImageDrawClass::Drawn
+        );
+        let decoded = decode_image(&data, "image/jpeg", None).unwrap();
+        assert!(decoded.is_jpeg);
+        assert_eq!((decoded.width, decoded.height), (9000, 9000));
+        assert_eq!(decoded.data, data);
     }
 
     #[test]

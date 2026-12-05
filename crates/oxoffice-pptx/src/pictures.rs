@@ -563,8 +563,11 @@ impl Presentation {
     /// split first, a part no other relationship targets is rewritten in
     /// place when its extension fits the new format, and any other part is
     /// left to its remaining users while the picture moves to a new or equal
-    /// media part. A picture that carries a second image, such as an SVG
-    /// alternate, is rejected because PowerPoint would keep showing it.
+    /// media part. A picture that is an SVG (a PNG fallback in its blip and
+    /// the SVG in its `svgBlip`) is replaced as a whole: given an SVG, both
+    /// images are written again, the PNG at the size the picture is shown at;
+    /// given another image, the `svgBlip` is dropped, with its relationship
+    /// and part when nothing else shows them, so PowerPoint shows the new one.
     pub fn replace_picture_image(
         &mut self,
         slide_index: usize,
@@ -582,7 +585,6 @@ impl Presentation {
         image_data: &[u8],
     ) -> Result<()> {
         const OPERATION: &str = "replace picture image";
-        refuse_svg(image_data, "replacement", OPERATION)?;
         let data = self.owner_data(owner)?;
         if picture_shape_id_count(&data.shape_tree.children, shape_id) != 1 {
             return Err(invalid_shape_mutation(
@@ -594,8 +596,37 @@ impl Presentation {
             operation: OPERATION,
             message: "replacement bytes are not a supported image".to_owned(),
         })?;
+        if format == ImageFormat::Svg {
+            return self.replace_picture_with_svg(owner, shape_id, image_data);
+        }
         let mut staged = self.clone();
         let slide_part = staged.owner_part_name(owner)?.to_owned();
+        // A picture that carries an SVG shows it before its own image: the
+        // SVG goes, with its relationship and part when nothing else shows it.
+        let mut dropped_svg: Option<String> = None;
+        {
+            let picture = find_picture_mut(
+                &mut staged.owner_data_mut(owner)?.shape_tree.children,
+                shape_id,
+            )
+            .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
+            if let Some(blip) = picture
+                .blip_fill
+                .as_mut()
+                .and_then(|fill| fill.blip.as_mut())
+                && let Some(svg) = blip.svg_embed()
+            {
+                if !blip.clear_svg_embed() {
+                    return Err(invalid_shape_mutation(
+                        OPERATION,
+                        format!(
+                            "picture {shape_id} carries an SVG next to extensions of another producer"
+                        ),
+                    ));
+                }
+                dropped_svg = Some(svg);
+            }
+        }
         let picture = find_picture(&staged.owner_data(owner)?.shape_tree.children, shape_id)
             .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
         let relationship_id = picture_image_relationship(picture, OPERATION, shape_id)?.to_owned();
@@ -668,6 +699,20 @@ impl Presentation {
         } else {
             relationship_id
         };
+        let mut dropped_svg_part = None;
+        if let Some(svg) = &dropped_svg
+            && relationship_ids(&slide_xml)
+                .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?
+                .iter()
+                .all(|id| id != svg)
+        {
+            dropped_svg_part = relationships.get_by_id(svg).map(|relationship| {
+                OpcPackage::resolve_rel_target(&slide_part, &relationship.target)
+            });
+            relationships
+                .items
+                .retain(|relationship| relationship.id != *svg);
+        }
         let part_users = std::iter::once(("/", &staged.package.package_rels))
             .chain(
                 staged
@@ -711,7 +756,138 @@ impl Presentation {
             relationship.target = relative_part_target(&slide_part, &new_part);
         }
         staged.package.set_part_rels(&slide_part, relationships);
-        prune_unreachable_parts(&mut staged.package, &HashSet::from([old_part]));
+        let mut pruned = HashSet::from([old_part]);
+        pruned.extend(dropped_svg_part);
+        prune_unreachable_parts(&mut staged.package, &pruned);
+        staged.media_store = staged.media_store.rescan(&staged.package);
+        if matches!(owner, ShapeOwner::Slide(_)) {
+            self.commit_candidate(staged)
+        } else {
+            staged.commit_owned_parts(None)?;
+            *self = staged;
+            Ok(())
+        }
+    }
+}
+
+impl Presentation {
+    /// [`Presentation::replace_picture_image_at`] given an SVG: the picture
+    /// gets a new PNG fallback, drawn at the size it is shown at, and the SVG
+    /// in its `svgBlip`, as `add_picture` writes them. The images it showed
+    /// go with their relationships when nothing else shows them.
+    fn replace_picture_with_svg(
+        &mut self,
+        owner: ShapeOwner,
+        shape_id: u32,
+        image_data: &[u8],
+    ) -> Result<()> {
+        const OPERATION: &str = "replace picture image";
+        let mut staged = self.clone();
+        let slide_part = staged.owner_part_name(owner)?.to_owned();
+        let picture = find_picture(&staged.owner_data(owner)?.shape_tree.children, shape_id)
+            .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
+        let old_png = picture
+            .blip_fill
+            .as_ref()
+            .and_then(|fill| fill.blip.as_ref())
+            .and_then(|blip| blip.embed.clone());
+        let old_svg = picture
+            .blip_fill
+            .as_ref()
+            .and_then(|fill| fill.blip.as_ref())
+            .and_then(|blip| blip.svg_embed());
+        let extent = picture
+            .shape_properties
+            .transform
+            .as_ref()
+            .and_then(|transform| transform.extent.as_ref())
+            .map(|extent| (extent.cx, extent.cy))
+            .ok_or_else(|| invalid_shape_mutation(OPERATION, "picture has no size of its own"))?;
+        let png = svg_fallback_png(image_data, "replacement", extent.0, extent.1)?;
+        let png_part = staged
+            .media_store
+            .insert(&mut staged.package, &png, "image.png");
+        let svg_part =
+            staged
+                .media_store
+                .insert(&mut staged.package, image_data, "replacement.svg");
+        let mut relationships = staged
+            .package
+            .get_part_rels(&slide_part)
+            .cloned()
+            .unwrap_or_default();
+        let mut relationship_for = |part: &str| {
+            relationships
+                .items
+                .iter()
+                .find(|relationship| {
+                    relationship.rel_type == rel_types::IMAGE
+                        && !relationship_is_external(relationship)
+                        && OpcPackage::resolve_rel_target(&slide_part, &relationship.target) == part
+                })
+                .map(|relationship| relationship.id.clone())
+                .unwrap_or_else(|| {
+                    relationships.add(rel_types::IMAGE, &relative_part_target(&slide_part, part))
+                })
+        };
+        let png_relationship = relationship_for(&png_part);
+        let svg_relationship = relationship_for(&svg_part);
+        {
+            let picture = find_picture_mut(
+                &mut staged.owner_data_mut(owner)?.shape_tree.children,
+                shape_id,
+            )
+            .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
+            let blip = picture
+                .blip_fill
+                .as_mut()
+                .and_then(|fill| fill.blip.as_mut())
+                .ok_or_else(|| invalid_shape_mutation(OPERATION, "picture has no image fill"))?;
+            if blip.svg_embed().is_some() && !blip.clear_svg_embed() {
+                return Err(invalid_shape_mutation(
+                    OPERATION,
+                    format!(
+                        "picture {shape_id} carries an SVG next to extensions of another producer"
+                    ),
+                ));
+            }
+            blip.embed = Some(png_relationship);
+            if !blip.set_svg_embed(&svg_relationship) {
+                return Err(invalid_shape_mutation(
+                    OPERATION,
+                    format!("picture {shape_id} has an extension list that cannot take an SVG"),
+                ));
+            }
+        }
+        let slide_xml = match owner {
+            ShapeOwner::Slide(index) => staged.slides[index].slide.to_xml(),
+            ShapeOwner::Layout(index) => staged.layouts[index].layout.to_xml(),
+            ShapeOwner::Master(index) => staged.masters[index]
+                .master
+                .as_ref()
+                .expect("checked owner")
+                .to_xml(),
+        }
+        .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?;
+        let used = relationship_ids(&slide_xml)
+            .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?;
+        let mut pruned = HashSet::new();
+        for old in old_png.into_iter().chain(old_svg) {
+            if used.contains(&old) {
+                continue;
+            }
+            if let Some(relationship) = relationships.get_by_id(&old) {
+                pruned.insert(OpcPackage::resolve_rel_target(
+                    &slide_part,
+                    &relationship.target,
+                ));
+            }
+            relationships
+                .items
+                .retain(|relationship| relationship.id != old);
+        }
+        staged.package.set_part_rels(&slide_part, relationships);
+        prune_unreachable_parts(&mut staged.package, &pruned);
         staged.media_store = staged.media_store.rescan(&staged.package);
         if matches!(owner, ShapeOwner::Slide(_)) {
             self.commit_candidate(staged)

@@ -238,8 +238,9 @@ Pictures, in every family, go through one decoder, `oxoffice-pdf`'s
 `image.rs`, with one bound: a PNG that decodes to more than 64 MiB (four bytes
 a pixel) is decoded row by row and averaged down to the size it is shown at
 (300 dpi in a PDF, the render resolution in a PNG), so memory stays bounded.
-An interlaced PNG over the bound and a JPEG over 64 megapixels cannot be
-streamed; they are reported as left out, with that reason. Whatever the
+Interlaced and 16-bit or low-depth PNGs are read the same way. A JPEG in a
+PDF is passed through undecoded; in a PNG render a JPEG over 64 megapixels is
+not drawn (a listed limitation). Whatever the
 render cannot draw is a note carrying `Diagnostic::LEFT_OUT` with the slide or
 page and the picture (see [TESTING.md](TESTING.md)). An SVG picture is
 written as PowerPoint and Word write it: `a:blip r:embed` is a PNG drawn by

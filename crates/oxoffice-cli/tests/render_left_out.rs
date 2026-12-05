@@ -75,6 +75,17 @@ fn pptx(name: &str) -> PathBuf {
     path
 }
 
+/// The authored anchors workbook with its one image made undecodable.
+fn xlsx(name: &str) -> PathBuf {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/corpus/files/authored/render-anchors.xlsx");
+    let mut package = oxoffice_opc::OpcPackage::open(corpus).unwrap();
+    package.set_part("/xl/media/image1.png", undecodable_png());
+    let path = scratch(name);
+    package.save(&path).unwrap();
+    path
+}
+
 fn run(args: &[&str], input: &PathBuf, output: &str) -> (Output, PathBuf) {
     let out = scratch(output);
     let _ = fs::remove_file(&out);
@@ -100,27 +111,35 @@ fn notes(output: &Output) -> Vec<String> {
 
 #[test]
 fn a_left_out_picture_is_named_in_the_json_and_strict_exits_3_after_writing() {
-    // (command, input, expected start of the note)
+    // (command, input, expected start of the first note, notes)
     let cases = [
         (
             ["docx", "convert"],
             docx("left-out.docx", true),
             "page 1: picture ",
+            1,
         ),
         (
             ["pptx", "convert"],
             pptx("left-out.pptx"),
             "slide 1: picture ",
+            1,
+        ),
+        (
+            ["xlsx", "convert"],
+            xlsx("left-out.xlsx"),
+            "page 1: picture `Picture 1` ",
+            7,
         ),
     ];
-    for (command, input, start) in cases {
+    for (command, input, start, count) in cases {
         let (plain, _) = run(&command, &input, "plain.pdf");
         assert_eq!(plain.status.code(), Some(0), "{plain:?}");
         let found: Vec<String> = notes(&plain)
             .into_iter()
             .filter(|note| note.contains("left out of the render"))
             .collect();
-        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found.len(), count, "{found:?}");
         assert!(found[0].starts_with(start), "{}", found[0]);
 
         let mut strict = command.to_vec();
