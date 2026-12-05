@@ -270,6 +270,7 @@ fn font_properties(
     }
 }
 
+/// The text of a shape or table cell: its paragraphs, autofit, wrapping and margins.
 #[pyclass(name = "TextFrame")]
 pub struct PyTextFrame {
     pub(crate) presentation: Py<PyPresentation>,
@@ -374,6 +375,8 @@ impl PyTextFrame {
         ))
     }
 
+    /// The text body's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace). There is no lxml tree:
+    /// ``_txBody`` raises.
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         self.validate(py)?;
@@ -391,6 +394,8 @@ impl PyTextFrame {
         )
     }
 
+    /// The text of the frame, paragraphs joined by newlines. Assign a ``str`` to replace the content, one paragraph
+    /// per line.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -423,8 +428,8 @@ impl PyTextFrame {
         Ok(())
     }
 
-    /// Leaves one paragraph, keeps its properties, and drops its runs.
-    /// Held runs of this frame become stale. Other shapes stay live.
+    /// Leaves one paragraph, keeps its properties, and drops its runs. Held runs of this frame become stale. Other
+    /// shapes stay live.
     fn clear(&self, py: Python<'_>) -> PyResult<()> {
         self.validate(py)?;
         let mut presentation = self.presentation.borrow_mut(py);
@@ -448,7 +453,11 @@ impl PyTextFrame {
         Ok(())
     }
 
-    /// Formats one checked owner without changing text topology.
+    /// Sets one whole-point font size on all the text of the frame: the largest size up to ``max_size`` (1 to 4000,
+    /// 18 by default) at which the text fits the shape, measured as the renderer draws it. ``font_family`` also sets the
+    /// typeface. ``fonts``, ``font_dir`` and ``font_dirs`` give the font files to measure with. Returns an
+    /// ``AutofitUpdate`` that tells whether the file changed; an empty frame is left as it is. Raises ``PptxError``
+    /// when the text does not fit even at 1 pt, or when the frame cannot be fitted.
     #[pyo3(signature=(font_family=None,max_size=18,*,fonts=None,font_dir=None,font_dirs=None))]
     fn fit_text<'py>(
         &self,
@@ -506,6 +515,7 @@ impl PyTextFrame {
         Ok(crate::layout::PyAutofitUpdate::from(&result))
     }
 
+    /// The paragraphs of the frame, as a ``ParagraphCollection`` (``len``, indexing, iteration).
     #[getter]
     fn paragraphs(&self, py: Python<'_>) -> PyResult<Py<PyParagraphCollection>> {
         self.validate(py)?;
@@ -538,11 +548,9 @@ impl PyTextFrame {
 
     /// Replaces literal text in this text frame only and returns the count.
     ///
-    /// The contract is `Presentation.try_replace_text` restricted to this
-    /// frame: with `expect`, the replacement runs on a copy of the text body,
-    /// a count that differs raises and leaves the presentation and its
-    /// revision as they were, and the revision advances once only when
-    /// something was replaced.
+    /// The contract is ``Presentation.try_replace_text`` restricted to this frame: with ``expect``, the replacement
+    /// runs on a copy of the text body, a count that differs raises and leaves the presentation and its revision as
+    /// they were, and the revision advances once only when something was replaced.
     #[pyo3(signature = (placeholder, replacement, *, expect = None))]
     fn try_replace_text(
         &self,
@@ -602,6 +610,7 @@ impl PyTextFrame {
         Ok(count)
     }
 
+    /// Appends an empty paragraph and returns it as a ``Paragraph``.
     fn add_paragraph(&self, py: Python<'_>) -> PyResult<Py<PyParagraph>> {
         self.validate(py)?;
         let mut presentation = self.presentation.borrow_mut(py);
@@ -633,6 +642,9 @@ impl PyTextFrame {
         Ok(result)
     }
 
+    /// The autofit mode as a string: ``"none"``, ``"normal"`` (shrink the text on overflow) or ``"shape"`` (resize
+    /// the shape to the text), or ``None`` when the frame sets none. ``auto_size`` is the same as an
+    /// ``MSO_AUTO_SIZE`` member.
     #[getter]
     fn autofit(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
         self.validate(py)?;
@@ -645,6 +657,8 @@ impl PyTextFrame {
             }))
     }
 
+    /// The autofit mode as an ``MSO_AUTO_SIZE`` member (``NONE``, ``SHAPE_TO_FIT_TEXT``, ``TEXT_TO_FIT_SHAPE``), or
+    /// ``None`` when the frame sets none. Assign a member or ``None``; another value raises ``ValueError``.
     #[getter]
     fn auto_size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let mode = self.read(py, |frame| frame.autofit_mode())?;
@@ -674,6 +688,8 @@ impl PyTextFrame {
         self.update(py, |frame| frame.set_autofit_mode(mode))
     }
 
+    /// The left inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,
+    /// in which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
     #[getter]
     fn margin_left(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |insets| &mut insets.0)
@@ -685,6 +701,8 @@ impl PyTextFrame {
         self.set_margin(py, |insets| &mut insets.0, value)
     }
 
+    /// The right inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,
+    /// in which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
     #[getter]
     fn margin_right(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |insets| &mut insets.1)
@@ -697,6 +715,8 @@ impl PyTextFrame {
         self.set_margin(py, |insets| &mut insets.1, value)
     }
 
+    /// The top inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it, in
+    /// which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
     #[getter]
     fn margin_top(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |insets| &mut insets.2)
@@ -708,6 +728,8 @@ impl PyTextFrame {
         self.set_margin(py, |insets| &mut insets.2, value)
     }
 
+    /// The bottom inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,
+    /// in which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
     #[getter]
     fn margin_bottom(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |insets| &mut insets.3)
@@ -720,6 +742,8 @@ impl PyTextFrame {
         self.set_margin(py, |insets| &mut insets.3, value)
     }
 
+    /// Where the text sits vertically in the frame, as an ``MSO_ANCHOR`` member, or ``None`` when inherited. Assign a
+    /// member or ``None``.
     #[getter]
     fn vertical_anchor(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |frame| frame.vertical_anchor())?
@@ -733,6 +757,7 @@ impl PyTextFrame {
         self.update(py, |frame| frame.set_vertical_anchor(anchor))
     }
 
+    /// Whether lines wrap at the frame width; ``None`` when inherited. Assign ``True``, ``False`` or ``None``.
     #[getter]
     fn word_wrap(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |frame| frame.word_wrap())
@@ -744,6 +769,7 @@ impl PyTextFrame {
     }
 }
 
+/// One paragraph of a text frame: its runs, alignment, spacing and level.
 #[pyclass(name = "Paragraph")]
 pub struct PyParagraph {
     presentation: Py<PyPresentation>,
@@ -879,6 +905,7 @@ fn alignment_from_value(value: i32) -> PyResult<TextAlignment> {
 
 #[pymethods]
 impl PyParagraph {
+    /// The paragraph's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace).
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         self.validate(py)?;
@@ -896,6 +923,8 @@ impl PyParagraph {
         )
     }
 
+    /// The text of the paragraph (runs, line breaks and fields). Assign a ``str`` to replace the content with one
+    /// run; a line feed, a CRLF pair or a vertical tab in it becomes a line break within the paragraph.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         let index = self.validate(py)?;
@@ -930,6 +959,7 @@ impl PyParagraph {
         Ok(())
     }
 
+    /// The outline level, 0 to 8, 0 when not set. Assign an ``int`` from 0 to 8, else ``ValueError``.
     #[getter]
     fn level(&self, py: Python<'_>) -> PyResult<u8> {
         let index = self.validate(py)?;
@@ -954,6 +984,8 @@ impl PyParagraph {
         }
     }
 
+    /// The ``Font`` over the default character properties of the paragraph (``defRPr`` of its properties); a run's
+    /// own ``font`` is separate.
     #[getter]
     fn font(&self, py: Python<'_>) -> PyResult<Py<PyFont>> {
         self.validate(py)?;
@@ -975,6 +1007,7 @@ impl PyParagraph {
         )
     }
 
+    /// The runs of the paragraph, as a ``RunCollection`` (``len``, indexing, iteration).
     #[getter]
     fn runs(&self, py: Python<'_>) -> PyResult<Py<PyRunCollection>> {
         self.validate(py)?;
@@ -993,6 +1026,8 @@ impl PyParagraph {
         )
     }
 
+    /// Appends a field to the paragraph: ``field_type`` is ``"slidenum"``, ``"datetime"`` or ``"datetime1"`` to
+    /// ``"datetime13"``, else it raises; ``text`` is the text shown until PowerPoint refreshes it.
     #[pyo3(signature = (field_type, text=None))]
     fn add_field(&self, py: Python<'_>, field_type: &str, text: Option<String>) -> PyResult<()> {
         let paragraph = self.validate(py)?;
@@ -1053,6 +1088,7 @@ impl PyParagraph {
         p.publish_owners(candidate, prepared)
     }
 
+    /// Appends a run with ``text`` (empty by default) and returns it as a ``Run``.
     #[pyo3(signature = (text = ""))]
     fn add_run(&self, py: Python<'_>, text: &str) -> PyResult<Py<PyRun>> {
         let index = self.validate(py)?;
@@ -1088,6 +1124,7 @@ impl PyParagraph {
         Ok(result)
     }
 
+    /// The horizontal alignment, as a ``PP_ALIGN`` member, or ``None`` when inherited. Assign a member or ``None``.
     #[getter]
     fn alignment(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |properties| {
@@ -1103,6 +1140,9 @@ impl PyParagraph {
         self.update(py, |properties| properties.alignment = alignment)
     }
 
+    /// The line spacing: a ``float`` multiple of the line height (``1.5``) or a ``Length`` in points, or ``None``
+    /// when inherited. Assign a positive ``float``, a positive ``Length`` (``Pt(18)``) or ``None``; a ``bool`` raises
+    /// ``TypeError``.
     #[getter]
     fn line_spacing(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.spacing(py, |properties| properties.line_spacing.as_ref())
@@ -1136,6 +1176,8 @@ impl PyParagraph {
         self.update(py, |properties| properties.line_spacing = spacing)
     }
 
+    /// The space above the paragraph: a ``Length`` in points, or a ``float`` when stored as a percentage of the line,
+    /// or ``None`` when inherited. Assign a ``Length``, a ``float`` multiple of the line or ``None``.
     #[getter]
     fn space_before(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.spacing(py, |properties| properties.space_before.as_ref())
@@ -1147,6 +1189,8 @@ impl PyParagraph {
         self.update(py, |properties| properties.space_before = spacing)
     }
 
+    /// The space below the paragraph: a ``Length`` in points, or a ``float`` when stored as a percentage of the line,
+    /// or ``None`` when inherited. Assign a ``Length``, a ``float`` multiple of the line or ``None``.
     #[getter]
     fn space_after(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.spacing(py, |properties| properties.space_after.as_ref())
@@ -1158,6 +1202,8 @@ impl PyParagraph {
         self.update(py, |properties| properties.space_after = spacing)
     }
 
+    /// The left margin of the paragraph, as a ``Length`` (EMU), or ``None`` when inherited. Assign an ``int`` (EMU),
+    /// a ``Length`` or ``None``.
     #[getter]
     fn left_indent(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |properties| properties.left_margin)
@@ -1170,6 +1216,8 @@ impl PyParagraph {
         self.update(py, |properties| properties.left_margin = margin)
     }
 
+    /// The right margin of the paragraph, as a ``Length`` (EMU), or ``None`` when inherited. Assign an ``int`` (EMU),
+    /// a ``Length`` or ``None``.
     #[getter]
     fn right_indent(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |properties| properties.right_margin)
@@ -1183,6 +1231,8 @@ impl PyParagraph {
         self.update(py, |properties| properties.right_margin = margin)
     }
 
+    /// The indent of the first line relative to ``left_indent``, as a ``Length`` (EMU; negative for a hanging
+    /// indent), or ``None`` when inherited. Assign an ``int`` (EMU), a ``Length`` or ``None``.
     #[getter]
     fn first_line_indent(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |properties| properties.indent)
@@ -1200,6 +1250,8 @@ impl PyParagraph {
         self.update(py, |properties| properties.indent = indent)
     }
 
+    /// The bullet: the bullet character as a ``str``, ``False`` for no bullet, ``True`` for a numbered or picture
+    /// bullet, or ``None`` when inherited. Assign a character, ``False`` or ``None``; ``True`` raises ``ValueError``.
     #[getter]
     fn bullet(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let bullet = self.read(py, |properties| {
@@ -1271,11 +1323,9 @@ impl PyParagraph {
         self.set_bullet(py, value)
     }
 
-    /// The auto-numbering scheme of a numbered paragraph, such as
-    /// `arabicPeriod` (1. 2. 3.), `alphaLcParenR` (a) b) c)), or
-    /// `romanUcPeriod` (I. II. III.), or `None` when the paragraph is not
-    /// numbered. Assigning a scheme numbers the paragraph, keeping a start
-    /// value already set, and `None` removes the numbering.
+    /// The auto-numbering scheme of a numbered paragraph, such as ``arabicPeriod`` (1. 2. 3.), ``alphaLcParenR`` (a)
+    /// b) c)), or ``romanUcPeriod`` (I. II. III.), or ``None`` when the paragraph is not numbered. Assigning a scheme
+    /// numbers the paragraph, keeping a start value already set, and ``None`` removes the numbering.
     #[getter]
     fn auto_number(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
         self.read_bullet(py, |bullet| match &bullet.choice {
@@ -1306,8 +1356,7 @@ impl PyParagraph {
         })
     }
 
-    /// The number of the first paragraph of an auto-numbered list, from 1
-    /// to 32767, or `None` to start at 1.
+    /// The number of the first paragraph of an auto-numbered list, from 1 to 32767, or ``None`` to start at 1.
     #[getter]
     fn auto_number_start(&self, py: Python<'_>) -> PyResult<Option<u16>> {
         self.read_bullet(py, |bullet| match &bullet.choice {
@@ -1335,8 +1384,8 @@ impl PyParagraph {
         })
     }
 
-    /// The sRGB colour of the bullet or number as an `RGBColor`, or `None`
-    /// when it follows the text or uses another kind of colour.
+    /// The sRGB colour of the bullet or number as an ``RGBColor``, or ``None`` when it follows the text or uses
+    /// another kind of colour.
     #[getter]
     fn bullet_color(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let color = self.read_bullet(py, |bullet| match bullet.color.as_ref()?.color {
@@ -1375,9 +1424,8 @@ impl PyParagraph {
         })
     }
 
-    /// The bullet or number size. A float from 0.25 to 4.0 is a fraction of
-    /// the text size. A `Length` is an absolute point size. `None` removes
-    /// the explicit size owner. The getter returns the stored kind.
+    /// The bullet or number size. A float from 0.25 to 4.0 is a fraction of the text size. A ``Length`` is an
+    /// absolute point size. ``None`` removes the explicit size owner. The getter returns the stored kind.
     #[getter]
     fn bullet_size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let size = self.read_bullet(py, |bullet| {
@@ -1442,8 +1490,7 @@ impl PyParagraph {
         self.edit_bullet(py, |bullet| bullet.size = size)
     }
 
-    /// The typeface of a bullet character, such as `Wingdings`, or `None`
-    /// when it follows the text.
+    /// The typeface of a bullet character, such as ``Wingdings``, or ``None`` when it follows the text.
     #[getter]
     fn bullet_font(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read_bullet(py, |bullet| {
@@ -1482,6 +1529,7 @@ impl PyParagraph {
     }
 }
 
+/// The paragraphs of a text frame, in order.
 #[pyclass(name = "ParagraphCollection")]
 pub struct PyParagraphCollection {
     presentation: Py<PyPresentation>,
@@ -1571,6 +1619,7 @@ impl PyParagraphIterator {
     }
 }
 
+/// A run of text with the same formatting, inside a paragraph.
 #[pyclass(name = "Run")]
 pub struct PyRun {
     presentation: Py<PyPresentation>,
@@ -1585,6 +1634,7 @@ impl PyRun {
 
 #[pymethods]
 impl PyRun {
+    /// The run's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace).
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         validate_path(py, &self.presentation.borrow(py), &self.path, "run", "")?;
@@ -1602,6 +1652,7 @@ impl PyRun {
         )
     }
 
+    /// The text of the run. Assign a ``str`` to replace it in place; the run keeps its formatting.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         validate_path(py, &self.presentation.borrow(py), &self.path, "run", "")?;
@@ -1616,8 +1667,8 @@ impl PyRun {
             .ok_or_else(|| PyIndexError::new_err("run index out of range"))
     }
 
-    /// Replaces this run's text in place. No run, break, or paragraph is
-    /// added or removed for any value, so the revision does not advance.
+    /// Replaces this run's text in place. No run, break, or paragraph is added or removed for any value, so the
+    /// revision does not advance.
     #[setter]
     fn set_text(&self, py: Python<'_>, value: &str) -> PyResult<()> {
         validate_path(py, &self.presentation.borrow(py), &self.path, "run", "")?;
@@ -1638,6 +1689,7 @@ impl PyRun {
         Ok(())
     }
 
+    /// The ``Font`` of the run: character formatting set on the run itself.
     #[getter]
     fn font(&self, py: Python<'_>) -> PyResult<Py<PyFont>> {
         validate_path(py, &self.presentation.borrow(py), &self.path, "run", "")?;
@@ -1659,6 +1711,7 @@ impl PyRun {
         )
     }
 
+    /// The ``Hyperlink`` of the run: its ``address`` is the link target, ``None`` for no link.
     #[getter]
     fn hyperlink(&self, py: Python<'_>) -> PyResult<Py<PyHyperlink>> {
         validate_path(py, &self.presentation.borrow(py), &self.path, "run", "")?;
@@ -1681,7 +1734,7 @@ impl PyRun {
     }
 }
 
-/// The click hyperlink of one run, like python-pptx `_Hyperlink`.
+/// The click hyperlink of one run, like python-pptx ``_Hyperlink``.
 #[pyclass(name = "Hyperlink")]
 pub struct PyHyperlink {
     presentation: Py<PyPresentation>,
@@ -1742,7 +1795,7 @@ impl PyHyperlink {
 
 #[pymethods]
 impl PyHyperlink {
-    /// The address the run's click hyperlink opens, or `None` without one.
+    /// The address the run's click hyperlink opens, or ``None`` without one.
     #[getter]
     fn address(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let presentation = self.presentation.borrow(py);
@@ -1819,9 +1872,8 @@ impl PyHyperlink {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
-    /// Points the run's click hyperlink at `value`, or removes it for `None`
-    /// or an empty string, as python-pptx does. The relationship the old
-    /// hyperlink used goes when nothing else on the slide uses it.
+    /// Points the run's click hyperlink at ``value``, or removes it for ``None`` or an empty string, as python-pptx
+    /// does. The relationship the old hyperlink used goes when nothing else on the slide uses it.
     #[setter]
     fn set_address(&self, py: Python<'_>, value: Option<&str>) -> PyResult<()> {
         let mut presentation = self.presentation.borrow_mut(py);
@@ -1856,6 +1908,7 @@ impl PyHyperlink {
     }
 }
 
+/// The runs of a paragraph, in order.
 #[pyclass(name = "RunCollection")]
 pub struct PyRunCollection {
     presentation: Py<PyPresentation>,
@@ -1960,6 +2013,7 @@ fn set_typeface(slot: &mut Option<TextFont>, font: Option<TextFont>) {
     }
 }
 
+/// The character formatting of a run, paragraph or text style: typeface, size, bold, italic, underline and colour.
 #[pyclass(name = "Font")]
 pub struct PyFont {
     presentation: Py<PyPresentation>,
@@ -2165,6 +2219,8 @@ fn underline_value(underline: TextUnderline) -> i32 {
 
 #[pymethods]
 impl PyFont {
+    /// Whether the text is bold. ``None`` means inherited from the layout or master. Assign ``True``, ``False`` or
+    /// ``None``.
     #[getter]
     fn bold(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |properties| {
@@ -2177,6 +2233,8 @@ impl PyFont {
         self.update(py, |properties| properties.bold = value)
     }
 
+    /// Whether the text is italic. ``None`` means inherited from the layout or master. Assign ``True``, ``False`` or
+    /// ``None``.
     #[getter]
     fn italic(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |properties| {
@@ -2189,6 +2247,8 @@ impl PyFont {
         self.update(py, |properties| properties.italic = value)
     }
 
+    /// The underline: ``True`` (single), ``False`` (none), an ``MSO_TEXT_UNDERLINE_TYPE`` member for another style,
+    /// or ``None`` when inherited. Assign any of these.
     #[getter]
     fn underline(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let underline = self.read(py, |properties| {
@@ -2218,6 +2278,8 @@ impl PyFont {
         self.update(py, |properties| properties.underline = underline)
     }
 
+    /// Whether the text is struck through (single or double). ``None`` means inherited from the layout or master.
+    /// Assign ``True``, ``False`` or ``None``.
     #[getter]
     fn strike(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |properties| {
@@ -2242,6 +2304,8 @@ impl PyFont {
         })
     }
 
+    /// Whether the text is shown in capitals. ``None`` means inherited from the layout or master. Assign ``True``,
+    /// ``False`` or ``None``.
     #[getter]
     fn all_caps(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |properties| {
@@ -2254,6 +2318,8 @@ impl PyFont {
         self.update(py, |properties| properties.set_all_caps(value))
     }
 
+    /// Whether the text is shown in small capitals. ``None`` means inherited from the layout or master. Assign
+    /// ``True``, ``False`` or ``None``.
     #[getter]
     fn small_caps(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |properties| {
@@ -2266,6 +2332,7 @@ impl PyFont {
         self.update(py, |properties| properties.set_small_caps(value))
     }
 
+    /// The Latin typeface name, or ``None`` when inherited. Assign a ``str`` or ``None``.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |properties| {
@@ -2286,6 +2353,7 @@ impl PyFont {
         })
     }
 
+    /// The ``ColorFormat`` of the text. Assign an ``RGBColor`` to set a solid colour, or ``None`` to remove it.
     #[getter]
     fn color(&self, py: Python<'_>) -> PyResult<Py<crate::dml::PyColorFormat>> {
         self.validate(py)?;
@@ -2309,6 +2377,7 @@ impl PyFont {
         write_font_color(py, &self.presentation, &self.path, color)
     }
 
+    /// The ``ColorFormat`` of the highlight behind the text. Assign an ``RGBColor`` or ``None``.
     #[getter]
     fn highlight(&self, py: Python<'_>) -> PyResult<Py<crate::dml::PyColorFormat>> {
         self.validate(py)?;
@@ -2336,6 +2405,7 @@ impl PyFont {
         write_font_highlight(py, &self.presentation, &self.path, color)
     }
 
+    /// The same as ``highlight``: the ``ColorFormat`` of the highlight behind the text. Assignable.
     #[getter]
     fn highlight_color(&self, py: Python<'_>) -> PyResult<Py<crate::dml::PyColorFormat>> {
         self.validate(py)?;
@@ -2367,9 +2437,8 @@ impl PyFont {
         write_font_highlight(py, &self.presentation, &self.path, color)
     }
 
-    /// The vertical offset as a fraction of the font size: positive raises
-    /// the text (0.3 is PowerPoint's superscript), negative lowers it (-0.25
-    /// is its subscript), and `None` inherits.
+    /// The vertical offset as a fraction of the font size: positive raises the text (0.3 is PowerPoint's
+    /// superscript), negative lowers it (-0.25 is its subscript), and ``None`` inherits.
     #[getter]
     fn baseline(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         let baseline = self.read(py, |properties| {
@@ -2408,8 +2477,7 @@ impl PyFont {
         self.update(py, |properties| properties.baseline = baseline)
     }
 
-    /// The character spacing as a `Length`, positive to expand and negative
-    /// to condense, or `None` to inherit.
+    /// The character spacing as a ``Length``, positive to expand and negative to condense, or ``None`` to inherit.
     #[getter]
     fn spacing(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let spacing = self.read(py, |properties| {
@@ -2469,6 +2537,8 @@ impl PyFont {
         self.update(py, |properties| properties.spacing = spacing)
     }
 
+    /// The language of the text as an ``MSO_LANGUAGE_ID`` member, used by proofing and hyphenation. Assign a member
+    /// or ``None`` to inherit; ``language`` is the same as a tag.
     #[getter]
     fn language_id(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let tag = self.language(py)?;
@@ -2489,8 +2559,8 @@ impl PyFont {
         self.update(py, |properties| properties.set_language(tag.as_deref()))
     }
 
-    /// The language tag of the text, such as `en-US` or `fr-FR`, which
-    /// proofing and hyphenation use, or `None` to inherit.
+    /// The language tag of the text, such as ``en-US`` or ``fr-FR``, which proofing and hyphenation use, or ``None``
+    /// to inherit.
     #[getter]
     fn language(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |properties| {
@@ -2515,7 +2585,7 @@ impl PyFont {
         self.update(py, |properties| properties.set_language(value.as_deref()))
     }
 
-    /// The East Asian typeface (`a:ea`), or `None` to inherit.
+    /// The East Asian typeface (``a:ea``), or ``None`` to inherit.
     #[getter]
     fn east_asian_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |properties| {
@@ -2533,8 +2603,8 @@ impl PyFont {
         })
     }
 
-    /// The complex-script typeface (`a:cs`), used for Arabic, Hebrew, Thai
-    /// and other complex scripts, or `None` to inherit.
+    /// The complex-script typeface (``a:cs``), used for Arabic, Hebrew, Thai and other complex scripts, or ``None``
+    /// to inherit.
     #[getter]
     fn complex_script_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |properties| {
@@ -2552,6 +2622,8 @@ impl PyFont {
         })
     }
 
+    /// The size as a ``Length`` (``.pt``), or ``None`` when inherited. Assign a ``Length`` (``Pt(18)``) or ``int``
+    /// EMU from 1 to 4000 points, else ``ValueError``, or ``None``.
     #[getter]
     fn size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |properties| {
@@ -2638,14 +2710,17 @@ impl PyMasterTextStyles {
 }
 #[pymethods]
 impl PyMasterTextStyles {
+    /// The title style of the master, as a ``TextStyleList`` of nine levels.
     #[getter]
     fn title(&self, py: Python<'_>) -> PyResult<Py<PyTextStyleList>> {
         self.list(py, 0)
     }
+    /// The body style of the master, as a ``TextStyleList`` of nine levels.
     #[getter]
     fn body(&self, py: Python<'_>) -> PyResult<Py<PyTextStyleList>> {
         self.list(py, 1)
     }
+    /// The style of other text of the master, as a ``TextStyleList`` of nine levels.
     #[getter]
     fn other(&self, py: Python<'_>) -> PyResult<Py<PyTextStyleList>> {
         self.list(py, 2)

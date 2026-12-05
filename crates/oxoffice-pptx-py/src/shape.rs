@@ -234,6 +234,8 @@ fn checked_chart_inputs(
     ))
 }
 
+/// A shape on a slide, layout or master: autoshape, picture, table, chart, group, connector, placeholder or other
+/// graphic frame.
 #[pyclass(name = "Shape")]
 pub struct PyShape {
     pub(crate) presentation: Py<PyPresentation>,
@@ -622,6 +624,8 @@ impl PyShape {
         ))
     }
 
+    /// The shape's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace). There is no lxml tree:
+    /// ``_element`` raises.
     #[getter]
     pub(crate) fn element(
         &self,
@@ -642,12 +646,13 @@ impl PyShape {
         )
     }
 
+    /// Whether the shape is a placeholder.
     #[getter]
     fn is_placeholder(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |shape| shape.placeholder_idx().is_some())
     }
 
-    /// Removes `p:style` from a shape or connector. Absence is not an error.
+    /// Removes ``p:style`` from a shape or connector. Absence is not an error.
     ///
     /// A picture, table, group, or alternate content raises and does not publish.
     fn remove_style(&self, py: Python<'_>) -> PyResult<()> {
@@ -656,6 +661,8 @@ impl PyShape {
         })
     }
 
+    /// The ``PlaceholderFormat`` (``idx``, ``type``) of a placeholder; raises ``ShapeKindError`` on a shape that is
+    /// not one.
     #[getter]
     fn placeholder_format(&self, py: Python<'_>) -> PyResult<PyPlaceholderFormat> {
         if !self.is_placeholder(py)? {
@@ -676,6 +683,8 @@ impl PyShape {
         })
     }
 
+    /// Replaces the group by its members, which keep their place in the z-order, and returns them as a list of
+    /// ``Shape``. Raises on a shape that is not a group.
     fn ungroup<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyList>> {
         self.validate(py)?;
         let mut presentation = self.presentation.borrow_mut(py);
@@ -729,6 +738,8 @@ impl PyShape {
         Ok(result)
     }
 
+    /// Whether the shape is flipped horizontally. Raises ``ValueError`` on a shape with no flip flags (opaque
+    /// content). Assignable.
     #[getter]
     fn flip_h(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |shape| shape.flips())?
@@ -739,6 +750,8 @@ impl PyShape {
     fn set_flip_h(&self, py: Python<'_>, value: bool) -> PyResult<()> {
         self.set_flip_axis(py, value, true)
     }
+    /// Whether the shape is flipped vertically. Raises ``ValueError`` on a shape with no flip flags (opaque content).
+    /// Assignable.
     #[getter]
     fn flip_v(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |shape| shape.flips())?
@@ -749,6 +762,7 @@ impl PyShape {
     fn set_flip_v(&self, py: Python<'_>, value: bool) -> PyResult<()> {
         self.set_flip_axis(py, value, false)
     }
+    /// Glues the start of this connector to connection site ``site`` of ``shape``, which must be on the same slide.
     fn begin_connect(&self, py: Python<'_>, shape: &Bound<'_, PyAny>, site: u32) -> PyResult<()> {
         self.connect_end(
             py,
@@ -758,6 +772,7 @@ impl PyShape {
             "Shape.begin_connect",
         )
     }
+    /// Glues the end of this connector to connection site ``site`` of ``shape``, which must be on the same slide.
     fn end_connect(&self, py: Python<'_>, shape: &Bound<'_, PyAny>, site: u32) -> PyResult<()> {
         self.connect_end(
             py,
@@ -767,6 +782,8 @@ impl PyShape {
             "Shape.end_connect",
         )
     }
+    /// The x of the start of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+    /// ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
     #[getter]
     fn begin_x(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let point = self
@@ -790,6 +807,8 @@ impl PyShape {
             shape.set_connector_endpoint(oxoffice_pptx::ConnectorEnd::Begin, point.0, point.1)
         })
     }
+    /// The y of the start of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+    /// ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
     #[getter]
     fn begin_y(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let point = self
@@ -813,6 +832,8 @@ impl PyShape {
             shape.set_connector_endpoint(oxoffice_pptx::ConnectorEnd::Begin, point.0, point.1)
         })
     }
+    /// The x of the end of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+    /// ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
     #[getter]
     fn end_x(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let point = self
@@ -836,6 +857,8 @@ impl PyShape {
             shape.set_connector_endpoint(oxoffice_pptx::ConnectorEnd::End, point.0, point.1)
         })
     }
+    /// The y of the end of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+    /// ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
     #[getter]
     fn end_y(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let point = self
@@ -860,6 +883,7 @@ impl PyShape {
         })
     }
 
+    /// The ``ShapeClickAction`` of the shape: what a click does in a slide show (``target_slide``, ``hyperlink``).
     #[getter]
     fn click_action(&self, py: Python<'_>) -> PyResult<Py<PyShapeClickAction>> {
         self.validate(py)?;
@@ -881,6 +905,9 @@ impl PyShape {
         )
     }
 
+    /// The distance from the left edge of the slide, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the
+    /// shape has no transform of its own (a placeholder inheriting it from its layout: ``effective_geometry``).
+    /// Assign an ``int`` (EMU) or a ``Length``.
     #[getter]
     fn left(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.validate(py)?;
@@ -892,6 +919,7 @@ impl PyShape {
         length(py, value)
     }
 
+    /// The alternative text (``descr``) read by screen readers, or ``None``. Assign ``None`` to remove it.
     #[getter]
     fn alt_text(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |shape| shape.alt_text())
@@ -907,6 +935,7 @@ impl PyShape {
         )
     }
 
+    /// The alternative title (``title``), or ``None``. Assign ``None`` to remove it.
     #[getter]
     fn alt_title(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |shape| shape.title())
@@ -919,6 +948,7 @@ impl PyShape {
         })
     }
 
+    /// Whether the shape is marked decorative, so that screen readers skip it. Assignable.
     #[getter]
     fn decorative(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |shape| shape.decorative())
@@ -931,6 +961,9 @@ impl PyShape {
         })
     }
 
+    /// The distance from the top edge of the slide, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the
+    /// shape has no transform of its own (a placeholder inheriting it from its layout: ``effective_geometry``).
+    /// Assign an ``int`` (EMU) or a ``Length``.
     #[getter]
     fn top(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.validate(py)?;
@@ -942,6 +975,9 @@ impl PyShape {
         length(py, value)
     }
 
+    /// The width, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the shape has no transform of its own (a
+    /// placeholder inheriting it from its layout: ``effective_geometry``). Assign an ``int`` (EMU) or a ``Length``,
+    /// zero or more.
     #[getter]
     fn width(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.validate(py)?;
@@ -953,6 +989,9 @@ impl PyShape {
         length(py, value)
     }
 
+    /// The height, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the shape has no transform of its own
+    /// (a placeholder inheriting it from its layout: ``effective_geometry``). Assign an ``int`` (EMU) or a
+    /// ``Length``, zero or more.
     #[getter]
     fn height(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.validate(py)?;
@@ -966,9 +1005,8 @@ impl PyShape {
 
     /// Left, top, width and height as rendering places the shape.
     ///
-    /// A placeholder without its own transform reports the one it inherits
-    /// from its layout and master, where `left` and the other properties
-    /// report `None`.
+    /// A placeholder without its own transform reports the one it inherits from its layout and master, where ``left``
+    /// and the other properties report ``None``.
     fn effective_geometry<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         self.validate(py)?;
         let resolved = self
@@ -994,6 +1032,7 @@ impl PyShape {
         PyTuple::new(py, values).map(Some)
     }
 
+    /// The id of the shape on its slide (``cNvPr id``), or ``None``. It is not a position in ``slide.shapes``.
     #[getter]
     fn shape_id(&self, py: Python<'_>) -> PyResult<Option<u32>> {
         self.validate(py)?;
@@ -1061,6 +1100,7 @@ impl PyShape {
         )
     }
 
+    /// The name of the shape (``cNvPr name``), or ``None``. Assign a ``str``.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.validate(py)?;
@@ -1075,7 +1115,7 @@ impl PyShape {
         })
     }
 
-    /// Clockwise rotation in degrees, normalized to `0.0 <= rotation < 360.0`.
+    /// Clockwise rotation in degrees, normalized to ``0.0 <= rotation < 360.0``.
     #[getter]
     fn rotation(&self, py: Python<'_>) -> PyResult<f64> {
         let rotation = self.read(py, |shape| shape.rotation())?;
@@ -1100,6 +1140,8 @@ impl PyShape {
         })
     }
 
+    /// The ``MSO_SHAPE_TYPE`` of the shape (``PICTURE``, ``TABLE``, ``CHART``, ``GROUP``, ``PLACEHOLDER``,
+    /// ``TEXT_BOX``, ``AUTO_SHAPE``, ``LINE``...), or ``None`` for content it does not classify.
     #[getter]
     fn shape_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let Some(shape_type) = self.read(py, |shape| shape.shape_type())? else {
@@ -1125,10 +1167,10 @@ impl PyShape {
             .map(|member| Some(member.unbind()))
     }
 
-    /// The `MSO_SHAPE` member of an auto shape's preset geometry.
+    /// The ``MSO_SHAPE`` member of an auto shape's preset geometry.
     ///
-    /// A picture reports its mask, or `None` without a preset. Any other
-    /// shape raises `ValueError`, as python-pptx does.
+    /// A picture reports its mask, or ``None`` without a preset. Any other shape raises ``ValueError``, as
+    /// python-pptx does.
     #[getter]
     fn auto_shape_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let (kind, preset) = self.read(py, |shape| {
@@ -1164,6 +1206,8 @@ impl PyShape {
         })
     }
 
+    /// The adjustment values of an auto shape's preset geometry, as an ``AdjustmentCollection``; raises
+    /// ``ShapeKindError`` on any other shape.
     #[getter]
     fn adjustments(&self, py: Python<'_>) -> PyResult<Py<PyAdjustmentCollection>> {
         if self.read(py, |shape| shape.kind())? != oxoffice_pptx::ShapeKind::Shape {
@@ -1187,6 +1231,7 @@ impl PyShape {
         )
     }
 
+    /// The ``FillFormat`` of the shape; raises ``ShapeKindError`` on a shape with no shape properties.
     #[getter]
     pub(crate) fn fill(&self, py: Python<'_>) -> PyResult<Py<PyFillFormat>> {
         self.require_shape_properties(py, "fill")?;
@@ -1205,6 +1250,7 @@ impl PyShape {
         )
     }
 
+    /// The ``LineFormat`` of the outline; raises ``ShapeKindError`` on a shape with no shape properties.
     #[getter]
     fn line(&self, py: Python<'_>) -> PyResult<Py<PyLineFormat>> {
         self.require_shape_properties(py, "line")?;
@@ -1225,7 +1271,7 @@ impl PyShape {
 
     /// The shadow of a shape, picture, connector, or group.
     ///
-    /// A graphic frame raises `NotImplementedError`, as in python-pptx.
+    /// A graphic frame raises ``NotImplementedError``, as in python-pptx.
     #[getter]
     fn shadow(&self, py: Python<'_>) -> PyResult<Py<PyShadowFormat>> {
         match self.read(py, |shape| shape.kind())? {
@@ -1257,11 +1303,10 @@ impl PyShape {
         )
     }
 
-    /// The theme effect style index the shape's `p:style` references, or
-    /// `None` without one. Writing 0 removes the theme's effect, such as the
-    /// shadow of a connector from `add_connector`. The setter takes an `int`
-    /// only: `None` is refused, because dropping `p:style` would leave a
-    /// connector without a direct line invisible.
+    /// The theme effect style index the shape's ``p:style`` references, or ``None`` without one. Writing 0 removes
+    /// the theme's effect, such as the shadow of a connector from ``add_connector``. The setter takes an ``int``
+    /// only: ``None`` is refused, because dropping ``p:style`` would leave a connector without a direct line
+    /// invisible.
     #[getter]
     fn theme_effect_index(&self, py: Python<'_>) -> PyResult<Option<u32>> {
         self.read(py, |shape| shape.theme_effect_index())
@@ -1283,6 +1328,8 @@ impl PyShape {
         Ok(PyBytes::new(py, &xml))
     }
 
+    /// The ``Image`` of a picture; raises ``ShapeKindError`` (an ``AttributeError``) on a shape that is not a
+    /// picture.
     #[getter]
     fn image(&self, py: Python<'_>) -> PyResult<PyImage> {
         let (slide, shape_id) = self.picture_id(py)?;
@@ -1398,6 +1445,7 @@ impl PyShape {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// The members of a group, as a ``ShapeCollection``.
     #[getter]
     fn shapes(&self, py: Python<'_>) -> PyResult<Py<PyShapeCollection>> {
         self.validate(py)?;
@@ -1413,6 +1461,9 @@ impl PyShape {
         )
     }
 
+    /// The text of the shape, paragraphs joined by newlines; for a table, the rows joined by newlines and the cells
+    /// by tabs. Raises ``ShapeKindError`` on a shape with no text. Assign a ``str`` to replace the text, one
+    /// paragraph per line.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -1446,6 +1497,7 @@ impl PyShape {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// Whether the shape has a text frame.
     #[getter]
     fn has_text_frame(&self, py: Python<'_>) -> PyResult<bool> {
         self.validate(py)?;
@@ -1455,6 +1507,7 @@ impl PyShape {
             .is_some())
     }
 
+    /// The ``TextFrame`` of the shape; raises ``ShapeKindError`` when ``has_text_frame`` is false.
     #[getter]
     fn text_frame(&self, py: Python<'_>) -> PyResult<Py<PyTextFrame>> {
         self.validate(py)?;
@@ -1478,11 +1531,13 @@ impl PyShape {
         Py::new(py, PyTextFrame::new(self.presentation.clone_ref(py), path))
     }
 
+    /// Whether the shape is a chart.
     #[getter]
     fn has_chart(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.read(py, |shape| shape.shape_type())? == Some(oxoffice_pptx::ShapeType::Chart))
     }
 
+    /// The ``Chart`` of a chart shape; raises ``ShapeKindError`` when ``has_chart`` is false.
     #[getter]
     fn chart(&self, py: Python<'_>) -> PyResult<Py<PyChart>> {
         self.validate(py)?;
@@ -1504,6 +1559,7 @@ impl PyShape {
         )
     }
 
+    /// Whether the shape is a table.
     #[getter]
     fn has_table(&self, py: Python<'_>) -> PyResult<bool> {
         self.validate(py)?;
@@ -1513,6 +1569,7 @@ impl PyShape {
             .is_some())
     }
 
+    /// The ``Table`` of a table shape; raises ``ShapeKindError`` when ``has_table`` is false.
     #[getter]
     fn table(&self, py: Python<'_>) -> PyResult<Py<PyTable>> {
         self.validate(py)?;
@@ -1546,6 +1603,7 @@ pub struct PyPlaceholderFormat {
 
 #[pymethods]
 impl PyPlaceholderFormat {
+    /// The index (``idx``) of the placeholder, which a layout and its slides share.
     #[getter]
     fn idx(&self, py: Python<'_>) -> PyResult<u32> {
         PyShape {
@@ -1556,6 +1614,7 @@ impl PyPlaceholderFormat {
         .ok_or_else(|| crate::shape_kind_error(py, "shape is not a placeholder"))
     }
 
+    /// The ``PP_PLACEHOLDER`` type of the placeholder; ``OBJECT`` when the file gives none.
     #[getter]
     fn r#type(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let shape = PyShape {
@@ -1577,6 +1636,7 @@ impl PyPlaceholderFormat {
     }
 }
 
+/// The click action of a shape: a ``hyperlink`` or a ``target_slide`` to jump to.
 #[pyclass(name = "ShapeClickAction")]
 pub struct PyShapeClickAction {
     presentation: Py<PyPresentation>,
@@ -1585,6 +1645,7 @@ pub struct PyShapeClickAction {
 
 #[pymethods]
 impl PyShapeClickAction {
+    /// The ``ShapeHyperlink`` of the shape, for a click that opens an address.
     #[getter]
     fn hyperlink(&self, py: Python<'_>) -> PyResult<Py<PyShapeHyperlink>> {
         let presentation = self.presentation.borrow(py);
@@ -1604,7 +1665,7 @@ impl PyShapeClickAction {
         )
     }
 
-    /// The slide the click action jumps to, or `None` for any other action.
+    /// The slide the click action jumps to, or ``None`` for any other action.
     #[getter]
     fn target_slide(&self, py: Python<'_>) -> PyResult<Option<Py<PySlide>>> {
         let presentation = self.presentation.borrow(py);
@@ -1630,9 +1691,8 @@ impl PyShapeClickAction {
         Py::new(py, PySlide::new(self.presentation.clone_ref(py), path)).map(Some)
     }
 
-    /// Makes the click action jump to `slide`, or removes it for `None`, as
-    /// python-pptx does. The relationship the old click action used goes when
-    /// nothing else on the slide uses it.
+    /// Makes the click action jump to ``slide``, or removes it for ``None``, as python-pptx does. The relationship
+    /// the old click action used goes when nothing else on the slide uses it.
     #[setter]
     fn set_target_slide(&self, py: Python<'_>, slide: Option<PyRef<'_, PySlide>>) -> PyResult<()> {
         let target = match slide {
@@ -1661,6 +1721,7 @@ impl PyShapeClickAction {
     }
 }
 
+/// The hyperlink of a shape click action, with its ``address``.
 #[pyclass(name = "ShapeHyperlink")]
 pub struct PyShapeHyperlink {
     presentation: Py<PyPresentation>,
@@ -1669,6 +1730,7 @@ pub struct PyShapeHyperlink {
 
 #[pymethods]
 impl PyShapeHyperlink {
+    /// The address the click opens, or ``None``. Assign a ``str`` or ``None`` to remove it.
     #[getter]
     fn address(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let presentation = self.presentation.borrow(py);
@@ -1715,6 +1777,7 @@ impl PyShapeHyperlink {
     }
 }
 
+/// The shapes of a slide, layout, master or group, in z-order, back to front.
 #[pyclass(name = "ShapeCollection")]
 pub struct PyShapeCollection {
     presentation: Py<PyPresentation>,
@@ -1993,9 +2056,8 @@ impl PyShapeCollection {
 
 #[pymethods]
 impl PyShapeCollection {
-    /// Adds a video, or an audio clip for an `audio/` type, played on click,
-    /// with `poster_frame_image` shown until it plays, as python-pptx
-    /// `add_movie` does. Without a poster a black frame shows. `mime_type`
+    /// Adds a video, or an audio clip for an ``audio/`` type, played on click, with ``poster_frame_image`` shown
+    /// until it plays, as python-pptx ``add_movie`` does. Without a poster a black frame shows. ``mime_type``
     /// defaults to the one the file extension names.
     #[pyo3(signature = (movie_file, left, top, width, height, poster_frame_image = None, mime_type = None))]
     #[allow(clippy::too_many_arguments)]
@@ -2083,6 +2145,9 @@ impl PyShapeCollection {
         Ok(result)
     }
 
+    /// Groups the ``shapes`` of this collection into one group, put at the z-order place of the first one, and
+    /// returns it as a ``Shape``. The shapes must be next to each other, none a placeholder and each with its own
+    /// position and size, else the call raises and changes nothing. Shape ids do not change.
     fn group(&self, py: Python<'_>, shapes: &Bound<'_, PyAny>) -> PyResult<Py<PyShape>> {
         let CurrentShapeSelection {
             slide,
@@ -2117,6 +2182,10 @@ impl PyShapeCollection {
         presentation.publish_owners(candidate, prepared)?;
         Ok(result)
     }
+    /// Lines up the ``shapes`` on one edge or centre line, as PowerPoint's Align does: ``alignment`` is ``"left"``,
+    /// ``"center"``, ``"right"``, ``"top"``, ``"middle"`` or ``"bottom"``. ``reference`` (or its alias
+    /// ``relative_to``) is ``"selection"`` (the box around the shapes, the default) or ``"slide"``. Rotated and
+    /// flipped shapes line up by what is drawn.
     #[pyo3(signature=(shapes,alignment,reference=None,*,relative_to=None))]
     fn align(
         &self,
@@ -2173,6 +2242,10 @@ impl PyShapeCollection {
         )?;
         presentation.publish_owners(candidate, prepared)
     }
+    /// Spaces the ``shapes`` evenly, as PowerPoint's Distribute does: ``direction`` is ``"horizontal"`` or
+    /// ``"vertical"``. Relative to the selection (the default) the first and last stay and the others move, which
+    /// needs three shapes; relative to ``"slide"`` the first starts at the slide edge and the last ends at the other.
+    /// ``reference`` and its alias ``relative_to`` must agree.
     #[pyo3(signature=(shapes,direction,reference=None,*,relative_to=None))]
     fn distribute(
         &self,
@@ -2265,11 +2338,9 @@ impl PyShapeCollection {
         )
     }
 
-    /// Every shape of this collection and of the groups below it, depth first
-    /// in z-order, a group before its children, as `(depth, shape)` pairs:
-    /// depth 0 for the shapes of this collection. An alternate-content block
-    /// is listed but not entered, since its fallback members cannot be
-    /// edited; its own `.shapes` reads them.
+    /// Every shape of this collection and of the groups below it, depth first in z-order, a group before its
+    /// children, as ``(depth, shape)`` pairs: depth 0 for the shapes of this collection. An alternate-content block
+    /// is listed but not entered, since its fallback members cannot be edited; its own ``.shapes`` reads them.
     fn walk(&self, py: Python<'_>) -> PyResult<Vec<(usize, Py<PyShape>)>> {
         let owner = self.validate(py)?;
         let presentation = self.presentation.borrow(py);
@@ -2307,6 +2378,7 @@ impl PyShapeCollection {
             .collect()
     }
 
+    /// The title placeholder of the slide (``title`` or ``ctrTitle``), or ``None`` when there is none.
     #[getter]
     fn title(&self, py: Python<'_>) -> PyResult<Option<Py<PyShape>>> {
         self.validate(py)?;
@@ -2321,6 +2393,7 @@ impl PyShapeCollection {
         Ok(None)
     }
 
+    /// The placeholders of the slide, as a ``PlaceholderCollection``.
     #[getter]
     fn placeholders(&self, py: Python<'_>) -> PyResult<Py<PyPlaceholderCollection>> {
         self.validate(py)?;
@@ -2330,6 +2403,10 @@ impl PyShapeCollection {
         )
     }
 
+    /// Adds a chart of ``chart_type`` (an ``XL_CHART_TYPE`` integer) at ``left``, ``top`` with the size ``width`` by
+    /// ``height`` (``int`` EMU or ``Length``), filled with ``chart_data`` (``CategoryChartData`` or ``XyChartData``),
+    /// and returns its ``Shape``. Only on a slide's own shapes, not in a group; an unsupported chart type raises
+    /// ``ValueError``.
     #[allow(clippy::too_many_arguments)]
     fn add_chart(
         &self,
@@ -2399,6 +2476,8 @@ impl PyShapeCollection {
         Ok(result)
     }
 
+    /// Adds an empty text box at ``left``, ``top`` with the size ``width`` by ``height`` (``int`` EMU or ``Length``)
+    /// and returns its ``Shape``.
     pub(crate) fn add_textbox(
         &mut self,
         py: Python<'_>,
@@ -2439,6 +2518,8 @@ impl PyShapeCollection {
         })
     }
 
+    /// Adds an auto shape of the preset ``shape_type`` (an ``MSO_SHAPE`` member or its name) at ``left``, ``top``
+    /// with the size ``width`` by ``height`` (``int`` EMU or ``Length``) and returns its ``Shape``.
     fn add_shape(
         &mut self,
         py: Python<'_>,
@@ -2482,6 +2563,9 @@ impl PyShapeCollection {
         })
     }
 
+    /// Adds a connector of ``connector_type`` (``MSO_CONNECTOR.STRAIGHT``, ``ELBOW`` or ``CURVE``, else
+    /// ``ValueError``) from ``(begin_x, begin_y)`` to ``(end_x, end_y)`` (``int`` EMU or ``Length``) and returns its
+    /// ``Shape``.
     fn add_connector(
         &mut self,
         py: Python<'_>,
@@ -2530,7 +2614,7 @@ impl PyShapeCollection {
         })
     }
 
-    /// Appends an empty group, which its own `shapes` collection populates.
+    /// Appends an empty group, which its own ``shapes`` collection populates.
     fn add_group_shape(&mut self, py: Python<'_>) -> PyResult<Py<PyShape>> {
         self.add(py, "ShapeCollection.add_group_shape", |shapes| {
             shapes.add_group_shape().map(drop)
@@ -2563,13 +2647,11 @@ impl PyShapeCollection {
         Ok(())
     }
 
-    /// Copies one shape of this collection, as PowerPoint's copy and paste:
-    /// same name, own ids, charts and diagrams with their own data, a
-    /// placeholder as a text box that looks the same, no animation.
+    /// Copies one shape of this collection, as PowerPoint's copy and paste: same name, own ids, charts and diagrams
+    /// with their own data, a placeholder as a text box that looks the same, no animation.
     ///
-    /// The copy goes just above `shape`, or on top of the slide `target`;
-    /// `index` gives another z-order index. `offset` is `(x, y)` lengths to
-    /// move it by.
+    /// The copy goes just above ``shape``, or on top of the slide ``target``; ``index`` gives another z-order index.
+    /// ``offset`` is ``(x, y)`` lengths to move it by.
     #[pyo3(signature = (shape, *, offset = None, index = None, target = None))]
     fn duplicate(
         &mut self,
@@ -2637,8 +2719,7 @@ impl PyShapeCollection {
         Ok(result)
     }
 
-    /// Moves the shape at `from_` so that it ends up at z-order index `to`,
-    /// where later shapes draw on top.
+    /// Moves the shape at ``from_`` so that it ends up at z-order index ``to``, where later shapes draw on top.
     #[pyo3(name = "move")]
     fn move_shape(&mut self, py: Python<'_>, from_: isize, to: isize) -> PyResult<()> {
         self.require_slide_root()?;
@@ -2672,6 +2753,8 @@ impl PyShapeCollection {
         Ok(())
     }
 
+    /// Adds a table of ``rows`` by ``cols`` at ``left``, ``top`` with the size ``width`` by ``height`` (``int`` EMU
+    /// or ``Length``) and returns the graphic frame ``Shape`` that holds it (``shape.table``).
     #[allow(clippy::too_many_arguments)]
     fn add_table(
         &mut self,
@@ -2717,6 +2800,9 @@ impl PyShapeCollection {
         })
     }
 
+    /// Adds the picture ``image_file`` (a path, ``bytes`` or a binary stream) at ``left``, ``top`` and returns its
+    /// ``Shape``. Give ``width`` and ``height`` (``int`` EMU or ``Length``), or one of them to keep the aspect ratio,
+    /// or neither for the native size at 72 dpi. An unrecognised image raises.
     #[pyo3(signature = (image_file, left, top, width = None, height = None))]
     fn add_picture(
         &mut self,
@@ -2874,6 +2960,7 @@ impl PyShapeIterator {
     }
 }
 
+/// The placeholders of a slide, layout or master, in order.
 #[pyclass(name = "PlaceholderCollection")]
 pub struct PyPlaceholderCollection {
     presentation: Py<PyPresentation>,
@@ -2978,7 +3065,7 @@ impl PyPlaceholderCollection {
     }
 }
 
-/// The preset adjustments of one shape, like python-pptx `AdjustmentCollection`.
+/// The preset adjustments of one shape, like python-pptx ``AdjustmentCollection``.
 ///
 /// Values are normalized so that 1.0 is the raw guide value 100000.
 #[pyclass(name = "AdjustmentCollection")]
@@ -3035,7 +3122,7 @@ impl PyAdjustmentCollection {
     }
 }
 
-/// A snapshot of the image one picture shows, like python-pptx `Image`.
+/// A snapshot of the image one picture shows, like python-pptx ``Image``.
 #[pyclass(name = "Image", frozen)]
 pub struct PyImage {
     blob: Vec<u8>,
@@ -3045,16 +3132,19 @@ pub struct PyImage {
 
 #[pymethods]
 impl PyImage {
+    /// The bytes of the image file.
     #[getter]
     fn blob<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.blob)
     }
 
+    /// The MIME type of the image, for example ``"image/png"``.
     #[getter]
     fn content_type(&self) -> &str {
         &self.content_type
     }
 
+    /// The file extension without the dot, as python-pptx writes it (``"jpg"`` for JPEG).
     #[getter]
     fn ext(&self) -> &str {
         &self.ext
@@ -3085,6 +3175,7 @@ fn image_extension(content_type: &str, part_name: &str) -> String {
     )
 }
 
+/// A chart on a slide: its type, legend, categories and series, and ``replace_data``.
 #[pyclass(name = "Chart")]
 pub struct PyChart {
     presentation: Py<PyPresentation>,
@@ -3162,6 +3253,7 @@ impl PyChart {
 
 #[pymethods]
 impl PyChart {
+    /// Whether the chart shows a legend. Assignable.
     #[getter]
     fn has_legend(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.legend(py)?.visible)
@@ -3173,6 +3265,8 @@ impl PyChart {
         }
         self.set_legend(py, Some(value.extract()?), None, None)
     }
+    /// Where the legend sits: ``"r"``, ``"l"``, ``"t"``, ``"b"`` or ``"tr"``. Any other value raises ``ValueError``.
+    /// Assignable.
     #[getter]
     fn legend_position(&self, py: Python<'_>) -> PyResult<&'static str> {
         Ok(self.legend(py)?.position.as_str())
@@ -3183,6 +3277,8 @@ impl PyChart {
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         self.set_legend(py, None, Some(value), None)
     }
+    /// Whether the legend overlaps the plot area instead of shrinking it. Assign a ``bool``; another type raises
+    /// ``TypeError``.
     #[getter]
     fn legend_overlay(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.legend(py)?.overlay)
@@ -3194,6 +3290,7 @@ impl PyChart {
         }
         self.set_legend(py, None, None, Some(value.extract()?))
     }
+    /// The ``XL_CHART_TYPE`` integer of the chart, or ``None`` when the chart is of a type not modelled.
     #[getter]
     fn chart_type(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         let (slide, id) = self.owner(py)?;
@@ -3203,10 +3300,12 @@ impl PyChart {
             .chart_type(slide, id)
             .map_err(|error| pptx_to_pyerr(py, error))
     }
+    /// The category labels, as a tuple of ``str``.
     #[getter]
     fn categories<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.data(py)?.1.categories)
     }
+    /// The series, as a tuple of ``ChartSeries``.
     #[getter]
     fn series<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let values = self
@@ -3218,6 +3317,8 @@ impl PyChart {
             .collect::<PyResult<Vec<_>>>()?;
         PyTuple::new(py, values)
     }
+    /// Replaces the categories and series with ``chart_data`` (``CategoryChartData`` or ``XyChartData``), keeping the
+    /// chart type and its formatting.
     fn replace_data(&self, py: Python<'_>, chart_data: &Bound<'_, PyAny>) -> PyResult<()> {
         let (slide, id) = self.owner(py)?;
         let kind = self.data(py)?.0;
@@ -3251,8 +3352,11 @@ impl PyChart {
     }
 }
 
+/// One series of a chart: its ``name`` and ``values``.
 #[pyclass(name = "ChartSeries", frozen, get_all)]
 pub struct PyChartSeries {
+    /// The name of the series.
     name: String,
+    /// The values of the series, as a list of ``float``.
     values: Vec<f64>,
 }

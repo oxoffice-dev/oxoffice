@@ -30,6 +30,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// A slide layout: the template a slide is built from, with its own shapes and placeholders.
 #[pyclass(name = "SlideLayout")]
 pub struct PySlideLayout {
     pub(crate) presentation: Py<PyPresentation>,
@@ -55,6 +56,7 @@ impl PySlideLayout {
 
 #[pymethods]
 impl PySlideLayout {
+    /// The layout's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace).
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         let index = self.validate(py)?;
@@ -80,6 +82,7 @@ impl PySlideLayout {
             .map_err(|error| crate::pptx_to_pyerr(py, error))
     }
 
+    /// The ``SlideMaster`` the layout belongs to.
     #[getter]
     fn slide_master(&self, py: Python<'_>) -> PyResult<Py<PySlideMaster>> {
         let index = self.validate(py)?;
@@ -98,6 +101,7 @@ impl PySlideLayout {
         .item(py, master)
     }
 
+    /// The slides that use this layout, as a tuple of ``Slide``.
     #[getter]
     fn used_by_slides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let index = self.validate(py)?;
@@ -120,6 +124,7 @@ impl PySlideLayout {
         PyTuple::new(py, items)
     }
 
+    /// The ``Background`` of the layout, which its slides inherit when they follow it.
     #[getter]
     fn background(&self, py: Python<'_>) -> PyResult<Py<PyBackground>> {
         let index = self.validate(py)?;
@@ -136,6 +141,8 @@ impl PySlideLayout {
         )
     }
 
+    /// Whether the layout takes the background of its master, which is so when it has none of its own. Assigning
+    /// ``True`` removes the layout's own background.
     #[getter]
     fn follow_master_background(&self, py: Python<'_>) -> PyResult<bool> {
         let index = self.validate(py)?;
@@ -167,6 +174,8 @@ impl PySlideLayout {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// Whether the shapes of the master show on slides of this layout (``showMasterSp``); ``None`` when the file does
+    /// not say, which PowerPoint reads as ``True``. Assign ``True``, ``False`` or ``None``.
     #[getter]
     fn show_master_shapes(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         let index = self.validate(py)?;
@@ -197,6 +206,7 @@ impl PySlideLayout {
         p.publish_owners(candidate, prepared)
     }
 
+    /// The placeholders of the layout, as a ``PlaceholderCollection``.
     #[getter]
     fn placeholders(&self, py: Python<'_>) -> PyResult<Py<PyPlaceholderCollection>> {
         let index = self.validate(py)?;
@@ -210,6 +220,7 @@ impl PySlideLayout {
         )
     }
 
+    /// All the shapes of the layout, as a ``ShapeCollection``.
     #[getter]
     fn shapes(&self, py: Python<'_>) -> PyResult<PyShapeCollection> {
         let index = self.validate(py)?;
@@ -223,6 +234,7 @@ impl PySlideLayout {
         ))
     }
 
+    /// The name of the layout (``cSld name``), or ``None``. Assign a ``str`` or ``None``.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let index = self.validate(py)?;
@@ -245,6 +257,7 @@ impl PySlideLayout {
     }
 }
 
+/// The slide layouts of a slide master.
 #[pyclass(name = "SlideLayoutCollection")]
 pub struct PySlideLayoutCollection {
     presentation: Py<PyPresentation>,
@@ -342,7 +355,8 @@ impl PySlideLayoutCollection {
         Ok(result)
     }
 
-    /// Removes an unused layout only after the complete inbound graph is checked.
+    /// Removes ``layout`` from the presentation. Raises ``PptxError`` when a slide or anything else still uses it, and
+    /// ``ValueError`` when it belongs to another presentation.
     fn remove(&self, py: Python<'_>, layout: &Bound<'_, PyAny>) -> PyResult<()> {
         self.len(py)?;
         let layout = layout.extract::<PyRef<'_, PySlideLayout>>()?;
@@ -408,22 +422,40 @@ impl PySlideLayoutIterator {
 /// An immutable media inventory snapshot in slide draw order.
 #[pyclass(name = "MediaInfo", frozen, get_all)]
 pub struct PyMediaInfo {
+    /// The zero-based index of the slide the media is on.
     slide_index: usize,
+    /// The id of the shape that shows the media, to give to ``extract_media``, ``replace_media`` and
+    /// ``remove_media``.
     shape_id: u32,
+    /// ``"audio"`` or ``"video"``.
     kind: String,
+    /// The name of the part that holds the media, or ``None`` when it is linked.
     part_name: Option<String>,
+    /// The MIME type of the embedded media, or ``None`` when it is linked.
     content_type: Option<String>,
+    /// The address of linked media, or ``None`` when it is embedded.
     target: Option<String>,
+    /// The id of the relationship to the poster image, or ``None``.
     poster_relationship_id: Option<String>,
+    /// Where playback starts, in milliseconds from the start of the media, or ``None``.
     trim_start_ms: Option<u64>,
+    /// Where playback ends, in milliseconds from the start of the media, or ``None``.
     trim_end_ms: Option<u64>,
+    /// The volume in thousandths of a percent: ``100000`` is full volume.
     volume: u32,
+    /// Whether the media repeats until stopped.
     looped: bool,
+    /// Whether the shape stays visible when the media is not playing.
     show_when_stopped: bool,
+    /// What starts playback: ``"automatic"``, ``"on_click"`` or ``"in_click_sequence"``.
     trigger: &'static str,
+    /// What the inspection could not tell, as a tuple of ``(kind, detail)``: ``unsupported_content_type``,
+    /// ``missing_playback_timing``, ``unsupported_playback_command`` or ``missing_poster``; ``detail`` is ``None``
+    /// when the kind has none.
     diagnostics: Py<PyTuple>,
 }
 
+/// One slide of a presentation: its shapes, placeholders, notes, comments, background, transition and layout.
 #[pyclass(name = "Slide")]
 pub struct PySlide {
     pub(crate) presentation: Py<PyPresentation>,
@@ -453,6 +485,8 @@ impl PySlide {
 
 #[pymethods]
 impl PySlide {
+    /// The id of the slide (``p:sldId``), stable when slides are moved. It is not its position: use
+    /// ``slides.index(slide)``.
     #[getter]
     fn slide_id(&self, py: Python<'_>) -> PyResult<u32> {
         let index = self.validate(py)?;
@@ -464,6 +498,7 @@ impl PySlide {
             .ok_or_else(|| PyIndexError::new_err("slide owner is absent"))
     }
 
+    /// The slide's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace).
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         let index = self.validate(py)?;
@@ -479,6 +514,7 @@ impl PySlide {
         )
     }
 
+    /// The audio and video of the slide in draw order, as a tuple of ``MediaInfo``.
     #[getter]
     fn media<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let index = self.validate(py)?;
@@ -546,6 +582,7 @@ impl PySlide {
         PyTuple::new(py, result)
     }
 
+    /// The bytes of the embedded media of the shape ``shape_id``, or ``None`` when the media is linked.
     fn extract_media(&self, py: Python<'_>, shape_id: u32) -> PyResult<Option<Py<PyBytes>>> {
         let index = self.validate(py)?;
         Ok(self
@@ -557,6 +594,8 @@ impl PySlide {
             .map(|bytes| PyBytes::new(py, &bytes).unbind()))
     }
 
+    /// Replaces the media of the shape ``shape_id`` with ``media_file`` (a path, ``bytes`` or a binary stream),
+    /// keeping the shape, its poster and its timing. ``mime_type`` is read from the file name when not given.
     #[pyo3(signature = (shape_id, media_file, mime_type=None))]
     fn replace_media(
         &self,
@@ -584,6 +623,7 @@ impl PySlide {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// Removes the media shape ``shape_id`` and the parts only it used.
     fn remove_media(&self, py: Python<'_>, shape_id: u32) -> PyResult<()> {
         let index = self.validate(py)?;
         let mut presentation = self.presentation.borrow_mut(py);
@@ -612,6 +652,7 @@ impl PySlide {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// The ``SlideTransition`` of the slide.
     #[getter]
     fn transition(&self, py: Python<'_>) -> PyResult<PySlideTransition> {
         self.validate(py)?;
@@ -623,6 +664,7 @@ impl PySlide {
                 .capture_xml_children_path(smallvec![PathSeg::Slide(self.validate(py)?)])?,
         })
     }
+    /// The ``HeaderFooter`` of the slide: its slide number, footer and date.
     #[getter]
     fn header_footer(&self, py: Python<'_>) -> PyResult<Py<PyHeaderFooter>> {
         self.validate(py)?;
@@ -638,8 +680,8 @@ impl PySlide {
         )
     }
 
-    /// Two current handles are equal when they name the same slide of one
-    /// presentation. Like python-pptx `Slide`, a handle is not hashable.
+    /// Two current handles are equal when they name the same slide of one presentation. Like python-pptx ``Slide``, a
+    /// handle is not hashable.
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
         other.extract::<PyRef<'_, PySlide>>().is_ok_and(|other| {
             other.presentation.is(&self.presentation)
@@ -647,6 +689,7 @@ impl PySlide {
         })
     }
 
+    /// All the shapes of the slide, as a ``ShapeCollection``.
     #[getter]
     fn shapes(&self, py: Python<'_>) -> PyResult<Py<PyShapeCollection>> {
         self.validate(py)?;
@@ -661,6 +704,7 @@ impl PySlide {
         )
     }
 
+    /// The placeholders of the slide, as a ``PlaceholderCollection``.
     #[getter]
     fn placeholders(&self, py: Python<'_>) -> PyResult<Py<PyPlaceholderCollection>> {
         self.validate(py)?;
@@ -675,11 +719,14 @@ impl PySlide {
         )
     }
 
+    /// Whether the slide has speaker notes. Unlike ``notes_slide`` it does not create them.
     #[getter]
     fn has_notes_slide(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.notes_text(py)?.is_some())
     }
 
+    /// The ``NotesSlide`` of the slide. Reading it creates an empty notes slide when the slide has none; test
+    /// ``has_notes_slide`` first to avoid that.
     #[getter]
     fn notes_slide(&self, py: Python<'_>) -> PyResult<Py<PyNotesSlide>> {
         let index = self.validate(py)?;
@@ -726,6 +773,8 @@ impl PySlide {
         Ok(result)
     }
 
+    /// The speaker notes as text, or ``None`` when the slide has no notes slide. Assign a ``str`` to replace the
+    /// notes, creating the notes slide when needed.
     #[getter]
     fn notes_text(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let index = self.validate(py)?;
@@ -759,14 +808,11 @@ impl PySlide {
         Ok(())
     }
 
-    /// Replaces literal text on this slide, and in its speaker notes when
-    /// `notes` is true, and returns the count.
+    /// Replaces literal text on this slide, and in its speaker notes when ``notes`` is true, and returns the count.
     ///
-    /// The contract is `Presentation.try_replace_text` restricted to this
-    /// slide: with `expect`, a count that differs raises and leaves the
-    /// presentation and its revision as they were, and the revision advances
-    /// once only when something was replaced. The native call works on a
-    /// copy of this slide alone.
+    /// The contract is ``Presentation.try_replace_text`` restricted to this slide: with ``expect``, a count that
+    /// differs raises and leaves the presentation and its revision as they were, and the revision advances once only
+    /// when something was replaced. The native call works on a copy of this slide alone.
     #[pyo3(signature = (placeholder, replacement, *, expect = None, notes = true))]
     fn try_replace_text(
         &self,
@@ -812,6 +858,8 @@ impl PySlide {
         Ok(count)
     }
 
+    /// The ``SlideLayout`` the slide uses. Assign a layout of this presentation to move the slide to it; placeholders
+    /// the new layout does not place keep the geometry they inherited.
     #[getter]
     fn slide_layout(&self, py: Python<'_>) -> PyResult<Py<PySlideLayout>> {
         let index = self.validate(py)?;
@@ -839,8 +887,7 @@ impl PySlide {
 
     /// Moves the slide to another layout of this presentation.
     ///
-    /// Placeholders the new layout does not place keep the geometry they
-    /// inherited, and the revision advances once.
+    /// Placeholders the new layout does not place keep the geometry they inherited, and the revision advances once.
     #[setter]
     fn set_slide_layout(&self, py: Python<'_>, layout: &Bound<'_, PyAny>) -> PyResult<()> {
         let index = self.validate(py)?;
@@ -872,6 +919,7 @@ impl PySlide {
         Ok(())
     }
 
+    /// Whether the slide is hidden in the slide show. Assignable.
     #[getter]
     fn hidden(&self, py: Python<'_>) -> PyResult<bool> {
         let index = self.validate(py)?;
@@ -895,6 +943,7 @@ impl PySlide {
         Ok(())
     }
 
+    /// The ``Background`` of the slide.
     #[getter]
     fn background(&self, py: Python<'_>) -> PyResult<Py<PyBackground>> {
         self.validate(py)?;
@@ -910,6 +959,8 @@ impl PySlide {
         )
     }
 
+    /// Whether the shapes of the layout and master show on the slide (``showMasterSp``); ``None`` when the file does
+    /// not say, which PowerPoint reads as ``True``. Assign ``True``, ``False`` or ``None``.
     #[getter]
     fn show_master_shapes(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         let index = self.validate(py)?;
@@ -972,6 +1023,8 @@ impl PySlide {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// The classic comments of the slide (PowerPoint 2007 to 2019, Google Slides), read only, as a tuple of
+    /// ``ClassicComment``.
     #[getter]
     fn classic_comments<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let index = self.validate(py)?;
@@ -1002,6 +1055,7 @@ impl PySlide {
         )
     }
 
+    /// The modern comments of the slide, oldest first, as a tuple of ``Comment`` with their replies.
     #[getter]
     fn comments<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let index = self.validate(py)?;
@@ -1019,6 +1073,11 @@ impl PySlide {
 
     // PyO3 exposes these as named Python arguments, so a Rust options wrapper
     // would only hide the public signature from this boundary.
+    /// Adds a modern comment, with the ``id``, ``author_id`` (an author added with
+    /// ``presentation.add_comment_author``), ``created`` (the string to write, an ISO 8601 date and time) and
+    /// ``text`` you give. ``shape_id`` anchors it to a shape and, with both ``text_start`` and ``text_length``
+    /// (characters), to a range of its text; ``text_start`` and ``text_length`` need each other and ``shape_id``,
+    /// else ``ValueError``.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (*, id, author_id, created, text, shape_id=None, text_start=None, text_length=None))]
     fn add_comment(
@@ -1067,6 +1126,8 @@ impl PySlide {
         Ok(())
     }
 
+    /// Adds a reply to the comment ``comment_id``, with the ``id``, ``author_id``, ``created`` and ``text`` you give.
+    /// An unknown comment id raises.
     #[pyo3(signature = (comment_id, *, id, author_id, created, text))]
     fn reply_to_comment(
         &self,
@@ -1140,6 +1201,7 @@ impl PySlide {
         Ok(())
     }
 
+    /// Moves the comment at position ``from_`` to position ``to`` (zero-based) among the comments of the slide.
     fn move_comment(&self, from_: usize, to: usize, py: Python<'_>) -> PyResult<()> {
         let index = self.validate(py)?;
         if from_ == to {
@@ -1163,6 +1225,8 @@ impl PySlide {
         Ok(())
     }
 
+    /// Moves the reply at position ``from_`` of the comment ``comment_id`` to position ``to`` (zero-based) among its
+    /// replies.
     fn move_reply(
         &self,
         comment_id: &str,
@@ -1193,6 +1257,7 @@ impl PySlide {
     }
 }
 
+/// The slides of a presentation, in order, indexed from zero.
 #[pyclass(name = "SlideCollection")]
 pub struct PySlideCollection {
     presentation: Py<PyPresentation>,
@@ -1395,6 +1460,8 @@ impl PySlideCollection {
         )
     }
 
+    /// Appends a slide that uses ``layout`` (a layout of this presentation, else ``ValueError``), with the
+    /// placeholders of the layout, and returns it as a ``Slide``.
     fn add_slide(&self, py: Python<'_>, layout: &Bound<'_, PyAny>) -> PyResult<Py<PySlide>> {
         let layout = layout.extract::<PyRef<'_, PySlideLayout>>()?;
         if !layout.presentation.is(&self.presentation) {
@@ -1429,7 +1496,9 @@ impl PySlideCollection {
         Ok(result)
     }
 
-    /// Inserts a new slide at a final zero-based position, including append.
+    /// Adds a slide built on ``layout`` so that it ends up at the zero-based index ``position``; the current slide
+    /// count appends it. Raises ``PptxError`` when ``position`` is past the end, and
+    /// ``ValueError`` when ``layout`` belongs to another presentation.
     fn add_slide_at(
         &self,
         py: Python<'_>,
@@ -1469,9 +1538,8 @@ impl PySlideCollection {
         Ok(result)
     }
 
-    /// Imports one slide, appending by default, with optional source formatting.
-    /// With it, notes text in East Asian or complex scripts takes this deck's
-    /// script fonts where the source theme leaves them automatic.
+    /// Imports one slide, appending by default, with optional source formatting. With it, notes text in East Asian or
+    /// complex scripts takes this deck's script fonts where the source theme leaves them automatic.
     #[pyo3(signature = (slide, layout=None, index=None, *, keep_source_formatting=false))]
     fn import_slide(
         &self,
@@ -1496,9 +1564,8 @@ impl PySlideCollection {
             .expect("single import allocated one Slide"))
     }
 
-    /// Imports one slide and returns every dropped-jump diagnostic.
-    /// With keep_source_formatting, notes text in East Asian or complex scripts
-    /// takes this deck's script fonts where the source theme leaves them automatic.
+    /// Imports one slide and returns every dropped-jump diagnostic. With keep_source_formatting, notes text in East
+    /// Asian or complex scripts takes this deck's script fonts where the source theme leaves them automatic.
     #[pyo3(signature = (slide, layout=None, index=None, *, keep_source_formatting=false))]
     fn import_slide_with_diagnostics(
         &self,
@@ -1519,12 +1586,18 @@ impl PySlideCollection {
         Ok(self.publish_import(py, request)?.output)
     }
 
-    /// Imports selected source indexes in caller order, or all source slides.
-    /// Slide maps contain source and existing destination indexes before insertion.
-    /// With keep_source_formatting, notes text in East Asian or complex scripts
+    /// Imports selected source indexes in caller order, or all source slides. Slide maps contain source and existing
+    /// destination indexes before insertion. With keep_source_formatting, notes text in East Asian or complex scripts
     /// takes this deck's script fonts where the source theme leaves them automatic.
     #[pyo3(signature = (source, indexes=None, *, layout=None, index=None, keep_source_formatting=false, keep_sections=false, slide_map=None))]
     // The approved Python signature exposes these independent keyword options.
+    /// Imports slides of the presentation ``source``: the zero-based ``indexes`` in the order given (negative counts
+    /// from the end), or all of them, copied to consecutive positions from ``index`` (the end by default). Each copy
+    /// takes ``layout`` when given, else the first layout of this deck named like its source layout;
+    /// ``keep_source_formatting=True`` relates it to a copy of its source layout and master instead.
+    /// ``keep_sections`` brings the source sections, and ``slide_map`` lists ``(source, destination)`` index pairs so
+    /// that a jump to a slide not imported still points at a slide of this deck. Returns ``(slides, diagnostics)``:
+    /// the new ``Slide`` objects and one message for each jump that could not be kept.
     #[allow(clippy::too_many_arguments)]
     fn import_slides(
         &self,
@@ -1617,9 +1690,8 @@ impl PySlideCollection {
         Ok(())
     }
 
-    /// Duplicates one slide of this presentation with its notes, modern
-    /// comments and legacy comments right after the source, and returns the
-    /// new slide.
+    /// Duplicates one slide of this presentation with its notes, modern comments and legacy comments right after the
+    /// source, and returns the new slide.
     fn duplicate(&self, py: Python<'_>, slide: &Bound<'_, PyAny>) -> PyResult<Py<PySlide>> {
         self.len(py)?;
         let slide = slide.extract::<PyRef<'_, PySlide>>()?;
@@ -1652,7 +1724,7 @@ impl PySlideCollection {
         Ok(result)
     }
 
-    /// Moves the slide at `from_` so that it ends up at index `to`.
+    /// Moves the slide at ``from_`` so that it ends up at index ``to``.
     #[pyo3(name = "move")]
     fn move_slide(&self, py: Python<'_>, from_: isize, to: isize) -> PyResult<()> {
         let len = self.len(py)?;
@@ -1681,7 +1753,7 @@ impl PySlideCollection {
     }
 }
 
-/// The background of one slide, like python-pptx `_Background`.
+/// The background of one slide, like python-pptx ``_Background``.
 #[pyclass(name = "Background")]
 pub struct PyBackground {
     presentation: Py<PyPresentation>,
@@ -1765,6 +1837,7 @@ where
     )))
 }
 
+/// A slide master: the theme, layouts, shapes, background and text styles slides inherit from.
 #[pyclass(name = "SlideMaster")]
 pub struct PySlideMaster {
     presentation: Py<PyPresentation>,
@@ -1792,6 +1865,7 @@ impl PySlideMaster {
 
 #[pymethods]
 impl PySlideMaster {
+    /// The master's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace).
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         let index = self.validate(py)?;
@@ -1807,6 +1881,7 @@ impl PySlideMaster {
         )
     }
 
+    /// The title, body and other text styles of the master, as ``MasterTextStyles``.
     #[getter]
     fn text_styles(&self, py: Python<'_>) -> PyResult<Py<crate::text::PyMasterTextStyles>> {
         self.validate(py)?;
@@ -1822,6 +1897,7 @@ impl PySlideMaster {
         )
     }
 
+    /// The ``Background`` of the master.
     #[getter]
     fn background(&self, py: Python<'_>) -> PyResult<Py<PyBackground>> {
         self.validate(py)?;
@@ -1837,6 +1913,7 @@ impl PySlideMaster {
         )
     }
 
+    /// The placeholders of the master, as a ``PlaceholderCollection``.
     #[getter]
     fn placeholders(&self, py: Python<'_>) -> PyResult<Py<PyPlaceholderCollection>> {
         let index = self.validate(py)?;
@@ -1850,6 +1927,7 @@ impl PySlideMaster {
         )
     }
 
+    /// All the shapes of the master, as a ``ShapeCollection``.
     #[getter]
     fn shapes(&self, py: Python<'_>) -> PyResult<PyShapeCollection> {
         let index = self.validate(py)?;
@@ -1877,7 +1955,7 @@ impl PySlideMaster {
         })
     }
 
-    /// The layouts this master owns, as `prs.slide_layouts` members.
+    /// The layouts this master owns, as ``prs.slide_layouts`` members.
     #[getter]
     fn slide_layouts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let index = self.validate(py)?;
@@ -1906,6 +1984,7 @@ impl PySlideMaster {
     }
 }
 
+/// The slide masters of a presentation.
 #[pyclass(name = "SlideMasterCollection")]
 pub struct PySlideMasterCollection {
     presentation: Py<PyPresentation>,
@@ -1999,6 +2078,7 @@ impl PyTheme {
 
 #[pymethods]
 impl PyTheme {
+    /// The name of the theme, or ``None``. Assign a ``str``.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.current(py)?.name)
@@ -2029,6 +2109,7 @@ impl PyTheme {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// The colour scheme, as a ``ThemeColors`` mapping of slot name to ``RGBColor``.
     #[getter]
     fn colors(&self, py: Python<'_>) -> PyResult<PyThemeColors> {
         self.current(py)?;
@@ -2039,6 +2120,7 @@ impl PyTheme {
         })
     }
 
+    /// The font scheme, as ``ThemeFonts`` with a ``major`` (headings) and a ``minor`` (body) set.
     #[getter]
     fn fonts(&self, py: Python<'_>) -> PyResult<PyThemeFonts> {
         self.current(py)?;
@@ -2109,6 +2191,8 @@ impl PyThemeColors {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// The slot names of the colour scheme (``dk1``, ``lt1``, ``dk2``, ``lt2``, ``accent1`` to ``accent6``,
+    /// ``hlink``, ``folHlink``), as a tuple.
     fn keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
             py,
@@ -2145,10 +2229,12 @@ pub struct PyThemeFonts {
 
 #[pymethods]
 impl PyThemeFonts {
+    /// The ``ThemeFontSet`` of headings.
     #[getter]
     fn major(&self, py: Python<'_>) -> PyThemeFontSet {
         self.collection(py, true)
     }
+    /// The ``ThemeFontSet`` of body text.
     #[getter]
     fn minor(&self, py: Python<'_>) -> PyThemeFontSet {
         self.collection(py, false)
@@ -2211,6 +2297,7 @@ impl PyThemeFontSet {
 
 #[pymethods]
 impl PyThemeFontSet {
+    /// The typeface for Latin text, empty when the theme names none. Assign a typeface name.
     #[getter]
     fn latin(&self, py: Python<'_>) -> PyResult<String> {
         Ok(self.current(py)?.latin)
@@ -2219,6 +2306,7 @@ impl PyThemeFontSet {
     fn set_latin(&self, py: Python<'_>, value: &str) -> PyResult<()> {
         self.write(py, "latin", value)
     }
+    /// The typeface for East Asian text, empty when the theme names none. Assign a typeface name.
     #[getter]
     fn east_asian(&self, py: Python<'_>) -> PyResult<String> {
         Ok(self.current(py)?.east_asian)
@@ -2227,6 +2315,7 @@ impl PyThemeFontSet {
     fn set_east_asian(&self, py: Python<'_>, value: &str) -> PyResult<()> {
         self.write(py, "east_asian", value)
     }
+    /// The typeface for complex scripts, empty when the theme names none. Assign a typeface name.
     #[getter]
     fn complex_script(&self, py: Python<'_>) -> PyResult<String> {
         Ok(self.current(py)?.complex_script)
@@ -2259,6 +2348,7 @@ pub(crate) fn header_footer_settings(
     }
 }
 
+/// The header and footer placeholders of a slide, layout or master: slide number, footer and date.
 #[pyclass(name = "HeaderFooter")]
 pub struct PyHeaderFooter {
     presentation: Py<PyPresentation>,
@@ -2312,6 +2402,7 @@ impl PyHeaderFooter {
 
 #[pymethods]
 impl PyHeaderFooter {
+    /// The text shown for an automatic date until PowerPoint refreshes it, or ``None``.
     #[getter]
     fn date_cache(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(match self.current(py)?.1.date {
@@ -2320,6 +2411,7 @@ impl PyHeaderFooter {
         })
     }
 
+    /// ``"off"`` (no date), ``"fixed"`` (a date text) or ``"automatic"`` (a date field).
     #[getter]
     fn date_mode(&self, py: Python<'_>) -> PyResult<&'static str> {
         Ok(match self.current(py)?.1.date {
@@ -2329,6 +2421,8 @@ impl PyHeaderFooter {
         })
     }
 
+    /// Where the slide's header and footer come from: ``"slide"`` when it owns any of the placeholders, else
+    /// ``policy_source``.
     #[getter]
     fn source(&self, py: Python<'_>) -> PyResult<&'static str> {
         let current = self.current(py)?.1;
@@ -2354,6 +2448,7 @@ impl PyHeaderFooter {
             .map_or("absent", |(source, _)| source))
     }
 
+    /// The slide-number flag of the layout (or master) the slide inherits, or ``None`` when it sets none.
     #[getter]
     fn slide_number_policy(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         let index = self.slide_index(py)?;
@@ -2366,6 +2461,7 @@ impl PyHeaderFooter {
             .and_then(|(_, flags)| flags.slide_number))
     }
 
+    /// The footer flag of the layout (or master) the slide inherits, or ``None`` when it sets none.
     #[getter]
     fn footer_policy(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         let index = self.slide_index(py)?;
@@ -2378,6 +2474,7 @@ impl PyHeaderFooter {
             .and_then(|(_, flags)| flags.footer))
     }
 
+    /// The date flag of the layout (or master) the slide inherits, or ``None`` when it sets none.
     #[getter]
     fn date_policy(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         let index = self.slide_index(py)?;
@@ -2390,11 +2487,13 @@ impl PyHeaderFooter {
             .and_then(|(_, flags)| flags.date))
     }
 
+    /// Whether the slide has a footer placeholder.
     #[getter]
     fn footer_present(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.current(py)?.1.footer.is_some())
     }
 
+    /// Whether the slide has a date placeholder.
     #[getter]
     fn date_present(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(!matches!(
@@ -2403,6 +2502,7 @@ impl PyHeaderFooter {
         ))
     }
 
+    /// Whether the slide has a slide-number placeholder.
     #[getter]
     fn slide_number_present(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.current(py)?.1.slide_number)
@@ -2419,7 +2519,7 @@ impl PyHeaderFooter {
         self.update(py, |settings| settings.slide_number = value)
     }
 
-    /// The footer text, `None` without a footer placeholder.
+    /// The footer text, ``None`` without a footer placeholder.
     #[getter]
     fn footer(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.current(py)?.1.footer)
@@ -2430,7 +2530,7 @@ impl PyHeaderFooter {
         self.update(py, |settings| settings.footer = value)
     }
 
-    /// `None`, the fixed date text, or `"auto"` for a date field.
+    /// ``None``, the fixed date text, or ``"auto"`` for a date field.
     #[getter]
     fn date(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(match self.current(py)?.1.date {
@@ -2440,8 +2540,8 @@ impl PyHeaderFooter {
         })
     }
 
-    /// Sets `None`, fixed text, or `"auto"` for a field PowerPoint refreshes,
-    /// retaining a compatible cache in the current `date_format`, else `datetime1`.
+    /// Sets ``None``, fixed text, or ``"auto"`` for a field PowerPoint refreshes, retaining a compatible cache in the
+    /// current ``date_format``, else ``datetime1``.
     #[setter]
     fn set_date(&mut self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         let date_format = self
@@ -2451,7 +2551,7 @@ impl PyHeaderFooter {
         self.update(py, |settings| settings.date = date)
     }
 
-    /// The date field type, such as `datetime1`, `None` for a fixed or no date.
+    /// The date field type, such as ``datetime1``, ``None`` for a fixed or no date.
     #[getter]
     fn date_format(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(match self.current(py)?.1.date {
@@ -2474,9 +2574,8 @@ impl PyHeaderFooter {
 
 /// One slide's transition, read and written live (oxoffice extension).
 ///
-/// `type` is one of `fade`, `push`, `wipe`, `split`, `cover`, `uncover`,
-/// `cut`, `zoom`, or `None`. Another producer's effect reads as its element
-/// name and cannot be assigned. Durations are in seconds.
+/// ``type`` is one of ``fade``, ``push``, ``wipe``, ``split``, ``cover``, ``uncover``, ``cut``, ``zoom``, or
+/// ``None``. Another producer's effect reads as its element name and cannot be assigned. Durations are in seconds.
 #[pyclass(name = "SlideTransition")]
 pub struct PySlideTransition {
     presentation: Py<PyPresentation>,
@@ -2542,12 +2641,14 @@ fn seconds_to_ms(name: &str, value: Option<f64>) -> PyResult<Option<u64>> {
 
 #[pymethods]
 impl PySlideTransition {
+    /// The transition effect (``fade``, ``push``, ``wipe``, ``split``, ``cover``, ``uncover``, ``cut`` or ``zoom``),
+    /// or ``None`` for no transition. Assigning another name raises ``ValueError`` listing these; the direction is
+    /// kept when the new effect takes it.
     #[getter]
     fn r#type(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.current(py)?.1.kind.map(|kind| kind.name().to_owned()))
     }
 
-    /// Sets the effect, keeping the direction when the new effect takes it.
     #[setter]
     fn set_type(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         let kind = value
@@ -2576,8 +2677,8 @@ impl PySlideTransition {
         })
     }
 
-    /// The direction the incoming slide moves, such as `left` (`dir="l"`,
-    /// PowerPoint's "From Right"), `None` for the effect's default.
+    /// The direction the incoming slide moves, such as ``left`` (``dir="l"``, PowerPoint's "From Right"), ``None``
+    /// for the effect's default.
     #[getter]
     fn direction(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
         Ok(self
@@ -2605,7 +2706,7 @@ impl PySlideTransition {
         })
     }
 
-    /// The effect duration in seconds, `None` for the default speed.
+    /// The effect duration in seconds, ``None`` for the default speed.
     #[getter]
     fn duration(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         Ok(self.current(py)?.1.duration_ms.map(|ms| ms as f64 / 1000.0))
@@ -2634,7 +2735,7 @@ impl PySlideTransition {
         })
     }
 
-    /// Seconds after which the slide show advances by itself, or `None`.
+    /// Seconds after which the slide show advances by itself, or ``None``.
     #[getter]
     fn advance_after(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         Ok(self
@@ -2686,6 +2787,8 @@ pub struct PyNotesSlide {
 
 #[pymethods]
 impl PyNotesSlide {
+    /// The ``NotesTextFrame`` of the one direct notes body, or ``None`` when there is no body; a body that is
+    /// grouped, in alternate content or repeated raises.
     #[getter]
     fn notes_text_frame(&self, py: Python<'_>) -> PyResult<Option<Py<PyNotesTextFrame>>> {
         let index =
@@ -2731,6 +2834,7 @@ impl PyNotesTextFrame {
 
 #[pymethods]
 impl PyNotesTextFrame {
+    /// The text of the notes body, paragraphs joined by newlines. Assign a ``str`` to replace it.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         self.validated_text(py).map(|(_, text)| text)

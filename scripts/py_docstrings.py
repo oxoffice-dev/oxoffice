@@ -49,16 +49,28 @@ def member_doc(static: object) -> str | None:
     return getattr(static, "__doc__", None)
 
 
-def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
-    """(class, member) -> cleaned docstring, for the members the issue's coverage script counts."""
+def runtime_namespace(fmt: str) -> dict[str, type]:
+    """Every public class of `oxoffice.<fmt>` and of its `_native` module, what the stub declares included."""
     import importlib
 
     module = importlib.import_module(f"oxoffice.{fmt}")
+    native = importlib.import_module(f"oxoffice.{fmt}._native")
+    found: dict[str, type] = {}
+    for source in (native, module):
+        for name in dir(source):
+            cls = getattr(source, name)
+            if not name.startswith("_") and inspect.isclass(cls):
+                found.setdefault(name, cls)
+    for name in native_classes(fmt):
+        if not name.startswith("_") and inspect.isclass(cls := getattr(native, name, None)):
+            found.setdefault(name, cls)
+    return found
+
+
+def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
+    """(class, member) -> cleaned docstring, for the members the issue's coverage script counts."""
     out: dict[tuple[str, str], str] = {}
-    for name in dir(module):
-        cls = getattr(module, name)
-        if name.startswith("_") or not inspect.isclass(cls):
-            continue
+    for name, cls in runtime_namespace(fmt).items():
         for member in dir(cls):
             if member.startswith("_"):
                 continue
@@ -70,14 +82,8 @@ def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
 
 
 def runtime_classes(fmt: str) -> dict[str, str]:
-    import importlib
-
-    module = importlib.import_module(f"oxoffice.{fmt}")
-    return {
-        name: clean(cls.__doc__)
-        for name in dir(module)
-        if not name.startswith("_") and inspect.isclass(cls := getattr(module, name)) and name in native_classes(fmt)
-    }
+    declared = native_classes(fmt)
+    return {name: clean(cls.__doc__) for name, cls in runtime_namespace(fmt).items() if name in declared}
 
 
 def native_classes(fmt: str) -> set[str]:
@@ -267,7 +273,7 @@ def rust_items(fmt: str) -> tuple[dict[tuple[str, str], RustItem], dict[str, Rus
                     struct = impl_of = None
                     continue
                 if struct and indent == "    ":
-                    field = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(\w+)\s*:", line)
+                    field = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:r#)?(\w+)\s*:", line)
                     if field and (exposed[struct] or re.search(r"#\[pyo3\([^)]*\bget\b", attrs)):
                         explicit = re.search(r'name\s*=\s*"(\w+)"', attrs)
                         name = explicit.group(1) if explicit else field.group(1)
@@ -275,14 +281,14 @@ def rust_items(fmt: str) -> tuple[dict[tuple[str, str], RustItem], dict[str, Rus
                         members[(cls, name)] = RustItem(path, indent, group[0] if group else i, doc_span(lines, group))
                     continue
                 if impl_of and impl_of in python_name and indent == "    ":
-                    fn = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:async )?fn (\w+)", line)
+                    fn = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:async )?fn (?:r#)?(\w+)", line)
                     if not fn:
                         continue
                     name = fn.group(1)
                     explicit = re.search(r'#\[pyo3\([^\]]*?\bname\s*=\s*"(\w+)"', attrs, re.S)
                     if "#[new]" in attrs or "#[setter" in attrs or "#[classattr]" in attrs:
                         continue
-                    getter = re.search(r"#\[getter(?:\((\w+)\))?\]", attrs)
+                    getter = re.search(r"#\[getter(?:\((?:r#)?(\w+)\))?\]", attrs)
                     if getter:
                         name = getter.group(1) or (name[4:] if name.startswith("get_") else name)
                     if explicit:
