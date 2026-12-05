@@ -30,6 +30,8 @@ fn checked_break_kind(value: &Bound<'_, PyAny>) -> PyResult<&'static str> {
     ))
 }
 
+/// One run of text of a ``Paragraph`` with its own character formatting, reached from ``Paragraph.runs`` or
+/// ``Paragraph.add_run``. A live handle: it raises ``StaleElementError`` once an edit has retired it.
 #[pyclass(name = "Run")]
 pub struct PyRun {
     document: Py<PyDocument>,
@@ -222,11 +224,14 @@ impl PyRun {
 
 #[pymethods]
 impl PyRun {
+    /// This run itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
+    /// XML with ``xml`` and ``replace_xml``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()
     }
 
+    /// The ``w:r`` element of the run as an XML string, with the namespace declarations it needs.
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -279,6 +284,8 @@ impl PyRun {
         ))
     }
 
+    /// Replace this run's XML with ``xml``, a ``w:r`` element. The ``Run`` stays valid; handles inside it are
+    /// retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         self.validate(py)?;
         let mut document = self.document.borrow_mut(py);
@@ -326,6 +333,9 @@ impl PyRun {
         )
     }
 
+    /// The text of the run: a tab is ``"\t"`` and a line or page break ``"\n"``. Assigning sets it as written, a tab
+    /// or newline in the string staying a character of the text (use ``add_tab`` and ``add_break`` for the elements);
+    /// ``XmlError`` for a character XML cannot carry. It retires the story items.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         let (location, run_index) = self.validate(py)?;
@@ -379,6 +389,10 @@ impl PyRun {
         }
     }
 
+    /// Add an inline picture in this run and return it as a ``Picture``. ``data`` is the bytes, a path or a binary
+    /// stream of the image; ``width`` and ``height`` are lengths in EMU, both or neither (neither uses the image's
+    /// own size, a width alone raises). ``options`` is a ``PictureOptions``. In a header or footer the image is
+    /// related from that part.
     #[pyo3(signature = (data, filename=None, width=None, height=None, *, options=None))]
     fn add_picture(
         &self,
@@ -481,10 +495,13 @@ impl PyRun {
 
     // A tab is appended inside this run, so no run index moves and live
     // handles stay valid.
+    /// Add a tab at the end of the run. No handle is retired.
     fn add_tab(&self, py: Python<'_>) -> PyResult<()> {
         self.edit(py, "Run.add_tab", |run| run.add_tab())
     }
 
+    /// Add a break at the end of the run: ``"line"`` (default), ``"page"`` or ``"column"``, or a ``WD_BREAK`` member.
+    /// Anything else raises ``ValueError``.
     #[pyo3(signature = (kind = "line"))]
     fn add_break(
         &self,
@@ -524,6 +541,7 @@ impl PyRun {
         self.edit(py, "Run.add_break", |run| run.add_break(kind))
     }
 
+    /// Append a field. Under a tracked changes session it is written as inserted ``w:fldChar`` runs.
     #[pyo3(signature = (instruction, cached_result = ""))]
     fn add_field(&self, py: Python<'_>, instruction: &str, cached_result: &str) -> PyResult<()> {
         let (location, _) = self.validate(py)?;
@@ -563,6 +581,8 @@ impl PyRun {
         document.publish_block_edit(py, candidate, "Run.add_field", publication)
     }
 
+    /// Add the legacy form field described by ``definition`` (a ``LegacyFormFieldDefinition``: text, check box or
+    /// drop-down) at the end of the run.
     fn add_legacy_form_field(&self, py: Python<'_>, definition: &Bound<'_, PyAny>) -> PyResult<()> {
         let definition = definition
             .cast::<crate::document::PyLegacyFormFieldDefinition>()?
@@ -633,6 +653,7 @@ impl PyRun {
         document.publish_block_edit(py, candidate, "Run.remove", publication)
     }
 
+    /// Whether the run is bold, ``None`` when inherited: the same as ``font.bold``.
     #[getter]
     fn bold(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.font(py)?.borrow(py).bold(py)
@@ -641,6 +662,7 @@ impl PyRun {
     fn set_bold(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.font(py)?.borrow(py).set_bold(py, value)
     }
+    /// Whether the run is italic, ``None`` when inherited: the same as ``font.italic``.
     #[getter]
     fn italic(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.font(py)?.borrow(py).italic(py)
@@ -649,6 +671,7 @@ impl PyRun {
     fn set_italic(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.font(py)?.borrow(py).set_italic(py, value)
     }
+    /// The underline, as ``Font.underline`` reads it: ``True``, ``False``, a ``WD_UNDERLINE`` member or ``None``.
     #[getter]
     fn underline(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.font(py)?.borrow(py).underline(py)
@@ -658,6 +681,7 @@ impl PyRun {
         self.font(py)?.borrow(py).set_underline(py, value)
     }
 
+    /// The ``Font`` of the run, a live view of its direct character formatting.
     #[getter]
     fn font(&self, py: Python<'_>) -> PyResult<Py<crate::formatting::PyFont>> {
         self.validate(py)?;
@@ -685,14 +709,14 @@ impl PyRun {
         )
     }
 
+    /// The id of the character style of the run (``"Strong"``), or ``None`` when it has none.
     #[getter]
     fn style_id(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let (location, run_index) = self.validate(py)?;
         Ok(crate::formatting::run_snapshot(py, &self.document, location, run_index)?.style_id)
     }
 
-    /// The display name of the character style, `None` when the run has no
-    /// style or the style has no name.
+    /// The display name of the character style.
     #[getter]
     fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let id = self.style_id(py)?;
@@ -715,6 +739,8 @@ impl PyRun {
     }
 }
 
+/// The runs of a ``Paragraph``, a sequence of ``Run`` indexed from 0 (negative from the end). Runs inside an inline
+/// content control or a tracked insertion are included; the text of a simple field is not.
 #[pyclass(name = "RunCollection")]
 pub struct PyRunCollection {
     document: Py<PyDocument>,

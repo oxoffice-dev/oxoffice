@@ -403,6 +403,7 @@ class DiffSummary:
     added: int
     removed: int
     form: int | None = None
+    """The number of form changes, or ``None`` when the form was not compared."""
 
 
 @_dataclasses.dataclass(frozen=True)
@@ -498,10 +499,14 @@ class CategorySeriesData:
 
     @property
     def name(self) -> str:
+        """The name of the series."""
+
         return self._name
 
     @property
     def values(self) -> Tuple[float, ...]:
+        """The values of the series as floats, one per category."""
+
         return self._values
 
     @property
@@ -525,10 +530,14 @@ class CategoryChartData:
 
     @property
     def number_format(self) -> str:
+        """The Excel number format of the values (``"General"`` by default)."""
+
         return self._number_format
 
     @property
     def categories(self) -> Tuple[str, ...]:
+        """The category labels, a tuple of ``str``. Assign any iterable of ``str``, else ``TypeError``."""
+
         return tuple(self._categories)
 
     @categories.setter
@@ -565,6 +574,8 @@ class XySeriesData:
 
     @property
     def name(self) -> str:
+        """The name of the series."""
+
         return self._name
 
     @property
@@ -575,10 +586,14 @@ class XySeriesData:
 
     @property
     def x_values(self) -> Tuple[float, ...]:
+        """The x values of the points, in the order they were added."""
+
         return tuple(x for x, _ in self._points)
 
     @property
     def y_values(self) -> Tuple[float, ...]:
+        """The y values of the points, in the order they were added."""
+
         return tuple(y for _, y in self._points)
 
     def add_data_point(self, x: float, y: float) -> None:
@@ -600,6 +615,8 @@ class XyChartData:
 
     @property
     def number_format(self) -> str:
+        """The Excel number format of the values (``"General"`` by default)."""
+
         return self._number_format
 
     def add_series(self, name: str, number_format: Optional[str] = None) -> XySeriesData:

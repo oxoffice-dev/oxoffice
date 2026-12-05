@@ -395,6 +395,7 @@ fn vertical_merge_name(value: oxoffice_docx::VMerge) -> &'static str {
     }
 }
 
+/// The tables of the document body, a sequence of ``Table`` indexed from 0 (negative from the end).
 #[pyclass(name = "TableCollection")]
 pub struct PyTableCollection {
     document: Py<PyDocument>,
@@ -481,6 +482,9 @@ impl PyTableIterator {
     }
 }
 
+/// One table, reached from ``Document.tables``, ``Document.add_table`` or ``Cell.tables``. A live handle: it raises
+/// ``StaleElementError`` once an edit has retired it, except that structural edits of its own rows and columns keep
+/// the ``Table`` valid and retire its rows and cells.
 #[pyclass(name = "Table")]
 pub struct PyTable {
     document: Py<PyDocument>,
@@ -776,11 +780,15 @@ impl PyTable {
 
 #[pymethods]
 impl PyTable {
+    /// This table itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
+    /// XML with ``xml`` and ``replace_xml``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()
     }
 
+    /// The ``w:tbl`` element as an XML string, with the namespace declarations it needs. A table in the body
+    /// serializes alone.
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -813,6 +821,9 @@ impl PyTable {
         String::from_utf8(bytes).map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
+    /// Replace this table's XML with ``xml``, a ``w:tbl`` element. The ``Table`` stays valid; the rows, cells and
+    /// paragraphs read before the call are retired. Raises ``XmlError`` (also a ``ValueError``) when the XML is not
+    /// well formed or holds a character XML cannot carry.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         let table = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -849,6 +860,7 @@ impl PyTable {
         )
     }
 
+    /// The rows of the table, a sequence of ``Row`` indexed from 0 (negative indexes count from the end).
     #[getter]
     fn rows(&self, py: Python<'_>) -> PyResult<Py<PyRowCollection>> {
         self.validate(py)?;
@@ -876,6 +888,9 @@ impl PyTable {
         )
     }
 
+    /// The ``Cell`` at ``row`` and ``col``, both zero-based, negative counted from the end. ``col`` counts the cells
+    /// of that row, so a merged cell is one cell and a row with merges has fewer than ``column_count``.
+    /// ``IndexError`` when either is out of range.
     fn cell(&self, py: Python<'_>, row: isize, col: isize) -> PyResult<Py<PyCell>> {
         let (row, col) = self.cell_coordinates(py, row, col)?;
         let table_index = self.validate(py)?;
@@ -891,6 +906,7 @@ impl PyTable {
         )
     }
 
+    /// Not modelled: raises ``NotImplementedError`` naming ``insert_column`` and ``set_column_width``.
     #[pyo3(signature = (width))]
     fn add_column(&self, py: Python<'_>, width: &Bound<'_, PyAny>) -> PyResult<()> {
         self.validate(py)?;
@@ -900,6 +916,7 @@ impl PyTable {
         ))
     }
 
+    /// Not modelled: raises ``NotImplementedError`` naming ``column_count``.
     #[getter]
     fn columns(&self, py: Python<'_>) -> PyResult<()> {
         self.validate(py)?;
@@ -908,15 +925,13 @@ impl PyTable {
         ))
     }
 
-    /// The table style's ID, the string `style` accepts back; `style_name`
-    /// is its display name.
+    /// The table style's ID, which the setter accepts back (it also takes the name).
     #[getter]
     fn style(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |table| table.style_id().map(str::to_owned))
     }
 
-    /// The display name of the table style, `None` when the table has no
-    /// style or the style has no name.
+    /// The display name of the table style.
     #[getter]
     fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let id = self.style(py)?;
@@ -926,8 +941,7 @@ impl PyTable {
         ))
     }
 
-    /// The number of columns of the table grid (what python-docx's
-    /// `len(table.columns)` gives).
+    /// The number of columns of the table grid.
     #[getter]
     fn column_count(&self, py: Python<'_>) -> PyResult<usize> {
         self.read(py, |table| table.column_count())
@@ -963,6 +977,8 @@ impl PyTable {
         Ok(())
     }
 
+    /// Whether the columns resize to their content. ``False`` means the table has a fixed layout; a table that names
+    /// no layout is autofit. Assign a ``bool``.
     #[getter]
     fn autofit(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |table| {
@@ -982,6 +998,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style's first-row conditional format applies (the ``w:tblLook`` flag). Assign a ``bool``.
     #[getter]
     fn first_row(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |table| {
@@ -1012,6 +1029,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style's last-row conditional format applies. Assign a ``bool``.
     #[getter]
     fn last_row(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |table| {
@@ -1042,6 +1060,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style's first-column conditional format applies. Assign a ``bool``.
     #[getter]
     fn first_column(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |table| {
@@ -1072,6 +1091,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style's last-column conditional format applies. Assign a ``bool``.
     #[getter]
     fn last_column(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |table| {
@@ -1102,6 +1122,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style's banded-row format applies (alternate rows shaded). Assign a ``bool``.
     #[getter]
     fn banded_rows(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |table| {
@@ -1132,6 +1153,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style's banded-column format applies. Assign a ``bool``.
     #[getter]
     fn banded_columns(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |table| {
@@ -1162,6 +1184,8 @@ impl PyTable {
         })
     }
 
+    /// The indent of the table from the left margin as a ``Length`` (EMU); a negative value pulls the table into the
+    /// margin. ``None`` when not set; assigning ``None`` removes it.
     #[getter]
     fn indent(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |table| table.indent())?
@@ -1177,6 +1201,8 @@ impl PyTable {
         })
     }
 
+    /// The alignment of the table between the margins, as a ``WD_TABLE_ALIGNMENT`` member, or ``None`` when it is
+    /// inherited. Assign a member, or ``None`` to clear it.
     #[getter]
     fn alignment(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |table| table.alignment())?
@@ -1194,6 +1220,8 @@ impl PyTable {
         })
     }
 
+    /// The preferred width of the table as a ``Length`` (EMU), or ``None`` when it is not a fixed width (automatic or
+    /// percentage). Assign a length.
     #[getter]
     fn width(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |table| table.width())?
@@ -1210,6 +1238,8 @@ impl PyTable {
         })
     }
 
+    /// Set all six edges of the table (the outer four and the two inside lines) to the same ``style``, ``size``
+    /// (eighths of a point) and ``color``, as ``set_border`` takes them.
     #[pyo3(signature = (style, *, size, color))]
     fn set_borders(
         &self,
@@ -1225,6 +1255,10 @@ impl PyTable {
         })
     }
 
+    /// Set one table edge without touching the others. ``style`` is ``"none"``, ``"single"``, ``"thick"``,
+    /// ``"double"``, ``"dotted"``, ``"dashed"``, ``"dotDash"`` or ``"wave"``; ``size`` is in eighths of a point;
+    /// ``color`` an ``RGBColor``, a hex string or an ``(r, g, b)`` triple. ``ValueError`` for an unknown edge, style
+    /// or colour.
     #[pyo3(signature = (edge, style, *, size, color))]
     fn set_border(
         &self,
@@ -1242,6 +1276,9 @@ impl PyTable {
         })
     }
 
+    /// The explicit border of one table edge as ``(style, size, color)``, or ``None`` when the table does not set it.
+    /// ``edge`` is ``"top"``, ``"bottom"``, ``"left"``, ``"right"``, ``"insideH"`` or ``"insideV"``; ``size`` is in
+    /// eighths of a point and ``color`` an ``RGBColor`` or ``"auto"``. ``ValueError`` for another edge.
     fn border(&self, py: Python<'_>, edge: &str) -> PyResult<Option<BorderSnapshot>> {
         let edge = table_border_edge(edge)?;
         self.read(py, |table| {
@@ -1250,6 +1287,8 @@ impl PyTable {
         .transpose()
     }
 
+    /// The default cell margins of the table as ``(top, right, bottom, left)`` ``Length`` values (EMU), or ``None``
+    /// when the table sets none. A cell's own ``margins`` win over them.
     #[getter]
     fn cell_margins(&self, py: Python<'_>) -> PyResult<Option<MarginSnapshot>> {
         self.read(py, |table| table.cell_margins())?
@@ -1257,6 +1296,8 @@ impl PyTable {
             .transpose()
     }
 
+    /// Set the default cell margins of the table. The four lengths are required, keyword-only, and written in twips
+    /// (a bare integer is EMU: build them with ``Pt``, ``Twips`` or ``Cm``).
     #[pyo3(signature = (*, top, right, bottom, left))]
     fn set_cell_margins(
         &self,
@@ -1285,6 +1326,8 @@ impl PyTable {
         })
     }
 
+    /// The width of each grid column as a tuple of ``Length`` (EMU), in column order. Assign a sequence of lengths to
+    /// change them.
     #[getter]
     fn grid_widths<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let widths = self
@@ -1307,6 +1350,9 @@ impl PyTable {
         self.edit(py, |table| table.set_grid_widths(&widths))
     }
 
+    /// Set the width of grid column ``column`` (zero-based) and of every cell that covers it, keeping the table grid
+    /// in step. A cell that spans several columns gets the sum of their widths. ``width`` is a ``Length`` or a bare
+    /// integer EMU; ``IndexError`` for a column out of range, ``ValueError`` for a negative width.
     fn set_column_width(
         &self,
         py: Python<'_>,
@@ -1327,6 +1373,9 @@ impl PyTable {
         Ok(())
     }
 
+    /// Set how many grid columns the cell at (``row``, ``col``) spans, as ``Cell.merge`` does: widening takes the
+    /// empty cells to its right (a cell that cannot be taken raises) and narrowing gives cells back. ``None`` or
+    /// ``1`` removes the span. Retires the table's rows and cells.
     #[pyo3(signature = (row, col, span))]
     fn set_cell_grid_span(
         &self,
@@ -1389,6 +1438,9 @@ impl PyTable {
         Ok(())
     }
 
+    /// Set the vertical merge of the cell at (``row``, ``col``): ``"restart"`` starts a merged run, ``"continue"``
+    /// continues the one above, ``None`` clears it. The whole merge topology is checked first, and a column left
+    /// inconsistent raises.
     #[pyo3(signature = (row, col, merge))]
     fn set_cell_vertical_merge(
         &self,
@@ -1408,6 +1460,7 @@ impl PyTable {
         self.edit(py, |table| table.set_cell_vertical_merge(row, col, merge))
     }
 
+    /// Append a row. Under a tracked changes session it is written as inserted (body tables only).
     fn add_row(&self, py: Python<'_>) -> PyResult<Py<PyRow>> {
         let index = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -1481,6 +1534,9 @@ impl PyTable {
         Ok(result)
     }
 
+    /// Insert a column before (default) or after grid column ``index``, copying the width and the cell formatting of
+    /// that column. A merged cell that spans the boundary grows by one column. ``IndexError`` when ``index`` is not a
+    /// grid column; the table is unchanged on error. Retires the table's rows and cells.
     #[pyo3(signature = (index, *, before = true))]
     fn insert_column(&self, py: Python<'_>, index: usize, before: bool) -> PyResult<()> {
         let table_index = self.validate(py)?;
@@ -1525,6 +1581,8 @@ impl PyTable {
         Ok(())
     }
 
+    /// Delete grid column ``index`` from every row, narrowing the merged cells that span it; ``DocxError`` when
+    /// ``index`` is out of range. Retires the table's rows and cells.
     fn delete_column(&self, py: Python<'_>, index: usize) -> PyResult<()> {
         let table_index = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -1562,6 +1620,8 @@ impl PyTable {
         Ok(())
     }
 
+    /// Copy row ``index`` to ``at`` (after it by default). Under a tracked changes session the copy is written as
+    /// inserted (body tables only).
     #[pyo3(signature = (index, at = None))]
     fn clone_row(&self, py: Python<'_>, index: isize, at: Option<usize>) -> PyResult<Py<PyRow>> {
         let table_index = self.validate(py)?;
@@ -1643,6 +1703,8 @@ impl PyTable {
         Ok(result)
     }
 
+    /// Remove row ``index``. Under a tracked changes session the row stays, written as removed, and still counts in
+    /// ``rows`` until the revisions are resolved (body tables only; a row holding a revision is refused).
     fn remove_row(&self, py: Python<'_>, index: isize) -> PyResult<()> {
         let table_index = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -1733,6 +1795,7 @@ impl PyTable {
     }
 }
 
+/// The rows of a ``Table``, a sequence of ``Row`` indexed from 0 (negative from the end).
 #[pyclass(name = "RowCollection")]
 pub struct PyRowCollection {
     document: Py<PyDocument>,
@@ -1900,6 +1963,8 @@ impl PyRowIterator {
     }
 }
 
+/// One row of a ``Table``, reached from ``Table.rows``. A live handle: it raises ``StaleElementError`` once an edit
+/// has retired it.
 #[pyclass(name = "Row")]
 pub struct PyRow {
     document: Py<PyDocument>,
@@ -2082,6 +2147,8 @@ impl PyRow {
 
 #[pymethods]
 impl PyRow {
+    /// The cells of the row, a sequence of ``Cell``. A merged cell appears once, so the row can have fewer cells than
+    /// ``Table.column_count``: use ``cells[-1]`` for the last column.
     #[getter]
     fn cells(&self, py: Python<'_>) -> PyResult<Py<PyCellCollection>> {
         self.validate(py)?;
@@ -2097,6 +2164,8 @@ impl PyRow {
         )
     }
 
+    /// The row height as a ``Length`` (EMU), or ``None`` when the row sets none. Read ``height_rule`` for whether it
+    /// is exact or a minimum.
     #[getter]
     fn height(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |row| row.height())?
@@ -2117,6 +2186,8 @@ impl PyRow {
         self.edit(py, |row| row.set_height_checked(height))
     }
 
+    /// How ``height`` applies, as a ``WD_ROW_HEIGHT_RULE`` member: ``EXACTLY`` or ``AT_LEAST``. ``None`` when the row
+    /// sets no height.
     #[getter]
     fn height_rule(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |row| row.height())?
@@ -2141,6 +2212,8 @@ impl PyRow {
         self.edit(py, |row| row.set_height_checked(row_height(length, exact)))
     }
 
+    /// Whether the row is kept on one page instead of splitting across a page break. ``None`` when the row does not
+    /// say. Assign a ``bool``.
     #[getter]
     fn cant_split(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |row| row.cant_split_value())
@@ -2154,6 +2227,8 @@ impl PyRow {
         })
     }
 
+    /// Whether the row repeats at the top of each page (a table header row). ``None`` when the row does not say;
+    /// ``False`` when it says no. Assign a ``bool``.
     #[getter]
     fn is_header(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read(py, |row| row.header_value())
@@ -2168,6 +2243,7 @@ impl PyRow {
     }
 }
 
+/// The cells of a ``Row``, a sequence indexed from 0. A merged cell appears once.
 #[pyclass(name = "CellCollection")]
 pub struct PyCellCollection {
     document: Py<PyDocument>,
@@ -2342,6 +2418,8 @@ impl PyCellIterator {
     }
 }
 
+/// One cell of a ``Table``, reached from ``Table.cell(row, col)`` or ``Row.cells``. A live handle: it raises
+/// ``StaleElementError`` once an edit has retired it, so re-fetch it from the table after a structural edit.
 #[pyclass(name = "Cell")]
 pub struct PyCell {
     document: Py<PyDocument>,
@@ -2540,11 +2618,14 @@ impl PyCell {
 
 #[pymethods]
 impl PyCell {
+    /// This cell itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
+    /// XML with ``xml`` and ``replace_xml``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()
     }
 
+    /// The ``w:tc`` element of the cell as an XML string, with the namespace declarations it needs.
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -2581,6 +2662,9 @@ impl PyCell {
         String::from_utf8(bytes).map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
+    /// Replace this cell's XML with ``xml``, a ``w:tc`` element. The ``Cell`` stays valid; the paragraphs and tables
+    /// read from it before the call are retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well
+    /// formed.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         let (table, row, cell) = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -2627,6 +2711,9 @@ impl PyCell {
         )
     }
 
+    /// Add an inline picture at the end of the cell, in a new paragraph, and return it as a ``Picture``. ``data`` is
+    /// the bytes, a path or a binary stream of the image; ``width`` and ``height`` are lengths in EMU, both or
+    /// neither (neither uses the image's own size). ``options`` is a ``PictureOptions``.
     #[pyo3(signature = (data, filename=None, width=None, height=None, *, options=None))]
     fn add_picture(
         &self,
@@ -2783,6 +2870,10 @@ impl PyCell {
             })
     }
 
+    /// Merge this cell with ``other`` (the rectangle between the two cells) and return the merged ``Cell``, which
+    /// keeps the paragraphs of every cell it took, an empty cell adding no blank paragraph. Raises ``ValueError`` for
+    /// a cell of another document, ``DocxError`` when a merged paragraph holds section properties. Retires the
+    /// table's rows and cells.
     fn merge(
         slf: &Bound<'_, Self>,
         py: Python<'_>,
@@ -2885,6 +2976,8 @@ impl PyCell {
         Ok(result)
     }
 
+    /// Split a merged cell back into single cells: a horizontal span becomes one cell per grid column and a vertical
+    /// merge ends. Does nothing for a cell that is not merged. Retires the table's rows and cells.
     fn split(&self, py: Python<'_>) -> PyResult<()> {
         let (table, row, cell) = self.validate(py)?;
         let noop = self.read(py, |cell| {
@@ -2951,12 +3044,14 @@ impl PyCell {
         Ok(())
     }
 
+    /// The text of the cell's paragraphs, joined with ``"\n"``, as the paragraphs read it with tracked changes
+    /// accepted. Assigning sets the text of the first paragraph and leaves the other paragraphs as they are (a
+    /// character XML cannot carry raises ``XmlError``); it retires the ``Run`` handles of the document.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         self.read(py, |cell| cell.text())
     }
-    /// The tables of the cell, those written in its block content controls
-    /// too.
+    /// The tables of the cell, those written in its block content controls too.
     #[getter]
     fn tables<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let (table, row, cell) = self.validate(py)?;
@@ -2993,6 +3088,8 @@ impl PyCell {
         PyTuple::new(py, tables)
     }
 
+    /// Append a table of ``rows`` by ``cols`` at the end of the cell, as wide as the cell, and return it. Retires
+    /// what the cell held before.
     fn add_table(&self, py: Python<'_>, rows: usize, cols: usize) -> PyResult<Py<PyTable>> {
         let (table, row, cell) = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -3160,6 +3257,8 @@ impl PyCell {
         document.install_inner(candidate);
         Ok(())
     }
+    /// The paragraphs of the cell, a sequence of ``Paragraph``; a paragraph of a table nested in the cell is not in
+    /// it (see ``Cell.tables``).
     #[getter]
     fn paragraphs(&self, py: Python<'_>) -> PyResult<Py<PyCellParagraphCollection>> {
         self.validate(py)?;
@@ -3186,6 +3285,7 @@ impl PyCell {
             ),
         )
     }
+    /// Append a paragraph with ``text`` at the end of the cell and return it. Retires what the cell held before.
     #[pyo3(signature = (text = ""))]
     fn add_paragraph(&self, py: Python<'_>, text: &str) -> PyResult<Py<PyParagraph>> {
         let (table, row, cell) = self.validate(py)?;
@@ -3297,6 +3397,8 @@ impl PyCell {
         };
         Ok(result)
     }
+    /// The width written on the cell as a ``Length`` (EMU), or ``None`` when it has none. Assigning writes the cell
+    /// width, not the table grid: use ``Table.set_column_width`` for the grid.
     #[getter]
     fn width(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |cell| cell.width())?
@@ -3311,6 +3413,8 @@ impl PyCell {
             Ok(())
         })
     }
+    /// The vertical alignment of the content, as a ``WD_CELL_VERTICAL_ALIGNMENT`` member, or ``None`` when inherited.
+    /// Assign a member, or ``None`` to clear it.
     #[getter]
     fn vertical_alignment(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |cell| cell.vertical_alignment())?
@@ -3326,16 +3430,22 @@ impl PyCell {
         })
     }
 
+    /// The number of grid columns the cell spans, ``1`` for a cell that does not span.
     #[getter]
     fn grid_span(&self, py: Python<'_>) -> PyResult<u32> {
         self.read(py, |cell| cell.grid_span().unwrap_or(1))
     }
 
+    /// The vertical merge state: ``"restart"`` for the first cell of a merged run, ``"continue"`` for a cell merged
+    /// into the one above, ``None`` for no vertical merge.
     #[getter]
     fn vertical_merge(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
         self.read(py, |cell| cell.v_merge().copied().map(vertical_merge_name))
     }
 
+    /// The background fill of the cell as an ``RGBColor``, ``"auto"`` for the automatic fill, or ``None`` when there
+    /// is none. Assign a colour (an ``RGBColor``, a hex string or an ``(r, g, b)`` triple), or ``None`` to remove the
+    /// fill.
     #[getter]
     fn shading(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |cell| cell.shading_fill().map(str::to_owned))?
@@ -3350,6 +3460,9 @@ impl PyCell {
         self.edit(py, |cell| cell.set_shading_checked(&value))
     }
 
+    /// The explicit border of one edge of this cell as ``(style, size, color)``, or ``None`` when the cell does not
+    /// set it. ``edge`` is ``"top"``, ``"bottom"``, ``"left"``, ``"right"``, ``"insideH"`` or ``"insideV"``; ``size``
+    /// is in eighths of a point. ``ValueError`` for another edge.
     fn border(&self, py: Python<'_>, edge: &str) -> PyResult<Option<BorderSnapshot>> {
         let edge = cell_border_edge(edge)?;
         self.read(py, |cell| {
@@ -3358,6 +3471,10 @@ impl PyCell {
         .transpose()
     }
 
+    /// Set one border of this cell without touching the others. ``style`` is ``"none"``, ``"single"``, ``"thick"``,
+    /// ``"double"``, ``"dotted"``, ``"dashed"``, ``"dotDash"`` or ``"wave"``; ``size`` is in eighths of a point;
+    /// ``color`` an ``RGBColor``, a hex string or an ``(r, g, b)`` triple. ``ValueError`` for an unknown edge, style
+    /// or colour.
     #[pyo3(signature = (edge, style, *, size, color))]
     fn set_border(
         &self,
@@ -3375,6 +3492,8 @@ impl PyCell {
         })
     }
 
+    /// The margins of this cell as ``(top, right, bottom, left)`` ``Length`` values (EMU), or ``None`` when the cell
+    /// sets none; they win over ``Table.cell_margins``.
     #[getter]
     fn margins(&self, py: Python<'_>) -> PyResult<Option<MarginSnapshot>> {
         self.read(py, |cell| cell.margins())?
@@ -3382,6 +3501,8 @@ impl PyCell {
             .transpose()
     }
 
+    /// Set the margins of this cell. The four lengths are required, keyword-only, and written in twips (a bare
+    /// integer is EMU: build them with ``Pt``, ``Twips`` or ``Cm``).
     #[pyo3(signature = (*, top, right, bottom, left))]
     fn set_margins(
         &self,
@@ -3411,6 +3532,7 @@ impl PyCell {
     }
 }
 
+/// The paragraphs of a ``Cell``, a sequence of ``Paragraph`` indexed from 0 (negative from the end).
 #[pyclass(name = "CellParagraphCollection")]
 pub struct PyCellParagraphCollection {
     document: Py<PyDocument>,

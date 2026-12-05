@@ -93,8 +93,7 @@ fn session_gate() -> oxoffice_py_support::RevisionGate {
     }
 }
 
-/// A tracked changes session of a document: its author, its date and the
-/// revisions it wrote. A context manager that ends the session on exit.
+/// A tracked changes session of a document, made by ``Document.track_changes``.
 #[pyclass(name = "TrackedChanges", frozen)]
 pub struct PyTrackedChanges {
     document: Py<PyDocument>,
@@ -103,17 +102,20 @@ pub struct PyTrackedChanges {
 
 #[pymethods]
 impl PyTrackedChanges {
+    /// The author the session writes its tracked changes under. Read-only.
     #[getter]
     fn author(&self) -> &str {
         self.session.changes().author()
     }
 
+    /// The date given to the session's changes as an RFC 3339 string, or ``None`` for an undated session. Read-only.
     #[getter]
     fn timestamp(&self) -> Option<&str> {
         self.session.changes().timestamp()
     }
 
-    /// The ids of the revisions the session wrote, in the order it wrote them.
+    /// The ids of the revisions the session wrote that the document holds, in the order it wrote them: a call refused
+    /// after it took ids leaves none. Read from the document's parts, so it costs a save.
     #[getter]
     fn revision_ids<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let ids = self
@@ -133,7 +135,7 @@ impl PyTrackedChanges {
             .is_some_and(|current| current.same(&self.session))
     }
 
-    /// End the session. Ending one that has ended does nothing.
+    /// End the session; ending one that has ended does nothing.
     fn stop(&self, py: Python<'_>) {
         let mut document = self.document.borrow_mut(py);
         if document
@@ -146,8 +148,7 @@ impl PyTrackedChanges {
         }
     }
 
-    /// The session itself; one that has stopped refuses, since the edits of
-    /// the block would run untracked.
+    /// The session itself; one that has stopped refuses, since the edits of the block would run untracked.
     fn __enter__(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<Self>> {
         if !slf.borrow(py).active(py) {
             return Err(docx_to_pyerr(

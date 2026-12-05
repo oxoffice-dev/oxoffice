@@ -42,14 +42,19 @@ pub(super) fn checked_chart_inputs(
 
 #[pymethods]
 impl PyChart {
+    /// The chart type as an ``XL_CHART_TYPE`` integer, or ``None`` when the chart is of a kind that has no
+    /// ``XL_CHART_TYPE`` value here.
     #[getter]
     fn chart_type(&self) -> Option<i64> {
         self.chart_type
     }
+    /// The category labels of the chart as a tuple of ``str``, as stored in the chart.
     #[getter]
     fn categories<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.data.categories)
     }
+    /// The series of the chart as a tuple of ``CategorySeriesData`` (a new tuple of snapshots on each access), each
+    /// with its name and its values.
     #[getter]
     fn series<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let class = py.import("oxoffice.docx")?.getattr("CategorySeriesData")?;

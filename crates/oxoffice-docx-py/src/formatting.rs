@@ -395,6 +395,8 @@ impl FontUpdate<'_> {
     }
 }
 
+/// The character formatting of a run or a style: a live view whose properties read the direct value, ``None`` when it
+/// is inherited, and write it (``None`` clears it).
 #[pyclass(name = "Font")]
 pub struct PyFont {
     document: Py<PyDocument>,
@@ -530,6 +532,8 @@ pub(crate) fn edit_paragraph_properties<T>(
 
 #[pymethods]
 impl PyFont {
+    /// Whether the text is raised, ``None`` when inherited. As in python-docx, setting it ``False`` clears only
+    /// itself, not ``subscript``.
     #[getter]
     fn superscript(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.superscript)
@@ -539,6 +543,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Superscript(value))
     }
 
+    /// Whether the text is lowered, ``None`` when inherited. Setting it ``False`` clears only itself, not
+    /// ``superscript``.
     #[getter]
     fn subscript(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.subscript)
@@ -548,6 +554,7 @@ impl PyFont {
         self.apply(py, FontUpdate::Subscript(value))
     }
 
+    /// Whether the text is shown in capitals, ``None`` when inherited.
     #[getter]
     fn all_caps(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.all_caps)
@@ -557,6 +564,8 @@ impl PyFont {
         self.apply(py, FontUpdate::AllCaps(value))
     }
 
+    /// Whether the text is shown in small capitals, ``None`` when inherited. Written to the file but not drawn by
+    /// oxoffice's own renderer.
     #[getter]
     fn small_caps(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.small_caps)
@@ -566,6 +575,7 @@ impl PyFont {
         self.apply(py, FontUpdate::SmallCaps(value))
     }
 
+    /// Whether the text has a double strike-through, ``None`` when inherited.
     #[getter]
     fn double_strike(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.double_strike)
@@ -575,6 +585,7 @@ impl PyFont {
         self.apply(py, FontUpdate::DoubleStrike(value))
     }
 
+    /// Whether the text is hidden, ``None`` when inherited.
     #[getter]
     fn hidden(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.hidden)
@@ -584,6 +595,7 @@ impl PyFont {
         self.apply(py, FontUpdate::Hidden(value))
     }
 
+    /// Whether the run is right-to-left text, ``None`` when inherited.
     #[getter]
     fn rtl(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.rtl)
@@ -593,6 +605,7 @@ impl PyFont {
         self.apply(py, FontUpdate::Rtl(value))
     }
 
+    /// The language tag of the text (``"fr-FR"``), or ``None`` when inherited. A malformed tag raises ``ValueError``.
     #[getter]
     fn language(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.language)
@@ -615,6 +628,7 @@ impl PyFont {
         self.apply(py, FontUpdate::Language(value))
     }
 
+    /// The language tag of East Asian text, ``None`` when inherited.
     #[getter]
     fn language_east_asia(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.language_east_asia)
@@ -624,6 +638,7 @@ impl PyFont {
         self.apply(py, FontUpdate::LanguageEastAsia(value))
     }
 
+    /// The language tag of right-to-left text, ``None`` when inherited.
     #[getter]
     fn language_bidi(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.language_bidi)
@@ -633,6 +648,7 @@ impl PyFont {
         self.apply(py, FontUpdate::LanguageBidi(value))
     }
 
+    /// The font name used for East Asian characters, ``None`` when inherited. Also set by ``name``.
     #[getter]
     fn name_east_asia(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.name_east_asia)
@@ -642,6 +658,8 @@ impl PyFont {
         self.apply(py, FontUpdate::NameEastAsia(value))
     }
 
+    /// The font name used for complex-script characters (Arabic, Hebrew), ``None`` when inherited. Also set by
+    /// ``name``.
     #[getter]
     fn name_complex_script(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.name_complex_script)
@@ -651,6 +669,7 @@ impl PyFont {
         self.apply(py, FontUpdate::NameComplexScript(value))
     }
 
+    /// The extra space between characters as a ``Length`` (EMU); a negative value condenses. ``None`` when inherited.
     #[getter]
     fn character_spacing(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -668,6 +687,8 @@ impl PyFont {
         self.apply(py, FontUpdate::CharacterSpacing(value))
     }
 
+    /// The Latin font name written on the run (or style), or ``None`` when it is inherited. Assigning also sets the
+    /// East Asian and complex-script names; ``None`` clears the direct value.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.name)
@@ -678,6 +699,9 @@ impl PyFont {
         self.apply(py, FontUpdate::Name(value))
     }
 
+    /// The font size as a ``Length`` (EMU; ``.pt`` for points), or ``None`` when inherited. Assign a length
+    /// (``Pt(11)``): a bare integer is EMU, and a nonzero one too small to make a half-point raises ``ValueError``.
+    /// Word stores half-points, so the size is cut to the half-point (``Pt(11.2)`` reads back 11 pt).
     #[getter]
     fn size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -701,6 +725,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Size(points))
     }
 
+    /// The ``ColorFormat`` of the text colour: ``rgb``, ``type`` and ``theme_color``. Assigning a colour to
+    /// ``font.color`` is a shortcut for ``font.color.rgb = ...``, and ``None`` removes the colour.
     #[getter]
     fn color(&self, py: Python<'_>) -> PyResult<Py<PyColorFormat>> {
         self.snapshot(py)?;
@@ -725,6 +751,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Color(value))
     }
 
+    /// Whether the text is bold: ``True``, ``False``, or ``None`` when inherited. Assigning ``None`` clears the
+    /// direct value so the style's applies again.
     #[getter]
     pub(crate) fn bold(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.bold)
@@ -735,6 +763,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Bold(value))
     }
 
+    /// Whether the text is italic: ``True``, ``False``, or ``None`` when inherited. Assigning ``None`` clears the
+    /// direct value.
     #[getter]
     pub(crate) fn italic(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.italic)
@@ -745,6 +775,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Italic(value))
     }
 
+    /// The underline: ``True`` for a single line, ``False`` for none, a ``WD_UNDERLINE`` member for any other kind,
+    /// or ``None`` when inherited. Assign a ``bool``, a member or ``None``.
     #[getter]
     pub(crate) fn underline(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         match self.snapshot(py)?.underline {
@@ -774,6 +806,7 @@ impl PyFont {
         self.apply(py, FontUpdate::Underline(style))
     }
 
+    /// Whether the text is struck through, ``None`` when inherited.
     #[getter]
     fn strike(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.strike)
@@ -784,6 +817,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Strike(value))
     }
 
+    /// The highlight as a ``WD_COLOR_INDEX`` member, or ``None`` when there is none. Raises ``ValueError`` for a
+    /// highlight the enumeration has no member for: read ``highlight`` instead. Assign a member or ``None``.
     #[getter]
     fn highlight_color(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -817,6 +852,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Highlight(color))
     }
 
+    /// The highlight as Word's colour name (``"yellow"``, ``"green"``, ..., ``"none"``), or ``None`` when inherited.
+    /// Assign a name from that list, else ``ValueError``.
     #[getter]
     fn highlight(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.highlight)
@@ -828,6 +865,8 @@ impl PyFont {
         self.apply(py, FontUpdate::Highlight(value))
     }
 
+    /// The background fill behind the text as an ``RGBColor``, ``"auto"``, or ``None`` when there is none. Assign a
+    /// colour, ``"auto"`` or ``None``.
     #[getter]
     fn shading(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -880,6 +919,8 @@ impl PyColorFormat {
 
 #[pymethods]
 impl PyColorFormat {
+    /// The literal colour as an ``RGBColor``, or ``None`` when there is no colour, the colour is automatic, or it
+    /// comes from a theme colour. Assign an ``RGBColor`` to set it, ``None`` to remove the colour.
     #[getter]
     fn rgb(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let snapshot = self.font(py).snapshot(py)?;
@@ -899,6 +940,8 @@ impl PyColorFormat {
         self.font(py).apply(py, FontUpdate::Color(value))
     }
 
+    /// An ``MSO_COLOR_TYPE`` member: ``THEME`` for a theme colour, ``RGB`` for a literal colour, ``AUTO`` for an
+    /// automatic colour, or ``None`` when no colour is set.
     #[getter(r#type)]
     fn color_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let snapshot = self.font(py).snapshot(py)?;
@@ -922,6 +965,9 @@ impl PyColorFormat {
         .transpose()
     }
 
+    /// The theme colour token as a string such as ``"accent1"``, or ``None`` when the colour is not a theme colour.
+    /// Assign a token or an ``MSO_THEME_COLOR`` member; an unsupported value raises ``ValueError``, and another type
+    /// ``TypeError``.
     #[getter]
     fn theme_color(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.font(py).snapshot(py)?.color_theme)
@@ -1126,10 +1172,13 @@ pub struct PyTabStop {
 
 #[pymethods]
 impl PyTabStop {
+    /// The position of the stop from the left margin, a ``Length`` (EMU). Read-only.
     #[getter]
     fn position(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         length_object(py, self.position)
     }
+    /// The alignment of text at the stop, a ``WD_TAB_ALIGNMENT`` member. Read-only: delete the stop and add another
+    /// to change it.
     #[getter]
     fn alignment(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         enum_object(py, "WD_TAB_ALIGNMENT", tab_alignment_to_int(self.alignment))
@@ -1140,12 +1189,16 @@ impl PyTabStop {
             "TabStop is a snapshot. First delete tabs[index], then readd with tabs.add_tab_stop(tab.position, alignment, tab.leader), preserving position and leader",
         ))
     }
+    /// The leader drawn up to the stop, a ``WD_TAB_LEADER`` member (``SPACES`` when there is none). Read-only.
     #[getter]
     fn leader(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         enum_object(py, "WD_TAB_LEADER", tab_leader_to_int(self.leader))
     }
 }
 
+/// The direct tab stops of a paragraph, from ``paragraph.paragraph_format.tab_stops``, kept in position order. It
+/// supports ``len``, indexing by position in that order, iteration and ``del tabs[i]``; each item is a read-only
+/// ``TabStop`` snapshot.
 #[pyclass(name = "TabStops")]
 pub struct PyTabStops {
     document: Py<PyDocument>,
@@ -1216,6 +1269,9 @@ impl PyTabStops {
             .call_method0("__iter__")
             .map(Bound::unbind)
     }
+    /// Add a stop at ``position`` (a ``Length``; a bare integer is EMU) and return it. ``alignment`` is a
+    /// ``WD_TAB_ALIGNMENT`` member (left by default) and ``leader`` a ``WD_TAB_LEADER`` member or ``None``. A second
+    /// stop at an existing position raises ``ValueError``.
     #[pyo3(signature = (position, alignment=0, leader=None))]
     fn add_tab_stop(
         &self,
@@ -1259,11 +1315,14 @@ impl PyTabStops {
             leader,
         })
     }
+    /// Remove every direct tab stop of the paragraph.
     fn clear_all(&self, py: Python<'_>) -> PyResult<()> {
         self.format(py).apply(py, ParagraphUpdate::ClearTabs)
     }
 }
 
+/// The paragraph formatting of a ``Paragraph``: a live view whose properties read the direct value, ``None`` when it
+/// is inherited, and write it (``None`` clears it).
 #[pyclass(name = "ParagraphFormat")]
 pub struct PyParagraphFormat {
     document: Py<PyDocument>,
@@ -1369,6 +1428,9 @@ pub(crate) fn apply_paragraph_update(
 
 #[pymethods]
 impl PyParagraphFormat {
+    /// Set one border of the paragraph. ``style`` is ``"none"``, ``"single"``, ``"thick"``, ``"double"``,
+    /// ``"dotted"``, ``"dashed"``, ``"dotDash"`` or ``"wave"``; ``size`` is in eighths of a point; ``color`` an
+    /// ``RGBColor``, a hex string or an ``(r, g, b)`` triple. ``edge`` is as ``border`` takes it.
     #[pyo3(signature = (edge, style, *, size, color))]
     fn set_border(
         &self,
@@ -1387,6 +1449,9 @@ impl PyParagraphFormat {
         )
     }
 
+    /// The paragraph border of one edge as ``(style, size, color)``, or ``None`` when the paragraph sets none;
+    /// ``size`` is in eighths of a point. ``edge`` is ``"top"``, ``"bottom"``, ``"left"``, ``"right"``, ``"between"``
+    /// or ``"bar"``, else ``ValueError``.
     fn border(&self, py: Python<'_>, edge: &str) -> PyResult<Option<BorderSnapshot>> {
         let edge = paragraph_border_edge(edge)?;
         self.snapshot(py)?
@@ -1406,15 +1471,19 @@ impl PyParagraphFormat {
             .transpose()
     }
 
+    /// Remove the border of one edge (``"top"``, ``"bottom"``, ``"left"``, ``"right"``, ``"between"`` or ``"bar"``).
     fn clear_border(&self, py: Python<'_>, edge: &str) -> PyResult<()> {
         self.apply(
             py,
             ParagraphUpdate::Border(paragraph_border_edge(edge)?, None),
         )
     }
+    /// Remove every border of the paragraph.
     fn clear_borders(&self, py: Python<'_>) -> PyResult<()> {
         self.apply(py, ParagraphUpdate::ClearBorders)
     }
+    /// The background fill of the paragraph as an ``RGBColor``, ``"auto"``, or ``None`` when there is none. Assign a
+    /// colour or ``None``.
     #[getter]
     fn shading(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -1431,6 +1500,7 @@ impl PyParagraphFormat {
             .transpose()?;
         self.apply(py, ParagraphUpdate::Shading(value))
     }
+    /// The outline level from 0 to 9, ``None`` when inherited. Assigning another number raises ``ValueError``.
     #[getter]
     fn outline_level(&self, py: Python<'_>) -> PyResult<Option<u32>> {
         Ok(self.snapshot(py)?.outline_level)
@@ -1449,6 +1519,7 @@ impl PyParagraphFormat {
             .transpose()?;
         self.apply(py, ParagraphUpdate::OutlineLevel(value))
     }
+    /// Whether the paragraph runs right to left, ``None`` when inherited.
     #[getter]
     fn rtl(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.rtl)
@@ -1458,6 +1529,8 @@ impl PyParagraphFormat {
         self.apply(py, ParagraphUpdate::Rtl(value))
     }
 
+    /// The ``TabStops`` of the paragraph: ``add_tab_stop(position, alignment, leader)`` keeps position order, ``del
+    /// tab_stops[i]`` and ``clear_all()`` remove, and a stop is read-only.
     #[getter]
     fn tab_stops(&self, py: Python<'_>) -> PyResult<PyTabStops> {
         self.validate(py)?;
@@ -1469,6 +1542,8 @@ impl PyParagraphFormat {
         })
     }
 
+    /// The paragraph alignment as a ``WD_ALIGN_PARAGRAPH`` member, or ``None`` when inherited. Assign a member, or
+    /// ``None`` to clear the direct value.
     #[getter]
     fn alignment(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -1485,6 +1560,7 @@ impl PyParagraphFormat {
         )
     }
 
+    /// The space above the paragraph as a ``Length`` (EMU), or ``None`` when inherited. Assign a length or ``None``.
     #[getter]
     fn space_before(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -1502,6 +1578,7 @@ impl PyParagraphFormat {
         )
     }
 
+    /// The space below the paragraph as a ``Length`` (EMU), or ``None`` when inherited. Assign a length or ``None``.
     #[getter]
     fn space_after(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -1516,6 +1593,8 @@ impl PyParagraphFormat {
         self.apply(py, ParagraphUpdate::SpaceAfter(value))
     }
 
+    /// The indent from the left margin as a ``Length`` (EMU), negative to pull into the margin; ``None`` when
+    /// inherited.
     #[getter]
     fn left_indent(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -1533,6 +1612,7 @@ impl PyParagraphFormat {
         )
     }
 
+    /// The indent from the right margin as a ``Length`` (EMU); ``None`` when inherited.
     #[getter]
     fn right_indent(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -1550,6 +1630,8 @@ impl PyParagraphFormat {
         )
     }
 
+    /// The indent of the first line relative to ``left_indent`` as a ``Length`` (EMU): positive indents it, negative
+    /// makes a hanging indent. ``None`` when inherited.
     #[getter]
     fn first_line_indent(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
@@ -1575,6 +1657,9 @@ impl PyParagraphFormat {
         )
     }
 
+    /// The line spacing: a ``float`` is a multiple of the line (``1.15``, ``2.0``), a ``Length`` is an exact height
+    /// (an imported at-least spacing reads as a length and stays at-least until assigned). ``None`` when inherited.
+    /// Assign a number for a multiple, a length for an exact height; a ``bool`` raises ``TypeError``.
     #[getter]
     fn line_spacing(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let snapshot = self.snapshot(py)?;
@@ -1625,6 +1710,7 @@ impl PyParagraphFormat {
         self.apply(py, ParagraphUpdate::LineSpacingMultiple(multiple))
     }
 
+    /// Whether the paragraph stays on the same page as the next one, ``None`` when inherited.
     #[getter]
     fn keep_with_next(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.keep_with_next)
@@ -1633,6 +1719,7 @@ impl PyParagraphFormat {
     fn set_keep_with_next(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.apply(py, ParagraphUpdate::KeepWithNext(value))
     }
+    /// Whether the lines of the paragraph stay on one page, ``None`` when inherited.
     #[getter]
     fn keep_together(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.keep_together)
@@ -1641,6 +1728,7 @@ impl PyParagraphFormat {
     fn set_keep_together(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.apply(py, ParagraphUpdate::KeepTogether(value))
     }
+    /// Whether the paragraph starts a new page, ``None`` when inherited.
     #[getter]
     fn page_break_before(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.page_break_before)
@@ -1649,6 +1737,8 @@ impl PyParagraphFormat {
     fn set_page_break_before(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.apply(py, ParagraphUpdate::PageBreakBefore(value))
     }
+    /// Whether a single line of the paragraph is kept from being left alone at the top or bottom of a page, ``None``
+    /// when inherited.
     #[getter]
     fn widow_control(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.snapshot(py)?.widow_control)

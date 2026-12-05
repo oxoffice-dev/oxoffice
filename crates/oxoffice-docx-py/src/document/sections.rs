@@ -140,11 +140,14 @@ impl PySectionHandle {
 
 #[pymethods]
 impl PySectionHandle {
+    /// This section itself, for python-docx code that reads ``.element``. It is not an XML element: read and write
+    /// the XML with ``xml`` and ``replace_xml``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()
     }
 
+    /// The ``w:sectPr`` element of the section as an XML string.
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -161,6 +164,8 @@ impl PySectionHandle {
     // header and footer edits are: a change of what the section shows
     // retires that section's header and footer handles, a change of its
     // properties alone retires nothing, and every other handle stays.
+    /// Replace the properties of the section with ``xml``, a ``w:sectPr`` element. The handle stays valid; the
+    /// section's header and footer handles are retired when what it shows changes.
     fn replace_xml(&mut self, py: Python<'_>, xml: &str) -> PyResult<()> {
         self.validate(py)?;
         let mut document = self.document.borrow_mut(py);
@@ -179,6 +184,8 @@ impl PySectionHandle {
         Ok(())
     }
 
+    /// The page width in EMU, read and written; ``None`` when the section sets none. Assign a ``Length`` or an
+    /// integer EMU.
     #[getter]
     fn page_width(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.page_width)
@@ -187,6 +194,7 @@ impl PySectionHandle {
     fn set_page_width(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "page_width", value)
     }
+    /// The page height in EMU, read and written; ``None`` when the section sets none.
     #[getter]
     fn page_height(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.page_height)
@@ -195,6 +203,8 @@ impl PySectionHandle {
     fn set_page_height(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "page_height", value)
     }
+    /// The top margin in EMU, read and written; ``None`` when the section sets none. ``top_margin`` is the
+    /// python-docx name.
     #[getter]
     fn margin_top(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_top)
@@ -203,6 +213,8 @@ impl PySectionHandle {
     fn set_margin_top(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "margin_top", value)
     }
+    /// The right margin in EMU, read and written; ``None`` when the section sets none. ``right_margin`` is the
+    /// python-docx name.
     #[getter]
     fn margin_right(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_right)
@@ -211,6 +223,8 @@ impl PySectionHandle {
     fn set_margin_right(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "margin_right", value)
     }
+    /// The bottom margin in EMU, read and written; ``None`` when the section sets none. ``bottom_margin`` is the
+    /// python-docx name.
     #[getter]
     fn margin_bottom(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_bottom)
@@ -219,6 +233,8 @@ impl PySectionHandle {
     fn set_margin_bottom(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "margin_bottom", value)
     }
+    /// The left margin in EMU, read and written; ``None`` when the section sets none. ``left_margin`` is the
+    /// python-docx name.
     #[getter]
     fn margin_left(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_left)
@@ -227,6 +243,7 @@ impl PySectionHandle {
     fn set_margin_left(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "margin_left", value)
     }
+    /// The top margin in EMU: the python-docx name of ``margin_top``.
     #[getter]
     fn top_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_top)
@@ -235,6 +252,7 @@ impl PySectionHandle {
     fn set_top_margin(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "top_margin", value)
     }
+    /// The right margin in EMU: the python-docx name of ``margin_right``.
     #[getter]
     fn right_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_right)
@@ -243,6 +261,7 @@ impl PySectionHandle {
     fn set_right_margin(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "right_margin", value)
     }
+    /// The bottom margin in EMU: the python-docx name of ``margin_bottom``.
     #[getter]
     fn bottom_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_bottom)
@@ -251,6 +270,7 @@ impl PySectionHandle {
     fn set_bottom_margin(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "bottom_margin", value)
     }
+    /// The left margin in EMU: the python-docx name of ``margin_left``.
     #[getter]
     fn left_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.margin_left)
@@ -259,6 +279,7 @@ impl PySectionHandle {
     fn set_left_margin(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "left_margin", value)
     }
+    /// The gutter margin in EMU, read and written; ``None`` when the section sets none.
     #[getter]
     fn gutter(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.gutter)
@@ -267,6 +288,7 @@ impl PySectionHandle {
     fn set_gutter(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "gutter", value)
     }
+    /// The distance from the top edge of the page to the header in EMU, read and written.
     #[getter]
     fn header_distance(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.header_distance)
@@ -275,6 +297,7 @@ impl PySectionHandle {
     fn set_header_distance(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "header_distance", value)
     }
+    /// The distance from the bottom edge of the page to the footer in EMU, read and written.
     #[getter]
     fn footer_distance(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.footer_distance)
@@ -283,6 +306,7 @@ impl PySectionHandle {
     fn set_footer_distance(&mut self, py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<()> {
         self.geometry(py, "footer_distance", value)
     }
+    /// ``"portrait"`` or ``"landscape"``. Assigning the other value swaps the page width and height.
     #[getter]
     fn orientation(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.orientation)
@@ -311,6 +335,8 @@ impl PySectionHandle {
         )?;
         Ok(())
     }
+    /// Whether the first page has its own header and footer (``first_page_header`` and ``first_page_footer``).
+    /// Writing into a first-page story turns it on. Assign a ``bool``.
     #[getter]
     fn different_first_page_header_footer(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.snapshot(py)?.different_first_page.unwrap_or(false))
@@ -343,6 +369,12 @@ impl PySectionHandle {
         )?;
         Ok(())
     }
+    /// Set how the section numbers and places its notes. ``family`` is ``"footnote"`` or ``"endnote"``; ``format`` is
+    /// ``"decimal"``, ``"upperRoman"``, ``"lowerRoman"``, ``"upperLetter"``, ``"lowerLetter"`` or ``"chicago"``
+    /// (default: decimal for footnotes, lower roman for endnotes); ``start`` the first number (default 1);
+    /// ``restart`` ``"continuous"``, ``"eachSect"`` or ``"eachPage"``; ``placement`` ``"pageBottom"``,
+    /// ``"beneathText"``, ``"sectEnd"`` or ``"docEnd"`` (default: page bottom for footnotes, document end for
+    /// endnotes). ``ValueError`` for another value.
     #[pyo3(signature = (family, *, format=None, start=None, restart="continuous", placement=None))]
     fn set_note_policy(
         &mut self,
@@ -377,6 +409,9 @@ impl PySectionHandle {
         Ok(())
     }
 
+    /// Set the page border of one ``edge`` (``"top"``, ``"left"``, ``"bottom"``, ``"right"``). ``style`` is a border
+    /// style name, ``width`` is in eighths of a point, ``space`` the distance from the text in points, ``color`` six
+    /// hex digits without ``#``.
     #[pyo3(signature = (edge, *, style="single", width=8, space=0, color="000000"))]
     fn set_page_border(
         &mut self,
@@ -481,6 +516,9 @@ impl PySectionHandle {
         Ok(())
     }
 
+    /// Add an image watermark to the section's header of ``variant`` (``"default"``, ``"first"`` or ``"even"``).
+    /// ``data`` is the image bytes, ``width`` and ``height`` are required lengths in EMU, ``rotation`` is in degrees
+    /// and ``opacity`` runs from 0 to 1. Google Docs drops it.
     #[allow(clippy::too_many_arguments)] // Explicit checked watermark operands.
     #[pyo3(signature = (data, filename, *, width, height, variant="default", rotation=0.0, opacity=0.5))]
     fn set_image_watermark(
@@ -542,6 +580,8 @@ impl PySectionHandle {
         Ok(())
     }
 
+    /// Remove the watermark of the header of ``variant`` (``"default"``, ``"first"`` or ``"even"``); nothing happens
+    /// when there is none.
     #[pyo3(signature = (*, variant="default"))]
     fn remove_watermark(&mut self, py: Python<'_>, variant: &str) -> PyResult<()> {
         self.validate(py)?;
@@ -571,6 +611,8 @@ impl PySectionHandle {
         Ok(())
     }
 
+    /// The ``HeaderFooter`` handle of the default header. A new document's header holds no paragraph: add one with
+    /// ``add_paragraph``. Re-fetch it from ``document.section(i)`` after an edit.
     #[getter]
     fn header(&self, py: Python<'_>) -> PyResult<PyHeaderFooter> {
         self.furniture(
@@ -579,6 +621,8 @@ impl PySectionHandle {
             oxoffice_docx::HdrFtrType::Default,
         )
     }
+    /// The ``HeaderFooter`` handle of the first-page header. Writing into it turns
+    /// ``different_first_page_header_footer`` on.
     #[getter]
     fn first_page_header(&self, py: Python<'_>) -> PyResult<PyHeaderFooter> {
         self.furniture(
@@ -587,6 +631,8 @@ impl PySectionHandle {
             oxoffice_docx::HdrFtrType::First,
         )
     }
+    /// The ``HeaderFooter`` handle of the header of even pages. Writing into it turns
+    /// ``odd_and_even_pages_header_footer`` on in the document settings.
     #[getter]
     fn even_page_header(&self, py: Python<'_>) -> PyResult<PyHeaderFooter> {
         self.furniture(
@@ -595,6 +641,7 @@ impl PySectionHandle {
             oxoffice_docx::HdrFtrType::Even,
         )
     }
+    /// The ``HeaderFooter`` handle of the default footer. Re-fetch it from ``document.section(i)`` after an edit.
     #[getter]
     fn footer(&self, py: Python<'_>) -> PyResult<PyHeaderFooter> {
         self.furniture(
@@ -603,6 +650,8 @@ impl PySectionHandle {
             oxoffice_docx::HdrFtrType::Default,
         )
     }
+    /// The ``HeaderFooter`` handle of the first-page footer. Writing into it turns
+    /// ``different_first_page_header_footer`` on.
     #[getter]
     fn first_page_footer(&self, py: Python<'_>) -> PyResult<PyHeaderFooter> {
         self.furniture(
@@ -611,6 +660,8 @@ impl PySectionHandle {
             oxoffice_docx::HdrFtrType::First,
         )
     }
+    /// The ``HeaderFooter`` handle of the footer of even pages. Writing into it turns
+    /// ``odd_and_even_pages_header_footer`` on in the document settings.
     #[getter]
     fn even_page_footer(&self, py: Python<'_>) -> PyResult<PyHeaderFooter> {
         self.furniture(
@@ -690,25 +741,46 @@ pub(super) fn checked_note_policy(
     ))
 }
 
+/// A read-only snapshot of the page setup of one section, from ``Document.sections`` or ``Document.update_section``.
+/// Lengths are EMU integers. Use ``Document.section(i)`` for the live ``SectionHandle``, which also reaches headers
+/// and footers.
 #[pyclass(name = "Section", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PySection {
+    /// The position of the section in the document, from 0.
     pub ordinal: usize,
+    /// Whether this is the last section, the one whose properties end the body.
     pub is_final: bool,
+    /// ``"portrait"`` or ``"landscape"``, or ``None`` when the section does not say.
     pub orientation: Option<String>,
+    /// The page width in EMU (a plain ``int``), or ``None`` when the section sets none.
     pub page_width: Option<i64>,
+    /// The page height in EMU (a plain ``int``), or ``None`` when the section sets none.
     pub page_height: Option<i64>,
+    /// The top margin in EMU, or ``None`` when the section sets none.
     pub margin_top: Option<i64>,
+    /// The right margin in EMU, or ``None`` when the section sets none.
     pub margin_right: Option<i64>,
+    /// The bottom margin in EMU, or ``None`` when the section sets none.
     pub margin_bottom: Option<i64>,
+    /// The left margin in EMU, or ``None`` when the section sets none.
     pub margin_left: Option<i64>,
+    /// The gutter margin, added on the binding side, in EMU, or ``None`` when the section sets none.
     pub gutter: Option<i64>,
+    /// The number of text columns, or ``None`` when the section does not set it (one column).
     pub column_count: Option<u32>,
+    /// The space between text columns in EMU, or ``None`` when the section sets none.
     pub column_spacing: Option<i64>,
+    /// The page number the section restarts at, or ``None`` when its numbering continues.
     pub page_number_start: Option<u32>,
+    /// The distance from the top edge of the page to the header in EMU, or ``None`` when the section sets none.
     pub header_distance: Option<i64>,
+    /// The distance from the bottom edge of the page to the footer in EMU, or ``None`` when the section sets none.
     pub footer_distance: Option<i64>,
+    /// Whether the first page has its own header and footer, or ``None`` when the section does not say.
     pub different_first_page: Option<bool>,
+    /// How the section starts (``"nextPage"``, ``"continuous"``, ``"evenPage"``, ``"oddPage"``, ``"nextColumn"``), or
+    /// ``None`` when the section does not say (a new page).
     pub break_type: Option<String>,
 }
 
@@ -723,6 +795,8 @@ impl PySection {
 
 #[pymethods]
 impl PySection {
+    /// Not available on a snapshot: raises ``NotImplementedError`` naming ``document.section(i).left_margin``, the
+    /// live handle.
     #[getter]
     fn left_margin(&self) -> PyResult<()> {
         self.live_section_alternative("left_margin")
@@ -731,18 +805,26 @@ impl PySection {
     fn set_left_margin(&self, _value: &Bound<'_, PyAny>) -> PyResult<()> {
         self.live_section_alternative("left_margin")
     }
+    /// Not available on a snapshot: raises ``NotImplementedError`` naming ``document.section(i).header``, the live
+    /// handle.
     #[getter]
     fn header(&self) -> PyResult<()> {
         self.live_section_alternative("header")
     }
+    /// Not available on a snapshot: raises ``NotImplementedError`` naming ``document.section(i).footer``, the live
+    /// handle.
     #[getter]
     fn footer(&self) -> PyResult<()> {
         self.live_section_alternative("footer")
     }
+    /// Not available on a snapshot: raises ``NotImplementedError`` naming ``document.section(i).first_page_header``,
+    /// the live handle.
     #[getter]
     fn first_page_header(&self) -> PyResult<()> {
         self.live_section_alternative("first_page_header")
     }
+    /// Not available on a snapshot: raises ``NotImplementedError`` naming
+    /// ``document.section(i).different_first_page_header_footer``, the live handle.
     #[getter]
     fn different_first_page_header_footer(&self) -> PyResult<()> {
         self.live_section_alternative("different_first_page_header_footer")

@@ -33,10 +33,13 @@ impl PyNote {
 }
 #[pymethods]
 impl PyNote {
+    /// The ``w:id`` of the note, an ``int``.
     #[getter]
     fn id(&self) -> i32 {
         self.id
     }
+    /// The paragraphs of the note as a tuple; tables are not included. The first paragraph of a note made by
+    /// ``Document.add_footnote`` reads with a leading space, which follows the reference mark.
     #[getter]
     fn paragraphs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let story = self.story(py)?;
@@ -61,6 +64,8 @@ impl PyNote {
         }
         PyTuple::new(py, paragraphs)
     }
+    /// Delete the note together with its reference in the body. The handle is stale afterwards and raises
+    /// ``StaleElementError`` when used.
     fn delete(&self, py: Python<'_>) -> PyResult<()> {
         self.story(py)?;
         let mut document = self.document.borrow_mut(py);
@@ -93,6 +98,7 @@ impl PyNote {
         document.install_inner(candidate);
         Ok(())
     }
+    /// The tables of the note, those written in its block content controls too.
     #[getter]
     fn tables<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let story = self.story(py)?;
@@ -115,6 +121,8 @@ impl PyNote {
         }
         PyTuple::new(py, tables)
     }
+    /// Append a paragraph with ``text`` to the end of the note and return it. Under a tracked changes session the
+    /// paragraph is written as inserted.
     #[pyo3(signature=(text=""))]
     fn add_paragraph(&mut self, py: Python<'_>, text: &str) -> PyResult<Py<PyParagraph>> {
         let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
@@ -135,6 +143,8 @@ impl PyNote {
                 .bind_current(py, None)?,
         )
     }
+    /// Append a table of ``rows`` by ``cols`` to the end of the note and return it. Under a tracked changes session
+    /// the table is written as inserted.
     fn add_table(&mut self, py: Python<'_>, rows: usize, cols: usize) -> PyResult<Py<PyTable>> {
         let fragment = related_table_fragment(rows, cols)?;
         let (path, location) = self.append_block(

@@ -8,6 +8,7 @@ use crate::document::PyDocument;
 use crate::run::{PyRun, PyRunCollection};
 use crate::{normalize_index, stale_to_pyerr};
 
+/// A note that an equation conversion could not represent something, with the ``path`` where it happened. Read-only.
 #[pyclass(
     name = "MathConversionDiagnostic",
     frozen,
@@ -16,7 +17,9 @@ use crate::{normalize_index, stale_to_pyerr};
 )]
 #[derive(Clone)]
 pub struct PyMathConversionDiagnostic {
+    /// Where in the equation the problem is, as a path such as ``"/oMath"``.
     path: String,
+    /// What the conversion could not represent, as text.
     message: String,
 }
 impl From<oxoffice_docx::MathConversionDiagnostic> for PyMathConversionDiagnostic {
@@ -40,6 +43,8 @@ impl PyMathConversionDiagnostic {
         )
     }
 }
+/// The converted text of one equation (LaTeX or MathML) and the diagnostics of its conversion. Read-only; found in
+/// ``EquationConversionResult.equations``.
 #[pyclass(name = "MathConversionResult", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyMathConversionResult {
@@ -48,10 +53,13 @@ pub struct PyMathConversionResult {
 }
 #[pymethods]
 impl PyMathConversionResult {
+    /// The converted text: LaTeX or MathML, depending on the call that produced it.
     #[getter]
     fn value(&self) -> &str {
         &self.value
     }
+    /// What this conversion could not represent, as a tuple of ``MathConversionDiagnostic`` (empty when nothing was
+    /// lost).
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let values = self
@@ -63,6 +71,8 @@ impl PyMathConversionResult {
         PyTuple::new(py, values)
     }
 }
+/// The result of ``Equation.to_latex()`` or ``Equation.to_mathml()``: one ``MathConversionResult`` per equation, plus
+/// the diagnostics of the whole equation. Read-only.
 #[pyclass(name = "EquationConversionResult", frozen, skip_from_py_object)]
 pub struct PyEquationConversionResult {
     is_display: bool,
@@ -71,10 +81,13 @@ pub struct PyEquationConversionResult {
 }
 #[pymethods]
 impl PyEquationConversionResult {
+    /// ``True`` when the converted equation is a display equation, ``False`` when it is inline.
     #[getter]
     fn is_display(&self) -> bool {
         self.is_display
     }
+    /// The converted equations as a tuple of ``MathConversionResult``: one for an inline equation, one per equation
+    /// of the group for a display equation.
     #[getter]
     fn equations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let values = self
@@ -85,6 +98,9 @@ impl PyEquationConversionResult {
             .collect::<PyResult<Vec<_>>>()?;
         PyTuple::new(py, values)
     }
+    /// Diagnostics that concern the whole equation (for example display-group content or justification the
+    /// per-equation conversion does not represent), as a tuple of ``MathConversionDiagnostic``. The diagnostics of
+    /// each converted equation are on that result.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let values = self
@@ -96,6 +112,8 @@ impl PyEquationConversionResult {
         PyTuple::new(py, values)
     }
 }
+/// A read-only snapshot of one Office Math equation of a paragraph, returned by ``Paragraph.equations`` (or by
+/// ``EquationInsertResult.equation``). ``to_latex()`` and ``to_mathml()`` convert it.
 #[pyclass(name = "Equation", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyEquation {
@@ -138,17 +156,25 @@ impl PyEquation {
 }
 #[pymethods]
 impl PyEquation {
+    /// ``True`` for a display equation (an ``oMathPara`` that may group several equations), ``False`` for an inline
+    /// one.
     #[getter]
     fn is_display(&self) -> bool {
         matches!(self.inner, oxoffice_docx::OfficeMath::Display(_))
     }
+    /// Convert the equation to LaTeX and return an ``EquationConversionResult``. A display equation gives one result
+    /// per equation of the group; what the conversion cannot represent is listed in ``diagnostics``.
     fn to_latex(&self) -> PyEquationConversionResult {
         self.conversion(false)
     }
+    /// Convert the equation to MathML and return an ``EquationConversionResult``. A display equation gives one result
+    /// per equation of the group; what the conversion cannot represent is listed in ``diagnostics``.
     fn to_mathml(&self) -> PyEquationConversionResult {
         self.conversion(true)
     }
 }
+/// The result of ``Paragraph.add_equation``: the inserted ``Equation`` and the diagnostics of converting the source.
+/// Read-only.
 #[pyclass(name = "EquationInsertResult", frozen, skip_from_py_object)]
 pub struct PyEquationInsertResult {
     equation: PyEquation,
@@ -156,10 +182,13 @@ pub struct PyEquationInsertResult {
 }
 #[pymethods]
 impl PyEquationInsertResult {
+    /// The ``Equation`` that was inserted.
     #[getter]
     fn equation(&self) -> PyEquation {
         self.equation.clone()
     }
+    /// What the conversion of the source could not represent, as a tuple of ``MathConversionDiagnostic`` (empty when
+    /// nothing was lost).
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let values = self
@@ -424,6 +453,9 @@ pub(crate) fn defined_style(
         .ok_or_else(|| no_style_error(value))
 }
 
+/// One paragraph of the body, a table cell, a header or footer or a note. A live handle: it raises
+/// ``StaleElementError`` once an edit has retired it. Use ``text``, ``runs``, ``paragraph_format`` and ``style`` to
+/// read and format it.
 #[pyclass(name = "Paragraph")]
 pub struct PyParagraph {
     pub(crate) document: Py<PyDocument>,
@@ -855,8 +887,7 @@ impl PyParagraph {
     }
 }
 
-/// A stretch of a paragraph's literal run text, as `Paragraph.find_text`
-/// finds it, for `Document.isolate_span`.
+/// A stretch of a paragraph's literal run text, as ``Paragraph.find_text`` finds it, for ``Document.isolate_span``.
 #[pyclass(name = "TextSpan", frozen, skip_from_py_object)]
 pub struct PyTextSpan {
     pub(crate) paragraph: Py<PyParagraph>,
@@ -866,16 +897,19 @@ pub struct PyTextSpan {
 
 #[pymethods]
 impl PyTextSpan {
+    /// The ``Paragraph`` that holds the match.
     #[getter]
     fn paragraph(&self, py: Python<'_>) -> Py<PyParagraph> {
         self.paragraph.clone_ref(py)
     }
 
+    /// The start of the match, included, counted in Unicode characters of the paragraph's literal run text.
     #[getter]
     fn start(&self) -> usize {
         self.start
     }
 
+    /// The end of the match, excluded, counted in Unicode characters of the paragraph's literal run text.
     #[getter]
     fn end(&self) -> usize {
         self.end
@@ -888,17 +922,17 @@ impl PyTextSpan {
 
 #[pymethods]
 impl PyParagraph {
+    /// This paragraph itself, for python-docx code that reads ``.element``. It is not an XML element: read and write
+    /// the XML with ``xml`` and ``replace_xml``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()
     }
 
-    /// The `occurrence`-th match of `text`, counted from zero, in the
-    /// paragraph's literal run text, or `None`. Tabs, breaks, field results,
-    /// drawings, symbols, smart tags and custom XML are not searched, and a
-    /// match never crosses a tab, a break, a field, a drawing, a symbol, a
-    /// non-breaking hyphen, or a picture, shape or object kept as raw XML.
-    /// A footnote, endnote or comment reference mark is not a barrier.
+    /// The ``occurrence``-th match of ``text``, counted from zero, in the paragraph's literal run text, or ``None``.
+    /// Tabs, breaks, field results, drawings, symbols, smart tags and custom XML are not searched, and a match never
+    /// crosses a tab, a break, a field, a drawing, a symbol, a non-breaking hyphen, or a picture, shape or object
+    /// kept as raw XML. A footnote, endnote or comment reference mark is not a barrier.
     #[pyo3(signature = (text, occurrence = 0))]
     fn find_text(
         slf: &Bound<'_, Self>,
@@ -923,6 +957,7 @@ impl PyParagraph {
         }))
     }
 
+    /// The ``w:p`` element of the paragraph as an XML string, with the namespace declarations it needs.
     #[getter]
     pub(crate) fn xml(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -975,6 +1010,9 @@ impl PyParagraph {
         ))
     }
 
+    /// Insert a paragraph before this one, wherever it is: the body, a block content control at any depth, a table
+    /// cell, a header, footer, note, comment or text box. A direct body paragraph keeps the other handles; elsewhere
+    /// they are re-fetched, as after ``Document.insert_content``.
     #[pyo3(signature = (text = "", style = None))]
     fn insert_paragraph_before(
         &self,
@@ -1013,6 +1051,8 @@ impl PyParagraph {
         )
     }
 
+    /// Replace this paragraph's XML with ``xml``, a ``w:p`` element. The ``Paragraph`` stays valid; its runs and the
+    /// story items are retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed.
     pub(crate) fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         {
             let mut document = self.document.borrow_mut(py);
@@ -1075,6 +1115,7 @@ impl PyParagraph {
         )
     }
 
+    /// Call it: ``equations()`` returns a tuple of the paragraph's ``Equation`` objects, in order.
     fn equations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let location = self.validate(py)?;
         let document = self.document.borrow(py);
@@ -1092,6 +1133,9 @@ impl PyParagraph {
             .collect::<PyResult<Vec<_>>>()?;
         PyTuple::new(py, values)
     }
+    /// Add the equation ``source`` to the paragraph. ``format`` is ``"latex"`` or ``"mathml"``, else ``ValueError``;
+    /// ``display=True`` makes a display equation on its own line, the default an inline one. Returns an
+    /// ``EquationInsertResult``: the ``equation`` and the ``diagnostics`` for what did not convert.
     #[pyo3(signature = (source, *, format, display=false))]
     fn add_equation(
         &self,
@@ -1213,6 +1257,9 @@ impl PyParagraph {
         }
     }
 
+    /// The text of the paragraph as it reads with tracked changes accepted: a tab is ``"\t"``, a line break ``"\n"``,
+    /// and the result of a field is included. Assigning sets the text (``XmlError`` for a character XML cannot carry)
+    /// and retires the paragraph's runs and the story items.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         {
@@ -1275,6 +1322,8 @@ impl PyParagraph {
         document.publish_block_edit(py, candidate, "Paragraph.text", publication)
     }
 
+    /// The runs of the paragraph, a sequence of ``Run`` indexed from 0. It does not hold the text of a simple field,
+    /// a smart tag or a custom XML element, which ``text`` does: an offset in ``text`` is not a run offset.
     #[getter]
     fn runs(&self, py: Python<'_>) -> PyResult<Py<PyRunCollection>> {
         self.validate(py)?;
@@ -1302,6 +1351,8 @@ impl PyParagraph {
         )
     }
 
+    /// The paragraph alignment as a ``WD_ALIGN_PARAGRAPH`` member, or ``None`` when inherited. Assign a member, or
+    /// ``None`` to clear the direct value.
     #[getter]
     fn alignment(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let location = self.validate(py)?;
@@ -1339,11 +1390,15 @@ impl PyParagraph {
         )
     }
 
+    /// Append a run holding ``text`` at the end of the paragraph and return it. Retires the paragraph's other ``Run``
+    /// handles and the story items.
     #[pyo3(signature = (text = ""))]
     fn add_run(&self, py: Python<'_>, text: &str) -> PyResult<Py<PyRun>> {
         self.append_run(py, text, None, None)
     }
 
+    /// Append a link run. Under a tracked changes session an external link is written as an inserted ``HYPERLINK``
+    /// field (``\o`` for the tooltip), as a tracked insertion holds it.
     #[pyo3(signature = (text, url=None, *, tooltip=None, anchor=None))]
     fn add_hyperlink(
         &self,
@@ -1371,6 +1426,9 @@ impl PyParagraph {
         }
     }
 
+    /// Append a link that jumps to the bookmark ``bookmark`` of this document, showing ``text``, and return its
+    /// ``Run``. ``tooltip`` is the hover text. Raises ``DocxError`` when the bookmark does not exist or the name
+    /// matches several.
     #[pyo3(signature = (text, bookmark, *, tooltip=None))]
     fn add_internal_hyperlink(
         &self,
@@ -1382,6 +1440,7 @@ impl PyParagraph {
         self.append_internal_run(py, text, bookmark, tooltip)
     }
 
+    /// The ``ParagraphFormat`` of the paragraph, a live view of its direct formatting.
     #[getter]
     fn paragraph_format(
         &self,
@@ -1415,16 +1474,15 @@ impl PyParagraph {
         )
     }
 
-    /// The paragraph style's ID (`"Heading1"`), the string `style` accepts
-    /// back; `style_name` is its display name.
+    /// The paragraph style's ID (``"Heading1"``), not python-docx's style object; ``style_name`` gives the display
+    /// name.
     #[getter]
     fn style(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let location = self.validate(py)?;
         Ok(crate::formatting::paragraph_snapshot(py, &self.document, location)?.style_id)
     }
 
-    /// The display name of the paragraph style (`"Heading 1"`), `None` when
-    /// the paragraph has no style or the style has no name.
+    /// The display name of the paragraph style (``"Heading 1"``).
     #[getter]
     fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let id = self.style(py)?;
@@ -1454,6 +1512,8 @@ impl PyParagraph {
         )
     }
 
+    /// The list the paragraph belongs to as ``(num_id, level)``, the level from 0 to 8, or ``None`` when it is not
+    /// numbered. Assign a pair or ``None``; a level above 8 raises ``ValueError``.
     #[getter]
     fn numbering(&self, py: Python<'_>) -> PyResult<Option<(u32, u32)>> {
         let location = self.validate(py)?;
@@ -1477,6 +1537,8 @@ impl PyParagraph {
     }
 }
 
+/// The paragraphs of the document outside tables, a sequence of ``Paragraph`` indexed from 0 (negative from the end),
+/// those in block content controls included.
 #[pyclass(name = "ParagraphCollection")]
 pub struct PyParagraphCollection {
     document: Py<PyDocument>,

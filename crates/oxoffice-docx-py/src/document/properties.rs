@@ -10,6 +10,7 @@ use oxoffice_py_support::core_properties::{
 #[pyclass(name = "CustomFileTime", frozen, get_all, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyCustomFileTime {
+    /// The date as the RFC 3339 string given at construction, with an explicit timezone.
     value: String,
 }
 
@@ -26,6 +27,7 @@ impl PyCustomFileTime {
     }
 }
 
+/// One custom document property, a read-only snapshot read from ``Document.custom_properties``.
 #[pyclass(name = "CustomProperty", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyCustomProperty {
@@ -34,18 +36,25 @@ pub struct PyCustomProperty {
 
 #[pymethods]
 impl PyCustomProperty {
+    /// The property name, or ``None`` when the file gives none.
     #[getter]
     fn name(&self) -> Option<String> {
         self.property.name.clone()
     }
+    /// The property id, an ``int``. A property created by ``CustomProperties.set`` takes the smallest id of 2 or more
+    /// that is not in use.
     #[getter]
     fn pid(&self) -> i32 {
         self.property.pid
     }
+    /// The format id (GUID) of the property as a string. Properties made by ``CustomProperties.set`` use
+    /// ``{D5CDD505-2E9C-101B-9397-08002B2CF9AE}``.
     #[getter]
     fn fmtid(&self) -> String {
         self.property.fmtid.clone()
     }
+    /// The stored value type as a string: ``"lpstr"`` or ``"lpwstr"`` (text), ``"i4"`` (integer), ``"r8"`` (float),
+    /// ``"bool"``, ``"filetime"``, ``"empty"`` or ``"raw"``.
     #[getter]
     fn r#type(&self) -> &'static str {
         use oxoffice_docx::CustomPropertyValue as V;
@@ -60,6 +69,8 @@ impl PyCustomProperty {
             V::Raw(_) => "raw",
         }
     }
+    /// The value: a ``str`` for text and ``filetime`` (an RFC 3339 string), an ``int``, a ``float``, a ``bool``,
+    /// ``None`` for ``empty``, and ``bytes`` for ``raw``.
     #[getter]
     fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         use oxoffice_docx::CustomPropertyValue as V;
@@ -74,10 +85,16 @@ impl PyCustomProperty {
     }
 }
 
+/// The default paragraph spacing of the document, a read-only snapshot read from
+/// ``Document.default_paragraph_format``. Change it with ``Document.set_default_paragraph_format``.
 #[pyclass(name = "DefaultParagraphFormat", frozen, get_all, skip_from_py_object)]
 pub struct PyDefaultParagraphFormat {
+    /// The default space before a paragraph as a ``Length``, or ``None`` when none is set.
     pub space_before: Option<Py<PyAny>>,
+    /// The default space after a paragraph as a ``Length``, or ``None`` when none is set.
     pub space_after: Option<Py<PyAny>>,
+    /// The default line spacing: a ``Length`` for an exact or at-least pitch, a ``float`` line multiple for the
+    /// automatic rule (``1.0`` is single spacing), or ``None`` when none is set.
     pub line_spacing: Option<Py<PyAny>>,
 }
 
@@ -197,6 +214,7 @@ impl PyCustomProperties {
             .ok_or_else(|| PyKeyError::new_err(name.to_owned()))
     }
 
+    /// A tuple of ``(name, CustomProperty)`` pairs in file order.
     fn items<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let pairs = self
             .document
@@ -229,6 +247,8 @@ impl PyCustomProperties {
     fn __contains__(&self, py: Python<'_>, name: &str) -> bool {
         !name.is_empty() && self.get(py, name).is_some()
     }
+    /// The ``CustomProperty`` called ``name``, or ``None`` when there is none. It is a snapshot: it does not follow
+    /// later changes.
     fn get(&self, py: Python<'_>, name: &str) -> Option<PyCustomProperty> {
         self.document
             .borrow(py)
@@ -237,6 +257,9 @@ impl PyCustomProperties {
             .cloned()
             .map(|property| PyCustomProperty { property })
     }
+    /// Create or overwrite the property ``name``. ``value`` is a ``str``, ``bool``, ``int`` (it must fit a signed
+    /// 32-bit integer, else ``OverflowError``), finite ``float`` or ``CustomFileTime``; another type raises
+    /// ``TypeError``, and an empty name ``ValueError``.
     fn set(&self, py: Python<'_>, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         use oxoffice_docx::CustomPropertyValue as V;
         if name.is_empty() {
@@ -300,6 +323,7 @@ impl PyCustomProperties {
             .set_custom_property(property)
             .map_err(|e| docx_to_pyerr(py, e))
     }
+    /// Remove the property called ``name``. Returns ``True`` when it existed and ``False`` when it did not.
     fn delete(&self, py: Python<'_>, name: &str) -> PyResult<bool> {
         self.document
             .borrow_mut(py)
@@ -342,6 +366,7 @@ impl PyAppProperties {
 }
 #[pymethods]
 impl PyAppProperties {
+    /// Company name, or ``None``. Assignable text.
     #[getter]
     fn company(&self, py: Python<'_>) -> Option<String> {
         self.text(py, |p| &mut p.company)
@@ -350,6 +375,7 @@ impl PyAppProperties {
     fn set_company(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |p| &mut p.company, value)
     }
+    /// Manager name, or ``None``. Assignable text.
     #[getter]
     fn manager(&self, py: Python<'_>) -> Option<String> {
         self.text(py, |p| &mut p.manager)
@@ -358,6 +384,7 @@ impl PyAppProperties {
     fn set_manager(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |p| &mut p.manager, value)
     }
+    /// Name of the template the document is based on, or ``None``. Assignable text.
     #[getter]
     fn template(&self, py: Python<'_>) -> Option<String> {
         self.text(py, |p| &mut p.template)
@@ -366,6 +393,7 @@ impl PyAppProperties {
     fn set_template(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |p| &mut p.template, value)
     }
+    /// Name of the application that wrote the file, or ``None``. Assignable text.
     #[getter]
     fn application(&self, py: Python<'_>) -> Option<String> {
         self.text(py, |p| &mut p.application)
@@ -374,6 +402,7 @@ impl PyAppProperties {
     fn set_application(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |p| &mut p.application, value)
     }
+    /// Version of the application that wrote the file, as the file stores it (text), or ``None``. Assignable text.
     #[getter]
     fn application_version(&self, py: Python<'_>) -> Option<String> {
         self.text(py, |p| &mut p.application_version)
@@ -382,6 +411,7 @@ impl PyAppProperties {
     fn set_application_version(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |p| &mut p.application_version, value)
     }
+    /// Stored presentation format, or ``None``. Assignable text.
     #[getter]
     fn presentation_format(&self, py: Python<'_>) -> Option<String> {
         self.text(py, |p| &mut p.presentation_format)
@@ -390,6 +420,7 @@ impl PyAppProperties {
     fn set_presentation_format(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |p| &mut p.presentation_format, value)
     }
+    /// Page count the writing application stored, or ``None``. Read-only, and not recomputed from the content.
     #[getter]
     fn pages(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -398,6 +429,8 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.pages)
     }
+    /// Word count the writing application stored, or ``None``. Read-only, and not recomputed from the content;
+    /// ``Document.word_count`` counts the current text.
     #[getter]
     fn words(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -406,6 +439,8 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.words)
     }
+    /// Character count the writing application stored, without spaces, or ``None``. Read-only, and not recomputed
+    /// from the content.
     #[getter]
     fn characters(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -414,6 +449,8 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.characters)
     }
+    /// Character count the writing application stored, spaces included, or ``None``. Read-only, and not recomputed
+    /// from the content.
     #[getter]
     fn characters_with_spaces(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -422,6 +459,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.characters_with_spaces)
     }
+    /// Line count the writing application stored, or ``None``. Read-only, and not recomputed from the content.
     #[getter]
     fn lines(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -430,6 +468,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.lines)
     }
+    /// Paragraph count the writing application stored, or ``None``. Read-only, and not recomputed from the content.
     #[getter]
     fn paragraphs(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -438,6 +477,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.paragraphs)
     }
+    /// Stored count of slides, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word file.
     #[getter]
     fn slides(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -446,6 +486,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.slides)
     }
+    /// Stored count of notes, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word file.
     #[getter]
     fn notes(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -454,6 +495,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.notes)
     }
+    /// Total editing time the writing application stored, or ``None``. Read-only, and not recomputed.
     #[getter]
     fn total_time(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -462,6 +504,8 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.total_time)
     }
+    /// Stored count of hidden slides, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word
+    /// file.
     #[getter]
     fn hidden_slides(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -470,6 +514,8 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.hidden_slides)
     }
+    /// Stored count of multimedia clips, or ``None``. Read-only; it belongs to presentations and is rarely set in a
+    /// Word file.
     #[getter]
     fn multimedia_clips(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -478,6 +524,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.multimedia_clips)
     }
+    /// Stored flag for how a thumbnail is scaled or cropped, or ``None``. Read-only.
     #[getter]
     fn scale_crop(&self, py: Python<'_>) -> Option<bool> {
         self.document
@@ -486,6 +533,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.scale_crop)
     }
+    /// Stored flag that the links are up to date, or ``None``. Read-only.
     #[getter]
     fn links_up_to_date(&self, py: Python<'_>) -> Option<bool> {
         self.document
@@ -494,6 +542,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.links_up_to_date)
     }
+    /// Stored flag that the document is shared, or ``None``. Read-only.
     #[getter]
     fn shared_document(&self, py: Python<'_>) -> Option<bool> {
         self.document
@@ -502,6 +551,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.shared_document)
     }
+    /// Stored flag that the hyperlinks were changed and need updating, or ``None``. Read-only.
     #[getter]
     fn hyperlinks_changed(&self, py: Python<'_>) -> Option<bool> {
         self.document
@@ -578,6 +628,8 @@ impl PyCoreProperties {
 
 #[pymethods]
 impl PyCoreProperties {
+    /// The author (``dc:creator``) as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""``
+    /// removes it.
     #[getter]
     fn author(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.creator)
@@ -586,6 +638,7 @@ impl PyCoreProperties {
     fn set_author(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.creator, value)
     }
+    /// The category as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""`` removes it.
     #[getter]
     fn category(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.category)
@@ -594,6 +647,8 @@ impl PyCoreProperties {
     fn set_category(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.category, value)
     }
+    /// The description (``dc:description``) as text, ``""`` when absent. At most 255 characters; assigning ``None``
+    /// or ``""`` removes it.
     #[getter]
     fn comments(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.description)
@@ -602,6 +657,8 @@ impl PyCoreProperties {
     fn set_comments(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.description, value)
     }
+    /// The content status as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""`` removes
+    /// it.
     #[getter]
     fn content_status(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.content_status)
@@ -610,6 +667,8 @@ impl PyCoreProperties {
     fn set_content_status(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.content_status, value)
     }
+    /// The creation time as a timezone-aware ``datetime`` in UTC, or ``None`` when absent. Assign a ``datetime`` (a
+    /// naive one is taken as UTC) or ``None`` to remove it; any other type raises ``TypeError``.
     #[getter]
     fn created(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.date(py, |properties| &mut properties.created)
@@ -618,6 +677,7 @@ impl PyCoreProperties {
     fn set_created(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         self.set_date(py, |properties| &mut properties.created, value)
     }
+    /// The identifier as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""`` removes it.
     #[getter]
     fn identifier(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.identifier)
@@ -626,6 +686,7 @@ impl PyCoreProperties {
     fn set_identifier(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.identifier, value)
     }
+    /// The keywords as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""`` removes it.
     #[getter]
     fn keywords(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.keywords)
@@ -634,6 +695,7 @@ impl PyCoreProperties {
     fn set_keywords(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.keywords, value)
     }
+    /// The language as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""`` removes it.
     #[getter]
     fn language(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.language)
@@ -642,6 +704,8 @@ impl PyCoreProperties {
     fn set_language(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.language, value)
     }
+    /// The name of the last person to modify the file, as text, ``""`` when absent. At most 255 characters; assigning
+    /// ``None`` or ``""`` removes it.
     #[getter]
     fn last_modified_by(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.last_modified_by)
@@ -650,6 +714,8 @@ impl PyCoreProperties {
     fn set_last_modified_by(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.last_modified_by, value)
     }
+    /// The time of the last print as a timezone-aware ``datetime`` in UTC, or ``None`` when absent. Assign a
+    /// ``datetime`` or ``None``; any other type raises ``TypeError``.
     #[getter]
     fn last_printed(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.date(py, |properties| &mut properties.last_printed)
@@ -658,6 +724,8 @@ impl PyCoreProperties {
     fn set_last_printed(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         self.set_date(py, |properties| &mut properties.last_printed, value)
     }
+    /// The last modification time as a timezone-aware ``datetime`` in UTC, or ``None`` when absent. Assign a
+    /// ``datetime`` or ``None``; any other type raises ``TypeError``. The library does not update it by itself.
     #[getter]
     fn modified(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.date(py, |properties| &mut properties.modified)
@@ -666,6 +734,8 @@ impl PyCoreProperties {
     fn set_modified(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         self.set_date(py, |properties| &mut properties.modified, value)
     }
+    /// The revision number as an ``int``, ``0`` when absent or unreadable. Assign an int of at least 1, or ``None``
+    /// to remove it; a smaller value raises ``ValueError``.
     #[getter]
     fn revision(&self, py: Python<'_>) -> i64 {
         self.read(py, |properties| &mut properties.revision)
@@ -683,6 +753,7 @@ impl PyCoreProperties {
             value.map(|value| value.to_string()),
         )
     }
+    /// The subject as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""`` removes it.
     #[getter]
     fn subject(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.subject)
@@ -691,6 +762,8 @@ impl PyCoreProperties {
     fn set_subject(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.subject, value)
     }
+    /// The title as text, ``""`` when absent. At most 255 characters; a longer text raises ``ValueError``, and
+    /// assigning ``None`` or ``""`` removes the title.
     #[getter]
     fn title(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.title)
@@ -699,6 +772,7 @@ impl PyCoreProperties {
     fn set_title(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.title, value)
     }
+    /// The version as text, ``""`` when absent. At most 255 characters; assigning ``None`` or ``""`` removes it.
     #[getter]
     fn version(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.version)

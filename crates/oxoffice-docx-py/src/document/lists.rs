@@ -2,25 +2,33 @@
 
 use super::*;
 
-/// One level of a numbering definition for `Document.add_numbering_definition`.
+/// One level of a numbering definition for ``Document.add_numbering_definition``.
 ///
-/// `format` is a Word `w:numFmt` name such as `decimal`, `lowerLetter` or
-/// `bullet`. `text` is the level text, `%1.` or a bullet glyph by default.
-/// The indents are EMU, as `Length` values are, and default to half an inch
-/// per level with a quarter-inch hanging indent.
+/// ``format`` is a Word ``w:numFmt`` name such as ``decimal``, ``lowerLetter`` or ``bullet``. ``text`` is the level
+/// text, ``%1.`` or a bullet glyph by default. The indents are EMU, as ``Length`` values are, and default to half an
+/// inch per level with a quarter-inch hanging indent.
 #[pyclass(name = "ListLevel", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyListLevel {
+    /// The Word ``w:numFmt`` name, such as ``"decimal"``, ``"lowerLetter"`` or ``"bullet"``. A name that is not a
+    /// Word numbering format raises ``ValueError`` when the level is built.
     pub format: String,
+    /// The font name of the number or bullet glyph, or ``None`` to keep the document font.
     pub font: Option<String>,
+    /// The level text, such as ``"%1."`` or a bullet glyph, or ``None`` for the default.
     pub text: Option<String>,
+    /// The number the level starts at, or ``None`` for the default.
     pub start: Option<u32>,
+    /// The left indent as an ``int`` in EMU, or ``None`` for the default (half an inch per level).
     pub left_indent: Option<i64>,
+    /// The hanging indent as an ``int`` in EMU, or ``None`` for the default (a quarter inch). It cannot be negative.
     pub hanging_indent: Option<i64>,
 }
 
 #[pymethods]
 impl PyListLevel {
+    /// Build a checklist level: a bullet level whose glyph is the ballot box ``U+2610``, or the checked ballot box
+    /// ``U+2611`` when ``checked`` is ``True``.
     #[staticmethod]
     #[pyo3(signature = (*, checked = false))]
     fn checklist(checked: bool) -> Self {

@@ -4,6 +4,9 @@ use super::*;
 
 #[pymethods]
 impl PySettings {
+    /// The ``w:trackRevisions`` flag, ``None`` when the file does not hold it. When ``True``, Word records edits as
+    /// tracked changes once the file is open; edits made through this library are not recorded for that reason (use
+    /// ``Document.track_changes``). Assign ``None`` to remove the flag.
     #[getter]
     fn track_revisions(&self, py: Python<'_>) -> Option<bool> {
         self.document.borrow(py).inner.track_revisions()
@@ -20,6 +23,8 @@ impl PySettings {
         }
         .map_err(|error| docx_to_pyerr(py, error))
     }
+    /// Whether odd and even pages have different headers and footers. Assignable. It changes which header a page
+    /// shows, not the header stories themselves.
     #[getter]
     fn odd_and_even_pages_header_footer(&self, py: Python<'_>) -> bool {
         self.document.borrow(py).inner.even_and_odd_headers()

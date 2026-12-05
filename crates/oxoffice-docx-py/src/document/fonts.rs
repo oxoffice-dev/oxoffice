@@ -23,7 +23,11 @@ pub(super) fn collect_caller_fonts<'py>(
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyFontEmbeddingLicense {
+    /// Whether the caller states that embedding the font is authorized. ``Document.embed_font`` raises ``ValueError``
+    /// unless it is ``True``.
     pub authorized: bool,
+    /// Free text naming the licence or the grant the caller relies on. ``Document.embed_font`` raises ``ValueError``
+    /// when it is empty.
     pub identity: String,
 }
 #[pymethods]
@@ -112,12 +116,19 @@ pub(super) fn embedded_face(
     Ok(oxoffice_docx::EmbeddedFont::new(kind, data, key, license).with_subsetted(subsetted))
 }
 
+/// One embedded face of a font, a read-only snapshot read from ``FontDefinition.embedded_fonts``.
 #[pyclass(name = "EmbeddedFont", frozen, get_all, skip_from_py_object)]
 pub struct PyEmbeddedFont {
+    /// The face: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``.
     pub kind: &'static str,
+    /// The font file bytes as given to ``Document.embed_font``, not the obfuscated form stored in the package.
     pub data: Py<PyBytes>,
+    /// The key (a GUID in braces) that identifies the embedded face. ``Document.embed_font`` derives it from the font
+    /// bytes when none is given.
     pub font_key: String,
+    /// ``True`` when the embedded face is flagged as a subset of the font, as given to ``Document.embed_font``.
     pub subsetted: bool,
+    /// The ``FontEmbeddingLicense`` the caller gave when the face was embedded.
     pub license: Py<PyFontEmbeddingLicense>,
 }
 impl PyEmbeddedFont {
@@ -149,12 +160,20 @@ impl PyEmbeddedFont {
         )
     }
 }
+/// A font entry of the font table (``word/fontTable.xml``), read from ``Document.fonts``: its name, family and pitch
+/// hints, and any embedded faces. It is a read-only snapshot; build one with ``FontDefinition(name, ...)`` for
+/// ``Document.set_font``.
 #[pyclass(name = "FontDefinition", frozen, get_all, skip_from_py_object)]
 pub struct PyFontDefinition {
+    /// The font name.
     pub name: String,
+    /// The alternate name of the font (``w:altName``), or ``None``.
     pub alternate_name: Option<String>,
+    /// The font family hint (``w:family``, for example ``"swiss"``), or ``None``.
     pub family: Option<String>,
+    /// The pitch hint (``w:pitch``), or ``None``.
     pub pitch: Option<String>,
+    /// A tuple of the ``EmbeddedFont`` faces embedded for this font, empty when none is.
     pub embedded_fonts: Py<PyTuple>,
 }
 #[pymethods]

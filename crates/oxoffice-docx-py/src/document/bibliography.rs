@@ -85,24 +85,26 @@ impl PyBibliographyPerson {
         })
     }
 
+    /// The last-name parts of the person, in order, as a tuple of ``str`` (empty when there are none).
     #[getter]
     fn last<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.inner.last)
     }
 
+    /// The first-name parts of the person, in order, as a tuple of ``str`` (empty when there are none).
     #[getter]
     fn first<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.inner.first)
     }
 
+    /// The middle-name parts of the person, in order, as a tuple of ``str`` (empty when there are none).
     #[getter]
     fn middle<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.inner.middle)
     }
 }
 
-/// One contributor in source order: a role and either people or a
-/// corporate name.
+/// One contributor in source order: a role and either people or a corporate name.
 #[pyclass(name = "BibliographyContributor", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographyContributor {
@@ -146,11 +148,14 @@ impl PyBibliographyContributor {
         })
     }
 
+    /// The role of this contributor in the source, for example ``"author"``, ``"editor"`` or ``"translator"``.
     #[getter]
     fn role(&self) -> &'static str {
         self.inner.role.name()
     }
 
+    /// The people of this contributor as a tuple of ``BibliographyPerson`` in source order, or ``None`` when the
+    /// contributor is a corporate name (see ``corporate``).
     #[getter]
     fn people<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         let BibliographyAuthor::People(people) = &self.inner.value else {
@@ -170,6 +175,8 @@ impl PyBibliographyContributor {
         PyTuple::new(py, people).map(Some)
     }
 
+    /// The corporate (organisation) name of this contributor, or ``None`` when the contributor is made of people (see
+    /// ``people``).
     #[getter]
     fn corporate(&self) -> Option<&str> {
         match &self.inner.value {
@@ -179,8 +186,7 @@ impl PyBibliographyContributor {
     }
 }
 
-/// An editable source: tag, kind, GUID, locale, contributors and fields,
-/// each in order.
+/// An editable source: tag, kind, GUID, locale, contributors and fields, each in order.
 #[pyclass(name = "BibliographySource", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographySource {
@@ -252,26 +258,31 @@ impl PyBibliographySource {
         })
     }
 
+    /// The tag of the source, the key a citation uses to refer to it.
     #[getter]
     fn tag(&self) -> &str {
         &self.inner.tag
     }
 
+    /// The kind of the source, for example ``"book"``, ``"journal_article"`` or ``"report"``.
     #[getter]
     fn kind(&self) -> &'static str {
         self.inner.kind.name()
     }
 
+    /// The GUID of the source. It is an empty string when the source holds none.
     #[getter]
     fn guid(&self) -> &str {
         &self.inner.guid
     }
 
+    /// The locale of the source as a Windows LCID, or ``None`` when the source names none.
     #[getter]
     fn locale(&self) -> Option<u32> {
         self.inner.locale
     }
 
+    /// The contributors of the source, in source order, as a tuple of ``BibliographyContributor``.
     #[getter]
     fn contributors<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let contributors = self
@@ -290,6 +301,8 @@ impl PyBibliographySource {
         PyTuple::new(py, contributors)
     }
 
+    /// The fields of the source as a tuple of ``(field, value)`` pairs in source order, where ``field`` is a field
+    /// name such as ``"journal_name"`` or ``"city"`` and ``value`` its text.
     #[getter]
     fn fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
@@ -338,49 +351,56 @@ impl PyCitationSource {
         }
     }
 
+    /// The tag of the cited source, as in ``BibliographySource.tag``.
     #[getter]
     fn tag(&self) -> &str {
         &self.inner.tag
     }
 
+    /// The page or page range shown in the citation, or ``None`` when none is set.
     #[getter]
     fn pages(&self) -> Option<&str> {
         self.inner.pages.as_deref()
     }
 
+    /// The volume shown in the citation, or ``None`` when none is set.
     #[getter]
     fn volume(&self) -> Option<&str> {
         self.inner.volume.as_deref()
     }
 
+    /// The text shown before the citation, or ``None`` when none is set.
     #[getter]
     fn prefix(&self) -> Option<&str> {
         self.inner.prefix.as_deref()
     }
 
+    /// The text shown after the citation, or ``None`` when none is set.
     #[getter]
     fn suffix(&self) -> Option<&str> {
         self.inner.suffix.as_deref()
     }
 
+    /// ``True`` when the citation leaves out the author for this source.
     #[getter]
     fn suppress_author(&self) -> bool {
         self.inner.suppress_author
     }
 
+    /// ``True`` when the citation leaves out the year for this source.
     #[getter]
     fn suppress_year(&self) -> bool {
         self.inner.suppress_year
     }
 
+    /// ``True`` when the citation leaves out the title for this source.
     #[getter]
     fn suppress_title(&self) -> bool {
         self.inner.suppress_title
     }
 }
 
-/// A source as saved: its identity, the editable source when it has one,
-/// and what could not be read.
+/// A source as saved: its identity, the editable source when it has one, and what could not be read.
 #[pyclass(name = "BibliographySourceInfo", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographySourceInfo {
@@ -389,21 +409,27 @@ pub struct PyBibliographySourceInfo {
 
 #[pymethods]
 impl PyBibliographySourceInfo {
+    /// The tag of the source as saved.
     #[getter]
     fn tag(&self) -> &str {
         &self.inner.tag
     }
 
+    /// The GUID of the source as saved, or ``None`` when it has none.
     #[getter]
     fn guid(&self) -> Option<&str> {
         self.inner.guid.as_deref()
     }
 
+    /// The source type as saved in the file, or ``None`` when absent. It is reported even when the source is not
+    /// editable.
     #[getter]
     fn source_type(&self) -> Option<&str> {
         self.inner.source_type.as_deref()
     }
 
+    /// The editable ``BibliographySource`` for this source, or ``None`` when its content is not one oxoffice can edit
+    /// (see ``diagnostics``).
     #[getter]
     fn supported(&self) -> Option<PyBibliographySource> {
         self.inner
@@ -412,14 +438,14 @@ impl PyBibliographySourceInfo {
             .map(|inner| PyBibliographySource { inner })
     }
 
+    /// What could not be read of this source, as a tuple of messages. It is empty when the source was read in full.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.inner.diagnostics)
     }
 }
 
-/// The saved style metadata and the style it names, when it is one of the
-/// twelve.
+/// The saved style metadata and the style it names, when it is one of the twelve.
 #[pyclass(name = "BibliographyStyleInfo", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographyStyleInfo {
@@ -428,21 +454,27 @@ pub struct PyBibliographyStyleInfo {
 
 #[pymethods]
 impl PyBibliographyStyleInfo {
+    /// The saved style name (the ``StyleName`` attribute of the sources collection), or ``None`` when absent.
     #[getter]
     fn style_key(&self) -> Option<&str> {
         self.inner.style_key.as_deref()
     }
 
+    /// The saved style path (the ``SelectedStyle`` attribute of the sources collection), or ``None`` when absent.
     #[getter]
     fn style_path(&self) -> Option<&str> {
         self.inner.style_path.as_deref()
     }
 
+    /// Always ``None`` for a style read from a document: the saved style metadata has no formatting locale, which
+    /// belongs to each citation and bibliography field.
     #[getter]
     fn locale(&self) -> Option<u32> {
         self.inner.locale
     }
 
+    /// The name of the style, such as ``"apa6"`` or ``"ieee"``, when the saved style is one of the twelve oxoffice
+    /// knows, else ``None``.
     #[getter]
     fn supported_style(&self) -> Option<&'static str> {
         self.inner.supported_style.map(BibliographyStyle::name)
@@ -458,16 +490,19 @@ pub struct PyBibliographyUpdateReport {
 
 #[pymethods]
 impl PyBibliographyUpdateReport {
+    /// The number of citations whose result the update rewrote.
     #[getter]
     fn updated_citations(&self) -> usize {
         self.inner.updated_citations
     }
 
+    /// The number of bibliographies whose result the update rebuilt.
     #[getter]
     fn rebuilt_bibliographies(&self) -> usize {
         self.inner.rebuilt_bibliographies
     }
 
+    /// Messages about what the update could not do or had to skip, as a tuple of ``str``.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.inner.diagnostics)

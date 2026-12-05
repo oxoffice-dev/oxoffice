@@ -4,6 +4,8 @@ use super::*;
 
 #[pymethods]
 impl PyContentFragment {
+    /// The kind of the block the fragment holds: ``"paragraph"``, ``"table"``, ``"content_control"``, ``"field"``,
+    /// ``"drawing"`` or ``"preserved_node"``.
     #[getter]
     fn kind(&self) -> &'static str {
         story_item_kind_name(self.inner.kind())
@@ -11,45 +13,49 @@ impl PyContentFragment {
 }
 #[pymethods]
 impl PyFragmentConflictPolicy {
-    /// Reuse equivalent dependencies and rename different ones. A default
-    /// character, table or numbering style under an id the destination lacks
-    /// (Word's localized Policepardfaut) takes the destination's default. A
-    /// default paragraph style does when it is that default under another id;
-    /// a different one is imported under its own id, no longer a default: the
-    /// styles based on it and the text that names it keep its look, text that
-    /// names no style takes the destination's default paragraph style.
+    /// Reuse equivalent dependencies and rename different ones. A default character, table or numbering style under
+    /// an id the destination lacks (Word's localized Policepardfaut) takes the destination's default. A default
+    /// paragraph style does when it is that default under another id; a different one is imported under its own id,
+    /// no longer a default: the styles based on it and the text that names it keep its look, text that names no style
+    /// takes the destination's default paragraph style.
     #[staticmethod]
     fn reuse_equivalent() -> Self {
         Self {
             inner: oxoffice_docx::FragmentConflictPolicy::reuse_equivalent(),
         }
     }
-    /// A fresh destination identity for every dependency, except a default
-    /// style, which takes the destination's default as reuse_equivalent says.
+    /// A fresh destination identity for every dependency, except a default style, which takes the destination's
+    /// default as reuse_equivalent says.
     #[staticmethod]
     fn rename_all() -> Self {
         Self {
             inner: oxoffice_docx::FragmentConflictPolicy::rename_all(),
         }
     }
+    /// Return a policy that reuses equivalent style definitions of the destination when ``reuse`` is ``True``, or
+    /// imports each under a fresh identity when ``False``. The policy it is called on does not change.
     fn with_style_reuse(&self, reuse: bool) -> Self {
         Self {
             inner: self.inner.with_style_reuse(reuse),
         }
     }
+    /// Return a policy that reuses equivalent numbering definitions of the destination when ``reuse`` is ``True``, or
+    /// imports each under a fresh identity when ``False``. The policy it is called on does not change.
     fn with_numbering_reuse(&self, reuse: bool) -> Self {
         Self {
             inner: self.inner.with_numbering_reuse(reuse),
         }
     }
+    /// Return a policy that reuses equivalent parts reached by relationships (pictures and other leaf parts) when
+    /// ``reuse`` is ``True``, or copies each when ``False``. The policy it is called on does not change.
     fn with_related_part_reuse(&self, reuse: bool) -> Self {
         Self {
             inner: self.inner.with_related_part_reuse(reuse),
         }
     }
-    /// Select whether imported content takes the destination's look: a style
-    /// the destination defines under the same id and type keeps the destination's
-    /// definition, and the source's document defaults are not carried.
+    /// Keep the destination's definition of a style the source also defines under the same id and type, and its
+    /// document defaults, as Word's Insert > Text from File does; otherwise a different style is imported under a new
+    /// id.
     fn with_destination_formatting(&self, keep: bool) -> Self {
         Self {
             inner: self.inner.with_destination_formatting(keep),
@@ -86,6 +92,7 @@ impl PyContentLocation {
             is_end: false,
         })
     }
+    /// Build the location after the last block of ``story``, where a block inserted there goes to the end.
     #[staticmethod]
     fn end(story: PyRef<'_, PyStory>) -> Self {
         Self {
@@ -95,8 +102,8 @@ impl PyContentLocation {
             is_end: true,
         }
     }
-    /// The boundary after the last child of the content of the block
-    /// content control that is story item `control_index` of `story`.
+    /// The boundary after the last child of the content of the block content control that is story item
+    /// ``control_index``. ``(control_index, n)``, past its ``n`` paragraphs (or tables), names nothing.
     #[staticmethod]
     fn control_end(story: PyRef<'_, PyStory>, control_index: usize) -> Self {
         Self {
@@ -106,20 +113,23 @@ impl PyContentLocation {
             is_end: true,
         }
     }
-    /// Whether this location is an end: of its story or of a control's
-    /// content.
+    /// Whether this location is an end: of its story, or of a block content control's content.
     #[getter]
     fn is_end(&self) -> bool {
         self.is_end
     }
+    /// The ``Story`` the location is in.
     #[getter]
     fn story(&self) -> PyStory {
         self.story.clone()
     }
+    /// The kind of item the location names, as a string such as ``"paragraph"``, ``"table"`` or
+    /// ``"content_control"``. It is ``"preserved_node"`` for the end of a story.
     #[getter]
     fn item_kind(&self) -> &str {
         &self.kind
     }
+    /// The index path of the location, a tuple of ints. It is empty for the end of a story.
     #[getter]
     fn index_path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.index_path)
@@ -222,6 +232,9 @@ impl PyDocument {
 
 #[pymethods]
 impl PyDocumentFragment {
+    /// The blocks from ``start`` to ``end``, excluded, in one container (the story, or the content of one block
+    /// control: end a range there at ``ContentLocation.control_end``). A range holding only part of a complex field
+    /// is refused.
     #[staticmethod]
     #[pyo3(signature = (document, start, end, *, include_final_section_properties=false))]
     fn from_range(
