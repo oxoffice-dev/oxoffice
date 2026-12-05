@@ -18,9 +18,13 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pyclass(name = "BoundingBox", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct PyBoundingBox {
+    /// The left edge, in points.
     pub x: f64,
+    /// The top edge, in points.
     pub y: f64,
+    /// The width, in points.
     pub width: f64,
+    /// The height, in points.
     pub height: f64,
 }
 
@@ -36,26 +40,31 @@ pub struct PyTextLineLayout {
 
 #[pymethods]
 impl PyTextLineLayout {
+    /// The zero-based paragraph of the shape the line belongs to.
     #[getter]
     fn paragraph_index(&self) -> usize {
         self.paragraph_index
     }
 
+    /// The text drawn on the line (runs and fields), without the bullet marker.
     #[getter]
     fn text(&self) -> &str {
         &self.text
     }
 
+    /// The drawn extent of the line, bullet included, as a ``BoundingBox`` in points; its height is the line height.
     #[getter]
     fn bounds(&self) -> PyBoundingBox {
         self.bounds
     }
 
+    /// The vertical position of the baseline, in points.
     #[getter]
     fn baseline(&self) -> f64 {
         self.baseline
     }
 
+    /// The largest run size on the line after autofit scaling, in points.
     #[getter]
     fn font_size(&self) -> f64 {
         self.font_size
@@ -132,56 +141,67 @@ impl From<&oxoffice_pptx::TextFrameLayout> for PyTextFrameLayout {
 
 #[pymethods]
 impl PyTextFrameLayout {
+    /// What the measure of this shape approximated, one message each, as a tuple of ``str``.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.diagnostics)
     }
 
+    /// The zero-based index of the slide the shape is on.
     #[getter]
     fn slide_index(&self) -> usize {
         self.slide_index
     }
 
+    /// The id of the shape, or ``None``.
     #[getter]
     fn shape_id(&self) -> Option<u32> {
         self.shape_id
     }
 
+    /// The name of the shape, or ``None``.
     #[getter]
     fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
+    /// The autofit mode in effect after placeholder inheritance: ``"none"``, ``"normal"`` (shrink text) or ``"shape"`` (resize shape).
     #[getter]
     fn autofit(&self) -> &'static str {
         self.autofit
     }
 
+    /// The frame of the shape, as a ``BoundingBox`` in points.
     #[getter]
     fn frame(&self) -> PyBoundingBox {
         self.frame
     }
 
+    /// The text rectangle minus insets and scaled by ``width_factor``, where lines wrap, as a ``BoundingBox`` in points.
     #[getter]
     fn usable(&self) -> PyBoundingBox {
         self.usable
     }
 
+    /// The normal-autofit font scale the renderer applied, ``1.0`` when none.
     #[getter]
     fn font_scale(&self) -> f64 {
         self.font_scale
     }
 
+    /// The height of the laid-out text, paragraph spacing included, in points; compare with ``usable.height``.
     #[getter]
     fn height(&self) -> f64 {
         self.height
     }
 
+    /// Whether the text misses ``usable`` by the test normal autofit applies.
     #[getter]
     fn overflow(&self) -> bool {
         self.overflow
     }
 
+    /// Every laid-out line in paragraph order, after anchoring, as a tuple of ``TextLineLayout``.
     #[getter]
     fn lines<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.lines.iter().cloned())
@@ -192,34 +212,49 @@ impl PyTextFrameLayout {
 #[pyclass(name = "AutofitUpdate", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq)]
 pub struct PyAutofitUpdate {
+    /// The name of the part that holds the text, for example ``/ppt/slides/slide1.xml``.
     #[pyo3(get)]
     owner_part: String,
+    /// The position of the shape in the shape tree of that part, as the indexes from the root down; shape ids are not selectors.
     #[pyo3(get)]
     child_path: Vec<usize>,
+    /// The name of the shape, or ``None``.
     #[pyo3(get)]
     name: Option<String>,
+    /// What holds the text: ``"slide"``, ``"layout"``, ``"master"``, ``"notes-slide"``, or another label for text that cannot be fitted.
     #[pyo3(get)]
     owner_kind: String,
+    /// The zero-based slide index, or ``None`` when the text is not on a slide or a notes page.
     #[pyo3(get)]
     slide_index: Option<usize>,
+    /// The id of the shape, or ``None``.
     #[pyo3(get)]
     shape_id: Option<u32>,
+    /// The ``(row, column)`` of the table cell, or ``None`` for a shape.
     #[pyo3(get)]
     cell: Option<(usize, usize)>,
+    /// The autofit mode of the text: ``"none"``, ``"normal"`` or ``"shape"``.
     #[pyo3(get)]
     mode: &'static str,
+    /// What happened: ``"updated"``, ``"unchanged"``, ``"empty"`` (no text), ``"unsupported"`` or ``"unfit"``.
     #[pyo3(get)]
     status: String,
+    /// The stored normal-autofit font scale, in thousandths of a percent (``92500`` is 92.5 %), or ``None``.
     #[pyo3(get)]
     font_scale: Option<u32>,
+    /// The stored normal-autofit line spacing reduction, in thousandths of a percent, or ``None``.
     #[pyo3(get)]
     line_spacing_reduction: Option<u32>,
+    /// The font size in whole points chosen by a fit, or ``None``.
     #[pyo3(get)]
     point_size: Option<u16>,
+    /// The bounds of the shape before, as ``(x, y, width, height)`` in EMU.
     #[pyo3(get)]
     old_bounds: (i64, i64, i64, i64),
+    /// The bounds of the shape after, as ``(x, y, width, height)`` in EMU.
     #[pyo3(get)]
     new_bounds: (i64, i64, i64, i64),
+    /// Whether the update changed the file.
     #[pyo3(get)]
     changed: bool,
 
@@ -259,6 +294,7 @@ impl From<&oxoffice_pptx::AutofitUpdate> for PyAutofitUpdate {
 
 #[pymethods]
 impl PyAutofitUpdate {
+    /// What the update approximated, one message each, as a tuple of ``str``.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.diagnostics)
@@ -289,14 +325,17 @@ impl From<&oxoffice_pptx::AutofitRefreshResult> for PyAutofitRefreshResult {
 
 #[pymethods]
 impl PyAutofitRefreshResult {
+    /// One ``AutofitUpdate`` per text owner, as a tuple.
     #[getter]
     fn updates<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.updates.iter().cloned())
     }
+    /// What the refresh approximated, one message each, as a tuple of ``str``.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.diagnostics)
     }
+    /// Whether the refresh changed any text owner.
     #[getter]
     fn changed(&self) -> bool {
         self.changed
@@ -307,11 +346,17 @@ impl PyAutofitRefreshResult {
 #[pyclass(name = "FitTrial", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq)]
 pub struct PyFitTrial {
+    /// The usable text rectangle of the trial, as a ``BoundingBox`` in points.
     usable: PyBoundingBox,
+    /// The height of the laid-out text in points.
     physical_height: f64,
+    /// The height of the lines by their advance, in points.
     line_advance_height: f64,
+    /// The font scale of the trial, ``1.0`` for the full size.
     font_scale: f64,
+    /// Whether the shaped lines fit the available width.
     width_fits: bool,
+    /// Whether the text fits the usable rectangle.
     fits: bool,
 }
 
@@ -319,14 +364,23 @@ pub struct PyFitTrial {
 #[pyclass(name = "FitFrameReport", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq)]
 pub struct PyFitFrameReport {
+    /// The ``AutofitUpdate`` that describes the text owner.
     update: PyAutofitUpdate,
+    /// The slide or notes page the measure was made in, as a label.
     context: String,
+    /// Whether the text overflows its frame at the stored scale.
     overflow: bool,
+    /// The font scale that would make it fit, in thousandths of a percent, or ``None``.
     needed_scale: Option<u32>,
+    /// The line spacing reduction that would make it fit, in thousandths of a percent, or ``None``.
     needed_reduction: Option<u32>,
+    /// The font scale measured now (``1.0`` is full size), or ``None`` when the text was not measured.
     measured_font_scale: Option<f64>,
+    /// The line spacing reduction in force (a fraction), or ``None`` when the text was not measured.
     current_line_spacing_reduction: Option<f64>,
+    /// The ``FitTrial`` with every font size rounded to whole points at the needed scale, as an editor that writes sizes would lay it out; ``None`` when no scale is needed.
     quantized_trial: Option<PyFitTrial>,
+    /// The ``FitTrial`` as the renderer draws the needed scale once stored in the file (fractional sizes); ``None`` when no scale is needed.
     persisted_trial: Option<PyFitTrial>,
 }
 
@@ -390,10 +444,12 @@ impl From<&oxoffice_pptx::FitReport> for PyFitReport {
 
 #[pymethods]
 impl PyFitReport {
+    /// One ``FitFrameReport`` per text frame measured, as a tuple.
     #[getter]
     fn frames<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.frames.iter().cloned())
     }
+    /// What the measure approximated, one message each, as a tuple of ``str``.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.diagnostics)
