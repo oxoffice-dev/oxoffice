@@ -26,8 +26,11 @@ pub struct NearMiss {
     /// The character that differs: the slide's, or the searched text's when
     /// `in_search_text` is set.
     pub character: char,
-    /// Its offset in the text of the paragraph, in characters; the offset of
-    /// the match when the searched text holds it.
+    /// Its offset, in characters, in the text of the run segment: the
+    /// consecutive plain runs of one paragraph, which a replacement matches
+    /// within (a field, a break or a line break ends a segment, so this is
+    /// the paragraph's offset only for a paragraph of plain runs); the offset
+    /// of the match when the searched text holds it.
     pub offset: usize,
     /// Whether the difference is in the searched text, not in the slide.
     pub in_search_text: bool,

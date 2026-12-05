@@ -318,8 +318,10 @@ enum Command {
     /// author, extents, m:rad required children, relationship ids, note references
     /// and deleted text. Repeated bookmark ids are warnings, and so is each
     /// paragraph numbered by a numbering instance or level the document does
-    /// not define, which Word shows without a number. This is not a full schema
-    /// validator.
+    /// not define, which Word shows without a number. A bookmark start with no
+    /// end, or an end with no start, is a warning too (a start that shares its
+    /// name with a bookmark that has an end, as LibreOffice writes for a form
+    /// field, is not). This is not a full schema validator.
     Validate {
         /// Path to the DOCX file
         file: PathBuf,

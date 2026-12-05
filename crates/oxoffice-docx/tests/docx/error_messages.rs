@@ -4,7 +4,7 @@
 
 use oxoffice_docx::Document;
 
-use crate::support::{doc_with, doc_with_body};
+use crate::support::{corpus_files, doc_with, doc_with_body, map_in_parallel};
 
 #[test]
 fn a_file_that_cannot_be_read_or_written_is_named_by_the_path_as_given() {
@@ -100,6 +100,44 @@ fn a_counted_replacement_names_the_look_alike_character_it_missed() {
     }
 }
 
+#[test]
+fn a_near_miss_names_its_place_in_words() {
+    let mut doc = doc_with(&["first", "second"]);
+    {
+        let mut table = doc.add_table(2, 3);
+        table.cell(1, 2).unwrap().set_text("cell\u{00a0}text");
+    }
+    doc.add_paragraph("after the table");
+    doc.set_header("head\u{00a0}line");
+    let id = doc.add_footnote("note\u{00a0}text");
+    doc.paragraph_mut(1).unwrap().add_footnote_ref(id);
+    for (searched, place) in [
+        (
+            "cell text",
+            "table 0 row 1 cell 2 paragraph 0 holds it with U+00A0",
+        ),
+        ("head line", "header 1 paragraph 0 holds it with U+00A0"),
+        (
+            "note text",
+            &format!("footnote {id} paragraph 0 holds it with U+00A0"),
+        ),
+    ] {
+        let error = doc
+            .try_replace_all_expected(&[(searched, "x", Some(1))])
+            .unwrap()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(place), "{searched}: {error}");
+    }
+    let mut doc = doc_with(&["first", "second", "ratio 0.84\u{00a0}in"]);
+    let error = doc
+        .try_replace_all_expected(&[("0.84 in", "x", Some(1))])
+        .unwrap()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("body paragraph 2 holds it"), "{error}");
+}
+
 const BOOKMARK_END: &str = r#"<w:bookmarkEnd w:id="4242"/>"#;
 const BOOKMARK_START: &str = r#"<w:bookmarkStart w:id="4243" w:name="lonely"/>"#;
 
@@ -162,4 +200,41 @@ fn a_stray_bookmark_is_a_finding_and_a_table_of_contents_rebuild_leaves_it() {
             "{case}: {error}"
         );
     }
+}
+
+#[test]
+fn no_corpus_document_has_a_stray_bookmark_and_libreoffice_form_fields_are_none() {
+    // Every document of the corpus, none of which has a stray bookmark: the
+    // form fields LibreOffice writes (a start with no end, then one of the
+    // same name that has one) are not findings.
+    let files = corpus_files("docx");
+    let findings = map_in_parallel(&files, |file| {
+        oxoffice_docx::validate_document_bytes(&file.bytes())
+            .map(|report| {
+                report
+                    .findings
+                    .into_iter()
+                    .map(|f| f.message)
+                    .filter(|m| m.contains("bookmark start") || m.contains("bookmark end"))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    for (file, stray) in files.iter().zip(findings) {
+        let stray = stray.expect("a document validates");
+        assert!(stray.is_empty(), "{}: {stray:?}", file.path);
+    }
+    // The same pattern next to a real stray: only the stray is named.
+    let body = format!(
+        r#"<w:p><w:bookmarkStart w:id="4" w:name="Field"/><w:bookmarkStart w:id="5" w:name="Field"/><w:bookmarkEnd w:id="5"/></w:p><w:p>{BOOKMARK_START}</w:p>"#
+    );
+    let report = doc_with_body(&body).validate().unwrap();
+    let said: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.message.contains("bookmark start"))
+        .map(|f| f.message.as_str())
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("lonely"), "{said:?}");
 }

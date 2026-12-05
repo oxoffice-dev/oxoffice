@@ -680,8 +680,16 @@ fn document_story_findings(
     // what a tool that moves bookmarks (a table of contents rebuild) cannot place.
     let starts = std::mem::take(&mut context.bookmark_starts);
     let ends = std::mem::take(&mut context.bookmark_ends);
+    // LibreOffice writes a form field's bookmark as a start with no end
+    // followed by one of the same name that has one; the name is carried by a
+    // range, so that start is no stray.
+    let ended_names = starts
+        .iter()
+        .filter(|(id, _)| ends.contains_key(id))
+        .map(|(_, (name, _))| name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
     for (id, (name, paragraph)) in &starts {
-        if !ends.contains_key(id) {
+        if !ends.contains_key(id) && !ended_names.contains(name.as_str()) {
             context.finding(
                 ValidationSeverity::Warning,
                 format!("bookmark start {name:?} (id {id}) in paragraph {paragraph} has no end"),

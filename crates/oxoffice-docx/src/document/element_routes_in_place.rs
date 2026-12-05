@@ -526,13 +526,15 @@ impl Document {
     ) -> Result<Option<std::result::Result<usize, ReplacementCountMismatch>>> {
         #[cfg(debug_assertions)]
         let before = self.clone_for_staging();
-        let result = self.replace_text_in_block_unchecked(
-            location,
-            block,
-            placeholder,
-            replacement,
-            expected,
-        );
+        let result = self
+            .replace_text_in_block_unchecked(location, block, placeholder, replacement, expected)
+            // The staged route names the look-alike text of the paragraph on a
+            // short count; this route reads it the same way, on failure only.
+            .map(|answer| {
+                answer.map(|answer| {
+                    answer.map_err(|mismatch| mismatch.with_near_misses(self, Some(location)))
+                })
+            });
         #[cfg(debug_assertions)]
         self.assert_block_route_matches_staged(before, &result, true, Clone::clone, |staged| {
             let location = staged.fingerprinted(location);

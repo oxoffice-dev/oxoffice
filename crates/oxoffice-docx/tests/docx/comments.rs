@@ -2248,5 +2248,14 @@ fn removing_or_moving_a_comment_removes_the_google_control_it_left_empty() {
             xml.contains("goog_rdk_9"),
             "{case}: the empty control stays"
         );
+        // A save and a reopen leave the document as the edit did. (A control
+        // nested in another control Google left is not handled: only the
+        // control that holds the mark directly is removed.)
+        let mut reopened = crate::support::reopen(&mut doc);
+        assert_eq!(
+            main_part(&mut reopened).matches("<w:sdt>").count(),
+            controls_left,
+            "{case}: after a reopen"
+        );
     }
 }

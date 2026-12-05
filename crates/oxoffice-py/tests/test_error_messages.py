@@ -31,3 +31,12 @@ def test_a_counted_replacement_names_the_look_alike_character_it_missed():
     doc.add_paragraph("The ratio was 0.84 in the second group.")
     with pytest.raises(oxdocx.ReplacementCountError, match=r"U\+00A0 \(no-break space\) at offset 18"):
         doc.replace_all([("0.84 in the second", "0.85 in the second", 1)])
+
+
+def test_a_paragraph_replacement_names_its_look_alike_and_its_place():
+    # The paragraph's own `replace_text`, which the in-place route takes.
+    doc = oxdocx.Document()
+    doc.add_paragraph("first")
+    paragraph = doc.add_paragraph("ratio 0.84 in")
+    with pytest.raises(oxdocx.ReplacementCountError, match=r"body paragraph 1 holds it with U\+00A0 \(no-break space\) at offset 10"):
+        paragraph.replace_text("0.84 in", "x", expect=1)
