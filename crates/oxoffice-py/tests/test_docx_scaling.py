@@ -955,7 +955,8 @@ QUICK = {
     "Run.text", "Run.bold", "Paragraph.text", "Paragraph.add_run", "ParagraphFormat.alignment", "Table.add_row",
     "Cell.text", "Document.add_paragraph", "Document.add_heading", "Document.add_table", "Document.remove_content",
     "Document.insert_paragraph", "Document.insert_table",
-    "Document.add_footnote", "Document.add_comment", "Document.add_picture", "SectionHandle.page_width",
+    "Document.add_footnote", "Document.add_comment", "Document.add_picture", "Document.replace_image",
+    "SectionHandle.page_width",
     "CoreProperties.title", "Settings.track_revisions", "Paragraph.text (tracked)",
 }
 

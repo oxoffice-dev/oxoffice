@@ -999,10 +999,46 @@ impl Document {
     /// part when nothing else shows them, so Office shows the new picture.
     pub fn replace_image(&mut self, rel_id: &str, image_data: &[u8]) -> Result<()> {
         let owner = self.doc_part_name.clone();
-        if self.replace_svg_picture_image(&owner, rel_id, image_data)? {
+        // The SVG route stages the whole document and reads its text, so its
+        // cost grows with the body; it is taken only when an SVG can be
+        // involved: the new image is one, or the owner holds an SVG part
+        // that a blip could carry. A raster replace in a document without
+        // SVG stays a flat, in-place relationship edit. A document that does
+        // hold an SVG keeps the staged route for every replace (a linear
+        // cost, left because telling which blip carries it needs the text).
+        if (oxoffice_media::ImageFormat::sniff(image_data)
+            == Some(oxoffice_media::ImageFormat::Svg)
+            || self.owner_holds_svg_image(&owner))
+            && self.replace_svg_picture_image(&owner, rel_id, image_data)?
+        {
             return Ok(());
         }
         self.replace_image_relationship(&owner, rel_id, image_data)
+    }
+
+    /// Whether an image relationship of `owner` names an SVG part: by its
+    /// extension, or by its bytes when the extension says nothing. A compare
+    /// per relationship, never a read of the body.
+    fn owner_holds_svg_image(&self, owner: &str) -> bool {
+        let Some(relationships) = self.package.get_part_rels(owner) else {
+            return false;
+        };
+        relationships
+            .items
+            .iter()
+            .filter(|rel| rel.rel_type == rel_types::IMAGE)
+            .any(|rel| {
+                let target = OpcPackage::resolve_rel_target(owner, &rel.target);
+                match target.rsplit_once('.').and_then(|(_, extension)| {
+                    oxoffice_media::ImageFormat::from_extension(extension)
+                }) {
+                    Some(format) => format == oxoffice_media::ImageFormat::Svg,
+                    None => self.package.get_part(&target).is_some_and(|bytes| {
+                        oxoffice_media::ImageFormat::sniff(bytes)
+                            == Some(oxoffice_media::ImageFormat::Svg)
+                    }),
+                }
+            })
     }
 
     /// [`Self::replace_image`] for a picture whose blip carries an SVG:
