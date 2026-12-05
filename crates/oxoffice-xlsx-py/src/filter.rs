@@ -21,7 +21,9 @@ use pyo3::types::PyBool;
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyFilterOutcome {
+    /// The body rows left visible after the filter.
     shown: u32,
+    /// The body rows the filter hides.
     hidden: u32,
 }
 
@@ -54,9 +56,13 @@ impl From<FilterOutcome> for PyFilterOutcome {
     skip_from_py_object
 )]
 pub struct PyColumnFilter {
+    /// From 0, in the sheet.
     column: u32,
+    /// The column's name in the sheet (``"C"``).
     letter: String,
+    /// The displayed text of its header cell.
     header: Option<String>,
+    /// The criterion the column filters by: a ``Values``, ``Compare``, ``Blanks``, ``NonBlanks`` or ``Other``.
     criterion: Py<PyAny>,
 }
 
@@ -83,15 +89,18 @@ impl PyColumnFilter {
     skip_from_py_object
 )]
 pub struct PyAutoFilter {
+    /// The cells of the filter, ``"A1:F40"``; its first row is the header.
     #[pyo3(get)]
     range: String,
     columns: Vec<Py<PyColumnFilter>>,
+    /// The last sort of its rows (``sortState``), when the filter remembers one.
     #[pyo3(get)]
     sort: Option<crate::sort::PySortState>,
 }
 
 #[pymethods]
 impl PyAutoFilter {
+    /// The columns that have a criterion, as ``ColumnFilter``, in the order of the file.
     #[getter]
     fn columns(&self, py: Python<'_>) -> Vec<Py<PyColumnFilter>> {
         self.columns

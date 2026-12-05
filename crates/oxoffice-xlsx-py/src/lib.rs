@@ -285,11 +285,11 @@ const MAX_COLUMNS: i64 = 16_384;
 pub struct PyRecalculation {
     /// The formulas calculated.
     computed: usize,
-    /// The cells whose cached value changed.
+    /// The cells whose cached value changed, spilled cells included.
     changed: usize,
-    /// The formulas that keep their old value: `("Sheet1!B2", reason)`.
+    /// The formulas that keep their old value: ``("Sheet1!B2", "INDIRECT is not computed yet")``.
     skipped: Vec<(String, String)>,
-    /// The circular references found, each a list of cells.
+    /// The circular references found, each a list of cells such as ``"Sheet1!A1"``.
     cycles: Vec<Vec<String>>,
 }
 
@@ -372,7 +372,7 @@ impl PyWorkbook {
         }
     }
 
-    /// Opens the workbook at `path` (or from a binary stream), as `Workbook(path)` does.
+    /// Opens the workbook at ``path`` (or from a seekable binary stream), as ``Workbook(path)`` does.
     #[staticmethod]
     fn open(py: Python<'_>, path: &Bound<'_, PyAny>) -> PyResult<Self> {
         Self::new(py, Some(path), None)
@@ -384,7 +384,7 @@ impl PyWorkbook {
         workbook(py, py.detach(|| oxoffice_xlsx::Workbook::from_bytes(data)))
     }
 
-    /// Opens the password-protected workbook at `path`.
+    /// Opens the password-protected workbook at ``path``.
     #[staticmethod]
     fn open_encrypted(py: Python<'_>, path: PathBuf, password: &str) -> PyResult<Self> {
         workbook(
@@ -427,8 +427,9 @@ impl PyWorkbook {
         PyTuple::new(py, sheets)
     }
 
-    /// The sheet named `name`: the exact name first, then the name in any
-    /// case, as Excel compares sheet names.
+    /// The sheet named ``name``, the exact name first, then in any case.
+    ///
+    /// Raises ``KeyError`` when there is none.
     fn sheet(slf: &Bound<'_, Self>, name: &str) -> PyResult<PyWorksheet> {
         let relationship_id = slf
             .borrow()
@@ -442,8 +443,13 @@ impl PyWorkbook {
         })
     }
 
-    /// Adds an empty sheet after the others, or at the 0-based position
-    /// `at`, and gives it.
+    /// Adds an empty sheet after the others, or at the 0-based position ``at``, and gives it.
+    ///
+    /// The name follows Excel's rules: 1 to 31 characters, none of
+    /// ``: \ / ? * [ ]``, no apostrophe at either end, not ``History``.
+    /// Raises ``ValueError`` for a name that breaks them or a position past the end, and ``XlsxError``
+    /// when another sheet has the name in any case. A name scoped to a sheet keeps its sheet, and the tab
+    /// the workbook opens on stays on its sheet.
     #[pyo3(signature = (name, *, at = None))]
     fn add_sheet(slf: &Bound<'_, Self>, name: &str, at: Option<usize>) -> PyResult<PyWorksheet> {
         let py = slf.py();
@@ -462,10 +468,14 @@ impl PyWorkbook {
         })
     }
 
-    /// Renames the sheet `old`: the formulas, names, conditional formats,
-    /// validations, charts and links that read it follow. Raises `KeyError`
-    /// for a sheet that is not there, `ValueError` for a name Excel refuses
-    /// and `XlsxError` for a name another sheet has.
+    /// Renames the sheet ``old``; every reference to it follows.
+    ///
+    /// The formulas of cells, names, conditional formats, validations, table formulas, charts, hyperlinks
+    /// and shapes' links that read it are rewritten, the prefix quoted when Excel quotes it; a name scoped
+    /// to the sheet keeps its scope. ``new`` follows the rules of ``add_sheet``; a change of case alone is
+    /// allowed. Raises ``KeyError`` for a sheet that is not there, ``ValueError`` for a name Excel refuses,
+    /// ``XlsxError`` for a name another sheet has or a reference this library cannot rewrite (a form
+    /// control linked to a cell of the sheet), and then changes nothing.
     fn rename_sheet(&mut self, py: Python<'_>, old: &str, new: &str) -> PyResult<()> {
         self.require_sheet(old)?;
         self.inner
@@ -473,9 +483,13 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Removes a sheet and the parts only it used; the references to it
-    /// become `#REF!`. Raises `XlsxError` for the last sheet, the last
-    /// visible one, or a sheet that cannot be removed whole; nothing changes.
+    /// Removes a sheet with its part and the parts only it used (drawing, charts, pictures, notes, tables).
+    ///
+    /// A reference to it becomes ``#REF!`` alone, as Excel writes it, in formulas, names, conditional formats,
+    /// validations, table formulas and charts; a 3D reference loses the sheet; a name scoped to the sheet
+    /// goes. The handle of the sheet raises ``XlsxError`` afterwards. Raises ``KeyError`` for a sheet that is
+    /// not there and ``XlsxError`` for the last sheet, the last visible one, or a sheet that holds a slicer
+    /// or a reference this library cannot rewrite, and then changes nothing.
     fn remove_sheet(&mut self, py: Python<'_>, name: &str) -> PyResult<()> {
         self.require_sheet(name)?;
         self.inner
@@ -483,15 +497,24 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Makes every comment thread one that Excel and Google Sheets both show; the number of threads
-    /// changed.
+    /// Makes every comment thread one that Excel and Google Sheets both show, and returns how many it changed.
+    ///
+    /// For an ``.xlsx`` that went through both without conversion: a thread that Google Sheets saved as a note is a
+    /// thread of Excel again, and a note copy in which Excel put its notice says the authors, the dates and the
+    /// replies again, which is what Google Sheets shows. Texts, authors, dates and resolved states stay, as do the
+    /// notes and the threads that need nothing. What was lost in the file (the limitation
+    /// ``xlsx-threads-google-sheets``) does not come back. A refusal raises ``XlsxError`` and changes nothing.
     fn repair_threads(&mut self, py: Python<'_>) -> PyResult<usize> {
         self.inner
             .repair_threads()
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Moves a sheet to the 0-based tab position `to` it has once moved.
+    /// Moves a sheet to the 0-based tab position ``to`` it has once moved.
+    ///
+    /// Names scoped to a sheet keep their sheet, the tab the workbook opens on stays on its sheet, and a
+    /// 3D reference keeps its text and spans the tabs between its ends. Raises ``KeyError`` for a sheet
+    /// that is not there and ``ValueError`` for a position past the last tab.
     fn move_sheet(&mut self, py: Python<'_>, name: &str, to: usize) -> PyResult<()> {
         self.require_sheet(name)?;
         self.inner
@@ -499,8 +522,12 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// The sheet the workbook opens on, `None` for a workbook that lists no
-    /// sheet.
+    /// The sheet the workbook opens on (``workbookView activeTab``), ``None`` for a workbook that lists no sheet.
+    ///
+    /// Assign a sheet, its name or its 0-based tab position: the workbook then opens on it, with its tab selected
+    /// and no other (a selection of several tabs ends), and the tab bar scrolled to it when it opened scrolled past
+    /// it. Raises ``KeyError`` or ``IndexError`` for a sheet that is not there, ``TypeError`` for another type and
+    /// ``XlsxError`` for a hidden or very hidden sheet, which Excel cannot open on.
     #[getter]
     fn active_sheet(slf: &Bound<'_, Self>) -> Option<PyWorksheet> {
         let relationship_id = slf
@@ -553,16 +580,20 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// The defined names, built-in ones (`_xlnm.Print_Area`) included.
+    /// The defined names, the built-in ones (``_xlnm.Print_Area``) included.
     #[getter]
     fn names(&self) -> Vec<objects::PyDefinedName> {
         self.inner.names().iter().map(Into::into).collect()
     }
 
-    /// Creates the defined name `name`, or changes the one of that name in
-    /// that scope. `refers_to` is a formula as Excel displays it
-    /// (`"Budget!$B$15"`, `"0.2"`); `scope` is a sheet's name, none for the
-    /// workbook.
+    /// Creates the defined name ``name``, or changes the one of that name in that scope.
+    ///
+    /// ``refers_to`` is a formula as Excel displays it (``"Budget!$B$15"``, ``"0.2"``, ``"SUM(Data!A:A)"``);
+    /// ``scope`` is the name of the sheet the name belongs to, none for the workbook. Raises ``ValueError``
+    /// for a name Excel refuses (empty, over 255 characters, shaped like a cell such as ``A1`` or ``R1C1``, a
+    /// character other than letters, digits, ``_``, ``.`` and ``\``) or a formula it would not read, and
+    /// ``XlsxError`` for a built-in ``_xlnm.`` name or a table's name. A formula that used the name before it
+    /// existed shows ``#NAME?`` until Excel calculates the workbook, which the save asks for.
     #[pyo3(signature = (name, refers_to, *, scope = None, hidden = false, comment = None))]
     fn define_name(
         &mut self,
@@ -584,7 +615,7 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Removes a defined name; formulas that use it show `#NAME?`.
+    /// Removes a defined name; the formulas that used it show ``#NAME?``.
     #[pyo3(signature = (name, *, scope = None))]
     fn remove_name(&mut self, py: Python<'_>, name: &str, scope: Option<&str>) -> PyResult<()> {
         let scope = self.name_scope(scope)?;
@@ -608,7 +639,8 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Hides (`"hidden"`, `"veryHidden"`) or shows (`"visible"`) a sheet.
+    /// Hides or shows a sheet. Hiding the sheet the workbook opens on moves the tab to the next visible
+    /// sheet to its right, else to its left. Raises ``XlsxError`` for the last visible sheet.
     fn set_sheet_state(&mut self, py: Python<'_>, name: &str, state: &str) -> PyResult<()> {
         self.require_sheet(name)?;
         let state = match state {
@@ -632,17 +664,16 @@ impl PyWorkbook {
         self.inner.date_system() == oxoffice_xlsx::DateSystem::Date1904
     }
 
-    /// Whether the cached values of formulas may be out of date: the file
-    /// asks for a recalculation on open, or an edit changed a workbook that
-    /// holds a formula.
+    /// Whether the cached values of formulas may be out of date: the file asks for a recalculation on open,
+    /// or an edit since the workbook was opened changed a workbook that holds a formula.
     #[getter]
     fn recalculation_needed(&self) -> bool {
         self.inner.recalculation_needed()
     }
 
-    /// When the formulas are calculated: `"automatic"` (every edit call ends
-    /// with the calculation of what it changed) or `"manual"` (until
-    /// `recalculate()`).
+    /// When the formulas are calculated: after each edit call (``"automatic"``) or when ``recalculate()`` is called.
+    ///
+    /// Setting ``"automatic"`` calculates what manual edits changed.
     #[getter]
     fn calculation(&self) -> &'static str {
         match self.inner.calculation() {
@@ -667,10 +698,11 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Calculates what edits changed and the volatile formulas, writes the
-    /// values as the formulas' cached values and tells what was done.
-    /// `everything` calculates every formula; `now` (a `datetime`) is the
-    /// time `TODAY` and `NOW` read.
+    /// Calculates what edits changed and the volatile formulas, and writes the values as cached values.
+    ///
+    /// ``everything`` calculates every formula, ``now`` is the time ``TODAY`` and ``NOW`` read. A formula the
+    /// evaluator does not compute yet keeps its old value, as does every formula that reads it; the save asks
+    /// Excel to calculate them on open.
     #[pyo3(signature = (*, everything = false, now = None))]
     fn recalculate(
         &mut self,
@@ -724,8 +756,18 @@ impl PyWorkbook {
         })
     }
 
-    /// The workbook as PDF bytes: every visible sheet (or the `sheets`
-    /// named, by name or number from 1) on its own paper, one after the other.
+    /// The workbook as PDF: every visible sheet, or the ``sheets`` named (by name or number from 1), on
+    /// its own paper, one after the other, as Excel's own export. Fonts are the caller's over the bundled
+    /// ones; a system font draws only what they lack unless ``bundled_fonts_only`` (never one) or
+    /// ``system_fonts`` (system fonts first). A refusal (no sheet to print, an unknown sheet, too much to
+    /// print) raises ``XlsxError`` or ``ValueError``. ``date`` (ISO 8601, ``2026-11-28`` or ``2026-11-28T15:27``) is what ``&D`` and
+    /// ``&T`` of a header or footer print: the workbook's last-modified date by default, never the clock.
+    /// ``locale`` (a BCP 47 tag, any case: ``"en-US"`` by default, ``"en-GB"``, ``"fr-FR"``, ``"de-DE"``, ``"es-ES"``,
+    /// ``"it-IT"``, ``"nl-NL"``, ``"pt-PT"``, ``"pt-BR"``) is the locale a machine set to it shows the numbers and
+    /// dates in: its decimal and group separators (``135 425,43`` for ``135,425.43``), the short date of the formats
+    /// that follow the system, and the month and day names of a date code that names no language. Format codes keep
+    /// their en-US form; ``cell.text``, ``to_csv`` and ``to_markdown`` stay en-US. Any other tag raises ``ValueError``
+    /// naming the supported ones. Every render method takes it.
     #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf<'py>(
@@ -754,8 +796,7 @@ impl PyWorkbook {
         .map(|(bytes, _)| bytes)
     }
 
-    /// `to_pdf` and what the render approximated or left out, as a tuple of
-    /// messages.
+    /// ``to_pdf`` and the messages about what the render approximated or left out.
     #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf_with_diagnostics<'py>(
@@ -873,7 +914,7 @@ impl PyWorkbook {
         ))
     }
 
-    /// The pages at the 0-based `pages` as PNG images at `dpi`.
+    /// The 0-based ``pages`` as PNG images; a page past the last raises ``ValueError``.
     #[pyo3(signature = (pages, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_pages<'py>(
@@ -906,8 +947,7 @@ impl PyWorkbook {
         .map(|(images, _)| images)
     }
 
-    /// The page at the 0-based `page` as a PNG image, `None` past the last
-    /// page.
+    /// The 0-based ``page`` as a PNG image, ``None`` past the last page.
     #[pyo3(signature = (page, dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_page_to_png<'py>(
@@ -951,7 +991,7 @@ impl PyWorkbook {
         Ok(image.map(|image| PyBytes::new(py, &image)))
     }
 
-    /// Every page as a PNG image at `dpi`.
+    /// Every page as a PNG image.
     #[pyo3(signature = (dpi = 150.0, *, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_all_pages<'py>(
@@ -990,17 +1030,29 @@ impl PyWorkbook {
         PyList::new(py, images.iter().map(|image| PyBytes::new(py, image)))
     }
 
-    /// The workbook as Markdown: `## <name>` and a table per worksheet,
-    /// headed by the column letters, each row led by its number.
+    /// The workbook as Markdown: ``## <name>`` and a table per sheet, hidden ones included.
+    ///
+    /// A chartsheet, dialogsheet or macrosheet is ``## <name> (chartsheet)``, with no table.
+    ///
+    /// Each table is headed by the column letters and each row led by its number, so every value keeps its
+    /// address. The texts are the displayed ones; ``|`` is escaped and line breaks are written ``<br>``.
     fn to_markdown(&self, py: Python<'_>) -> PyResult<String> {
         py.detach(|| self.inner.to_markdown())
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Saves to `path`. A workbook opened from a file refuses to replace that
-    /// file unless `overwrite_source` is true, and then only while the file
-    /// holds the bytes it was opened from; `drop_cached_values` leaves
-    /// every formula to be calculated on open.
+    /// Saves to ``path``, staged and renamed so a failed save changes nothing.
+    ///
+    /// The extension (``.xlsx``, ``.xlsm``, ``.xltx``, ``.xltm``) selects the
+    /// class; one that names another format (``.xls``, ``.xlsb``, ``.ods``,
+    /// ``.csv``, ``.docx``, ``.pdf``...) raises ``XlsxError``, since the file
+    /// is an Open XML workbook. A workbook opened from a file refuses to replace it unless
+    /// ``overwrite_source`` is true, and then raises ``PackageError``, writing nothing,
+    /// if the file holds other bytes than the workbook was opened from (someone else
+    /// saved it since). ``drop_cached_values`` drops the cached
+    /// value of every formula, so that LibreOffice, which does not calculate
+    /// on open by default, computes them (a function it lacks then shows an
+    /// error); Excel and Google Sheets calculate an edited workbook anyway.
     #[pyo3(signature = (path, *, overwrite_source = false, drop_cached_values = false))]
     fn save(
         &self,
@@ -1034,8 +1086,7 @@ impl PyWorkbook {
         Ok(PyBytes::new(py, &bytes))
     }
 
-    /// Saves to `path` protected by `password`, refusing the file the
-    /// workbook was opened from as `save` does.
+    /// Saves to ``path`` protected by ``password``, as ``save`` does.
     #[pyo3(signature = (path, password, *, overwrite_source = false, drop_cached_values = false))]
     fn save_encrypted(
         &self,
@@ -1056,7 +1107,7 @@ impl PyWorkbook {
         .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// The bytes of the workbook protected by `password`.
+    /// The bytes of the workbook protected by ``password``.
     #[pyo3(signature = (password, *, drop_cached_values = false))]
     fn to_encrypted_bytes<'py>(
         &self,
@@ -1077,7 +1128,7 @@ impl PyWorkbook {
         Ok(PyBytes::new(py, &bytes))
     }
 
-    /// The core properties: title, subject, author, keywords, comments, dates.
+    /// The document properties: title, subject, author, keywords, comments and the dates.
     #[getter]
     fn core_properties(
         slf: Py<Self>,
@@ -1192,24 +1243,24 @@ impl PyWorksheet {
 
 #[pymethods]
 impl PyWorksheet {
-    /// Renames the sheet: what reads it follows, as `Workbook.rename_sheet`.
+    /// Renames the sheet, as ``Workbook.rename_sheet`` does.
     fn rename(&self, py: Python<'_>, new: &str) -> PyResult<()> {
         self.change(py, |workbook, name| workbook.rename_sheet(name, new))
     }
 
-    /// Removes the sheet from its workbook, as `Workbook.remove_sheet`. The
-    /// handle raises `XlsxError` afterwards.
+    /// Removes the sheet from its workbook, as ``Workbook.remove_sheet`` does. Every later call on this
+    /// handle raises ``XlsxError("this sheet was removed")``.
     fn remove(&self, py: Python<'_>) -> PyResult<()> {
         self.change(py, |workbook, name| workbook.remove_sheet(name))
     }
 
-    /// Moves the sheet to the 0-based tab position `to` it has once moved.
+    /// Moves the sheet to the 0-based tab position ``to`` it has once moved.
     #[pyo3(name = "move")]
     fn move_to(&self, py: Python<'_>, to: usize) -> PyResult<()> {
         self.change(py, |workbook, name| workbook.move_sheet(name, to))
     }
 
-    /// Hides the sheet; `very` also keeps it out of Excel's Unhide list.
+    /// Hides the sheet; ``very`` also keeps it out of Excel's Unhide list.
     #[pyo3(signature = (*, very = false))]
     fn hide(&self, py: Python<'_>, very: bool) -> PyResult<()> {
         let state = if very {
@@ -1239,22 +1290,28 @@ impl PyWorksheet {
         self.with(py, |sheet| sheet.position())
     }
 
-    /// `"visible"`, `"hidden"` or `"veryHidden"`.
+    /// Whether the sheet shows in the tabs, or is hidden or very hidden.
     #[getter]
     fn state(&self, py: Python<'_>) -> PyResult<&'static str> {
         self.with(py, |sheet| sheet.state().as_str())
     }
 
-    /// `"worksheet"`, `"chartsheet"`, `"dialogsheet"` or `"macrosheet"`.
+    /// What the sheet holds.
     #[getter]
     fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
         self.with(py, |sheet| sheet.kind().as_str())
     }
 
-    /// Sets the width of columns, in characters of the Normal font's digit: `"B"`, or `"A:C"` for several.
-    /// The digit is exact for Calibri, Cambria, Arial, Times New Roman and
-    /// Courier New (their metrics are bundled); another Normal font takes the
-    /// digit of the fallback face, an estimate.
+    /// Sets the width of columns, in characters: ``"B"`` or ``"A:C"``.
+    ///
+    /// The width is what Excel's Column Width box shows for the workbook's
+    /// Normal font (counted on its digit at 96 dpi: 7 pixels for Calibri 11,
+    /// 9 for Arial 12), above 0 and at most 255. The digit is exact for
+    /// Calibri, Cambria, Arial, Times New Roman and Courier New, whose metrics
+    /// are bundled; any other Normal font takes the digit of the fallback face,
+    /// an estimate. A ``Length`` or a ``bool`` raises
+    /// ``TypeError``, a width out of range or a span that is not columns
+    /// ``ValueError``, a sheet that holds no cells ``XlsxError``.
     fn set_column_width(
         &self,
         py: Python<'_>,
@@ -1265,16 +1322,43 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_column_width(columns, width))
     }
 
-    /// Inserts rows before the rows `rows` names (`"5:6"` inserts two): every
-    /// reference follows; the new rows take the formats of the row above.
+    /// Inserts rows before the rows ``rows`` names: ``"5"`` or ``"5:6"`` (two rows).
+    ///
+    /// Every reference follows: formulas, names, tables, merges, validations, conditional formats, links, shapes,
+    /// notes, the filter, panes and breaks. The new rows take the formats of the row above. A change that cannot
+    /// be made whole (rows through an array formula or a data table, a table's header cut, content pushed off the
+    /// sheet, a pivot table cut, form controls below) raises ``XlsxError`` and changes nothing; a span that is
+    /// not rows raises ``ValueError``.
     fn insert_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.insert_rows(rows))
     }
 
-    /// Copies the rows `rows` (`"5:9"`) as a block to the row `to` (`"20"`, A1
-    /// text): inserted before it as `insert_rows` inserts, or written over the
-    /// rows from it with `insert=False`; `contents=False` copies the formats
-    /// only (rows written over keep their values and formulas).
+    /// Copies the rows ``rows`` (``"5"`` or ``"5:9"``) as a block to the row ``to`` (A1 text, ``"20"``: the first
+    /// row of the copy), as Excel's Copy and Insert Copied Cells of whole rows does.
+    ///
+    /// With ``insert`` (the default) the copy is inserted before row ``to`` exactly as ``insert_rows`` inserts rows
+    /// (every reference follows), then the rows, where they are after that, are copied into the new rows; ``to``
+    /// strictly inside ``rows`` raises ``XlsxError``. With ``insert=False`` the copy is written over the rows from
+    /// ``to``, which must not overlap ``rows``; whole rows are replaced, so what a source row does not write is
+    /// emptied. With ``contents=False`` nothing is replaced: the cells keep their values and formulas and take the
+    /// formats, the row takes the height, style and outline level, and whether it shows stays (Paste Formats).
+    ///
+    /// Each copy takes the row's height, style and outline level, every cell with its style and, with ``contents``,
+    /// its value and formula. Formulas are written as copies: a relative reference shifts by the distance, an
+    /// absolute one stays, a shared formula becomes ordinary formulas. Hidden state is not copied: the copies show
+    /// (rows an autofilter hides are copied, and shown).
+    /// With ``contents=False`` only the formats are copied: inserted rows hold no value and no formula.
+    ///
+    /// A merge inside the rows is copied. The data validations and conditional formats that cover cells of the rows
+    /// (the extension list's too) cover the copies: the translated cells are added to the same rule, its priority and
+    /// flags (``stop_if_true``) unchanged, and the cells a rule had in the rows the copy takes are first cut out.
+    /// Not copied: notes and threads, hyperlinks, pictures, shapes, charts and sparklines; a table is not duplicated
+    /// (its cells copy as plain cells, and a copy inserted inside a table grows it as ``insert_rows`` does).
+    ///
+    /// ``to`` is A1 text, never a 0-based int (``TypeError``); a span that is not rows raises ``ValueError``. A merge
+    /// or an array formula that crosses the edge of the rows copied (or overwritten), a data table or a pivot table in
+    /// the rows, the header of a table overwritten, rows past the last row, and what ``insert_rows`` refuses raise
+    /// ``XlsxError`` and change nothing; so do source rows the insertion would push off the sheet.
     #[pyo3(signature = (rows, to, *, insert = true, contents = true))]
     fn copy_rows(
         &self,
@@ -1288,22 +1372,27 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.copy_rows(rows, to, options))
     }
 
-    /// Deletes the rows `rows` names; references to them become `#REF!`.
+    /// Deletes the rows ``rows`` names; a reference to a deleted row becomes ``#REF!``. See ``insert_rows``.
     fn delete_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.delete_rows(rows))
     }
 
-    /// Inserts columns before the columns `columns` names (`"C:D"`).
+    /// Inserts columns before the columns ``columns`` names: ``"C"`` or ``"C:D"``. The new columns take the
+    /// width (when it was set), format and outline of the column to their left. See ``insert_rows``.
     fn insert_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.insert_columns(columns))
     }
 
-    /// Deletes the columns `columns` names; references to them become `#REF!`.
+    /// Deletes the columns ``columns`` names; a reference to a deleted column becomes ``#REF!``.
     fn delete_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.delete_columns(columns))
     }
 
-    /// Sets the height of rows, in points: `"3"`, or `"2:5"` for several.
+    /// Sets the height of rows, in points: ``"3"`` or ``"2:5"``.
+    ///
+    /// Above 0 and at most 409.5, at most 100,000 rows at once; a row the
+    /// sheet does not hold is written. Raises the errors of
+    /// ``set_column_width``.
     fn set_row_height(
         &self,
         py: Python<'_>,
@@ -1314,8 +1403,12 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_row_height(rows, height))
     }
 
-    /// Freezes the panes above and left of `cell`, or removes them (`None`): the
-    /// argument is required, so that a call without one never removes them.
+    /// Freezes the panes above and left of ``cell``, or removes them.
+    ///
+    /// ``"B2"`` keeps row 1 and column A in view; a tuple is ``(row,
+    /// column)`` counted from 0. ``None`` removes the frozen panes; the
+    /// argument is required, so a call without one is a ``TypeError``. ``A1``,
+    /// which has nothing above or left of it, raises ``ValueError``.
     #[pyo3(signature = (cell))]
     fn freeze_panes(&self, py: Python<'_>, cell: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let cell = cell
@@ -1325,7 +1418,9 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.freeze_panes(cell.as_deref()))
     }
 
-    /// Whether the first view shows the grid lines.
+    /// Whether the first view shows the grid lines (``True`` unless the sheet says otherwise).
+    ///
+    /// Assigning shows or hides them on every view of the sheet, as Excel's View > Gridlines does.
     #[getter]
     fn show_gridlines(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |sheet| sheet.show_gridlines())
@@ -1336,7 +1431,9 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_show_gridlines(show))
     }
 
-    /// The colour of the tab as it shows, `"RRGGBB"`, or `None`.
+    /// The colour of the sheet's tab as it shows, ``"RRGGBB"`` (a theme colour resolved), or ``None``.
+    ///
+    /// Assign ``"RRGGBB"`` (a leading ``#`` is fine) to colour the tab, ``None`` to remove the colour; a worksheet only.
     #[getter]
     fn tab_color(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |sheet| sheet.tab_color())
@@ -1347,10 +1444,20 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_tab_color(color.as_deref()))
     }
 
-    /// Sets the paper, orientation, scale or pages a sheet is fitted to, or
-    /// its headers and footers; what is not given stays as the sheet has it.
-    /// A header or footer is kept as given with Excel's `&L`, `&C` and `&R`
-    /// codes, at most 255 characters, and `""` removes it.
+    /// Sets the paper, orientation, scale, pages the sheet is fitted to, or headers and footers; ``None`` leaves a part as it is.
+    ///
+    /// ``paper_size`` is the paper's id, 1 to 118 (``1`` Letter, ``5`` Legal, ``8`` A3, ``9`` A4, ``11`` A5).
+    /// ``scale`` is a percent from 10 to 400 and turns off fit to pages. ``fit_to_width`` and ``fit_to_height``
+    /// are the pages across and down (0 for as many as it takes) and turn fit to pages on; a side not given stays
+    /// as the sheet has it, 1 when it says nothing, so ``fit_to_width=1, fit_to_height=0`` is one page wide and as
+    /// many tall as it takes. A sheet is scaled or fitted, not both (``ValueError``).
+    ///
+    /// The six header and footer strings are kept as given, with Excel's codes: ``&L``, ``&C`` and ``&R`` start
+    /// the left, centre and right sections, ``&P`` is the page number, ``&N`` the number of pages, ``&D`` the date,
+    /// ``&T`` the time, ``&F`` the file, ``&A`` the sheet, ``&&`` an ampersand. ``""`` removes one; more than
+    /// 255 characters (the codes counted) raises ``ValueError``. The even and the first strings print only with
+    /// ``different_odd_even`` and ``different_first``; ``scale_with_doc`` and ``align_with_margins`` are on by
+    /// default. Margins, breaks and the printer settings are not changed; read it all back with ``page_setup``.
     #[pyo3(signature = (*, paper_size = None, orientation = None, scale = None, fit_to_width = None, fit_to_height = None, odd_header = None, odd_footer = None, even_header = None, even_footer = None, first_header = None, first_footer = None, different_odd_even = None, different_first = None, scale_with_doc = None, align_with_margins = None))]
     #[allow(clippy::too_many_arguments)]
     fn set_page_setup(
@@ -1412,12 +1519,13 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_page_setup(&patch))
     }
 
-    /// Sets the print area: a range (`"A1:B10"`), several separated by commas
-    /// or in a list, whole rows (`"1:3"`) or columns (`"A:C"`); `None` clears
-    /// it. The sheet's own name before a `!` is fine (what `page_setup.print_area`
-    /// reads). Written as Excel does, the built-in name `_xlnm.Print_Area` of
-    /// the sheet, which follows the sheet through renames, moves and
-    /// inserted rows. Raises `ValueError` for text that is no range.
+    /// Sets the print area: a range (``"A1:B10"``), several separated by commas or in a list, whole rows
+    /// (``"1:3"``) or whole columns (``"A:C"``); ``None`` clears it.
+    ///
+    /// What ``page_setup.print_area`` reads (``"Sheet1!$A$1:$B$10"``) is accepted back; another sheet's name is
+    /// not. It is written as Excel writes it, the built-in name ``_xlnm.Print_Area`` of the sheet with absolute
+    /// references, and follows the sheet through renames and moves and the rows inserted or deleted. Raises
+    /// ``ValueError`` for text that is no range and ``XlsxError`` on a chartsheet.
     #[pyo3(signature = (ranges))]
     fn set_print_area(&self, py: Python<'_>, ranges: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let ranges = match ranges.filter(|ranges| !ranges.is_none()) {
@@ -1435,10 +1543,11 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_print_area(ranges.as_deref()))
     }
 
-    /// Sets the rows (`"1:2"`) and the columns (`"A:B"`) repeated on every
-    /// printed page; what is not given is cleared, so no argument clears
-    /// them. Raises `ValueError` for text that is no span of whole rows or
-    /// columns.
+    /// Sets the rows (``"1:2"``) and the columns (``"A:B"``) repeated on every printed page.
+    ///
+    /// What is not given is cleared, so no argument clears them. Written as the built-in name
+    /// ``_xlnm.Print_Titles`` of the sheet (``Sheet1!$A:$B,Sheet1!$1:$2``). Raises ``ValueError`` for text that is
+    /// no span of whole rows or columns.
     #[pyo3(signature = (*, rows = None, columns = None))]
     fn set_print_titles(
         &self,
@@ -1451,9 +1560,10 @@ impl PyWorksheet {
         })
     }
 
-    /// Merges the cells of `range`: the top-left cell keeps its content, the
-    /// others lose theirs and keep their styles. Returns the cells that lost
-    /// a value or a formula (`"B1"`...). `across` makes one merge for each row.
+    /// Merges the cells of ``range``: the top-left cell keeps its content, the others lose theirs and keep their
+    /// styles. Returns the cells that lost a value or a formula. ``across`` makes one merge for each row. A merge
+    /// that cuts another, touches an array formula, a table, a pivot table or more than one row of a filter, or
+    /// would drop a note, a thread or a hyperlink with a cell's content raises ``XlsxError``.
     #[pyo3(signature = (range, *, across = false))]
     fn merge(&self, py: Python<'_>, range: &str, across: bool) -> PyResult<Vec<String>> {
         self.edit(py, |sheet| {
@@ -1463,7 +1573,7 @@ impl PyWorksheet {
         })
     }
 
-    /// Removes every merge `range` touches; returns the merges removed.
+    /// Removes every merge ``range`` touches, whole or in part; returns the merges removed.
     fn unmerge(&self, py: Python<'_>, range: &str) -> PyResult<Vec<String>> {
         self.edit(py, |sheet| {
             sheet
@@ -1472,38 +1582,42 @@ impl PyWorksheet {
         })
     }
 
-    /// Hides rows (`"3:5"`), keeping their height.
+    /// Hides rows (``"3:5"``), keeping their height.
     fn hide_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.hide_rows(rows))
     }
 
-    /// Shows rows; a row a filter hides is refused.
+    /// Shows rows; a row a filter hides raises ``XlsxError``.
     fn show_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.show_rows(rows))
     }
 
-    /// Hides columns (`"B:D"`), keeping their width.
+    /// Hides columns (``"B:D"``), keeping their width.
     fn hide_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.hide_columns(columns))
     }
 
+    /// Shows columns (``"B:D"``) that were hidden.
     fn show_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.show_columns(columns))
     }
 
-    /// Outline level +1 on the rows (at most 7).
+    /// Outline level +1 on the rows; a span at level 7 raises ``XlsxError``.
     fn group_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.group_rows(rows))
     }
 
+    /// Outline level -1 on the rows (0 stays 0).
     fn ungroup_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.ungroup_rows(rows))
     }
 
+    /// Outline level +1 on the columns (``"B:D"``); a span at level 7 raises ``XlsxError``.
     fn group_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.group_columns(columns))
     }
 
+    /// Outline level -1 on the columns (0 stays 0).
     fn ungroup_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.ungroup_columns(columns))
     }
@@ -1513,20 +1627,22 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.collapse_rows(rows))
     }
 
+    /// Shows the group the rows are in and clears the flag on its summary row, the reverse of ``collapse_rows``; raises ``XlsxError`` when they hold no group.
     fn expand_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.expand_rows(rows))
     }
 
+    /// Hides the group the columns are in and flags its summary column; raises ``XlsxError`` when they hold no group.
     fn collapse_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.collapse_columns(columns))
     }
 
+    /// Shows the group the columns are in and clears the flag on its summary column, the reverse of ``collapse_columns``; raises ``XlsxError`` when they hold no group.
     fn expand_columns(&self, py: Python<'_>, columns: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.expand_columns(columns))
     }
 
-    /// Writes an outline level (0 to 7) on rows (`"3:5"`) or columns
-    /// (`"B:D"`), told by the spelling of the span.
+    /// Writes an outline level, 0 to 7, on rows (``"3:5"``) or columns (``"B:D"``), told by the spelling.
     fn set_outline_level(&self, py: Python<'_>, span: &str, level: u8) -> PyResult<()> {
         let rows = span
             .trim_start_matches('$')
@@ -1542,8 +1658,7 @@ impl PyWorksheet {
         })
     }
 
-    /// Which side of a group its summary line is on: below the rows, right
-    /// of the columns (both the default).
+    /// Which side of a group its summary line is on: below the rows, right of the columns.
     #[pyo3(signature = (below = true, right = true))]
     fn set_outline_summary(&self, py: Python<'_>, below: bool, right: bool) -> PyResult<()> {
         self.edit(py, |sheet| sheet.set_outline_summary(below, right))
@@ -1554,13 +1669,11 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.reset_column_width(columns))
     }
 
-    /// Sets each column to the width its cells need, in characters, and
-    /// returns `{column letter: width}` in characters of the Mac's 6-pixel
-    /// digit (`column_dimension` reads the Windows one, 7 pixels for Calibri
-    /// 11, so a larger number).
-    /// `min` and `max` clamp; `rows` such
-    /// as `"2:100"` limits the cells read. A font the metrics do not hold
-    /// gives a `UserWarning`: its widths are an estimate.
+    /// Sets columns to the width their cells need, in characters; returns {letter: width} in characters of the Mac's 6-pixel digit
+    /// (column_dimension reads the Windows one, 7 pixels for Calibri 11).
+    ///
+    /// `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
+    /// not measured gives a UserWarning: its widths are an estimate.
     #[pyo3(signature = (columns, *, min = None, max = None, rows = None))]
     fn autofit_columns<'py>(
         &self,
@@ -1596,10 +1709,7 @@ impl PyWorksheet {
         Ok(widths)
     }
 
-    /// Fits rows (`"2:40"`) to their cells, as Excel's AutoFit does (wrapped
-    /// text, fonts, rotation; merges and hidden rows are left alone), and
-    /// returns `{row number: ht}` for the rows given a height. A row that
-    /// needs no more than the Normal font loses the height it had.
+    /// Fits rows (such as "2:40") to their cells; returns {row number: ht} for the rows given a height.
     fn autofit_rows<'py>(
         &self,
         py: Python<'py>,
@@ -1613,7 +1723,7 @@ impl PyWorksheet {
         Ok(heights)
     }
 
-    /// Takes rows back to the height of their font: Excel measures them on open.
+    /// Takes rows back to the height of their font; Excel measures them on open.
     fn reset_row_height(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.reset_row_height(rows))
     }
@@ -1648,8 +1758,7 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_default_row_height(height))
     }
 
-    /// Splits the view in panes that scroll, `x` and `y` points from the
-    /// top-left of the window (0 for no split on that axis).
+    /// Splits the view in panes that scroll, ``x`` and ``y`` points from the top-left of the window (0 for none).
     fn split_panes(
         &self,
         py: Python<'_>,
@@ -1668,7 +1777,7 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.remove_panes())
     }
 
-    /// The panes of the first view, or `None`.
+    /// The panes of the first view.
     #[getter]
     fn panes(&self, py: Python<'_>) -> PyResult<Option<PyPanes>> {
         self.read(py, |sheet| {
@@ -1676,9 +1785,17 @@ impl PyWorksheet {
         })
     }
 
-    /// Writes `value` into `cell`: a number, a str (never a formula), a bool,
-    /// a `CellError`, `None` (the content cleared), a `datetime`, `date`,
-    /// `time` or `timedelta`, or a `Formula`.
+    /// Writes ``value`` into ``cell``, keeping its style.
+    ///
+    /// A number, a ``str`` (never read as a formula; ``""`` clears), a ``bool``, a ``CellError``, ``None`` (the
+    /// content cleared), a ``datetime``, ``date``, ``time`` or ``timedelta`` (its serial; a cell shown as General
+    /// takes ``yyyy-mm-dd``, ``yyyy-mm-dd hh:mm:ss``, ``hh:mm:ss`` or ``[h]:mm:ss``), or a ``Formula``. A write into
+    /// a shared formula's range turns the group's other cells into plain formulas. A date in a column of the
+    /// default width shows ``#####`` in Excel until the column is widened (``set_column_width``): Excel widens it
+    /// when a date is typed, not when a file says it. Raises ``XlsxError`` for a
+    /// cell of an array formula written alone, a value under a merged range but its first cell, a table header
+    /// that would no longer name its column, a cell of a pivot table; ``ValueError`` for a value a cell cannot
+    /// hold; ``TypeError`` for another type. A refusal changes nothing.
     fn set_value(
         &self,
         py: Python<'_>,
@@ -1690,10 +1807,19 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_value(&cell, input))
     }
 
-    /// Writes rich text into `cell`: `runs` is a list of `RichRun`, `str` (in
-    /// the cell's font) or `(text, {"bold": True, "font_color": "C00000"})`
-    /// pairs. The text goes to the shared strings with its runs; the cell
-    /// keeps its style. `set_value` over such a cell writes plain text.
+    /// Writes rich text into ``cell``, keeping its style.
+    ///
+    /// ``runs`` lists the runs: a ``RichRun`` (what ``Cell.runs`` gives, with its colour source, ``family``, ``charset``
+    /// and ``scheme``, so ``ws.set_rich_text(c, cell.runs)`` copies rich text), a ``str`` (shown in the cell's font),
+    /// or a ``(text, parts)`` pair, ``parts`` a dict of ``bold``, ``italic``, ``strike``, ``underline`` (``True``, or
+    /// ``"double"``...), ``vertical_align`` (``"superscript"`` or ``"subscript"``), ``font_name``, ``font_size`` (1 to
+    /// 409), ``font_color`` (``"RRGGBB"``), ``family`` (0 to 14), ``charset`` (0 to 255) and ``scheme`` (``"major"``,
+    /// ``"minor"``, ``"none"``): ``ws.set_rich_text("A1", ["plain ", ("bold red", {"bold": True, "font_color": "C00000"})])``.
+    /// A part a run leaves out is not set. The text goes to the shared strings as one item with runs, reused when
+    /// identical; a run without text is dropped, and no text at all clears the cell as ``""`` does. The phonetic
+    /// runs of the string the cell held stay when the text is the same. ``set_value`` over a rich cell writes plain
+    /// text. A font Excel would not write raises ``ValueError`` (``TypeError`` for an unknown part or another type); a
+    /// cell ``set_value`` refuses raises ``XlsxError``. A refusal changes nothing.
     fn set_rich_text(
         &self,
         py: Python<'_>,
@@ -1705,10 +1831,15 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_rich_text(&cell, runs))
     }
 
-    /// Writes a formula into `cell`, as Excel displays it (an `=` accepted),
-    /// or as the file stores it with `stored`; `spill` for a dynamic array
-    /// formula: `True` (over its result's range, or the most the data can
-    /// fill, when the formula gives it), or its range (`"J2:J5"`).
+    /// Writes a formula into ``cell``, as Excel displays it after its ``=`` (an ``=`` is accepted).
+    ///
+    /// ``stored`` takes the form the file stores (``_xlfn.XLOOKUP(...)``); ``spill`` writes a dynamic array
+    /// formula that spills from the cell, over a range whose other cells are empty, which Google Sheets takes from
+    /// the file: ``True`` for its result's range (``SORT(A2:A10)``), or the most the data can fill
+    /// (``UNIQUE(A2:A10)``), when the formula gives it, else the cell alone (Google Sheets then shows one value); or
+    /// the range (``"J2:J5"``). A formula Excel would repair
+    /// (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Written without a cached value, the workbook
+    /// is calculated on open.
     #[pyo3(signature = (cell, formula, *, stored = false, spill = None))]
     fn set_formula(
         &self,
@@ -1724,8 +1855,9 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_formula(&cell, formula, options))
     }
 
-    /// Writes `rows` from `cell` down and right, one sequence per row; a
-    /// formula is a `Formula`, so a str is never one.
+    /// Writes ``rows`` from ``cell`` down and right, each value as ``set_value`` writes it.
+    ///
+    /// A row shorter than another leaves the cells after it as they are.
     fn write(
         &self,
         py: Python<'_>,
@@ -1757,8 +1889,11 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.write(&cell, converted))
     }
 
-    /// Clears `range`: its contents (values and formulas), its formats, or
-    /// both.
+    /// Clears ``range`` (``"A1:C10"``, ``"B3"``, ``"A:C"``, ``"2:5"``): its contents, its formats, or both.
+    ///
+    /// The formats of whole columns or rows go from the columns or rows themselves too; on a range, a cell the sheet
+    /// does not write under a styled row or column is written with the default format, at most 1,000,000 of them
+    /// (``XlsxError`` past that). A whole array formula is removed; part of one raises ``XlsxError``.
     #[pyo3(signature = (range, *, contents = true, formats = false))]
     fn clear(&self, py: Python<'_>, range: &str, contents: bool, formats: bool) -> PyResult<()> {
         let what = match (contents, formats) {
@@ -1770,14 +1905,39 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.clear(range, what))
     }
 
-    /// Sets the number format code of every cell of `range`.
+    /// Sets the number format code (``"0.00"``, ``"yyyy-mm-dd"``) of every cell of ``range``.
+    ///
+    /// A code that would add a custom format to a workbook holding 200 raises ``XlsxError``: Excel keeps only the
+    /// first 200 to 250, depending on its language, and shows the cells of the others as General.
     fn set_number_format(&self, py: Python<'_>, range: &str, code: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.set_number_format(range, code))
     }
 
-    /// Changes the parts of the style of every cell of `range` that are
-    /// given; `None` leaves a part as it is. Whole columns or rows take the
-    /// style themselves.
+    /// Changes the parts of the style of every cell of ``range`` that are given; ``None`` leaves one as it is.
+    ///
+    /// Colours are ``"RRGGBB"``; ``fill`` is a solid fill, ``border`` the style of the four sides (``"thin"``,
+    /// ``"medium"``, ``"thick"``, ``"double"``, ``"none"``...) and ``border_color`` their colour. One side takes
+    /// ``border_left``, ``border_right``, ``border_top``, ``border_bottom`` (and ``border_diagonal``, drawn up
+    /// and/or down with ``border_diagonal_up`` / ``border_diagonal_down``), each with its own ``..._color``: a side
+    /// no key names keeps what the cell has, a side key wins over ``border`` for that side, ``"none"`` clears a
+    /// side. ``border_color`` colours every side the call writes that has no colour of its own; a side written
+    /// without a colour is automatic. ``indent`` is 0 to 250 steps (a step is three spaces; on a general alignment
+    /// it makes it left, as Excel's Increase Indent does), ``text_rotation`` 0-180 degrees (as the alignment reads
+    /// it) or 255 for vertical text, ``reading_order`` 0, 1 or 2, ``shrink_to_fit`` a flag (Excel takes it or
+    /// ``wrap_text``: one written on takes the other off, both on is refused). ``border_diagonal="none"`` clears
+    /// the directions too. ``font_vertical_align`` is ``"superscript"``, ``"subscript"`` or ``"baseline"`` (neither);
+    /// ``locked`` and ``hidden`` are the protection of the cell, which counts once the sheet is protected.
+    ///
+    /// Parts go back to their default: ``fill="none"`` takes the fill away, ``font_color="auto"`` puts Excel's
+    /// automatic colour back, and ``reset`` is a list of whole parts (``"font"``, ``"fill"``, ``"border"``,
+    /// ``"alignment"``, ``"protection"``, ``"number_format"``) put back to what the workbook's first cell format says (the
+    /// default of a cell without style, which ``clear(formats=True)`` gives back) before the other keys of the call
+    /// are written, so
+    /// ``reset=["alignment"], horizontal="center"`` replaces the alignment. The cell's named style stays. A
+    /// conditional format takes none of these. Identical style records
+    /// are reused, others appended. Whole columns (``"A:C"``) or rows (``"2:5"``) take the style themselves, so a cell typed later takes
+    /// it; a range of cells writes at most 1,000,000 of them, whole rows at most 100,000 rows (``XlsxError`` past
+    /// either).
     #[pyo3(signature = (
         range, *, bold = None, italic = None, underline = None, strike = None,
         font_name = None, font_size = None, font_color = None, fill = None,
@@ -1890,9 +2050,23 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_style(range, &patch))
     }
 
-    /// Gives every cell of `to_range` the whole style of `from_cell`: one cell
-    /// (`"A1"`, or `"Template!A1"` and `"'My Sheet'!A1"` for another sheet of
-    /// this workbook), or a range the target tiles (`"A5:H5"` for `"A20:H22"`).
+    /// Gives every cell of ``to_range`` the whole style of ``from_cell``.
+    ///
+    /// ``from_cell`` is one cell, ``"A1"`` (this sheet), or ``"Template!A1"`` / ``"'My Sheet'!A1"`` for a cell of
+    /// another sheet of this workbook: every cell of ``to_range`` takes its style, and ``to_range`` is a range, whole
+    /// columns or rows as ``set_style`` takes them. It is also a range, ``"A5:H5"`` or ``"Template!A5:H9"``: then
+    /// ``to_range`` is a range of the same shape or a whole multiple of it in each direction
+    /// (``ws.copy_style("A5:H5", "A20:H22")``) and each target cell takes the style of the source cell at the same
+    /// offset, the pattern tiling as Excel's paste of formats does; any other shape, whole rows or columns as a
+    /// range source, and whole rows or columns as the target of a range source raise ``XlsxError`` (``ValueError``)
+    /// naming both shapes. Source and target may overlap: the result is the source as it was before the call.
+    ///
+    /// The cells point at the source's style record, so its number format, font, fill, border, alignment,
+    /// protection, quote prefix and named cell style all come along and no record is added; a source cell the
+    /// sheet does not write gives its row's or its column's style. Values are not touched, nor are merged ranges and
+    /// conditional formats, which are not part of a cell's style. A cell of another workbook
+    /// (``"[Book.xlsx]Sheet1!A1"``) raises ``XlsxError``: a style is copied inside one workbook. At most 1,000,000
+    /// cells at once.
     fn copy_style(
         &self,
         py: Python<'_>,
@@ -1903,9 +2077,11 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.copy_style(&from, to_range))
     }
 
-    /// Writes a CSV from the cell `at` (`"B3"` or a 0-based `(row,
-    /// column)`, `A1` by default): `source` is its text (a str), its bytes in
-    /// UTF-8, or the path of its file.
+    /// Writes a CSV from the cell ``at``: ``source`` is its text, its UTF-8 bytes or the path of its file.
+    ///
+    /// The rectangle it covers is written, an empty field clearing its cell. With ``infer``, a field is a number
+    /// (no leading zero, at most 15 significant digits), ``TRUE`` / ``FALSE``, a date ``YYYY-MM-DD`` with a time
+    /// or not, else a str (a leading ``=`` included); without, every field is a str.
     #[pyo3(signature = (source, *, at = None, infer = true))]
     fn import_csv(
         &self,
@@ -1941,8 +2117,10 @@ impl PyWorksheet {
         })
     }
 
-    /// The smallest range holding every cell with a value or a formula
-    /// (`"A1:F16"`), `None` for a sheet without one.
+    /// The smallest range holding every cell with a value or a formula (``"A1:F16"``), ``None`` for none.
+    ///
+    /// Read once. A chartsheet, dialogsheet or macrosheet has none, no merges and no comments; a read of its cells
+    /// (``cell``, ``values``, ``cells``, ``to_csv``) raises ``XlsxError``.
     #[getter]
     fn used_range(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |sheet| {
@@ -1952,10 +2130,11 @@ impl PyWorksheet {
         })
     }
 
-    /// The smallest range holding every cell with a value, a formula or a
-    /// style of its own (`"A1:F16"`), a bordered empty table body included;
-    /// `used_range` stays the range of the values. `None` for a sheet
-    /// without one.
+    /// The smallest range holding every cell with a value, a formula or a style of its own (``"A1:F16"``).
+    ///
+    /// As Excel's ``UsedRange`` and openpyxl's ``dimensions`` read a sheet: a bordered empty table body is in it.
+    /// ``used_range`` stays the range of the values. ``None`` for a sheet without such a cell. Not stored: read at
+    /// each call.
     #[getter]
     fn used_range_including_styled(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |sheet| {
@@ -1965,8 +2144,11 @@ impl PyWorksheet {
         })
     }
 
-    /// The cell at `cell`: an A1 reference (`"B3"`) or a 0-based `(row,
-    /// column)`.
+    /// The cell at an A1 reference (``"B3"``) or a 0-based ``(row, column)``.
+    ///
+    /// A cell the sheet does not write reads as empty. A chartsheet, dialogsheet or macrosheet raises
+    /// ``XlsxError``; a reference that names no cell ``ValueError``, a position outside the sheet
+    /// ``IndexError``.
     fn cell(&self, py: Python<'_>, cell: &Bound<'_, PyAny>) -> PyResult<PyCell> {
         if let Ok(reference) = cell.extract::<String>() {
             return self.read(py, |sheet| sheet.cell(&reference).map(PyCell::from));
@@ -1985,9 +2167,11 @@ impl PyWorksheet {
         self.read(py, |sheet| sheet.cell_at(row, column).map(PyCell::from))
     }
 
-    /// The values of `range` (`"A1:C10"`, `"B3"`, whole columns `"A:C"` or
-    /// rows `"2:5"` clipped to the used range) as one list per row; with
-    /// `text`, the displayed texts.
+    /// The values of ``range``, one list per row, in one native call.
+    ///
+    /// ``range`` is ``"A1:C10"``, ``"B3"``, whole columns ``"A:C"`` or rows ``"2:5"`` (clipped to the used
+    /// range). Numbers are ``float`` (dates too: serial days), errors ``CellError``, an empty cell ``None``.
+    /// With ``text``, the displayed texts, ``""`` for an empty cell.
     #[pyo3(signature = (range, text = false))]
     fn values<'py>(
         &self,
@@ -2012,12 +2196,12 @@ impl PyWorksheet {
         Ok(list)
     }
 
-    /// The cells of `range` that hold a value or a formula, row by row. With
-    /// `include_styled`, the cells the sheet writes with a style of its own
-    /// and no value too (a bordered empty table body), and whole columns or
-    /// rows are clipped to `used_range_including_styled`. The style of a
-    /// whole row or column is not a cell's: see `row_dimensions` and
-    /// `column_dimensions`.
+    /// The cells of ``range`` that hold a value or a formula, row by row.
+    ///
+    /// With ``include_styled``, the cells the sheet writes with a style of its own and no value too (a bordered
+    /// empty table body), and whole columns or rows are clipped to ``used_range_including_styled``. A cell the
+    /// sheet does not write is never listed, even under a styled row or column: the style of a whole row or column
+    /// is in ``row_dimensions`` and ``column_dimensions``.
     #[pyo3(signature = (range, include_styled = false))]
     fn cells(&self, py: Python<'_>, range: &str, include_styled: bool) -> PyResult<Vec<PyCell>> {
         self.read(py, |sheet| {
@@ -2030,7 +2214,7 @@ impl PyWorksheet {
         })
     }
 
-    /// The merged ranges, `["A1:J1", ...]`.
+    /// The merged ranges, ``["A1:J1", ...]``.
     #[getter]
     fn merged_ranges(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         self.read(py, |sheet| {
@@ -2040,8 +2224,8 @@ impl PyWorksheet {
         })
     }
 
-    /// What the sheet says about the columns and rows it does not name: default width (characters) and height
-    /// (points), whether unwritten rows are hidden, the deepest outline levels.
+    /// What the sheet says about the columns and rows it does not name: default width and height, whether
+    /// unwritten rows are hidden, the deepest outline levels.
     #[getter]
     fn sheet_format(&self, py: Python<'_>) -> PyResult<PySheetFormat> {
         self.read(py, |sheet| {
@@ -2051,7 +2235,8 @@ impl PyWorksheet {
         })
     }
 
-    /// The `col` runs the sheet writes, in order: widths in characters, hidden, outline level, style.
+    /// The ``col`` runs the sheet writes, in order. Widths are characters, as ``set_column_width`` takes them;
+    /// nothing is measured in pixels.
     #[getter]
     fn column_dimensions(&self, py: Python<'_>) -> PyResult<Vec<PyColumnDimension>> {
         self.read(py, |sheet| {
@@ -2061,7 +2246,8 @@ impl PyWorksheet {
         })
     }
 
-    /// The columns ``columns`` names (``"B"`` or ``"A:C"``); several that do not read alike raise.
+    /// The columns ``columns`` names (``"B"`` or ``"A:C"``). A column no run names reads as unwritten (width
+    /// ``None``). Columns that do not read alike raise.
     fn column_dimension(&self, py: Python<'_>, columns: &str) -> PyResult<PyColumnDimension> {
         self.read(py, |sheet| {
             sheet
@@ -2070,7 +2256,7 @@ impl PyWorksheet {
         })
     }
 
-    /// The rows the sheet writes with a height, state, outline level or style of their own.
+    /// The rows the sheet writes with a height, a state, an outline level or a style of their own, by row.
     #[getter]
     fn row_dimensions(&self, py: Python<'_>) -> PyResult<Vec<PyRowDimension>> {
         self.read(py, |sheet| {
@@ -2080,7 +2266,9 @@ impl PyWorksheet {
         })
     }
 
-    /// The rows ``rows`` names (``"3"`` or ``"2:5"``); several that do not read alike raise.
+    /// The rows ``rows`` names (``"3"`` or ``"2:5"``, 1-based labels), in points; ``.row`` and ``.last`` of the result
+    /// are 0-based. A row of a ``zero_height`` sheet that is not written reads hidden. Rows that do not read alike
+    /// raise.
     fn row_dimension(&self, py: Python<'_>, rows: &str) -> PyResult<PyRowDimension> {
         self.read(py, |sheet| {
             sheet
@@ -2089,7 +2277,8 @@ impl PyWorksheet {
         })
     }
 
-    /// The hidden rows, in order, each with who hid it (``"manual"`` or ``"filter"``).
+    /// The hidden rows, in order, each with who hid it: ``"manual"`` (by hand or a collapsed group: ``SUBTOTAL``
+    /// 1-11 count it) or ``"filter"`` (under a filter with a criterion: no ``SUBTOTAL`` counts it).
     #[getter]
     fn hidden_rows(&self, py: Python<'_>) -> PyResult<Vec<PyHiddenRow>> {
         self.read(py, |sheet| {
@@ -2099,8 +2288,8 @@ impl PyWorksheet {
         })
     }
 
-    /// The notes and comment threads, by cell, row by row; a note in the form Google Sheets saves
-    /// a thread in is that thread.
+    /// The notes and comment threads, by cell, row by row. A note in the text form Google Sheets saves a thread in
+    /// is that thread. Who wrote a thread typed in Excel is lost once Google saved it: its authors are ``None``.
     #[getter]
     fn comments(&self, py: Python<'_>) -> PyResult<Vec<PyComment>> {
         self.read(py, |sheet| {
@@ -2110,7 +2299,7 @@ impl PyWorksheet {
         })
     }
 
-    /// The page setup.
+    /// The page setup: margins, paper, scale, header and footer, breaks, print area and titles.
     #[getter]
     fn page_setup(&self, py: Python<'_>) -> PyResult<PyPageSetup> {
         self.read(py, |sheet| {
@@ -2118,8 +2307,11 @@ impl PyWorksheet {
         })
     }
 
-    /// The sheet as CSV: displayed texts (or stored values with `raw`) from
-    /// A1 to the end of the used range, CRLF line ends.
+    /// The sheet as CSV, from A1 to the end of the used range, CRLF line ends, RFC 4180 quoting.
+    ///
+    /// The displayed texts (what Excel's CSV export writes), or the stored values with ``raw`` (the
+    /// shortest number, dates as serials, ``TRUE`` / ``FALSE``, error codes). ``bom`` starts the text with
+    /// a byte order mark.
     #[pyo3(signature = (*, raw = false, delimiter = ",", bom = false))]
     fn to_csv(&self, py: Python<'_>, raw: bool, delimiter: &str, bom: bool) -> PyResult<String> {
         let mut characters = delimiter.chars();
@@ -2139,14 +2331,14 @@ impl PyWorksheet {
         self.read(py, |sheet| sheet.to_csv(&options))
     }
 
-    /// Puts an autofilter on `range` (`"A1:F20"`): its first row is the
-    /// header, no row is hidden.
+    /// Puts an autofilter on ``range`` (``"A1:F20"``): its first row is the header, no row is hidden. A sheet that
+    /// has a filter, a range that meets a table or a merge over several rows of its body raises ``XlsxError``.
     fn set_autofilter(&self, py: Python<'_>, range: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.set_autofilter(range))
     }
 
-    /// The autofilter of the sheet, or of the table `table`, with the
-    /// criteria of its columns; `None` when there is none.
+    /// The autofilter of the sheet, or of the table ``table``, with the criteria of its columns; ``None`` when
+    /// there is none. A filter of another kind (top 10, average, colour, icon, date) reads as ``Other``.
     #[pyo3(signature = (table = None))]
     fn autofilter(
         &self,
@@ -2159,9 +2351,9 @@ impl PyWorksheet {
         found.map(|found| filter::snapshot(py, &found)).transpose()
     }
 
-    /// Filters a column (`"C"`, or `("header", "Amount")`) by a criterion
-    /// (`Values`, `Compare`, `Blanks`, `NonBlanks`) and hides the rows that
-    /// do not pass.
+    /// Filters ``column`` (``"C"``, or ``("header", "Amount")``) and hides the body rows that do not pass every
+    /// criterion; a row a collapsed group keeps hidden stays hidden. A formula in the column whose value is not
+    /// current, or a column that holds a filter of another kind, raises ``XlsxError``, naming it.
     #[pyo3(signature = (column, criterion, *, table = None))]
     fn set_filter(
         &self,
@@ -2179,8 +2371,7 @@ impl PyWorksheet {
         .map(Into::into)
     }
 
-    /// Takes the criterion off a column, or off every column, and applies
-    /// what remains.
+    /// Takes the criterion off a column, or off every column, and applies what remains.
     #[pyo3(signature = (column = None, *, table = None))]
     fn clear_filter(
         &self,
@@ -2196,7 +2387,7 @@ impl PyWorksheet {
         .map(Into::into)
     }
 
-    /// Applies the filter again: the rows that pass show, the others hide.
+    /// Applies the filter again: the rows that pass show, the others hide. Editing a cell does not.
     #[pyo3(signature = (table = None))]
     fn reapply_filter(
         &self,
@@ -2208,8 +2399,7 @@ impl PyWorksheet {
             .map(Into::into)
     }
 
-    /// Removes the filter and shows its rows (a collapsed group stays
-    /// collapsed).
+    /// Removes the filter and shows its rows (a collapsed group stays collapsed).
     #[pyo3(signature = (table = None))]
     fn remove_autofilter(
         &self,
@@ -2221,15 +2411,15 @@ impl PyWorksheet {
             .map(Into::into)
     }
 
-    /// Sorts the rows of `range` (exactly that range, never widened), of the
-    /// sheet's filter (`filter=True`) or of the table `table`, by the keys
-    /// `by`, the main one first: `"C"`, `("C", "desc")`, `("header",
-    /// "Amount")` or `("header", "Amount", "desc")`, one key or a list of them. `header` says the first
-    /// row of a range is a header (a filter and a table always have one).
-    /// Numbers come first, then text, then booleans, then errors, blanks
-    /// last; equal rows keep their order. The cells of a row move with their
-    /// formulas written as if copied, notes and links; a row keeps its height
-    /// and visibility; rows a filter hides do not move.
+    /// Sorts the rows of ``range`` (exactly that range, never widened), of the sheet's filter (``filter=True``) or
+    /// of the table ``table``, by the keys ``by`` (the main one first): ``"C"``, ``("C", "desc")``,
+    /// ``("header", "Amount")`` or ``("header", "Amount", "desc")`` (one key, or a list of them). ``header`` says that the first row of a range is
+    /// a header; a filter and a table always have one. Numbers come first, then text, then booleans, then errors,
+    /// blanks last (the reverse but the blanks when descending); equal rows keep their order, and ``case_sensitive``
+    /// puts lower case first at equal letters. The cells of a row move with their formulas written as if copied,
+    /// their styles, notes and links; a row keeps its height and visibility; rows a filter hides do not move. A key
+    /// outside the block or twice, a merge, an array formula or a pivot table in the block, a range that cuts a table
+    /// and a key formula whose value is not current raise ``XlsxError``, and nothing changes.
     #[pyo3(signature = (range = None, *, by, header = false, case_sensitive = false, table = None, filter = false))]
     #[allow(clippy::too_many_arguments)]
     fn sort(
@@ -2277,9 +2467,13 @@ impl PyWorksheet {
         self.with(py, |sheet| sheet.tables().iter().map(Into::into).collect())
     }
 
-    /// Makes a table of `range`, whose first row holds the name of each
-    /// column (plain, unique, not empty text): the filter buttons on that
-    /// row. `style` is a table style, `TableStyleMedium2` by default.
+    /// Makes a table of ``range``: its first row holds the name of each column, with the filter buttons.
+    ///
+    /// Each header cell is a plain text, not empty, unique in any case; the cells are not changed. ``style`` is
+    /// a table style (``TableStyleMedium2`` by default, ``TableStyleLight1`` to 21, ``Medium1`` to 28,
+    /// ``Dark1`` to 11, or one the workbook defines). ``totals_row`` adds the totals row under the range.
+    /// Raises ``XlsxError`` for a header that is empty, not text or repeated, a name a table or a defined name
+    /// has, and a range that meets another table, a merged range, an array formula or the sheet's own filter.
     #[pyo3(signature = (
         name, range, *, style = None, totals_row = false, first_column = false,
         last_column = false, row_stripes = true, column_stripes = false
@@ -2308,18 +2502,22 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.add_table(name, range, options))
     }
 
-    /// Gives the table the cells of `range`, keeping its top-left cell.
+    /// Gives the table the cells of ``range``, which starts where the table does.
+    ///
+    /// A column added takes the text of its header cell, or ``Column1``...; a row added takes the formula of each
+    /// calculated column; a column taken off drops its column, and the formulas that named it read ``#REF!``;
+    /// cells that leave the table keep their content. A table with a totals row is refused.
     fn resize_table(&self, py: Python<'_>, name: &str, range: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.resize_table(name, range))
     }
 
-    /// Renames the table; formulas that name it follow.
+    /// Renames the table; every formula that names it follows.
     fn rename_table(&self, py: Python<'_>, old: &str, new: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.rename_table(old, new))
     }
 
-    /// Renames a column of a table: its header cell, the column and every
-    /// formula that names it.
+    /// Renames a column: its header cell, the column and every structured reference to it (cells, calculated
+    /// columns, names, conditional formats, validations, charts).
     fn rename_table_column(
         &self,
         py: Python<'_>,
@@ -2330,20 +2528,21 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.rename_table_column(table, old, new))
     }
 
-    /// Gives the table a style, or none with `None`.
+    /// Gives the table a style, or none with ``None``.
     fn set_table_style(&self, py: Python<'_>, name: &str, style: Option<&str>) -> PyResult<()> {
         self.edit(py, |sheet| sheet.set_table_style(name, style))
     }
 
-    /// Turns the totals row of a table on or off.
+    /// Turns the totals row on (written under the table: ``Total`` in the first column, a ``SUBTOTAL`` in the
+    /// last, a sum of numbers or else a count) or off (the row is cleared). The row under the table must be free.
     #[pyo3(signature = (name, on = true))]
     fn set_totals_row(&self, py: Python<'_>, name: &str, on: bool) -> PyResult<()> {
         self.edit(py, |sheet| sheet.set_totals_row(name, on))
     }
 
-    /// Chooses what the totals row of `table` shows under `column`: `none`,
-    /// `sum`, `average`, `count`, `countNums`, `max`, `min`, `stdDev`, `var`,
-    /// or a formula that starts with `=`.
+    /// Chooses what the totals row of ``table`` shows under ``column``: ``"none"``, ``"sum"``, ``"average"``,
+    /// ``"count"``, ``"countNums"``, ``"max"``, ``"min"``, ``"stdDev"``, ``"var"`` (the ``SUBTOTAL`` Excel writes),
+    /// or a formula that starts with ``=``. The table needs its totals row; the column's label is replaced.
     fn set_table_total(
         &self,
         py: Python<'_>,
@@ -2357,9 +2556,11 @@ impl PyWorksheet {
         })
     }
 
-    /// Puts a note on `cell`, written by `author`; a cell that holds a note has its text
-    /// replaced, one that holds a thread is refused. `width` and `height` (points, both or
-    /// neither) size its box.
+    /// Puts a note on ``cell`` (text only, in the font Excel gives notes, hidden until hovered). A cell that holds
+    /// a note has its text replaced; one that holds a thread is refused. ``width`` and ``height`` (points, both or
+    /// neither) size its box, as ``set_note_size`` does; Excel's default box is 108 by 59.25 points. An empty text,
+    /// one over 32,767 characters and a thread on the cell raise ``XlsxError``. Google Sheets shows a note of an
+    /// ``.xlsx`` it did not convert as a comment; for a discussion, use ``add_thread``.
     #[pyo3(signature = (cell, author, text, *, width = None, height = None))]
     fn add_note(
         &self,
@@ -2380,9 +2581,15 @@ impl PyWorksheet {
         })
     }
 
-    /// Starts a comment thread on `cell`, at `at` (a `datetime`, or the string `Comment.date` gives; the clock when `None`: only a call
-    /// that passes `at` writes the same bytes twice). `width` and `height` size the box of its
-    /// note copy, as for `add_note`.
+    /// Starts a comment thread, with a person for ``author`` and the note copy that older Excel and Google Sheets
+    /// read. ``at`` dates it, in UTC: a ``datetime`` with a time zone is converted, one without is taken as UTC; a string, as ``Comment.date`` gives, is read as ISO 8601.
+    /// Without ``at`` the clock is read, so only a call that passes it writes the same bytes twice. ``width`` and
+    /// ``height`` size the box of the note copy, as for ``add_note``.
+    ///
+    /// Excel shows the thread. Google Sheets, on an ``.xlsx`` it did not convert, shows the copy, whose text is
+    /// written so that it reads the authors, the dates and the replies. When Excel saves the file it writes its own
+    /// notice in every copy, and when Google saves it, it replaces every thread by a note: see the limitation
+    /// ``xlsx-threads-google-sheets``.
     #[pyo3(signature = (cell, author, text, at = None, *, width = None, height = None))]
     #[allow(clippy::too_many_arguments)]
     fn add_thread(
@@ -2405,8 +2612,10 @@ impl PyWorksheet {
         })
     }
 
-    /// Sizes the box of the note on `cell` (a note, or a thread's note copy): `width` and
-    /// `height` in points, from above 0 to 4000; its top-left corner stays.
+    /// Sizes the box of the note on ``cell`` (a note, or a thread's note copy): ``width`` and ``height`` in
+    /// points, from above 0 to 4000. The box keeps its top-left corner; its anchor, which Excel draws it from, is
+    /// measured on the sheet's column widths and row heights. A size out of range raises ``ValueError``, a cell with
+    /// no note ``XlsxError``.
     fn set_note_size(
         &self,
         py: Python<'_>,
@@ -2418,8 +2627,9 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_note_size(&cell, width, height))
     }
 
-    /// Adds a reply to the thread on `cell`; `at` as in `add_thread`. A thread that Google Sheets
-    /// saved as a note becomes a thread of Excel again.
+    /// Adds a reply to the thread on ``cell``; ``at`` as in ``add_thread``. A thread that Google Sheets saved as a
+    /// note becomes a thread of Excel again, as it does when it is edited, resolved or loses a reply;
+    /// ``Workbook.repair_threads`` does it for every thread.
     #[pyo3(signature = (cell, author, text, at = None))]
     fn reply(
         &self,
@@ -2433,32 +2643,33 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.reply(&cell, author, text, at))
     }
 
-    /// Changes the text of the note on `cell`, or of the first comment of its thread.
+    /// Changes the text of the note on ``cell``, or of the first comment of its thread (the replies stay).
     fn edit_comment(&self, py: Python<'_>, cell: &Bound<'_, PyAny>, text: &str) -> PyResult<()> {
         let cell = cell_argument(cell)?;
         self.edit(py, |sheet| sheet.edit_comment(&cell, text))
     }
 
-    /// Resolves the thread on `cell`, or reopens it (`resolved=False`).
+    /// Resolves the thread on ``cell``, or reopens it.
     #[pyo3(signature = (cell, resolved = true))]
     fn resolve(&self, py: Python<'_>, cell: &Bound<'_, PyAny>, resolved: bool) -> PyResult<()> {
         let cell = cell_argument(cell)?;
         self.edit(py, |sheet| sheet.resolve(&cell, resolved))
     }
 
-    /// Removes the note on `cell`, or the whole thread with its replies.
+    /// Removes the note on ``cell``, or the thread with its replies, its note copy and its shape.
     fn remove_comment(&self, py: Python<'_>, cell: &Bound<'_, PyAny>) -> PyResult<()> {
         let cell = cell_argument(cell)?;
         self.edit(py, |sheet| sheet.remove_comment(&cell))
     }
 
-    /// Removes reply `index` (from 0, by date) of the thread on `cell`.
+    /// Removes reply ``index`` (from 0, by date) of the thread on ``cell``.
     fn remove_reply(&self, py: Python<'_>, cell: &Bound<'_, PyAny>, index: usize) -> PyResult<()> {
         let cell = cell_argument(cell)?;
         self.edit(py, |sheet| sheet.remove_reply(&cell, index))
     }
 
-    /// Removes the table; its cells stay.
+    /// Removes the table: its cells stay, and the formulas that named it read the cells (``Sales[Qty]`` is
+    /// ``$B$2:$B$4``), as Convert to Range does, but the table's banding and header look is not baked into the cells.
     fn remove_table(&self, py: Python<'_>, name: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.remove_table(name))
     }
@@ -2471,10 +2682,14 @@ impl PyWorksheet {
         })
     }
 
-    /// Makes a validation rule over `range`: `type` is `whole`, `decimal`,
-    /// `list`, `date`, `time`, `textLength` or `custom`; `between` gives the
-    /// two bounds, else `operator` and `value` (`value2`); a list is
-    /// `"a,b,c"` or `"=$D$1:$D$5"`.
+    /// Makes a validation rule over the cells of ``range`` (``"B2:B10"``, ``"B2:B4 B8:B10"``).
+    ///
+    /// ``between`` gives the two bounds of ``between``; else ``operator`` (``between``, ``notBetween``, ``equal``,
+    /// ``notEqual``, ``lessThan``, ``lessThanOrEqual``, ``greaterThan``, ``greaterThanOrEqual``) and ``value``
+    /// (``value2``). A value is a number, a date (``"2026-01-01"``), a time, or a formula after ``=``
+    /// (``"=TODAY()"``); a list is ``"a,b,c"`` (at most 255 characters) or ``"=$D$1:$D$5"``; a custom rule is a
+    /// formula. A rule over exactly the cells of an existing one replaces it; one that only shares some of them
+    /// raises ``XlsxError`` (remove the old one first). Titles are at most 32 characters, messages 255.
     #[pyo3(signature = (
         range, r#type, *, operator = None, value = None, value2 = None, between = None,
         allow_blank = true, dropdown = true, show_input = true, show_error = true,
@@ -2530,7 +2745,7 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_validation(range, rule))
     }
 
-    /// Removes the validation of exactly the cells of `range`.
+    /// Removes the validation of exactly the cells of ``range``.
     fn remove_validation(&self, py: Python<'_>, range: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.remove_validation(range))
     }
@@ -2545,11 +2760,16 @@ impl PyWorksheet {
         })
     }
 
-    /// Makes a hyperlink over the cells of `range` (a cell or a rectangle):
-    /// `target` is an address outside the workbook (a web address, a
-    /// `mailto:`, a file), `location` a place of the workbook (`"Sheet2!A1"`)
-    /// or, with a target, of the other file. The text and the look of the
-    /// cells stay as they are.
+    /// Makes a hyperlink over the cells of ``range`` (a cell, or a rectangle such as a merged area).
+    ///
+    /// ``target`` is an address outside the workbook, written as the file stores it (``"https://..."``,
+    /// ``"mailto:ann@example.org"``, a file; no scheme is added), kept in a relationship of the sheet that a
+    /// replaced or removed link takes with it. ``location`` is a place of the workbook (``"Sheet2!A1"``,
+    /// ``"'My Sheet'!B2:C3"``, a defined name; a target of ``"#Sheet2!A1"`` is one too), or with a ``target`` a place
+    /// in the other file. ``tooltip`` is at most 255 characters. A link over exactly these cells is replaced; one
+    /// that shares only some of them, a location that names a sheet the workbook lacks, and a link that leads
+    /// nowhere raise ``XlsxError``. The cells' values and styles stay as they are: set the text and the look of a
+    /// link yourself.
     #[pyo3(signature = (range, target = None, *, location = None, tooltip = None, display = None))]
     fn set_hyperlink(
         &self,
@@ -2570,12 +2790,14 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_hyperlink(range, link))
     }
 
-    /// Removes the hyperlinks within the cells of `range`.
+    /// Removes the hyperlinks that lie within the cells of ``range``; one that reaches beyond them, or none,
+    /// raises ``XlsxError``.
     fn remove_hyperlink(&self, py: Python<'_>, range: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.remove_hyperlink(range))
     }
 
-    /// The conditional formats of the sheet, one per rule.
+    /// The conditional formats of the sheet, one per rule; a kind this library does not write reads as
+    /// ``other:<type>``.
     #[getter]
     fn conditional_formats(&self, py: Python<'_>) -> PyResult<Vec<objects::PyConditionalFormat>> {
         self.with(py, |sheet| {
@@ -2583,15 +2805,23 @@ impl PyWorksheet {
         })
     }
 
-    /// Adds a conditional format over `range`: `rule` is `cellIs`
-    /// (`operator`, `value`, `value2`), `expression` (`formula`),
-    /// `containsText`, `notContainsText`, `beginsWith`, `endsWith` (`text`),
-    /// `duplicateValues`, `uniqueValues`, `top10` (`rank`, `percent`,
-    /// `bottom`), `aboveAverage` (`below`, `equal`), `colorScale` (`colors`,
-    /// `thresholds`, `threshold_type`), `dataBar` (`color`, `thresholds`,
-    /// `threshold_type`) or `iconSet` (`icons`, `thresholds`,
-    /// `threshold_type`, `reverse`, `show_value`); the style parts say what it changes,
-    /// and `stop_if_true` stops the rules after it where it holds.
+    /// Adds a conditional format over ``range``: the rule and what it changes (the style parts).
+    ///
+    /// Its priority is the largest of the sheet plus one. ``expression`` is a formula relative to the top-left
+    /// cell of the range (of all its areas together, for a range of several); a colour scale takes two or three
+    /// colours (``RRGGBB``, lowest first) and a data bar a colour, neither a style. Both are anchored on ``thresholds`` of ``threshold_type``: one per colour for a
+    /// scale, two for a bar, the first possibly ``"min"`` and the last ``"max"`` (``[-3, 0, 3]`` with ``"num"``,
+    /// ``["min", 0, "max"]``, a bar ``[0, 1]``); left out, Excel's defaults (lowest, 50th percentile, highest). An
+    /// icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...
+    /// the 17 sets of ECMA-376) takes one threshold fewer than its icons (``thresholds``, of ``threshold_type``;
+    /// even percents when left out), ``reverse`` and ``show_value``, no style. Another rule raises ``ValueError``
+    /// for ``thresholds``. A border style takes one side alone
+    /// (``border_bottom`` with ``border_bottom_color``, as ``set_style`` does), not the diagonal. Raises ``XlsxError`` for a style with a font name, size or alignment.
+    ///
+    /// ``stop_if_true`` writes Excel's "Stop If True": where this rule holds, the rules after it (a higher priority
+    /// number) do not format the cell too; read back as ``ConditionalFormat.stop_if_true``. A colour scale, a data
+    /// bar or an icon set with ``stop_if_true=True`` raises ``XlsxError`` (Excel greys the option out), and nothing
+    /// changes.
     #[pyo3(signature = (
         range, rule, *, operator = None, value = None, value2 = None, formula = None,
         text = None, rank = 10, percent = false, bottom = false, below = false,
@@ -2699,8 +2929,7 @@ impl PyWorksheet {
         })
     }
 
-    /// Removes the conditional formats of exactly the cells of `range`, or
-    /// the one of `priority`.
+    /// Removes the conditional formats of exactly the cells of ``range``, or the one of ``priority``.
     #[pyo3(signature = (range, priority = None))]
     fn remove_conditional_format(
         &self,

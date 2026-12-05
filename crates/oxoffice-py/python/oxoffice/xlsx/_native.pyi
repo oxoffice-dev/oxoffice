@@ -36,11 +36,14 @@ class Formula:
 
     def __init__(self, text: str, stored: bool = False, spill: bool | str = False) -> None: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The formula text as given."""
     @property
-    def stored(self) -> bool: ...
+    def stored(self) -> bool:
+        """Whether ``text`` is the form the file stores (``_xlfn.XLOOKUP(...)``) rather than the one Excel displays."""
     @property
-    def spill(self) -> bool | str: ...
+    def spill(self) -> bool | str:
+        """`False`, `True`, or the range the formula spills over."""
 
 class Workbook:
     """An Excel-compatible workbook (``.xlsx``, ``.xlsm``, ``.xltx``, ``.xltm``).
@@ -235,7 +238,9 @@ class Workbook:
     def render_pages(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> list[bytes]:
         """The 0-based ``pages`` as PNG images; a page past the last raises ``ValueError``."""
 
-    def render_pages_with_diagnostics(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> tuple[list[bytes], tuple[str, ...]]: ...
+    def render_pages_with_diagnostics(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> tuple[list[bytes], tuple[str, ...]]:
+        """The pages at the 0-based `pages` as PNG images at `dpi`, with the
+        render's messages."""
 
     def render_all_pages(self, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> list[bytes]:
         """Every page as a PNG image."""
@@ -454,19 +459,26 @@ class Worksheet:
     def hide_columns(self, columns: str) -> None:
         """Hides columns (``"B:D"``), keeping their width."""
 
-    def show_columns(self, columns: str) -> None: ...
+    def show_columns(self, columns: str) -> None:
+        """Shows columns (``"B:D"``) that were hidden."""
     def group_rows(self, rows: str) -> None:
         """Outline level +1 on the rows; a span at level 7 raises ``XlsxError``."""
 
-    def ungroup_rows(self, rows: str) -> None: ...
-    def group_columns(self, columns: str) -> None: ...
-    def ungroup_columns(self, columns: str) -> None: ...
+    def ungroup_rows(self, rows: str) -> None:
+        """Outline level -1 on the rows (0 stays 0)."""
+    def group_columns(self, columns: str) -> None:
+        """Outline level +1 on the columns (``"B:D"``); a span at level 7 raises ``XlsxError``."""
+    def ungroup_columns(self, columns: str) -> None:
+        """Outline level -1 on the columns (0 stays 0)."""
     def collapse_rows(self, rows: str) -> None:
         """Hides the group the rows are in and flags its summary row."""
 
-    def expand_rows(self, rows: str) -> None: ...
-    def collapse_columns(self, columns: str) -> None: ...
-    def expand_columns(self, columns: str) -> None: ...
+    def expand_rows(self, rows: str) -> None:
+        """Shows the group the rows are in and clears the flag on its summary row, the reverse of ``collapse_rows``; raises ``XlsxError`` when they hold no group."""
+    def collapse_columns(self, columns: str) -> None:
+        """Hides the group the columns are in and flags its summary column; raises ``XlsxError`` when they hold no group."""
+    def expand_columns(self, columns: str) -> None:
+        """Shows the group the columns are in and clears the flag on its summary column, the reverse of ``collapse_columns``; raises ``XlsxError`` when they hold no group."""
     def set_outline_level(self, span: str, level: int) -> None:
         """Writes an outline level, 0 to 7, on rows (``"3:5"``) or columns (``"B:D"``), told by the spelling."""
 
@@ -497,11 +509,13 @@ class Worksheet:
         """Takes rows back to the height of their font; Excel measures them on open."""
 
     @property
-    def default_column_width(self) -> float: ...
+    def default_column_width(self) -> float:
+        """The width of a column no `col` names, in characters."""
     @default_column_width.setter
     def default_column_width(self, width: float) -> None: ...
     @property
-    def default_row_height(self) -> float: ...
+    def default_row_height(self) -> float:
+        """The height of a row no `row` gives one, in points."""
     @default_row_height.setter
     def default_row_height(self, height: float) -> None: ...
     def split_panes(self, x: float, y: float) -> None:
@@ -1109,7 +1123,7 @@ class Cell:
 
     @property
     def ref(self) -> str:
-        """The A1 reference, ``"B3"``."""
+        """The A1 reference, `B3`."""
 
     @property
     def hyperlink(self) -> Hyperlink | None:
@@ -1195,7 +1209,8 @@ class RichRun:
         scheme: Literal["major", "minor", "none"] = ...,
     ) -> None: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the run."""
     @property
     def font(self) -> Font:
         """The font parts the run names; ``color`` is as the file says it (``source`` ``"rgb"``, ``"theme"``..)."""
@@ -1239,7 +1254,8 @@ class Comment:
         """The cell, ``"C3"``."""
 
     @property
-    def kind(self) -> Literal["note", "thread"]: ...
+    def kind(self) -> Literal["note", "thread"]:
+        """``"note"`` for a note, ``"thread"`` for a threaded comment."""
     @property
     def author(self) -> str | None:
         """Whoever wrote it, ``None`` when the file names nobody."""
@@ -1249,9 +1265,11 @@ class Comment:
         """When it was written, ISO 8601 as stored: threads only."""
 
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the note, or of the first comment of the thread."""
     @property
-    def resolved(self) -> bool: ...
+    def resolved(self) -> bool:
+        """Whether the thread is marked resolved; always ``False`` for a note."""
     @property
     def replies(self) -> list[Reply]:
         """The replies of a thread, by date."""
@@ -1260,11 +1278,14 @@ class Reply:
     """A reply in a comment thread."""
 
     @property
-    def author(self) -> str | None: ...
+    def author(self) -> str | None:
+        """Whoever wrote it, ``None`` when the file names nobody."""
     @property
-    def date(self) -> str | None: ...
+    def date(self) -> str | None:
+        """When it was written, ISO 8601 as stored, ``None`` when unset."""
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the reply."""
 
 class Color:
     """A colour of a style resolved to RGB, with where it comes from."""
@@ -1274,7 +1295,8 @@ class Color:
         """``"RRGGBB"``, ``None`` for an automatic colour or one that cannot be resolved."""
 
     @property
-    def source(self) -> Literal["rgb", "theme", "indexed", "auto"]: ...
+    def source(self) -> Literal["rgb", "theme", "indexed", "auto"]:
+        """Where the colour comes from: ``"rgb"``, ``"theme"``, ``"indexed"`` or ``"auto"``; ``rgb`` is resolved whatever it is."""
     @property
     def index(self) -> int | None:
         """The theme index (0 ``lt1``, 1 ``dk1``, 2 ``lt2``, 3 ``dk2``, 4-9 accents, 10-11 links) or palette index."""
@@ -1285,59 +1307,77 @@ class Color:
 
 class Font:
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The font name (``"Calibri"``), ``None`` when the font writes none."""
     @property
     def size(self) -> float | None:
         """In points."""
 
     @property
-    def bold(self) -> bool: ...
+    def bold(self) -> bool:
+        """Whether the font is bold."""
     @property
-    def italic(self) -> bool: ...
+    def italic(self) -> bool:
+        """Whether the font is italic."""
     @property
     def underline(self) -> str | None:
         """``"single"``, ``"double"``, ``"singleAccounting"`` or ``"doubleAccounting"``."""
 
     @property
-    def strike(self) -> bool: ...
+    def strike(self) -> bool:
+        """Whether the text is struck through."""
     @property
-    def vertical_align(self) -> Literal["superscript", "subscript"] | None: ...
+    def vertical_align(self) -> Literal["superscript", "subscript"] | None:
+        """``"superscript"`` or ``"subscript"``, else ``None``."""
     @property
-    def color(self) -> Color | None: ...
+    def color(self) -> Color | None:
+        """The colour of the text, ``None`` when the font writes none."""
 
 class GradientStop:
     @property
-    def position(self) -> float: ...
+    def position(self) -> float:
+        """Where the stop sits along the gradient, 0.0 to 1.0."""
     @property
-    def color(self) -> Color | None: ...
+    def color(self) -> Color | None:
+        """The colour at the stop, ``None`` when it writes none."""
 
 class Fill:
     """A pattern fill (``kind == "pattern"``) or a gradient (``kind == "gradient"``)."""
 
     @property
-    def kind(self) -> Literal["pattern", "gradient"]: ...
+    def kind(self) -> Literal["pattern", "gradient"]:
+        """``"pattern"`` for a pattern or solid fill, ``"gradient"`` for a gradient."""
     @property
     def pattern(self) -> str | None:
         """``"none"``, ``"solid"``, ``"gray125"``...; ``None`` for a gradient."""
 
     @property
-    def foreground(self) -> Color | None: ...
+    def foreground(self) -> Color | None:
+        """The colour of a pattern (the colour of a solid fill), ``None`` for a gradient or when not set."""
     @property
-    def background(self) -> Color | None: ...
+    def background(self) -> Color | None:
+        """The background colour behind a pattern, ``None`` for a gradient or when not set."""
     @property
-    def gradient_type(self) -> Literal["linear", "path"] | None: ...
+    def gradient_type(self) -> Literal["linear", "path"] | None:
+        """``"linear"`` or ``"path"`` for a gradient, ``None`` for a pattern."""
     @property
-    def degree(self) -> float: ...
+    def degree(self) -> float:
+        """The angle of a linear gradient in degrees; 0 for a pattern."""
     @property
-    def left(self) -> float: ...
+    def left(self) -> float:
+        """The left edge of a path gradient's focus, 0.0 to 1.0."""
     @property
-    def right(self) -> float: ...
+    def right(self) -> float:
+        """The right edge of a path gradient's focus, 0.0 to 1.0."""
     @property
-    def top(self) -> float: ...
+    def top(self) -> float:
+        """The top edge of a path gradient's focus, 0.0 to 1.0."""
     @property
-    def bottom(self) -> float: ...
+    def bottom(self) -> float:
+        """The bottom edge of a path gradient's focus, 0.0 to 1.0."""
     @property
-    def stops(self) -> list[GradientStop]: ...
+    def stops(self) -> list[GradientStop]:
+        """The colour stops of a gradient, as ``GradientStop``; ``[]`` for a pattern."""
 
 class BorderSide:
     @property
@@ -1345,23 +1385,31 @@ class BorderSide:
         """``"none"``, ``"thin"``, ``"medium"``, ``"double"``..."""
 
     @property
-    def color(self) -> Color | None: ...
+    def color(self) -> Color | None:
+        """The colour of the line, ``None`` when the side writes none (automatic)."""
 
 class Border:
     @property
-    def left(self) -> BorderSide: ...
+    def left(self) -> BorderSide:
+        """The left side."""
     @property
-    def right(self) -> BorderSide: ...
+    def right(self) -> BorderSide:
+        """The right side."""
     @property
-    def top(self) -> BorderSide: ...
+    def top(self) -> BorderSide:
+        """The top side."""
     @property
-    def bottom(self) -> BorderSide: ...
+    def bottom(self) -> BorderSide:
+        """The bottom side."""
     @property
-    def diagonal(self) -> BorderSide: ...
+    def diagonal(self) -> BorderSide:
+        """The diagonal line; ``diagonal_up`` and ``diagonal_down`` tell which of the two it draws."""
     @property
-    def diagonal_up(self) -> bool: ...
+    def diagonal_up(self) -> bool:
+        """Whether the diagonal rises from the bottom left to the top right."""
     @property
-    def diagonal_down(self) -> bool: ...
+    def diagonal_down(self) -> bool:
+        """Whether the diagonal falls from the top left to the bottom right."""
 
 class Alignment:
     @property
@@ -1373,11 +1421,14 @@ class Alignment:
         """``"top"``, ``"center"``, ``"bottom"``, ``"justify"`` or ``"distributed"``."""
 
     @property
-    def wrap_text(self) -> bool: ...
+    def wrap_text(self) -> bool:
+        """Whether a long text wraps onto several lines in the cell."""
     @property
-    def shrink_to_fit(self) -> bool: ...
+    def shrink_to_fit(self) -> bool:
+        """Whether the text shrinks to fit the width of the cell."""
     @property
-    def indent(self) -> int: ...
+    def indent(self) -> int:
+        """The indent in steps of three spaces, 0 for none."""
     @property
     def text_rotation(self) -> int:
         """Degrees: 0-90 counterclockwise, 91-180 clockwise (90 less), 255 for vertical text."""
@@ -1388,9 +1439,11 @@ class Alignment:
 
 class Protection:
     @property
-    def locked(self) -> bool: ...
+    def locked(self) -> bool:
+        """Whether the cell is locked (it takes effect when the sheet is protected)."""
     @property
-    def hidden(self) -> bool: ...
+    def hidden(self) -> bool:
+        """Whether the formula is hidden in the formula bar (it takes effect when the sheet is protected)."""
 
 class Style:
     """The style of a cell, resolved: the theme and indexed colours turned into RGB.
@@ -1419,21 +1472,27 @@ class Style:
         """
 
     @property
-    def number_format(self) -> str: ...
+    def number_format(self) -> str:
+        """The number format code (``"General"``, ``"#,##0.00"``)."""
     @property
-    def font(self) -> Font: ...
+    def font(self) -> Font:
+        """The font."""
     @property
     def font_size_inherited(self) -> bool:
         """``True`` when ``font.size`` is the workbook's first font's because the cell's font writes no ``sz``
         (Google Sheets' fonts); ``False`` when the font writes its size. ``font.size`` reads the same either way."""
     @property
-    def fill(self) -> Fill: ...
+    def fill(self) -> Fill:
+        """The fill."""
     @property
-    def border(self) -> Border: ...
+    def border(self) -> Border:
+        """The borders."""
     @property
-    def alignment(self) -> Alignment: ...
+    def alignment(self) -> Alignment:
+        """The alignment."""
     @property
-    def protection(self) -> Protection: ...
+    def protection(self) -> Protection:
+        """The protection."""
     @property
     def style_name(self) -> str | None:
         """The name of the cell style the record follows (``"Normal"``)."""
@@ -1442,41 +1501,57 @@ class PageMargins:
     """In inches."""
 
     @property
-    def left(self) -> float: ...
+    def left(self) -> float:
+        """The left margin in inches."""
     @property
-    def right(self) -> float: ...
+    def right(self) -> float:
+        """The right margin in inches."""
     @property
-    def top(self) -> float: ...
+    def top(self) -> float:
+        """The top margin in inches."""
     @property
-    def bottom(self) -> float: ...
+    def bottom(self) -> float:
+        """The bottom margin in inches."""
     @property
-    def header(self) -> float: ...
+    def header(self) -> float:
+        """The distance of the header from the top edge, in inches."""
     @property
-    def footer(self) -> float: ...
+    def footer(self) -> float:
+        """The distance of the footer from the bottom edge, in inches."""
 
 class HeaderFooter:
     """Each header and footer with its ``&`` codes, as stored."""
 
     @property
-    def odd_header(self) -> str | None: ...
+    def odd_header(self) -> str | None:
+        """The header of odd pages, or of every page, with its ``&`` codes; ``None`` when unset."""
     @property
-    def odd_footer(self) -> str | None: ...
+    def odd_footer(self) -> str | None:
+        """The footer of odd pages, or of every page, with its ``&`` codes; ``None`` when unset."""
     @property
-    def even_header(self) -> str | None: ...
+    def even_header(self) -> str | None:
+        """The header of even pages (used when ``different_odd_even``); ``None`` when unset."""
     @property
-    def even_footer(self) -> str | None: ...
+    def even_footer(self) -> str | None:
+        """The footer of even pages (used when ``different_odd_even``); ``None`` when unset."""
     @property
-    def first_header(self) -> str | None: ...
+    def first_header(self) -> str | None:
+        """The header of the first page (used when ``different_first``); ``None`` when unset."""
     @property
-    def first_footer(self) -> str | None: ...
+    def first_footer(self) -> str | None:
+        """The footer of the first page (used when ``different_first``); ``None`` when unset."""
     @property
-    def different_odd_even(self) -> bool: ...
+    def different_odd_even(self) -> bool:
+        """Whether even pages have their own header and footer."""
     @property
-    def different_first(self) -> bool: ...
+    def different_first(self) -> bool:
+        """Whether the first page has its own header and footer."""
     @property
-    def scale_with_doc(self) -> bool: ...
+    def scale_with_doc(self) -> bool:
+        """Whether the header and footer scale with the page scaling."""
     @property
-    def align_with_margins(self) -> bool: ...
+    def align_with_margins(self) -> bool:
+        """Whether the header and footer align with the page margins."""
 
 class PageBreak:
     @property
@@ -1484,73 +1559,103 @@ class PageBreak:
         """The row or column number (from 1) the break follows."""
 
     @property
-    def min(self) -> int: ...
+    def min(self) -> int:
+        """The first column (or row) the break spans, 0 when unset."""
     @property
-    def max(self) -> int: ...
+    def max(self) -> int:
+        """The last column (or row) the break spans, 0 when unset."""
     @property
-    def manual(self) -> bool: ...
+    def manual(self) -> bool:
+        """Whether the user set the break, rather than the page layout."""
 
 class PageSetup:
     """The page setup of a sheet, schema defaults filled."""
 
     @property
-    def margins(self) -> PageMargins | None: ...
+    def margins(self) -> PageMargins | None:
+        """The margins, ``None`` when the sheet writes none."""
     @property
-    def paper_size(self) -> int: ...
+    def paper_size(self) -> int:
+        """The paper as an Excel code (1 Letter, 9 A4...)."""
     @property
-    def paper_width(self) -> str | None: ...
+    def paper_width(self) -> str | None:
+        """The paper width with its unit (``"210mm"``) when the sheet gives it instead of a size, else ``None``."""
     @property
-    def paper_height(self) -> str | None: ...
+    def paper_height(self) -> str | None:
+        """The paper height with its unit (``"297mm"``) when the sheet gives it instead of a size, else ``None``."""
     @property
-    def orientation(self) -> Literal["default", "portrait", "landscape"]: ...
+    def orientation(self) -> Literal["default", "portrait", "landscape"]:
+        """``"default"`` (the printer's), ``"portrait"`` or ``"landscape"``."""
     @property
-    def scale(self) -> int: ...
+    def scale(self) -> int:
+        """The print scale in percent, 100 by default; ignored when ``fit_to_page``."""
     @property
-    def fit_to_page(self) -> bool: ...
+    def fit_to_page(self) -> bool:
+        """Whether the sheet is fitted to ``fit_to_width`` by ``fit_to_height`` pages rather than scaled."""
     @property
-    def fit_to_width(self) -> int: ...
+    def fit_to_width(self) -> int:
+        """The pages to fit across, 0 for no limit."""
     @property
-    def fit_to_height(self) -> int: ...
+    def fit_to_height(self) -> int:
+        """The pages to fit down, 0 for no limit."""
     @property
-    def first_page_number(self) -> int: ...
+    def first_page_number(self) -> int:
+        """The number of the first page, used when ``use_first_page_number``."""
     @property
-    def use_first_page_number(self) -> bool: ...
+    def use_first_page_number(self) -> bool:
+        """Whether the first page takes ``first_page_number`` rather than 1."""
     @property
-    def page_order(self) -> Literal["downThenOver", "overThenDown"]: ...
+    def page_order(self) -> Literal["downThenOver", "overThenDown"]:
+        """``"downThenOver"`` or ``"overThenDown"``: how pages follow each other."""
     @property
-    def black_and_white(self) -> bool: ...
+    def black_and_white(self) -> bool:
+        """Whether the sheet prints in black and white."""
     @property
-    def draft(self) -> bool: ...
+    def draft(self) -> bool:
+        """Whether the sheet prints in draft quality, without graphics."""
     @property
-    def cell_comments(self) -> Literal["none", "asDisplayed", "atEnd"]: ...
+    def cell_comments(self) -> Literal["none", "asDisplayed", "atEnd"]:
+        """How comments print: ``"none"``, ``"asDisplayed"`` or ``"atEnd"``."""
     @property
-    def errors(self) -> Literal["displayed", "blank", "dash", "NA"]: ...
+    def errors(self) -> Literal["displayed", "blank", "dash", "NA"]:
+        """How cell errors print: ``"displayed"``, ``"blank"``, ``"dash"`` or ``"NA"``."""
     @property
-    def horizontal_dpi(self) -> int: ...
+    def horizontal_dpi(self) -> int:
+        """The horizontal print resolution in dots per inch."""
     @property
-    def vertical_dpi(self) -> int: ...
+    def vertical_dpi(self) -> int:
+        """The vertical print resolution in dots per inch."""
     @property
-    def copies(self) -> int: ...
+    def copies(self) -> int:
+        """The number of copies to print."""
     @property
-    def horizontal_centered(self) -> bool: ...
+    def horizontal_centered(self) -> bool:
+        """Whether the content is centred between the left and right margins."""
     @property
-    def vertical_centered(self) -> bool: ...
+    def vertical_centered(self) -> bool:
+        """Whether the content is centred between the top and bottom margins."""
     @property
-    def headings(self) -> bool: ...
+    def headings(self) -> bool:
+        """Whether the row and column headings print."""
     @property
-    def grid_lines(self) -> bool: ...
+    def grid_lines(self) -> bool:
+        """Whether the gridlines print."""
     @property
-    def header_footer(self) -> HeaderFooter: ...
+    def header_footer(self) -> HeaderFooter:
+        """The headers and footers."""
     @property
-    def row_breaks(self) -> list[PageBreak]: ...
+    def row_breaks(self) -> list[PageBreak]:
+        """The page breaks between rows, as ``PageBreak``."""
     @property
-    def column_breaks(self) -> list[PageBreak]: ...
+    def column_breaks(self) -> list[PageBreak]:
+        """The page breaks between columns, as ``PageBreak``."""
     @property
     def print_area(self) -> str | None:
         """What the sheet's print area name refers to, as stored (``Budget!$A$1:$J$36``)."""
 
     @property
-    def print_titles(self) -> str | None: ...
+    def print_titles(self) -> str | None:
+        """What the sheet's print titles name refers to, as stored (``Budget!$1:$2``), ``None`` when unset."""
 
 
 def diff_json(
@@ -1571,27 +1676,33 @@ class SheetFormat:
     def default_row_height(self) -> float:
         """In points."""
     @property
-    def custom_height(self) -> bool: ...
+    def custom_height(self) -> bool:
+        """Whether ``default_row_height`` was set by hand (``customHeight``)."""
     @property
     def zero_height(self) -> bool:
         """Rows the sheet does not write are hidden."""
     @property
-    def outline_level_column(self) -> int: ...
+    def outline_level_column(self) -> int:
+        """The deepest outline level of the columns, 0 for none."""
     @property
-    def outline_level_row(self) -> int: ...
+    def outline_level_row(self) -> int:
+        """The deepest outline level of the rows, 0 for none."""
     @property
     def summary_below(self) -> bool:
         """A row group's summary row is below it."""
     @property
-    def summary_right(self) -> bool: ...
+    def summary_right(self) -> bool:
+        """A column group's summary column is right of it."""
 
 class ColumnDimension:
     """A run of columns that share a ``col``; ``first`` and ``last`` are 0-based, both included."""
 
     @property
-    def first(self) -> int: ...
+    def first(self) -> int:
+        """The first column of the run, 0-based."""
     @property
-    def last(self) -> int: ...
+    def last(self) -> int:
+        """The last column of the run, 0-based, included."""
     @property
     def width(self) -> float | None:
         """In characters, under the rule of 5 pixels of padding on the digit of the Normal font at 96 dpi (7 pixels
@@ -1602,15 +1713,20 @@ class ColumnDimension:
     def stored_width(self) -> float | None:
         """The file's own value, with the padding, in 256ths of a digit: exact."""
     @property
-    def custom_width(self) -> bool: ...
+    def custom_width(self) -> bool:
+        """Whether the width was set by hand (``customWidth``) rather than fitted by Excel."""
     @property
-    def best_fit(self) -> bool: ...
+    def best_fit(self) -> bool:
+        """Whether the width was fitted to the content (``bestFit``)."""
     @property
-    def hidden(self) -> bool: ...
+    def hidden(self) -> bool:
+        """Whether the columns are hidden."""
     @property
-    def outline_level(self) -> int: ...
+    def outline_level(self) -> int:
+        """The outline (group) level, 0 for none, up to 7."""
     @property
-    def collapsed(self) -> bool: ...
+    def collapsed(self) -> bool:
+        """Whether the group these columns close is collapsed."""
     @property
     def style(self) -> int:
         """The style record of the cells the sheet does not write, 0 for none."""
@@ -1629,16 +1745,20 @@ class RowDimension:
     def height(self) -> float | None:
         """In points; ``None`` when the row writes none and takes the sheet's default."""
     @property
-    def custom_height(self) -> bool: ...
+    def custom_height(self) -> bool:
+        """Whether the height was set by hand (``customHeight``) rather than fitted to the content."""
     @property
-    def hidden(self) -> bool: ...
+    def hidden(self) -> bool:
+        """Whether the row is hidden, by hand or by a filter."""
     @property
     def hidden_by(self) -> str | None:
         """``"manual"`` or ``"filter"`` for a hidden row, else ``None``."""
     @property
-    def outline_level(self) -> int: ...
+    def outline_level(self) -> int:
+        """The outline (group) level, 0 for none, up to 7."""
     @property
-    def collapsed(self) -> bool: ...
+    def collapsed(self) -> bool:
+        """Whether the group this row closes is collapsed."""
     @property
     def style(self) -> int | None:
         """The style record of the cells the row does not write, when the row has its own."""
@@ -1647,7 +1767,8 @@ class HiddenRow:
     """A hidden row, 0-based, and who hid it."""
 
     @property
-    def row(self) -> int: ...
+    def row(self) -> int:
+        """The hidden row, 0-based."""
     @property
     def by(self) -> str:
         """``"manual"`` or ``"filter"``."""
@@ -1658,24 +1779,31 @@ class Panes:
     first cell that scrolls) or ``"split"`` (``x`` and ``y`` points from the top-left of the window)."""
 
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """``"frozen"`` or ``"split"``."""
     @property
-    def rows(self) -> int | None: ...
+    def rows(self) -> int | None:
+        """The rows kept in view above the split of a frozen view (0 for none); ``None`` for a split view."""
     @property
-    def columns(self) -> int | None: ...
+    def columns(self) -> int | None:
+        """The columns kept in view left of the split of a frozen view (0 for none); ``None`` for a split view."""
     @property
-    def top_left(self) -> str | None: ...
+    def top_left(self) -> str | None:
+        """The first cell that scrolls (``"C3"``) of a frozen view; ``None`` for a split view."""
     @property
-    def x(self) -> float | None: ...
+    def x(self) -> float | None:
+        """The horizontal position of a split view, in points from the left of the window; ``None`` for a frozen view."""
     @property
-    def y(self) -> float | None: ...
+    def y(self) -> float | None:
+        """The vertical position of a split view, in points from the top of the window; ``None`` for a frozen view."""
 
 
 class DefinedName:
     """A defined name."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The name, as written (``"TaxRate"``)."""
     @property
     def scope(self) -> str | None:
         """The sheet the name belongs to, ``None`` for a workbook name."""
@@ -1685,15 +1813,18 @@ class DefinedName:
         """What it refers to, as Excel displays it."""
 
     @property
-    def hidden(self) -> bool: ...
+    def hidden(self) -> bool:
+        """Whether Excel keeps the name out of its Name Manager list."""
     @property
-    def comment(self) -> str | None: ...
+    def comment(self) -> str | None:
+        """The comment on the name, ``None`` when it has none."""
 
 class TableColumn:
     """A column of a table."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The header text of the column."""
     @property
     def formula(self) -> str | None:
         """The formula every cell of the column holds (a calculated column), as stored."""
@@ -1706,9 +1837,11 @@ class FilterOutcome:
     """The body rows after a filter call."""
 
     @property
-    def shown(self) -> int: ...
+    def shown(self) -> int:
+        """The body rows left visible after the filter."""
     @property
-    def hidden(self) -> int: ...
+    def hidden(self) -> int:
+        """The body rows the filter hides."""
 
 class ColumnFilter:
     """A column that has a criterion."""
@@ -1718,21 +1851,25 @@ class ColumnFilter:
         """From 0, in the sheet."""
 
     @property
-    def letter(self) -> str: ...
+    def letter(self) -> str:
+        """The column's name in the sheet (``"C"``)."""
     @property
     def header(self) -> str | None:
         """The displayed text of its header cell."""
 
     @property
-    def criterion(self) -> Criterion: ...
+    def criterion(self) -> Criterion:
+        """The criterion the column filters by: a ``Values``, ``Compare``, ``Blanks``, ``NonBlanks`` or ``Other``."""
 
 class AutoFilter:
     """An autofilter: the range (its first row is the header), the criteria of its columns and its last sort."""
 
     @property
-    def range(self) -> str: ...
+    def range(self) -> str:
+        """The cells of the filter, ``"A1:F40"``; its first row is the header."""
     @property
-    def columns(self) -> list[ColumnFilter]: ...
+    def columns(self) -> list[ColumnFilter]:
+        """The columns that have a criterion, as ``ColumnFilter``, in the order of the file."""
     @property
     def sort(self) -> SortState | None:
         """The last sort of its rows (``sortState``), when the filter remembers one."""
@@ -1756,9 +1893,11 @@ class SortCondition:
         """From 0, in the sheet."""
 
     @property
-    def letter(self) -> str: ...
+    def letter(self) -> str:
+        """The column's name in the sheet (``"C"``)."""
     @property
-    def descending(self) -> bool: ...
+    def descending(self) -> bool:
+        """Whether the key sorts from the highest to the lowest."""
 
 class SortState:
     """The last sort of a filter or a table."""
@@ -1772,27 +1911,34 @@ class SortState:
         """The keys, the main one first."""
 
     @property
-    def case_sensitive(self) -> bool: ...
+    def case_sensitive(self) -> bool:
+        """Whether upper and lower case counted as different in the sort."""
 
 class Table:
     """A table: a range whose first row names its columns."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The name of the table (``"Orders"``)."""
     @property
-    def sheet(self) -> str: ...
+    def sheet(self) -> str:
+        """The name of the sheet that holds the table."""
     @property
     def range(self) -> str:
         """The cells, header and totals row included: ``"A4:F17"``."""
 
     @property
-    def header_row(self) -> bool: ...
+    def header_row(self) -> bool:
+        """Whether the table has a header row."""
     @property
-    def totals_row(self) -> bool: ...
+    def totals_row(self) -> bool:
+        """Whether the table has a totals row."""
     @property
-    def style(self) -> str | None: ...
+    def style(self) -> str | None:
+        """The table style (``"TableStyleMedium2"``), ``None`` for none."""
     @property
-    def columns(self) -> list[TableColumn]: ...
+    def columns(self) -> list[TableColumn]:
+        """The columns, as ``TableColumn``, left to right."""
 
 class Hyperlink:
     """A hyperlink: the cells it covers, where it leads, what it shows."""
@@ -1810,89 +1956,125 @@ class Hyperlink:
         """The place it leads to, ``"Sheet2!A1"``, without a leading ``#``."""
 
     @property
-    def tooltip(self) -> str | None: ...
+    def tooltip(self) -> str | None:
+        """The tooltip, ``None`` when unset."""
     @property
-    def display(self) -> str | None: ...
+    def display(self) -> str | None:
+        """The text the link displays, ``None`` when unset."""
 
 class Validation:
     """A data validation rule."""
 
     @property
-    def range(self) -> str: ...
+    def range(self) -> str:
+        """The cells the rule covers, as the file writes them (``"B2:B10"``)."""
     @property
-    def type(self) -> str: ...
+    def type(self) -> str:
+        """The kind of rule: ``"any"``, ``"whole"``, ``"decimal"``, ``"list"``, ``"date"``, ``"time"``, ``"textLength"`` or ``"custom"``."""
     @property
-    def operator(self) -> str: ...
+    def operator(self) -> str:
+        """The comparison (``"between"``, ``"greaterThan"``...) for the kinds that compare."""
     @property
     def value(self) -> str:
         """The first bound, the list (``"a,b,c"``) or a formula after ``=``."""
 
     @property
-    def value2(self) -> str | None: ...
+    def value2(self) -> str | None:
+        """The second bound of a ``between`` or ``notBetween`` rule, else ``None``."""
     @property
-    def allow_blank(self) -> bool: ...
+    def allow_blank(self) -> bool:
+        """Whether an empty cell is accepted."""
     @property
-    def dropdown(self) -> bool: ...
+    def dropdown(self) -> bool:
+        """Whether a list shows its in-cell dropdown."""
     @property
-    def show_input(self) -> bool: ...
+    def show_input(self) -> bool:
+        """Whether the input message shows when the cell is selected."""
     @property
-    def show_error(self) -> bool: ...
+    def show_error(self) -> bool:
+        """Whether the error alert shows when a value is refused."""
     @property
-    def error_style(self) -> str: ...
+    def error_style(self) -> str:
+        """``"stop"``, ``"warning"`` or ``"information"``: what the error alert allows."""
     @property
-    def input_title(self) -> str | None: ...
+    def input_title(self) -> str | None:
+        """The title of the input message, ``None`` when unset."""
     @property
-    def input_message(self) -> str | None: ...
+    def input_message(self) -> str | None:
+        """The text of the input message, ``None`` when unset."""
     @property
-    def error_title(self) -> str | None: ...
+    def error_title(self) -> str | None:
+        """The title of the error alert, ``None`` when unset."""
     @property
-    def error_message(self) -> str | None: ...
+    def error_message(self) -> str | None:
+        """The text of the error alert, ``None`` when unset."""
 
 class ConditionalFormat:
     """One rule of a conditional format and what it changes."""
 
     @property
-    def range(self) -> str: ...
+    def range(self) -> str:
+        """The cells the rule covers, as the file writes them (``"B2:B10"``, ``"B2:B4 B8:B10"``)."""
     @property
-    def priority(self) -> int: ...
+    def priority(self) -> int:
+        """The order rules apply in: lower first, unique in the sheet."""
     @property
-    def stop_if_true(self) -> bool: ...
+    def stop_if_true(self) -> bool:
+        """Whether the rules after this one do not format a cell where this one holds (Excel's "Stop If True")."""
     @property
-    def rule(self) -> str: ...
+    def rule(self) -> str:
+        """The kind of rule, as ``add_conditional_format`` takes it: ``"cellIs"``, ``"expression"``, ``"containsText"``, ``"top10"``, ``"colorScale"``..."""
     @property
-    def operator(self) -> str | None: ...
+    def operator(self) -> str | None:
+        """The comparison of a ``cellIs`` rule (``"greaterThan"``, ``"between"``...), else ``None``."""
     @property
-    def value(self) -> str | None: ...
+    def value(self) -> str | None:
+        """The value a ``cellIs`` rule compares with (a bound of ``between``), else ``None``."""
     @property
-    def value2(self) -> str | None: ...
+    def value2(self) -> str | None:
+        """The second bound of a ``between`` or ``notBetween`` rule, else ``None``."""
     @property
-    def formula(self) -> str | None: ...
+    def formula(self) -> str | None:
+        """The formula of an ``expression`` rule, relative to the top-left cell of the range, else ``None``."""
     @property
-    def text(self) -> str | None: ...
+    def text(self) -> str | None:
+        """The text a ``containsText``, ``notContainsText``, ``beginsWith`` or ``endsWith`` rule looks for, else ``None``."""
     @property
-    def rank(self) -> int | None: ...
+    def rank(self) -> int | None:
+        """How many cells a ``top10`` rule marks (a percent of them with ``percent``), else ``None``."""
     @property
-    def percent(self) -> bool | None: ...
+    def percent(self) -> bool | None:
+        """Whether ``rank`` of a ``top10`` rule is a percent of the cells; ``None`` for another rule."""
     @property
-    def bottom(self) -> bool | None: ...
+    def bottom(self) -> bool | None:
+        """Whether a ``top10`` rule marks the lowest cells rather than the highest; ``None`` for another rule."""
     @property
-    def below(self) -> bool | None: ...
+    def below(self) -> bool | None:
+        """Whether an ``aboveAverage`` rule marks the cells below the average; ``None`` for another rule."""
     @property
-    def equal(self) -> bool | None: ...
+    def equal(self) -> bool | None:
+        """Whether an ``aboveAverage`` rule also marks the cells equal to the average; ``None`` for another rule."""
     @property
-    def colors(self) -> list[str] | None: ...
+    def colors(self) -> list[str] | None:
+        """The colours of a ``colorScale``, ``RRGGBB``, lowest first; ``None`` for another rule."""
     @property
-    def color(self) -> str | None: ...
+    def color(self) -> str | None:
+        """The colour of a ``dataBar``, ``RRGGBB``; ``None`` for another rule."""
     @property
-    def icons(self) -> str | None: ...
+    def icons(self) -> str | None:
+        """The icon set of an ``iconSet`` rule (``"3Arrows"``), else ``None``."""
     @property
-    def thresholds(self) -> list[str] | None: ...
+    def thresholds(self) -> list[str] | None:
+        """The values a colour scale, data bar or icon set is anchored on, as text, each of ``threshold_type``; ``None`` for another rule."""
     @property
-    def threshold_type(self) -> str | None: ...
+    def threshold_type(self) -> str | None:
+        """How ``thresholds`` read: ``"percent"``, ``"num"``, ``"percentile"`` or ``"formula"``; ``None`` for a rule without thresholds."""
     @property
-    def reverse(self) -> bool | None: ...
+    def reverse(self) -> bool | None:
+        """Whether an icon set shows its icons in reverse order; ``None`` for another rule."""
     @property
-    def show_value(self) -> bool | None: ...
+    def show_value(self) -> bool | None:
+        """Whether a data bar or an icon set also shows the cell's value; ``None`` for another rule."""
     @property
     def style(self) -> dict[str, bool | str]:
         """What the rule changes: only the parts it sets, under the names ``add_conditional_format`` takes (the font
@@ -1908,63 +2090,78 @@ class CoreProperties:
     """
 
     @property
-    def author(self) -> str: ...
+    def author(self) -> str:
+        """The author (``dc:creator``): ``""`` when unset, at most 255 characters."""
     @author.setter
     def author(self, value: str | None) -> None: ...
     @property
-    def category(self) -> str: ...
+    def category(self) -> str:
+        """The category: ``""`` when unset, at most 255 characters."""
     @category.setter
     def category(self, value: str | None) -> None: ...
     @property
-    def comments(self) -> str: ...
+    def comments(self) -> str:
+        """The description (``dc:description``, "Comments" in Excel): ``""`` when unset, at most 255 characters."""
     @comments.setter
     def comments(self, value: str | None) -> None: ...
     @property
-    def content_status(self) -> str: ...
+    def content_status(self) -> str:
+        """The content status (``"Draft"``, ``"Final"``): ``""`` when unset, at most 255 characters."""
     @content_status.setter
     def content_status(self, value: str | None) -> None: ...
     @property
-    def created(self) -> datetime.datetime | None: ...
+    def created(self) -> datetime.datetime | None:
+        """When it was created, an aware UTC ``datetime`` or ``None``."""
     @created.setter
     def created(self, value: datetime.datetime | None) -> None: ...
     @property
-    def identifier(self) -> str: ...
+    def identifier(self) -> str:
+        """The identifier: ``""`` when unset, at most 255 characters."""
     @identifier.setter
     def identifier(self, value: str | None) -> None: ...
     @property
-    def keywords(self) -> str: ...
+    def keywords(self) -> str:
+        """The keywords, one text: ``""`` when unset, at most 255 characters."""
     @keywords.setter
     def keywords(self, value: str | None) -> None: ...
     @property
-    def language(self) -> str: ...
+    def language(self) -> str:
+        """The language (``"en-US"``): ``""`` when unset, at most 255 characters."""
     @language.setter
     def language(self, value: str | None) -> None: ...
     @property
-    def last_modified_by(self) -> str: ...
+    def last_modified_by(self) -> str:
+        """Who saved it last: ``""`` when unset, at most 255 characters. A save does not change it."""
     @last_modified_by.setter
     def last_modified_by(self, value: str | None) -> None: ...
     @property
-    def last_printed(self) -> datetime.datetime | None: ...
+    def last_printed(self) -> datetime.datetime | None:
+        """When it was last printed, an aware UTC ``datetime`` or ``None``."""
     @last_printed.setter
     def last_printed(self, value: datetime.datetime | None) -> None: ...
     @property
-    def modified(self) -> datetime.datetime | None: ...
+    def modified(self) -> datetime.datetime | None:
+        """When it was last modified, an aware UTC ``datetime`` or ``None``. A save does not change it."""
     @modified.setter
     def modified(self, value: datetime.datetime | None) -> None: ...
     @property
-    def revision(self) -> int: ...
+    def revision(self) -> int:
+        """The revision number, 0 when unset; set it to an int of 1 or more, or ``None``."""
     @revision.setter
     def revision(self, value: int | None) -> None: ...
     @property
-    def subject(self) -> str: ...
+    def subject(self) -> str:
+        """The subject: ``""`` when unset, at most 255 characters."""
     @subject.setter
     def subject(self, value: str | None) -> None: ...
     @property
-    def title(self) -> str: ...
+    def title(self) -> str:
+        """The title: ``""`` when unset, at most 255 characters."""
     @title.setter
     def title(self, value: str | None) -> None: ...
     @property
-    def version(self) -> str: ...
+    def version(self) -> str:
+        """The version text of the document: ``""`` when unset, at most 255 characters."""
     @version.setter
     def version(self, value: str | None) -> None: ...
 
@@ -1977,17 +2174,22 @@ class AppProperties:
     """
 
     @property
-    def template(self) -> str | None: ...
+    def template(self) -> str | None:
+        """The name of the template the workbook was made from, ``None`` when unset. Read only."""
     @property
-    def application(self) -> str | None: ...
+    def application(self) -> str | None:
+        """The application that wrote the file (``"Microsoft Excel"``), ``None`` when the file names none. Read only."""
     @property
-    def application_version(self) -> str | None: ...
+    def application_version(self) -> str | None:
+        """The version of that application as the file writes it (``"16.0300"``), ``None`` when unset. Read only."""
     @property
-    def manager(self) -> str | None: ...
+    def manager(self) -> str | None:
+        """The manager, ``None`` when unset; set it to a str, or to ``None`` to remove it."""
     @manager.setter
     def manager(self, value: str | None) -> None: ...
     @property
-    def company(self) -> str | None: ...
+    def company(self) -> str | None:
+        """The company, ``None`` when unset; set it to a str, or to ``None`` to remove it."""
     @company.setter
     def company(self, value: str | None) -> None: ...
 
@@ -1996,21 +2198,27 @@ class CustomFileTime:
 
     def __init__(self, value: str) -> None: ...
     @property
-    def value(self) -> str: ...
+    def value(self) -> str:
+        """The date as RFC 3339 text with its zone (``"2026-01-05T10:00:00Z"``)."""
 
 class CustomProperty:
     """One custom property. ``kind`` is ``lpstr``, ``lpwstr``, ``i4``, ``r8``, ``bool``, ``filetime``, ``empty`` or ``raw``."""
 
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The name, ``None`` when the file gives none."""
     @property
-    def pid(self) -> int: ...
+    def pid(self) -> int:
+        """The property id the file stores."""
     @property
-    def fmtid(self) -> str: ...
+    def fmtid(self) -> str:
+        """The format id the file stores, a GUID text."""
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """The type of the value as the file stores it: ``lpstr``, ``lpwstr``, ``i4``, ``r8``, ``bool``, ``filetime``, ``empty`` or ``raw``."""
     @property
-    def value(self) -> str | int | float | bool | CustomFileTime | bytes | None: ...
+    def value(self) -> str | int | float | bool | CustomFileTime | bytes | None:
+        """The value, of the Python type ``kind`` stands for (a ``CustomFileTime`` for a date, ``bytes`` for ``raw``)."""
 
 class CustomProperties:
     """The custom properties of a workbook (``docProps/custom.xml``), by name.
@@ -2022,7 +2230,10 @@ class CustomProperties:
 
     def __len__(self) -> int: ...
     def __iter__(self) -> Iterator[CustomProperty]: ...
-    def get(self, name: str) -> CustomProperty | None: ...
-    def set(self, name: str, value: str | int | float | bool | datetime.datetime | CustomFileTime | None) -> None: ...
+    def get(self, name: str) -> CustomProperty | None:
+        """The property called ``name``, or ``None``."""
+    def set(self, name: str, value: str | int | float | bool | datetime.datetime | CustomFileTime | None) -> None:
+        """Sets the property `name`: a new one is appended, one that exists keeps
+        its place, and a string keeps the kind of string it was."""
     def delete(self, name: str) -> None:
         """Removes ``name``; one the workbook lacks is nothing to remove."""

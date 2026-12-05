@@ -60,11 +60,13 @@ impl PyFormula {
         })
     }
 
+    /// The formula text as given.
     #[getter]
     fn text(&self) -> String {
         self.text.clone()
     }
 
+    /// Whether ``text`` is the form the file stores (``_xlfn.XLOOKUP(...)``) rather than the one Excel displays.
     #[getter]
     fn stored(&self) -> bool {
         self.stored

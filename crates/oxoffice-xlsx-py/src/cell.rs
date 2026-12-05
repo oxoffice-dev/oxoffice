@@ -59,7 +59,7 @@ impl PyCell {
         self.inner.address.to_string()
     }
 
-    /// The hyperlink over the cell, or `None`.
+    /// The hyperlink over the cell, or ``None``.
     #[getter]
     fn hyperlink(&self) -> Option<crate::hyperlink::PyHyperlink> {
         self.inner
@@ -80,50 +80,51 @@ impl PyCell {
         self.inner.column()
     }
 
-    /// The value: `float`, `str`, `bool`, `CellError` or `None`; for a
-    /// formula, the value its producer cached.
+    /// ``float``, ``str``, ``bool``, ``CellError`` or ``None``; for a formula, the value its producer cached.
     #[getter]
     fn value<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         Values::new(py)?.convert(&self.inner.value)
     }
 
-    /// The formula as Excel displays it after its `=`, or `None`.
+    /// The formula as Excel displays it after its ``=`` (``XLOOKUP(...)``, a shared member's moved form).
     #[getter]
     fn formula(&self) -> Option<String> {
         self.inner.formula.clone()
     }
 
-    /// The formula as the file stores it.
+    /// The formula as the file stores it (``_xlfn.XLOOKUP(...)``).
     #[getter]
     fn stored_formula(&self) -> Option<String> {
         self.inner.stored_formula.clone()
     }
 
-    /// `"shared"`, `"array"`, `"data_table"` or `None`.
+    /// The kind of the cell's formula, or of the array formula or data table whose range holds the cell;
+    /// ``None`` for a plain formula or none.
     #[getter]
     fn formula_kind(&self) -> Option<&'static str> {
         self.inner.formula_kind.map(|kind| kind.as_str())
     }
 
-    /// The array formula's or data table's range the cell is in.
+    /// The range of the array formula or data table the cell is in.
     #[getter]
     fn array_range(&self) -> Option<String> {
         self.inner.array_range.map(|range| range.to_string())
     }
 
-    /// Whether the cached value of the formula may be out of date.
+    /// Whether the cached value of the formula, or of the array formula whose range holds the cell, may be out
+    /// of date.
     #[getter]
     fn stale(&self) -> bool {
         self.inner.stale
     }
 
-    /// The number format code.
+    /// The number format code, a built-in id resolved.
     #[getter]
     fn number_format(&self) -> String {
         self.inner.number_format.clone()
     }
 
-    /// The value as Excel displays it.
+    /// The value as Excel displays it in a column wide enough for it, en-US.
     #[getter]
     fn text(&self) -> String {
         self.inner.text.clone()
@@ -135,8 +136,7 @@ impl PyCell {
         PyStyle::from(self.inner.style.as_ref())
     }
 
-    /// The number as a `datetime.datetime` when the number format shows a
-    /// date, a time or both, else `None`.
+    /// The number as a date and time when its format shows a date, a time or both (not a duration).
     #[getter]
     fn datetime<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let Some(at) = self.inner.datetime else {
@@ -156,8 +156,7 @@ impl PyCell {
             .map(Some)
     }
 
-    /// The number as a `datetime.timedelta` when the number format shows a
-    /// duration (`[h]:mm`, `[mm]:ss`), else `None`.
+    /// The number as a duration when its format shows one (``[h]:mm``, ``[mm]:ss``); ``None`` when negative.
     #[getter]
     fn duration<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let Some(duration) = self.inner.duration else {
@@ -171,8 +170,8 @@ impl PyCell {
             .map(Some)
     }
 
-    /// The runs of a rich text cell, each with the font parts it names;
-    /// empty for any other cell.
+    /// The runs of a rich text cell (a shared string or an inline string with runs), each with the font parts it
+    /// names; ``[]`` for any other cell. ``value`` holds their text joined.
     #[getter]
     fn runs(&self) -> Vec<PyRichRun> {
         self.inner.runs.iter().map(PyRichRun::from).collect()
@@ -200,8 +199,11 @@ impl PyCell {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyReply {
+    /// Whoever wrote it, ``None`` when the file names nobody.
     author: Option<String>,
+    /// When it was written, ISO 8601 as stored, ``None`` when unset.
     date: Option<String>,
+    /// The text of the reply.
     text: String,
 }
 
@@ -216,13 +218,20 @@ pub struct PyReply {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyComment {
+    /// The cell, ``"C3"``.
     #[pyo3(name = "ref")]
     reference: String,
+    /// ``"note"`` for a note, ``"thread"`` for a threaded comment.
     kind: &'static str,
+    /// Whoever wrote it, ``None`` when the file names nobody.
     author: Option<String>,
+    /// When it was written, ISO 8601 as stored: threads only.
     date: Option<String>,
+    /// The text of the note, or of the first comment of the thread.
     text: String,
+    /// Whether the thread is marked resolved; always ``False`` for a note.
     resolved: bool,
+    /// The replies of a thread, by date.
     replies: Vec<PyReply>,
 }
 

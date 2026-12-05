@@ -104,26 +104,25 @@ impl PyRichRun {
         self.inner.text.clone()
     }
 
-    /// The font parts the run names.
+    /// The font parts the run names; ``color`` is as the file says it (``source`` ``"rgb"``, ``"theme"``..).
     #[getter]
     fn font(&self) -> PyFont {
         PyFont::from(&self.inner.font)
     }
 
-    /// The font family of the run (`family`), or `None`.
+    /// The font family (``2`` for a sans serif font such as Calibri), or ``None``.
     #[getter]
     fn family(&self) -> Option<u32> {
         self.inner.family
     }
 
-    /// The character set of the run (`charset`), or `None`.
+    /// The character set (``1`` for the default one), or ``None``.
     #[getter]
     fn charset(&self) -> Option<u32> {
         self.inner.charset
     }
 
-    /// `"major"`, `"minor"` or `"none"`: the theme font the run follows, or
-    /// `None`.
+    /// The theme font the run follows (``"minor"`` the body font), or ``None``.
     #[getter]
     fn scheme(&self) -> Option<String> {
         self.inner.scheme.clone()

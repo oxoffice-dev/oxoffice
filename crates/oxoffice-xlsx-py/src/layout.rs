@@ -17,11 +17,17 @@ use oxoffice_xlsx::Panes;
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyPanes {
+    /// ``"frozen"`` or ``"split"``.
     kind: &'static str,
+    /// The rows kept in view above the split of a frozen view (0 for none); ``None`` for a split view.
     rows: Option<u32>,
+    /// The columns kept in view left of the split of a frozen view (0 for none); ``None`` for a split view.
     columns: Option<u32>,
+    /// The first cell that scrolls (``"C3"``) of a frozen view; ``None`` for a split view.
     top_left: Option<String>,
+    /// The horizontal position of a split view, in points from the left of the window; ``None`` for a frozen view.
     x: Option<f64>,
+    /// The vertical position of a split view, in points from the top of the window; ``None`` for a frozen view.
     y: Option<f64>,
 }
 

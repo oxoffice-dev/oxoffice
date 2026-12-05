@@ -20,10 +20,15 @@ use pyo3::types::PyDict;
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyDefinedName {
+    /// The name, as written (``"TaxRate"``).
     name: String,
+    /// The sheet the name belongs to, ``None`` for a workbook name.
     scope: Option<String>,
+    /// What it refers to, as Excel displays it.
     refers_to: String,
+    /// Whether Excel keeps the name out of its Name Manager list.
     hidden: bool,
+    /// The comment on the name, ``None`` when it has none.
     comment: Option<String>,
 }
 
@@ -57,8 +62,11 @@ impl From<&DefinedName> for PyDefinedName {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyTableColumn {
+    /// The header text of the column.
     name: String,
+    /// The formula every cell of the column holds (a calculated column), as stored.
     formula: Option<String>,
+    /// What the totals row shows: ``sum``, ``average``, ``count``...
     total: Option<String>,
 }
 
@@ -80,12 +88,19 @@ impl PyTableColumn {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyTable {
+    /// The name of the table (``"Orders"``).
     name: String,
+    /// The name of the sheet that holds the table.
     sheet: String,
+    /// The cells, header and totals row included: ``"A4:F17"``.
     range: String,
+    /// Whether the table has a header row.
     header_row: bool,
+    /// Whether the table has a totals row.
     totals_row: bool,
+    /// The table style (``"TableStyleMedium2"``), ``None`` for none.
     style: Option<String>,
+    /// The columns, as ``TableColumn``, left to right.
     columns: Vec<PyTableColumn>,
 }
 
@@ -129,20 +144,34 @@ impl From<&Table> for PyTable {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyValidation {
+    /// The cells the rule covers, as the file writes them (``"B2:B10"``).
     range: String,
+    /// The kind of rule: ``"any"``, ``"whole"``, ``"decimal"``, ``"list"``, ``"date"``, ``"time"``, ``"textLength"`` or ``"custom"``.
     #[pyo3(name = "type")]
     kind: &'static str,
+    /// The comparison (``"between"``, ``"greaterThan"``...) for the kinds that compare.
     operator: &'static str,
+    /// The first bound, the list (``"a,b,c"``) or a formula after ``=``.
     value: String,
+    /// The second bound of a ``between`` or ``notBetween`` rule, else ``None``.
     value2: Option<String>,
+    /// Whether an empty cell is accepted.
     allow_blank: bool,
+    /// Whether a list shows its in-cell dropdown.
     dropdown: bool,
+    /// Whether the input message shows when the cell is selected.
     show_input: bool,
+    /// Whether the error alert shows when a value is refused.
     show_error: bool,
+    /// ``"stop"``, ``"warning"`` or ``"information"``: what the error alert allows.
     error_style: &'static str,
+    /// The title of the input message, ``None`` when unset.
     input_title: Option<String>,
+    /// The text of the input message, ``None`` when unset.
     input_message: Option<String>,
+    /// The title of the error alert, ``None`` when unset.
     error_title: Option<String>,
+    /// The text of the error alert, ``None`` when unset.
     error_message: Option<String>,
 }
 
@@ -185,26 +214,47 @@ impl From<&Validation> for PyValidation {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyConditionalFormat {
+    /// The cells the rule covers, as the file writes them (``"B2:B10"``, ``"B2:B4 B8:B10"``).
     range: String,
+    /// The order rules apply in: lower first, unique in the sheet.
     priority: u32,
+    /// Whether the rules after this one do not format a cell where this one holds (Excel's "Stop If True").
     stop_if_true: bool,
+    /// The kind of rule, as ``add_conditional_format`` takes it: ``"cellIs"``, ``"expression"``, ``"containsText"``, ``"top10"``, ``"colorScale"``...
     rule: String,
+    /// The comparison of a ``cellIs`` rule (``"greaterThan"``, ``"between"``...), else ``None``.
     operator: Option<&'static str>,
+    /// The value a ``cellIs`` rule compares with (a bound of ``between``), else ``None``.
     value: Option<String>,
+    /// The second bound of a ``between`` or ``notBetween`` rule, else ``None``.
     value2: Option<String>,
+    /// The formula of an ``expression`` rule, relative to the top-left cell of the range, else ``None``.
     formula: Option<String>,
+    /// The text a ``containsText``, ``notContainsText``, ``beginsWith`` or ``endsWith`` rule looks for, else ``None``.
     text: Option<String>,
+    /// How many cells a ``top10`` rule marks (a percent of them with ``percent``), else ``None``.
     rank: Option<u32>,
+    /// Whether ``rank`` of a ``top10`` rule is a percent of the cells; ``None`` for another rule.
     percent: Option<bool>,
+    /// Whether a ``top10`` rule marks the lowest cells rather than the highest; ``None`` for another rule.
     bottom: Option<bool>,
+    /// Whether an ``aboveAverage`` rule marks the cells below the average; ``None`` for another rule.
     below: Option<bool>,
+    /// Whether an ``aboveAverage`` rule also marks the cells equal to the average; ``None`` for another rule.
     equal: Option<bool>,
+    /// The colours of a ``colorScale``, ``RRGGBB``, lowest first; ``None`` for another rule.
     colors: Option<Vec<String>>,
+    /// The colour of a ``dataBar``, ``RRGGBB``; ``None`` for another rule.
     color: Option<String>,
+    /// The icon set of an ``iconSet`` rule (``"3Arrows"``), else ``None``.
     icons: Option<String>,
+    /// The values a colour scale, data bar or icon set is anchored on, as text, each of ``threshold_type``; ``None`` for another rule.
     thresholds: Option<Vec<String>>,
+    /// How ``thresholds`` read: ``"percent"``, ``"num"``, ``"percentile"`` or ``"formula"``; ``None`` for a rule without thresholds.
     threshold_type: Option<String>,
+    /// Whether an icon set shows its icons in reverse order; ``None`` for another rule.
     reverse: Option<bool>,
+    /// Whether a data bar or an icon set also shows the cell's value; ``None`` for another rule.
     show_value: Option<bool>,
     style: Vec<(String, StyleValue)>,
 }
@@ -230,8 +280,9 @@ impl<'py> IntoPyObject<'py> for StyleValue {
 
 #[pymethods]
 impl PyConditionalFormat {
-    /// What the rule changes, `{"bold": True, "fill": "FFC7CE"}`: only the
-    /// parts it sets, under the names `add_conditional_format` takes.
+    /// What the rule changes: only the parts it sets, under the names ``add_conditional_format`` takes (the font
+    /// effects and colour, ``fill``, ``number_format`` and the sides of the border, ``border_bottom`` with
+    /// ``border_bottom_color``...), so that ``add_conditional_format(range, rule, **cf.style)`` writes the rule again.
     #[getter]
     fn style<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(py);
