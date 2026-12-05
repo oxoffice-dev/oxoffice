@@ -435,10 +435,18 @@ impl OpcPackage {
 impl OpcPackage {
     /// Open an OPC package from a file path.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        // Read whole, so a path that opens but does not read (a directory)
-        // is named as a missing file is.
-        let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
-        Self::from_reader(std::io::Cursor::new(bytes))
+        let file = std::fs::File::open(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
+        // A directory opens but does not read: name it as a missing file is.
+        if file
+            .metadata()
+            .map_err(OpcError::at(path.as_ref()))?
+            .is_dir()
+        {
+            return Err(OpcError::at(path.as_ref())(std::io::Error::other(
+                "Is a directory",
+            )));
+        }
+        Self::from_reader(file)
     }
 
     /// Open an OPC package from a file path, with the source a save over
