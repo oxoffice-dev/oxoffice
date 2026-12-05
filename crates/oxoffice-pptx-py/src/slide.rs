@@ -355,7 +355,8 @@ impl PySlideLayoutCollection {
         Ok(result)
     }
 
-    /// Removes an unused layout only after the complete inbound graph is checked.
+    /// Removes ``layout`` from the presentation. Raises ``PptxError`` when a slide or anything else still uses it, and
+    /// ``ValueError`` when it belongs to another presentation.
     fn remove(&self, py: Python<'_>, layout: &Bound<'_, PyAny>) -> PyResult<()> {
         self.len(py)?;
         let layout = layout.extract::<PyRef<'_, PySlideLayout>>()?;
@@ -1495,7 +1496,9 @@ impl PySlideCollection {
         Ok(result)
     }
 
-    /// Inserts a new slide at a final zero-based position, including append.
+    /// Adds a slide built on ``layout`` so that it ends up at the zero-based index ``position``; the current slide
+    /// count appends it. Raises ``PptxError`` when ``position`` is past the end, and
+    /// ``ValueError`` when ``layout`` belongs to another presentation.
     fn add_slide_at(
         &self,
         py: Python<'_>,

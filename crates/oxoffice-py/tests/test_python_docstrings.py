@@ -37,6 +37,8 @@ def test_a_raw_identifier_is_read_as_the_name_python_sees(tmp_path):
         '#[pyclass(name = "Thing")]\n'
         "pub struct PyThing {\n"
         "    r#type: u8,\n"
+        "    #[pyo3(get)]\n"
+        "    r#state: u8,\n"
         "}\n"
         "\n"
         "#[pymethods]\n"
@@ -58,3 +60,11 @@ def test_a_raw_identifier_is_read_as_the_name_python_sees(tmp_path):
     members, _ = module.rust_items("raw")
     assert ("Thing", "kind") in members
     assert ("Thing", "type") in members
+    assert ("Thing", "state") in members
+
+
+@pytest.mark.parametrize("fmt", CHECKED)
+def test_a_class_only_the_native_module_exports_is_checked_too(fmt):
+    module = tool()
+    declared = {name for name in module.native_classes(fmt) if not name.startswith("_")}
+    assert declared <= set(module.runtime_classes(fmt)), "a class of _native.pyi is not walked"

@@ -974,7 +974,9 @@ impl PyCell {
         )
     }
 
-    /// Direct a:tcPr anchor, independent of TextFrame a:bodyPr.
+    /// How the text sits in the cell, as an ``MSO_VERTICAL_ANCHOR`` member, or ``None`` when the cell sets none and
+    /// the table style decides. It is the cell's own setting, not the ``vertical_anchor`` of its ``text_frame``.
+    /// Assign a member, or ``None`` to remove the cell's setting.
     #[getter]
     fn vertical_anchor(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.read(py, |cell| cell.vertical_anchor())?

@@ -748,7 +748,8 @@ impl PyFillFormat {
             },
         )
     }
-    /// The background colour of a pattern fill.
+    /// The ``ColorFormat`` of the background of a pattern fill. Raises ``TypeError`` on any other fill: set
+    /// ``patterned()`` first.
     #[getter]
     fn back_color(&self, py: Python<'_>) -> PyResult<Py<PyColorFormat>> {
         let fill = self.fill(py)?;
@@ -800,7 +801,8 @@ impl PyFillFormat {
     }
 
     /// The angle of a linear gradient in degrees, counter-clockwise from the positive x axis as python-pptx reports
-    /// it, in ``0.0 <= angle < 360.0``.
+    /// it, in ``0.0 <= angle < 360.0``. Raises ``TypeError`` on a fill that is not a gradient, and ``ValueError`` on a
+    /// gradient that is not linear.
     #[getter]
     fn gradient_angle(&self, py: Python<'_>) -> PyResult<f64> {
         match self.gradient_fill(py)?.geometry {
@@ -883,7 +885,8 @@ impl PyFillFormat {
         })
     }
 
-    /// The stops of a gradient fill, in document order.
+    /// The stops of a gradient fill, as a ``GradientStops`` in document order. Raises ``TypeError`` on a fill that is
+    /// not a gradient.
     #[getter]
     fn gradient_stops(&self, py: Python<'_>) -> PyResult<Py<PyGradientStops>> {
         self.stop_tokens(py)?;
@@ -2112,8 +2115,8 @@ impl PyShadowFormat {
         })
     }
 
-    /// The blur radius of the shadow, as a ``Length`` (EMU; ``.pt``), ``0`` when not set. Assign an ``int`` (EMU) or
-    /// a ``Length``.
+    /// The blur radius of the shadow, as a ``Length`` (EMU; ``.pt``). ``None`` when the shape has no outer shadow of
+    /// its own, ``0`` when it has one that sets no blur. Assign an ``int`` (EMU) or a ``Length``.
     #[getter]
     fn blur_radius(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let blur = self.read_shadow(py, |shadow| shadow.blur_radius.unwrap_or(0))?;
@@ -2128,8 +2131,8 @@ impl PyShadowFormat {
         self.edit(py, |shadow| shadow.blur_radius = Some(value))
     }
 
-    /// How far the shadow is from the shape, as a ``Length`` (EMU; ``.pt``), ``0`` when not set. Assign an ``int``
-    /// (EMU) or a ``Length``.
+    /// How far the shadow is from the shape, as a ``Length`` (EMU; ``.pt``). ``None`` when the shape has no outer
+    /// shadow of its own, ``0`` when it has one that sets no distance. Assign an ``int`` (EMU) or a ``Length``.
     #[getter]
     fn distance(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let distance = self.read_shadow(py, |shadow| shadow.distance.unwrap_or(0))?;

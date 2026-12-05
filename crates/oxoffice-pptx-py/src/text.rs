@@ -453,7 +453,11 @@ impl PyTextFrame {
         Ok(())
     }
 
-    /// Formats one checked owner without changing text topology.
+    /// Sets one whole-point font size on all the text of the frame: the largest size up to ``max_size`` (1 to 4000,
+    /// 18 by default) at which the text fits the shape, measured as the renderer draws it. ``font_family`` also sets the
+    /// typeface. ``fonts``, ``font_dir`` and ``font_dirs`` give the font files to measure with. Returns an
+    /// ``AutofitUpdate`` that tells whether the file changed; an empty frame is left as it is. Raises ``PptxError``
+    /// when the text does not fit even at 1 pt, or when the frame cannot be fitted.
     #[pyo3(signature=(font_family=None,max_size=18,*,fonts=None,font_dir=None,font_dirs=None))]
     fn fit_text<'py>(
         &self,

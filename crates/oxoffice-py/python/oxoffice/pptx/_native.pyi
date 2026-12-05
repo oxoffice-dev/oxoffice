@@ -883,29 +883,44 @@ class Presentation:
 
 @_final
 class SlideLayout:
+    """A slide layout: the template a slide is built from, with its own shapes and placeholders."""
+
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The layout's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace)."""
     def __new__(cls, *, _private: _Never) -> SlideLayout: ...
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The name of the layout (``cSld name``), or ``None``. Assign a ``str`` or ``None``."""
     @name.setter
     def name(self, value: str | None) -> None: ...
     @property
-    def slide_master(self) -> SlideMaster: ...
+    def slide_master(self) -> SlideMaster:
+        """The ``SlideMaster`` the layout belongs to."""
     @property
-    def used_by_slides(self) -> tuple[Slide, ...]: ...
+    def used_by_slides(self) -> tuple[Slide, ...]:
+        """The slides that use this layout, as a tuple of ``Slide``."""
     @property
-    def shapes(self) -> ShapeCollection: ...
+    def shapes(self) -> ShapeCollection:
+        """All the shapes of the layout, as a ``ShapeCollection``."""
     @property
-    def placeholders(self) -> PlaceholderCollection: ...
+    def placeholders(self) -> PlaceholderCollection:
+        """The placeholders of the layout, as a ``PlaceholderCollection``."""
     @property
-    def background(self) -> Background: ...
+    def background(self) -> Background:
+        """The ``Background`` of the layout, which its slides inherit when they follow it."""
     @property
-    def show_master_shapes(self) -> bool | None: ...
+    def show_master_shapes(self) -> bool | None:
+        """Whether the shapes of the master show on slides of this layout (``showMasterSp``); ``None`` when the file does
+        not say, which PowerPoint reads as ``True``. Assign ``True``, ``False`` or ``None``.
+        """
     @show_master_shapes.setter
     def show_master_shapes(self, value: bool | None) -> None: ...
     @property
-    def follow_master_background(self) -> bool: ...
+    def follow_master_background(self) -> bool:
+        """Whether the layout takes the background of its master, which is so when it has none of its own. Assigning
+        ``True`` removes the layout's own background.
+        """
     @follow_master_background.setter
     def follow_master_background(self, value: bool) -> None: ...
     def __eq__(self, other: object, /) -> bool: ...
@@ -913,6 +928,8 @@ class SlideLayout:
 
 @_final
 class SlideLayoutCollection:
+    """The slide layouts of a slide master."""
+
     def __new__(cls, *, _private: _Never) -> SlideLayoutCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -920,43 +937,74 @@ class SlideLayoutCollection:
     @_overload
     def __getitem__(self, key: slice, /) -> list[SlideLayout]: ...
     def __iter__(self) -> _Iterator[SlideLayout]: ...
-    def index(self, slide_layout: SlideLayout) -> int: ...
-    def duplicate(self, layout: SlideLayout) -> SlideLayout: ...
-    def remove(self, layout: SlideLayout) -> None: ...
+    def index(self, slide_layout: SlideLayout) -> int:
+        """Returns the zero-based index of a layout of this presentation."""
+    def duplicate(self, layout: SlideLayout) -> SlideLayout:
+        """Duplicates one layout into a fresh part owned by the same master."""
+    def remove(self, layout: SlideLayout) -> None:
+        """Removes ``layout`` from the presentation. Raises ``PptxError`` when a slide or anything else still uses it, and
+        ``ValueError`` when it belongs to another presentation.
+        """
 
 
 @_final
 class Slide:
+    """One slide of a presentation: its shapes, placeholders, notes, comments, background, transition and layout."""
+
     @property
-    def slide_id(self) -> int: ...
+    def slide_id(self) -> int:
+        """The id of the slide (``p:sldId``), stable when slides are moved. It is not its position: use
+        ``slides.index(slide)``.
+        """
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The slide's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace)."""
     @property
-    def media(self) -> tuple[MediaInfo, ...]: ...
-    def extract_media(self, shape_id: int) -> bytes | None: ...
-    def replace_media(self, shape_id: int, media_file: _ImageFile, mime_type: str | None = None) -> None: ...
-    def remove_media(self, shape_id: int) -> None: ...
+    def media(self) -> tuple[MediaInfo, ...]:
+        """The audio and video of the slide in draw order, as a tuple of ``MediaInfo``."""
+    def extract_media(self, shape_id: int) -> bytes | None:
+        """The bytes of the embedded media of the shape ``shape_id``, or ``None`` when the media is linked."""
+    def replace_media(self, shape_id: int, media_file: _ImageFile, mime_type: str | None = None) -> None:
+        """Replaces the media of the shape ``shape_id`` with ``media_file`` (a path, ``bytes`` or a binary stream),
+        keeping the shape, its poster and its timing. ``mime_type`` is read from the file name when not given.
+        """
+    def remove_media(self, shape_id: int) -> None:
+        """Removes the media shape ``shape_id`` and the parts only it used."""
     @property
-    def transition(self) -> SlideTransition: ...
+    def transition(self) -> SlideTransition:
+        """The ``SlideTransition`` of the slide."""
     @property
-    def header_footer(self) -> HeaderFooter: ...
+    def header_footer(self) -> HeaderFooter:
+        """The ``HeaderFooter`` of the slide: its slide number, footer and date."""
     def __new__(cls, *, _private: _Never) -> Slide: ...
     def __eq__(self, other: object, /) -> bool: ...
     __hash__: _ClassVar[None]  # type: ignore[assignment]
     @property
-    def show_master_shapes(self) -> bool | None: ...
+    def show_master_shapes(self) -> bool | None:
+        """Whether the shapes of the layout and master show on the slide (``showMasterSp``); ``None`` when the file does
+        not say, which PowerPoint reads as ``True``. Assign ``True``, ``False`` or ``None``.
+        """
     @show_master_shapes.setter
     def show_master_shapes(self, value: bool | None) -> None: ...
     @property
-    def shapes(self) -> ShapeCollection: ...
+    def shapes(self) -> ShapeCollection:
+        """All the shapes of the slide, as a ``ShapeCollection``."""
     @property
-    def placeholders(self) -> PlaceholderCollection: ...
+    def placeholders(self) -> PlaceholderCollection:
+        """The placeholders of the slide, as a ``PlaceholderCollection``."""
     @property
-    def has_notes_slide(self) -> bool: ...
+    def has_notes_slide(self) -> bool:
+        """Whether the slide has speaker notes. Unlike ``notes_slide`` it does not create them."""
     @property
-    def notes_slide(self) -> NotesSlide: ...
+    def notes_slide(self) -> NotesSlide:
+        """The ``NotesSlide`` of the slide. Reading it creates an empty notes slide when the slide has none; test
+        ``has_notes_slide`` first to avoid that.
+        """
     @property
-    def notes_text(self) -> str | None: ...
+    def notes_text(self) -> str | None:
+        """The speaker notes as text, or ``None`` when the slide has no notes slide. Assign a ``str`` to replace the
+        notes, creating the notes slide when needed.
+        """
     @notes_text.setter
     def notes_text(self, value: str) -> None: ...
     def try_replace_text(
@@ -966,30 +1014,52 @@ class Slide:
         *,
         expect: int | None = None,
         notes: bool = True,
-    ) -> int: ...
+    ) -> int:
+        """Replaces literal text on this slide, and in its speaker notes when ``notes`` is true, and returns the count.
+
+        The contract is ``Presentation.try_replace_text`` restricted to this slide: with ``expect``, a count that
+        differs raises and leaves the presentation and its revision as they were, and the revision advances once only
+        when something was replaced. The native call works on a copy of this slide alone.
+        """
     @property
-    def slide_layout(self) -> SlideLayout: ...
+    def slide_layout(self) -> SlideLayout:
+        """The ``SlideLayout`` the slide uses. Assign a layout of this presentation to move the slide to it; placeholders
+        the new layout does not place keep the geometry they inherited.
+        """
     @slide_layout.setter
     def slide_layout(self, value: SlideLayout) -> None: ...
     @property
-    def hidden(self) -> bool: ...
+    def hidden(self) -> bool:
+        """Whether the slide is hidden in the slide show. Assignable."""
     @hidden.setter
     def hidden(self, value: bool) -> None: ...
     @property
-    def background(self) -> Background: ...
+    def background(self) -> Background:
+        """The ``Background`` of the slide."""
     @property
-    def follow_master_background(self) -> bool: ...
+    def follow_master_background(self) -> bool:
+        """Whether the slide inherits its background from its layout and master."""
     @follow_master_background.setter
     def follow_master_background(self, value: bool) -> None: ...
     @property
-    def classic_comments(self) -> tuple[ClassicComment, ...]: ...
+    def classic_comments(self) -> tuple[ClassicComment, ...]:
+        """The classic comments of the slide (PowerPoint 2007 to 2019, Google Slides), read only, as a tuple of
+        ``ClassicComment``.
+        """
     @property
-    def comments(self) -> tuple[Comment, ...]: ...
+    def comments(self) -> tuple[Comment, ...]:
+        """The modern comments of the slide, oldest first, as a tuple of ``Comment`` with their replies."""
     def add_comment(
         self, *, id: str, author_id: str, created: str, text: str,
         shape_id: int | None = None, text_start: int | None = None,
         text_length: int | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Adds a modern comment, with the ``id``, ``author_id`` (an author added with
+        ``presentation.add_comment_author``), ``created`` (the string to write, an ISO 8601 date and time) and
+        ``text`` you give. ``shape_id`` anchors it to a shape and, with both ``text_start`` and ``text_length``
+        (characters), to a range of its text; ``text_start`` and ``text_length`` need each other and ``shape_id``,
+        else ``ValueError``.
+        """
     def reply_to_comment(
         self,
         comment_id: str,
@@ -998,11 +1068,20 @@ class Slide:
         author_id: str,
         created: str,
         text: str,
-    ) -> None: ...
-    def resolve_comment(self, comment_id: str) -> None: ...
-    def remove_comment(self, comment_id: str) -> None: ...
-    def move_comment(self, from_: int, to: int) -> None: ...
-    def move_reply(self, comment_id: str, from_: int, to: int) -> None: ...
+    ) -> None:
+        """Adds a reply to the comment ``comment_id``, with the ``id``, ``author_id``, ``created`` and ``text`` you give.
+        An unknown comment id raises.
+        """
+    def resolve_comment(self, comment_id: str) -> None:
+        """Marks one comment thread resolved. A reply id is an unknown id."""
+    def remove_comment(self, comment_id: str) -> None:
+        """Removes one comment thread with its replies, or one reply."""
+    def move_comment(self, from_: int, to: int) -> None:
+        """Moves the comment at position ``from_`` to position ``to`` (zero-based) among the comments of the slide."""
+    def move_reply(self, comment_id: str, from_: int, to: int) -> None:
+        """Moves the reply at position ``from_`` of the comment ``comment_id`` to position ``to`` (zero-based) among its
+        replies.
+        """
 
 
 @_final
@@ -1029,6 +1108,8 @@ class NotesTextFrame:
 
 @_final
 class SlideCollection:
+    """The slides of a presentation, in order, indexed from zero."""
+
     def __new__(cls, *, _private: _Never) -> SlideCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -1036,33 +1117,66 @@ class SlideCollection:
     @_overload
     def __getitem__(self, key: slice, /) -> list[Slide]: ...
     def __iter__(self) -> _Iterator[Slide]: ...
-    def add_slide(self, layout: SlideLayout) -> Slide: ...
-    def add_slide_at(self, layout: SlideLayout, position: int) -> Slide: ...
+    def add_slide(self, layout: SlideLayout) -> Slide:
+        """Appends a slide that uses ``layout`` (a layout of this presentation, else ``ValueError``), with the
+        placeholders of the layout, and returns it as a ``Slide``.
+        """
+    def add_slide_at(self, layout: SlideLayout, position: int) -> Slide:
+        """Adds a slide built on ``layout`` so that it ends up at the zero-based index ``position``; the current slide
+        count appends it. Raises ``PptxError`` when ``position`` is past the end, and
+        ``ValueError`` when ``layout`` belongs to another presentation.
+        """
     def import_slide(
         self, slide: Slide, layout: SlideLayout | None = None, index: int | None = None,
         *, keep_source_formatting: bool = False,
-    ) -> Slide: ...
+    ) -> Slide:
+        """Imports one slide, appending by default, with optional source formatting. With it, notes text in East Asian or
+        complex scripts takes this deck's script fonts where the source theme leaves them automatic.
+        """
     def import_slide_with_diagnostics(
         self, slide: Slide, layout: SlideLayout | None = None, index: int | None = None,
         *, keep_source_formatting: bool = False,
-    ) -> tuple[Slide, tuple[str, ...]]: ...
+    ) -> tuple[Slide, tuple[str, ...]]:
+        """Imports one slide and returns every dropped-jump diagnostic. With keep_source_formatting, notes text in East
+        Asian or complex scripts takes this deck's script fonts where the source theme leaves them automatic.
+        """
     def import_slides(
         self, source: Presentation, indexes: _Sequence[int] | None = None,
         *, layout: SlideLayout | None = None, index: int | None = None,
         keep_source_formatting: bool = False, keep_sections: bool = False,
         slide_map: _Sequence[tuple[int, int]] | None = None,
-    ) -> tuple[tuple[Slide, ...], tuple[str, ...]]: ...
-    def remove(self, slide: Slide) -> None: ...
-    def duplicate(self, slide: Slide) -> Slide: ...
-    def index(self, slide: Slide) -> int: ...
-    def move(self, from_: int, to: int) -> None: ...
+    ) -> tuple[tuple[Slide, ...], tuple[str, ...]]:
+        """Imports selected source indexes in caller order, or all source slides. Slide maps contain source and existing
+        destination indexes before insertion. With keep_source_formatting, notes text in East Asian or complex scripts
+        takes this deck's script fonts where the source theme leaves them automatic.
+        Imports slides of the presentation ``source``: the zero-based ``indexes`` in the order given (negative counts
+        from the end), or all of them, copied to consecutive positions from ``index`` (the end by default). Each copy
+        takes ``layout`` when given, else the first layout of this deck named like its source layout;
+        ``keep_source_formatting=True`` relates it to a copy of its source layout and master instead.
+        ``keep_sections`` brings the source sections, and ``slide_map`` lists ``(source, destination)`` index pairs so
+        that a jump to a slide not imported still points at a slide of this deck. Returns ``(slides, diagnostics)``:
+        the new ``Slide`` objects and one message for each jump that could not be kept.
+        """
+    def remove(self, slide: Slide) -> None:
+        """Removes one slide of this presentation with its notes and owned media."""
+    def duplicate(self, slide: Slide) -> Slide:
+        """Duplicates one slide of this presentation with its notes, modern comments and legacy comments right after the
+        source, and returns the new slide.
+        """
+    def index(self, slide: Slide) -> int:
+        """Returns the live zero-based position of one slide of this presentation."""
+    def move(self, from_: int, to: int) -> None:
+        """Moves the slide at ``from_`` so that it ends up at index ``to``."""
 
 
 @_final
 class Background:
+    """The background of one slide, like python-pptx ``_Background``."""
+
     def __new__(cls, *, _private: _Never) -> Background: ...
     @property
-    def fill(self) -> FillFormat: ...
+    def fill(self) -> FillFormat:
+        """The slide's own background fill. Reading it never changes the slide."""
 
 
 @_final
@@ -1316,8 +1430,19 @@ class Shape:
 
 @_final
 class ShapeCollection:
-    def add_chart(self, chart_type: int, left: int, top: int, width: int, height: int, chart_data: object) -> Shape: ...
-    def add_movie(self, movie_file: _ImageFile, left: int, top: int, width: int, height: int, poster_frame_image: _ImageFile | None = None, mime_type: str | None = None) -> Shape: ...
+    """The shapes of a slide, layout, master or group, in z-order, back to front."""
+
+    def add_chart(self, chart_type: int, left: int, top: int, width: int, height: int, chart_data: object) -> Shape:
+        """Adds a chart of ``chart_type`` (an ``XL_CHART_TYPE`` integer) at ``left``, ``top`` with the size ``width`` by
+        ``height`` (``int`` EMU or ``Length``), filled with ``chart_data`` (``CategoryChartData`` or ``XyChartData``),
+        and returns its ``Shape``. Only on a slide's own shapes, not in a group; an unsupported chart type raises
+        ``ValueError``.
+        """
+    def add_movie(self, movie_file: _ImageFile, left: int, top: int, width: int, height: int, poster_frame_image: _ImageFile | None = None, mime_type: str | None = None) -> Shape:
+        """Adds a video, or an audio clip for an ``audio/`` type, played on click, with ``poster_frame_image`` shown
+        until it plays, as python-pptx ``add_movie`` does. Without a poster a black frame shows. ``mime_type``
+        defaults to the one the file extension names.
+        """
     def __new__(cls, *, _private: _Never) -> ShapeCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -1325,15 +1450,27 @@ class ShapeCollection:
     @_overload
     def __getitem__(self, key: slice, /) -> list[Shape]: ...
     def __iter__(self) -> _Iterator[Shape]: ...
-    def walk(self) -> list[tuple[int, Shape]]: ...
+    def walk(self) -> list[tuple[int, Shape]]:
+        """Every shape of this collection and of the groups below it, depth first in z-order, a group before its
+        children, as ``(depth, shape)`` pairs: depth 0 for the shapes of this collection. An alternate-content block
+        is listed but not entered, since its fallback members cannot be edited; its own ``.shapes`` reads them.
+        """
     @property
-    def title(self) -> Shape | None: ...
+    def title(self) -> Shape | None:
+        """The title placeholder of the slide (``title`` or ``ctrTitle``), or ``None`` when there is none."""
     @property
-    def placeholders(self) -> PlaceholderCollection: ...
-    def add_textbox(self, left: int, top: int, width: int, height: int) -> Shape: ...
+    def placeholders(self) -> PlaceholderCollection:
+        """The placeholders of the slide, as a ``PlaceholderCollection``."""
+    def add_textbox(self, left: int, top: int, width: int, height: int) -> Shape:
+        """Adds an empty text box at ``left``, ``top`` with the size ``width`` by ``height`` (``int`` EMU or ``Length``)
+        and returns its ``Shape``.
+        """
     def add_shape(
         self, shape_type: _MSO_SHAPE | str, left: int, top: int, width: int, height: int
-    ) -> Shape: ...
+    ) -> Shape:
+        """Adds an auto shape of the preset ``shape_type`` (an ``MSO_SHAPE`` member or its name) at ``left``, ``top``
+        with the size ``width`` by ``height`` (``int`` EMU or ``Length``) and returns its ``Shape``.
+        """
     def add_connector(
         self,
         connector_type: _MSO_CONNECTOR_TYPE,
@@ -1341,11 +1478,19 @@ class ShapeCollection:
         begin_y: int,
         end_x: int,
         end_y: int,
-    ) -> Shape: ...
-    def add_group_shape(self) -> Shape: ...
+    ) -> Shape:
+        """Adds a connector of ``connector_type`` (``MSO_CONNECTOR.STRAIGHT``, ``ELBOW`` or ``CURVE``, else
+        ``ValueError``) from ``(begin_x, begin_y)`` to ``(end_x, end_y)`` (``int`` EMU or ``Length``) and returns its
+        ``Shape``.
+        """
+    def add_group_shape(self) -> Shape:
+        """Appends an empty group, which its own ``shapes`` collection populates."""
     def add_table(
         self, rows: int, cols: int, left: int, top: int, width: int, height: int
-    ) -> Shape: ...
+    ) -> Shape:
+        """Adds a table of ``rows`` by ``cols`` at ``left``, ``top`` with the size ``width`` by ``height`` (``int`` EMU
+        or ``Length``) and returns the graphic frame ``Shape`` that holds it (``shape.table``).
+        """
     def add_picture(
         self,
         image_file: _ImageFile,
@@ -1353,17 +1498,45 @@ class ShapeCollection:
         top: int,
         width: int | None = None,
         height: int | None = None,
-    ) -> Shape: ...
-    def group(self, shapes: _Iterable[Shape]) -> Shape: ...
-    def align(self, shapes: _Iterable[Shape], alignment: _Literal["left", "center", "right", "top", "middle", "bottom"], reference: _Literal["selection", "slide"] | None = None, *, relative_to: _Literal["selection", "slide"] | None = None) -> None: ...
-    def distribute(self, shapes: _Iterable[Shape], direction: _Literal["horizontal", "vertical"], reference: _Literal["selection", "slide"] | None = None, *, relative_to: _Literal["selection", "slide"] | None = None) -> None: ...
-    def duplicate(self, shape: Shape, *, offset: tuple[int, int] | None = None, index: int | None = None, target: Slide | None = None) -> Shape: ...
-    def remove(self, shape: Shape) -> None: ...
-    def move(self, from_: int, to: int) -> None: ...
+    ) -> Shape:
+        """Adds the picture ``image_file`` (a path, ``bytes`` or a binary stream) at ``left``, ``top`` and returns its
+        ``Shape``. Give ``width`` and ``height`` (``int`` EMU or ``Length``), or one of them to keep the aspect ratio,
+        or neither for the native size at 72 dpi. An unrecognised image raises.
+        """
+    def group(self, shapes: _Iterable[Shape]) -> Shape:
+        """Groups the ``shapes`` of this collection into one group, put at the z-order place of the first one, and
+        returns it as a ``Shape``. The shapes must be next to each other, none a placeholder and each with its own
+        position and size, else the call raises and changes nothing. Shape ids do not change.
+        """
+    def align(self, shapes: _Iterable[Shape], alignment: _Literal["left", "center", "right", "top", "middle", "bottom"], reference: _Literal["selection", "slide"] | None = None, *, relative_to: _Literal["selection", "slide"] | None = None) -> None:
+        """Lines up the ``shapes`` on one edge or centre line, as PowerPoint's Align does: ``alignment`` is ``"left"``,
+        ``"center"``, ``"right"``, ``"top"``, ``"middle"`` or ``"bottom"``. ``reference`` (or its alias
+        ``relative_to``) is ``"selection"`` (the box around the shapes, the default) or ``"slide"``. Rotated and
+        flipped shapes line up by what is drawn.
+        """
+    def distribute(self, shapes: _Iterable[Shape], direction: _Literal["horizontal", "vertical"], reference: _Literal["selection", "slide"] | None = None, *, relative_to: _Literal["selection", "slide"] | None = None) -> None:
+        """Spaces the ``shapes`` evenly, as PowerPoint's Distribute does: ``direction`` is ``"horizontal"`` or
+        ``"vertical"``. Relative to the selection (the default) the first and last stay and the others move, which
+        needs three shapes; relative to ``"slide"`` the first starts at the slide edge and the last ends at the other.
+        ``reference`` and its alias ``relative_to`` must agree.
+        """
+    def duplicate(self, shape: Shape, *, offset: tuple[int, int] | None = None, index: int | None = None, target: Slide | None = None) -> Shape:
+        """Copies one shape of this collection, as PowerPoint's copy and paste: same name, own ids, charts and diagrams
+        with their own data, a placeholder as a text box that looks the same, no animation.
+
+        The copy goes just above ``shape``, or on top of the slide ``target``; ``index`` gives another z-order index.
+        ``offset`` is ``(x, y)`` lengths to move it by.
+        """
+    def remove(self, shape: Shape) -> None:
+        """Removes one shape of this slide and the package parts only it used."""
+    def move(self, from_: int, to: int) -> None:
+        """Moves the shape at ``from_`` so that it ends up at z-order index ``to``, where later shapes draw on top."""
 
 
 @_final
 class PlaceholderCollection:
+    """The placeholders of a slide, layout or master, in order."""
+
     def __new__(cls, *, _private: _Never) -> PlaceholderCollection: ...
     def __len__(self) -> int: ...
     def __getitem__(self, placeholder_idx: int, /) -> Shape: ...
@@ -1372,17 +1545,27 @@ class PlaceholderCollection:
 
 @_final
 class Image:
+    """A snapshot of the image one picture shows, like python-pptx ``Image``."""
+
     def __new__(cls, *, _private: _Never) -> Image: ...
     @property
-    def blob(self) -> bytes: ...
+    def blob(self) -> bytes:
+        """The bytes of the image file."""
     @property
-    def content_type(self) -> str: ...
+    def content_type(self) -> str:
+        """The MIME type of the image, for example ``"image/png"``."""
     @property
-    def ext(self) -> str: ...
+    def ext(self) -> str:
+        """The file extension without the dot, as python-pptx writes it (``"jpg"`` for JPEG)."""
 
 
 @_final
 class AdjustmentCollection:
+    """The preset adjustments of one shape, like python-pptx ``AdjustmentCollection``.
+
+    Values are normalized so that 1.0 is the raw guide value 100000.
+    """
+
     def __new__(cls, *, _private: _Never) -> AdjustmentCollection: ...
     def __len__(self) -> int: ...
     def __getitem__(self, index: int, /) -> float: ...
@@ -1392,36 +1575,70 @@ class AdjustmentCollection:
 
 @_final
 class FillFormat:
+    """A live view of one shape fill, line fill, or slide background fill."""
+
     def __new__(cls, *, _private: _Never) -> FillFormat: ...
     @property
-    def type(self) -> _MSO_FILL_TYPE | None: ...
-    def solid(self) -> None: ...
-    def background(self) -> None: ...
-    def gradient(self) -> None: ...
-    def patterned(self) -> None: ...
-    def picture(self, image_file: _ImageFile) -> None: ...
+    def type(self) -> _MSO_FILL_TYPE | None:
+        """The kind of fill, as an ``MSO_FILL_TYPE`` member (``SOLID``, ``PATTERNED``, ``GRADIENT``, ``BACKGROUND``,
+        ``PICTURE``), or ``None`` when the fill is inherited.
+        """
+    def solid(self) -> None:
+        """Sets a solid fill, keeping an existing solid fill and its colour."""
+    def background(self) -> None:
+        """Sets an explicit no-fill, so what lies behind shows through."""
+    def gradient(self) -> None:
+        """Sets python-pptx's default linear gradient, accent 1 shaded from top to bottom, keeping an existing gradient
+        as it is.
+        """
+    def patterned(self) -> None:
+        """Sets a pattern fill, five percent black dots on white, keeping an existing pattern fill as it is. PowerPoint,
+        LibreOffice and oxoffice draw the supported pattern presets. Google Slides degrades them.
+        """
+    def picture(self, image_file: _ImageFile) -> None:
+        """Uses a stretched image owned by this shape, cell or slide background."""
     @property
-    def transparency(self) -> float | None: ...
+    def transparency(self) -> float | None:
+        """The transparent fraction of a solid fill, from zero to one."""
     @transparency.setter
     def transparency(self, value: float) -> None: ...
     @property
-    def fore_color(self) -> ColorFormat: ...
+    def fore_color(self) -> ColorFormat:
+        """The ``ColorFormat`` of a solid fill, or of the foreground of a pattern fill. Raises ``TypeError`` on any other
+        fill (none, gradient, picture): set ``solid()`` first.
+        """
     @property
-    def back_color(self) -> ColorFormat: ...
+    def back_color(self) -> ColorFormat:
+        """The ``ColorFormat`` of the background of a pattern fill. Raises ``TypeError`` on any other fill: set
+        ``patterned()`` first.
+        """
     @property
-    def pattern(self) -> _MSO_PATTERN_TYPE | None: ...
+    def pattern(self) -> _MSO_PATTERN_TYPE | None:
+        """The preset of a pattern fill as an ``MSO_PATTERN_TYPE`` member, or ``None`` when the fill names none."""
     @pattern.setter
     def pattern(self, value: int | _MSO_PATTERN_TYPE) -> None: ...
     @property
-    def gradient_angle(self) -> float: ...
+    def gradient_angle(self) -> float:
+        """The angle of a linear gradient in degrees, counter-clockwise from the positive x axis as python-pptx reports
+        it, in ``0.0 <= angle < 360.0``. Raises ``TypeError`` on a fill that is not a gradient, and ``ValueError`` on a
+        gradient that is not linear.
+        """
     @gradient_angle.setter
     def gradient_angle(self, value: float) -> None: ...
     @property
-    def gradient_path(self) -> _Literal["circle", "rect", "shape"] | None: ...
+    def gradient_path(self) -> _Literal["circle", "rect", "shape"] | None:
+        """The shape of a path gradient, ``circle``, ``rect``, or ``shape``, or ``None`` for a linear gradient. Assigning
+        a shape makes the gradient radiate from the centre, and ``None`` makes it linear, left to right. PowerPoint
+        and LibreOffice draw a path gradient, Google Slides degrades it, and oxoffice's own renderer draws supported
+        path gradients.
+        """
     @gradient_path.setter
     def gradient_path(self, value: _Literal["circle", "rect", "shape"] | None) -> None: ...
     @property
-    def gradient_stops(self) -> GradientStops: ...
+    def gradient_stops(self) -> GradientStops:
+        """The stops of a gradient fill, as a ``GradientStops`` in document order. Raises ``TypeError`` on a fill that is
+        not a gradient.
+        """
 
 
 @_final
@@ -1458,57 +1675,98 @@ class GradientStop:
 
 @_final
 class LineFormat:
+    """A live view of the outline of one shape, picture, or connector, or of one table cell border."""
+
     def __new__(cls, *, _private: _Never) -> LineFormat: ...
     @property
-    def color(self) -> ColorFormat: ...
+    def color(self) -> ColorFormat:
+        """Returns the line colour. Setting its ``rgb`` makes the line fill solid."""
     @property
-    def fill(self) -> FillFormat: ...
+    def fill(self) -> FillFormat:
+        """The ``FillFormat`` of the outline."""
     @property
-    def width(self) -> _Length: ...
+    def width(self) -> _Length:
+        """The width of the outline as a ``Length`` (EMU; ``.pt``), ``0`` when not set. Assign an ``int`` (EMU), a
+        ``Length`` or ``None`` (zero), within the range PowerPoint takes, else ``ValueError``.
+        """
     @width.setter
     def width(self, value: int | None) -> None: ...
     @property
-    def dash_style(self) -> _MSO_LINE_DASH_STYLE | None: ...
+    def dash_style(self) -> _MSO_LINE_DASH_STYLE | None:
+        """Returns the preset dash, or ``None`` without one or with a custom dash."""
     @dash_style.setter
     def dash_style(self, value: _MSO_LINE_DASH_STYLE | None) -> None: ...
     @property
-    def head_end(self) -> LineEndFormat: ...
+    def head_end(self) -> LineEndFormat:
+        """Returns the ``a:headEnd``, the end at the first point of the line."""
     @property
-    def tail_end(self) -> LineEndFormat: ...
+    def tail_end(self) -> LineEndFormat:
+        """Returns the ``a:tailEnd``, the end at the last point of the line."""
 
 
 @_final
 class LineEndFormat:
+    """A live view of one end of a line, its ``a:headEnd`` or ``a:tailEnd``.
+
+    Each property is ``None`` when its attribute is absent. Assigning ``None`` removes the attribute, and an end left
+    with no attribute is removed. An ``a:ln`` left empty is kept, as python-pptx keeps it.
+    """
+
     def __new__(cls, *, _private: _Never) -> LineEndFormat: ...
     @property
-    def type(self) -> _MSO_ARROWHEAD_STYLE | None: ...
+    def type(self) -> _MSO_ARROWHEAD_STYLE | None:
+        """The shape of the arrowhead, as an ``MSO_ARROWHEAD_STYLE`` member, or ``None`` when not set. Assign a member or
+        ``None``; ``NONE`` writes ``type="none"``, as PowerPoint scripting does.
+        """
     @type.setter
     def type(self, value: _MSO_ARROWHEAD_STYLE | None) -> None: ...
     @property
-    def width(self) -> _MSO_ARROWHEAD_WIDTH | None: ...
+    def width(self) -> _MSO_ARROWHEAD_WIDTH | None:
+        """The width of the arrowhead, as an ``MSO_ARROWHEAD_WIDTH`` member (``NARROW``, ``MEDIUM``, ``WIDE``), or
+        ``None`` when not set. Assign a member or ``None``.
+        """
     @width.setter
     def width(self, value: _MSO_ARROWHEAD_WIDTH | None) -> None: ...
     @property
-    def length(self) -> _MSO_ARROWHEAD_LENGTH | None: ...
+    def length(self) -> _MSO_ARROWHEAD_LENGTH | None:
+        """The length of the arrowhead, as an ``MSO_ARROWHEAD_LENGTH`` member (``SHORT``, ``MEDIUM``, ``LONG``), or
+        ``None`` when not set. Assign a member or ``None``.
+        """
     @length.setter
     def length(self, value: _MSO_ARROWHEAD_LENGTH | None) -> None: ...
 
 
 @_final
 class ColorFormat:
+    """A live view of the foreground colour of one fill, or of a shadow colour."""
+
     def __new__(cls, *, _private: _Never) -> ColorFormat: ...
     @property
-    def rgb(self) -> _RGBColor | None: ...
+    def rgb(self) -> _RGBColor | None:
+        """The colour as an ``RGBColor``, or ``None`` when it is not an RGB colour (a theme or preset colour: see
+        ``theme_color``). Assigning an ``RGBColor`` makes it one.
+        """
     @rgb.setter
     def rgb(self, value: _RGBColor | tuple[int, int, int] | str | None) -> None: ...
     @property
-    def type(self) -> _MSO_COLOR_TYPE | None: ...
+    def type(self) -> _MSO_COLOR_TYPE | None:
+        """The kind of colour, as an ``MSO_COLOR_TYPE`` member (``RGB``, ``SCHEME``, ``PRESET``, ``SYSTEM``), or ``None``
+        when there is no colour.
+        """
     @property
-    def theme_color(self) -> _MSO_THEME_COLOR: ...
+    def theme_color(self) -> _MSO_THEME_COLOR:
+        """The theme slot of a theme colour, as an ``MSO_THEME_COLOR`` member; ``NOT_THEME_COLOR`` for another kind of
+        colour. Raises ``AttributeError`` when there is no colour yet, and ``NotImplementedError`` for a scheme token
+        it cannot project. Assign a member (or its name) to make it a theme colour.
+        """
     @theme_color.setter
     def theme_color(self, value: str | _MSO_THEME_COLOR | None) -> None: ...
     @property
-    def brightness(self) -> float | None: ...
+    def brightness(self) -> float | None:
+        """The lightening (positive) or darkening (negative) applied to the colour, from -1.0 to 1.0, ``0.0`` for none,
+        ``None`` when there is no colour. Assign a number in that range, else ``ValueError``; a colour it cannot model
+        raises.
+        """
     @brightness.setter
     def brightness(self, value: float) -> None: ...
 
@@ -1518,174 +1776,314 @@ _RectAlignment = _Literal["tl", "t", "tr", "l", "ctr", "r", "bl", "b", "br"]
 
 @_final
 class ShadowFormat:
+    """A live view of the shadow of one shape, picture, connector, or group.
+
+    ``inherit`` is python-pptx's: whether the shape has no ``a:effectLst`` of its own and so takes its theme effect.
+    The other properties read and write the shape's own ``a:outerShdw``. They read ``None`` when the shape has none,
+    and a property the element omits reads as its schema default. Setting one on a shape without an outer shadow first
+    adds PowerPoint's Offset Diagonal Bottom Right shadow, preset black at 40% opacity with a 4 pt blur, 3 pt away at
+    45 degrees.
+    """
+
     def __new__(cls, *, _private: _Never) -> ShadowFormat: ...
     @property
-    def inherit(self) -> bool: ...
+    def inherit(self) -> bool:
+        """Whether the shape takes its effects from the theme.
+
+        Setting ``True`` removes the shape's ``a:effectLst``, and with it every effect of its own. Setting ``False``
+        adds an empty one when absent, so no effect shows, as python-pptx does.
+        """
     @inherit.setter
     def inherit(self, value: bool) -> None: ...
     @property
-    def visible(self) -> bool: ...
+    def visible(self) -> bool:
+        """Whether the shape has an outer shadow of its own.
+
+        A theme shadow reached through ``inherit`` is not reported. Setting ``False`` removes the outer shadow and
+        keeps the effect list, so the theme shadow does not return either. On a shape without an outer shadow of its
+        own it changes nothing.
+        """
     @visible.setter
     def visible(self, value: bool) -> None: ...
     @property
-    def color(self) -> ColorFormat: ...
+    def color(self) -> ColorFormat:
+        """The ``ColorFormat`` of the shadow."""
     @property
-    def alpha(self) -> float | None: ...
+    def alpha(self) -> float | None:
+        """The shadow opacity from 0.0, transparent, to 1.0, opaque.
+
+        A colour oxoffice does not model, ``a:scrgbClr`` or ``a:hslClr``, reads ``None`` and refuses a new opacity
+        until ``color.rgb`` replaces it.
+        """
     @alpha.setter
     def alpha(self, value: float) -> None: ...
     @property
-    def blur_radius(self) -> _Length | None: ...
+    def blur_radius(self) -> _Length | None:
+        """The blur radius of the shadow, as a ``Length`` (EMU; ``.pt``). ``None`` when the shape has no outer shadow of
+        its own, ``0`` when it has one that sets no blur. Assign an ``int`` (EMU) or a ``Length``.
+        """
     @blur_radius.setter
     def blur_radius(self, value: int) -> None: ...
     @property
-    def distance(self) -> _Length | None: ...
+    def distance(self) -> _Length | None:
+        """How far the shadow is from the shape, as a ``Length`` (EMU; ``.pt``). ``None`` when the shape has no outer
+        shadow of its own, ``0`` when it has one that sets no distance. Assign an ``int`` (EMU) or a ``Length``.
+        """
     @distance.setter
     def distance(self, value: int) -> None: ...
     @property
-    def direction(self) -> float | None: ...
+    def direction(self) -> float | None:
+        """The direction the shadow is cast in, in degrees clockwise from the positive x axis, normalized to ``0.0 <=
+        direction < 360.0``.
+        """
     @direction.setter
     def direction(self, value: float) -> None: ...
     @property
-    def align(self) -> _RectAlignment | None: ...
+    def align(self) -> _RectAlignment | None:
+        """The ``ST_RectAlignment`` token the shadow is anchored at: ``tl``, ``t``, ``tr``, ``l``, ``ctr``, ``r``,
+        ``bl``, ``b``, or ``br``.
+        """
     @align.setter
     def align(self, value: _RectAlignment) -> None: ...
     @property
-    def rotate_with_shape(self) -> bool | None: ...
+    def rotate_with_shape(self) -> bool | None:
+        """Whether the shadow turns with the shape; ``True`` when not set. Assign a ``bool``."""
     @rotate_with_shape.setter
     def rotate_with_shape(self, value: bool) -> None: ...
 
 
 @_final
 class TextFrame:
+    """The text of a shape or table cell: its paragraphs, autofit, wrapping and margins."""
+
     @property
     def _txBody(self) -> _Never: ...
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The text body's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace). There is no lxml tree:
+        ``_txBody`` raises.
+        """
     def __new__(cls, *, _private: _Never) -> TextFrame: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the frame, paragraphs joined by newlines. Assign a ``str`` to replace the content, one paragraph
+        per line.
+        """
     @text.setter
     def text(self, value: str) -> None: ...
-    def clear(self) -> None: ...
+    def clear(self) -> None:
+        """Leaves one paragraph, keeps its properties, and drops its runs. Held runs of this frame become stale. Other
+        shapes stay live.
+        """
     @property
-    def paragraphs(self) -> ParagraphCollection: ...
+    def paragraphs(self) -> ParagraphCollection:
+        """The paragraphs of the frame, as a ``ParagraphCollection`` (``len``, indexing, iteration)."""
     def try_replace_text(
         self, placeholder: str, replacement: str, *, expect: int | None = None
-    ) -> int: ...
-    def fit_text(self, font_family: str | None = None, max_size: int = 18, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> AutofitUpdate: ...
-    def add_paragraph(self) -> Paragraph: ...
+    ) -> int:
+        """Replaces literal text in this text frame only and returns the count.
+
+        The contract is ``Presentation.try_replace_text`` restricted to this frame: with ``expect``, the replacement
+        runs on a copy of the text body, a count that differs raises and leaves the presentation and its revision as
+        they were, and the revision advances once only when something was replaced.
+        """
+    def fit_text(self, font_family: str | None = None, max_size: int = 18, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> AutofitUpdate:
+        """Sets one whole-point font size on all the text of the frame: the largest size up to ``max_size`` (1 to 4000,
+        18 by default) at which the text fits the shape, measured as the renderer draws it. ``font_family`` also sets the
+        typeface. ``fonts``, ``font_dir`` and ``font_dirs`` give the font files to measure with. Returns an
+        ``AutofitUpdate`` that tells whether the file changed; an empty frame is left as it is. Raises ``PptxError``
+        when the text does not fit even at 1 pt, or when the frame cannot be fitted.
+        """
+    def add_paragraph(self) -> Paragraph:
+        """Appends an empty paragraph and returns it as a ``Paragraph``."""
     @property
-    def autofit(self) -> str | None: ...
+    def autofit(self) -> str | None:
+        """The autofit mode as a string: ``"none"``, ``"normal"`` (shrink the text on overflow) or ``"shape"`` (resize
+        the shape to the text), or ``None`` when the frame sets none. ``auto_size`` is the same as an
+        ``MSO_AUTO_SIZE`` member.
+        """
     @property
-    def auto_size(self) -> _MSO_AUTO_SIZE | None: ...
+    def auto_size(self) -> _MSO_AUTO_SIZE | None:
+        """The autofit mode as an ``MSO_AUTO_SIZE`` member (``NONE``, ``SHAPE_TO_FIT_TEXT``, ``TEXT_TO_FIT_SHAPE``), or
+        ``None`` when the frame sets none. Assign a member or ``None``; another value raises ``ValueError``.
+        """
     @auto_size.setter
     def auto_size(self, value: _MSO_AUTO_SIZE | None) -> None: ...
     @property
-    def margin_left(self) -> _Length | None: ...
+    def margin_left(self) -> _Length | None:
+        """The left inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,
+        in which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
+        """
     @margin_left.setter
     def margin_left(self, value: int | None) -> None: ...
     @property
-    def margin_right(self) -> _Length | None: ...
+    def margin_right(self) -> _Length | None:
+        """The right inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,
+        in which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
+        """
     @margin_right.setter
     def margin_right(self, value: int | None) -> None: ...
     @property
-    def margin_top(self) -> _Length | None: ...
+    def margin_top(self) -> _Length | None:
+        """The top inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it, in
+        which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
+        """
     @margin_top.setter
     def margin_top(self, value: int | None) -> None: ...
     @property
-    def margin_bottom(self) -> _Length | None: ...
+    def margin_bottom(self) -> _Length | None:
+        """The bottom inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,
+        in which case the inherited value applies. Assign an ``int`` (EMU), a ``Length`` or ``None``.
+        """
     @margin_bottom.setter
     def margin_bottom(self, value: int | None) -> None: ...
     @property
-    def vertical_anchor(self) -> _MSO_ANCHOR | None: ...
+    def vertical_anchor(self) -> _MSO_ANCHOR | None:
+        """Where the text sits vertically in the frame, as an ``MSO_ANCHOR`` member, or ``None`` when inherited. Assign a
+        member or ``None``.
+        """
     @vertical_anchor.setter
     def vertical_anchor(self, value: _MSO_ANCHOR | None) -> None: ...
     @property
-    def word_wrap(self) -> bool | None: ...
+    def word_wrap(self) -> bool | None:
+        """Whether lines wrap at the frame width; ``None`` when inherited. Assign ``True``, ``False`` or ``None``."""
     @word_wrap.setter
     def word_wrap(self, value: bool | None) -> None: ...
 
 
 @_final
 class Paragraph:
+    """One paragraph of a text frame: its runs, alignment, spacing and level."""
+
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The paragraph's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace)."""
     def __new__(cls, *, _private: _Never) -> Paragraph: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the paragraph (runs, line breaks and fields). Assign a ``str`` to replace the content with one
+        run; a line feed, a CRLF pair or a vertical tab in it becomes a line break within the paragraph.
+        """
     @text.setter
     def text(self, value: str) -> None: ...
     @property
-    def level(self) -> int: ...
+    def level(self) -> int:
+        """The outline level, 0 to 8, 0 when not set. Assign an ``int`` from 0 to 8, else ``ValueError``."""
     @level.setter
     def level(self, value: int) -> None: ...
     @property
-    def font(self) -> Font: ...
+    def font(self) -> Font:
+        """The ``Font`` over the default character properties of the paragraph (``defRPr`` of its properties); a run's
+        own ``font`` is separate.
+        """
     @property
-    def runs(self) -> RunCollection: ...
-    def add_field(self, field_type: str, text: str | None = None) -> None: ...
-    def add_run(self, text: str = "") -> Run: ...
+    def runs(self) -> RunCollection:
+        """The runs of the paragraph, as a ``RunCollection`` (``len``, indexing, iteration)."""
+    def add_field(self, field_type: str, text: str | None = None) -> None:
+        """Appends a field to the paragraph: ``field_type`` is ``"slidenum"``, ``"datetime"`` or ``"datetime1"`` to
+        ``"datetime13"``, else it raises; ``text`` is the text shown until PowerPoint refreshes it.
+        """
+    def add_run(self, text: str = "") -> Run:
+        """Appends a run with ``text`` (empty by default) and returns it as a ``Run``."""
     @property
-    def alignment(self) -> _PP_ALIGN | None: ...
+    def alignment(self) -> _PP_ALIGN | None:
+        """The horizontal alignment, as a ``PP_ALIGN`` member, or ``None`` when inherited. Assign a member or ``None``."""
     @alignment.setter
     def alignment(self, value: _PP_ALIGN | None) -> None: ...
     @property
-    def line_spacing(self) -> float | _Length | None: ...
+    def line_spacing(self) -> float | _Length | None:
+        """The line spacing: a ``float`` multiple of the line height (``1.5``) or a ``Length`` in points, or ``None``
+        when inherited. Assign a positive ``float``, a positive ``Length`` (``Pt(18)``) or ``None``; a ``bool`` raises
+        ``TypeError``.
+        """
     @line_spacing.setter
     def line_spacing(self, value: float | _Length | None) -> None: ...
     @property
-    def space_before(self) -> _Length | float | None: ...
+    def space_before(self) -> _Length | float | None:
+        """The space above the paragraph: a ``Length`` in points, or a ``float`` when stored as a percentage of the line,
+        or ``None`` when inherited. Assign a ``Length``, a ``float`` multiple of the line or ``None``.
+        """
     @space_before.setter
     def space_before(self, value: int | float | None) -> None: ...
     @property
-    def space_after(self) -> _Length | float | None: ...
+    def space_after(self) -> _Length | float | None:
+        """The space below the paragraph: a ``Length`` in points, or a ``float`` when stored as a percentage of the line,
+        or ``None`` when inherited. Assign a ``Length``, a ``float`` multiple of the line or ``None``.
+        """
     @space_after.setter
     def space_after(self, value: int | float | None) -> None: ...
     @property
-    def left_indent(self) -> _Length | None: ...
+    def left_indent(self) -> _Length | None:
+        """The left margin of the paragraph, as a ``Length`` (EMU), or ``None`` when inherited. Assign an ``int`` (EMU),
+        a ``Length`` or ``None``.
+        """
     @left_indent.setter
     def left_indent(self, value: int | None) -> None: ...
     @property
-    def right_indent(self) -> _Length | None: ...
+    def right_indent(self) -> _Length | None:
+        """The right margin of the paragraph, as a ``Length`` (EMU), or ``None`` when inherited. Assign an ``int`` (EMU),
+        a ``Length`` or ``None``.
+        """
     @right_indent.setter
     def right_indent(self, value: int | None) -> None: ...
     @property
-    def first_line_indent(self) -> _Length | None: ...
+    def first_line_indent(self) -> _Length | None:
+        """The indent of the first line relative to ``left_indent``, as a ``Length`` (EMU; negative for a hanging
+        indent), or ``None`` when inherited. Assign an ``int`` (EMU), a ``Length`` or ``None``.
+        """
     @first_line_indent.setter
     def first_line_indent(self, value: int | None) -> None: ...
     @property
-    def bullet(self) -> str | bool | None: ...
+    def bullet(self) -> str | bool | None:
+        """The bullet: the bullet character as a ``str``, ``False`` for no bullet, ``True`` for a numbered or picture
+        bullet, or ``None`` when inherited. Assign a character, ``False`` or ``None``; ``True`` raises ``ValueError``.
+        """
     @bullet.setter
     def bullet(self, value: str | bool | None) -> None: ...
     @property
-    def bullet_char(self) -> str | bool | None: ...
+    def bullet_char(self) -> str | bool | None:
+        """Compatibility spelling for the same checked bullet choice."""
     @bullet_char.setter
     def bullet_char(self, value: str | bool | None) -> None: ...
 
     @property
-    def auto_number(self) -> _AutoNumberScheme | None: ...
+    def auto_number(self) -> _AutoNumberScheme | None:
+        """The auto-numbering scheme of a numbered paragraph, such as ``arabicPeriod`` (1. 2. 3.), ``alphaLcParenR`` (a)
+        b) c)), or ``romanUcPeriod`` (I. II. III.), or ``None`` when the paragraph is not numbered. Assigning a scheme
+        numbers the paragraph, keeping a start value already set, and ``None`` removes the numbering.
+        """
     @auto_number.setter
     def auto_number(self, value: _AutoNumberScheme | None) -> None: ...
     @property
-    def auto_number_start(self) -> int | None: ...
+    def auto_number_start(self) -> int | None:
+        """The number of the first paragraph of an auto-numbered list, from 1 to 32767, or ``None`` to start at 1."""
     @auto_number_start.setter
     def auto_number_start(self, value: int | None) -> None: ...
     @property
-    def bullet_color(self) -> _RGBColor | None: ...
+    def bullet_color(self) -> _RGBColor | None:
+        """The sRGB colour of the bullet or number as an ``RGBColor``, or ``None`` when it follows the text or uses
+        another kind of colour.
+        """
     @bullet_color.setter
     def bullet_color(self, value: _RGBColor | tuple[int, int, int] | str | None) -> None: ...
     @property
-    def bullet_size(self) -> float | _Length | None: ...
+    def bullet_size(self) -> float | _Length | None:
+        """The bullet or number size. A float from 0.25 to 4.0 is a fraction of the text size. A ``Length`` is an
+        absolute point size. ``None`` removes the explicit size owner. The getter returns the stored kind.
+        """
     @bullet_size.setter
     def bullet_size(self, value: float | _Length | None) -> None: ...
     @property
-    def bullet_font(self) -> str | None: ...
+    def bullet_font(self) -> str | None:
+        """The typeface of a bullet character, such as ``Wingdings``, or ``None`` when it follows the text."""
     @bullet_font.setter
     def bullet_font(self, value: str | None) -> None: ...
 
 
 @_final
 class ParagraphCollection:
+    """The paragraphs of a text frame, in order."""
+
     def __new__(cls, *, _private: _Never) -> ParagraphCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -1697,55 +2095,74 @@ class ParagraphCollection:
 
 @_final
 class Run:
+    """A run of text with the same formatting, inside a paragraph."""
+
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The run's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace)."""
     def __new__(cls, *, _private: _Never) -> Run: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the run. Assign a ``str`` to replace it in place; the run keeps its formatting."""
     @text.setter
     def text(self, value: str) -> None: ...
     @property
-    def font(self) -> Font: ...
+    def font(self) -> Font:
+        """The ``Font`` of the run: character formatting set on the run itself."""
     @property
-    def hyperlink(self) -> Hyperlink: ...
+    def hyperlink(self) -> Hyperlink:
+        """The ``Hyperlink`` of the run: its ``address`` is the link target, ``None`` for no link."""
 
 
 @_final
 class Hyperlink:
+    """The click hyperlink of one run, like python-pptx ``_Hyperlink``."""
+
     def __new__(cls, *, _private: _Never) -> Hyperlink: ...
     @property
-    def address(self) -> str | None: ...
+    def address(self) -> str | None:
+        """The address the run's click hyperlink opens, or ``None`` without one."""
     @address.setter
     def address(self, value: str | None) -> None: ...
 
     @property
-    def target_slide(self) -> Slide | None: ...
+    def target_slide(self) -> Slide | None:
+        """The checked named slide-jump target, or None for another click action."""
     @target_slide.setter
     def target_slide(self, value: Slide | None) -> None: ...
 
 
 @_final
 class ShapeClickAction:
+    """The click action of a shape: a ``hyperlink`` or a ``target_slide`` to jump to."""
+
     def __new__(cls, *, _private: _Never) -> ShapeClickAction: ...
     @property
-    def hyperlink(self) -> ShapeHyperlink: ...
+    def hyperlink(self) -> ShapeHyperlink:
+        """The ``ShapeHyperlink`` of the shape, for a click that opens an address."""
     @property
-    def target_slide(self) -> Slide | None: ...
+    def target_slide(self) -> Slide | None:
+        """The slide the click action jumps to, or ``None`` for any other action."""
     @target_slide.setter
     def target_slide(self, value: Slide | None) -> None: ...
 
 
 @_final
 class ShapeHyperlink:
+    """The hyperlink of a shape click action, with its ``address``."""
+
     def __new__(cls, *, _private: _Never) -> ShapeHyperlink: ...
     @property
-    def address(self) -> str | None: ...
+    def address(self) -> str | None:
+        """The address the click opens, or ``None``. Assign a ``str`` or ``None`` to remove it."""
     @address.setter
     def address(self, value: str | None) -> None: ...
 
 
 @_final
 class RunCollection:
+    """The runs of a paragraph, in order."""
+
     def __new__(cls, *, _private: _Never) -> RunCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -1757,123 +2174,185 @@ class RunCollection:
 
 @_final
 class Font:
+    """The character formatting of a run, paragraph or text style: typeface, size, bold, italic, underline and colour."""
+
     def __new__(cls, *, _private: _Never) -> Font: ...
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The Latin typeface name, or ``None`` when inherited. Assign a ``str`` or ``None``."""
     @name.setter
     def name(self, value: str | None) -> None: ...
     @property
-    def color(self) -> ColorFormat: ...
+    def color(self) -> ColorFormat:
+        """The ``ColorFormat`` of the text. Assign an ``RGBColor`` to set a solid colour, or ``None`` to remove it."""
     @color.setter
     def color(self, value: _RGBColor | tuple[int, int, int] | str | None) -> None: ...
     @property
-    def highlight_color(self) -> ColorFormat: ...
+    def highlight_color(self) -> ColorFormat:
+        """The same as ``highlight``: the ``ColorFormat`` of the highlight behind the text. Assignable."""
     @highlight_color.setter
     def highlight_color(self, value: _RGBColor | tuple[int, int, int] | str | None) -> None: ...
     @property
-    def highlight(self) -> ColorFormat: ...
+    def highlight(self) -> ColorFormat:
+        """The ``ColorFormat`` of the highlight behind the text. Assign an ``RGBColor`` or ``None``."""
     @highlight.setter
     def highlight(self, value: _RGBColor | tuple[int, int, int] | str | None) -> None: ...
     @property
-    def bold(self) -> bool | None: ...
+    def bold(self) -> bool | None:
+        """Whether the text is bold. ``None`` means inherited from the layout or master. Assign ``True``, ``False`` or
+        ``None``.
+        """
     @bold.setter
     def bold(self, value: bool | None) -> None: ...
     @property
-    def italic(self) -> bool | None: ...
+    def italic(self) -> bool | None:
+        """Whether the text is italic. ``None`` means inherited from the layout or master. Assign ``True``, ``False`` or
+        ``None``.
+        """
     @italic.setter
     def italic(self, value: bool | None) -> None: ...
     @property
-    def underline(self) -> bool | _MSO_UNDERLINE | None: ...
+    def underline(self) -> bool | _MSO_UNDERLINE | None:
+        """The underline: ``True`` (single), ``False`` (none), an ``MSO_TEXT_UNDERLINE_TYPE`` member for another style,
+        or ``None`` when inherited. Assign any of these.
+        """
     @underline.setter
     def underline(self, value: bool | _MSO_UNDERLINE | None) -> None: ...
     @property
-    def strike(self) -> bool | None: ...
+    def strike(self) -> bool | None:
+        """Whether the text is struck through (single or double). ``None`` means inherited from the layout or master.
+        Assign ``True``, ``False`` or ``None``.
+        """
     @strike.setter
     def strike(self, value: bool | None) -> None: ...
     @property
-    def all_caps(self) -> bool | None: ...
+    def all_caps(self) -> bool | None:
+        """Whether the text is shown in capitals. ``None`` means inherited from the layout or master. Assign ``True``,
+        ``False`` or ``None``.
+        """
     @all_caps.setter
     def all_caps(self, value: bool | None) -> None: ...
     @property
-    def small_caps(self) -> bool | None: ...
+    def small_caps(self) -> bool | None:
+        """Whether the text is shown in small capitals. ``None`` means inherited from the layout or master. Assign
+        ``True``, ``False`` or ``None``.
+        """
     @small_caps.setter
     def small_caps(self, value: bool | None) -> None: ...
     @property
-    def size(self) -> _Length | None: ...
+    def size(self) -> _Length | None:
+        """The size as a ``Length`` (``.pt``), or ``None`` when inherited. Assign a ``Length`` (``Pt(18)``) or ``int``
+        EMU from 1 to 4000 points, else ``ValueError``, or ``None``.
+        """
     @size.setter
     def size(self, value: int | None) -> None: ...
 
     @property
-    def baseline(self) -> float | None: ...
+    def baseline(self) -> float | None:
+        """The vertical offset as a fraction of the font size: positive raises the text (0.3 is PowerPoint's
+        superscript), negative lowers it (-0.25 is its subscript), and ``None`` inherits.
+        """
     @baseline.setter
     def baseline(self, value: float | None) -> None: ...
     @property
-    def spacing(self) -> _Length | None: ...
+    def spacing(self) -> _Length | None:
+        """The character spacing as a ``Length``, positive to expand and negative to condense, or ``None`` to inherit."""
     @spacing.setter
     def spacing(self, value: int | None) -> None: ...
     @property
-    def language_id(self) -> _MSO_LANGUAGE_ID: ...
+    def language_id(self) -> _MSO_LANGUAGE_ID:
+        """The language of the text as an ``MSO_LANGUAGE_ID`` member, used by proofing and hyphenation. Assign a member
+        or ``None`` to inherit; ``language`` is the same as a tag.
+        """
     @language_id.setter
     def language_id(self, value: _MSO_LANGUAGE_ID | int | None) -> None: ...
     @property
-    def language(self) -> str | None: ...
+    def language(self) -> str | None:
+        """The language tag of the text, such as ``en-US`` or ``fr-FR``, which proofing and hyphenation use, or ``None``
+        to inherit.
+        """
     @language.setter
     def language(self, value: str | None) -> None: ...
     @property
-    def east_asian_name(self) -> str | None: ...
+    def east_asian_name(self) -> str | None:
+        """The East Asian typeface (``a:ea``), or ``None`` to inherit."""
     @east_asian_name.setter
     def east_asian_name(self, value: str | None) -> None: ...
     @property
-    def complex_script_name(self) -> str | None: ...
+    def complex_script_name(self) -> str | None:
+        """The complex-script typeface (``a:cs``), used for Arabic, Hebrew, Thai and other complex scripts, or ``None``
+        to inherit.
+        """
     @complex_script_name.setter
     def complex_script_name(self, value: str | None) -> None: ...
 
 
 @_final
 class Table:
+    """A table on a slide: its rows, columns and cells, and the banding flags."""
+
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The table's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace)."""
     def __new__(cls, *, _private: _Never) -> Table: ...
     @property
-    def first_row(self) -> bool: ...
+    def first_row(self) -> bool:
+        """Whether the first row is formatted as a header row by the table style (``firstRow``). Assignable."""
     @first_row.setter
     def first_row(self, value: bool) -> None: ...
     @property
-    def last_row(self) -> bool: ...
+    def last_row(self) -> bool:
+        """Whether the last row is formatted as a total row by the table style (``lastRow``). Assignable."""
     @last_row.setter
     def last_row(self, value: bool) -> None: ...
     @property
-    def first_col(self) -> bool: ...
+    def first_col(self) -> bool:
+        """Whether the first column is formatted specially by the table style (``firstCol``). Assignable."""
     @first_col.setter
     def first_col(self, value: bool) -> None: ...
     @property
-    def last_col(self) -> bool: ...
+    def last_col(self) -> bool:
+        """Whether the last column is formatted specially by the table style (``lastCol``). Assignable."""
     @last_col.setter
     def last_col(self, value: bool) -> None: ...
     @property
-    def horz_banding(self) -> bool: ...
+    def horz_banding(self) -> bool:
+        """Whether the table style shades alternate rows (``bandRow``). Assignable."""
     @horz_banding.setter
     def horz_banding(self, value: bool) -> None: ...
     @property
-    def vert_banding(self) -> bool: ...
+    def vert_banding(self) -> bool:
+        """Whether the table style shades alternate columns (``bandCol``). Assignable."""
     @vert_banding.setter
     def vert_banding(self, value: bool) -> None: ...
     @property
     def column_count(self) -> int:
         """The number of columns, as ``len(table.columns)``."""
     @property
-    def style_id(self) -> str | None: ...
+    def style_id(self) -> str | None:
+        """The id (a braced GUID) of the table style, or ``None`` when the table names none. Assign a style id or
+        ``None``.
+        """
     @style_id.setter
     def style_id(self, value: str | None) -> None: ...
     @property
-    def columns(self) -> ColumnCollection: ...
+    def columns(self) -> ColumnCollection:
+        """The columns of the table, as a ``ColumnCollection`` (``len``, indexing, iteration). Not a list of cells: use
+        ``table.cell(row, col)`` or ``row.cells``.
+        """
     @property
-    def rows(self) -> RowCollection: ...
-    def cell(self, row: int, col: int) -> Cell: ...
+    def rows(self) -> RowCollection:
+        """The rows of the table, as a ``RowCollection`` (``len``, indexing, iteration)."""
+    def cell(self, row: int, col: int) -> Cell:
+        """The ``Cell`` at ``row``, ``col`` (zero-based; negative counts from the end, as for a list). An index out of
+        range raises ``IndexError``.
+        """
 
 
 @_final
 class ColumnCollection:
+    """The columns of a table, in order."""
+
     def __new__(cls, *, _private: _Never) -> ColumnCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -1881,21 +2360,32 @@ class ColumnCollection:
     @_overload
     def __getitem__(self, key: slice, /) -> list[Column]: ...
     def __iter__(self) -> _Iterator[Column]: ...
-    def add_column(self, index: int | None = None) -> Column: ...
-    def remove(self, column: Column) -> None: ...
+    def add_column(self, index: int | None = None) -> Column:
+        """Inserts a grid column before ``index``, or appends one, and returns it.
+
+        The column copies the width and cell formatting, without the text, of the column left of it, or of the first
+        column when it becomes the first, and the table frame grows by its width. The revision advances once.
+        """
+    def remove(self, column: Column) -> None:
+        """Removes one column of this table and shrinks the table frame by its width. The revision advances once."""
 
 
 @_final
 class Column:
+    """One column of a table, with its width."""
+
     def __new__(cls, *, _private: _Never) -> Column: ...
     @property
-    def width(self) -> int: ...
+    def width(self) -> int:
+        """The width of the column in EMU, as an ``int``. Assign an ``int`` (EMU) or a ``Length``."""
     @width.setter
     def width(self, value: int) -> None: ...
 
 
 @_final
 class RowCollection:
+    """The rows of a table, in order."""
+
     def __new__(cls, *, _private: _Never) -> RowCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -1903,72 +2393,120 @@ class RowCollection:
     @_overload
     def __getitem__(self, key: slice, /) -> list[Row]: ...
     def __iter__(self) -> _Iterator[Row]: ...
-    def add_row(self, index: int | None = None) -> Row: ...
-    def remove(self, row: Row) -> None: ...
+    def add_row(self, index: int | None = None) -> Row:
+        """Inserts a row before ``index``, or appends one, and returns it.
+
+        The row copies the height and cell formatting, without the text, of the row above it, or of the first row when
+        it becomes the first, and the table frame grows by its height. The revision advances once.
+        """
+    def remove(self, row: Row) -> None:
+        """Removes one row of this table and shrinks the table frame by its height. The revision advances once."""
 
 
 @_final
 class Row:
+    """One row of a table, with its height and cells."""
+
     def __new__(cls, *, _private: _Never) -> Row: ...
     @property
-    def cells(self) -> tuple[Cell, ...]: ...
+    def cells(self) -> tuple[Cell, ...]:
+        """The cells of the row, as a tuple of ``Cell`` (merged-away cells included: see ``is_spanned``)."""
     @property
-    def height(self) -> _Length: ...
+    def height(self) -> _Length:
+        """The stored row height, a minimum that PowerPoint grows to fit text."""
     @height.setter
     def height(self, value: int) -> None: ...
 
 
 @_final
 class Cell:
+    """One cell of a table: its text, margins, fill, vertical anchor and merge state."""
+
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The cell's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace)."""
     def __new__(cls, *, _private: _Never) -> Cell: ...
     @property
-    def vertical_anchor(self) -> _MSO_ANCHOR | None: ...
+    def vertical_anchor(self) -> _MSO_ANCHOR | None:
+        """How the text sits in the cell, as an ``MSO_VERTICAL_ANCHOR`` member, or ``None`` when the cell sets none and
+        the table style decides. It is the cell's own setting, not the ``vertical_anchor`` of its ``text_frame``.
+        Assign a member, or ``None`` to remove the cell's setting.
+        """
     @vertical_anchor.setter
     def vertical_anchor(self, value: _MSO_ANCHOR | None) -> None: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the cell, paragraphs joined by newlines. Assign a ``str`` to replace it."""
     @text.setter
     def text(self, value: str) -> None: ...
     @property
-    def text_frame(self) -> TextFrame: ...
-    def merge(self, other_cell: Cell) -> None: ...
-    def split(self) -> None: ...
+    def text_frame(self) -> TextFrame:
+        """The ``TextFrame`` of the cell, for paragraphs, runs and formatting."""
+    def merge(self, other_cell: Cell) -> None:
+        """Merges the rectangle between this cell and ``other_cell``, moving the text of the spanned cells into the
+        top-left origin, as python-pptx does.
+        """
+    def split(self) -> None:
+        """Splits this merge origin back into its grid cells."""
     @property
-    def is_merge_origin(self) -> bool: ...
+    def is_merge_origin(self) -> bool:
+        """Whether the cell is the top-left cell of a merged range."""
     @property
-    def is_spanned(self) -> bool: ...
+    def is_spanned(self) -> bool:
+        """Whether the cell continues a merge from another cell, so that its text is not shown."""
     @property
-    def span_height(self) -> int: ...
+    def span_height(self) -> int:
+        """The cell's own ``rowSpan``: the height of the merge on a merge origin, 1 on an unmerged cell, and on a covered
+        cell what the producer wrote (1, or its origin's).
+        """
     @property
-    def span_width(self) -> int: ...
+    def span_width(self) -> int:
+        """The cell's own ``gridSpan``: the width of the merge on a merge origin, 1 on an unmerged cell, and on a covered
+        cell what the producer wrote (1, or its origin's).
+        """
     @property
-    def fill(self) -> FillFormat: ...
+    def fill(self) -> FillFormat:
+        """The ``FillFormat`` of the cell background."""
     @property
-    def margin_left(self) -> _Length | None: ...
+    def margin_left(self) -> _Length | None:
+        """The left inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it, in
+        which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
+        """
     @margin_left.setter
     def margin_left(self, value: int | None) -> None: ...
     @property
-    def margin_right(self) -> _Length | None: ...
+    def margin_right(self) -> _Length | None:
+        """The right inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it,
+        in which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
+        """
     @margin_right.setter
     def margin_right(self, value: int | None) -> None: ...
     @property
-    def margin_top(self) -> _Length | None: ...
+    def margin_top(self) -> _Length | None:
+        """The top inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it, in
+        which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
+        """
     @margin_top.setter
     def margin_top(self, value: int | None) -> None: ...
     @property
-    def margin_bottom(self) -> _Length | None: ...
+    def margin_bottom(self) -> _Length | None:
+        """The bottom inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it,
+        in which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
+        """
     @margin_bottom.setter
     def margin_bottom(self, value: int | None) -> None: ...
     @property
-    def border_left(self) -> LineFormat: ...
+    def border_left(self) -> LineFormat:
+        """The ``a:lnL`` border as a live ``LineFormat``."""
     @property
-    def border_right(self) -> LineFormat: ...
+    def border_right(self) -> LineFormat:
+        """The ``a:lnR`` border as a live ``LineFormat``."""
     @property
-    def border_top(self) -> LineFormat: ...
+    def border_top(self) -> LineFormat:
+        """The ``a:lnT`` border as a live ``LineFormat``."""
     @property
-    def border_bottom(self) -> LineFormat: ...
+    def border_bottom(self) -> LineFormat:
+        """The ``a:lnB`` border as a live ``LineFormat``."""
 
 
 @_final

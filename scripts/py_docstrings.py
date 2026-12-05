@@ -49,16 +49,28 @@ def member_doc(static: object) -> str | None:
     return getattr(static, "__doc__", None)
 
 
-def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
-    """(class, member) -> cleaned docstring, for the members the issue's coverage script counts."""
+def runtime_namespace(fmt: str) -> dict[str, type]:
+    """Every public class of `oxoffice.<fmt>` and of its `_native` module, what the stub declares included."""
     import importlib
 
     module = importlib.import_module(f"oxoffice.{fmt}")
+    native = importlib.import_module(f"oxoffice.{fmt}._native")
+    found: dict[str, type] = {}
+    for source in (native, module):
+        for name in dir(source):
+            cls = getattr(source, name)
+            if not name.startswith("_") and inspect.isclass(cls):
+                found.setdefault(name, cls)
+    for name in native_classes(fmt):
+        if not name.startswith("_") and inspect.isclass(cls := getattr(native, name, None)):
+            found.setdefault(name, cls)
+    return found
+
+
+def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
+    """(class, member) -> cleaned docstring, for the members the issue's coverage script counts."""
     out: dict[tuple[str, str], str] = {}
-    for name in dir(module):
-        cls = getattr(module, name)
-        if name.startswith("_") or not inspect.isclass(cls):
-            continue
+    for name, cls in runtime_namespace(fmt).items():
         for member in dir(cls):
             if member.startswith("_"):
                 continue
@@ -70,14 +82,8 @@ def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
 
 
 def runtime_classes(fmt: str) -> dict[str, str]:
-    import importlib
-
-    module = importlib.import_module(f"oxoffice.{fmt}")
-    return {
-        name: clean(cls.__doc__)
-        for name in dir(module)
-        if not name.startswith("_") and inspect.isclass(cls := getattr(module, name)) and name in native_classes(fmt)
-    }
+    declared = native_classes(fmt)
+    return {name: clean(cls.__doc__) for name, cls in runtime_namespace(fmt).items() if name in declared}
 
 
 def native_classes(fmt: str) -> set[str]:
