@@ -100,270 +100,416 @@ __all__ = [
 
 @_final
 class CommentAuthor:
+    """An author of comments, as the file lists it: id, name, initials and user id."""
+
     def __new__(cls, *, _private: _Never) -> CommentAuthor: ...
     @property
-    def id(self) -> str: ...
+    def id(self) -> str:
+        """The author id that comments name in ``author_id``, as stored in the file."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The display name of the author."""
     @property
-    def initials(self) -> str | None: ...
+    def initials(self) -> str | None:
+        """The initials, or ``None`` when the file has none."""
     @property
-    def user_id(self) -> str: ...
+    def user_id(self) -> str:
+        """The user id of the author in the identity provider, as stored in the file."""
     @property
-    def provider_id(self) -> str: ...
+    def provider_id(self) -> str:
+        """The identity provider of the author, as stored in the file."""
 
 
 @_final
 class CommentReply:
+    """A reply to a modern comment: id, author, status, creation time and text."""
+
     def __new__(cls, *, _private: _Never) -> CommentReply: ...
     @property
-    def id(self) -> str: ...
+    def id(self) -> str:
+        """The id of the reply, as stored in the file."""
     @property
-    def author_id(self) -> str: ...
+    def author_id(self) -> str:
+        """The ``id`` of the ``CommentAuthor`` who wrote the reply."""
     @property
-    def status(self) -> str | None: ...
+    def status(self) -> str | None:
+        """The status stored on the reply, or ``None``."""
     @property
-    def created(self) -> str: ...
+    def created(self) -> str:
+        """When the reply was created, as the string written in the file."""
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the reply, paragraphs joined by newlines."""
 
 
 @_final
 class Comment:
+    """A modern (threaded) comment on a slide: id, author, status, creation time, text and its ``CommentReply`` replies."""
+
     def __new__(cls, *, _private: _Never) -> Comment: ...
     @property
-    def id(self) -> str: ...
+    def id(self) -> str:
+        """The comment id that ``slide.resolve_comment`` and ``slide.remove_comment`` take."""
     @property
-    def author_id(self) -> str: ...
+    def author_id(self) -> str:
+        """The ``id`` of the ``CommentAuthor`` who wrote the comment (``presentation.comment_authors``)."""
     @property
-    def status(self) -> str | None: ...
+    def status(self) -> str | None:
+        """The thread status stored on this comment: ``"resolved"`` once the thread is resolved, else ``None`` or the
+        value the file holds.
+        """
     @property
-    def created(self) -> str: ...
+    def created(self) -> str:
+        """When the comment was created, as the string written in the file (not a ``datetime``)."""
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the comment, paragraphs joined by newlines."""
     @property
-    def replies(self) -> tuple[CommentReply, ...]: ...
+    def replies(self) -> tuple[CommentReply, ...]:
+        """The replies of the thread, oldest first, as a tuple of ``CommentReply``."""
 
 
 @_final
 class BoundingBox:
+    """A rectangle on the slide, with ``x``, ``y``, ``width`` and ``height`` in points."""
+
     def __new__(cls, *, _private: _Never) -> BoundingBox: ...
     @property
-    def x(self) -> float: ...
+    def x(self) -> float:
+        """The left edge, in points."""
     @property
-    def y(self) -> float: ...
+    def y(self) -> float:
+        """The top edge, in points."""
     @property
-    def width(self) -> float: ...
+    def width(self) -> float:
+        """The width, in points."""
     @property
-    def height(self) -> float: ...
+    def height(self) -> float:
+        """The height, in points."""
 
 
 @_final
 class TextLineLayout:
+    """One laid-out line of text: its paragraph, text, ``BoundingBox``, baseline and font size, in points."""
+
     def __new__(cls, *, _private: _Never) -> TextLineLayout: ...
     @property
-    def paragraph_index(self) -> int: ...
+    def paragraph_index(self) -> int:
+        """The zero-based paragraph of the shape the line belongs to."""
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text drawn on the line (runs and fields), without the bullet marker."""
     @property
-    def bounds(self) -> BoundingBox: ...
+    def bounds(self) -> BoundingBox:
+        """The drawn extent of the line, bullet included, as a ``BoundingBox`` in points; its height is the line height."""
     @property
-    def baseline(self) -> float: ...
+    def baseline(self) -> float:
+        """The vertical position of the baseline, in points."""
     @property
-    def font_size(self) -> float: ...
+    def font_size(self) -> float:
+        """The largest run size on the line after autofit scaling, in points."""
 
 
 @_final
 class TextFrameLayout:
+    """The measured layout of one text frame: frame and usable boxes, font scale, height, overflow flag and the laid-out
+    ``TextLineLayout`` lines.
+    """
+
     @property
-    def diagnostics(self) -> tuple[str, ...]: ...
+    def diagnostics(self) -> tuple[str, ...]:
+        """What the measure of this shape approximated, one message each, as a tuple of ``str``."""
     def __new__(cls, *, _private: _Never) -> TextFrameLayout: ...
     @property
-    def slide_index(self) -> int: ...
+    def slide_index(self) -> int:
+        """The zero-based index of the slide the shape is on."""
     @property
-    def shape_id(self) -> int | None: ...
+    def shape_id(self) -> int | None:
+        """The id of the shape, or ``None``."""
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The name of the shape, or ``None``."""
     @property
-    def autofit(self) -> str: ...
+    def autofit(self) -> str:
+        """The autofit mode in effect after placeholder inheritance: ``"none"``, ``"normal"`` (shrink text) or
+        ``"shape"`` (resize shape).
+        """
     @property
-    def frame(self) -> BoundingBox: ...
+    def frame(self) -> BoundingBox:
+        """The frame of the shape, as a ``BoundingBox`` in points."""
     @property
-    def usable(self) -> BoundingBox: ...
+    def usable(self) -> BoundingBox:
+        """The text rectangle minus insets and scaled by ``width_factor``, where lines wrap, as a ``BoundingBox`` in
+        points.
+        """
     @property
-    def font_scale(self) -> float: ...
+    def font_scale(self) -> float:
+        """The normal-autofit font scale the renderer applied, ``1.0`` when none."""
     @property
-    def height(self) -> float: ...
+    def height(self) -> float:
+        """The height of the laid-out text, paragraph spacing included, in points; compare with ``usable.height``."""
     @property
-    def overflow(self) -> bool: ...
+    def overflow(self) -> bool:
+        """Whether the text misses ``usable`` by the test normal autofit applies."""
     @property
-    def lines(self) -> tuple[TextLineLayout, ...]: ...
+    def lines(self) -> tuple[TextLineLayout, ...]:
+        """Every laid-out line in paragraph order, after anchoring, as a tuple of ``TextLineLayout``."""
 
 
 @_final
 class AutofitUpdate:
+    """Historical snapshot, never a mutable native owner selector."""
+
     def __new__(cls, *, _private: _Never) -> AutofitUpdate: ...
     @property
-    def owner_part(self) -> str: ...
+    def owner_part(self) -> str:
+        """The name of the part that holds the text, for example ``/ppt/slides/slide1.xml``."""
     @property
-    def child_path(self) -> list[int]: ...
+    def child_path(self) -> list[int]:
+        """The position of the shape in the shape tree of that part, as the indexes from the root down; shape ids are not selectors."""
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The name of the shape, or ``None``."""
     @property
-    def owner_kind(self) -> str: ...
+    def owner_kind(self) -> str:
+        """What holds the text: ``"slide"``, ``"layout"``, ``"master"``, ``"notes-slide"``, or another label for text that cannot be fitted."""
     @property
-    def slide_index(self) -> int | None: ...
+    def slide_index(self) -> int | None:
+        """The zero-based slide index, or ``None`` when the text is not on a slide or a notes page."""
     @property
-    def shape_id(self) -> int | None: ...
+    def shape_id(self) -> int | None:
+        """The id of the shape, or ``None``."""
     @property
-    def cell(self) -> tuple[int, int] | None: ...
+    def cell(self) -> tuple[int, int] | None:
+        """The ``(row, column)`` of the table cell, or ``None`` for a shape."""
     @property
-    def mode(self) -> str: ...
+    def mode(self) -> str:
+        """The autofit mode of the text: ``"none"``, ``"normal"`` or ``"shape"``."""
     @property
-    def status(self) -> str: ...
+    def status(self) -> str:
+        """What happened: ``"updated"``, ``"unchanged"``, ``"empty"`` (no text), ``"unsupported"`` or ``"unfit"``."""
     @property
-    def font_scale(self) -> int | None: ...
+    def font_scale(self) -> int | None:
+        """The stored normal-autofit font scale, in thousandths of a percent (``92500`` is 92.5 %), or ``None``."""
     @property
-    def line_spacing_reduction(self) -> int | None: ...
+    def line_spacing_reduction(self) -> int | None:
+        """The stored normal-autofit line spacing reduction, in thousandths of a percent, or ``None``."""
     @property
-    def point_size(self) -> int | None: ...
+    def point_size(self) -> int | None:
+        """The font size in whole points chosen by a fit, or ``None``."""
     @property
-    def old_bounds(self) -> tuple[int, int, int, int]: ...
+    def old_bounds(self) -> tuple[int, int, int, int]:
+        """The bounds of the shape before, as ``(x, y, width, height)`` in EMU."""
     @property
-    def new_bounds(self) -> tuple[int, int, int, int]: ...
+    def new_bounds(self) -> tuple[int, int, int, int]:
+        """The bounds of the shape after, as ``(x, y, width, height)`` in EMU."""
     @property
-    def changed(self) -> bool: ...
+    def changed(self) -> bool:
+        """Whether the update changed the file."""
     @property
-    def diagnostics(self) -> tuple[str, ...]: ...
+    def diagnostics(self) -> tuple[str, ...]:
+        """What the update approximated, one message each, as a tuple of ``str``."""
 
 
 @_final
 class FitTrial:
+    """One shared solver trial. Dimensions and heights are in points."""
+
     def __new__(cls, *, _private: _Never) -> FitTrial: ...
     @property
-    def usable(self) -> BoundingBox: ...
+    def usable(self) -> BoundingBox:
+        """The usable text rectangle of the trial, as a ``BoundingBox`` in points."""
     @property
-    def physical_height(self) -> float: ...
+    def physical_height(self) -> float:
+        """The height of the laid-out text in points."""
     @property
-    def line_advance_height(self) -> float: ...
+    def line_advance_height(self) -> float:
+        """The height of the lines by their advance, in points."""
     @property
-    def font_scale(self) -> float: ...
+    def font_scale(self) -> float:
+        """The font scale of the trial, ``1.0`` for the full size."""
     @property
-    def width_fits(self) -> bool: ...
+    def width_fits(self) -> bool:
+        """Whether the shaped lines fit the available width."""
     @property
-    def fits(self) -> bool: ...
+    def fits(self) -> bool:
+        """Whether the text fits the usable rectangle."""
 
 @_final
 class FitFrameReport:
+    """Read-only physical owner facts from the common native fit provider."""
+
     def __new__(cls, *, _private: _Never) -> FitFrameReport: ...
     @property
-    def update(self) -> AutofitUpdate: ...
+    def update(self) -> AutofitUpdate:
+        """The ``AutofitUpdate`` that describes the text owner."""
     @property
-    def context(self) -> str: ...
+    def context(self) -> str:
+        """The slide or notes page the measure was made in, as a label."""
     @property
-    def overflow(self) -> bool: ...
+    def overflow(self) -> bool:
+        """Whether the text overflows its frame at the stored scale."""
     @property
-    def needed_scale(self) -> int | None: ...
+    def needed_scale(self) -> int | None:
+        """The font scale that would make it fit, in thousandths of a percent, or ``None``."""
     @property
-    def needed_reduction(self) -> int | None: ...
+    def needed_reduction(self) -> int | None:
+        """The line spacing reduction that would make it fit, in thousandths of a percent, or ``None``."""
     @property
-    def measured_font_scale(self) -> float | None: ...
+    def measured_font_scale(self) -> float | None:
+        """The font scale measured now (``1.0`` is full size), or ``None`` when the text was not measured."""
     @property
-    def current_line_spacing_reduction(self) -> float | None: ...
+    def current_line_spacing_reduction(self) -> float | None:
+        """The line spacing reduction in force (a fraction), or ``None`` when the text was not measured."""
     @property
-    def quantized_trial(self) -> FitTrial | None: ...
+    def quantized_trial(self) -> FitTrial | None:
+        """The ``FitTrial`` with every font size rounded to whole points at the needed scale, as an editor that writes
+        sizes would lay it out; ``None`` when no scale is needed.
+        """
     @property
-    def persisted_trial(self) -> FitTrial | None: ...
+    def persisted_trial(self) -> FitTrial | None:
+        """The ``FitTrial`` as the renderer draws the needed scale once stored in the file (fractional sizes); ``None``
+        when no scale is needed.
+        """
 
 @_final
 class FitReport:
+    """The result of a text fit check: one ``FitFrameReport`` per text frame, and the diagnostics."""
+
     def __new__(cls, *, _private: _Never) -> FitReport: ...
     @property
-    def frames(self) -> tuple[FitFrameReport, ...]: ...
+    def frames(self) -> tuple[FitFrameReport, ...]:
+        """One ``FitFrameReport`` per text frame measured, as a tuple."""
     @property
-    def diagnostics(self) -> tuple[str, ...]: ...
+    def diagnostics(self) -> tuple[str, ...]:
+        """What the measure approximated, one message each, as a tuple of ``str``."""
 
 @_final
 class AutofitRefreshResult:
+    """The result of refreshing the stored autofit scales: one ``AutofitUpdate`` per frame, the diagnostics and whether
+    the file changed.
+    """
+
     def __new__(cls, *, _private: _Never) -> AutofitRefreshResult: ...
     @property
-    def updates(self) -> tuple[AutofitUpdate, ...]: ...
+    def updates(self) -> tuple[AutofitUpdate, ...]:
+        """One ``AutofitUpdate`` per text owner, as a tuple."""
     @property
-    def diagnostics(self) -> tuple[str, ...]: ...
+    def diagnostics(self) -> tuple[str, ...]:
+        """What the refresh approximated, one message each, as a tuple of ``str``."""
     @property
-    def changed(self) -> bool: ...
+    def changed(self) -> bool:
+        """Whether the refresh changed any text owner."""
 
 
 @_final
 class ClassicComment:
+    """One classic comment (PowerPoint 2007 to 2019, Google Slides), read only."""
+
     def __new__(cls, *, _private: _Never) -> ClassicComment: ...
     @property
-    def author_id(self) -> int: ...
+    def author_id(self) -> int:
+        """The classic author id and ``idx`` that identify the comment."""
     @property
-    def idx(self) -> int: ...
+    def idx(self) -> int:
+        """The index of the comment among those of its author; with the author id it identifies the comment."""
     @property
-    def author(self) -> str: ...
+    def author(self) -> str:
+        """The display name of the author."""
     @property
-    def initials(self) -> str: ...
+    def initials(self) -> str:
+        """The initials of the author."""
     @property
-    def date(self) -> str | None: ...
+    def date(self) -> str | None:
+        """The ``dt`` attribute as written, when present."""
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the comment."""
     @property
-    def parent(self) -> tuple[int, int] | None: ...
+    def parent(self) -> tuple[int, int] | None:
+        """The author id and ``idx`` of the comment this one replies to."""
     @property
-    def position(self) -> tuple[int, int]: ...
+    def position(self) -> tuple[int, int]:
+        """``p:pos`` in 1/8 point (1587.5 EMU), as PowerPoint 2007 to 2019 place it."""
 
 
 @_final
 class ConvertedComment:
+    """One modern comment or reply converted to a classic comment."""
+
     def __new__(cls, *, _private: _Never) -> ConvertedComment: ...
     @property
-    def slide(self) -> int: ...
+    def slide(self) -> int:
+        """Zero-based slide index."""
     @property
-    def id(self) -> str: ...
+    def id(self) -> str:
+        """The modern comment or reply id."""
     @property
-    def parent_id(self) -> str | None: ...
+    def parent_id(self) -> str | None:
+        """The modern thread id, for a reply."""
     @property
-    def author_id(self) -> int: ...
+    def author_id(self) -> int:
+        """The classic author id and ``idx`` the comment took."""
     @property
-    def idx(self) -> int: ...
+    def idx(self) -> int:
+        """The classic ``idx`` the converted comment took for its author."""
     @property
-    def losses(self) -> list[_Literal["resolved_state", "shape_anchor", "text_range_anchor"]]: ...
+    def losses(self) -> list[_Literal["resolved_state", "shape_anchor", "text_range_anchor"]]:
+        """What it lost: ``resolved_state``, ``shape_anchor``, ``text_range_anchor``."""
     @property
-    def loss_messages(self) -> list[str]: ...
+    def loss_messages(self) -> list[str]:
+        """One sentence per loss, in the same order."""
 
 
 @_final
 class CompatibilityItem:
+    """One thing another application drops or shows differently in a deck."""
+
     def __new__(cls, *, _private: _Never) -> CompatibilityItem: ...
     @property
-    def target(self) -> _Literal["google-slides"]: ...
+    def target(self) -> _Literal["google-slides"]:
+        """The application the item is about: ``"google-slides"``."""
     @property
-    def kind(self) -> _Literal["modern_comments", "equation_as_picture", "equation_dropped", "soft_edges", "glow", "artistic_effect"]: ...
+    def kind(self) -> _Literal["modern_comments", "equation_as_picture", "equation_dropped", "soft_edges", "glow", "artistic_effect"]:
+        """``modern_comments``, ``equation_as_picture``, ``equation_dropped``, ``soft_edges``, ``glow`` or
+        ``artistic_effect``.
+        """
     @property
-    def part(self) -> str: ...
+    def part(self) -> str:
+        """The part that holds it: a slide, a layout or a master."""
     @property
-    def slide(self) -> int | None: ...
+    def slide(self) -> int | None:
+        """The zero-based slide index, when the part is a slide."""
     @property
-    def shape_id(self) -> int | None: ...
+    def shape_id(self) -> int | None:
+        """The id of the shape concerned, or ``None`` when the item is about a whole part."""
     @property
-    def shape_name(self) -> str | None: ...
+    def shape_name(self) -> str | None:
+        """The name of the shape concerned, or ``None``."""
     @property
-    def count(self) -> int: ...
+    def count(self) -> int:
+        """How many: the modern comments and replies of a slide, else 1."""
     @property
-    def message(self) -> str: ...
+    def message(self) -> str:
+        """One sentence saying what the other application drops or shows differently."""
     @property
-    def hint(self) -> str: ...
+    def hint(self) -> str:
+        """What to do about it."""
 
 
 @_final
 class ValidationIssue:
+    """One issue ``Presentation::validate`` reports, with the snake_case variant name and the line ``oxoffice pptx
+    validate`` prints for it.
+    """
+
     def __new__(cls, *, _private: _Never) -> ValidationIssue: ...
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """The snake_case name of the kind of issue."""
     @property
-    def message(self) -> str: ...
+    def message(self) -> str:
+        """The line ``oxoffice pptx validate`` prints for the issue; ``str(issue)`` is the same text."""
 
 
 _FontKind = _Literal["regular", "bold", "italic", "bold_italic"]
@@ -371,79 +517,136 @@ _FontInput = bytes | str | _os.PathLike[str] | _BinaryIO
 
 @_final
 class FontEmbeddingLicense:
+    """Caller authorization is required independently of the font's own fsType bits."""
+
     def __new__(cls, *, authorized: bool, identity: str) -> FontEmbeddingLicense: ...
     @property
-    def authorized(self) -> bool: ...
+    def authorized(self) -> bool:
+        """Whether the caller states they may embed the font. ``False`` makes ``embed_font`` raise."""
     @property
-    def identity(self) -> str: ...
+    def identity(self) -> str:
+        """The name of the license the caller embeds the font under; it must not be empty, else ``embed_font`` raises."""
 
 @_final
 class EmbeddedFont:
+    """A font file to embed in a presentation: its face, bytes and ``FontEmbeddingLicense``."""
+
     def __new__(cls, font: _FontInput, kind: _FontKind = "regular", *, license: FontEmbeddingLicense) -> EmbeddedFont: ...
     @property
-    def kind(self) -> _FontKind: ...
+    def kind(self) -> _FontKind:
+        """The face the font is for: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``."""
     @property
-    def data(self) -> bytes: ...
+    def data(self) -> bytes:
+        """The bytes of the font file."""
     @property
-    def license(self) -> FontEmbeddingLicense: ...
+    def license(self) -> FontEmbeddingLicense:
+        """The ``FontEmbeddingLicense`` it was authorized with."""
 
 @_final
 class EmbeddedFontFace:
+    """One embedded face of a typeface, as the file stores it: relationship, part name and storage format."""
+
     @property
-    def kind(self) -> _FontKind: ...
+    def kind(self) -> _FontKind:
+        """The face: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``."""
     @property
-    def relationship_id(self) -> str: ...
+    def relationship_id(self) -> str:
+        """The id of the relationship that points to the font part."""
     @property
-    def part_name(self) -> str | None: ...
+    def part_name(self) -> str | None:
+        """The name of the font part in the package, or ``None`` when the relationship is missing, external or of another
+        type.
+        """
     @property
-    def format(self) -> _Literal["eot", "compressed_eot", "sfnt", "unknown"]: ...
+    def format(self) -> _Literal["eot", "compressed_eot", "sfnt", "unknown"]:
+        """How the font is stored: ``"eot"``, ``"compressed_eot"``, ``"sfnt"`` or ``"unknown"``."""
     @property
-    def stored_len(self) -> int: ...
+    def stored_len(self) -> int:
+        """The size in bytes of the stored font part."""
     @property
-    def data(self) -> bytes | None: ...
+    def data(self) -> bytes | None:
+        """The decoded TrueType or OpenType bytes, or ``None`` when the stored form cannot be decoded."""
 
 @_final
 class EmbeddedTypeface:
+    """One typeface embedded in a presentation, with the faces the file holds."""
+
     @property
-    def typeface(self) -> str: ...
+    def typeface(self) -> str:
+        """The name of the typeface."""
     @property
-    def panose(self) -> str | None: ...
+    def panose(self) -> str | None:
+        """The PANOSE classification the file records, or ``None``."""
     @property
-    def pitch_family(self) -> int | None: ...
+    def pitch_family(self) -> int | None:
+        """The pitch and family byte the file records, or ``None``."""
     @property
-    def charset(self) -> int | None: ...
+    def charset(self) -> int | None:
+        """The character set byte the file records, or ``None``."""
     @property
-    def faces(self) -> tuple[EmbeddedFontFace, ...]: ...
+    def faces(self) -> tuple[EmbeddedFontFace, ...]:
+        """The embedded faces of the typeface, as a tuple of ``EmbeddedFontFace``."""
 
 @_final
 class PresentationTextExport:
+    """Detached semantic text, owned image bytes, and loss diagnostics."""
+
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The exported HTML or Markdown text, depending on the method that made the export."""
     @property
-    def assets(self) -> tuple[tuple[str, bytes], ...]: ...
+    def assets(self) -> tuple[tuple[str, bytes], ...]:
+        """The images the text refers to when they are not inlined, as a tuple of ``(name, bytes)``."""
     @property
-    def diagnostics(self) -> tuple[str, ...]: ...
+    def diagnostics(self) -> tuple[str, ...]:
+        """What the export left out or approximated, one message each, as a tuple of ``str``."""
 
 
 @_final
 class Presentation:
-    def sign(self, private_key: bytes, certificate: bytes) -> _SignatureReport: ...
-    def verify_signatures(self) -> tuple[_SignatureReport, ...]: ...
+    """An open PowerPoint presentation (``.pptx``, ``.potx``): its slides, masters, layouts, properties and the render
+    and export methods.
+    """
+
+    def sign(self, private_key: bytes, certificate: bytes) -> _SignatureReport:
+        """Sign current content with DER or one unencrypted PKCS#8/X.509 PEM block."""
+    def verify_signatures(self) -> tuple[_SignatureReport, ...]:
+        """Verify current content. Identity does not assert certificate-chain trust."""
     @property
-    def embedded_fonts(self) -> tuple[EmbeddedTypeface, ...]: ...
-    def embed_font(self, name: str, font: _FontInput | EmbeddedFont, kind: _FontKind = "regular", *, license: FontEmbeddingLicense) -> None: ...
-    def remove_font(self, name: str) -> EmbeddedTypeface | None: ...
-    def remove_embedded_font(self, name: str, kind: _FontKind = "regular") -> EmbeddedFontFace | None: ...
+    def embedded_fonts(self) -> tuple[EmbeddedTypeface, ...]:
+        """The fonts embedded in the deck, one ``EmbeddedTypeface`` per typeface with its faces, as a tuple."""
+    def embed_font(self, name: str, font: _FontInput | EmbeddedFont, kind: _FontKind = "regular", *, license: FontEmbeddingLicense) -> None:
+        """Embeds one face of the typeface ``name``. ``font`` is the font file (path, ``bytes``, binary stream or an
+        ``EmbeddedFont``), a single TrueType or OpenType face (an unreadable one, or one over 64 MiB, raises).
+        ``kind`` is ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``; the face of that kind is replaced.
+        ``license`` is required and must be authorized with a non-empty identity, else ``ValueError``: embedding is
+        never silent.
+        """
+    def remove_font(self, name: str) -> EmbeddedTypeface | None:
+        """Removes the typeface ``name`` with all its faces and returns it as an ``EmbeddedTypeface``, or ``None`` when
+        there was none.
+        """
+    def remove_embedded_font(self, name: str, kind: _FontKind = "regular") -> EmbeddedFontFace | None:
+        """Removes the face ``kind`` of the typeface ``name`` and returns it as an ``EmbeddedFontFace``, or ``None`` when
+        there was none.
+        """
     @property
-    def embed_true_type_fonts(self) -> bool | None: ...
+    def embed_true_type_fonts(self) -> bool | None:
+        """Whether PowerPoint embeds the TrueType fonts the deck uses when it saves (``embedTrueTypeFonts``); ``None``
+        when the file does not say. Assign ``True``, ``False`` or ``None``.
+        """
     @embed_true_type_fonts.setter
     def embed_true_type_fonts(self, value: bool | None) -> None: ...
     @property
-    def save_subset_fonts(self) -> bool | None: ...
+    def save_subset_fonts(self) -> bool | None:
+        """Whether PowerPoint embeds only the characters used (``saveSubsetFonts``); ``None`` when the file does not say.
+        Assign ``True``, ``False`` or ``None``.
+        """
     @save_subset_fonts.setter
     def save_subset_fonts(self, value: bool | None) -> None: ...
 
-    def apply_theme(self, source: _Path | bytes, *, source_master: int | None = None, import_masters: bool = False, layout_map: list[tuple[int, int]] | None = None) -> None: ...
+    def apply_theme(self, source: _Path | bytes, *, source_master: int | None = None, import_masters: bool = False, layout_map: list[tuple[int, int]] | None = None) -> None:
+        """Applies selected branding schemes, optionally importing a fresh master graph."""
 
     def __new__(cls, path: _Path | _BinaryIO | None = None) -> Presentation: ...
     @staticmethod
@@ -451,7 +654,8 @@ class Presentation:
         """Opens the presentation at ``path`` (or from a seekable binary stream), as ``Presentation(path)`` does."""
 
     @staticmethod
-    def from_bytes(bytes: bytes) -> Presentation: ...
+    def from_bytes(bytes: bytes) -> Presentation:
+        """Opens a presentation from the bytes of a file, as ``Presentation(BytesIO(data))`` does."""
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Presentation:
         """Opens the password-protected presentation at ``path``."""
@@ -459,86 +663,184 @@ class Presentation:
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Presentation:
         """Opens a password-protected presentation from the bytes of a file."""
-    def set_header_footer(self, slide_number: bool = True, footer: str | None = None, date: str | None = None, hide_on_title: bool = True, date_format: str = "datetime1", *, date_cache: str | None = None) -> None: ...
+    def set_header_footer(self, slide_number: bool = True, footer: str | None = None, date: str | None = None, hide_on_title: bool = True, date_format: str = "datetime1", *, date_cache: str | None = None) -> None:
+        """Sets the slide number, footer and date of every slide as PowerPoint's Header and Footer dialog does with Apply
+        to All, on the masters and layouts too, so a slide added later gets them. ``footer`` is the footer text
+        (``None`` for no footer). ``date`` is a fixed text, ``"auto"`` for a date that updates (its field is
+        ``date_format``, ``"datetime1"`` by default, and ``date_cache`` the text shown until it is refreshed) or
+        ``None`` for no date. ``hide_on_title=True`` leaves the slides on a title layout without any. It raises,
+        changing nothing, when a layout lacks a placeholder a slide needs.
+        """
     @property
-    def slide_number_start(self) -> int | None: ...
+    def slide_number_start(self) -> int | None:
+        """The number the first slide shows (``firstSlideNum``), or ``None`` when the file does not say. Assign an
+        ``int`` or ``None``.
+        """
     @slide_number_start.setter
     def slide_number_start(self, value: int | None) -> None: ...
     @property
-    def slide_masters(self) -> SlideMasterCollection: ...
+    def slide_masters(self) -> SlideMasterCollection:
+        """The slide masters of the deck, as a ``SlideMasterCollection``."""
     @property
-    def slide_master(self) -> SlideMaster: ...
+    def slide_master(self) -> SlideMaster:
+        """The first slide master (``slide_masters[0]``), as a ``SlideMaster``."""
     @property
-    def core_properties(self) -> CoreProperties: ...
+    def core_properties(self) -> CoreProperties:
+        """The core properties (title, author, dates), a live view of this presentation."""
     @property
-    def app_properties(self) -> AppProperties: ...
+    def app_properties(self) -> AppProperties:
+        """The application properties (``docProps/app.xml``), a live view of this presentation."""
     @property
-    def custom_properties(self) -> CustomProperties: ...
+    def custom_properties(self) -> CustomProperties:
+        """The custom document properties (``docProps/custom.xml``), a live view of this presentation."""
     @property
-    def sections(self) -> tuple[Section, ...]: ...
-    def set_sections(self, sections: list[tuple[str, list[int]]]) -> None: ...
+    def sections(self) -> tuple[Section, ...]:
+        """The presentation sections in order, empty without sections."""
+    def set_sections(self, sections: list[tuple[str, list[int]]]) -> None:
+        """Replaces the sections with ``(name, slide_indices)`` pairs. The sections must take every slide once, in slide
+        order, as PowerPoint requires, and an empty list removes them. A section keeps the id of a current section
+        with the same name.
+        """
     @staticmethod
-    def from_odp(file: _Path | bytes) -> tuple[Presentation, list[tuple[str, str]]]: ...
-    def to_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str: ...
-    def export_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport: ...
-    def save_html(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]: ...
-    def to_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str: ...
-    def export_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport: ...
-    def save_markdown(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]: ...
-    def to_odp(self) -> tuple[bytes, list[tuple[str, str]]]: ...
-    def save_odp(self, path: _Path) -> list[tuple[str, str]]: ...
+    def from_odp(file: _Path | bytes) -> tuple[Presentation, list[tuple[str, str]]]:
+        """Converts an OpenDocument presentation, from a path or bytes, and returns the deck with the ``(path, message)``
+        diagnostics of what the conversion changed or left out.
+        """
+    def to_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str:
+        """Returns semantic html text. Use export_html for diagnostics and assets."""
+    def export_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport:
+        """Returns detached semantic text, image assets, and diagnostics."""
+    def save_html(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]:
+        """Atomically saves semantic text and adjacent assets, returning diagnostics."""
+    def to_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str:
+        """Returns semantic markdown text. Use export_markdown for diagnostics and assets."""
+    def export_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport:
+        """Returns detached semantic text, image assets, and diagnostics."""
+    def save_markdown(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]:
+        """Atomically saves semantic text and adjacent assets, returning diagnostics."""
+    def to_odp(self) -> tuple[bytes, list[tuple[str, str]]]:
+        """Serializes the deck as an OpenDocument presentation and returns the bytes with the ``(path, message)``
+        diagnostics of what was left out.
+        """
+    def save_odp(self, path: _Path) -> list[tuple[str, str]]:
+        """Saves the deck as an OpenDocument presentation and returns the ``(path, message)`` diagnostics of what was
+        left out.
+        """
     @_overload
-    def render_slides(self, *, dpi: float = 150.0, format: _Literal["png", "jpeg"] = "png", quality: int | None = None, transparent: bool = False, slides: _Sequence[int] | None = None, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]: ...
+    def render_slides(self, *, dpi: float = 150.0, format: _Literal["png", "jpeg"] = "png", quality: int | None = None, transparent: bool = False, slides: _Sequence[int] | None = None, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]:
+        """Renders slides as PNG or JPEG images, one per slide, or as one multi-page TIFF. ``slides`` picks zero-based
+        slides, all by default. ``quality`` (JPEG, 90 by default) and ``transparent`` (PNG) raise for another format
+        rather than being ignored.
+        """
     @_overload
     def render_slides(self, *, dpi: float = 150.0, format: _Literal["tiff"], quality: None = None, transparent: bool = False, slides: _Sequence[int] | None = None, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes: ...
-    def to_pdfa(self, profile: _Literal["pdfa-2b", "pdfa-3b"] = "pdfa-2b", *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes: ...
-    def to_handout_pdf(self, slides_per_page: int = 6, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes: ...
-    def render_all_handouts(self, slides_per_page: int = 6, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]: ...
+    def to_pdfa(self, profile: _Literal["pdfa-2b", "pdfa-3b"] = "pdfa-2b", *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes:
+        """Archival PDF from one caller-font bundle with the selected exact profile."""
+    def to_handout_pdf(self, slides_per_page: int = 6, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes:
+        """Audience handout PDF. Legal absent masters use read-only neutral defaults."""
+    def render_all_handouts(self, slides_per_page: int = 6, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]:
+        """The handout pages as PNGs at ``dpi``, a list of ``bytes``, with ``slides_per_page`` slides on each page: 1, 2,
+        3, 4, 6 or 9, else ``ValueError``. Fonts as ``to_pdf``.
+        """
     def save(self, path: _Path, *, overwrite_source: bool = False) -> None:
-        """Saves to ``path``, which refuses the file the presentation was opened from
-        unless ``overwrite_source`` is true. Even then it raises ``PackageError``,
-        writing nothing, if that file holds other bytes than the presentation was
-        opened from (someone else saved it since): open it again and redo the edits."""
+        """Saves to ``path``, which refuses the file the presentation was opened from unless ``overwrite_source`` is
+        true. Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the
+        presentation was opened from (someone else saved it since): open it again and redo the edits.
+        """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
         """Saves to ``path`` protected by ``password``, as ``save`` does."""
 
     def to_encrypted_bytes(self, password: str) -> bytes:
         """The bytes of the presentation protected by ``password``."""
-    def to_bytes(self) -> bytes: ...
-    def to_pdf_with_diagnostics(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes, tuple[str, ...]]: ...
-    def to_pdf(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes: ...
-    def render_slide_to_png_with_diagnostics(self, slide_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes | None, tuple[str, ...]]: ...
-    def render_slide_to_png(self, slide_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes | None: ...
-    def render_all_slides_with_diagnostics(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[list[bytes], tuple[str, ...]]: ...
-    def render_all_slides(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]: ...
-    def text_layout(self, *, width_factor: float = 1.0, slides: _Sequence[int] | None = None, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> tuple[TextFrameLayout, ...]: ...
-    def to_notes_pdf(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes: ...
-    def to_notes_pdf_with_diagnostics(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes, tuple[str, ...]]: ...
-    def render_all_notes(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]: ...
-    def render_all_notes_with_diagnostics(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[list[bytes], tuple[str, ...]]: ...
+    def to_bytes(self) -> bytes:
+        """The bytes of the saved file, for what ``save`` writes to a path."""
+    def to_pdf_with_diagnostics(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes, tuple[str, ...]]:
+        """``to_pdf`` and the messages about what the render approximated or left out, as ``(pdf_bytes, messages)``."""
+    def to_pdf(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes:
+        """The deck as a PDF, one page per slide, as ``bytes``. Fonts: the fonts embedded in the deck, then ``fonts`` (a
+        list of ``(family, bytes)``) and the directories ``font_dir`` or ``font_dirs`` (not both: ``ValueError``),
+        then the bundled fonts, then a system font for a character those lack. ``bundled_fonts_only=True`` leaves out
+        the system fonts, so the render is the same on every machine and a missing character is drawn as an empty box
+        that a diagnostic names.
+        """
+    def render_slide_to_png_with_diagnostics(self, slide_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes | None, tuple[str, ...]]:
+        """``render_slide_to_png`` and the messages of that slide's render, as ``(png_or_none, messages)``."""
+    def render_slide_to_png(self, slide_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes | None:
+        """One slide as a PNG at ``dpi``, as ``bytes``, or ``None`` when ``slide_index`` (zero-based) is past the last
+        slide. Only that slide is laid out. Fonts as ``to_pdf``.
+        """
+    def render_all_slides_with_diagnostics(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[list[bytes], tuple[str, ...]]:
+        """``render_all_slides`` and the messages about the render, as ``(pngs, messages)``."""
+    def render_all_slides(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]:
+        """Every slide as a PNG at ``dpi``, a list of ``bytes`` in slide order. Fonts as ``to_pdf``; ``render_slides``
+        also picks slides and formats.
+        """
+    def text_layout(self, *, width_factor: float = 1.0, slides: _Sequence[int] | None = None, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> tuple[TextFrameLayout, ...]:
+        """Where the text of each slide shape breaks into lines, as a tuple of ``TextFrameLayout`` in slide then draw
+        order, measured with the renderer's line breaker. ``width_factor`` scales every usable width first (``0.95``
+        asks whether the text still fits a narrower frame); ``slides`` limits the measure to those zero-based slides
+        (an empty, repeated or unknown index raises). ``fonts``, ``font_dir`` and ``font_dirs`` add fonts to the
+        embedded and bundled ones.
+        """
+    def to_notes_pdf(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes:
+        """The notes pages of the deck as a PDF, as ``bytes``. Fonts: the fonts embedded in the deck, then ``fonts`` (a
+        list of ``(family, bytes)``) and the directories ``font_dir`` or ``font_dirs`` (not both: ``ValueError``),
+        then the bundled fonts, then a system font for a character those lack. ``bundled_fonts_only=True`` leaves out
+        the system fonts, so the render is the same on every machine and a missing character is drawn as an empty box
+        that a diagnostic names.
+        """
+    def to_notes_pdf_with_diagnostics(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes, tuple[str, ...]]:
+        """``to_notes_pdf`` and the messages about the render, as ``(pdf_bytes, messages)``."""
+    def render_all_notes(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> list[bytes]:
+        """The notes pages as PNGs at ``dpi``, a list of ``bytes``. Fonts as ``to_pdf``."""
+    def render_all_notes_with_diagnostics(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[list[bytes], tuple[str, ...]]:
+        """``render_all_notes`` and the messages about the render, as ``(pngs, messages)``."""
     def try_replace_text(
         self, placeholder: str, replacement: str, *, expect: int | None = None
-    ) -> int: ...
+    ) -> int:
+        """Replaces literal text in slides and speaker notes and returns the count.
+
+        With ``expect``, the replacement runs on a clone, so a count that differs raises and leaves the presentation
+        and its revision as they were. Both paths prepare owner retirement before publication. The revision advances
+        once only when something was replaced.
+        """
     def replace_all(
         self, pairs: _Sequence[tuple[str, str] | tuple[str, str, int | None]]
-    ) -> tuple[int, ...]: ...
+    ) -> tuple[int, ...]:
+        """Applies an ordered counted batch and publishes one owner revision."""
     def replace_text(
         self, placeholder: str, replacement: str, *, expect: int | None = None
-    ) -> int: ...
-    def validate(self) -> tuple[ValidationIssue, ...]: ...
-    def convert_comments(self, format: _Literal["classic"]) -> tuple[ConvertedComment, ...]: ...
-    def compatibility_report(self, target: _Literal["google-slides"]) -> tuple[CompatibilityItem, ...]: ...
+    ) -> int:
+        """Alias for the checked literal replacement operation."""
+    def validate(self) -> tuple[ValidationIssue, ...]:
+        """Returns every package and PresentationML invariant violation."""
+    def convert_comments(self, format: _Literal["classic"]) -> tuple[ConvertedComment, ...]:
+        """Converts every modern comment to a classic one (the format PowerPoint 2007 to 2019 wrote), for Google Slides,
+        which shows classic comments only. ``format`` must be ``"classic"``. Returns each converted comment with what
+        it lost.
+        """
+    def compatibility_report(self, target: _Literal["google-slides"]) -> tuple[CompatibilityItem, ...]:
+        """Returns what ``target`` (``"google-slides"``) drops or shows differently in this deck: slides first, then
+        layouts and masters.
+        """
     @property
-    def slide_width(self) -> _Length | None: ...
+    def slide_width(self) -> _Length | None:
+        """The slide width as a ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the deck has no slide size.
+        Assign an ``int`` (EMU) or a ``Length``, between 1 and 56 inches, else ``ValueError``.
+        """
     @slide_width.setter
     def slide_width(self, value: int) -> None: ...
     @property
-    def slide_height(self) -> _Length | None: ...
+    def slide_height(self) -> _Length | None:
+        """The slide height as a ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the deck has no slide size.
+        Assign an ``int`` (EMU) or a ``Length``, between 1 and 56 inches, else ``ValueError``.
+        """
     @slide_height.setter
     def slide_height(self, value: int) -> None: ...
     @property
-    def comment_authors(self) -> tuple[CommentAuthor, ...]: ...
+    def comment_authors(self) -> tuple[CommentAuthor, ...]:
+        """The authors of the modern comments of the deck, as a tuple of ``CommentAuthor``."""
     def add_comment_author(
         self,
         *,
@@ -547,19 +849,36 @@ class Presentation:
         user_id: str,
         provider_id: str,
         initials: str | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Adds a comment author with the id ``id`` that comments then name in ``author_id``; ``initials`` is optional.
+        An empty field, or an id already used, raises.
+        """
     @property
-    def slide_layouts(self) -> SlideLayoutCollection: ...
+    def slide_layouts(self) -> SlideLayoutCollection:
+        """The slide layouts of the deck, as a ``SlideLayoutCollection``."""
     def changed_slides(self, other: Presentation) -> list[int]:
-        """The zero-based slides not drawn as the slide of the same position of `other`, an earlier version (bundled fonts): the check after an edit."""
+        """The zero-based slides of this deck that are not drawn as the slide in the same position of ``other``, an
+        earlier version of it: the check after an edit, and the argument of ``render_slides(slides=...)``. Slides are
+        compared by position, by what they draw (a text and a formatting change alike), with the bundled fonts only; a
+        slide past the end of ``other`` is changed. Compare ``len`` of both for a different slide count. Slides are
+        zero-based here, one-based in the CLI.
+        """
         ...
     def contact_sheet(self, slides: _Sequence[int] | None = None, *, dpi: float = 150.0, columns: int = 0, max_size: int = 1600) -> bytes:
-        """One PNG of the zero-based `slides` (all by default) as thumbnails numbered by slide, within `max_size` pixels (bundled fonts)."""
+        """One PNG of the zero-based ``slides`` (all by default) as thumbnails numbered with their one-based slide
+        number, in a grid of ``columns`` (0 chooses the number that makes them largest). ``dpi`` is the most the
+        thumbnails use; the longest side of the image stays within ``max_size`` pixels, the thumbnails shrinking to
+        fit; a selection too large to read raises the presentation error. Bundled fonts only (the CLI uses system
+        fonts unless ``--bundled-fonts-only``); slides are zero-based, labels one-based.
+        """
         ...
-    def fit_report(self, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> FitReport: ...
-    def refresh_autofit(self, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> AutofitRefreshResult: ...
+    def fit_report(self, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> FitReport:
+        """Read-only fit facts from the shared native solver, with caller fonts."""
+    def refresh_autofit(self, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> AutofitRefreshResult:
+        """Explicit authoring transaction. Existing content handles keep their paths."""
     @property
-    def slides(self) -> SlideCollection: ...
+    def slides(self) -> SlideCollection:
+        """The slides of the deck, as a ``SlideCollection`` (``len``, indexing, iteration, ``add_slide``)."""
 
 
 @_final
@@ -688,15 +1007,23 @@ class Slide:
 
 @_final
 class NotesSlide:
+    """The notes owner of one checked physical slide."""
+
     def __new__(cls, *, _private: _Never) -> NotesSlide: ...
     @property
-    def notes_text_frame(self) -> NotesTextFrame | None: ...
+    def notes_text_frame(self) -> NotesTextFrame | None:
+        """The ``NotesTextFrame`` of the one direct notes body, or ``None`` when there is no body; a body that is
+        grouped, in alternate content or repeated raises.
+        """
 
 @_final
 class NotesTextFrame:
+    """A scalar frame admitted only for one exact direct notes-body owner."""
+
     def __new__(cls, *, _private: _Never) -> NotesTextFrame: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the notes body, paragraphs joined by newlines. Assign a ``str`` to replace it."""
     @text.setter
     def text(self, value: str) -> None: ...
 
@@ -740,142 +1067,251 @@ class Background:
 
 @_final
 class Shape:
+    """A shape on a slide, layout or master: autoshape, picture, table, chart, group, connector, placeholder or other
+    graphic frame.
+    """
+
     @property
     def _element(self) -> _Never: ...
     @property
-    def alt_text(self) -> str | None: ...
+    def alt_text(self) -> str | None:
+        """The alternative text (``descr``) read by screen readers, or ``None``. Assign ``None`` to remove it."""
     @alt_text.setter
     def alt_text(self, value: str | None) -> None: ...
     @property
-    def alt_title(self) -> str | None: ...
+    def alt_title(self) -> str | None:
+        """The alternative title (``title``), or ``None``. Assign ``None`` to remove it."""
     @alt_title.setter
     def alt_title(self, value: str | None) -> None: ...
     @property
-    def decorative(self) -> bool: ...
+    def decorative(self) -> bool:
+        """Whether the shape is marked decorative, so that screen readers skip it. Assignable."""
     @decorative.setter
     def decorative(self, value: bool) -> None: ...
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The shape's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace). There is no lxml tree:
+        ``_element`` raises.
+        """
     @property
-    def has_chart(self) -> bool: ...
+    def has_chart(self) -> bool:
+        """Whether the shape is a chart."""
     @property
-    def chart(self) -> Chart: ...
+    def chart(self) -> Chart:
+        """The ``Chart`` of a chart shape; raises ``ShapeKindError`` when ``has_chart`` is false."""
     @property
-    def is_placeholder(self) -> bool: ...
+    def is_placeholder(self) -> bool:
+        """Whether the shape is a placeholder."""
     @property
-    def placeholder_format(self) -> PlaceholderFormat: ...
+    def placeholder_format(self) -> PlaceholderFormat:
+        """The ``PlaceholderFormat`` (``idx``, ``type``) of a placeholder; raises ``ShapeKindError`` on a shape that is
+        not one.
+        """
     def __new__(cls, *, _private: _Never) -> Shape: ...
     @property
-    def click_action(self) -> ShapeClickAction: ...
+    def click_action(self) -> ShapeClickAction:
+        """The ``ShapeClickAction`` of the shape: what a click does in a slide show (``target_slide``, ``hyperlink``)."""
     @property
-    def left(self) -> _Length | None: ...
+    def left(self) -> _Length | None:
+        """The distance from the left edge of the slide, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the
+        shape has no transform of its own (a placeholder inheriting it from its layout: ``effective_geometry``).
+        Assign an ``int`` (EMU) or a ``Length``.
+        """
     @left.setter
     def left(self, value: int) -> None: ...
     @property
-    def top(self) -> _Length | None: ...
+    def top(self) -> _Length | None:
+        """The distance from the top edge of the slide, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the
+        shape has no transform of its own (a placeholder inheriting it from its layout: ``effective_geometry``).
+        Assign an ``int`` (EMU) or a ``Length``.
+        """
     @top.setter
     def top(self, value: int) -> None: ...
     @property
-    def width(self) -> _Length | None: ...
+    def width(self) -> _Length | None:
+        """The width, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the shape has no transform of its own (a
+        placeholder inheriting it from its layout: ``effective_geometry``). Assign an ``int`` (EMU) or a ``Length``,
+        zero or more.
+        """
     @width.setter
     def width(self, value: int) -> None: ...
     @property
-    def height(self) -> _Length | None: ...
+    def height(self) -> _Length | None:
+        """The height, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the shape has no transform of its own
+        (a placeholder inheriting it from its layout: ``effective_geometry``). Assign an ``int`` (EMU) or a
+        ``Length``, zero or more.
+        """
     @height.setter
     def height(self, value: int) -> None: ...
     @property
-    def flip_h(self) -> bool: ...
+    def flip_h(self) -> bool:
+        """Whether the shape is flipped horizontally. Raises ``ValueError`` on a shape with no flip flags (opaque
+        content). Assignable.
+        """
     @flip_h.setter
     def flip_h(self, value: bool) -> None: ...
     @property
-    def flip_v(self) -> bool: ...
+    def flip_v(self) -> bool:
+        """Whether the shape is flipped vertically. Raises ``ValueError`` on a shape with no flip flags (opaque content).
+        Assignable.
+        """
     @flip_v.setter
     def flip_v(self, value: bool) -> None: ...
     @property
-    def begin_x(self) -> _Length | None: ...
+    def begin_x(self) -> _Length | None:
+        """The x of the start of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+        ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
+        """
     @begin_x.setter
     def begin_x(self, value: int) -> None: ...
     @property
-    def begin_y(self) -> _Length | None: ...
+    def begin_y(self) -> _Length | None:
+        """The y of the start of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+        ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
+        """
     @begin_y.setter
     def begin_y(self, value: int) -> None: ...
     @property
-    def end_x(self) -> _Length | None: ...
+    def end_x(self) -> _Length | None:
+        """The x of the end of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+        ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
+        """
     @end_x.setter
     def end_x(self, value: int) -> None: ...
     @property
-    def end_y(self) -> _Length | None: ...
+    def end_y(self) -> _Length | None:
+        """The y of the end of a connector, as a ``Length`` (EMU). Assign an ``int`` (EMU) or a ``Length``; it raises
+        ``ValueError`` out of the slide coordinate range and on a shape that is not a connector.
+        """
     @end_y.setter
     def end_y(self, value: int) -> None: ...
-    def begin_connect(self, shape: Shape, site: int) -> None: ...
-    def end_connect(self, shape: Shape, site: int) -> None: ...
-    def ungroup(self) -> list[Shape]: ...
-    def remove_style(self) -> None: ...
-    def effective_geometry(self) -> tuple[_Length, _Length, _Length, _Length] | None: ...
+    def begin_connect(self, shape: Shape, site: int) -> None:
+        """Glues the start of this connector to connection site ``site`` of ``shape``, which must be on the same slide."""
+    def end_connect(self, shape: Shape, site: int) -> None:
+        """Glues the end of this connector to connection site ``site`` of ``shape``, which must be on the same slide."""
+    def ungroup(self) -> list[Shape]:
+        """Replaces the group by its members, which keep their place in the z-order, and returns them as a list of
+        ``Shape``. Raises on a shape that is not a group.
+        """
+    def remove_style(self) -> None:
+        """Removes ``p:style`` from a shape or connector. Absence is not an error.
+
+        A picture, table, group, or alternate content raises and does not publish.
+        """
+    def effective_geometry(self) -> tuple[_Length, _Length, _Length, _Length] | None:
+        """Left, top, width and height as rendering places the shape.
+
+        A placeholder without its own transform reports the one it inherits from its layout and master, where ``left``
+        and the other properties report ``None``.
+        """
     @property
-    def shape_id(self) -> int | None: ...
+    def shape_id(self) -> int | None:
+        """The id of the shape on its slide (``cNvPr id``), or ``None``. It is not a position in ``slide.shapes``."""
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The name of the shape (``cNvPr name``), or ``None``. Assign a ``str``."""
     @name.setter
     def name(self, value: str) -> None: ...
     @property
-    def rotation(self) -> float: ...
+    def rotation(self) -> float:
+        """Clockwise rotation in degrees, normalized to ``0.0 <= rotation < 360.0``."""
     @rotation.setter
     def rotation(self, value: float) -> None: ...
     @property
-    def shape_type(self) -> _MSO_SHAPE_TYPE | None: ...
+    def shape_type(self) -> _MSO_SHAPE_TYPE | None:
+        """The ``MSO_SHAPE_TYPE`` of the shape (``PICTURE``, ``TABLE``, ``CHART``, ``GROUP``, ``PLACEHOLDER``,
+        ``TEXT_BOX``, ``AUTO_SHAPE``, ``LINE``...), or ``None`` for content it does not classify.
+        """
     @property
-    def auto_shape_type(self) -> _MSO_SHAPE | None: ...
+    def auto_shape_type(self) -> _MSO_SHAPE | None:
+        """The ``MSO_SHAPE`` member of an auto shape's preset geometry.
+
+        A picture reports its mask, or ``None`` without a preset. Any other shape raises ``ValueError``, as
+        python-pptx does.
+        """
     @auto_shape_type.setter
     def auto_shape_type(self, value: _MSO_SHAPE | str) -> None: ...
     @property
-    def adjustments(self) -> AdjustmentCollection: ...
+    def adjustments(self) -> AdjustmentCollection:
+        """The adjustment values of an auto shape's preset geometry, as an ``AdjustmentCollection``; raises
+        ``ShapeKindError`` on any other shape.
+        """
     @property
-    def fill(self) -> FillFormat: ...
+    def fill(self) -> FillFormat:
+        """The ``FillFormat`` of the shape; raises ``ShapeKindError`` on a shape with no shape properties."""
     @property
-    def line(self) -> LineFormat: ...
+    def line(self) -> LineFormat:
+        """The ``LineFormat`` of the outline; raises ``ShapeKindError`` on a shape with no shape properties."""
     @property
-    def shadow(self) -> ShadowFormat: ...
+    def shadow(self) -> ShadowFormat:
+        """The shadow of a shape, picture, connector, or group.
+
+        A graphic frame raises ``NotImplementedError``, as in python-pptx.
+        """
     @property
-    def theme_effect_index(self) -> int | None: ...
+    def theme_effect_index(self) -> int | None:
+        """The theme effect style index the shape's ``p:style`` references, or ``None`` without one. Writing 0 removes
+        the theme's effect, such as the shadow of a connector from ``add_connector``. The setter takes an ``int``
+        only: ``None`` is refused, because dropping ``p:style`` would leave a connector without a direct line
+        invisible.
+        """
     @theme_effect_index.setter
     def theme_effect_index(self, value: int) -> None: ...
     @property
-    def xml(self) -> bytes: ...
+    def xml(self) -> bytes:
+        """The shape element serialized on its own, as bytes."""
     @property
-    def image(self) -> Image: ...
+    def image(self) -> Image:
+        """The ``Image`` of a picture; raises ``ShapeKindError`` (an ``AttributeError``) on a shape that is not a
+        picture.
+        """
     @property
-    def crop_left(self) -> float: ...
+    def crop_left(self) -> float:
+        """The share of the image cropped from the picture's left edge."""
     @crop_left.setter
     def crop_left(self, value: float) -> None: ...
     @property
-    def crop_top(self) -> float: ...
+    def crop_top(self) -> float:
+        """The share of the image cropped from the picture's top edge."""
     @crop_top.setter
     def crop_top(self, value: float) -> None: ...
     @property
-    def crop_right(self) -> float: ...
+    def crop_right(self) -> float:
+        """The share of the image cropped from the picture's right edge."""
     @crop_right.setter
     def crop_right(self, value: float) -> None: ...
     @property
-    def crop_bottom(self) -> float: ...
+    def crop_bottom(self) -> float:
+        """The share of the image cropped from the picture's bottom edge."""
     @crop_bottom.setter
     def crop_bottom(self, value: float) -> None: ...
-    def insert_picture(self, image_file: _ImageFile) -> Shape: ...
-    def replace_image(self, image_file: _ImageFile) -> None: ...
+    def insert_picture(self, image_file: _ImageFile) -> Shape:
+        """Replaces this picture placeholder and returns the new picture owner."""
+    def replace_image(self, image_file: _ImageFile) -> None:
+        """Replaces the picture's image, keeping its position, size, and crop."""
     @property
-    def shapes(self) -> ShapeCollection: ...
+    def shapes(self) -> ShapeCollection:
+        """The members of a group, as a ``ShapeCollection``."""
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text of the shape, paragraphs joined by newlines; for a table, the rows joined by newlines and the cells
+        by tabs. Raises ``ShapeKindError`` on a shape with no text. Assign a ``str`` to replace the text, one
+        paragraph per line.
+        """
     @text.setter
     def text(self, value: str) -> None: ...
     @property
-    def has_text_frame(self) -> bool: ...
+    def has_text_frame(self) -> bool:
+        """Whether the shape has a text frame."""
     @property
-    def text_frame(self) -> TextFrame: ...
+    def text_frame(self) -> TextFrame:
+        """The ``TextFrame`` of the shape; raises ``ShapeKindError`` when ``has_text_frame`` is false."""
     @property
-    def has_table(self) -> bool: ...
+    def has_table(self) -> bool:
+        """Whether the shape is a table."""
     @property
-    def table(self) -> Table: ...
+    def table(self) -> Table:
+        """The ``Table`` of a table shape; raises ``ShapeKindError`` when ``has_table`` is false."""
 
 
 @_final
@@ -990,21 +1426,32 @@ class FillFormat:
 
 @_final
 class GradientStops:
+    """The stops of a gradient fill, a sequence of ``GradientStop`` in position order."""
+
     def __new__(cls, *, _private: _Never) -> GradientStops: ...
     def __len__(self) -> int: ...
     def __getitem__(self, index: int, /) -> GradientStop: ...
     def __iter__(self) -> _Iterator[GradientStop]: ...
     def __delitem__(self, index: int, /) -> None: ...
-    def append(self, position: float) -> GradientStop: ...
+    def append(self, position: float) -> GradientStop:
+        """Inserts a stop at ``position`` (a ``float`` from 0.0 to 1.0, else ``ValueError``), in position order, with the
+        colour of the stop before it, and returns it as a ``GradientStop``.
+        """
 
 
 @_final
 class GradientStop:
+    """One colour stop of a gradient fill, with its ``color`` and ``position``."""
+
     def __new__(cls, *, _private: _Never) -> GradientStop: ...
     @property
-    def color(self) -> ColorFormat: ...
+    def color(self) -> ColorFormat:
+        """The ``ColorFormat`` of the stop."""
     @property
-    def position(self) -> float: ...
+    def position(self) -> float:
+        """Where the stop sits along the gradient, from 0.0 to 1.0. Assign a ``float`` in that range, else
+        ``ValueError``.
+        """
     @position.setter
     def position(self, value: float) -> None: ...
 
@@ -1526,76 +1973,109 @@ class Cell:
 
 @_final
 class HeaderFooter:
+    """The header and footer placeholders of a slide, layout or master: slide number, footer and date."""
+
     def __new__(cls, *, _private: _Never) -> HeaderFooter: ...
     @property
-    def slide_number(self) -> bool: ...
+    def slide_number(self) -> bool:
+        """Whether the slide owns a slide-number placeholder."""
     @slide_number.setter
     def slide_number(self, value: bool) -> None: ...
     @property
-    def footer(self) -> str | None: ...
+    def footer(self) -> str | None:
+        """The footer text, ``None`` without a footer placeholder."""
     @footer.setter
     def footer(self, value: str | None) -> None: ...
     @property
-    def date(self) -> str | None: ...
+    def date(self) -> str | None:
+        """``None``, the fixed date text, or ``"auto"`` for a date field."""
     @date.setter
     def date(self, value: str | None) -> None: ...
     @property
-    def date_format(self) -> str | None: ...
+    def date_format(self) -> str | None:
+        """The date field type, such as ``datetime1``, ``None`` for a fixed or no date."""
     @date_format.setter
     def date_format(self, value: str) -> None: ...
     @property
-    def date_cache(self) -> str | None: ...
+    def date_cache(self) -> str | None:
+        """The text shown for an automatic date until PowerPoint refreshes it, or ``None``."""
     @property
-    def date_mode(self) -> str: ...
+    def date_mode(self) -> str:
+        """``"off"`` (no date), ``"fixed"`` (a date text) or ``"automatic"`` (a date field)."""
     @property
-    def source(self) -> str: ...
+    def source(self) -> str:
+        """Where the slide's header and footer come from: ``"slide"`` when it owns any of the placeholders, else
+        ``policy_source``.
+        """
     @property
-    def policy_source(self) -> str: ...
+    def policy_source(self) -> str:
+        """Legal inherited policy is independent of materialized slide-owned content."""
     @property
-    def slide_number_policy(self) -> bool | None: ...
+    def slide_number_policy(self) -> bool | None:
+        """The slide-number flag of the layout (or master) the slide inherits, or ``None`` when it sets none."""
     @property
-    def footer_policy(self) -> bool | None: ...
+    def footer_policy(self) -> bool | None:
+        """The footer flag of the layout (or master) the slide inherits, or ``None`` when it sets none."""
     @property
-    def date_policy(self) -> bool | None: ...
+    def date_policy(self) -> bool | None:
+        """The date flag of the layout (or master) the slide inherits, or ``None`` when it sets none."""
     @property
-    def footer_present(self) -> bool: ...
+    def footer_present(self) -> bool:
+        """Whether the slide has a footer placeholder."""
     @property
-    def date_present(self) -> bool: ...
+    def date_present(self) -> bool:
+        """Whether the slide has a date placeholder."""
     @property
-    def slide_number_present(self) -> bool: ...
+    def slide_number_present(self) -> bool:
+        """Whether the slide has a slide-number placeholder."""
 
 
 @_final
 class PlaceholderFormat:
+    """Read-only placeholder metadata bound to its current causal shape owner."""
+
     def __new__(cls, *, _private: _Never) -> PlaceholderFormat: ...
     @property
-    def idx(self) -> int: ...
+    def idx(self) -> int:
+        """The index (``idx``) of the placeholder, which a layout and its slides share."""
     @property
-    def type(self) -> _PP_PLACEHOLDER_TYPE: ...
+    def type(self) -> _PP_PLACEHOLDER_TYPE:
+        """The ``PP_PLACEHOLDER`` type of the placeholder; ``OBJECT`` when the file gives none."""
 
 
 @_final
 class SlideMaster:
+    """A slide master: the theme, layouts, shapes, background and text styles slides inherit from."""
+
     @property
-    def element(self) -> Element: ...
+    def element(self) -> Element:
+        """The master's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace)."""
     def __new__(cls, *, _private: _Never) -> SlideMaster: ...
     @property
-    def theme(self) -> Theme: ...
+    def theme(self) -> Theme:
+        """The theme this master uses, read when accessed."""
     @property
-    def slide_layouts(self) -> tuple[SlideLayout, ...]: ...
+    def slide_layouts(self) -> tuple[SlideLayout, ...]:
+        """The layouts this master owns, as ``prs.slide_layouts`` members."""
     @property
-    def shapes(self) -> ShapeCollection: ...
+    def shapes(self) -> ShapeCollection:
+        """All the shapes of the master, as a ``ShapeCollection``."""
     @property
-    def placeholders(self) -> PlaceholderCollection: ...
+    def placeholders(self) -> PlaceholderCollection:
+        """The placeholders of the master, as a ``PlaceholderCollection``."""
     @property
-    def background(self) -> Background: ...
+    def background(self) -> Background:
+        """The ``Background`` of the master."""
     @property
-    def text_styles(self) -> MasterTextStyles: ...
+    def text_styles(self) -> MasterTextStyles:
+        """The title, body and other text styles of the master, as ``MasterTextStyles``."""
     def __eq__(self, other: object, /) -> bool: ...
 
 
 @_final
 class SlideMasterCollection:
+    """The slide masters of a presentation."""
+
     def __new__(cls, *, _private: _Never) -> SlideMasterCollection: ...
     def __len__(self) -> int: ...
     @_overload
@@ -1607,356 +2087,542 @@ class SlideMasterCollection:
 
 @_final
 class Theme:
+    """A live view that resolves its original master part on every access."""
+
     def __new__(cls, *, _private: _Never) -> Theme: ...
     @property
-    def name(self) -> str | None: ...
+    def name(self) -> str | None:
+        """The name of the theme, or ``None``. Assign a ``str``."""
     @name.setter
     def name(self, value: str) -> None: ...
     @property
-    def colors(self) -> ThemeColors: ...
+    def colors(self) -> ThemeColors:
+        """The colour scheme, as a ``ThemeColors`` mapping of slot name to ``RGBColor``."""
     @property
-    def fonts(self) -> ThemeFonts: ...
+    def fonts(self) -> ThemeFonts:
+        """The font scheme, as ``ThemeFonts`` with a ``major`` (headings) and a ``minor`` (body) set."""
 
 
 @_final
 class ThemeColors:
+    """Live access to the twelve concrete color-scheme slots of the owning theme."""
+
     def __new__(cls, *, _private: _Never) -> ThemeColors: ...
     def __len__(self) -> int: ...
     def __iter__(self) -> _Iterator[str]: ...
     def __getitem__(self, slot: str, /) -> _RGBColor | None: ...
     def __setitem__(self, slot: str, value: _RGBColor | tuple[int, int, int] | str, /) -> None: ...
-    def keys(self) -> tuple[str, ...]: ...
+    def keys(self) -> tuple[str, ...]:
+        """The slot names of the colour scheme (``dk1``, ``lt1``, ``dk2``, ``lt2``, ``accent1`` to ``accent6``,
+        ``hlink``, ``folHlink``), as a tuple.
+        """
 
 @_final
 class MasterTextStyles:
+    """Master title, body and other styles, bound to the existing physical owner."""
+
     def __new__(cls, *, _private: _Never) -> MasterTextStyles: ...
     @property
-    def title(self) -> TextStyleList: ...
+    def title(self) -> TextStyleList:
+        """The title style of the master, as a ``TextStyleList`` of nine levels."""
     @property
-    def body(self) -> TextStyleList: ...
+    def body(self) -> TextStyleList:
+        """The body style of the master, as a ``TextStyleList`` of nine levels."""
     @property
-    def other(self) -> TextStyleList: ...
+    def other(self) -> TextStyleList:
+        """The style of other text of the master, as a ``TextStyleList`` of nine levels."""
 
 @_final
 class TextStyleList:
+    """Nine master levels with the existing paragraph-format editing interface."""
+
     def __new__(cls, *, _private: _Never) -> TextStyleList: ...
     def __len__(self) -> int: ...
     def __getitem__(self, index: int, /) -> Paragraph: ...
-    def level(self, level: int) -> Paragraph: ...
+    def level(self, level: int) -> Paragraph:
+        """One-based selection matching the native DrawingML level number."""
     @property
-    def font(self) -> Font: ...
+    def font(self) -> Font:
+        """The first level's direct font, without materializing absent defaults."""
 
 
 @_final
 class ThemeFonts:
+    """The owning theme's heading and body font collections."""
+
     def __new__(cls, *, _private: _Never) -> ThemeFonts: ...
     @property
-    def major(self) -> ThemeFontSet: ...
+    def major(self) -> ThemeFontSet:
+        """The ``ThemeFontSet`` of headings."""
     @property
-    def minor(self) -> ThemeFontSet: ...
+    def minor(self) -> ThemeFontSet:
+        """The ``ThemeFontSet`` of body text."""
 
 
 @_final
 class ThemeFontSet:
+    """Live typefaces in one theme collection, empty when the source names none."""
+
     def __new__(cls, *, _private: _Never) -> ThemeFontSet: ...
     @property
-    def latin(self) -> str: ...
+    def latin(self) -> str:
+        """The typeface for Latin text, empty when the theme names none. Assign a typeface name."""
     @latin.setter
     def latin(self, value: str) -> None: ...
     @property
-    def east_asian(self) -> str: ...
+    def east_asian(self) -> str:
+        """The typeface for East Asian text, empty when the theme names none. Assign a typeface name."""
     @east_asian.setter
     def east_asian(self, value: str) -> None: ...
     @property
-    def complex_script(self) -> str: ...
+    def complex_script(self) -> str:
+        """The typeface for complex scripts, empty when the theme names none. Assign a typeface name."""
     @complex_script.setter
     def complex_script(self, value: str) -> None: ...
 
 
 @_final
 class SlideTransition:
+    """One slide's transition, read and written live (oxoffice extension).
+
+    ``type`` is one of ``fade``, ``push``, ``wipe``, ``split``, ``cover``, ``uncover``, ``cut``, ``zoom``, or
+    ``None``. Another producer's effect reads as its element name and cannot be assigned. Durations are in seconds.
+    """
+
     def __new__(cls, *, _private: _Never) -> SlideTransition: ...
     @property
-    def type(self) -> str | None: ...
+    def type(self) -> str | None:
+        """The transition effect (``fade``, ``push``, ``wipe``, ``split``, ``cover``, ``uncover``, ``cut`` or ``zoom``),
+        or ``None`` for no transition. Assigning another name raises ``ValueError`` listing these; the direction is
+        kept when the new effect takes it.
+        """
     @type.setter
     def type(self, value: str | None) -> None: ...
     @property
-    def direction(self) -> str | None: ...
+    def direction(self) -> str | None:
+        """The direction the incoming slide moves, such as ``left`` (``dir="l"``, PowerPoint's "From Right"), ``None``
+        for the effect's default.
+        """
     @direction.setter
     def direction(self, value: str | None) -> None: ...
     @property
-    def duration(self) -> float | None: ...
+    def duration(self) -> float | None:
+        """The effect duration in seconds, ``None`` for the default speed."""
     @duration.setter
     def duration(self, value: float | None) -> None: ...
     @property
-    def advance_on_click(self) -> bool | None: ...
+    def advance_on_click(self) -> bool | None:
+        """Whether a click advances the slide show, true by default."""
     @advance_on_click.setter
     def advance_on_click(self, value: bool | None) -> None: ...
     @property
-    def advance_after(self) -> float | None: ...
+    def advance_after(self) -> float | None:
+        """Seconds after which the slide show advances by itself, or ``None``."""
     @advance_after.setter
     def advance_after(self, value: float | None) -> None: ...
-    def apply_to_all(self) -> None: ...
+    def apply_to_all(self) -> None:
+        """Gives every slide this slide's transition, as PowerPoint's Apply To All."""
 
 
 @_final
 class CoreProperties:
+    """The core properties of a presentation, such as ``author``, ``title``, ``created`` and ``modified``."""
+
     def __new__(cls, *, _private: _Never) -> CoreProperties: ...
     @property
-    def author(self) -> str: ...
+    def author(self) -> str:
+        """The author (``dc:creator``). Empty text when unset; assign ``None`` to clear. Text of more than 255 characters
+        raises ``ValueError``.
+        """
     @author.setter
     def author(self, value: str | None) -> None: ...
     @property
-    def category(self) -> str: ...
+    def category(self) -> str:
+        """The category, empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @category.setter
     def category(self, value: str | None) -> None: ...
     @property
-    def comments(self) -> str: ...
+    def comments(self) -> str:
+        """The description (``dc:description``), empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @comments.setter
     def comments(self, value: str | None) -> None: ...
     @property
-    def content_status(self) -> str: ...
+    def content_status(self) -> str:
+        """The content status (for example ``"Draft"``), empty text when unset; assign ``None`` to clear. At most 255
+        characters.
+        """
     @content_status.setter
     def content_status(self, value: str | None) -> None: ...
     @property
-    def created(self) -> _datetime.datetime | None: ...
+    def created(self) -> _datetime.datetime | None:
+        """When the deck was created, as an aware UTC ``datetime``; ``None`` when unset or unreadable. Assign a
+        ``datetime`` (a naive one is taken as UTC, an aware one converted to UTC) or ``None`` to clear.
+        """
     @created.setter
     def created(self, value: _datetime.datetime | None) -> None: ...
     @property
-    def identifier(self) -> str: ...
+    def identifier(self) -> str:
+        """The identifier, empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @identifier.setter
     def identifier(self, value: str | None) -> None: ...
     @property
-    def keywords(self) -> str: ...
+    def keywords(self) -> str:
+        """The keywords, empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @keywords.setter
     def keywords(self, value: str | None) -> None: ...
     @property
-    def language(self) -> str: ...
+    def language(self) -> str:
+        """The language, empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @language.setter
     def language(self, value: str | None) -> None: ...
     @property
-    def last_modified_by(self) -> str: ...
+    def last_modified_by(self) -> str:
+        """The name of the last person who modified the deck, empty text when unset; assign ``None`` to clear. At most
+        255 characters.
+        """
     @last_modified_by.setter
     def last_modified_by(self, value: str | None) -> None: ...
     @property
-    def last_printed(self) -> _datetime.datetime | None: ...
+    def last_printed(self) -> _datetime.datetime | None:
+        """When the deck was last printed, as an aware UTC ``datetime``; ``None`` when unset or unreadable. Assign a
+        ``datetime`` or ``None``.
+        """
     @last_printed.setter
     def last_printed(self, value: _datetime.datetime | None) -> None: ...
     @property
-    def modified(self) -> _datetime.datetime | None: ...
+    def modified(self) -> _datetime.datetime | None:
+        """When the deck was last modified, as an aware UTC ``datetime``; ``None`` when unset or unreadable. Assign a
+        ``datetime`` or ``None``.
+        """
     @modified.setter
     def modified(self, value: _datetime.datetime | None) -> None: ...
     @property
-    def revision(self) -> int: ...
+    def revision(self) -> int:
+        """The revision number, 0 when unset or unreadable. Assign an ``int`` of at least 1 (anything lower raises
+        ``ValueError``) or ``None`` to clear.
+        """
     @revision.setter
     def revision(self, value: int | None) -> None: ...
     @property
-    def subject(self) -> str: ...
+    def subject(self) -> str:
+        """The subject, empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @subject.setter
     def subject(self, value: str | None) -> None: ...
     @property
-    def title(self) -> str: ...
+    def title(self) -> str:
+        """The title of the deck, empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @title.setter
     def title(self, value: str | None) -> None: ...
     @property
-    def version(self) -> str: ...
+    def version(self) -> str:
+        """The version, empty text when unset; assign ``None`` to clear. At most 255 characters."""
     @version.setter
     def version(self, value: str | None) -> None: ...
 
 @_final
 class AppProperties:
+    """The extended (app) properties of a presentation, such as ``company``, ``manager`` and the counts of pages, words
+    and characters.
+    """
+
     def __new__(cls, *, _private: _Never) -> AppProperties: ...
     @property
-    def template(self) -> str | None: ...
+    def template(self) -> str | None:
+        """The name of the template the deck was made from, or ``None`` when the file has none. Application properties
+        are what the file says, except that a save after a slide edit refreshes the slide, notes and hidden-slide
+        counts and drops the word and paragraph counts, which PowerPoint writes again. Assignable.
+        """
     @template.setter
     def template(self, value: str | None) -> None: ...
     @property
-    def manager(self) -> str | None: ...
+    def manager(self) -> str | None:
+        """The name of the manager of the author, or ``None``. Assignable."""
     @manager.setter
     def manager(self, value: str | None) -> None: ...
     @property
-    def company(self) -> str | None: ...
+    def company(self) -> str | None:
+        """The company name, or ``None``. Assignable."""
     @company.setter
     def company(self, value: str | None) -> None: ...
     @property
-    def pages(self) -> int | None: ...
+    def pages(self) -> int | None:
+        """The page count the application recorded, or ``None``. Assignable."""
     @pages.setter
     def pages(self, value: int | None) -> None: ...
     @property
-    def words(self) -> int | None: ...
+    def words(self) -> int | None:
+        """The word count the application recorded, or ``None``. Assignable."""
     @words.setter
     def words(self, value: int | None) -> None: ...
     @property
-    def characters(self) -> int | None: ...
+    def characters(self) -> int | None:
+        """The character count the application recorded, without spaces, or ``None``. Assignable."""
     @characters.setter
     def characters(self, value: int | None) -> None: ...
     @property
-    def presentation_format(self) -> str | None: ...
+    def presentation_format(self) -> str | None:
+        """The intended output of the deck (for example ``"Widescreen"``), or ``None``. Assignable."""
     @presentation_format.setter
     def presentation_format(self, value: str | None) -> None: ...
     @property
-    def lines(self) -> int | None: ...
+    def lines(self) -> int | None:
+        """The line count the application recorded, or ``None``. Assignable."""
     @lines.setter
     def lines(self, value: int | None) -> None: ...
     @property
-    def paragraphs(self) -> int | None: ...
+    def paragraphs(self) -> int | None:
+        """The paragraph count the application recorded, or ``None``. Assignable."""
     @paragraphs.setter
     def paragraphs(self, value: int | None) -> None: ...
     @property
-    def slides(self) -> int | None: ...
+    def slides(self) -> int | None:
+        """The slide count the application recorded, or ``None``. Assignable."""
     @slides.setter
     def slides(self, value: int | None) -> None: ...
     @property
-    def notes(self) -> int | None: ...
+    def notes(self) -> int | None:
+        """The number of slides with notes the application recorded, or ``None``. Assignable."""
     @notes.setter
     def notes(self, value: int | None) -> None: ...
     @property
-    def total_time(self) -> int | None: ...
+    def total_time(self) -> int | None:
+        """The total editing time in minutes the application recorded, or ``None``. Assignable."""
     @total_time.setter
     def total_time(self, value: int | None) -> None: ...
     @property
-    def hidden_slides(self) -> int | None: ...
+    def hidden_slides(self) -> int | None:
+        """The number of hidden slides the application recorded, or ``None``. Assignable."""
     @hidden_slides.setter
     def hidden_slides(self, value: int | None) -> None: ...
     @property
-    def multimedia_clips(self) -> int | None: ...
+    def multimedia_clips(self) -> int | None:
+        """The number of sound or video clips the application recorded, or ``None``. Assignable."""
     @multimedia_clips.setter
     def multimedia_clips(self, value: int | None) -> None: ...
     @property
-    def scale_crop(self) -> bool | None: ...
+    def scale_crop(self) -> bool | None:
+        """Whether the thumbnail is scaled (``True``) or cropped (``False``), or ``None`` when not set. Assignable."""
     @scale_crop.setter
     def scale_crop(self, value: bool | None) -> None: ...
     @property
-    def links_up_to_date(self) -> bool | None: ...
+    def links_up_to_date(self) -> bool | None:
+        """Whether the links of the deck are up to date, or ``None`` when not set. Assignable."""
     @links_up_to_date.setter
     def links_up_to_date(self, value: bool | None) -> None: ...
     @property
-    def characters_with_spaces(self) -> int | None: ...
+    def characters_with_spaces(self) -> int | None:
+        """The character count the application recorded, spaces included, or ``None``. Assignable."""
     @characters_with_spaces.setter
     def characters_with_spaces(self, value: int | None) -> None: ...
     @property
-    def shared_document(self) -> bool | None: ...
+    def shared_document(self) -> bool | None:
+        """Whether the deck is shared between several producers, or ``None`` when not set. Assignable."""
     @shared_document.setter
     def shared_document(self, value: bool | None) -> None: ...
     @property
-    def hyperlinks_changed(self) -> bool | None: ...
+    def hyperlinks_changed(self) -> bool | None:
+        """Whether the hyperlinks were changed since the last save by the application, or ``None`` when not set.
+        Assignable.
+        """
     @hyperlinks_changed.setter
     def hyperlinks_changed(self, value: bool | None) -> None: ...
     @property
-    def application(self) -> str | None: ...
+    def application(self) -> str | None:
+        """The name of the application that last saved the deck (for example ``"Microsoft Office PowerPoint"``), or
+        ``None``. Assignable.
+        """
     @application.setter
     def application(self, value: str | None) -> None: ...
     @property
-    def application_version(self) -> str | None: ...
+    def application_version(self) -> str | None:
+        """The version of that application as the file writes it (for example ``"16.0000"``), or ``None``. Assignable."""
     @application_version.setter
     def application_version(self, value: str | None) -> None: ...
 
 @_final
 class CustomFileTime:
+    """A custom property value holding a date and time, given as the RFC 3339 string the file holds."""
+
     def __new__(cls, value: str) -> CustomFileTime: ...
     @property
-    def value(self) -> str: ...
+    def value(self) -> str:
+        """The date and time as the RFC 3339 string the file holds, with its time zone."""
 
 @_final
 class CustomProperty:
+    """One custom document property: its name, id, format id, kind and value."""
+
     def __new__(cls, *, _private: _Never) -> CustomProperty: ...
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The name of the property, or ``None`` when the file gives none."""
     @property
-    def pid(self) -> int: ...
+    def pid(self) -> int:
+        """The property id, unique in the file."""
     @property
-    def fmtid(self) -> str: ...
+    def fmtid(self) -> str:
+        """The format id (a braced GUID) of the property."""
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """How the value is typed in the file: ``"lpstr"``, ``"lpwstr"``, ``"i4"``, ``"r8"``, ``"bool"``, ``"filetime"``,
+        ``"empty"`` or ``"raw"`` (a type kept as bytes).
+        """
     @property
-    def value(self) -> str | int | float | bool | CustomFileTime | bytes | None: ...
+    def value(self) -> str | int | float | bool | CustomFileTime | bytes | None:
+        """The value: a ``str``, ``int``, ``float``, ``bool``, ``CustomFileTime``, ``None`` (kind ``"empty"``) or
+        ``bytes`` (kind ``"raw"``).
+        """
 
 @_final
 class CustomProperties:
+    """The custom document properties of a presentation, looked up by name with ``get``, ``set`` and ``delete``."""
+
     def __new__(cls, *, _private: _Never) -> CustomProperties: ...
     def __len__(self) -> int: ...
     def __iter__(self) -> _Iterator[CustomProperty]: ...
-    def get(self, name: str) -> CustomProperty | None: ...
-    def set(self, name: str, value: str | int | float | bool | CustomFileTime | None) -> None: ...
-    def delete(self, name: str) -> None: ...
+    def get(self, name: str) -> CustomProperty | None:
+        """The ``CustomProperty`` called ``name``, or ``None`` when there is none."""
+    def set(self, name: str, value: str | int | float | bool | CustomFileTime | None) -> None:
+        """Sets the custom property ``name``, adding it when it is new. ``value`` is a ``str``, an ``int`` that fits in
+        32 bits, a finite ``float``, a ``bool``, a ``CustomFileTime`` or ``None`` (an empty value); another type
+        raises ``TypeError``, a number out of range ``ValueError`` or ``OverflowError``. An existing property keeps
+        its id.
+        """
+    def delete(self, name: str) -> None:
+        """Removes the custom property ``name``; a name that is not there is ignored."""
 
 @_final
 class Section:
+    """One presentation section: a named, contiguous run of slides."""
+
     def __new__(cls, *, _private: _Never) -> Section: ...
     @property
-    def id(self) -> str: ...
+    def id(self) -> str:
+        """The braced GUID PowerPoint identifies the section by."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The name of the section."""
     @property
-    def slide_indices(self) -> tuple[int, ...]: ...
+    def slide_indices(self) -> tuple[int, ...]:
+        """The zero-based indices of the slides of the section, in order."""
     @property
-    def slide_ids(self) -> tuple[int, ...]: ...
+    def slide_ids(self) -> tuple[int, ...]:
+        """The ids of the slides of the section (``slide.slide_id``), in order."""
 
 @_final
 class MediaInfo:
+    """An immutable media inventory snapshot in slide draw order."""
+
     def __new__(cls, *, _private: _Never) -> MediaInfo: ...
     @property
-    def slide_index(self) -> int: ...
+    def slide_index(self) -> int:
+        """The zero-based index of the slide the media is on."""
     @property
-    def shape_id(self) -> int: ...
+    def shape_id(self) -> int:
+        """The id of the shape that shows the media, to give to ``extract_media``, ``replace_media`` and
+        ``remove_media``.
+        """
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """``"audio"`` or ``"video"``."""
     @property
-    def part_name(self) -> str | None: ...
+    def part_name(self) -> str | None:
+        """The name of the part that holds the media, or ``None`` when it is linked."""
     @property
-    def content_type(self) -> str | None: ...
+    def content_type(self) -> str | None:
+        """The MIME type of the embedded media, or ``None`` when it is linked."""
     @property
-    def target(self) -> str | None: ...
+    def target(self) -> str | None:
+        """The address of linked media, or ``None`` when it is embedded."""
     @property
-    def poster_relationship_id(self) -> str | None: ...
+    def poster_relationship_id(self) -> str | None:
+        """The id of the relationship to the poster image, or ``None``."""
     @property
-    def trim_start_ms(self) -> int | None: ...
+    def trim_start_ms(self) -> int | None:
+        """Where playback starts, in milliseconds from the start of the media, or ``None``."""
     @property
-    def trim_end_ms(self) -> int | None: ...
+    def trim_end_ms(self) -> int | None:
+        """Where playback ends, in milliseconds from the start of the media, or ``None``."""
     @property
-    def volume(self) -> int: ...
+    def volume(self) -> int:
+        """The volume in thousandths of a percent: ``100000`` is full volume."""
     @property
-    def looped(self) -> bool: ...
+    def looped(self) -> bool:
+        """Whether the media repeats until stopped."""
     @property
-    def show_when_stopped(self) -> bool: ...
+    def show_when_stopped(self) -> bool:
+        """Whether the shape stays visible when the media is not playing."""
     @property
-    def trigger(self) -> _Literal["automatic", "on_click", "in_click_sequence"]: ...
+    def trigger(self) -> _Literal["automatic", "on_click", "in_click_sequence"]:
+        """What starts playback: ``"automatic"``, ``"on_click"`` or ``"in_click_sequence"``."""
     @property
-    def diagnostics(self) -> tuple[tuple[str, str | None], ...]: ...
+    def diagnostics(self) -> tuple[tuple[str, str | None], ...]:
+        """What the inspection could not tell, as a tuple of ``(kind, detail)``: ``unsupported_content_type``,
+        ``missing_playback_timing``, ``unsupported_playback_command`` or ``missing_poster``; ``detail`` is ``None``
+        when the kind has none.
+        """
 
 @_final
 class Element:
+    """A checked physical XML owner. Snapshots are detached strings, while writes stage the native package and all owner
+    tokens before one publication.
+    """
+
     def __new__(cls, *, _private: _Never) -> Element: ...
     @property
-    def xml(self) -> str: ...
-    def replace_xml(self, xml: str) -> None: ...
+    def xml(self) -> str:
+        """The XML of the element as a string, a detached snapshot: editing it changes nothing until ``replace_xml``."""
+    def replace_xml(self, xml: str) -> None:
+        """Replaces the element with ``xml``, whose root must be the same element (namespace and name), with
+        relationships it already has; it raises ``PptxError`` (``XmlError`` when the XML is malformed) and changes
+        nothing when the check fails.
+        """
 @_final
 class Chart:
+    """A chart on a slide: its type, legend, categories and series, and ``replace_data``."""
+
     def __new__(cls, *, _private: _Never) -> Chart: ...
     @property
-    def has_legend(self) -> bool: ...
+    def has_legend(self) -> bool:
+        """Whether the chart shows a legend. Assignable."""
     @has_legend.setter
     def has_legend(self, value: bool) -> None: ...
     @property
-    def legend_position(self) -> _Literal["r", "l", "t", "b", "tr"]: ...
+    def legend_position(self) -> _Literal["r", "l", "t", "b", "tr"]:
+        """Where the legend sits: ``"r"``, ``"l"``, ``"t"``, ``"b"`` or ``"tr"``. Any other value raises ``ValueError``.
+        Assignable.
+        """
     @legend_position.setter
     def legend_position(self, value: _Literal["r", "l", "t", "b", "tr"]) -> None: ...
     @property
-    def legend_overlay(self) -> bool: ...
+    def legend_overlay(self) -> bool:
+        """Whether the legend overlaps the plot area instead of shrinking it. Assign a ``bool``; another type raises
+        ``TypeError``.
+        """
     @legend_overlay.setter
     def legend_overlay(self, value: bool) -> None: ...
     @property
-    def chart_type(self) -> int | None: ...
+    def chart_type(self) -> int | None:
+        """The ``XL_CHART_TYPE`` integer of the chart, or ``None`` when the chart is of a type not modelled."""
     @property
-    def categories(self) -> tuple[str, ...]: ...
+    def categories(self) -> tuple[str, ...]:
+        """The category labels, as a tuple of ``str``."""
     @property
-    def series(self) -> tuple[ChartSeries, ...]: ...
-    def replace_data(self, chart_data: object) -> None: ...
+    def series(self) -> tuple[ChartSeries, ...]:
+        """The series, as a tuple of ``ChartSeries``."""
+    def replace_data(self, chart_data: object) -> None:
+        """Replaces the categories and series with ``chart_data`` (``CategoryChartData`` or ``XyChartData``), keeping the
+        chart type and its formatting.
+        """
 
 @_final
 class ChartSeries:
+    """One series of a chart: its ``name`` and ``values``."""
+
     def __new__(cls, *, _private: _Never) -> ChartSeries: ...
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The name of the series."""
     @property
-    def values(self) -> list[float]: ...
+    def values(self) -> list[float]:
+        """The values of the series, as a list of ``float``."""

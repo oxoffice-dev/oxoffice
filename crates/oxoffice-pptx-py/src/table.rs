@@ -140,6 +140,7 @@ type Margins = (
     Option<oxoffice_pptx::Emu>,
 );
 
+/// A table on a slide: its rows, columns and cells, and the banding flags.
 #[pyclass(name = "Table")]
 pub struct PyTable {
     presentation: Py<PyPresentation>,
@@ -210,6 +211,7 @@ impl PyTable {
 
 #[pymethods]
 impl PyTable {
+    /// The table's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace).
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         self.dimensions(py)?;
@@ -227,6 +229,7 @@ impl PyTable {
         )
     }
 
+    /// Whether the first row is formatted as a header row by the table style (``firstRow``). Assignable.
     #[getter]
     fn first_row(&self, py: Python<'_>) -> PyResult<bool> {
         self.flag(py, |table| table.first_row())
@@ -242,6 +245,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the last row is formatted as a total row by the table style (``lastRow``). Assignable.
     #[getter]
     fn last_row(&self, py: Python<'_>) -> PyResult<bool> {
         self.flag(py, |table| table.last_row())
@@ -257,6 +261,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the first column is formatted specially by the table style (``firstCol``). Assignable.
     #[getter]
     fn first_col(&self, py: Python<'_>) -> PyResult<bool> {
         self.flag(py, |table| table.first_column())
@@ -272,6 +277,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the last column is formatted specially by the table style (``lastCol``). Assignable.
     #[getter]
     fn last_col(&self, py: Python<'_>) -> PyResult<bool> {
         self.flag(py, |table| table.last_column())
@@ -287,6 +293,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style shades alternate rows (``bandRow``). Assignable.
     #[getter]
     fn horz_banding(&self, py: Python<'_>) -> PyResult<bool> {
         self.flag(py, |table| table.horizontal_banding())
@@ -302,6 +309,7 @@ impl PyTable {
         })
     }
 
+    /// Whether the table style shades alternate columns (``bandCol``). Assignable.
     #[getter]
     fn vert_banding(&self, py: Python<'_>) -> PyResult<bool> {
         self.flag(py, |table| table.vertical_banding())
@@ -317,12 +325,14 @@ impl PyTable {
         })
     }
 
-    /// The number of columns, as `len(table.columns)`.
+    /// The number of columns, as ``len(table.columns)``.
     #[getter]
     fn column_count(&self, py: Python<'_>) -> PyResult<usize> {
         Ok(self.dimensions(py)?.1)
     }
 
+    /// The id (a braced GUID) of the table style, or ``None`` when the table names none. Assign a style id or
+    /// ``None``.
     #[getter]
     fn style_id(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.dimensions(py)?;
@@ -338,6 +348,8 @@ impl PyTable {
         self.edit_properties(py, |table| table.set_style_id(value))
     }
 
+    /// The columns of the table, as a ``ColumnCollection`` (``len``, indexing, iteration). Not a list of cells: use
+    /// ``table.cell(row, col)`` or ``row.cells``.
     #[getter]
     fn columns(&self, py: Python<'_>) -> PyResult<Py<PyColumnCollection>> {
         self.dimensions(py)?;
@@ -357,6 +369,7 @@ impl PyTable {
         )
     }
 
+    /// The rows of the table, as a ``RowCollection`` (``len``, indexing, iteration).
     #[getter]
     fn rows(&self, py: Python<'_>) -> PyResult<Py<PyRowCollection>> {
         self.dimensions(py)?;
@@ -376,6 +389,8 @@ impl PyTable {
         )
     }
 
+    /// The ``Cell`` at ``row``, ``col`` (zero-based; negative counts from the end, as for a list). An index out of
+    /// range raises ``IndexError``.
     fn cell(&self, py: Python<'_>, row: isize, col: isize) -> PyResult<Py<PyCell>> {
         let (rows, columns) = self.dimensions(py)?;
         let row = normalize_index(row, rows, "row")?;
@@ -399,6 +414,7 @@ impl PyTable {
     }
 }
 
+/// The columns of a table, in order.
 #[pyclass(name = "ColumnCollection")]
 pub struct PyColumnCollection {
     presentation: Py<PyPresentation>,
@@ -483,12 +499,10 @@ impl PyColumnCollection {
         )
     }
 
-    /// Inserts a grid column before `index`, or appends one, and returns it.
+    /// Inserts a grid column before ``index``, or appends one, and returns it.
     ///
-    /// The column copies the width and cell formatting, without the text, of
-    /// the column left of it, or of the first column when it becomes the
-    /// first, and the table frame grows by its width. The revision advances
-    /// once.
+    /// The column copies the width and cell formatting, without the text, of the column left of it, or of the first
+    /// column when it becomes the first, and the table frame grows by its width. The revision advances once.
     #[pyo3(signature = (index=None))]
     fn add_column(&self, py: Python<'_>, index: Option<isize>) -> PyResult<Py<PyColumn>> {
         let index = insertion_index(index, self.len(py)?, "column")?;
@@ -518,8 +532,7 @@ impl PyColumnCollection {
         Ok(result)
     }
 
-    /// Removes one column of this table and shrinks the table frame by its
-    /// width. The revision advances once.
+    /// Removes one column of this table and shrinks the table frame by its width. The revision advances once.
     fn remove(&self, py: Python<'_>, column: &Bound<'_, PyAny>) -> PyResult<()> {
         self.len(py)?;
         let column = column.extract::<PyRef<'_, PyColumn>>()?;
@@ -583,6 +596,7 @@ impl PyColumnIterator {
     }
 }
 
+/// One column of a table, with its width.
 #[pyclass(name = "Column")]
 pub struct PyColumn {
     presentation: Py<PyPresentation>,
@@ -591,6 +605,7 @@ pub struct PyColumn {
 
 #[pymethods]
 impl PyColumn {
+    /// The width of the column in EMU, as an ``int``. Assign an ``int`` (EMU) or a ``Length``.
     #[getter]
     fn width(&self, py: Python<'_>) -> PyResult<i64> {
         validate_path(py, &self.presentation.borrow(py), &self.path, "column", "")?;
@@ -617,6 +632,7 @@ impl PyColumn {
     }
 }
 
+/// The rows of a table, in order.
 #[pyclass(name = "RowCollection")]
 pub struct PyRowCollection {
     presentation: Py<PyPresentation>,
@@ -698,11 +714,10 @@ impl PyRowCollection {
         )
     }
 
-    /// Inserts a row before `index`, or appends one, and returns it.
+    /// Inserts a row before ``index``, or appends one, and returns it.
     ///
-    /// The row copies the height and cell formatting, without the text, of
-    /// the row above it, or of the first row when it becomes the first, and
-    /// the table frame grows by its height. The revision advances once.
+    /// The row copies the height and cell formatting, without the text, of the row above it, or of the first row when
+    /// it becomes the first, and the table frame grows by its height. The revision advances once.
     #[pyo3(signature = (index=None))]
     fn add_row(&self, py: Python<'_>, index: Option<isize>) -> PyResult<Py<PyRow>> {
         let index = insertion_index(index, self.len(py)?, "row")?;
@@ -732,8 +747,7 @@ impl PyRowCollection {
         Ok(result)
     }
 
-    /// Removes one row of this table and shrinks the table frame by its
-    /// height. The revision advances once.
+    /// Removes one row of this table and shrinks the table frame by its height. The revision advances once.
     fn remove(&self, py: Python<'_>, row: &Bound<'_, PyAny>) -> PyResult<()> {
         self.len(py)?;
         let row = row.extract::<PyRef<'_, PyRow>>()?;
@@ -791,6 +805,7 @@ impl PyRowIterator {
     }
 }
 
+/// One row of a table, with its height and cells.
 #[pyclass(name = "Row")]
 pub struct PyRow {
     presentation: Py<PyPresentation>,
@@ -799,6 +814,7 @@ pub struct PyRow {
 
 #[pymethods]
 impl PyRow {
+    /// The cells of the row, as a tuple of ``Cell`` (merged-away cells included: see ``is_spanned``).
     #[getter]
     fn cells<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let presentation = self.presentation.borrow(py);
@@ -842,8 +858,7 @@ impl PyRow {
         length(py, Some(height))
     }
 
-    /// Sets the row height and keeps the table frame height equal to the sum
-    /// of its rows.
+    /// Sets the row height and keeps the table frame height equal to the sum of its rows.
     #[setter]
     fn set_height(&self, py: Python<'_>, height: &Bound<'_, PyAny>) -> PyResult<()> {
         let height = crate::required_length(height, "Row.height", crate::LengthUnit::Emu)?;
@@ -858,6 +873,7 @@ impl PyRow {
     }
 }
 
+/// One cell of a table: its text, margins, fill, vertical anchor and merge state.
 #[pyclass(name = "Cell")]
 pub struct PyCell {
     presentation: Py<PyPresentation>,
@@ -940,6 +956,7 @@ impl PyCell {
 
 #[pymethods]
 impl PyCell {
+    /// The cell's XML as an ``Element`` (``.xml`` to read, ``.replace_xml`` to replace).
     #[getter]
     fn element(&self, py: Python<'_>) -> PyResult<Py<crate::presentation::PyPptElement>> {
         self.read(py, |_| ())?;
@@ -971,6 +988,7 @@ impl PyCell {
         self.edit(py, |cell| cell.set_vertical_anchor(anchor))
     }
 
+    /// The text of the cell, paragraphs joined by newlines. Assign a ``str`` to replace it.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         validate_path(py, &self.presentation.borrow(py), &self.path, "cell", "")?;
@@ -985,6 +1003,7 @@ impl PyCell {
             .ok_or_else(|| PyIndexError::new_err("cell index out of range"))
     }
 
+    /// The ``TextFrame`` of the cell, for paragraphs, runs and formatting.
     #[getter]
     fn text_frame(&self, py: Python<'_>) -> PyResult<Py<PyTextFrame>> {
         self.read(py, |_| ())?;
@@ -1032,8 +1051,8 @@ impl PyCell {
         Ok(())
     }
 
-    /// Merges the rectangle between this cell and `other_cell`, moving the
-    /// text of the spanned cells into the top-left origin, as python-pptx does.
+    /// Merges the rectangle between this cell and ``other_cell``, moving the text of the spanned cells into the
+    /// top-left origin, as python-pptx does.
     fn merge(&self, py: Python<'_>, other_cell: &Bound<'_, PyAny>) -> PyResult<()> {
         let other = other_cell.extract::<PyRef<'_, PyCell>>()?;
         if !other.presentation.is(&self.presentation) {
@@ -1144,26 +1163,33 @@ impl PyCell {
         presentation.publish_owners(candidate, prepared)
     }
 
+    /// Whether the cell is the top-left cell of a merged range.
     #[getter]
     fn is_merge_origin(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |cell| cell.is_merge_origin())
     }
 
+    /// Whether the cell continues a merge from another cell, so that its text is not shown.
     #[getter]
     fn is_spanned(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |cell| cell.is_spanned())
     }
 
+    /// The cell's own ``rowSpan``: the height of the merge on a merge origin, 1 on an unmerged cell, and on a covered
+    /// cell what the producer wrote (1, or its origin's).
     #[getter]
     fn span_height(&self, py: Python<'_>) -> PyResult<u32> {
         self.read(py, |cell| cell.span_height())
     }
 
+    /// The cell's own ``gridSpan``: the width of the merge on a merge origin, 1 on an unmerged cell, and on a covered
+    /// cell what the producer wrote (1, or its origin's).
     #[getter]
     fn span_width(&self, py: Python<'_>) -> PyResult<u32> {
         self.read(py, |cell| cell.span_width())
     }
 
+    /// The ``FillFormat`` of the cell background.
     #[getter]
     fn fill(&self, py: Python<'_>) -> PyResult<Py<PyFillFormat>> {
         self.read(py, |_| ())?;
@@ -1182,6 +1208,8 @@ impl PyCell {
         )
     }
 
+    /// The left inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it, in
+    /// which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
     #[getter]
     fn margin_left(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |margins| &mut margins.0)
@@ -1193,6 +1221,8 @@ impl PyCell {
         self.set_margin(py, |margins| &mut margins.0, value)
     }
 
+    /// The right inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it,
+    /// in which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
     #[getter]
     fn margin_right(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |margins| &mut margins.1)
@@ -1204,6 +1234,8 @@ impl PyCell {
         self.set_margin(py, |margins| &mut margins.1, value)
     }
 
+    /// The top inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it, in
+    /// which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
     #[getter]
     fn margin_top(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |margins| &mut margins.2)
@@ -1215,6 +1247,8 @@ impl PyCell {
         self.set_margin(py, |margins| &mut margins.2, value)
     }
 
+    /// The bottom inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the cell does not set it,
+    /// in which case PowerPoint's default applies. Assign an ``int`` (EMU, within 32 bits), a ``Length`` or ``None``.
     #[getter]
     fn margin_bottom(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.margin(py, |margins| &mut margins.3)
@@ -1226,25 +1260,25 @@ impl PyCell {
         self.set_margin(py, |margins| &mut margins.3, value)
     }
 
-    /// The `a:lnL` border as a live `LineFormat`.
+    /// The ``a:lnL`` border as a live ``LineFormat``.
     #[getter]
     fn border_left(&self, py: Python<'_>) -> PyResult<Py<PyLineFormat>> {
         self.border(py, oxoffice_pptx::CellBorder::Left)
     }
 
-    /// The `a:lnR` border as a live `LineFormat`.
+    /// The ``a:lnR`` border as a live ``LineFormat``.
     #[getter]
     fn border_right(&self, py: Python<'_>) -> PyResult<Py<PyLineFormat>> {
         self.border(py, oxoffice_pptx::CellBorder::Right)
     }
 
-    /// The `a:lnT` border as a live `LineFormat`.
+    /// The ``a:lnT`` border as a live ``LineFormat``.
     #[getter]
     fn border_top(&self, py: Python<'_>) -> PyResult<Py<PyLineFormat>> {
         self.border(py, oxoffice_pptx::CellBorder::Top)
     }
 
-    /// The `a:lnB` border as a live `LineFormat`.
+    /// The ``a:lnB`` border as a live ``LineFormat``.
     #[getter]
     fn border_bottom(&self, py: Python<'_>) -> PyResult<Py<PyLineFormat>> {
         self.border(py, oxoffice_pptx::CellBorder::Bottom)

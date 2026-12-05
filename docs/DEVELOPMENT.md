@@ -172,8 +172,17 @@ cargo clippy --workspace --all-targets --all-features --profile scaling -- -D wa
 cargo fmt --all
 cargo build -p oxoffice-cli               # the `oxoffice` binary
 maturin develop -m crates/oxoffice-py/Cargo.toml   # the Python package, in a venv
+python3 scripts/py_docstrings.py sync xlsx   # after a /// comment of the Python bindings changed (maturin develop first)
 python3 scripts/gen_api_index.py          # after a change to a _native.pyi, a docstring or a public Python module
 ```
+
+**Docstrings.** The source of a Python docstring is the `///` comment on the
+Rust item of `crates/oxoffice-*-py` (what `help()` reads); the docstring in
+`_native.pyi` is a copy that `python3 scripts/py_docstrings.py sync <format>`
+writes from the installed package, and `test_python_docstrings.py` fails
+(with that command) when a public member has none or the two differ. xlsx is
+checked, and pptx; docx joins its `CHECKED` list when its docstrings are
+complete. Design: [specs/2026-12-06-python-docstrings.md](../specs/2026-12-06-python-docstrings.md).
 
 **Generated files.** `crates/oxoffice-<docx|pptx|xlsx>-cli/api-index.json` is
 the index that `oxoffice <format> api WORD...` and `oxoffice.<format>.api()`

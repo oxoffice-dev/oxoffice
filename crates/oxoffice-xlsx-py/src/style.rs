@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use oxoffice_xlsx::{Alignment, Border, BorderSide, Color, Fill, Font, ResolvedStyle};
 
-/// A colour resolved to RGB, with where it comes from.
+/// A colour of a style resolved to RGB, with where it comes from.
 #[pyclass(
     name = "Color",
     module = "oxoffice.xlsx",
@@ -15,9 +15,13 @@ use oxoffice_xlsx::{Alignment, Border, BorderSide, Color, Fill, Font, ResolvedSt
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyColor {
+    /// ``"RRGGBB"``, ``None`` for an automatic colour or one that cannot be resolved.
     rgb: Option<String>,
+    /// Where the colour comes from: ``"rgb"``, ``"theme"``, ``"indexed"`` or ``"auto"``; ``rgb`` is resolved whatever it is.
     source: &'static str,
+    /// The theme index (0 ``lt1``, 1 ``dk1``, 2 ``lt2``, 3 ``dk2``, 4-9 accents, 10-11 links) or palette index.
     index: Option<u32>,
+    /// -1.0 (black) to 1.0 (white), already applied to ``rgb``.
     tint: f64,
 }
 
@@ -52,13 +56,21 @@ fn color(color: &Option<Color>) -> Option<PyColor> {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyFont {
+    /// The font name (``"Calibri"``), ``None`` when the font writes none.
     name: Option<String>,
+    /// In points.
     size: Option<f64>,
+    /// Whether the font is bold.
     bold: bool,
+    /// Whether the font is italic.
     italic: bool,
+    /// ``"single"``, ``"double"``, ``"singleAccounting"`` or ``"doubleAccounting"``.
     underline: Option<String>,
+    /// Whether the text is struck through.
     strike: bool,
+    /// ``"superscript"`` or ``"subscript"``, else ``None``.
     vertical_align: Option<String>,
+    /// The colour of the text, ``None`` when the font writes none.
     color: Option<PyColor>,
 }
 
@@ -128,11 +140,13 @@ impl From<&Font> for PyFont {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyGradientStop {
+    /// Where the stop sits along the gradient, 0.0 to 1.0.
     position: f64,
+    /// The colour at the stop, ``None`` when it writes none.
     color: Option<PyColor>,
 }
 
-/// The fill of a style: a pattern, or a gradient.
+/// A pattern fill (``kind == "pattern"``) or a gradient (``kind == "gradient"``).
 #[pyclass(
     name = "Fill",
     module = "oxoffice.xlsx",
@@ -143,16 +157,27 @@ pub struct PyGradientStop {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyFill {
+    /// ``"pattern"`` for a pattern or solid fill, ``"gradient"`` for a gradient.
     kind: &'static str,
+    /// ``"none"``, ``"solid"``, ``"gray125"``...; ``None`` for a gradient.
     pattern: Option<String>,
+    /// The colour of a pattern (the colour of a solid fill), ``None`` for a gradient or when not set.
     foreground: Option<PyColor>,
+    /// The background colour behind a pattern, ``None`` for a gradient or when not set.
     background: Option<PyColor>,
+    /// ``"linear"`` or ``"path"`` for a gradient, ``None`` for a pattern.
     gradient_type: Option<String>,
+    /// The angle of a linear gradient in degrees; 0 for a pattern.
     degree: f64,
+    /// The left edge of a path gradient's focus, 0.0 to 1.0.
     left: f64,
+    /// The right edge of a path gradient's focus, 0.0 to 1.0.
     right: f64,
+    /// The top edge of a path gradient's focus, 0.0 to 1.0.
     top: f64,
+    /// The bottom edge of a path gradient's focus, 0.0 to 1.0.
     bottom: f64,
+    /// The colour stops of a gradient, as ``GradientStop``; ``[]`` for a pattern.
     stops: Vec<PyGradientStop>,
 }
 
@@ -218,7 +243,9 @@ impl From<&Fill> for PyFill {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyBorderSide {
+    /// ``"none"``, ``"thin"``, ``"medium"``, ``"double"``...
     style: String,
+    /// The colour of the line, ``None`` when the side writes none (automatic).
     color: Option<PyColor>,
 }
 
@@ -242,12 +269,19 @@ impl From<&BorderSide> for PyBorderSide {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyBorder {
+    /// The left side.
     left: PyBorderSide,
+    /// The right side.
     right: PyBorderSide,
+    /// The top side.
     top: PyBorderSide,
+    /// The bottom side.
     bottom: PyBorderSide,
+    /// The diagonal line; ``diagonal_up`` and ``diagonal_down`` tell which of the two it draws.
     diagonal: PyBorderSide,
+    /// Whether the diagonal rises from the bottom left to the top right.
     diagonal_up: bool,
+    /// Whether the diagonal falls from the top left to the bottom right.
     diagonal_down: bool,
 }
 
@@ -276,12 +310,19 @@ impl From<&Border> for PyBorder {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyAlignment {
+    /// ``"general"``, ``"left"``, ``"center"``, ``"right"``, ``"fill"``, ``"justify"``...
     horizontal: String,
+    /// ``"top"``, ``"center"``, ``"bottom"``, ``"justify"`` or ``"distributed"``.
     vertical: String,
+    /// Whether a long text wraps onto several lines in the cell.
     wrap_text: bool,
+    /// Whether the text shrinks to fit the width of the cell.
     shrink_to_fit: bool,
+    /// The indent in steps of three spaces, 0 for none.
     indent: u32,
+    /// Degrees: 0-90 counterclockwise, 91-180 clockwise (90 less), 255 for vertical text.
     text_rotation: u32,
+    /// 0 from the content, 1 left to right, 2 right to left.
     reading_order: u32,
 }
 
@@ -310,11 +351,18 @@ impl From<&Alignment> for PyAlignment {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyProtection {
+    /// Whether the cell is locked (it takes effect when the sheet is protected).
     locked: bool,
+    /// Whether the formula is hidden in the formula bar (it takes effect when the sheet is protected).
     hidden: bool,
 }
 
-/// The style of a cell, resolved.
+/// The style of a cell, resolved: the theme and indexed colours turned into RGB.
+///
+/// Read it by property path: ``cell.style.font.size``, ``.font.bold``, ``.font.color.rgb``, ``.fill.foreground.rgb``
+/// (a solid fill's colour, ``.fill.pattern`` says ``"solid"``), ``.border.bottom.style``, ``.border.bottom.color.rgb``,
+/// ``.alignment.horizontal``, ``.alignment.wrap_text``, ``.protection.locked``. A style is not a dict
+/// (``style["font"]`` raises ``TypeError``): ``to_dict()`` gives the record ``oxoffice xlsx cells --json`` prints.
 #[pyclass(
     name = "Style",
     module = "oxoffice.xlsx",
@@ -324,20 +372,29 @@ pub struct PyProtection {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyStyle {
+    /// The number format code (``"General"``, ``"#,##0.00"``).
     #[pyo3(get)]
     number_format: String,
+    /// The font.
     #[pyo3(get)]
     font: PyFont,
+    /// ``True`` when ``font.size`` is the workbook's first font's because the cell's font writes no ``sz``
+    /// (Google Sheets' fonts); ``False`` when the font writes its size. ``font.size`` reads the same either way.
     #[pyo3(get)]
     font_size_inherited: bool,
+    /// The fill.
     #[pyo3(get)]
     fill: PyFill,
+    /// The borders.
     #[pyo3(get)]
     border: PyBorder,
+    /// The alignment.
     #[pyo3(get)]
     alignment: PyAlignment,
+    /// The protection.
     #[pyo3(get)]
     protection: PyProtection,
+    /// The name of the cell style the record follows (``"Normal"``).
     #[pyo3(get)]
     style_name: Option<String>,
     /// What `to_dict` builds its records from.
@@ -346,8 +403,20 @@ pub struct PyStyle {
 
 #[pymethods]
 impl PyStyle {
-    /// The style as a dict: the `style` object of `oxoffice xlsx cells --json`,
-    /// or with `compact` the flat one of `--compact`.
+    /// The style as a dict, the ``style`` object of ``oxoffice xlsx cells --json`` (nested ``font``, ``fill``,
+    /// ``border``, ``alignment``, ``protection``, colours as ``{"rgb", "source", "index", "tint"}``).
+    ///
+    /// ``compact=True`` gives the flat record of ``cells --json --compact``: only the parts that differ from the
+    /// default, under the keyword names of ``Worksheet.set_style`` (``font_name`` and ``font_size`` always;
+    /// ``bold``, ``italic``, ``underline``, ``strike``, ``font_vertical_align``, ``font_color`` ``"RRGGBB"`` (left out
+    /// when it is the theme's text colour, ``theme`` 1 untinted: the round trip assumes the workbook's Normal font has it), ``fill`` ``"RRGGBB"`` for a solid fill, ``number_format`` unless
+    /// ``"General"``, ``horizontal``, ``vertical``, ``indent``, ``wrap_text``, ``shrink_to_fit``, ``text_rotation``,
+    /// ``reading_order``, ``border`` with ``border_color`` (the four sides when they are alike), else ``border_left`` ...
+    /// ``border_bottom``, and ``border_diagonal``, each with ``border_<side>_color``, ``border_diagonal_up`` / ``_down``, ``locked`` (when false), ``hidden`` (when true)), so that
+    /// ``ws.set_style(range, **record)`` writes it back when it is made of those parts. What ``set_style`` cannot
+    /// write is told under a key of its own: ``underline_style`` (an underline other than ``"single"``),
+    /// ``fill_pattern`` with ``fill_pattern_color`` / ``fill_pattern_background`` (a pattern other than solid),
+    /// ``fill_gradient``, and ``style_name`` (unless it is the workbook's default cell style, whatever its name); pass them out before calling ``set_style``.
     #[pyo3(signature = (compact = false))]
     fn to_dict<'py>(&self, py: Python<'py>, compact: bool) -> PyResult<Bound<'py, PyAny>> {
         let record = oxoffice_xlsx::style_json::style(&self.resolved, compact);

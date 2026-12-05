@@ -14,10 +14,15 @@ use pyo3::prelude::*;
 )]
 #[derive(Clone, PartialEq)]
 pub struct PyHyperlink {
+    /// The cells it covers, ``"B2"`` or ``"B2:C2"``.
     range: String,
+    /// The address outside the workbook, as the file stores it.
     target: Option<String>,
+    /// The place it leads to, ``"Sheet2!A1"``, without a leading ``#``.
     location: Option<String>,
+    /// The tooltip, ``None`` when unset.
     tooltip: Option<String>,
+    /// The text the link displays, ``None`` when unset.
     display: Option<String>,
 }
 

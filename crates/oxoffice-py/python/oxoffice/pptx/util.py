@@ -17,14 +17,20 @@ class Length(int):
 
     @property
     def inches(self) -> float:
+        """The length in inches, as a ``float``."""
+
         return int(self) / self._EMUS_PER_INCH
 
     @property
     def pt(self) -> float:
+        """The length in points, as a ``float``."""
+
         return int(self) / self._EMUS_PER_PT
 
     @property
     def emu(self) -> int:
+        """The length in EMU, as an ``int``."""
+
         return int(self)
 
 

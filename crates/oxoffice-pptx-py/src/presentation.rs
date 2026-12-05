@@ -24,13 +24,19 @@ use crate::{pptx_to_pyerr, pptx_value_to_pyerr, replacement_count_to_pyerr};
 /// that has no `p:sldSz`.
 const DEFAULT_SLIDE_SIZE: (i64, i64) = (12_192_000, 6_858_000);
 
+/// An author of comments, as the file lists it: id, name, initials and user id.
 #[pyclass(name = "CommentAuthor", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyCommentAuthor {
+    /// The author id that comments name in ``author_id``, as stored in the file.
     pub id: String,
+    /// The display name of the author.
     pub name: String,
+    /// The initials, or ``None`` when the file has none.
     pub initials: Option<String>,
+    /// The user id of the author in the identity provider, as stored in the file.
     pub user_id: String,
+    /// The identity provider of the author, as stored in the file.
     pub provider_id: String,
 }
 
@@ -46,13 +52,19 @@ impl From<&oxoffice_pptx::CommentAuthor> for PyCommentAuthor {
     }
 }
 
+/// A reply to a modern comment: id, author, status, creation time and text.
 #[pyclass(name = "CommentReply", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyCommentReply {
+    /// The id of the reply, as stored in the file.
     pub id: String,
+    /// The ``id`` of the ``CommentAuthor`` who wrote the reply.
     pub author_id: String,
+    /// The status stored on the reply, or ``None``.
     pub status: Option<String>,
+    /// When the reply was created, as the string written in the file.
     pub created: String,
+    /// The text of the reply, paragraphs joined by newlines.
     pub text: String,
 }
 
@@ -68,6 +80,7 @@ impl From<&oxoffice_pptx::CommentReply> for PyCommentReply {
     }
 }
 
+/// A modern (threaded) comment on a slide: id, author, status, creation time, text and its ``CommentReply`` replies.
 #[pyclass(name = "Comment", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyComment {
@@ -94,31 +107,38 @@ impl From<&oxoffice_pptx::Comment> for PyComment {
 
 #[pymethods]
 impl PyComment {
+    /// The comment id that ``slide.resolve_comment`` and ``slide.remove_comment`` take.
     #[getter]
     fn id(&self) -> &str {
         &self.id
     }
 
+    /// The ``id`` of the ``CommentAuthor`` who wrote the comment (``presentation.comment_authors``).
     #[getter]
     fn author_id(&self) -> &str {
         &self.author_id
     }
 
+    /// The thread status stored on this comment: ``"resolved"`` once the thread is resolved, else ``None`` or the
+    /// value the file holds.
     #[getter]
     fn status(&self) -> Option<&str> {
         self.status.as_deref()
     }
 
+    /// When the comment was created, as the string written in the file (not a ``datetime``).
     #[getter]
     fn created(&self) -> &str {
         &self.created
     }
 
+    /// The text of the comment, paragraphs joined by newlines.
     #[getter]
     fn text(&self) -> &str {
         &self.text
     }
 
+    /// The replies of the thread, oldest first, as a tuple of ``CommentReply``.
     #[getter]
     fn replies<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.replies.iter().cloned())
@@ -129,17 +149,21 @@ impl PyComment {
 #[pyclass(name = "ClassicComment", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyClassicComment {
-    /// The classic author id and `idx` that identify the comment.
+    /// The classic author id and ``idx`` that identify the comment.
     pub author_id: u32,
+    /// The index of the comment among those of its author; with the author id it identifies the comment.
     pub idx: u32,
+    /// The display name of the author.
     pub author: String,
+    /// The initials of the author.
     pub initials: String,
-    /// The `dt` attribute as written, when present.
+    /// The ``dt`` attribute as written, when present.
     pub date: Option<String>,
+    /// The text of the comment.
     pub text: String,
-    /// The author id and `idx` of the comment this one replies to.
+    /// The author id and ``idx`` of the comment this one replies to.
     pub parent: Option<(u32, u32)>,
-    /// `p:pos` in 1/8 point (1587.5 EMU), as PowerPoint 2007 to 2019 place it.
+    /// ``p:pos`` in 1/8 point (1587.5 EMU), as PowerPoint 2007 to 2019 place it.
     pub position: (i64, i64),
 }
 
@@ -153,10 +177,11 @@ pub struct PyConvertedComment {
     pub id: String,
     /// The modern thread id, for a reply.
     pub parent_id: Option<String>,
-    /// The classic author id and `idx` the comment took.
+    /// The classic author id and ``idx`` the comment took.
     pub author_id: u32,
+    /// The classic ``idx`` the converted comment took for its author.
     pub idx: u32,
-    /// What it lost: `resolved_state`, `shape_anchor`, `text_range_anchor`.
+    /// What it lost: ``resolved_state``, ``shape_anchor``, ``text_range_anchor``.
     pub losses: Vec<&'static str>,
     /// One sentence per loss, in the same order.
     pub loss_messages: Vec<String>,
@@ -180,19 +205,24 @@ impl From<&oxoffice_pptx::ConvertedComment> for PyConvertedComment {
 #[pyclass(name = "CompatibilityItem", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyCompatibilityItem {
+    /// The application the item is about: ``"google-slides"``.
     pub target: &'static str,
-    /// `modern_comments`, `equation_as_picture`, `equation_dropped`,
-    /// `soft_edges`, `glow` or `artistic_effect`.
+    /// ``modern_comments``, ``equation_as_picture``, ``equation_dropped``, ``soft_edges``, ``glow`` or
+    /// ``artistic_effect``.
     pub kind: &'static str,
     /// The part that holds it: a slide, a layout or a master.
     pub part: String,
     /// The zero-based slide index, when the part is a slide.
     pub slide: Option<usize>,
+    /// The id of the shape concerned, or ``None`` when the item is about a whole part.
     pub shape_id: Option<u32>,
+    /// The name of the shape concerned, or ``None``.
     pub shape_name: Option<String>,
     /// How many: the modern comments and replies of a slide, else 1.
     pub count: usize,
+    /// One sentence saying what the other application drops or shows differently.
     pub message: String,
+    /// What to do about it.
     pub hint: &'static str,
 }
 
@@ -222,12 +252,14 @@ impl PyCompatibilityItem {
     }
 }
 
-/// One issue `Presentation::validate` reports, with the snake_case variant
-/// name and the line `oxoffice pptx validate` prints for it.
+/// One issue ``Presentation::validate`` reports, with the snake_case variant name and the line ``oxoffice pptx
+/// validate`` prints for it.
 #[pyclass(name = "ValidationIssue", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyValidationIssue {
+    /// The snake_case name of the kind of issue.
     pub kind: &'static str,
+    /// The line ``oxoffice pptx validate`` prints for the issue; ``str(issue)`` is the same text.
     pub message: String,
 }
 
@@ -269,18 +301,22 @@ pub struct PySection {
 
 #[pymethods]
 impl PySection {
+    /// The braced GUID PowerPoint identifies the section by.
     #[getter]
     fn id(&self) -> &str {
         &self.id
     }
+    /// The name of the section.
     #[getter]
     fn name(&self) -> &str {
         &self.name
     }
+    /// The zero-based indices of the slides of the section, in order.
     #[getter]
     fn slide_indices<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.slide_indices)
     }
+    /// The ids of the slides of the section (``slide.slide_id``), in order.
     #[getter]
     fn slide_ids<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.slide_ids)
@@ -383,6 +419,8 @@ fn odp_diagnostics(diagnostics: &[oxoffice_pptx::OdpDiagnostic]) -> OdpDiagnosti
         .collect()
 }
 
+/// The extended (app) properties of a presentation, such as ``company``, ``manager`` and the counts of pages, words
+/// and characters.
 #[pyclass(name = "AppProperties")]
 pub struct PyAppProperties {
     presentation: Py<PyPresentation>,
@@ -425,6 +463,9 @@ impl PyAppProperties {
 }
 #[pymethods]
 impl PyAppProperties {
+    /// The name of the template the deck was made from, or ``None`` when the file has none. Application properties
+    /// are what the file says, except that a save after a slide edit refreshes the slide, notes and hidden-slide
+    /// counts and drops the word and paragraph counts, which PowerPoint writes again. Assignable.
     #[getter]
     fn template(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |p| &mut p.template)
@@ -433,6 +474,7 @@ impl PyAppProperties {
     fn set_template(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.write(py, |p| &mut p.template, value)
     }
+    /// The name of the manager of the author, or ``None``. Assignable.
     #[getter]
     fn manager(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |p| &mut p.manager)
@@ -441,6 +483,7 @@ impl PyAppProperties {
     fn set_manager(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.write(py, |p| &mut p.manager, value)
     }
+    /// The company name, or ``None``. Assignable.
     #[getter]
     fn company(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |p| &mut p.company)
@@ -449,6 +492,7 @@ impl PyAppProperties {
     fn set_company(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.write(py, |p| &mut p.company, value)
     }
+    /// The page count the application recorded, or ``None``. Assignable.
     #[getter]
     fn pages(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.pages)
@@ -457,6 +501,7 @@ impl PyAppProperties {
     fn set_pages(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.pages, value)
     }
+    /// The word count the application recorded, or ``None``. Assignable.
     #[getter]
     fn words(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.words)
@@ -465,6 +510,7 @@ impl PyAppProperties {
     fn set_words(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.words, value)
     }
+    /// The character count the application recorded, without spaces, or ``None``. Assignable.
     #[getter]
     fn characters(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.characters)
@@ -473,6 +519,7 @@ impl PyAppProperties {
     fn set_characters(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.characters, value)
     }
+    /// The intended output of the deck (for example ``"Widescreen"``), or ``None``. Assignable.
     #[getter]
     fn presentation_format(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |p| &mut p.presentation_format)
@@ -481,6 +528,7 @@ impl PyAppProperties {
     fn set_presentation_format(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.write(py, |p| &mut p.presentation_format, value)
     }
+    /// The line count the application recorded, or ``None``. Assignable.
     #[getter]
     fn lines(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.lines)
@@ -489,6 +537,7 @@ impl PyAppProperties {
     fn set_lines(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.lines, value)
     }
+    /// The paragraph count the application recorded, or ``None``. Assignable.
     #[getter]
     fn paragraphs(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.paragraphs)
@@ -497,6 +546,7 @@ impl PyAppProperties {
     fn set_paragraphs(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.paragraphs, value)
     }
+    /// The slide count the application recorded, or ``None``. Assignable.
     #[getter]
     fn slides(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.slides)
@@ -505,6 +555,7 @@ impl PyAppProperties {
     fn set_slides(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.slides, value)
     }
+    /// The number of slides with notes the application recorded, or ``None``. Assignable.
     #[getter]
     fn notes(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.notes)
@@ -513,6 +564,7 @@ impl PyAppProperties {
     fn set_notes(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.notes, value)
     }
+    /// The total editing time in minutes the application recorded, or ``None``. Assignable.
     #[getter]
     fn total_time(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.total_time)
@@ -521,6 +573,7 @@ impl PyAppProperties {
     fn set_total_time(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.total_time, value)
     }
+    /// The number of hidden slides the application recorded, or ``None``. Assignable.
     #[getter]
     fn hidden_slides(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.hidden_slides)
@@ -529,6 +582,7 @@ impl PyAppProperties {
     fn set_hidden_slides(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.hidden_slides, value)
     }
+    /// The number of sound or video clips the application recorded, or ``None``. Assignable.
     #[getter]
     fn multimedia_clips(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.multimedia_clips)
@@ -537,6 +591,7 @@ impl PyAppProperties {
     fn set_multimedia_clips(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.multimedia_clips, value)
     }
+    /// Whether the thumbnail is scaled (``True``) or cropped (``False``), or ``None`` when not set. Assignable.
     #[getter]
     fn scale_crop(&self, py: Python<'_>) -> Option<bool> {
         self.read(py, |p| &mut p.scale_crop)
@@ -545,6 +600,7 @@ impl PyAppProperties {
     fn set_scale_crop(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.write(py, |p| &mut p.scale_crop, value)
     }
+    /// Whether the links of the deck are up to date, or ``None`` when not set. Assignable.
     #[getter]
     fn links_up_to_date(&self, py: Python<'_>) -> Option<bool> {
         self.read(py, |p| &mut p.links_up_to_date)
@@ -553,6 +609,7 @@ impl PyAppProperties {
     fn set_links_up_to_date(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.write(py, |p| &mut p.links_up_to_date, value)
     }
+    /// The character count the application recorded, spaces included, or ``None``. Assignable.
     #[getter]
     fn characters_with_spaces(&self, py: Python<'_>) -> Option<i32> {
         self.read(py, |p| &mut p.characters_with_spaces)
@@ -561,6 +618,7 @@ impl PyAppProperties {
     fn set_characters_with_spaces(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.write(py, |p| &mut p.characters_with_spaces, value)
     }
+    /// Whether the deck is shared between several producers, or ``None`` when not set. Assignable.
     #[getter]
     fn shared_document(&self, py: Python<'_>) -> Option<bool> {
         self.read(py, |p| &mut p.shared_document)
@@ -569,6 +627,8 @@ impl PyAppProperties {
     fn set_shared_document(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.write(py, |p| &mut p.shared_document, value)
     }
+    /// Whether the hyperlinks were changed since the last save by the application, or ``None`` when not set.
+    /// Assignable.
     #[getter]
     fn hyperlinks_changed(&self, py: Python<'_>) -> Option<bool> {
         self.read(py, |p| &mut p.hyperlinks_changed)
@@ -577,6 +637,8 @@ impl PyAppProperties {
     fn set_hyperlinks_changed(&self, py: Python<'_>, value: Option<bool>) -> PyResult<()> {
         self.write(py, |p| &mut p.hyperlinks_changed, value)
     }
+    /// The name of the application that last saved the deck (for example ``"Microsoft Office PowerPoint"``), or
+    /// ``None``. Assignable.
     #[getter]
     fn application(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |p| &mut p.application)
@@ -585,6 +647,7 @@ impl PyAppProperties {
     fn set_application(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.write(py, |p| &mut p.application, value)
     }
+    /// The version of that application as the file writes it (for example ``"16.0000"``), or ``None``. Assignable.
     #[getter]
     fn application_version(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |p| &mut p.application_version)
@@ -595,8 +658,10 @@ impl PyAppProperties {
     }
 }
 
+/// A custom property value holding a date and time, given as the RFC 3339 string the file holds.
 #[pyclass(name = "CustomFileTime", frozen, get_all)]
 pub struct PyCustomFileTime {
+    /// The date and time as the RFC 3339 string the file holds, with its time zone.
     value: String,
 }
 #[pymethods]
@@ -606,12 +671,20 @@ impl PyCustomFileTime {
         Self { value }
     }
 }
+/// One custom document property: its name, id, format id, kind and value.
 #[pyclass(name = "CustomProperty", frozen, get_all)]
 pub struct PyCustomProperty {
+    /// The name of the property, or ``None`` when the file gives none.
     name: Option<String>,
+    /// The property id, unique in the file.
     pid: i32,
+    /// The format id (a braced GUID) of the property.
     fmtid: String,
+    /// How the value is typed in the file: ``"lpstr"``, ``"lpwstr"``, ``"i4"``, ``"r8"``, ``"bool"``, ``"filetime"``,
+    /// ``"empty"`` or ``"raw"`` (a type kept as bytes).
     kind: &'static str,
+    /// The value: a ``str``, ``int``, ``float``, ``bool``, ``CustomFileTime``, ``None`` (kind ``"empty"``) or
+    /// ``bytes`` (kind ``"raw"``).
     value: Py<PyAny>,
 }
 fn custom_property_result(
@@ -643,6 +716,7 @@ fn custom_property_result(
         },
     )
 }
+/// The custom document properties of a presentation, looked up by name with ``get``, ``set`` and ``delete``.
 #[pyclass(name = "CustomProperties")]
 pub struct PyCustomProperties {
     presentation: Py<PyPresentation>,
@@ -652,6 +726,7 @@ impl PyCustomProperties {
     fn __len__(&self, py: Python<'_>) -> usize {
         self.presentation.borrow(py).inner.custom_properties().len()
     }
+    /// The ``CustomProperty`` called ``name``, or ``None`` when there is none.
     fn get(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyCustomProperty>>> {
         self.presentation
             .borrow(py)
@@ -672,6 +747,10 @@ impl PyCustomProperties {
             .call_method0("__iter__")
             .map(Bound::unbind)
     }
+    /// Sets the custom property ``name``, adding it when it is new. ``value`` is a ``str``, an ``int`` that fits in
+    /// 32 bits, a finite ``float``, a ``bool``, a ``CustomFileTime`` or ``None`` (an empty value); another type
+    /// raises ``TypeError``, a number out of range ``ValueError`` or ``OverflowError``. An existing property keeps
+    /// its id.
     fn set(&self, py: Python<'_>, name: String, value: &Bound<'_, PyAny>) -> PyResult<()> {
         use oxoffice_pptx::CustomPropertyValue as Value;
         let mut p = self.presentation.borrow_mut(py);
@@ -727,6 +806,7 @@ impl PyCustomProperties {
             })
             .map_err(|error| pptx_to_pyerr(py, error))
     }
+    /// Removes the custom property ``name``; a name that is not there is ignored.
     fn delete(&self, py: Python<'_>, name: &str) -> PyResult<()> {
         self.presentation
             .borrow_mut(py)
@@ -739,6 +819,7 @@ impl PyCustomProperties {
 
 type CoreField = fn(&mut oxoffice_pptx::CoreProperties) -> &mut Option<String>;
 
+/// The core properties of a presentation, such as ``author``, ``title``, ``created`` and ``modified``.
 #[pyclass(name = "CoreProperties")]
 pub struct PyCoreProperties {
     presentation: Py<PyPresentation>,
@@ -808,6 +889,8 @@ impl PyCoreProperties {
 
 #[pymethods]
 impl PyCoreProperties {
+    /// The author (``dc:creator``). Empty text when unset; assign ``None`` to clear. Text of more than 255 characters
+    /// raises ``ValueError``.
     #[getter]
     fn author(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.creator)
@@ -816,6 +899,7 @@ impl PyCoreProperties {
     fn set_author(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.creator, value)
     }
+    /// The category, empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn category(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.category)
@@ -824,6 +908,7 @@ impl PyCoreProperties {
     fn set_category(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.category, value)
     }
+    /// The description (``dc:description``), empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn comments(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.description)
@@ -832,6 +917,8 @@ impl PyCoreProperties {
     fn set_comments(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.description, value)
     }
+    /// The content status (for example ``"Draft"``), empty text when unset; assign ``None`` to clear. At most 255
+    /// characters.
     #[getter]
     fn content_status(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.content_status)
@@ -840,6 +927,8 @@ impl PyCoreProperties {
     fn set_content_status(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.content_status, value)
     }
+    /// When the deck was created, as an aware UTC ``datetime``; ``None`` when unset or unreadable. Assign a
+    /// ``datetime`` (a naive one is taken as UTC, an aware one converted to UTC) or ``None`` to clear.
     #[getter]
     fn created(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.date(py, |properties| &mut properties.created)
@@ -848,6 +937,7 @@ impl PyCoreProperties {
     fn set_created(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         self.set_date(py, |properties| &mut properties.created, value)
     }
+    /// The identifier, empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn identifier(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.identifier)
@@ -856,6 +946,7 @@ impl PyCoreProperties {
     fn set_identifier(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.identifier, value)
     }
+    /// The keywords, empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn keywords(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.keywords)
@@ -864,6 +955,7 @@ impl PyCoreProperties {
     fn set_keywords(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.keywords, value)
     }
+    /// The language, empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn language(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.language)
@@ -872,6 +964,8 @@ impl PyCoreProperties {
     fn set_language(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.language, value)
     }
+    /// The name of the last person who modified the deck, empty text when unset; assign ``None`` to clear. At most
+    /// 255 characters.
     #[getter]
     fn last_modified_by(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.last_modified_by)
@@ -880,6 +974,8 @@ impl PyCoreProperties {
     fn set_last_modified_by(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.last_modified_by, value)
     }
+    /// When the deck was last printed, as an aware UTC ``datetime``; ``None`` when unset or unreadable. Assign a
+    /// ``datetime`` or ``None``.
     #[getter]
     fn last_printed(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.date(py, |properties| &mut properties.last_printed)
@@ -888,6 +984,8 @@ impl PyCoreProperties {
     fn set_last_printed(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         self.set_date(py, |properties| &mut properties.last_printed, value)
     }
+    /// When the deck was last modified, as an aware UTC ``datetime``; ``None`` when unset or unreadable. Assign a
+    /// ``datetime`` or ``None``.
     #[getter]
     fn modified(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.date(py, |properties| &mut properties.modified)
@@ -896,6 +994,8 @@ impl PyCoreProperties {
     fn set_modified(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         self.set_date(py, |properties| &mut properties.modified, value)
     }
+    /// The revision number, 0 when unset or unreadable. Assign an ``int`` of at least 1 (anything lower raises
+    /// ``ValueError``) or ``None`` to clear.
     #[getter]
     fn revision(&self, py: Python<'_>) -> i64 {
         self.read(py, |properties| &mut properties.revision)
@@ -913,6 +1013,7 @@ impl PyCoreProperties {
             value.map(|value| value.to_string()),
         )
     }
+    /// The subject, empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn subject(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.subject)
@@ -921,6 +1022,7 @@ impl PyCoreProperties {
     fn set_subject(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.subject, value)
     }
+    /// The title of the deck, empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn title(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.title)
@@ -929,6 +1031,7 @@ impl PyCoreProperties {
     fn set_title(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.set_text(py, |properties| &mut properties.title, value)
     }
+    /// The version, empty text when unset; assign ``None`` to clear. At most 255 characters.
     #[getter]
     fn version(&self, py: Python<'_>) -> String {
         self.text(py, |properties| &mut properties.version)
@@ -947,11 +1050,13 @@ pub struct PyPresentationTextExport {
 
 #[pymethods]
 impl PyPresentationTextExport {
+    /// The exported HTML or Markdown text, depending on the method that made the export.
     #[getter]
     fn text(&self) -> &str {
         &self.result.text
     }
 
+    /// The images the text refers to when they are not inlined, as a tuple of ``(name, bytes)``.
     #[getter]
     fn assets<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
@@ -963,12 +1068,15 @@ impl PyPresentationTextExport {
         )
     }
 
+    /// What the export left out or approximated, one message each, as a tuple of ``str``.
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.result.diagnostics)
     }
 }
 
+/// An open PowerPoint presentation (``.pptx``, ``.potx``): its slides, masters, layouts, properties and the render
+/// and export methods.
 #[pyclass(name = "Presentation")]
 pub struct PyPresentation {
     pub(crate) inner: oxoffice_pptx::Presentation,
@@ -1035,14 +1143,13 @@ impl PyPresentation {
         }
     }
 
-    /// Opens the presentation at `path` (or from a binary stream), as
-    /// `Presentation(path)` does.
+    /// Opens the presentation at ``path`` (or from a seekable binary stream), as ``Presentation(path)`` does.
     #[staticmethod]
     fn open(path: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<Self> {
         Self::new(Some(path), py)
     }
 
-    /// Opens the password-protected presentation at `path`.
+    /// Opens the password-protected presentation at ``path``.
     #[staticmethod]
     fn open_encrypted(path: PathBuf, password: &str, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| oxoffice_pptx::Presentation::open_encrypted(path, password))
@@ -1058,6 +1165,7 @@ impl PyPresentation {
             .and_then(Self::from_presentation_owned)
     }
 
+    /// Opens a presentation from the bytes of a file, as ``Presentation(BytesIO(data))`` does.
     #[staticmethod]
     fn from_bytes(bytes: &[u8], py: Python<'_>) -> PyResult<Self> {
         oxoffice_pptx::Presentation::from_bytes(bytes)
@@ -1102,9 +1210,9 @@ impl PyPresentation {
         Ok(PyTuple::new(py, reports)?.unbind())
     }
 
-    /// Save to a path. A presentation opened from a file refuses to replace
-    /// that file unless `overwrite_source` is true, unlike python-pptx, and
-    /// then only while the file holds the bytes it was opened from.
+    /// Saves to ``path``, which refuses the file the presentation was opened from unless ``overwrite_source`` is
+    /// true. Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the
+    /// presentation was opened from (someone else saved it since): open it again and redo the edits.
     #[pyo3(signature = (path, *, overwrite_source = false))]
     fn save(&self, path: PathBuf, overwrite_source: bool, py: Python<'_>) -> PyResult<()> {
         if path
@@ -1121,8 +1229,7 @@ impl PyPresentation {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
-    /// Saves to `path` protected by `password`, refusing the file the
-    /// presentation was opened from as `save` does.
+    /// Saves to ``path`` protected by ``password``, as ``save`` does.
     #[pyo3(signature = (path, password, *, overwrite_source = false))]
     fn save_encrypted(
         &self,
@@ -1139,7 +1246,7 @@ impl PyPresentation {
         .map_err(|error| pptx_to_pyerr(py, error))
     }
 
-    /// The bytes of the presentation protected by `password`.
+    /// The bytes of the presentation protected by ``password``.
     fn to_encrypted_bytes<'py>(
         &self,
         py: Python<'py>,
@@ -1150,6 +1257,7 @@ impl PyPresentation {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// The bytes of the saved file, for what ``save`` writes to a path.
     #[pyo3(name = "to_bytes")]
     fn serialize<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         self.inner
@@ -1158,16 +1266,19 @@ impl PyPresentation {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// The custom document properties (``docProps/custom.xml``), a live view of this presentation.
     #[getter]
     fn custom_properties(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PyCustomProperties>> {
         Py::new(py, PyCustomProperties { presentation: slf })
     }
 
+    /// The application properties (``docProps/app.xml``), a live view of this presentation.
     #[getter]
     fn app_properties(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PyAppProperties>> {
         Py::new(py, PyAppProperties { presentation: slf })
     }
 
+    /// The core properties (title, author, dates), a live view of this presentation.
     #[getter]
     fn core_properties(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PyCoreProperties>> {
         Py::new(py, PyCoreProperties { presentation: slf })
@@ -1197,10 +1308,9 @@ impl PyPresentation {
         )
     }
 
-    /// Replaces the sections with `(name, slide_indices)` pairs. The
-    /// sections must take every slide once, in slide order, as PowerPoint
-    /// requires, and an empty list removes them. A section keeps the id of
-    /// a current section with the same name.
+    /// Replaces the sections with ``(name, slide_indices)`` pairs. The sections must take every slide once, in slide
+    /// order, as PowerPoint requires, and an empty list removes them. A section keeps the id of a current section
+    /// with the same name.
     fn set_sections(
         &mut self,
         py: Python<'_>,
@@ -1252,6 +1362,11 @@ impl PyPresentation {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// The deck as a PDF, one page per slide, as ``bytes``. Fonts: the fonts embedded in the deck, then ``fonts`` (a
+    /// list of ``(family, bytes)``) and the directories ``font_dir`` or ``font_dirs`` (not both: ``ValueError``),
+    /// then the bundled fonts, then a system font for a character those lack. ``bundled_fonts_only=True`` leaves out
+    /// the system fonts, so the render is the same on every machine and a missing character is drawn as an empty box
+    /// that a diagnostic names.
     #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn to_pdf<'py>(
         &self,
@@ -1279,6 +1394,7 @@ impl PyPresentation {
         .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// ``to_pdf`` and the messages about what the render approximated or left out, as ``(pdf_bytes, messages)``.
     #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn to_pdf_with_diagnostics<'py>(
         &self,
@@ -1305,6 +1421,8 @@ impl PyPresentation {
         let messages = PyTuple::new(py, diagnostics.iter().map(|d| d.message.as_str()))?;
         Ok((PyBytes::new(py, &payload), messages))
     }
+    /// One slide as a PNG at ``dpi``, as ``bytes``, or ``None`` when ``slide_index`` (zero-based) is past the last
+    /// slide. Only that slide is laid out. Fonts as ``to_pdf``.
     #[pyo3(signature = (slide_index, dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     #[allow(clippy::too_many_arguments)]
     fn render_slide_to_png<'py>(
@@ -1340,6 +1458,7 @@ impl PyPresentation {
         .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// ``render_slide_to_png`` and the messages of that slide's render, as ``(png_or_none, messages)``.
     #[pyo3(signature = (slide_index, dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     #[allow(clippy::too_many_arguments)]
     fn render_slide_to_png_with_diagnostics<'py>(
@@ -1373,6 +1492,8 @@ impl PyPresentation {
         let messages = PyTuple::new(py, diagnostics.iter().map(|d| d.message.as_str()))?;
         Ok((payload.map(|bytes| PyBytes::new(py, &bytes)), messages))
     }
+    /// Every slide as a PNG at ``dpi``, a list of ``bytes`` in slide order. Fonts as ``to_pdf``; ``render_slides``
+    /// also picks slides and formats.
     #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn render_all_slides<'py>(
         &self,
@@ -1405,6 +1526,7 @@ impl PyPresentation {
         PyList::new(py, slides.iter().map(|slide| PyBytes::new(py, slide)))
     }
 
+    /// ``render_all_slides`` and the messages about the render, as ``(pngs, messages)``.
     #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn render_all_slides_with_diagnostics<'py>(
         &self,
@@ -1438,6 +1560,11 @@ impl PyPresentation {
             messages,
         ))
     }
+    /// Where the text of each slide shape breaks into lines, as a tuple of ``TextFrameLayout`` in slide then draw
+    /// order, measured with the renderer's line breaker. ``width_factor`` scales every usable width first (``0.95``
+    /// asks whether the text still fits a narrower frame); ``slides`` limits the measure to those zero-based slides
+    /// (an empty, repeated or unknown index raises). ``fonts``, ``font_dir`` and ``font_dirs`` add fonts to the
+    /// embedded and bundled ones.
     #[pyo3(signature = (*, width_factor = 1.0, slides = None, fonts = None, font_dir = None, font_dirs = None))]
     fn text_layout<'py>(
         &self,
@@ -1473,10 +1600,9 @@ impl PyPresentation {
         PyTuple::new(py, frames.iter().map(PyTextFrameLayout::from))
     }
 
-    /// Renders slides as PNG or JPEG images, one per slide, or as one
-    /// multi-page TIFF. `slides` picks zero-based slides, all by default.
-    /// `quality` (JPEG, 90 by default) and `transparent` (PNG) raise for
-    /// another format rather than being ignored.
+    /// Renders slides as PNG or JPEG images, one per slide, or as one multi-page TIFF. ``slides`` picks zero-based
+    /// slides, all by default. ``quality`` (JPEG, 90 by default) and ``transparent`` (PNG) raise for another format
+    /// rather than being ignored.
     #[pyo3(signature = (*, dpi = 150.0, format = "png", quality = None, transparent = false, slides = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     #[allow(clippy::too_many_arguments)] // Preserve the eight public keyword options at this PyO3 boundary.
     fn render_slides<'py>(
@@ -1522,13 +1648,11 @@ impl PyPresentation {
         }
     }
 
-    /// The zero-based slides of this deck that are not drawn as the slide in
-    /// the same position of `other`, an earlier version of it: the check
-    /// after an edit, and the argument of `render_slides(slides=...)`.
-    /// Slides are compared by position, by what they draw (a text and a
-    /// formatting change alike), with the bundled fonts only; a slide past
-    /// the end of `other` is changed. Compare `len` of both for a different
-    /// slide count. Slides are zero-based here, one-based in the CLI.
+    /// The zero-based slides of this deck that are not drawn as the slide in the same position of ``other``, an
+    /// earlier version of it: the check after an edit, and the argument of ``render_slides(slides=...)``. Slides are
+    /// compared by position, by what they draw (a text and a formatting change alike), with the bundled fonts only; a
+    /// slide past the end of ``other`` is changed. Compare ``len`` of both for a different slide count. Slides are
+    /// zero-based here, one-based in the CLI.
     fn changed_slides(
         &self,
         py: Python<'_>,
@@ -1543,14 +1667,11 @@ impl PyPresentation {
         .map_err(|error| pptx_to_pyerr(py, error))
     }
 
-    /// One PNG of the zero-based `slides` (all by default) as thumbnails
-    /// numbered with their one-based slide number, in a grid of `columns`
-    /// (0 chooses the number that makes them largest). `dpi` is the most
-    /// the thumbnails use; the longest side of the image stays within
-    /// `max_size` pixels, the thumbnails shrinking to fit; a selection too
-    /// large to read raises the presentation error. Bundled fonts only (the
-    /// CLI uses system fonts unless `--bundled-fonts-only`); slides are
-    /// zero-based, labels one-based.
+    /// One PNG of the zero-based ``slides`` (all by default) as thumbnails numbered with their one-based slide
+    /// number, in a grid of ``columns`` (0 chooses the number that makes them largest). ``dpi`` is the most the
+    /// thumbnails use; the longest side of the image stays within ``max_size`` pixels, the thumbnails shrinking to
+    /// fit; a selection too large to read raises the presentation error. Bundled fonts only (the CLI uses system
+    /// fonts unless ``--bundled-fonts-only``); slides are zero-based, labels one-based.
     #[pyo3(signature = (slides = None, *, dpi = 150.0, columns = 0, max_size = 1600))]
     fn contact_sheet<'py>(
         &self,
@@ -1614,6 +1735,11 @@ impl PyPresentation {
         Ok(crate::layout::PyAutofitRefreshResult::from(&result))
     }
 
+    /// The notes pages of the deck as a PDF, as ``bytes``. Fonts: the fonts embedded in the deck, then ``fonts`` (a
+    /// list of ``(family, bytes)``) and the directories ``font_dir`` or ``font_dirs`` (not both: ``ValueError``),
+    /// then the bundled fonts, then a system font for a character those lack. ``bundled_fonts_only=True`` leaves out
+    /// the system fonts, so the render is the same on every machine and a missing character is drawn as an empty box
+    /// that a diagnostic names.
     #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn to_notes_pdf<'py>(
         &self,
@@ -1701,6 +1827,8 @@ impl PyPresentation {
         .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// The handout pages as PNGs at ``dpi``, a list of ``bytes``, with ``slides_per_page`` slides on each page: 1, 2,
+    /// 3, 4, 6 or 9, else ``ValueError``. Fonts as ``to_pdf``.
     #[pyo3(signature = (slides_per_page = 6, dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     #[allow(clippy::too_many_arguments)]
     fn render_all_handouts<'py>(
@@ -1862,9 +1990,8 @@ impl PyPresentation {
         PyTuple::new(py, diagnostics)
     }
 
-    /// Converts an OpenDocument presentation, from a path or bytes, and
-    /// returns the deck with the `(path, message)` diagnostics of what the
-    /// conversion changed or left out.
+    /// Converts an OpenDocument presentation, from a path or bytes, and returns the deck with the ``(path, message)``
+    /// diagnostics of what the conversion changed or left out.
     #[staticmethod]
     fn from_odp(py: Python<'_>, file: &Bound<'_, PyAny>) -> PyResult<(Self, OdpDiagnostics)> {
         let result = if let Ok(bytes) = file.extract::<Vec<u8>>()
@@ -1883,8 +2010,8 @@ impl PyPresentation {
         ))
     }
 
-    /// Serializes the deck as an OpenDocument presentation and returns the
-    /// bytes with the `(path, message)` diagnostics of what was left out.
+    /// Serializes the deck as an OpenDocument presentation and returns the bytes with the ``(path, message)``
+    /// diagnostics of what was left out.
     fn to_odp<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyBytes>, OdpDiagnostics)> {
         let result = py
             .detach(|| self.inner.to_odp_bytes())
@@ -1895,14 +2022,15 @@ impl PyPresentation {
         ))
     }
 
-    /// Saves the deck as an OpenDocument presentation and returns the
-    /// `(path, message)` diagnostics of what was left out.
+    /// Saves the deck as an OpenDocument presentation and returns the ``(path, message)`` diagnostics of what was
+    /// left out.
     fn save_odp(&self, py: Python<'_>, path: PathBuf) -> PyResult<OdpDiagnostics> {
         py.detach(|| self.inner.save_odp(path))
             .map(|diagnostics| odp_diagnostics(&diagnostics))
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// The notes pages as PNGs at ``dpi``, a list of ``bytes``. Fonts as ``to_pdf``.
     #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn render_all_notes<'py>(
         &self,
@@ -1935,6 +2063,7 @@ impl PyPresentation {
         PyList::new(py, notes.iter().map(|page| PyBytes::new(py, page)))
     }
 
+    /// ``to_notes_pdf`` and the messages about the render, as ``(pdf_bytes, messages)``.
     #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn to_notes_pdf_with_diagnostics<'py>(
         &self,
@@ -1961,6 +2090,7 @@ impl PyPresentation {
         let messages = PyTuple::new(py, diagnostics.iter().map(|d| d.message.as_str()))?;
         Ok((PyBytes::new(py, &payload), messages))
     }
+    /// ``render_all_notes`` and the messages about the render, as ``(pngs, messages)``.
     #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false))]
     fn render_all_notes_with_diagnostics<'py>(
         &self,
@@ -1997,10 +2127,9 @@ impl PyPresentation {
 
     /// Replaces literal text in slides and speaker notes and returns the count.
     ///
-    /// With `expect`, the replacement runs on a clone, so a count that
-    /// differs raises and leaves the presentation and its revision as they
-    /// were. Both paths prepare owner retirement before publication. The revision
-    /// advances once only when something was replaced.
+    /// With ``expect``, the replacement runs on a clone, so a count that differs raises and leaves the presentation
+    /// and its revision as they were. Both paths prepare owner retirement before publication. The revision advances
+    /// once only when something was replaced.
     #[pyo3(signature = (placeholder, replacement, *, expect = None))]
     fn try_replace_text(
         &mut self,
@@ -2097,10 +2226,9 @@ impl PyPresentation {
         )
     }
 
-    /// Converts every modern comment to a classic one (the format PowerPoint
-    /// 2007 to 2019 wrote), for Google Slides, which shows classic comments only.
-    /// `format` must be `"classic"`. Returns each converted comment with
-    /// what it lost.
+    /// Converts every modern comment to a classic one (the format PowerPoint 2007 to 2019 wrote), for Google Slides,
+    /// which shows classic comments only. ``format`` must be ``"classic"``. Returns each converted comment with what
+    /// it lost.
     #[pyo3(signature = (format))]
     fn convert_comments<'py>(
         &mut self,
@@ -2129,8 +2257,8 @@ impl PyPresentation {
         PyTuple::new(py, converted.iter().map(PyConvertedComment::from))
     }
 
-    /// Returns what `target` (`"google-slides"`) drops or shows differently
-    /// in this deck: slides first, then layouts and masters.
+    /// Returns what ``target`` (``"google-slides"``) drops or shows differently in this deck: slides first, then
+    /// layouts and masters.
     fn compatibility_report<'py>(
         &self,
         py: Python<'py>,
@@ -2154,6 +2282,8 @@ impl PyPresentation {
         PyTuple::new(py, issues.iter().map(PyValidationIssue::from))
     }
 
+    /// The slide width as a ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the deck has no slide size.
+    /// Assign an ``int`` (EMU) or a ``Length``, between 1 and 56 inches, else ``ValueError``.
     #[getter]
     fn slide_width(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         length(py, self.inner.slide_size().map(|(width, _)| width))
@@ -2166,6 +2296,8 @@ impl PyPresentation {
         self.set_slide_size(py, Some(value), None)
     }
 
+    /// The slide height as a ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the deck has no slide size.
+    /// Assign an ``int`` (EMU) or a ``Length``, between 1 and 56 inches, else ``ValueError``.
     #[getter]
     fn slide_height(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         length(py, self.inner.slide_size().map(|(_, height)| height))
@@ -2178,6 +2310,7 @@ impl PyPresentation {
         self.set_slide_size(py, None, Some(value))
     }
 
+    /// The authors of the modern comments of the deck, as a tuple of ``CommentAuthor``.
     #[getter]
     fn comment_authors<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
@@ -2228,6 +2361,8 @@ impl PyPresentation {
         self.publish_owners(candidate, prepared)
     }
 
+    /// Adds a comment author with the id ``id`` that comments then name in ``author_id``; ``initials`` is optional.
+    /// An empty field, or an id already used, raises.
     #[pyo3(signature = (*, id, name, user_id, provider_id, initials = None))]
     fn add_comment_author(
         &mut self,
@@ -2257,6 +2392,12 @@ impl PyPresentation {
         Ok(())
     }
 
+    /// Sets the slide number, footer and date of every slide as PowerPoint's Header and Footer dialog does with Apply
+    /// to All, on the masters and layouts too, so a slide added later gets them. ``footer`` is the footer text
+    /// (``None`` for no footer). ``date`` is a fixed text, ``"auto"`` for a date that updates (its field is
+    /// ``date_format``, ``"datetime1"`` by default, and ``date_cache`` the text shown until it is refreshed) or
+    /// ``None`` for no date. ``hide_on_title=True`` leaves the slides on a title layout without any. It raises,
+    /// changing nothing, when a layout lacks a placeholder a slide needs.
     #[pyo3(signature = (slide_number=true, footer=None, date=None, hide_on_title=true, date_format="datetime1", *, date_cache=None))]
     fn set_header_footer(
         mut slf: PyRefMut<'_, Self>,
@@ -2295,6 +2436,8 @@ impl PyPresentation {
         Ok(())
     }
 
+    /// The number the first slide shows (``firstSlideNum``), or ``None`` when the file does not say. Assign an
+    /// ``int`` or ``None``.
     #[getter]
     fn slide_number_start(&self, py: Python<'_>) -> PyResult<Option<u32>> {
         self.inner
@@ -2328,6 +2471,7 @@ impl PyPresentation {
         self.publish_owners(candidate, prepared)
     }
 
+    /// The slide masters of the deck, as a ``SlideMasterCollection``.
     #[getter]
     fn slide_masters(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PySlideMasterCollection>> {
         let path = slf
@@ -2338,6 +2482,7 @@ impl PyPresentation {
         Py::new(py, PySlideMasterCollection::new(slf, path))
     }
 
+    /// The first slide master (``slide_masters[0]``), as a ``SlideMaster``.
     #[getter]
     fn slide_master(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PySlideMaster>> {
         let path = slf
@@ -2348,6 +2493,7 @@ impl PyPresentation {
         PySlideMasterCollection::new(slf, path).item(py, 0)
     }
 
+    /// The slide layouts of the deck, as a ``SlideLayoutCollection``.
     #[getter]
     fn slide_layouts(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PySlideLayoutCollection>> {
         let path = slf
@@ -2358,12 +2504,14 @@ impl PyPresentation {
         Py::new(py, PySlideLayoutCollection::new(slf, path))
     }
 
+    /// The slides of the deck, as a ``SlideCollection`` (``len``, indexing, iteration, ``add_slide``).
     #[getter]
     fn slides(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PySlideCollection>> {
         let path = slf.borrow(py).capture_path(smallvec![], None)?;
         Py::new(py, PySlideCollection::new(slf, path))
     }
 
+    /// The fonts embedded in the deck, one ``EmbeddedTypeface`` per typeface with its faces, as a tuple.
     #[getter]
     fn embedded_fonts(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
         let fonts = self
@@ -2380,6 +2528,11 @@ impl PyPresentation {
         }
         Ok(PyTuple::new(py, snapshots)?.unbind())
     }
+    /// Embeds one face of the typeface ``name``. ``font`` is the font file (path, ``bytes``, binary stream or an
+    /// ``EmbeddedFont``), a single TrueType or OpenType face (an unreadable one, or one over 64 MiB, raises).
+    /// ``kind`` is ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``; the face of that kind is replaced.
+    /// ``license`` is required and must be authorized with a non-empty identity, else ``ValueError``: embedding is
+    /// never silent.
     #[pyo3(signature = (name, font, kind="regular", *, license))]
     fn embed_font(
         &mut self,
@@ -2411,6 +2564,8 @@ impl PyPresentation {
             .map_err(|e| pptx_to_pyerr(py, e))?;
         self.publish_font_candidate(py, candidate, "Presentation.embed_font")
     }
+    /// Removes the face ``kind`` of the typeface ``name`` and returns it as an ``EmbeddedFontFace``, or ``None`` when
+    /// there was none.
     #[pyo3(signature = (name, kind="regular"))]
     fn remove_embedded_font(
         &mut self,
@@ -2430,6 +2585,8 @@ impl PyPresentation {
         self.publish_font_candidate(py, candidate, "Presentation.remove_embedded_font")?;
         Ok(removed)
     }
+    /// Removes the typeface ``name`` with all its faces and returns it as an ``EmbeddedTypeface``, or ``None`` when
+    /// there was none.
     fn remove_font(
         &mut self,
         py: Python<'_>,
@@ -2447,6 +2604,8 @@ impl PyPresentation {
         Ok(removed)
     }
 
+    /// Whether PowerPoint embeds the TrueType fonts the deck uses when it saves (``embedTrueTypeFonts``); ``None``
+    /// when the file does not say. Assign ``True``, ``False`` or ``None``.
     #[getter]
     fn embed_true_type_fonts(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.inner
@@ -2461,6 +2620,8 @@ impl PyPresentation {
             .map_err(|e| pptx_to_pyerr(py, e))?;
         self.publish_font_candidate(py, candidate, "Presentation.set_embed_true_type_fonts")
     }
+    /// Whether PowerPoint embeds only the characters used (``saveSubsetFonts``); ``None`` when the file does not say.
+    /// Assign ``True``, ``False`` or ``None``.
     #[getter]
     fn save_subset_fonts(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.inner
@@ -2490,8 +2651,8 @@ pub(crate) enum PptElementKind {
     Master,
 }
 
-/// A checked physical XML owner. Snapshots are detached strings, while writes
-/// stage the native package and all owner tokens before one publication.
+/// A checked physical XML owner. Snapshots are detached strings, while writes stage the native package and all owner
+/// tokens before one publication.
 #[pyclass(name = "Element", frozen)]
 pub struct PyPptElement {
     presentation: Py<PyPresentation>,
@@ -2738,6 +2899,7 @@ impl PyPptElement {
 
 #[pymethods]
 impl PyPptElement {
+    /// The XML of the element as a string, a detached snapshot: editing it changes nothing until ``replace_xml``.
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
         let owner = self.presentation.borrow(py);
@@ -2746,6 +2908,9 @@ impl PyPptElement {
             .map_err(|_| PyValueError::new_err("physical XML snapshot is not UTF-8"))
     }
 
+    /// Replaces the element with ``xml``, whose root must be the same element (namespace and name), with
+    /// relationships it already has; it raises ``PptxError`` (``XmlError`` when the XML is malformed) and changes
+    /// nothing when the check fails.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         let mut owner = self.presentation.borrow_mut(py);
         let path = self.checked_path(py, &owner)?;
@@ -5959,7 +6124,9 @@ pub(crate) fn collect_caller_fonts<'py>(
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyFontEmbeddingLicense {
+    /// Whether the caller states they may embed the font. ``False`` makes ``embed_font`` raise.
     pub authorized: bool,
+    /// The name of the license the caller embeds the font under; it must not be empty, else ``embed_font`` raises.
     pub identity: String,
 }
 #[pymethods]
@@ -6009,10 +6176,14 @@ fn checked_font_license(
     ))
 }
 
+/// A font file to embed in a presentation: its face, bytes and ``FontEmbeddingLicense``.
 #[pyclass(name = "EmbeddedFont", frozen, get_all, skip_from_py_object)]
 pub struct PyEmbeddedFont {
+    /// The face the font is for: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``.
     pub kind: &'static str,
+    /// The bytes of the font file.
     pub data: Py<PyBytes>,
+    /// The ``FontEmbeddingLicense`` it was authorized with.
     pub license: Py<PyFontEmbeddingLicense>,
 }
 #[pymethods]
@@ -6041,13 +6212,21 @@ impl PyEmbeddedFont {
         })
     }
 }
+/// One embedded face of a typeface, as the file stores it: relationship, part name and storage format.
 #[pyclass(name = "EmbeddedFontFace", frozen, get_all, skip_from_py_object)]
 pub struct PyEmbeddedFontFace {
+    /// The face: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``.
     pub kind: &'static str,
+    /// The id of the relationship that points to the font part.
     pub relationship_id: String,
+    /// The name of the font part in the package, or ``None`` when the relationship is missing, external or of another
+    /// type.
     pub part_name: Option<String>,
+    /// How the font is stored: ``"eot"``, ``"compressed_eot"``, ``"sfnt"`` or ``"unknown"``.
     pub format: &'static str,
+    /// The size in bytes of the stored font part.
     pub stored_len: usize,
+    /// The decoded TrueType or OpenType bytes, or ``None`` when the stored form cannot be decoded.
     pub data: Option<Py<PyBytes>>,
 }
 impl PyEmbeddedFontFace {
@@ -6094,12 +6273,18 @@ impl PyEmbeddedFontFace {
         )
     }
 }
+/// One typeface embedded in a presentation, with the faces the file holds.
 #[pyclass(name = "EmbeddedTypeface", frozen, get_all, skip_from_py_object)]
 pub struct PyEmbeddedTypeface {
+    /// The name of the typeface.
     pub typeface: String,
+    /// The PANOSE classification the file records, or ``None``.
     pub panose: Option<String>,
+    /// The pitch and family byte the file records, or ``None``.
     pub pitch_family: Option<i8>,
+    /// The character set byte the file records, or ``None``.
     pub charset: Option<i8>,
+    /// The embedded faces of the typeface, as a tuple of ``EmbeddedFontFace``.
     pub faces: Py<PyTuple>,
 }
 impl PyEmbeddedTypeface {

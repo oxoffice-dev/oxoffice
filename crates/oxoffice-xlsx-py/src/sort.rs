@@ -5,7 +5,7 @@ use oxoffice_xlsx::{ColumnKey, SortKey, SortOutcome, SortState};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 
-/// What a sort did: the rows that changed place, and the rows sorted.
+/// What a sort did.
 #[pyclass(
     name = "SortOutcome",
     module = "oxoffice.xlsx",
@@ -16,7 +16,9 @@ use pyo3::prelude::*;
 )]
 #[derive(Clone, PartialEq)]
 pub struct PySortOutcome {
+    /// The rows that changed place.
     moved: u32,
+    /// The rows sorted (the body of the block).
     rows: u32,
 }
 
@@ -36,8 +38,7 @@ impl From<SortOutcome> for PySortOutcome {
     }
 }
 
-/// A key of a sort a filter remembers: its column (from 0), its letter and
-/// its direction.
+/// A key of a sort a filter remembers.
 #[pyclass(
     name = "SortCondition",
     module = "oxoffice.xlsx",
@@ -48,8 +49,11 @@ impl From<SortOutcome> for PySortOutcome {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PySortCondition {
+    /// From 0, in the sheet.
     column: u32,
+    /// The column's name in the sheet (``"C"``).
     letter: String,
+    /// Whether the key sorts from the highest to the lowest.
     descending: bool,
 }
 
@@ -64,8 +68,7 @@ impl PySortCondition {
     }
 }
 
-/// The last sort of a filter: the rows sorted (`range`, header excluded),
-/// its `conditions`, the main key first, and whether case counted.
+/// The last sort of a filter or a table.
 #[pyclass(
     name = "SortState",
     module = "oxoffice.xlsx",
@@ -76,8 +79,11 @@ impl PySortCondition {
 )]
 #[derive(Clone, PartialEq)]
 pub struct PySortState {
+    /// The rows sorted, header excluded.
     range: String,
+    /// The keys, the main one first.
     conditions: Vec<PySortCondition>,
+    /// Whether upper and lower case counted as different in the sort.
     case_sensitive: bool,
 }
 
