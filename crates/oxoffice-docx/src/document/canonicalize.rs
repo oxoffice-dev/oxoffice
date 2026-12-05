@@ -37,12 +37,41 @@ impl Document {
             return Ok(());
         }
         let mut result = Ok(());
+        let main_part = self.doc_part_name.clone();
+        // The pairings that still hold: both relationships exist.
+        let svg_alternates: std::collections::HashMap<(String, String), String> = self
+            .identifiers
+            .svg_alternates
+            .0
+            .keys()
+            .filter_map(|(owner, png)| {
+                let svg = self.svg_alternate(owner, png)?;
+                Some(((owner.clone(), png.clone()), svg))
+            })
+            .collect();
         let identifiers = &mut self.identifiers;
+        // (PNG relationship, SVG relationship, shown size) of each SVG picture
+        // a handle added, to size its fallback from the size it is shown at.
+        let mut shown_svgs: Vec<(String, String, (i64, i64))> = Vec::new();
         visit_authored_drawings_mut(&mut self.document.body.content, &mut |drawing| {
             if let Some(inline) = &mut drawing.inline
                 && inline.doc_pr_id_unallocated
                 && result.is_ok()
             {
+                // A handle added the PNG fallback of an SVG picture: the SVG
+                // goes beside it, as for a picture the document adds.
+                if inline.svg_embed_id.is_none() {
+                    inline.svg_embed_id = svg_alternates
+                        .get(&(main_part.clone(), inline.embed_id.clone()))
+                        .cloned();
+                    if let Some(svg) = &inline.svg_embed_id {
+                        shown_svgs.push((
+                            inline.embed_id.clone(),
+                            svg.clone(),
+                            (inline.extent_cx.0, inline.extent_cy.0),
+                        ));
+                    }
+                }
                 match identifiers.reserve_drawing_id() {
                     Ok(allocated) => {
                         inline.doc_pr_id = allocated;
@@ -52,7 +81,59 @@ impl Document {
                 }
             }
         });
+        let mut resized = std::collections::HashSet::new();
+        for (png, svg, shown) in shown_svgs {
+            if result.is_ok() && resized.insert(png.clone()) {
+                result = self.size_svg_fallback(&main_part, &png, &svg, shown);
+            }
+        }
         result
+    }
+
+    /// Draws again the PNG fallback of an SVG that was embedded before its
+    /// size was known (`embed_image` then `Run::add_picture`), at 192 dpi of
+    /// the size the first picture shows it at. A part another relationship
+    /// also reaches is left as it is.
+    #[cfg(feature = "svg")]
+    fn size_svg_fallback(
+        &mut self,
+        owner: &str,
+        png_relationship: &str,
+        svg_relationship: &str,
+        shown: (i64, i64),
+    ) -> Result<()> {
+        let part_of = |document: &Self, id: &str| {
+            document
+                .package
+                .get_part_rels(owner)
+                .and_then(|rels| rels.get_by_id(id))
+                .map(|rel| OpcPackage::resolve_rel_target(owner, &rel.target))
+        };
+        let (Some(png_part), Some(svg_part)) = (
+            part_of(self, png_relationship),
+            part_of(self, svg_relationship),
+        ) else {
+            return Ok(());
+        };
+        let (Some(svg), Some(old)) = (
+            self.package.get_part(&svg_part).map(<[u8]>::to_vec),
+            self.package.get_part(&png_part).map(<[u8]>::to_vec),
+        ) else {
+            return Ok(());
+        };
+        let wanted = oxoffice_media::fallback_pixels(shown.0, shown.1);
+        let held = oxoffice_media::probe(&old).map(|info| (info.width_px, info.height_px));
+        if held == Some(wanted) || self.internal_references_to(&png_part) > 1 {
+            return Ok(());
+        }
+        let png = super::relationships::svg_fallback_png(&svg, "image.svg", Some(shown))?;
+        self.package.set_part(&png_part, png);
+        Ok(())
+    }
+
+    #[cfg(not(feature = "svg"))]
+    fn size_svg_fallback(&mut self, _: &str, _: &str, _: &str, _: (i64, i64)) -> Result<()> {
+        Ok(())
     }
 
     /// Order the relationships edits added, as the save always wrote them:

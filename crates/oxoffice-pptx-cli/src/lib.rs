@@ -159,6 +159,11 @@ enum Command {
         /// Preserve unpainted PNG pixels as transparent
         #[arg(long)]
         transparent: bool,
+        /// Exit with code 3, after writing the output, when the render left
+        /// content out (a picture it could not draw); a font substitution
+        /// does not count. The `--json` record lists every note as `diagnostics`
+        #[arg(long)]
+        strict: bool,
         /// Include speaker notes in semantic HTML or Markdown
         #[arg(long)]
         notes: bool,
@@ -250,6 +255,11 @@ enum Command {
         /// Preserve unpainted PNG pixels as transparent
         #[arg(long)]
         transparent: bool,
+        /// Exit with code 3, after writing the images, when the render left
+        /// content out (a picture it could not draw); a font substitution
+        /// does not count. The `--json` record lists every note as `diagnostics`
+        #[arg(long)]
+        strict: bool,
         /// Render only the slides that differ from this other version of the
         /// deck (the check after an edit); slides are compared by position,
         /// by what they draw
@@ -750,6 +760,7 @@ pub fn run(cli: Cli) {
             slides,
             quality,
             transparent,
+            strict,
             notes,
             skip_hidden,
             embed_images,
@@ -762,6 +773,7 @@ pub fn run(cli: Cli) {
                     || slides.is_some()
                     || quality.is_some()
                     || transparent
+                    || strict
                 {
                     Err("semantic HTML and Markdown do not accept rendering options".into())
                 } else {
@@ -796,6 +808,7 @@ pub fn run(cli: Cli) {
                         slides: slides.as_deref(),
                         quality: quality.unwrap_or(90),
                         transparent,
+                        strict,
                     },
                     json,
                 )
@@ -834,6 +847,7 @@ pub fn run(cli: Cli) {
             format,
             quality,
             transparent,
+            strict,
             changed_from,
             max_slides,
             contact_sheet,
@@ -852,6 +866,7 @@ pub fn run(cli: Cli) {
                 slides: slide.as_deref(),
                 quality,
                 transparent,
+                strict,
             },
             commands::SlideView {
                 changed_from: changed_from.as_deref(),
@@ -1083,7 +1098,7 @@ pub fn run(cli: Cli) {
             .is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe);
         if !closed_stdout || signing_command {
             eprintln!("Error: {error}");
-            process::exit(1);
+            process::exit(oxoffice_cli_support::exit_code(&*error));
         }
     }
 }

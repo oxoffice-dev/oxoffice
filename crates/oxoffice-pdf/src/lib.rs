@@ -15,7 +15,10 @@ mod writer;
 use oxoffice_layout::LayoutResult;
 
 pub use forms::untypable_form_text;
-pub use image::{ImageDrawClass, classify_image_draw};
+pub use image::{
+    ImageDrawClass, MAX_DECODED_BYTES, MAX_JPEG_PIXELS, classify_image_draw, not_drawn_reason,
+    raster_left_out_diagnostics, undrawn_image_diagnostics, undrawn_image_diagnostics_named,
+};
 
 pub use sheet::{
     ContactSheet, ContactSheetOptions, PageChanges, changed_pages, render_contact_sheet,

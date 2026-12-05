@@ -14,7 +14,7 @@ categories = ["parser-implementations", "text-processing"]
 publish = true
 
 [features]
-default = ["default-template", "render", "system-fonts", "bundled-fonts"]
+default = ["default-template", "render", "system-fonts", "bundled-fonts", "svg"]
 agile-encryption = ["oxoffice-opc/agile-encryption"]
 default-template = ["dep:scraper"]
 digital-signatures = ["oxoffice-opc/digital-signatures"]
@@ -29,6 +29,8 @@ render = [
 ]
 system-fonts = ["oxoffice-layout/system-fonts", "oxoffice-pptx-render?/system-fonts"]
 bundled-fonts = ["oxoffice-layout/bundled-fonts"]
+# SVG pictures: written with a PNG fallback, and drawn when only the SVG is there.
+svg = ["oxoffice-media/svg"]
 
 [dependencies]
 oxoffice-core.workspace = true

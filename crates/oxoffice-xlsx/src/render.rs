@@ -496,6 +496,22 @@ impl Workbook {
             .into_iter()
             .map(|message| Diagnostic { message })
             .collect();
+        // Each picture is named as the drawing names it.
+        let mut names = std::collections::HashMap::new();
+        for sheet in &input.sheets {
+            for drawing in &sheet.drawings {
+                if let oxoffice_xlsx_layout::DrawingContent::Picture { data, .. } = &drawing.content
+                    && !drawing.anchor.name.is_empty()
+                {
+                    names
+                        .entry(oxoffice_layout::MediaId::from_bytes(data))
+                        .or_insert_with(|| drawing.anchor.name.clone());
+                }
+            }
+        }
+        let undrawn =
+            oxoffice_pdf::undrawn_image_diagnostics_named(&result, &|id| names.get(&id).cloned());
+        result.diagnostics.extend(undrawn);
         Ok(result)
     }
 
@@ -534,7 +550,9 @@ impl Workbook {
     ) -> Result<(Vec<Vec<u8>>, Vec<Diagnostic>)> {
         let layout = self.render_layout(fonts, options)?;
         let images = layout_pages_to_png(&layout, pages, dpi)?;
-        Ok((images, layout.diagnostics))
+        let mut diagnostics = layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(&layout, pages));
+        Ok((images, diagnostics))
     }
 
     /// The page at the 0-based `page` as a PNG image, `None` past the last

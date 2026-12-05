@@ -826,3 +826,145 @@ fn is_standard_wmf(data: &[u8]) -> bool {
         && data.get(2..4) == Some(&[9, 0])
         && matches!(data.get(4..6), Some([0, 1] | [0, 3]))
 }
+
+#[cfg(feature = "svg")]
+pub use svg::{SvgError, fallback_pixels, rasterize_svg, rasterize_svg_declared, svg_size_px};
+
+/// The SVG picture Office writes: a PNG fallback and the SVG beside it.
+///
+/// `svg` is the only code that links a vector library; the rest of the
+/// crate is header reading.
+#[cfg(feature = "svg")]
+mod svg {
+    use resvg::{tiny_skia, usvg};
+
+    /// Pixels per CSS pixel of the fallback: Word writes its fallback at twice
+    /// the displayed size at 96 dpi, which is 192 dpi.
+    const FALLBACK_DPI: f64 = 192.0;
+    /// The longest side of a fallback, in pixels, so a poster-sized picture
+    /// costs at most 16 megapixels.
+    const FALLBACK_MAX_SIDE: u32 = 4096;
+
+    /// Why an SVG cannot become a picture.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct SvgError(pub String);
+
+    impl std::fmt::Display for SvgError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for SvgError {}
+
+    fn options(fonts: &[(&str, &[u8])]) -> usvg::Options<'static> {
+        let mut options = usvg::Options::default();
+        // An SVG picture never reads a file of the machine it is drawn on.
+        options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+        let database = options.fontdb_mut();
+        for (_, data) in fonts {
+            database.load_font_data(data.to_vec());
+        }
+        options
+    }
+
+    fn parse(data: &[u8], fonts: &[(&str, &[u8])]) -> Result<usvg::Tree, SvgError> {
+        usvg::Tree::from_data(data, &options(fonts))
+            .map_err(|error| SvgError(format!("is not a drawable SVG: {error}")))
+    }
+
+    /// The size an SVG declares, in CSS pixels (96 per inch).
+    pub fn svg_size_px(data: &[u8]) -> Result<(f64, f64), SvgError> {
+        let size = parse(data, &[])?.size();
+        Ok((f64::from(size.width()), f64::from(size.height())))
+    }
+
+    /// The fallback's size in pixels for a picture shown `width_emu` by
+    /// `height_emu`: 192 dpi (twice the 96 dpi screen), at most
+    /// 4096 pixels on the longer side, at least one.
+    pub fn fallback_pixels(width_emu: i64, height_emu: i64) -> (u32, u32) {
+        let to_pixels = |emu: i64| emu.max(0) as f64 / 914_400.0 * FALLBACK_DPI;
+        let (width, height) = (to_pixels(width_emu), to_pixels(height_emu));
+        let longest = width.max(height).max(1.0);
+        let scale = (f64::from(FALLBACK_MAX_SIDE) / longest).min(1.0);
+        let clamp = |value: f64| (value * scale).round().max(1.0) as u32;
+        (clamp(width), clamp(height))
+    }
+
+    /// Draws an SVG as a PNG of `width_px` by `height_px`, the SVG stretched
+    /// to that box as a picture frame stretches it. `fonts` are the font
+    /// files its text may use; no system font is read, so the same SVG gives
+    /// the same PNG on every machine.
+    pub fn rasterize_svg(
+        data: &[u8],
+        width_px: u32,
+        height_px: u32,
+        fonts: &[(&str, &[u8])],
+    ) -> Result<Vec<u8>, SvgError> {
+        let tree = parse(data, fonts)?;
+        let size = tree.size();
+        if !(size.width() > 0.0 && size.height() > 0.0) {
+            return Err(SvgError("is an SVG without a size".to_owned()));
+        }
+        let mut pixmap = tiny_skia::Pixmap::new(width_px.max(1), height_px.max(1))
+            .ok_or_else(|| SvgError("has a fallback size that cannot be drawn".to_owned()))?;
+        let transform = tiny_skia::Transform::from_scale(
+            width_px.max(1) as f32 / size.width(),
+            height_px.max(1) as f32 / size.height(),
+        );
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
+        pixmap
+            .encode_png()
+            .map_err(|error| SvgError(format!("could not be encoded as a PNG: {error}")))
+    }
+
+    /// Draws an SVG as a PNG at the size it declares (96 CSS pixels to the
+    /// inch), at the fallback resolution of [`fallback_pixels`]: what an SVG
+    /// picture with no PNG beside it is drawn from.
+    pub fn rasterize_svg_declared(
+        data: &[u8],
+        fonts: &[(&str, &[u8])],
+    ) -> Result<Vec<u8>, SvgError> {
+        let (width, height) = svg_size_px(data)?;
+        let (width_px, height_px) =
+            fallback_pixels((width * 9_525.0) as i64, (height * 9_525.0) as i64);
+        rasterize_svg(data, width_px, height_px, fonts)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="60pt" viewBox="0 0 100 60"><rect width="100" height="60" fill="#1f77b4"/></svg>"##;
+
+        #[test]
+        fn an_svg_is_drawn_as_a_png_of_the_asked_size() {
+            let png = rasterize_svg(SVG, 40, 24, &[]).unwrap();
+            let info = crate::probe(&png).unwrap();
+            assert_eq!(
+                (info.format, info.width_px, info.height_px),
+                (crate::ImageFormat::Png, 40, 24)
+            );
+        }
+
+        #[test]
+        fn a_fallback_is_twice_the_screen_size_up_to_the_cap() {
+            // 2 in x 1 in is 192 x 96 CSS pixels shown, so 384 x 192 pixels.
+            assert_eq!(fallback_pixels(2 * 914_400, 914_400), (384, 192));
+            assert_eq!(fallback_pixels(100 * 914_400, 50 * 914_400), (4096, 2048));
+            assert_eq!(fallback_pixels(0, 0), (1, 1));
+        }
+
+        #[test]
+        fn text_that_is_not_an_svg_is_refused_with_a_reason() {
+            let error = rasterize_svg(b"<svg", 4, 4, &[]).unwrap_err();
+            assert!(error.0.contains("not a drawable SVG"), "{error}");
+        }
+
+        #[test]
+        fn the_declared_size_is_read_in_css_pixels() {
+            let (width, height) = svg_size_px(SVG).unwrap();
+            assert!((width - 133.33).abs() < 0.01 && (height - 80.0).abs() < 0.01);
+        }
+    }
+}

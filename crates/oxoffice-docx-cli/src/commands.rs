@@ -62,6 +62,8 @@ pub struct ImageOptions<'a> {
     pub pages: Option<&'a str>,
     pub quality: u8,
     pub transparent: bool,
+    /// Fail with exit code 3 when the render left content out.
+    pub strict: bool,
 }
 
 /// The font switches of a render: system fonts first, bundled fonts only,
@@ -111,6 +113,8 @@ pub struct RenderOptions<'a> {
     pub transparent: bool,
     pub revision_view: RevisionView,
     pub revision_style: RevisionStyle,
+    /// Fail with exit code 3 when the render left content out.
+    pub strict: bool,
 }
 
 /// Which pages `render` draws and how, beyond `--page` and `--pages`: the
@@ -1278,6 +1282,22 @@ fn written_json(path: &Path, pages: Option<&[usize]>, bytes: usize) -> Value {
     record
 }
 
+/// Puts the render's notes in a `--json` record, as `diagnostics`: the lines
+/// printed on standard error.
+fn with_notes(mut record: Value, notes: &[String]) -> Value {
+    record["diagnostics"] = json!(notes);
+    record
+}
+
+/// `--strict`: an error, after the output is written, when a note says the
+/// render left content out. A font substitution is not one.
+fn check_strict(strict: bool, notes: &[String]) -> Result<()> {
+    Ok(oxoffice_cli_support::check_strict(
+        strict,
+        notes.iter().map(String::as_str),
+    )?)
+}
+
 /// The `--json` record of `convert` and `render`: the input, the output
 /// format, the resolution of a raster output, and the files written.
 fn converted_json(file: &Path, format: &str, dpi: Option<f64>, outputs: Vec<Value>) -> Value {
@@ -1366,6 +1386,9 @@ pub fn convert(
         other => other,
     };
     let mut written = Vec::new();
+    // What the render said about itself: the lines on standard error, and the
+    // `diagnostics` of the `--json` record.
+    let mut notes: Vec<String> = Vec::new();
     let mut stdout = io::stdout().lock();
     match to {
         "pdf" => {
@@ -1376,6 +1399,7 @@ pub fn convert(
             stage_and_publish(&[(output_path.clone(), bytes)], force)?;
             for diagnostic in &layout.layout.diagnostics {
                 eprintln!("{}", diagnostic.message);
+                notes.push(diagnostic.message.clone());
             }
         }
         "html" => {
@@ -1387,6 +1411,7 @@ pub fn convert(
             stage_and_publish(&[(output_path.clone(), html.into_bytes())], force)?;
             for diagnostic in diagnostics {
                 eprintln!("{diagnostic}");
+                notes.push(diagnostic.to_string());
             }
         }
         "md" | "markdown" => {
@@ -1398,6 +1423,7 @@ pub fn convert(
             stage_and_publish(&[(output_path.clone(), md.into_bytes())], force)?;
             for diagnostic in diagnostics {
                 eprintln!("{diagnostic}");
+                notes.push(diagnostic.to_string());
             }
         }
         "png" | "jpg" | "jpeg" | "tif" | "tiff" => {
@@ -1461,28 +1487,42 @@ pub fn convert(
                     }
                 }
             }
-            for diagnostic in &layout.layout.diagnostics {
+            for diagnostic in
+                layout
+                    .layout
+                    .diagnostics
+                    .iter()
+                    .chain(&oxoffice_pdf::raster_left_out_diagnostics(
+                        &layout.layout,
+                        &selected,
+                    ))
+            {
                 eprintln!("{}", diagnostic.message);
+                notes.push(diagnostic.message.clone());
             }
             if json_output {
                 drop(stdout);
-                print_json(converted_json(
-                    file,
-                    format_name,
-                    Some(f64::from(dpi)),
-                    written,
+                print_json(with_notes(
+                    converted_json(file, format_name, Some(f64::from(dpi)), written),
+                    &notes,
                 ))?;
             }
-            return Ok(());
+            return check_strict(image.strict, &notes);
         }
         _ => unreachable!(),
     }
 
     if json_output {
         drop(stdout);
-        return print_json(converted_json(file, format_name, None, written));
+        print_json(with_notes(
+            converted_json(file, format_name, None, written),
+            &notes,
+        ))?;
+        return check_strict(image.strict, &notes);
     }
     writeln!(stdout, "Written to {}", output_path.display())?;
+    drop(stdout);
+    check_strict(image.strict, &notes)?;
     Ok(())
 }
 
@@ -2492,17 +2532,28 @@ pub fn render(
             }
             written.push(record);
         }
-        for diagnostic in &layout.layout.diagnostics {
+        let mut notes = Vec::new();
+        for diagnostic in
+            layout
+                .layout
+                .diagnostics
+                .iter()
+                .chain(&oxoffice_pdf::raster_left_out_diagnostics(
+                    &layout.layout,
+                    &selected,
+                ))
+        {
             eprintln!("{}", diagnostic.message);
+            notes.push(diagnostic.message.clone());
         }
         if json_output {
             let mut record = converted_json(file, "png", Some(dpi), written);
             if let Some(selection) = selection_record {
                 record["selection"] = selection;
             }
-            print_json(record)?;
+            print_json(with_notes(record, &notes))?;
         }
-        return Ok(());
+        return check_strict(options.strict, &notes);
     }
 
     let format_name = match extension {
@@ -2595,8 +2646,19 @@ pub fn render(
         }
     }
 
-    for diagnostic in &layout.layout.diagnostics {
+    let mut notes = Vec::new();
+    for diagnostic in
+        layout
+            .layout
+            .diagnostics
+            .iter()
+            .chain(&oxoffice_pdf::raster_left_out_diagnostics(
+                &layout.layout,
+                &selected,
+            ))
+    {
         eprintln!("{}", diagnostic.message);
+        notes.push(diagnostic.message.clone());
     }
     if json_output {
         drop(stdout);
@@ -2604,10 +2666,10 @@ pub fn render(
         if let Some(selection) = selection_record {
             record["selection"] = selection;
         }
-        print_json(record)?;
+        print_json(with_notes(record, &notes))?;
     }
 
-    Ok(())
+    check_strict(options.strict, &notes)
 }
 
 fn parse_image_format(

@@ -815,13 +815,15 @@ impl Document {
             table,
             |document, edited| {
                 let part = document.doc_part_name.clone();
-                let relationship =
-                    document.add_image_relationship_checked(&part, image_data, image_filename)?;
-                let drawing = picture_drawing(
-                    &relationship,
-                    document.identifiers.reserve_drawing_id()?,
-                    &checked,
-                );
+                let relationship = document.add_image_relationship_checked(
+                    &part,
+                    image_data,
+                    image_filename,
+                    Some((checked.width.to_emu(), checked.height.to_emu())),
+                )?;
+                let drawing_id = document.identifiers.reserve_drawing_id()?;
+                let drawing =
+                    document.picture_drawing_in(&part, &relationship, drawing_id, &checked);
                 let mut paragraph = CT_P::new();
                 paragraph.runs.push(CT_R {
                     alt_drawings: Vec::new(),

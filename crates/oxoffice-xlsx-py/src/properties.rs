@@ -15,8 +15,11 @@ use crate::{PyWorkbook, xlsx_to_pyerr};
 type CoreField = fn(&mut oxoffice_xlsx::CoreProperties) -> &mut Option<String>;
 type AppField = fn(&mut oxoffice_xlsx::AppProperties) -> &mut Option<String>;
 
-/// The core properties of a workbook: text fields read as `""` when unset,
-/// dates as aware UTC `datetime`s.
+/// The core properties of a workbook (``docProps/core.xml``), as those of a presentation.
+///
+/// A text reads as ``""`` when unset and is removed when set to ``None`` or ``""``; one holds at most
+/// 255 characters. A date is an aware UTC ``datetime`` (a naive one is taken as UTC). A save never changes
+/// ``modified`` or ``last_modified_by``: set them. A workbook without the part gets it on the first set.
 #[pyclass(name = "CoreProperties", module = "oxoffice.xlsx")]
 pub struct PyCoreProperties {
     workbook: Py<PyWorkbook>,
@@ -85,10 +88,11 @@ impl PyCoreProperties {
 
 /// One text property and its setter, each through the field it names.
 macro_rules! text_properties {
-    ($($name:ident, $setter:ident => $field:ident;)*) => {
+    ($($name:ident, $setter:ident => $field:ident, $doc:literal;)*) => {
         #[pymethods]
         impl PyCoreProperties {
             $(
+                #[doc = $doc]
                 #[getter]
                 fn $name(&self, py: Python<'_>) -> String {
                     self.text(py, |properties| &mut properties.$field)
@@ -99,6 +103,7 @@ macro_rules! text_properties {
                 }
             )*
 
+            /// When it was created, an aware UTC ``datetime`` or ``None``.
             #[getter]
             fn created(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
                 self.date(py, |properties| &mut properties.created)
@@ -107,6 +112,7 @@ macro_rules! text_properties {
             fn set_created(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
                 self.set_date(py, |properties| &mut properties.created, value)
             }
+            /// When it was last printed, an aware UTC ``datetime`` or ``None``.
             #[getter]
             fn last_printed(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
                 self.date(py, |properties| &mut properties.last_printed)
@@ -119,6 +125,7 @@ macro_rules! text_properties {
             ) -> PyResult<()> {
                 self.set_date(py, |properties| &mut properties.last_printed, value)
             }
+            /// When it was last modified, an aware UTC ``datetime`` or ``None``. A save does not change it.
             #[getter]
             fn modified(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
                 self.date(py, |properties| &mut properties.modified)
@@ -127,6 +134,7 @@ macro_rules! text_properties {
             fn set_modified(&self, py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
                 self.set_date(py, |properties| &mut properties.modified, value)
             }
+            /// The revision number, 0 when unset; set it to an int of 1 or more, or ``None``.
             #[getter]
             fn revision(&self, py: Python<'_>) -> i64 {
                 self.read(py, |properties| &mut properties.revision)
@@ -149,21 +157,24 @@ macro_rules! text_properties {
 }
 
 text_properties! {
-    author, set_author => creator;
-    category, set_category => category;
-    comments, set_comments => description;
-    content_status, set_content_status => content_status;
-    identifier, set_identifier => identifier;
-    keywords, set_keywords => keywords;
-    language, set_language => language;
-    last_modified_by, set_last_modified_by => last_modified_by;
-    subject, set_subject => subject;
-    title, set_title => title;
-    version, set_version => version;
+    author, set_author => creator, "The author (``dc:creator``): ``\"\"`` when unset, at most 255 characters.";
+    category, set_category => category, "The category: ``\"\"`` when unset, at most 255 characters.";
+    comments, set_comments => description, "The description (``dc:description``, \"Comments\" in Excel): ``\"\"`` when unset, at most 255 characters.";
+    content_status, set_content_status => content_status, "The content status (``\"Draft\"``, ``\"Final\"``): ``\"\"`` when unset, at most 255 characters.";
+    identifier, set_identifier => identifier, "The identifier: ``\"\"`` when unset, at most 255 characters.";
+    keywords, set_keywords => keywords, "The keywords, one text: ``\"\"`` when unset, at most 255 characters.";
+    language, set_language => language, "The language (``\"en-US\"``): ``\"\"`` when unset, at most 255 characters.";
+    last_modified_by, set_last_modified_by => last_modified_by, "Who saved it last: ``\"\"`` when unset, at most 255 characters. A save does not change it.";
+    subject, set_subject => subject, "The subject: ``\"\"`` when unset, at most 255 characters.";
+    title, set_title => title, "The title: ``\"\"`` when unset, at most 255 characters.";
+    version, set_version => version, "The version text of the document: ``\"\"`` when unset, at most 255 characters.";
 }
 
-/// The application properties of a workbook: what the producer wrote, and
-/// the manager and the company, which can be set.
+/// The application properties of a workbook (``docProps/app.xml``).
+///
+/// What the producer wrote is read; the manager and the company are set (``None`` or ``""`` removes
+/// them). The custom properties of a Strict Open XML workbook read as none and are not edited
+/// (``XlsxError``).
 #[pyclass(name = "AppProperties", module = "oxoffice.xlsx")]
 pub struct PyAppProperties {
     workbook: Py<PyWorkbook>,
@@ -201,18 +212,22 @@ impl PyAppProperties {
 
 #[pymethods]
 impl PyAppProperties {
+    /// The name of the template the workbook was made from, ``None`` when unset. Read only.
     #[getter]
     fn template(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |properties| &mut properties.template)
     }
+    /// The application that wrote the file (``"Microsoft Excel"``), ``None`` when the file names none. Read only.
     #[getter]
     fn application(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |properties| &mut properties.application)
     }
+    /// The version of that application as the file writes it (``"16.0300"``), ``None`` when unset. Read only.
     #[getter]
     fn application_version(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |properties| &mut properties.application_version)
     }
+    /// The manager, ``None`` when unset; set it to a str, or to ``None`` to remove it.
     #[getter]
     fn manager(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |properties| &mut properties.manager)
@@ -221,6 +236,7 @@ impl PyAppProperties {
     fn set_manager(&self, py: Python<'_>, value: Option<String>) -> PyResult<()> {
         self.write(py, |properties| &mut properties.manager, value)
     }
+    /// The company, ``None`` when unset; set it to a str, or to ``None`` to remove it.
     #[getter]
     fn company(&self, py: Python<'_>) -> Option<String> {
         self.read(py, |properties| &mut properties.company)
@@ -231,9 +247,10 @@ impl PyAppProperties {
     }
 }
 
-/// A date held by a custom property: a RFC 3339 text with its zone.
+/// A date held by a custom property: an RFC 3339 text with its zone, such as ``2026-12-01T00:00:00Z``.
 #[pyclass(name = "CustomFileTime", module = "oxoffice.xlsx", frozen, get_all)]
 pub struct PyCustomFileTime {
+    /// The date as RFC 3339 text with its zone (``"2026-01-05T10:00:00Z"``).
     value: String,
 }
 
@@ -250,13 +267,18 @@ impl PyCustomFileTime {
     }
 }
 
-/// One custom property: its name, identity, kind of value and value.
+/// One custom property. ``kind`` is ``lpstr``, ``lpwstr``, ``i4``, ``r8``, ``bool``, ``filetime``, ``empty`` or ``raw``.
 #[pyclass(name = "CustomProperty", module = "oxoffice.xlsx", frozen, get_all)]
 pub struct PyCustomProperty {
+    /// The name, ``None`` when the file gives none.
     name: Option<String>,
+    /// The property id the file stores.
     pid: i32,
+    /// The format id the file stores, a GUID text.
     fmtid: String,
+    /// The type of the value as the file stores it: ``lpstr``, ``lpwstr``, ``i4``, ``r8``, ``bool``, ``filetime``, ``empty`` or ``raw``.
     kind: &'static str,
+    /// The value, of the Python type ``kind`` stands for (a ``CustomFileTime`` for a date, ``bytes`` for ``raw``).
     value: Py<PyAny>,
 }
 
@@ -290,8 +312,11 @@ fn custom_property_result(
     )
 }
 
-/// The custom properties of a workbook, by name: a string, a number, a bool
-/// or a date (`CustomFileTime`, or a `datetime`, taken as UTC when naive).
+/// The custom properties of a workbook (``docProps/custom.xml``), by name.
+///
+/// A value is a string, an ``int`` of 32 bits, a finite ``float``, a ``bool``, a ``CustomFileTime`` or a
+/// ``datetime`` (a date; a naive one is taken as UTC), or ``None``. A property that exists keeps its place and
+/// its identity; a new one is appended, and a workbook without the part gets it.
 #[pyclass(name = "CustomProperties", module = "oxoffice.xlsx")]
 pub struct PyCustomProperties {
     workbook: Py<PyWorkbook>,
@@ -303,6 +328,7 @@ impl PyCustomProperties {
         self.workbook.borrow(py).inner.custom_properties().len()
     }
 
+    /// The property called ``name``, or ``None``.
     fn get(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyCustomProperty>>> {
         self.workbook
             .borrow(py)
@@ -387,7 +413,7 @@ impl PyCustomProperties {
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
-    /// Removes the property `name`; one the workbook lacks is nothing to remove.
+    /// Removes ``name``; one the workbook lacks is nothing to remove.
     fn delete(&self, py: Python<'_>, name: &str) -> PyResult<()> {
         self.workbook
             .borrow_mut(py)

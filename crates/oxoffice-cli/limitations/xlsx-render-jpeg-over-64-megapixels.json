@@ -1,0 +1,9 @@
+{
+  "id": "xlsx-render-jpeg-over-64-megapixels",
+  "format": "xlsx",
+  "area": "pdf",
+  "title": "A JPEG over 64 megapixels is left out of an image render, and drawn in a PDF",
+  "symptom": "render and convert to png, jpeg or tiff leave out a JPEG picture of more than 64 megapixels (the JPEG decoder reads the whole image, three bytes a pixel) and say so: a note names the page, and --strict exits 3; a PDF carries the JPEG as it is and draws it",
+  "workaround": "convert to PDF, or save the picture at a lower resolution (a PNG of any size is averaged down while it is read and is drawn)",
+  "issue": 918
+}
