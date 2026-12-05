@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use oxoffice_xlsx::{PageBreak, PageSetup};
 
-/// The margins of the printed page, in inches.
+/// In inches.
 #[pyclass(
     name = "PageMargins",
     module = "oxoffice.xlsx",
@@ -29,7 +29,7 @@ pub struct PyPageMargins {
     footer: f64,
 }
 
-/// The headers and footers, each with its `&` codes.
+/// Each header and footer with its ``&`` codes, as stored.
 #[pyclass(
     name = "HeaderFooter",
     module = "oxoffice.xlsx",

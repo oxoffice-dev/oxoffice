@@ -32,7 +32,7 @@ impl<'py> Values<'py> {
     }
 }
 
-/// A cell, read by its address: a snapshot an edit does not change.
+/// A cell, read by its address: a snapshot an edit does not change, its attributes read only.
 #[pyclass(
     name = "Cell",
     module = "oxoffice.xlsx",

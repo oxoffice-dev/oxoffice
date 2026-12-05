@@ -305,7 +305,11 @@ impl PyRecalculation {
     }
 }
 
-/// An Excel-compatible workbook.
+/// An Excel-compatible workbook (``.xlsx``, ``.xlsm``, ``.xltx``, ``.xltm``).
+///
+/// A file that is not one (a legacy ``.xls``, a binary ``.xlsb``, an
+/// OpenDocument spreadsheet, a Word or PowerPoint file, a password-protected
+/// workbook) raises ``PackageError`` with a plain message naming the way out.
 #[pyclass(name = "Workbook", module = "oxoffice.xlsx")]
 pub struct PyWorkbook {
     inner: oxoffice_xlsx::Workbook,
@@ -1157,8 +1161,7 @@ impl PyWorkbook {
     }
 }
 
-/// A sheet of a workbook. It names its sheet by the relationship from the
-/// workbook part, so it stays valid through every edit of the workbook.
+/// A sheet of a workbook, valid through every edit of the workbook.
 #[pyclass(name = "Worksheet", module = "oxoffice.xlsx", frozen)]
 pub struct PyWorksheet {
     workbook: Py<PyWorkbook>,
@@ -1622,7 +1625,7 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.ungroup_columns(columns))
     }
 
-    /// Hides the group the rows are in and flags its summary row.
+    /// Hides the group the rows are in and flags its summary row; raises ``XlsxError`` when they hold no group.
     fn collapse_rows(&self, py: Python<'_>, rows: &str) -> PyResult<()> {
         self.edit(py, |sheet| sheet.collapse_rows(rows))
     }
@@ -1758,7 +1761,7 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.set_default_row_height(height))
     }
 
-    /// Splits the view in panes that scroll, ``x`` and ``y`` points from the top-left of the window (0 for none).
+    /// Splits the view in panes that scroll, ``x`` and ``y`` points from the top-left of the window (0 for no split on that axis, not both: ``ValueError``; ``remove_panes`` removes the panes).
     fn split_panes(
         &self,
         py: Python<'_>,
@@ -2929,7 +2932,8 @@ impl PyWorksheet {
         })
     }
 
-    /// Removes the conditional formats of exactly the cells of ``range``, or the one of ``priority``.
+    /// Removes the conditional formats over exactly the cells of ``range`` (required); ``priority`` narrows it to the one
+    /// of that priority.
     #[pyo3(signature = (range, priority = None))]
     fn remove_conditional_format(
         &self,

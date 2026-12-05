@@ -11,9 +11,8 @@ copy `sync` writes from the installed package (`maturin develop` first), so the 
 fails with this command when they do, or when a public member has no docstring. Write a docstring in the Rust, run
 `maturin develop`, `sync`, then `python3 scripts/gen_api_index.py`.
 
-The text is reStructuredText as the stubs always had it (double backticks, `>>>` examples). An overloaded member
-(several `@overload` in the stub) keeps one docstring per overload in the stub, which `sync` leaves alone; the Rust
-comment then says what they share.
+The text is reStructuredText as the stubs always had it (double backticks, `>>>` examples). The same holds for the
+docstring of a class defined in Rust (the `///` on its `#[pyclass]`); a class written in Python is not touched.
 
 `import` is the migration of a format whose stub was written by hand: for each member with a stub docstring, it
 writes that text over the Rust comment (the stub text is the better one there). Run it once, then `sync`.
@@ -85,11 +84,7 @@ class StubMember:
     def __init__(self, cls: str, name: str):
         self.cls = cls
         self.name = name
-        self.defs: list[ast.FunctionDef] = []  # every def of the name, overloads and setters included
-
-    @property
-    def overloaded(self) -> bool:
-        return sum(1 for d in self.defs if has_decorator(d, "overload")) > 1
+        self.defs: list[ast.FunctionDef] = []  # every def of the name, setters included
 
     @property
     def main(self) -> ast.FunctionDef:
@@ -132,7 +127,7 @@ def stub_doc(node: ast.FunctionDef | ast.ClassDef) -> str:
 
 
 def docstring_source(doc: str, indent: str) -> str:
-    """The literal of a docstring: one line when it fits, else the text lines then the closing quotes."""
+    """The literal of a docstring: one line when it fits, else the text lines and the closing quotes on a line."""
     text = doc.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
     if text.endswith('"'):
         text = text[:-1] + '\\"'
@@ -140,39 +135,49 @@ def docstring_source(doc: str, indent: str) -> str:
     if len(lines) == 1 and len(indent) + len(lines[0]) + 6 <= WIDTH:
         return f'{indent}"""{lines[0]}"""'
     body = [lines[0]] + [(indent + line) if line else "" for line in lines[1:]]
-    return indent + '"""' + "\n".join(body) + '"""'
+    if len(lines) == 1:
+        return indent + '"""' + lines[0] + '"""'
+    return indent + '"""' + "\n".join(body) + "\n" + indent + '"""'
 
 
-def rewrite_stub(fmt: str, docs: dict[tuple[str, str], str]) -> int:
-    """Write `docs` as the docstring of each member of the stub that is not overloaded. Returns how many changed."""
+def rewrite_stub(fmt: str, docs: dict[tuple[str, str], str], classes: dict[str, str] | None = None) -> int:
+    """Write `docs` (members) and `classes` as docstrings of the stub, in the canonical layout. Returns how many
+    changed."""
     path = stub_path(fmt)
     source = path.read_text(encoding="utf-8")
     lines = source.split("\n")
-    members, _ = stub_members(ast.parse(source))
-    edits = []  # (first line index, last line index inclusive, replacement lines, mode)
+    members, class_nodes = stub_members(ast.parse(source))
+    targets: list[tuple[ast.FunctionDef | ast.ClassDef, str, int]] = []  # node, doc, indent of its body
     for key, doc in docs.items():
         member = members.get(key)
-        if member is None or member.overloaded or not doc:
-            continue
-        node = member.main
-        body = node.body
-        indent = " " * (node.col_offset + 4)
-        first = body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-            if stub_doc(node) == doc:
-                continue
-            literal = docstring_source(doc, indent)
-            edits.append((first.lineno - 1, first.end_lineno - 1, literal.split("\n")))
-        elif (
-            len(body) == 1
-            and isinstance(first, ast.Expr)
+        if member is not None and doc:
+            targets.append((member.main, doc, member.main.col_offset + 4))
+    for name, doc in (classes or {}).items():
+        if name in class_nodes and doc:
+            targets.append((class_nodes[name], doc, 4))
+    edits = []  # (first line index, last line index inclusive, replacement lines)
+    for node, doc, width in targets:
+        indent = " " * width
+        literal = docstring_source(doc, indent).split("\n")
+        first = node.body[0]
+        is_str = isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str)
+        is_dots = (
+            isinstance(first, ast.Expr)
             and isinstance(first.value, ast.Constant)
             and first.value.value is Ellipsis
-        ):
+        )
+        if is_str:
+            if lines[first.lineno - 1 : first.end_lineno] != literal:
+                edits.append((first.lineno - 1, first.end_lineno - 1, literal))
+        elif is_dots and len(node.body) == 1:
             row = first.lineno - 1
             head = lines[row][: first.col_offset].rstrip()
-            literal = docstring_source(doc, indent)
-            edits.append((row, row, [head, *literal.split("\n")]))
+            edits.append((row, row, ([head] if head.strip() else []) + literal))
+        elif isinstance(node, ast.ClassDef):
+            row = first.lineno - 1
+            if isinstance(first, (ast.FunctionDef, ast.AsyncFunctionDef)) and first.decorator_list:
+                row = min(d.lineno for d in first.decorator_list) - 1
+            edits.append((row, row - 1, [*literal, ""]))
     for start, end, replacement in sorted(edits, reverse=True):
         lines[start : end + 1] = replacement
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -321,10 +326,17 @@ def problems(fmt: str) -> list[str]:
             out.append(f"{cls}.{name}: no docstring (write a /// comment on it in the Rust)")
             continue
         member = stub.get((cls, name))
-        if member is None or member.overloaded:
+        if member is None:
             continue
         if stub_doc(member.main) != doc:
             out.append(f"{cls}.{name}: the stub docstring differs from the Rust comment")
+    classes = runtime_classes(fmt)
+    stub_classes = stub_members(ast.parse(stub_path(fmt).read_text(encoding="utf-8")))[1]
+    for name, doc in sorted(classes.items()):
+        if not doc:
+            out.append(f"{name}: no class docstring (write a /// comment on its #[pyclass] in the Rust)")
+        elif stub_doc(stub_classes[name]) != doc:
+            out.append(f"{name}: the stub class docstring differs from the Rust comment")
     return out
 
 
@@ -339,21 +351,25 @@ def main() -> int:
         return 1 if found else 0
     if command == "sync":
         docs = runtime_members(fmt)
-        print(f"{rewrite_stub(fmt, docs)} stub docstrings written")
+        print(f"{rewrite_stub(fmt, docs, runtime_classes(fmt))} stub docstrings written")
         return 0
     # import
     stub, classes = stub_members(ast.parse(stub_path(fmt).read_text(encoding="utf-8")))
-    rust, _ = rust_items(fmt)
+    rust, rust_classes = rust_items(fmt)
     items = []
     missing = []
     for key, member in stub.items():
         doc = stub_doc(member.main)
-        if not doc or member.overloaded:
+        if not doc:
             continue
         if key in rust:
             items.append((rust[key], doc))
         else:
             missing.append(key)
+    for name, node in classes.items():
+        doc = stub_doc(node)
+        if doc and name in rust_classes:
+            items.append((rust_classes[name], doc))
     print(f"{write_rust(items)} Rust comments written; no place found for {len(missing)}: {missing[:40]}")
     return 0
 

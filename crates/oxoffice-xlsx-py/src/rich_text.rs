@@ -8,12 +8,8 @@ use oxoffice_xlsx::{Color, RichRun};
 
 use crate::style::PyFont;
 
-/// A run of rich text: its text and the font parts it names, a part it
-/// leaves out being not set (the cell's font shows). `RichRun(text, bold=True,
-/// italic, underline, strike, vertical_align, font_name, font_size,
-/// font_color)` makes one: `underline` is `True`, or `"single"`,
-/// `"double"`, `"singleAccounting"`, `"doubleAccounting"`; `vertical_align`
-/// is `"superscript"` or `"subscript"`; `font_color` is `"RRGGBB"`.
+/// A run of rich text: its text and the font parts it names; a part it leaves out is not set (``False``,
+/// ``None``), and the cell's font shows.
 #[pyclass(
     name = "RichRun",
     module = "oxoffice.xlsx",

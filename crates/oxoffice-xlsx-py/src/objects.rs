@@ -77,7 +77,7 @@ impl PyTableColumn {
     }
 }
 
-/// A table.
+/// A table: a range whose first row names its columns.
 #[pyclass(
     name = "Table",
     module = "oxoffice.xlsx",
@@ -203,7 +203,7 @@ impl From<&Validation> for PyValidation {
     }
 }
 
-/// A conditional format: one rule over a range.
+/// One rule of a conditional format and what it changes.
 #[pyclass(
     name = "ConditionalFormat",
     module = "oxoffice.xlsx",

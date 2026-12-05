@@ -5,7 +5,7 @@ use oxoffice_xlsx::{ColumnKey, SortKey, SortOutcome, SortState};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 
-/// What a sort did: the rows that changed place, and the rows sorted.
+/// What a sort did.
 #[pyclass(
     name = "SortOutcome",
     module = "oxoffice.xlsx",
@@ -38,8 +38,7 @@ impl From<SortOutcome> for PySortOutcome {
     }
 }
 
-/// A key of a sort a filter remembers: its column (from 0), its letter and
-/// its direction.
+/// A key of a sort a filter remembers.
 #[pyclass(
     name = "SortCondition",
     module = "oxoffice.xlsx",
@@ -69,8 +68,7 @@ impl PySortCondition {
     }
 }
 
-/// The last sort of a filter: the rows sorted (`range`, header excluded),
-/// its `conditions`, the main key first, and whether case counted.
+/// The last sort of a filter or a table.
 #[pyclass(
     name = "SortState",
     module = "oxoffice.xlsx",

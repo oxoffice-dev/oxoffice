@@ -46,8 +46,7 @@ impl From<FilterOutcome> for PyFilterOutcome {
     }
 }
 
-/// A column that has a criterion: `column` counts from 0, `letter` is its
-/// name in the sheet, `header` the text of its header cell.
+/// A column that has a criterion.
 #[pyclass(
     name = "ColumnFilter",
     module = "oxoffice.xlsx",
@@ -80,8 +79,7 @@ impl PyColumnFilter {
     }
 }
 
-/// An autofilter: its `range` (the first row is the header), the criteria
-/// of its `columns` and its last `sort`.
+/// An autofilter: the range (its first row is the header), the criteria of its columns and its last sort.
 #[pyclass(
     name = "AutoFilter",
     module = "oxoffice.xlsx",

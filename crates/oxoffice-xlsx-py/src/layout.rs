@@ -4,9 +4,8 @@ use pyo3::prelude::*;
 
 use oxoffice_xlsx::Panes;
 
-/// How a view is divided: `kind` is `"frozen"` (`rows` and `columns` stay in
-/// view, `top_left` is the first cell that scrolls) or `"split"` (`x` and
-/// `y` points from the top-left of the window).
+/// How a view is divided: ``kind`` is ``"frozen"`` (``rows`` and ``columns`` stay in view, ``top_left`` is the
+/// first cell that scrolls) or ``"split"`` (``x`` and ``y`` points from the top-left of the window).
 #[pyclass(
     name = "Panes",
     module = "oxoffice.xlsx",
