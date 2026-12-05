@@ -41,6 +41,14 @@ def clean(doc: str | None) -> str:
 # ---------------------------------------------------------------------------------------------------- the runtime
 
 
+def member_doc(static: object) -> str | None:
+    """The docstring of a class member as `getattr_static` returns it. A `staticmethod` or `classmethod` object
+    reports its own class's docstring on some Python versions (3.12) when it wraps a builtin, so read the function."""
+    if isinstance(static, (staticmethod, classmethod)):
+        static = static.__func__
+    return getattr(static, "__doc__", None)
+
+
 def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
     """(class, member) -> cleaned docstring, for the members the issue's coverage script counts."""
     import importlib
@@ -57,7 +65,7 @@ def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
             static = inspect.getattr_static(cls, member)
             if isinstance(static, (int, str, float, bytes, tuple)):
                 continue
-            out[(name, member)] = clean(getattr(static, "__doc__", None))
+            out[(name, member)] = clean(member_doc(static))
     return out
 
 
