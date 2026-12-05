@@ -1,0 +1,287 @@
+//! The form of two paragraphs whose text did not change: resolved run
+//! formatting, paragraph style, numbering, alignment, indentation and
+//! spacing. See `specs/2026-12-05-docx-diff-form.md`.
+
+use oxoffice_docx_oxml::shared::{ST_Jc, ST_Underline};
+use oxoffice_docx_oxml::text::CT_P;
+use serde_json::{Value, json};
+
+use crate::Document;
+use crate::paragraph::ParagraphRef;
+use crate::run::RunRef;
+
+/// The keys compared on a run, in the order a change lists them.
+const RUN_KEYS: [&str; 20] = [
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "double_strike",
+    "highlight",
+    "color",
+    "size",
+    "font",
+    "vertical_align",
+    "all_caps",
+    "small_caps",
+    "hidden",
+    "outline",
+    "shadow",
+    "emboss",
+    "imprint",
+    "shading",
+    "spacing",
+    "language",
+];
+
+/// The keys compared on a paragraph, in the order a change lists them.
+const PARAGRAPH_KEYS: [&str; 10] = [
+    "style",
+    "list_format",
+    "list_text",
+    "list_level",
+    "alignment",
+    "indent_left",
+    "indent_right",
+    "indent_first_line",
+    "space_before",
+    "space_after",
+];
+
+/// One paragraph's resolved form: the values of [`PARAGRAPH_KEYS`], and the
+/// runs as character ranges of its text, adjacent runs of the same look
+/// merged, with the values of [`RUN_KEYS`].
+pub(crate) struct ParagraphForm {
+    text: String,
+    paragraph: Vec<Value>,
+    runs: Vec<RunSpan>,
+}
+
+struct RunSpan {
+    end: usize,
+    values: Vec<Value>,
+}
+
+/// One change of form of a pair of paragraphs: `range` is `None` for the
+/// paragraph's own properties, else the characters `start..end` of its text;
+/// `changes` lists the keys that differ with their old and new values.
+pub(crate) struct ParagraphChange {
+    pub range: Option<(usize, usize)>,
+    pub changes: Vec<(&'static str, Value, Value)>,
+}
+
+/// A number as JSON: whole values without a fraction.
+fn number(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() < 1e12 {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
+
+fn points(twips: Option<oxoffice_core::Twips>) -> Value {
+    number(f64::from(twips.map_or(0, |value| value.0)) / 20.0)
+}
+
+impl Document {
+    /// The resolved form of a paragraph: style and direct formatting merged,
+    /// never the style or numbering ids of the file.
+    pub(crate) fn paragraph_form(&self, paragraph: &CT_P) -> ParagraphForm {
+        let reference = ParagraphRef { inner: paragraph };
+        let effective = self.effective_paragraph_properties(&reference);
+        let style_id = paragraph
+            .properties
+            .as_ref()
+            .and_then(|properties| properties.style_id.as_deref())
+            .or_else(|| {
+                self.styles
+                    .get_default(oxoffice_docx_oxml::styles::StyleType::Paragraph)
+                    .map(|style| style.style_id.as_str())
+            });
+        let style = style_id.map(|id| {
+            self.styles
+                .get_by_id(id)
+                .and_then(|style| style.name.clone())
+                .unwrap_or_else(|| id.to_owned())
+        });
+        let level = effective
+            .num_id
+            .filter(|id| *id != 0)
+            .map(|id| (id, effective.num_ilvl.unwrap_or(0)));
+        let numbering = level.and_then(|(id, level)| self.numbering_level(id, level));
+        let alignment = match effective.jc {
+            None | Some(ST_Jc::Start) => "left",
+            Some(ST_Jc::End) => "right",
+            Some(other) => other.to_str(),
+        };
+        let first_line = match (effective.ind_first_line, effective.ind_hanging) {
+            (_, Some(hanging)) => Some(oxoffice_core::Twips(-hanging.0)),
+            (first, None) => first,
+        };
+        let paragraph_values = vec![
+            json!(style),
+            json!(numbering.as_ref().map(|level| level.format_name)),
+            json!(numbering.as_ref().and_then(|level| level.level_text)),
+            json!(level.map(|(_, level)| level)),
+            json!(alignment),
+            points(effective.ind_left.or(effective.ind_start)),
+            points(effective.ind_right.or(effective.ind_end)),
+            points(first_line),
+            points(effective.space_before),
+            points(effective.space_after),
+        ];
+
+        let mut text = String::new();
+        let mut runs: Vec<RunSpan> = Vec::new();
+        let mut position = 0;
+        for run in paragraph.accepted_bookmark_runs() {
+            let run_text = run.accepted_text();
+            let length = run_text.chars().count();
+            if length == 0 {
+                continue;
+            }
+            text.push_str(&run_text);
+            let values = self.run_values(&reference, run);
+            match runs.last_mut() {
+                Some(last) if last.values == values => last.end += length,
+                _ => runs.push(RunSpan {
+                    end: position + length,
+                    values,
+                }),
+            }
+            position += length;
+        }
+        ParagraphForm {
+            text,
+            paragraph: paragraph_values,
+            runs,
+        }
+    }
+
+    fn run_values(
+        &self,
+        paragraph: &ParagraphRef<'_>,
+        run: &oxoffice_docx_oxml::text::CT_R,
+    ) -> Vec<Value> {
+        let effective = self.effective_run_properties(paragraph, &RunRef { inner: run });
+        let flag = |value: Option<bool>| json!(value.unwrap_or(false));
+        let named = |value: Option<&'static str>| match value {
+            None | Some("none") => Value::Null,
+            Some(name) => json!(name),
+        };
+        let color = match (&effective.color_theme, &effective.color) {
+            (Some(theme), _) => {
+                let mut name = theme.clone();
+                if let Some(tint) = effective.color_theme_tint {
+                    name.push_str(&format!("+tint{tint}"));
+                }
+                if let Some(shade) = effective.color_theme_shade {
+                    name.push_str(&format!("+shade{shade}"));
+                }
+                json!(name)
+            }
+            (None, Some(hex)) if !hex.eq_ignore_ascii_case("auto") => json!(hex.to_uppercase()),
+            _ => Value::Null,
+        };
+        let font = effective
+            .font_ascii
+            .as_ref()
+            .or(effective.font_hansi.as_ref())
+            .or(effective.font_ascii_theme.as_ref())
+            .or(effective.font_hansi_theme.as_ref());
+        let vertical_align = match effective.vert_align.as_deref() {
+            Some(side @ ("superscript" | "subscript")) => json!(side),
+            _ => Value::Null,
+        };
+        let shading = effective
+            .shading
+            .as_ref()
+            .and_then(|shading| shading.fill.as_ref())
+            .filter(|fill| !fill.eq_ignore_ascii_case("auto"))
+            .map(|fill| json!(fill.to_uppercase()))
+            .unwrap_or(Value::Null);
+        vec![
+            flag(effective.bold),
+            flag(effective.italic),
+            named(effective.underline.map(ST_Underline::to_str)),
+            flag(effective.strike),
+            flag(effective.dstrike),
+            named(effective.highlight.map(|value| value.to_str())),
+            color,
+            effective
+                .sz
+                .map_or(Value::Null, |size| number(size.to_pt())),
+            json!(font),
+            vertical_align,
+            flag(effective.caps),
+            flag(effective.small_caps),
+            flag(effective.vanish),
+            flag(effective.outline),
+            flag(effective.shadow),
+            flag(effective.emboss),
+            flag(effective.imprint),
+            shading,
+            effective
+                .spacing
+                .map_or(Value::Null, |value| number(f64::from(value.0) / 20.0)),
+            json!(effective.language),
+        ]
+    }
+}
+
+/// The changes of form between two paragraphs of the same text, the
+/// paragraph's own first, then the runs' by character range. Adjacent
+/// characters with the same change are one range.
+pub(crate) fn compare(old: &ParagraphForm, new: &ParagraphForm) -> Vec<ParagraphChange> {
+    let mut changes = Vec::new();
+    let paragraph = keyed(&PARAGRAPH_KEYS, &old.paragraph, &new.paragraph);
+    if !paragraph.is_empty() {
+        changes.push(ParagraphChange {
+            range: None,
+            changes: paragraph,
+        });
+    }
+    // Runs only compare where both sides read the same characters.
+    if old.text != new.text {
+        return changes;
+    }
+    let (mut i, mut j, mut at) = (0, 0, 0);
+    let mut pending: Option<ParagraphChange> = None;
+    while i < old.runs.len() && j < new.runs.len() {
+        let (a, b) = (&old.runs[i], &new.runs[j]);
+        let end = a.end.min(b.end);
+        let difference = keyed(&RUN_KEYS, &a.values, &b.values);
+        match (&mut pending, difference.is_empty()) {
+            (Some(open), false)
+                if open.changes == difference && open.range.is_some_and(|(_, to)| to == at) =>
+            {
+                open.range = open.range.map(|(from, _)| (from, end));
+            }
+            (_, false) => {
+                changes.extend(pending.take());
+                pending = Some(ParagraphChange {
+                    range: Some((at, end)),
+                    changes: difference,
+                });
+            }
+            (_, true) => changes.extend(pending.take()),
+        }
+        at = end;
+        if a.end == end {
+            i += 1;
+        }
+        if b.end == end {
+            j += 1;
+        }
+    }
+    changes.extend(pending);
+    changes
+}
+
+fn keyed(keys: &[&'static str], old: &[Value], new: &[Value]) -> Vec<(&'static str, Value, Value)> {
+    keys.iter()
+        .zip(old.iter().zip(new))
+        .filter(|(_, (a, b))| a != b)
+        .map(|(key, (a, b))| (*key, a.clone(), b.clone()))
+        .collect()
+}

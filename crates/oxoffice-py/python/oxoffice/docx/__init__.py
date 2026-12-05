@@ -134,6 +134,7 @@ from ._native import (
     ValidationReport,
     validate_bytes,
     validate_file,
+    diff_json as _diff_json,
     Bookmark,
     BoundingBox,
     Cell,
@@ -243,6 +244,12 @@ __all__ = [
     "ValidationReport",
     "validate_bytes",
     "validate_file",
+    "diff",
+    "Diff",
+    "DiffItem",
+    "DiffSummary",
+    "FormChange",
+    "TextChange",
 
     "MSO_THEME_COLOR",
     "Bookmark",
@@ -318,6 +325,127 @@ __all__ = [
     "WD_UNDERLINE",
     "XmlError",
 ]
+
+
+import dataclasses as _dataclasses
+import json as _json
+import os as _os
+from typing import Any as _Any
+
+
+@_dataclasses.dataclass(frozen=True)
+class DiffItem:
+    """A paragraph in a diff: its ``story`` (``body``, ``table_cell``, ``header``, ``footer``, ``footnote``,
+    ``endnote``, ``comment`` or ``text_box``), its ``location`` (``12`` for the twelfth body paragraph, else a story
+    location) and its accepted-view ``text``."""
+
+    story: str
+    location: str
+    text: str
+
+
+@_dataclasses.dataclass(frozen=True)
+class TextChange:
+    """A paragraph whose text changed (both sides), was added (``old`` is ``None``) or removed (``new`` is ``None``)."""
+
+    old: DiffItem | None
+    new: DiffItem | None
+
+
+@_dataclasses.dataclass(frozen=True)
+class FormChange:
+    """A change of form of a paragraph whose text did not change, with ``diff(..., form=True)``.
+
+    ``part`` is ``run``: the characters ``text[start:end]`` of the paragraph (counted from zero, ``end`` excluded),
+    or ``paragraph`` (``start`` and ``end`` are ``None``). ``changes`` maps each key that differs to ``(old, new)``.
+    Run keys: ``bold``, ``italic``, ``underline``, ``strike``, ``double_strike``, ``highlight``, ``color``, ``size``
+    (points), ``font``, ``vertical_align`` (``superscript``, ``subscript`` or ``None``), ``all_caps``,
+    ``small_caps``, ``hidden``, ``outline``, ``shadow``, ``emboss``, ``imprint``, ``shading``, ``spacing`` and
+    ``language``. Paragraph keys: ``style`` (its name), ``list_format``, ``list_text``, ``list_level``,
+    ``alignment``, ``indent_left``, ``indent_right``, ``indent_first_line``, ``space_before`` and ``space_after``
+    (points). Formatting is resolved, style and direct, never compared by the ids a file uses.
+    """
+
+    story: str
+    old_location: str
+    new_location: str
+    part: str
+    start: int | None
+    end: int | None
+    changes: dict[str, tuple[_Any, _Any]]
+
+
+@_dataclasses.dataclass(frozen=True)
+class DiffSummary:
+    """How many changes there are; ``form`` is ``None`` when the form was not compared."""
+
+    changed: int
+    added: int
+    removed: int
+    form: int | None = None
+
+
+@_dataclasses.dataclass(frozen=True)
+class Diff:
+    """What changed between two documents: see :func:`diff`."""
+
+    changes: tuple[TextChange, ...]
+    not_compared: tuple[str, ...]
+    summary: DiffSummary
+    _json: str = _dataclasses.field(repr=False, compare=False)
+    form: tuple[FormChange, ...] = ()
+
+    def to_json(self) -> str:
+        """The diff as schema-1 JSON, as ``oxoffice docx diff --json`` prints it (without the file names)."""
+        return self._json
+
+    def __bool__(self) -> bool:
+        s = self.summary
+        return bool(s.changed or s.added or s.removed or s.form or self.not_compared)
+
+
+def diff(
+    old: "Document | str | _os.PathLike[str]",
+    new: "Document | str | _os.PathLike[str]",
+    *,
+    form: bool = False,
+) -> Diff:
+    """What changed between two versions of a document, as ``oxoffice docx diff``: the paragraph text of the
+    body, table cells, text boxes, headers, footers, footnotes, endnotes and comments, as accepted.
+
+    ``old`` and ``new`` are a ``Document`` or a path. ``form=True`` also compares, where the text did not change, the
+    resolved run formatting (a change on a range of characters), the paragraph style, numbering, alignment,
+    indentation and spacing, into ``form`` (:class:`FormChange`).
+    """
+    text = _diff_json(old, new, form)
+    data = _json.loads(text)
+
+    def item(side: str, record: dict) -> DiffItem | None:
+        location = record[f"location_{side}"]
+        if location is None:
+            return None
+        return DiffItem(record["story"], location, record[f"text_{side}"])
+
+    return Diff(
+        changes=tuple(TextChange(item("a", c), item("b", c)) for c in data["differences"]),
+        not_compared=tuple(data["not_compared"]),
+        summary=DiffSummary(
+            data["changed"], data["added"], data["removed"], data.get("form_changes")
+        ),
+        _json=text,
+        form=tuple(
+            FormChange(
+                c["story"],
+                c["location_a"],
+                c["location_b"],
+                c["part"],
+                c["start"],
+                c["end"],
+                {k: tuple(v) for k, v in c["changes"].items()},
+            )
+            for c in data.get("form", ())
+        ),
+    )
 
 
 """Chart data for `Document.add_chart`, the same objects as python-pptx `pptx.chart.data`."""
