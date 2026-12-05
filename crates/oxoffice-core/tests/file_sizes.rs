@@ -10,8 +10,6 @@ const LIMIT: usize = 6_000;
 const LARGER: &[(&str, usize)] = &[
     // PyO3 allows one `#[pymethods]` block per class: it grows with the API.
     ("crates/oxoffice-docx-py/src/document/methods.rs", 8_000),
-    // To split: its smaller classes can move to their own modules.
-    ("crates/oxoffice-pptx-py/src/presentation.rs", 6_300),
 ];
 
 fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
