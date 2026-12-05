@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use oxoffice_cli_support::{
@@ -12,10 +11,10 @@ use oxoffice_cli_support::{
 use oxoffice_docx::{
     BodyItemRef, CommentDate, ComparisonGranularity, ComparisonOptions, ComparisonStoryKind,
     ContentControlValueOptions, ContentLocation, CoreProperties, CustomProperty,
-    CustomPropertyValue, Document, FieldDateTime, FieldEvaluationContext, HdrFtrType,
-    HeaderFooterKind, PictureOccurrence, RasterFormat, RasterOptions, RasterOutput, ReplaceOptions,
-    ReplacementCountMismatch, ReplacementRefusal, RevisionKind, RevisionStyle, RevisionView,
-    RunRange, StoryId, StoryItemKind, StoryKind, StoryRevision, TextCommentOptions,
+    CustomPropertyValue, Document, FieldDateTime, FieldEvaluationContext, PictureOccurrence,
+    RasterFormat, RasterOptions, RasterOutput, ReplaceOptions, ReplacementCountMismatch,
+    ReplacementRefusal, RevisionKind, RevisionStyle, RevisionView, RunRange, StoryId,
+    StoryItemKind, StoryKind, StoryRevision, TextCommentOptions,
 };
 use oxoffice_docx_oxml::content_control::{CT_Sdt, SdtContent};
 use oxoffice_docx_oxml::document::{BodyContent, CT_Document};
@@ -1250,97 +1249,51 @@ pub fn convert(
     Ok(())
 }
 
-/// Compare the paragraph text of every story of two DOCX files.
+/// Compare the paragraph text of every story of two DOCX files, and with
+/// `form` the form of the paragraphs whose text did not change.
 ///
 /// The body paragraphs keep their historical `[i]` locations, every other
 /// paragraph is located by its story. `diff_status` is set before anything is
 /// printed, so the verdict survives a reader that closes standard output.
-pub fn diff(file_a: &Path, file_b: &Path, json_output: bool, diff_status: &mut i32) -> Result<()> {
+pub fn diff(
+    file_a: &Path,
+    file_b: &Path,
+    json_output: bool,
+    form: bool,
+    diff_status: &mut i32,
+) -> Result<()> {
     let doc_a = open_document(file_a)?;
     let doc_b = open_document(file_b)?;
-    let (streams_a, mut not_compared) = diff_streams(file_a, &doc_a)?;
-    let (streams_b, not_compared_b) = diff_streams(file_b, &doc_b)?;
-    for entry in not_compared_b {
-        if !not_compared.contains(&entry) {
-            not_compared.push(entry);
-        }
+    let mut result = oxoffice_docx::diff(&doc_a, &doc_b, &oxoffice_docx::DiffOptions { form })?;
+    // The library names the sides; the files are named here.
+    for entry in &mut result.not_compared {
+        *entry = entry
+            .replace(
+                &format!("the {}", oxoffice_docx::OLD_DOCUMENT),
+                &file_a.display().to_string(),
+            )
+            .replace(
+                &format!("the {}", oxoffice_docx::NEW_DOCUMENT),
+                &file_b.display().to_string(),
+            );
     }
-
-    // Streams pair by name, in the order of the first file and then of the
-    // streams that only the second file has.
-    let mut names: Vec<&str> = streams_a
-        .iter()
-        .map(|stream| stream.name.as_str())
-        .collect();
-    for stream in &streams_b {
-        if !names.contains(&stream.name.as_str()) {
-            names.push(&stream.name);
-        }
-    }
-    let mut changes = Vec::new();
-    for name in names {
-        let (items_a, items_b) = (
-            stream_items(&streams_a, name),
-            stream_items(&streams_b, name),
-        );
-        if name == "comments" {
-            changes.extend(diff_comments(&doc_a, items_a, &doc_b, items_b));
-        } else {
-            changes.extend(diff_items(items_a, items_b));
-        }
-    }
-    let count = |a: bool, b: bool| {
-        changes
-            .iter()
-            .filter(|(old, new)| old.is_some() == a && new.is_some() == b)
-            .count()
-    };
-    let (changed, added, removed) = (count(true, true), count(false, true), count(true, false));
-    *diff_status = if !not_compared.is_empty() {
+    *diff_status = if !result.not_compared.is_empty() {
         2
-    } else if changes.is_empty() {
+    } else if result.summary.total() == 0 {
         0
     } else {
         1
     };
 
     if json_output {
-        let side = |item: &Option<DiffItem>, field: fn(&DiffItem) -> &str| {
-            item.as_ref().map(|item| field(item).to_owned())
-        };
-        let differences = changes
-            .iter()
-            .map(|(old, new)| {
-                let (change, story) = match (old, new) {
-                    (Some(item), Some(_)) => ("changed", item.story),
-                    (None, Some(item)) => ("added", item.story),
-                    (Some(item), None) => ("removed", item.story),
-                    (None, None) => unreachable!("a change has at least one side"),
-                };
-                json!({
-                    "change": change,
-                    "story": story,
-                    "location_a": side(old, |item| &item.location),
-                    "text_a": side(old, |item| &item.text),
-                    "location_b": side(new, |item| &item.location),
-                    "text_b": side(new, |item| &item.text),
-                })
-            })
-            .collect::<Vec<_>>();
-        print_json(json!({
-            "file_a": file_a.display().to_string(),
-            "file_b": file_b.display().to_string(),
-            "scope": "all-supported-stories",
-            "revision_view": "accepted",
-            "changed": changed,
-            "added": added,
-            "removed": removed,
-            "differences": differences,
-            "not_compared": not_compared,
-        }))?;
+        let mut record = result.to_json_value();
+        record["file_a"] = json!(file_a.display().to_string());
+        record["file_b"] = json!(file_b.display().to_string());
+        print_json(record)?;
         return Ok(());
     }
 
+    let summary = &result.summary;
     let mut stdout = io::stdout().lock();
     writeln!(
         stdout,
@@ -1357,622 +1310,45 @@ pub fn diff(file_a: &Path, file_b: &Path, json_output: bool, diff_status: &mut i
         doc_b.table_count()
     )?;
     writeln!(stdout)?;
-    for (old, new) in &changes {
-        if let Some(item) = old {
+    for change in &result.changes {
+        if let Some(item) = &change.old {
             writeln!(stdout, "- [{}] {}", item.location, item.text)?;
         }
-        if let Some(item) = new {
+        if let Some(item) = &change.new {
             writeln!(stdout, "+ [{}] {}", item.location, item.text)?;
         }
     }
-    if !changes.is_empty() {
+    if !result.changes.is_empty() {
         writeln!(stdout)?;
     }
-    for entry in &not_compared {
+    if !result.form.is_empty() {
+        writeln!(stdout, "form:")?;
+        for change in &result.form {
+            writeln!(stdout, "{}", change.to_line())?;
+        }
+        writeln!(stdout)?;
+    }
+    for entry in &result.not_compared {
         writeln!(stdout, "(not compared: {entry})")?;
     }
-    if changes.is_empty() && not_compared.is_empty() {
-        writeln!(stdout, "(no differences in paragraph text)")?;
-    } else if !changes.is_empty() {
+    if summary.total() == 0 && result.not_compared.is_empty() {
         writeln!(
             stdout,
-            "{changed} paragraph(s) changed, {added} added, {removed} removed."
+            "(no differences in paragraph text{})",
+            if form { " or form" } else { "" }
+        )?;
+    } else if summary.total() != 0 {
+        let form_count = summary
+            .form
+            .map(|count| format!(", {count} form change(s)"))
+            .unwrap_or_default();
+        writeln!(
+            stdout,
+            "{} paragraph(s) changed, {} added, {} removed{form_count}.",
+            summary.changed, summary.added, summary.removed
         )?;
     }
     Ok(())
-}
-
-/// One compared paragraph or block content control: its story kind, its
-/// location as `diff` prints it between brackets, and its accepted-view text.
-#[derive(Clone)]
-struct DiffItem {
-    story: &'static str,
-    location: String,
-    text: String,
-    /// The comment this item belongs to, by its index in the comments part.
-    comment: Option<usize>,
-}
-
-/// The items that `diff` compares as one sequence, such as the body, the
-/// tables of the body, or one header. Streams of two files pair by name.
-struct DiffStream {
-    name: String,
-    items: Vec<DiffItem>,
-}
-
-/// Read every story of a document into comparable streams, and name the
-/// stories that could not be read instead of dropping them silently.
-fn diff_streams(file: &Path, doc: &Document) -> Result<(Vec<DiffStream>, Vec<String>)> {
-    let body = doc
-        .paragraphs()
-        .iter()
-        .enumerate()
-        .map(|(index, paragraph)| DiffItem {
-            story: "body",
-            location: (index + 1).to_string(),
-            text: paragraph.text(),
-            comment: None,
-        })
-        .collect();
-    let mut streams = vec![DiffStream {
-        name: "body".to_owned(),
-        items: body,
-    }];
-
-    // The table cells of the body use the `text --json` traversal, for every
-    // table `Document::tables` lists: a table inside a block content control
-    // is a table, whose cells the body paragraphs do not hold.
-    let document = parsed_main_document(file)?;
-    let mut cells = Vec::new();
-    let mut table_number = 0;
-    for (body_index, content) in document.body.content.iter().enumerate() {
-        let mut tables = Vec::new();
-        match content {
-            BodyContent::Table(table) => tables.push(table.as_ref()),
-            BodyContent::ContentControl(control) => control_tables(control, &mut tables),
-            _ => {}
-        }
-        for table in tables {
-            table_number += 1;
-            let mut paragraphs = Vec::new();
-            collect_table_paragraphs(body_index, &[], table, &mut paragraphs);
-            cells.extend(paragraphs.iter().map(|paragraph| DiffItem {
-                story: "table_cell",
-                location: format!("table {table_number}, {}", json_path_label(paragraph)),
-                text: paragraph["text"].as_str().unwrap_or_default().to_owned(),
-                comment: None,
-            }));
-        }
-    }
-    streams.push(DiffStream {
-        name: "tables".to_owned(),
-        items: cells,
-    });
-
-    let mut not_compared = Vec::new();
-    match other_story_streams(doc) {
-        Ok((other, unsupported)) => {
-            streams.extend(other);
-            not_compared.extend(unsupported);
-        }
-        Err(error) => not_compared.push(format!(
-            "headers, footers, footnotes, endnotes, comments and text boxes of {} ({error})",
-            file.display()
-        )),
-    }
-    Ok((streams, not_compared))
-}
-
-/// The tables written in the block content control `control`, at any
-/// depth of nested block controls.
-fn control_tables<'a>(control: &'a CT_Sdt, tables: &mut Vec<&'a CT_Tbl>) {
-    for content in &control.content {
-        match content {
-            SdtContent::Table(table) => tables.push(table),
-            SdtContent::ContentControl(nested) => control_tables(nested, tables),
-            _ => {}
-        }
-    }
-}
-
-/// Label a `text --json` paragraph path one-based, such as `row 1, cell 2,
-/// paragraph 1`.
-fn json_path_label(paragraph: &Value) -> String {
-    paragraph["path"]
-        .as_array()
-        .map(|segments| {
-            segments
-                .iter()
-                .map(|segment| {
-                    format!(
-                        "{} {}",
-                        segment["kind"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .replace('-', " "),
-                        segment["index"].as_u64().unwrap_or_default() + 1
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default()
-}
-
-/// Read the stories beyond the main body and its tables: text boxes of the
-/// body, headers and footers named by section and type, footnotes, endnotes,
-/// and comments. Each package part is one stream. Only the direct paragraphs
-/// and block content controls of a story are read, so the text of an inline
-/// control or a field is not compared twice.
-fn other_story_streams(doc: &Document) -> Result<(Vec<DiffStream>, Vec<String>)> {
-    // A header or footer part is named by the first section that references
-    // it explicitly, so that a renamed part still pairs with its section.
-    let mut section_names: Vec<(String, String)> = Vec::new();
-    for section in 0..doc.section_count() {
-        for (kind, kind_name) in [
-            (HeaderFooterKind::Header, "header"),
-            (HeaderFooterKind::Footer, "footer"),
-        ] {
-            for (hdr_type, type_name) in [
-                (HdrFtrType::Default, "default"),
-                (HdrFtrType::First, "first"),
-                (HdrFtrType::Even, "even"),
-            ] {
-                if let Some(story) = doc.section_story(section, kind, hdr_type)?
-                    && !story.is_inherited()
-                    && !section_names
-                        .iter()
-                        .any(|(part, _)| part == story.story().part_name())
-                {
-                    section_names.push((
-                        story.story().part_name().to_owned(),
-                        format!("{kind_name} {type_name}, section {}", section + 1),
-                    ));
-                }
-            }
-        }
-    }
-
-    let mut main_part = None;
-    let mut streams: Vec<(String, DiffStream)> = Vec::new();
-    let mut unsupported = Vec::new();
-    // The current owner and its paragraph and content control counts so far.
-    let mut owner: Option<(StoryId, [usize; 2])> = None;
-    for item in doc.story_item_snapshots()? {
-        let story = item.location().story();
-        let part = story.part_name();
-        if story.kind() == StoryKind::Body {
-            main_part = Some(part.to_owned());
-            continue;
-        }
-        if story.kind() == StoryKind::TableCell && main_part.as_deref() == Some(part) {
-            continue;
-        }
-        if !item.is_direct_child() {
-            continue;
-        }
-        // Paragraphs and block content controls count apart within their
-        // owner, so `paragraph 2` is the second paragraph of its story.
-        let (item_name, is_paragraph) = match item.location().item_kind() {
-            StoryItemKind::Paragraph => ("paragraph", true),
-            StoryItemKind::ContentControl => ("content control", false),
-            // A table's text is read from its cells, which are stories of
-            // their own, and the other direct items carry no text.
-            _ => continue,
-        };
-        if owner.as_ref().is_none_or(|(current, _)| current != story) {
-            owner = Some((story.clone(), [0, 0]));
-        }
-        let ordinal = match &mut owner {
-            Some((_, counts)) => {
-                let count = &mut counts[usize::from(!is_paragraph)];
-                *count += 1;
-                *count
-            }
-            None => unreachable!("the owner was just set"),
-        };
-        let (story_name, owner_name) = match story.kind() {
-            StoryKind::Header => ("header", None),
-            StoryKind::Footer => ("footer", None),
-            StoryKind::Footnote => ("footnote", Some("footnote")),
-            StoryKind::Endnote => ("endnote", Some("endnote")),
-            StoryKind::Comment => ("comment", Some("comment")),
-            StoryKind::TableCell => ("table_cell", Some("table cell")),
-            StoryKind::TextBox => ("text_box", Some("text box")),
-            _ => {
-                let entry = format!("a story of an unsupported kind in {part}");
-                if !unsupported.contains(&entry) {
-                    unsupported.push(entry);
-                }
-                continue;
-            }
-        };
-        let position = match streams
-            .iter()
-            .position(|(stream_part, _)| stream_part == part)
-        {
-            Some(position) => position,
-            None => {
-                let name = section_names
-                    .iter()
-                    .find(|(named_part, _)| named_part == part)
-                    .map(|(_, name)| name.clone())
-                    .unwrap_or_else(|| match story.kind() {
-                        StoryKind::Header | StoryKind::Footer => format!("{story_name} {part}"),
-                        StoryKind::Footnote => "footnotes".to_owned(),
-                        StoryKind::Endnote => "endnotes".to_owned(),
-                        StoryKind::Comment => "comments".to_owned(),
-                        _ if main_part.as_deref() == Some(part) => String::new(),
-                        _ => part.to_owned(),
-                    });
-                streams.push((
-                    part.to_owned(),
-                    DiffStream {
-                        name,
-                        items: Vec::new(),
-                    },
-                ));
-                streams.len() - 1
-            }
-        };
-        let stream = &mut streams[position].1;
-        // A note or a comment names itself. A header or a footer takes the
-        // name of its stream, and a cell or a text box is placed in it.
-        let mut location = Vec::new();
-        let names_itself = matches!(
-            story.kind(),
-            StoryKind::Footnote | StoryKind::Endnote | StoryKind::Comment
-        );
-        if !names_itself && !stream.name.is_empty() {
-            location.push(stream.name.clone());
-        }
-        if let Some(owner_name) = owner_name {
-            location.push(format!("{owner_name} {}", story.owner_index() + 1));
-        }
-        location.push(format!("{item_name} {ordinal}"));
-        stream.items.push(DiffItem {
-            story: story_name,
-            location: location.join(", "),
-            text: item.text().unwrap_or_default().to_owned(),
-            comment: (story.kind() == StoryKind::Comment).then(|| story.owner_index()),
-        });
-    }
-    Ok((
-        streams.into_iter().map(|(_, stream)| stream).collect(),
-        unsupported,
-    ))
-}
-
-/// The items of the stream with this name, or none when the file lacks it.
-fn stream_items<'a>(streams: &'a [DiffStream], name: &str) -> &'a [DiffItem] {
-    streams
-        .iter()
-        .find(|stream| stream.name == name)
-        .map_or(&[], |stream| stream.items.as_slice())
-}
-
-/// A removed item, an added item, or both for a changed item.
-type ItemChange = (Option<DiffItem>, Option<DiffItem>);
-
-/// Pair the items of two streams that differ. Matched items come from a
-/// shortest edit script between their texts. Between two matches, removed
-/// and added items pair in order as changed items, and the rest stay removed
-/// or added.
-fn diff_items(a: &[DiffItem], b: &[DiffItem]) -> Vec<ItemChange> {
-    // Equal texts share one number, so the edit search compares integers.
-    let mut numbers: HashMap<&str, u32> = HashMap::new();
-    let mut numbered = Vec::with_capacity(a.len() + b.len());
-    for item in a.iter().chain(b) {
-        let next = numbers.len() as u32;
-        numbered.push(*numbers.entry(item.text.as_str()).or_insert(next));
-    }
-    let (numbers_a, numbers_b) = numbered.split_at(a.len());
-    let mut matches = Vec::new();
-    let mut frontiers = Frontiers::new(a.len() + b.len());
-    matching_indexes(
-        numbers_a,
-        0..a.len(),
-        numbers_b,
-        0..b.len(),
-        &mut frontiers,
-        &mut matches,
-    );
-    matches.push((a.len(), b.len()));
-    let mut changes = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    for (next_i, next_j) in matches {
-        let removed = &a[i..next_i];
-        let added = &b[j..next_j];
-        for index in 0..removed.len().max(added.len()) {
-            changes.push((removed.get(index).cloned(), added.get(index).cloned()));
-        }
-        i = next_i + 1;
-        j = next_j + 1;
-    }
-    changes
-}
-
-/// What identifies a comment across a save: Word and Google Docs write the
-/// comments of a file in another order than the file they opened, Word may
-/// drop the reply links, and Google rewrites the dates and may drop an anchor.
-struct CommentIdentity {
-    author: String,
-    text: String,
-    anchor: String,
-    date: String,
-    /// The author and text of its parent, which survive a save as its own do.
-    parent: Option<(String, String)>,
-}
-
-/// The identity of each comment of `doc`, in the order of its comments part.
-/// The anchor is only a second key, so a file whose anchors cannot be read
-/// is compared without them.
-fn comment_identities(doc: &Document) -> Vec<CommentIdentity> {
-    let comments = doc.comments();
-    let anchors = doc.comment_anchor_snapshot_results().unwrap_or_default();
-    let by_id: HashMap<i32, (String, String)> = comments
-        .iter()
-        .map(|comment| {
-            (
-                comment.id(),
-                (
-                    comment.author().unwrap_or_default().to_owned(),
-                    comment.text(),
-                ),
-            )
-        })
-        .collect();
-    comments
-        .iter()
-        .map(|comment| CommentIdentity {
-            author: comment.author().unwrap_or_default().to_owned(),
-            text: comment.text(),
-            anchor: anchors
-                .get(&comment.id())
-                .and_then(|snapshot| snapshot.as_ref().ok())
-                .and_then(|(_, text)| text.clone())
-                .unwrap_or_default(),
-            date: comment.date().unwrap_or_default().to_owned(),
-            parent: comment
-                .parent_id()
-                .and_then(|parent| by_id.get(&parent).cloned()),
-        })
-        .collect()
-}
-
-/// Pair the comments of two files by what identifies them rather than by
-/// part order, then compare the paragraphs of each pair. A comment matches
-/// one by the same author with the same text first, then one by the same
-/// author on the same anchor text, whose paragraphs show as changed. Among
-/// the candidates of a pass, pairs with the same anchor, then the same date,
-/// then the same parent are taken first, so two equal replies pair with the
-/// one in their own thread. What is left is removed or added whole. Items of
-/// the comments part that belong to no comment, such as the cells of a table
-/// in a comment, are compared in order after them.
-fn diff_comments(
-    doc_a: &Document,
-    items_a: &[DiffItem],
-    doc_b: &Document,
-    items_b: &[DiffItem],
-) -> Vec<ItemChange> {
-    let (comments_a, comments_b) = (comment_identities(doc_a), comment_identities(doc_b));
-    // Items grouped by comment in part order, and the rest.
-    let group = |items: &[DiffItem], count: usize| {
-        let mut owners: Vec<usize> = Vec::new();
-        let mut grouped: HashMap<usize, Vec<DiffItem>> = HashMap::new();
-        let mut rest = Vec::new();
-        for item in items {
-            match item.comment {
-                Some(owner) if owner < count => {
-                    let entry = grouped.entry(owner).or_default();
-                    if entry.is_empty() {
-                        owners.push(owner);
-                    }
-                    entry.push(item.clone());
-                }
-                _ => rest.push(item.clone()),
-            }
-        }
-        (owners, grouped, rest)
-    };
-    let (owners_a, mut grouped_a, rest_a) = group(items_a, comments_a.len());
-    let (owners_b, mut grouped_b, rest_b) = group(items_b, comments_b.len());
-
-    let mut paired_a: HashMap<usize, usize> = HashMap::new();
-    let mut paired_b: HashMap<usize, usize> = HashMap::new();
-    for exact in [true, false] {
-        let key = |identity: &CommentIdentity| -> Option<(String, String)> {
-            if exact {
-                Some((identity.author.clone(), identity.text.clone()))
-            } else {
-                (!identity.anchor.is_empty())
-                    .then(|| (identity.author.clone(), identity.anchor.clone()))
-            }
-        };
-        let mut buckets: HashMap<(String, String), Vec<usize>> = HashMap::new();
-        for &b in owners_b.iter().filter(|b| !paired_b.contains_key(b)) {
-            if let Some(key) = key(&comments_b[b]) {
-                buckets.entry(key).or_default().push(b);
-            }
-        }
-        let mut candidates = Vec::new();
-        for &a in owners_a.iter().filter(|a| !paired_a.contains_key(a)) {
-            let left = &comments_a[a];
-            for &b in key(left)
-                .and_then(|key| buckets.get(&key))
-                .into_iter()
-                .flatten()
-            {
-                let right = &comments_b[b];
-                let score = (
-                    right.anchor == left.anchor,
-                    right.date == left.date,
-                    right.parent == left.parent,
-                );
-                candidates.push((std::cmp::Reverse(score), a, b));
-            }
-        }
-        // The best pairs first, then part order.
-        candidates.sort();
-        for (_, a, b) in candidates {
-            if !paired_a.contains_key(&a) && !paired_b.contains_key(&b) {
-                paired_a.insert(a, b);
-                paired_b.insert(b, a);
-            }
-        }
-    }
-
-    let mut changes = Vec::new();
-    // In the order of the first file, then the comments only the second has.
-    for a in &owners_a {
-        let items = grouped_a.remove(a).unwrap_or_default();
-        match paired_a.get(a) {
-            Some(b) => changes.extend(diff_items(&items, &grouped_b.remove(b).unwrap_or_default())),
-            None => changes.extend(items.into_iter().map(|item| (Some(item), None))),
-        }
-    }
-    for b in &owners_b {
-        if let Some(items) = grouped_b.remove(b) {
-            changes.extend(items.into_iter().map(|item| (None, Some(item))));
-        }
-    }
-    changes.extend(diff_items(&rest_a, &rest_b));
-    changes
-}
-
-/// The forward and backward furthest-reaching `x` of each diagonal in
-/// Myers' search, indexed by the diagonal `k` offset to stay non-negative.
-struct Frontiers {
-    forward: Vec<usize>,
-    backward: Vec<usize>,
-    offset: isize,
-}
-
-impl Frontiers {
-    fn new(total: usize) -> Self {
-        let size = total + 3;
-        Self {
-            forward: vec![0; 2 * size + 1],
-            backward: vec![0; 2 * size + 1],
-            offset: size as isize,
-        }
-    }
-
-    fn slot(&self, k: isize) -> usize {
-        (k + self.offset) as usize
-    }
-}
-
-/// Collect the matched index pairs of a shortest edit script between two
-/// ranges in order, by Myers' linear-space divide and conquer: O((N+M)D)
-/// time and O(N+M) memory, where D is the number of edits. A few edits in a
-/// long story therefore stay cheap.
-fn matching_indexes(
-    a: &[u32],
-    mut a_range: Range<usize>,
-    b: &[u32],
-    mut b_range: Range<usize>,
-    frontiers: &mut Frontiers,
-    matches: &mut Vec<(usize, usize)>,
-) {
-    while !a_range.is_empty() && !b_range.is_empty() && a[a_range.start] == b[b_range.start] {
-        matches.push((a_range.start, b_range.start));
-        a_range.start += 1;
-        b_range.start += 1;
-    }
-    let mut suffix = 0;
-    while !a_range.is_empty() && !b_range.is_empty() && a[a_range.end - 1] == b[b_range.end - 1] {
-        a_range.end -= 1;
-        b_range.end -= 1;
-        suffix += 1;
-    }
-    if !a_range.is_empty() && !b_range.is_empty() {
-        let (x, y) = middle_snake(a, a_range.clone(), b, b_range.clone(), frontiers);
-        matching_indexes(a, a_range.start..x, b, b_range.start..y, frontiers, matches);
-        matching_indexes(a, x..a_range.end, b, y..b_range.end, frontiers, matches);
-    }
-    matches.extend((0..suffix).map(|offset| (a_range.end + offset, b_range.end + offset)));
-}
-
-/// Find a point on a shortest edit path that splits it into two halves of
-/// about half its edits each. Both ranges are non-empty and differ at both
-/// ends, so each half has fewer edits than the whole.
-fn middle_snake(
-    a: &[u32],
-    a_range: Range<usize>,
-    b: &[u32],
-    b_range: Range<usize>,
-    frontiers: &mut Frontiers,
-) -> (usize, usize) {
-    let (n, m) = (a_range.len(), b_range.len());
-    let delta = n as isize - m as isize;
-    let odd = delta & 1 == 1;
-    let one = frontiers.slot(1);
-    frontiers.forward[one] = 0;
-    frontiers.backward[one] = 0;
-    let common_prefix = |x: usize, y: usize| {
-        a[a_range.start + x..a_range.end]
-            .iter()
-            .zip(&b[b_range.start + y..b_range.end])
-            .take_while(|(left, right)| left == right)
-            .count()
-    };
-    let common_suffix = |x: usize, y: usize| {
-        a[a_range.start..a_range.end - x]
-            .iter()
-            .rev()
-            .zip(b[b_range.start..b_range.end - y].iter().rev())
-            .take_while(|(left, right)| left == right)
-            .count()
-    };
-    for d in 0..=(n + m).div_ceil(2) as isize {
-        for k in (-d..=d).rev().step_by(2) {
-            let (below, above) = (frontiers.slot(k - 1), frontiers.slot(k + 1));
-            let mut x =
-                if k == -d || (k != d && frontiers.forward[below] < frontiers.forward[above]) {
-                    frontiers.forward[above]
-                } else {
-                    frontiers.forward[below] + 1
-                };
-            let y = (x as isize - k) as usize;
-            let start = (x, y);
-            if x < n && y < m {
-                x += common_prefix(x, y);
-            }
-            let slot = frontiers.slot(k);
-            frontiers.forward[slot] = x;
-            if odd
-                && (k - delta).abs() < d
-                && x + frontiers.backward[frontiers.slot(delta - k)] >= n
-            {
-                return (a_range.start + start.0, b_range.start + start.1);
-            }
-        }
-        for k in (-d..=d).rev().step_by(2) {
-            let (below, above) = (frontiers.slot(k - 1), frontiers.slot(k + 1));
-            let mut x =
-                if k == -d || (k != d && frontiers.backward[below] < frontiers.backward[above]) {
-                    frontiers.backward[above]
-                } else {
-                    frontiers.backward[below] + 1
-                };
-            let mut y = (x as isize - k) as usize;
-            if x < n && y < m {
-                let common = common_suffix(x, y);
-                x += common;
-                y += common;
-            }
-            let slot = frontiers.slot(k);
-            frontiers.backward[slot] = x;
-            if !odd
-                && (k - delta).abs() <= d
-                && x + frontiers.forward[frontiers.slot(delta - k)] >= n
-            {
-                return (a_range.end - x, b_range.end - y);
-            }
-        }
-    }
-    unreachable!("two non-empty ranges always meet within half their total length of edits")
 }
 
 fn comment_position_json(

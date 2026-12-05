@@ -1488,3 +1488,33 @@ fn rtf_import_keeps_a_style_whose_based_on_chain_loops() {
     let xml = reopen(&mut doc).part_xml("word/document.xml").unwrap();
     assert!(!xml.contains("<w:b/>") && !xml.contains("<w:sz "), "{xml}");
 }
+
+#[test]
+fn effective_tab_stops_of_the_direct_layer_replace_those_of_the_style() {
+    // The tab stops of a style chain add up (Word's rule, as layout resolves
+    // them); a paragraph that lists tab stops of its own replaces the
+    // style's, as it did before the style chain resolved through layout.
+    let mut doc = corpus_doc("word/report.docx");
+    let style_tabs = doc
+        .resolve_paragraph_properties(Some("En-tte"))
+        .tabs
+        .expect("the `En-tte` style of a Word file has tab stops")
+        .tabs
+        .len();
+    assert!(style_tabs >= 2);
+    let mut added = doc.add_paragraph("x");
+    added.set_style("En-tte");
+    added
+        .try_add_tab_stop(TabAlignment::Left, Length::twips(720), None)
+        .unwrap();
+    let last = doc.paragraphs().len() - 1;
+    let effective = doc.effective_paragraph_properties(&doc.paragraph(last).unwrap());
+    let positions: Vec<i32> = effective
+        .tabs
+        .unwrap()
+        .tabs
+        .iter()
+        .map(|tab| tab.pos.0)
+        .collect();
+    assert_eq!(positions, [720]);
+}
