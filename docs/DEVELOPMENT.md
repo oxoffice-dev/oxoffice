@@ -172,7 +172,22 @@ cargo clippy --workspace --all-targets --all-features --profile scaling -- -D wa
 cargo fmt --all
 cargo build -p oxoffice-cli               # the `oxoffice` binary
 maturin develop -m crates/oxoffice-py/Cargo.toml   # the Python package, in a venv
+python3 scripts/gen_api_index.py          # after a change to a _native.pyi, a docstring or a public Python module
 ```
+
+**Generated files.** `crates/oxoffice-<docx|pptx|xlsx>-cli/api-index.json` is
+the index that `oxoffice <format> api WORD...` and `oxoffice.<format>.api()`
+search. It is built from the Python stubs (`_native.pyi`, signatures and
+docstrings) and the Python modules next to them, committed inside each CLI
+crate so that `cargo package` carries it, and checked by
+`crates/oxoffice-py/tests/test_api_search.py`, which fails with the command
+above when it is stale. The first sentence of a docstring is what the search
+prints, so a member with a docstring ranks above one without, and a member
+of `Document`, `Presentation`, `Workbook`, `Worksheet`, `Slide`, `Paragraph` or
+`Table` above a namesake on another class. An example is the last `>>>` line of
+the first `>>>` block (the call, not a setup line), or the last line of the
+first indented block after a paragraph ending in `::`. The search
+itself is `oxoffice_cli_support::api`.
 
 - **Exclude the Python crates from `cargo test` on the workspace**
   (`--exclude oxoffice-py --exclude oxoffice-docx-py --exclude oxoffice-pptx-py
