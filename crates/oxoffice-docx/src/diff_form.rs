@@ -70,25 +70,49 @@ pub(crate) struct ParagraphChange {
     pub changes: Vec<(&'static str, Value, Value)>,
 }
 
-/// A theme colour as Word shows it: a shade darkens each channel by
-/// `shade / 255`, a tint lightens it toward white by `tint / 255`.
-fn shaded_hex(rgb: [u8; 3], tint: Option<u8>, shade: Option<u8>) -> String {
-    let channel = |value: u8| {
-        let mut value = f64::from(value);
-        if let Some(shade) = shade {
-            value = (value * f64::from(shade) / 255.0).floor();
-        }
-        if let Some(tint) = tint {
-            value = (255.0 - (255.0 - value) * f64::from(tint) / 255.0).round();
-        }
-        value as u8
+/// A theme colour as Word shows it: shade and tint act on the lightness of
+/// the colour in HSL (`themeShade` multiplies it by `shade / 255`, `themeTint`
+/// moves it toward white, `L * tint / 255 + (255 - tint) / 255`), hue and
+/// saturation kept.
+pub(crate) fn shaded_hex(rgb: [u8; 3], tint: Option<u8>, shade: Option<u8>) -> String {
+    let [red, green, blue] = rgb.map(|channel| f64::from(channel) / 255.0);
+    let (max, min) = (red.max(green).max(blue), red.min(green).min(blue));
+    let mut lightness = (max + min) / 2.0;
+    let delta = max - min;
+    let saturation = if delta == 0.0 {
+        0.0
+    } else {
+        delta / (1.0 - (2.0 * lightness - 1.0).abs())
     };
-    format!(
-        "{:02X}{:02X}{:02X}",
-        channel(rgb[0]),
-        channel(rgb[1]),
-        channel(rgb[2])
-    )
+    let hue = if delta == 0.0 {
+        0.0
+    } else if max == red {
+        ((green - blue) / delta).rem_euclid(6.0)
+    } else if max == green {
+        (blue - red) / delta + 2.0
+    } else {
+        (red - green) / delta + 4.0
+    };
+    if let Some(shade) = shade {
+        lightness *= f64::from(shade) / 255.0;
+    }
+    if let Some(tint) = tint {
+        let tint = f64::from(tint) / 255.0;
+        lightness = lightness * tint + (1.0 - tint);
+    }
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let second = chroma * (1.0 - (hue.rem_euclid(2.0) - 1.0).abs());
+    let offset = lightness - chroma / 2.0;
+    let (r, g, b) = match hue as u32 {
+        0 => (chroma, second, 0.0),
+        1 => (second, chroma, 0.0),
+        2 => (0.0, chroma, second),
+        3 => (0.0, second, chroma),
+        4 => (second, 0.0, chroma),
+        _ => (chroma, 0.0, second),
+    };
+    let channel = |value: f64| ((value + offset) * 255.0 + 1e-9).floor().clamp(0.0, 255.0) as u8;
+    format!("{:02X}{:02X}{:02X}", channel(r), channel(g), channel(b))
 }
 
 /// A number as JSON: whole values without a fraction.
@@ -107,16 +131,18 @@ fn points(twips: Option<oxoffice_core::Twips>) -> Value {
 impl Document {
     /// The resolved form of a paragraph: style and direct formatting merged,
     /// never the style or numbering ids of the file.
-    /// `table` is the paragraph and run layers a table style resolved for the
-    /// cell the paragraph sits in, outside a table `None`.
+    /// `cell` is, for a paragraph of a table cell, its effective paragraph
+    /// properties as layout resolves them (table style, style and direct) and
+    /// the run layer of the table style; both are merged under the paragraph's
+    /// own style and direct formatting. Outside a table `None`.
     pub(crate) fn paragraph_form(
         &self,
         paragraph: &CT_P,
-        table: Option<(&CT_PPr, Option<&CT_RPr>)>,
+        cell: Option<(&CT_PPr, Option<&CT_RPr>)>,
     ) -> ParagraphForm {
         let reference = ParagraphRef { inner: paragraph };
-        let table_paragraph = table.map(|(paragraph, _)| paragraph);
-        let table_run = table.and_then(|(_, run)| run);
+        let table_paragraph = cell.map(|(paragraph, _)| paragraph);
+        let table_run = cell.and_then(|(_, run)| run);
         let effective = self.effective_paragraph_properties_in_table(&reference, table_paragraph);
         let style_id = paragraph
             .properties
@@ -379,4 +405,49 @@ fn keyed(keys: &[&'static str], old: &[Value], new: &[Value]) -> Vec<(&'static s
         .filter(|(_, (a, b))| a != b)
         .map(|(key, (a, b))| (*key, a.clone(), b.clone()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shaded_hex;
+
+    /// A theme colour, its tint and shade, and the colour Word shows.
+    type Case = ([u8; 3], Option<u8>, Option<u8>, &'static str);
+
+    /// Word's own cached values of shaded and tinted theme colours (the
+    /// corpus `w:shd` fills with `themeFillShade` and `themeFillTint`). The
+    /// lightness arithmetic is Word's; its last rounding is not known, so three
+    /// values come out one step off in one channel (`E36C09` for `E36C0A`,
+    /// `943734` for `943634`, `A7C0DE` for `A7BFDE`); per-channel arithmetic
+    /// was off by up to 38 steps.
+    #[test]
+    fn shade_and_tint_work_on_lightness_as_word_computes_them() {
+        let cases: [Case; 7] = [
+            ([0xF7, 0x96, 0x46], None, Some(0xBF), "E36C0A"),
+            ([0xC0, 0x50, 0x4D], None, Some(0xBF), "943634"),
+            ([0x9B, 0xBB, 0x59], None, Some(0xBF), "76923C"),
+            ([0x1F, 0x49, 0x7D], None, Some(0xBF), "17365D"),
+            ([0x4F, 0x81, 0xBD], Some(0x3F), None, "D3DFEE"),
+            ([0x4F, 0x81, 0xBD], Some(0x7F), None, "A7BFDE"),
+            ([0xFF, 0xFF, 0xFF], None, Some(0xD8), "D8D8D8"),
+        ];
+        let channels = |hex: &str| {
+            (0..3)
+                .map(|at| i32::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let mut exact = 0;
+        for (rgb, tint, shade, expected) in cases {
+            let got = shaded_hex(rgb, tint, shade);
+            let off = channels(&got)
+                .iter()
+                .zip(channels(expected))
+                .map(|(a, b)| (a - b).abs())
+                .max()
+                .unwrap();
+            assert!(off <= 1, "{rgb:?} {tint:?} {shade:?}: {got} for {expected}");
+            exact += usize::from(got == expected);
+        }
+        assert_eq!(exact, 4);
+    }
 }

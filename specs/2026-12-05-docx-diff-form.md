@@ -37,8 +37,9 @@ item 5.
   paragraph's are table style, style, numbering level and direct merged. The
   display of a field has the look of its own result runs. Style names compare
   in lower case (Word `heading 1`, Google `Heading 1`); a theme colour is
-  resolved to its RGB in the document's theme, a tint or shade as Word applies
-  it (approximately), `auto` is `null`. Two files that
+  resolved to its RGB in the document's theme, a tint or shade on the HSL lightness as Word applies it (a channel can be
+  one step off Word's own cached value, three of seven checked values are),
+  `auto` is `null`. Two files that
   number their styles or lists differently and look the same differ in
   nothing.
 - Run keys: `bold`, `italic`, `underline`, `strike`, `double_strike`,

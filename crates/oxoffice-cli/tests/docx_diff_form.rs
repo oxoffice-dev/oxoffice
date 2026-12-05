@@ -208,13 +208,52 @@ fn the_look_of_a_field_result_and_of_a_table_style_is_resolved() {
         "{record}"
     );
 
+    // Word writes a field as begin, instruction, separate, result and end
+    // runs: bold on the result run alone.
+    let thesis = corpus("word/thesis.docx");
+    patched(&thesis, &new, "word/document.xml", &|text| {
+        text.replace(
+            "<w:r><w:t>Figure 1</w:t></w:r>",
+            "<w:r><w:rPr><w:b/></w:rPr><w:t>Figure 1</w:t></w:r>",
+        )
+    });
+    let record = form_json(&thesis, &new);
+    let forms = record["form"].as_array().unwrap();
+    assert_eq!(forms.len(), 1, "{record}");
+    assert_eq!(
+        (forms[0]["start"].as_u64(), forms[0]["end"].as_u64()),
+        (Some(3), Some(11)),
+        "{record}"
+    );
+
+    // A body cell of a table, beyond the header row: bold on its second cell.
+    let report = corpus("word/report.docx");
+    patched(&report, &new, "word/document.xml", &|text| {
+        let second_row = text.match_indices("<w:tr ").nth(1).expect("a second row").0;
+        let (head, tail) = text.split_at(second_row);
+        // The second run: the first column is bold by the table style already.
+        let run = tail.match_indices("<w:r>").nth(1).expect("a second run").0;
+        let (before, after) = tail.split_at(run);
+        format!("{head}{before}<w:r><w:rPr><w:b/></w:rPr>{}", &after[5..])
+    });
+    let record = form_json(&report, &new);
+    let forms = record["form"].as_array().unwrap();
+    assert!(
+        forms.iter().any(|change| change["location_a"]
+            .as_str()
+            .unwrap()
+            .starts_with("table 1, row 2,")
+            && change["changes"]["bold"] == serde_json::json!([false, true])),
+        "{record}"
+    );
+
     // Word's header row is bold and spaced by its table style, LibreOffice
     // wrote both directly: the same look.
     let record = form_json(
         &corpus("word/report.docx"),
         &corpus("libreoffice/report.docx"),
     );
-    let header_row: Vec<&Value> = record["form"]
+    let table_changes: Vec<&Value> = record["form"]
         .as_array()
         .unwrap()
         .iter()
@@ -222,9 +261,9 @@ fn the_look_of_a_field_result_and_of_a_table_style_is_resolved() {
             change["location_a"]
                 .as_str()
                 .unwrap()
-                .starts_with("table 1, row 1,")
+                .starts_with("table 1,")
         })
         .collect();
-    assert!(header_row.is_empty(), "{header_row:?}");
+    assert!(table_changes.is_empty(), "{table_changes:?}");
     let _ = fs::remove_dir_all(dir);
 }
