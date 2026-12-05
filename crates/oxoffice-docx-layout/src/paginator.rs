@@ -4,7 +4,7 @@
 //! keep-lines-together, and header/footer placement.
 
 use crate::block::{
-    AnchoredContent, AnchoredDrawing, CellBlockSemantics, FieldPaintOwner, LayoutBlock,
+    AnchoredContent, AnchoredDrawing, BodyKey, CellBlockSemantics, FieldPaintOwner, LayoutBlock,
     LayoutBlockLike, PaintLayers, PaintPolicies, PaintedElements, ParagraphBlock, ParagraphView,
     RowSemantics, ShapePreset, SharedLayoutBlock, TableView, WordAnchorPaint, WordParagraphPaint,
     WordRowPaint,
@@ -146,7 +146,7 @@ struct PassResult {
     furniture_failure: Option<FurnitureFailure>,
     pages: Vec<PageFrame>,
     outlines: Vec<OutlineEntry>,
-    body_fragments: Vec<(usize, WordBodyLayoutFragment)>,
+    body_fragments: Vec<(BodyKey, WordBodyLayoutFragment)>,
     resolved: ResolvedWraps,
     checkpoints: Vec<PaginationCheckpoint>,
     stopped_at: Option<PaginationCheckpoint>,
@@ -276,7 +276,7 @@ struct Pager<'a> {
     resolved_in: &'a ResolvedWraps,
     /// Where this pass is placing them, for the pass that follows.
     resolved_out: ResolvedWraps,
-    body_fragments: Vec<(usize, WordBodyLayoutFragment)>,
+    body_fragments: Vec<(BodyKey, WordBodyLayoutFragment)>,
     checkpoints: Vec<PaginationCheckpoint>,
     stop_at: Option<PaginationCheckpoint>,
     stopped_at: Option<PaginationCheckpoint>,

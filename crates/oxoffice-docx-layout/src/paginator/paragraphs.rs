@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn paginate_paragraph<B: LayoutBlockLike>(
     para: ParagraphView<'_>,
-    body_index: Option<usize>,
+    body_index: Option<BodyKey>,
     block_idx: usize,
     blocks: &[B],
     pager: &mut Pager,
@@ -313,7 +313,7 @@ fn forced_page_split(lines: &[LayoutLine]) -> Option<usize> {
 /// and continuing the rest on a new page (recursively if needed).
 fn render_para_split(
     para: ParagraphView<'_>,
-    body_index: Option<usize>,
+    body_index: Option<BodyKey>,
     split_at: usize,
     space_before: f64,
     pager: &mut Pager,

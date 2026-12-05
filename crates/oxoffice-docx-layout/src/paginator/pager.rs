@@ -339,7 +339,7 @@ impl<'a> Pager<'a> {
 
     pub(super) fn record_body_fragment(
         &mut self,
-        body_index: usize,
+        body_index: BodyKey,
         x: f64,
         y: f64,
         width: f64,
@@ -365,9 +365,29 @@ impl<'a> Pager<'a> {
             }
             None => (x, y, width, height),
         };
-        if let Some((previous_body, previous)) = self.body_fragments.last_mut()
-            && *previous_body == body_index
-            && previous.physical_page == self.page_number
+        // The body item takes one rectangle per page; a paragraph or table of
+        // a block control takes one too, recorded next to its item's.
+        let item = BodyKey {
+            index: body_index.index,
+            inner: 0,
+        };
+        self.merge_body_fragment(item, x, y, width, height);
+        if body_index.inner != 0 {
+            self.merge_body_fragment(body_index, x, y, width, height);
+        }
+    }
+
+    /// Grow the rectangle `key` already has on this page to cover this one,
+    /// or record a new one. The rectangles of one body item come one after
+    /// another, so the search stops at the first of another item.
+    fn merge_body_fragment(&mut self, key: BodyKey, x: f64, y: f64, width: f64, height: f64) {
+        let page = self.page_number;
+        if let Some((_, previous)) = self
+            .body_fragments
+            .iter_mut()
+            .rev()
+            .take_while(|(other, _)| other.index == key.index)
+            .find(|(other, fragment)| *other == key && fragment.physical_page == page)
         {
             let right = (previous.x + previous.width).max(x + width);
             let bottom = (previous.y + previous.height).max(y + height);
@@ -378,9 +398,9 @@ impl<'a> Pager<'a> {
             return;
         }
         self.body_fragments.push((
-            body_index,
+            key,
             WordBodyLayoutFragment {
-                physical_page: self.page_number,
+                physical_page: page,
                 displayed_page: self.header_page_number,
                 x,
                 y,

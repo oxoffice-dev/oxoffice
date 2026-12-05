@@ -5,7 +5,7 @@ use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, Event};
 use quick_xml::{Writer, XmlVersion};
 
 use crate::borders::CT_BorderEdge;
-use crate::content_control::{CT_Sdt, SdtOwner};
+use crate::content_control::{CT_Sdt, SdtContent, SdtOwner};
 use crate::error::{OxmlError, Result};
 use crate::header_footer::{HdrFtrRef, HdrFtrType};
 use crate::namespace::{W_NS, matches_local_name};
@@ -317,39 +317,42 @@ impl CT_Body {
     /// although `accept_all` merges its section break away.
     #[doc(hidden)]
     pub fn accepted_paragraph_joins_next(&self, index: usize) -> bool {
-        let Some(BodyContent::Paragraph(paragraph)) = self.content.get(index) else {
+        matches!(
+            self.content.get(index),
+            Some(BodyContent::Paragraph(paragraph)) if accepted_mark_joins(paragraph)
+        ) && matches!(self.content.get(index + 1), Some(BodyContent::Paragraph(_)))
+    }
+
+    /// [`Self::accepted_paragraph_joins_next`] for a body paragraph or a
+    /// paragraph of a block content control, at any depth. `path` is the body
+    /// index, then the index of each control child down to the paragraph, as
+    /// the layout numbers its items. A paragraph of a control joins only the
+    /// next child of the same control, which must be a paragraph: its last
+    /// paragraph keeps its mark, as the body's last one does.
+    #[doc(hidden)]
+    pub fn accepted_paragraph_joins_next_at(&self, path: &[usize]) -> bool {
+        let [index, inner @ .., last] = path else {
+            return path
+                .first()
+                .is_some_and(|index| self.accepted_paragraph_joins_next(*index));
+        };
+        let Some(BodyContent::ContentControl(control)) = self.content.get(*index) else {
             return false;
         };
-        let Some(properties) = paragraph.properties.as_ref() else {
-            return false;
-        };
-        let Some(mark) = properties.rpr.as_ref() else {
-            return false;
-        };
-        // The model keeps a moved-away mark as preserved XML, read with the
-        // fixed `w` prefix and any binding the XML declares itself. A mark
-        // whose Word prefix is bound only outside it is not recognized, so
-        // that paragraph keeps its mark.
-        let moved_away = || {
-            mark.revision_xml.iter().any(|raw| {
-                let mut reader = Reader::from_reader(raw.as_slice());
-                matches!(
-                    reader.read_event(),
-                    Ok(Event::Start(start) | Event::Empty(start))
-                        if word_prefixes_at(&start, &["w".to_owned()]).is_ok_and(|prefixes| {
-                            is_word_element(start.name().as_ref(), b"moveFrom", &prefixes)
-                        })
-                )
-            })
-        };
-        let removed = mark
-            .revision_markers
-            .iter()
-            .any(|marker| marker.kind() == RevisionKind::Deletion)
-            || moved_away();
-        removed
-            && properties.sect_pr.is_none()
-            && matches!(self.content.get(index + 1), Some(BodyContent::Paragraph(_)))
+        let mut control: &CT_Sdt = control;
+        for child in inner {
+            let Some(SdtContent::ContentControl(nested)) = control.content.get(*child) else {
+                return false;
+            };
+            control = nested;
+        }
+        matches!(
+            control.content.get(*last),
+            Some(SdtContent::Paragraph(paragraph)) if accepted_mark_joins(paragraph)
+        ) && matches!(
+            control.content.get(last + 1),
+            Some(SdtContent::Paragraph(_))
+        )
     }
 
     /// Get a mutable iterator over only the paragraphs.
@@ -800,6 +803,40 @@ impl Default for CT_Body {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether accepting every tracked change removes the mark of `paragraph`
+/// so that it joins a next paragraph: the mark is deleted or moved away and
+/// ends no section (see [`CT_Body::accepted_paragraph_joins_next`]).
+fn accepted_mark_joins(paragraph: &CT_P) -> bool {
+    let Some(properties) = paragraph.properties.as_ref() else {
+        return false;
+    };
+    let Some(mark) = properties.rpr.as_ref() else {
+        return false;
+    };
+    // The model keeps a moved-away mark as preserved XML, read with the
+    // fixed `w` prefix and any binding the XML declares itself. A mark
+    // whose Word prefix is bound only outside it is not recognized, so
+    // that paragraph keeps its mark.
+    let moved_away = || {
+        mark.revision_xml.iter().any(|raw| {
+            let mut reader = Reader::from_reader(raw.as_slice());
+            matches!(
+                reader.read_event(),
+                Ok(Event::Start(start) | Event::Empty(start))
+                    if word_prefixes_at(&start, &["w".to_owned()]).is_ok_and(|prefixes| {
+                        is_word_element(start.name().as_ref(), b"moveFrom", &prefixes)
+                    })
+            )
+        })
+    };
+    let removed = mark
+        .revision_markers
+        .iter()
+        .any(|marker| marker.kind() == RevisionKind::Deletion)
+        || moved_away();
+    removed && properties.sect_pr.is_none()
 }
 
 fn write_body_content<W: std::io::Write>(

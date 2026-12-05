@@ -810,12 +810,14 @@ fn push_html_stories(html: &mut String, stories: &[StoryText]) {
     }
 }
 
-/// Emit deterministic point-space extents for every direct body item.
-pub fn layout(
+/// Emit deterministic point-space extents for every direct body item, or
+/// for the blocks `selection` names.
+pub(crate) fn layout(
     file: &Path,
     json_output: bool,
     font_dir: Option<&Path>,
     font_switches: FontSwitches,
+    selection: &crate::layout_items::LayoutSelection,
 ) -> Result<()> {
     let doc = open_document(file)?;
     let fonts = font_dir
@@ -831,6 +833,9 @@ pub fn layout(
         &refs,
         font_switches.apply(oxoffice_docx::RenderOptions::default()),
     )?;
+    if !selection.is_empty() {
+        return selected_layout(file, &layout, json_output, selection);
+    }
     let body_items = doc
         .body_items()
         .enumerate()
@@ -884,6 +889,100 @@ pub fn layout(
                 item["fragments"].as_array().map_or(0, Vec::len)
             )?;
         }
+    }
+    Ok(())
+}
+
+fn fragment_json(fragment: &oxoffice_docx::WordBodyLayoutFragment) -> Value {
+    json!({
+        "physical_page": fragment.physical_page,
+        "displayed_page": fragment.displayed_page,
+        "x": fragment.x,
+        "y": fragment.y,
+        "width": fragment.width,
+        "height": fragment.height,
+    })
+}
+
+/// `docx layout` for the blocks `selection` names: each with its path, text
+/// and pages.
+fn selected_layout(
+    file: &Path,
+    layout: &oxoffice_docx::WordLayoutResult,
+    json_output: bool,
+    selection: &crate::layout_items::LayoutSelection,
+) -> Result<()> {
+    let document = parsed_main_document(file)?;
+    let items = crate::layout_items::select(&document.body, selection)?;
+    let placed = items
+        .iter()
+        .map(|item| {
+            let fragments = layout
+                .item_layout_fragments(&document.body, &item.layout_path())
+                .unwrap_or_default();
+            (item, fragments)
+        })
+        .collect::<Vec<_>>();
+    if json_output {
+        let body_items = placed
+            .iter()
+            .map(|(item, fragments)| {
+                json!({
+                    "body_index": item.body_index,
+                    "path": item.segments,
+                    "kind": item.kind,
+                    "text": item.text,
+                    "fragments": fragments.iter().map(fragment_json).collect::<Vec<_>>(),
+                })
+            })
+            .collect::<Vec<_>>();
+        return print_json(json!({
+            "scope": "main",
+            "revision_view": "accepted",
+            "units": "points",
+            "page_count": layout.layout.pages.len(),
+            "body_items": body_items,
+        }));
+    }
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "Pages: {}", layout.layout.pages.len())?;
+    if placed.is_empty() {
+        writeln!(stdout, "No paragraph or table matches")?;
+    }
+    for (item, fragments) in placed {
+        let path = item
+            .segments
+            .iter()
+            .map(|segment| {
+                format!(
+                    " > {} {}",
+                    segment["kind"].as_str().unwrap_or_default(),
+                    segment["index"]
+                )
+            })
+            .collect::<String>();
+        let pages = |page: fn(&oxoffice_docx::WordBodyLayoutFragment) -> usize| {
+            fragments
+                .iter()
+                .map(|fragment| page(fragment).to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let shown = item.text.as_deref().map_or_else(String::new, |text| {
+            let text = match text.char_indices().nth(80) {
+                Some((end, _)) => format!("{}...", &text[..end]),
+                None => text.to_owned(),
+            };
+            format!(": {}", text.replace(['\n', '\t'], " "))
+        });
+        writeln!(
+            stdout,
+            "Body item {}{path} ({}): page {} (displayed {}){shown}",
+            item.body_index,
+            item.kind,
+            pages(|fragment| fragment.physical_page),
+            pages(|fragment| fragment.displayed_page),
+        )?;
     }
     Ok(())
 }

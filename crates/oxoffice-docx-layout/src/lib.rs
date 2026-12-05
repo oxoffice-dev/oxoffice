@@ -339,13 +339,39 @@ pub(crate) struct ParagraphNavigation {
     pub accepted_runs: usize,
 }
 
+/// The placed fragments of one direct body item, and those of each
+/// paragraph and table a block content control item holds.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct BodyItemFragments {
+    /// One per page the item occupies.
+    pub item: Vec<WordBodyLayoutFragment>,
+    /// For a block content control, by the ordinal of the paragraph or
+    /// table among the item's layout items (from 1), one per page each.
+    pub inner: Vec<(u32, WordBodyLayoutFragment)>,
+}
+
+impl BodyItemFragments {
+    fn push(&mut self, inner: u32, fragment: WordBodyLayoutFragment) {
+        if inner == 0 {
+            self.item.push(fragment);
+        } else {
+            self.inner.push((inner, fragment));
+        }
+    }
+
+    fn shrink_to_fit(&mut self) {
+        self.item.shrink_to_fit();
+        self.inner.shrink_to_fit();
+    }
+}
+
 /// Complete layout output plus its result-local Word source map.
 #[derive(Debug)]
 pub struct WordLayoutResult {
     pub layout: LayoutResult,
     pub revision_view: RevisionView,
     source_nodes: Vec<WordSourcePath>,
-    body_fragments: Vec<Vec<WordBodyLayoutFragment>>,
+    body_fragments: Vec<BodyItemFragments>,
     numbering_by_source: Vec<Option<style_resolver::ResolvedNumbering>>,
     navigation_failure: Option<String>,
     navigation_by_source: std::collections::BTreeMap<SourceNodeId, ParagraphNavigation>,
@@ -428,7 +454,38 @@ impl WordLayoutResult {
     /// (the one holding a section break after an absorbed page break),
     /// return an empty slice. An out-of-range body index returns `None`.
     pub fn body_layout_fragments(&self, body_index: usize) -> Option<&[WordBodyLayoutFragment]> {
-        self.body_fragments.get(body_index).map(Vec::as_slice)
+        self.body_fragments
+            .get(body_index)
+            .map(|fragments| fragments.item.as_slice())
+    }
+
+    /// Return placed fragments for one paragraph or table of the main story
+    /// by its model path: the direct body index, then the content index in
+    /// each block content control down to the item (`w:sdtContent` child
+    /// order). A one-index path is [`Self::body_layout_fragments`].
+    ///
+    /// `body` is the body this result laid out. A path that names no
+    /// paragraph or table the layout lists returns `None`; one that takes no
+    /// room returns an empty list.
+    pub fn item_layout_fragments(
+        &self,
+        body: &oxoffice_docx_oxml::document::CT_Body,
+        path: &[usize],
+    ) -> Option<Vec<WordBodyLayoutFragment>> {
+        let (&body_index, _) = path.split_first()?;
+        let fragments = self.body_fragments.get(body_index)?;
+        if path.len() == 1 {
+            return Some(fragments.item.clone());
+        }
+        let ordinal = engine::body_control_item_ordinal(body, path)?;
+        Some(
+            fragments
+                .inner
+                .iter()
+                .filter(|(inner, _)| *inner == ordinal)
+                .map(|(_, fragment)| *fragment)
+                .collect(),
+        )
     }
 
     /// Resolve a result-local source identity.

@@ -9,6 +9,7 @@ use clap::{Args, Parser, Subcommand};
 
 mod bibliography;
 mod commands;
+mod layout_items;
 
 /// The index `oxoffice docx api` searches: a JSON array of the public names of
 /// `oxoffice.docx`, built from the Python stubs by `scripts/gen_api_index.py`.
@@ -218,6 +219,26 @@ enum Command {
         /// Output point-space body fragments as schema-1 JSON
         #[arg(long)]
         json: bool,
+        /// Only the paragraphs and tables whose text contains TEXT, each
+        /// with its text and pages: direct body items and those inside a
+        /// block content control at any depth (a table of contents), a
+        /// table by the text of its cells. An empty TEXT is refused
+        #[arg(long, value_name = "TEXT")]
+        find: Option<String>,
+        /// Only body item N (the `body_index` of `docx text --json`) and,
+        /// for a block content control, the paragraphs and tables it holds
+        #[arg(long, value_name = "N")]
+        body_index: Option<usize>,
+        /// With --body-index: the one paragraph or table inside that block
+        /// content control at these content indexes, from the control down
+        /// (the `index` of each `path` segment of `docx text --json`)
+        #[arg(
+            long,
+            value_name = "I,J",
+            requires = "body_index",
+            value_delimiter = ','
+        )]
+        path: Vec<usize>,
     },
     /// Convert DOCX to another format (pdf, html, md, png, jpeg, tiff)
     Convert {
@@ -451,7 +472,8 @@ enum Command {
         strict: bool,
         /// Render only the pages that hold this text in the body (not in
         /// headers, footers, text boxes or notes): every match, see
-        /// --max-pages; in a table the pages of the matching cells. Page
+        /// --max-pages; in a table the pages of the matching cells, in a
+        /// block content control those of the matching paragraphs. Page
         /// numbers are one-based and those of this render (system fonts
         /// unless --bundled-fonts-only)
         #[arg(long, conflicts_with_all = ["page", "pages", "body_index", "changed_from"])]
@@ -1102,11 +1124,19 @@ pub fn run(cli: Cli) {
             font_dir,
             system_fonts,
             bundled_fonts_only,
+            find,
+            body_index,
+            path,
         } => commands::layout(
             &file,
             json,
             font_dir.as_deref(),
             commands::font_switches(system_fonts, bundled_fonts_only),
+            &layout_items::LayoutSelection {
+                find,
+                body_index,
+                path,
+            },
         ),
         Command::Convert {
             file,

@@ -200,7 +200,7 @@ impl<'a> Pager<'a> {
         &mut self,
         table: &TableView<'_>,
         floating: &FloatingTable,
-        body_index: Option<usize>,
+        body_index: Option<BodyKey>,
         block_idx: usize,
         para_top: f64,
     ) {
