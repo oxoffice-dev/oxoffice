@@ -27,3 +27,34 @@ def test_every_public_member_has_one_docstring_in_the_rust_and_the_stub(fmt):
         f"Rust item. Write the missing ones there, then: maturin develop -m crates/oxoffice-py/Cargo.toml && "
         f"python3 scripts/py_docstrings.py sync {fmt} && python3 scripts/gen_api_index.py\n" + "\n".join(found)
     )
+
+
+def test_a_raw_identifier_is_read_as_the_name_python_sees(tmp_path):
+    module = tool()
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.rs").write_text(
+        '#[pyclass(name = "Thing")]\n'
+        "pub struct PyThing {\n"
+        "    r#type: u8,\n"
+        "}\n"
+        "\n"
+        "#[pymethods]\n"
+        "impl PyThing {\n"
+        "    #[getter]\n"
+        "    fn r#kind(&self) -> u8 {\n"
+        "        0\n"
+        "    }\n"
+        "\n"
+        "    #[getter(r#type)]\n"
+        "    fn kind_of(&self) -> u8 {\n"
+        "        0\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    module.RUST = {"raw": [str(source)]}
+    module.ROOT = Path("/")
+    members, _ = module.rust_items("raw")
+    assert ("Thing", "kind") in members
+    assert ("Thing", "type") in members

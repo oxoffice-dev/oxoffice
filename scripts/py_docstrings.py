@@ -267,7 +267,7 @@ def rust_items(fmt: str) -> tuple[dict[tuple[str, str], RustItem], dict[str, Rus
                     struct = impl_of = None
                     continue
                 if struct and indent == "    ":
-                    field = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(\w+)\s*:", line)
+                    field = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:r#)?(\w+)\s*:", line)
                     if field and (exposed[struct] or re.search(r"#\[pyo3\([^)]*\bget\b", attrs)):
                         explicit = re.search(r'name\s*=\s*"(\w+)"', attrs)
                         name = explicit.group(1) if explicit else field.group(1)
@@ -275,14 +275,14 @@ def rust_items(fmt: str) -> tuple[dict[tuple[str, str], RustItem], dict[str, Rus
                         members[(cls, name)] = RustItem(path, indent, group[0] if group else i, doc_span(lines, group))
                     continue
                 if impl_of and impl_of in python_name and indent == "    ":
-                    fn = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:async )?fn (\w+)", line)
+                    fn = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:async )?fn (?:r#)?(\w+)", line)
                     if not fn:
                         continue
                     name = fn.group(1)
                     explicit = re.search(r'#\[pyo3\([^\]]*?\bname\s*=\s*"(\w+)"', attrs, re.S)
                     if "#[new]" in attrs or "#[setter" in attrs or "#[classattr]" in attrs:
                         continue
-                    getter = re.search(r"#\[getter(?:\((\w+)\))?\]", attrs)
+                    getter = re.search(r"#\[getter(?:\((?:r#)?(\w+)\))?\]", attrs)
                     if getter:
                         name = getter.group(1) or (name[4:] if name.startswith("get_") else name)
                     if explicit:
