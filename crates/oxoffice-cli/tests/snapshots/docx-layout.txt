@@ -8,6 +8,10 @@ body_items[].fragments[].width
 body_items[].fragments[].x
 body_items[].fragments[].y
 body_items[].kind
+body_items[].path
+body_items[].path[].index
+body_items[].path[].kind
+body_items[].text
 page_count
 revision_view
 schema

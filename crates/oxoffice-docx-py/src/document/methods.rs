@@ -545,8 +545,9 @@ impl PyDocument {
     /// CLI (one-based, system fonts unless `--bundled-fonts-only`). Only the
     /// body is searched, not headers, footers, text boxes or notes. In a
     /// table a text gives the pages its matching cells start on, a body
-    /// index every page of the table; a block content control holds all the
-    /// pages it spans. Exactly one of `text` and `body_index` (else
+    /// index every page of the table; in a block content control (a table of
+    /// contents) a text gives the pages of the paragraphs that hold it, a
+    /// body index every page the control spans. Exactly one of `text` and `body_index` (else
     /// `ValueError`); a body index past the body raises `DocxError`, a text
     /// found nowhere in the body gives `[]`.
     #[pyo3(signature = (text = None, *, body_index = None, ignore_case = false))]
@@ -4929,6 +4930,107 @@ impl PyDocument {
             })
             .map_err(|error| docx_to_pyerr(py, error))?;
         PyTuple::new(py, fragments)
+    }
+
+    /// The pages `item` takes: one `LayoutFragment` per page, with its
+    /// physical and displayed page and its extent in points, in page order.
+    ///
+    /// `item` is a paragraph or table of the body, direct or inside a block
+    /// content control at any depth (a table of contents as Word and Google
+    /// Docs write it); each fragment's `body_index` is the direct body item
+    /// that holds it. A paragraph that takes no room has none. A paragraph
+    /// of a table cell, or of another story, is refused: pass its table.
+    /// The font options are those of `layout`.
+    #[pyo3(signature = (item, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn page_of<'py>(
+        slf: Py<Self>,
+        py: Python<'py>,
+        item: &Bound<'py, PyAny>,
+        fonts: Option<Vec<(String, Bound<'py, PyBytes>)>>,
+        font_dir: Option<PathBuf>,
+        font_dirs: Option<Bound<'py, PyAny>>,
+        system_fonts: bool,
+        bundled_fonts_only: bool,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        enum Block {
+            Paragraph(usize),
+            Table(usize),
+        }
+        let block = if let Ok(paragraph) = item.cast::<PyParagraph>() {
+            let paragraph = paragraph.borrow();
+            if !paragraph.belongs_to(py, &slf) {
+                return Err(PyValueError::new_err(
+                    "item belongs to a different document",
+                ));
+            }
+            match paragraph.validate(py)? {
+                crate::paragraph::ParagraphLocation::Body(index) => Block::Paragraph(index),
+                crate::paragraph::ParagraphLocation::Cell { .. } => {
+                    return Err(PyValueError::new_err(
+                        "the paragraph is in a table cell, which has no page of its own here: pass its table",
+                    ));
+                }
+                crate::paragraph::ParagraphLocation::Related(_) => {
+                    return Err(PyValueError::new_err(
+                        "the paragraph is in a header, footer, note, comment or text box, not in the body",
+                    ));
+                }
+            }
+        } else if let Ok(table) = item.cast::<PyTable>() {
+            let table = table.borrow();
+            if !table.belongs_to(py, &slf) {
+                return Err(PyValueError::new_err(
+                    "item belongs to a different document",
+                ));
+            }
+            Block::Table(table.validate(py)?)
+        } else {
+            return Err(PyTypeError::new_err(
+                "item must be a Paragraph or Table handle",
+            ));
+        };
+        let this = slf.borrow(py);
+        let options = with_font_switches(
+            oxoffice_docx::RenderOptions::default(),
+            system_fonts,
+            bundled_fonts_only,
+        )?;
+        let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
+        let font_refs = caller_fonts.as_ref().map(|files| {
+            files
+                .iter()
+                .map(|font| (font.family.as_str(), font.data.as_slice()))
+                .collect::<Vec<_>>()
+        });
+        let document = &this.inner;
+        let pages = py
+            .detach(|| {
+                let layout =
+                    document.layout_for_render(font_refs.as_deref().unwrap_or(&[]), options)?;
+                Ok::<_, oxoffice_docx::Error>(match block {
+                    Block::Paragraph(index) => document.paragraph_pages(&layout, index),
+                    Block::Table(index) => document.table_pages(&layout, index),
+                })
+            })
+            .map_err(|error| docx_to_pyerr(py, error))?
+            .ok_or_else(|| {
+                PyValueError::new_err("the table is nested in a table cell: pass its outer table")
+            })?;
+        PyTuple::new(
+            py,
+            pages.fragments.iter().map(|fragment| PyLayoutFragment {
+                body_index: pages.body_index,
+                physical_page: fragment.physical_page,
+                displayed_page: fragment.displayed_page,
+                bounds: PyBoundingBox {
+                    x: fragment.x,
+                    y: fragment.y,
+                    width: fragment.width,
+                    height: fragment.height,
+                },
+            }),
+        )
     }
 
     #[pyo3(signature = (page_index, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false))]

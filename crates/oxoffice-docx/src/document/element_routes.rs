@@ -194,20 +194,7 @@ impl Document {
         path: &oxoffice_docx_oxml::text::AcceptedRunPath,
     ) -> Result<Vec<u8>> {
         let snapshot = self.story_range_paragraph_snapshot(location)?;
-        let paragraph = CT_P::from_xml_fragment(snapshot.xml())?;
-        let run = paragraph
-            .accepted_run(path)
-            .ok_or_else(|| Error::Other("element XML run owner is absent".into()))?;
-        let mut bytes = Vec::new();
-        run.to_xml(&mut Writer::new(&mut bytes))?;
-        let scope = BTreeMap::from([
-            ("w".to_owned(), WORD_NAMESPACE.to_owned()),
-            (
-                "r".to_owned(),
-                oxoffice_docx_oxml::namespace::R_NS.to_owned(),
-            ),
-        ]);
-        close_content_fragment_namespaces(&bytes, &scope)
+        super::nested_element_routes::accepted_run_xml(snapshot.xml(), path)
     }
 
     /// The main part bytes for `item` alone in this body, and the item's
@@ -271,7 +258,7 @@ impl Document {
     /// so a whole-part read carries that declaration whenever any body item
     /// uses it. A direct read declares it when the original root does or the
     /// fragment itself uses it, by name or in a markup compatibility list.
-    fn close_direct_fragment(&self, part: &[u8], span: Range<usize>) -> Result<Vec<u8>> {
+    pub(super) fn close_direct_fragment(&self, part: &[u8], span: Range<usize>) -> Result<Vec<u8>> {
         let mut scope = story_namespace_scope_at(part, span.start)?;
         let fragment = &part[span];
         let root_declares = self
@@ -323,21 +310,7 @@ impl Document {
         // The run closes over a fixed scope, so the paragraph's own closure
         // only has to parse.
         let (_, xml) = self.standalone_body_item(item)?;
-        let paragraph = CT_P::from_xml_fragment(&xml)?;
-        let run = paragraph
-            .accepted_run(path)
-            .ok_or_else(|| Error::Other("element XML run owner is absent".into()))?;
-        let mut bytes = Vec::new();
-        run.to_xml(&mut Writer::new(&mut bytes))?;
-        let scope = BTreeMap::from([
-            ("w".to_owned(), WORD_NAMESPACE.to_owned()),
-            (
-                "r".to_owned(),
-                oxoffice_docx_oxml::namespace::R_NS.to_owned(),
-            ),
-        ]);
-        let closed = close_content_fragment_namespaces(&bytes, &scope)?;
-        Ok(Some(closed))
+        super::nested_element_routes::accepted_run_xml(&xml, path).map(Some)
     }
 
     /// Namespace-complete XML for the direct body table at `slot`, read as

@@ -1637,22 +1637,32 @@ pub(crate) enum SharedLayoutBlock {
         border_group_before: bool,
         block: Box<LayoutBlock>,
         reflow_direction: TextDirection,
-        body_index: Option<usize>,
+        body_index: Option<BodyKey>,
     },
     Paragraph {
         block: Arc<ParagraphBlock>,
         semantics: ParagraphSemantics,
-        body_index: Option<usize>,
+        body_index: Option<BodyKey>,
     },
     Table {
         block: Arc<TableBlock>,
         semantics: TableSemantics,
-        body_index: Option<usize>,
+        body_index: Option<BodyKey>,
     },
 }
 
+/// Which body item a laid-out block belongs to: the direct body index of the
+/// item, and, for a paragraph or table of a block content control, its
+/// ordinal among the paragraphs and tables the layout lists in that item,
+/// from 1 (0 for the direct item itself).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct BodyKey {
+    pub index: usize,
+    pub inner: u32,
+}
+
 impl SharedLayoutBlock {
-    pub(crate) fn set_body_index(&mut self, body_index: usize) {
+    pub(crate) fn set_body_index(&mut self, body_index: BodyKey) {
         match self {
             Self::Owned {
                 body_index: owner, ..
@@ -1721,7 +1731,7 @@ pub(crate) trait LayoutBlockLike {
     fn paragraph(&self) -> Option<ParagraphView<'_>>;
     fn table(&self) -> Option<TableView<'_>>;
 
-    fn body_index(&self) -> Option<usize> {
+    fn body_index(&self) -> Option<BodyKey> {
         None
     }
 
@@ -1835,7 +1845,7 @@ impl LayoutBlockLike for SharedLayoutBlock {
         }
     }
 
-    fn body_index(&self) -> Option<usize> {
+    fn body_index(&self) -> Option<BodyKey> {
         match self {
             Self::Owned { body_index, .. }
             | Self::Paragraph { body_index, .. }

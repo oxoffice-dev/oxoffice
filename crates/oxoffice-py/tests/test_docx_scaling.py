@@ -2,7 +2,7 @@
 one of 16N: an edit touches its element and, for a picture or a note, its own part. A call of GROWING, empty today,
 does not yet: each is a strict xfail, so a fix shows as an XPASS to remove from the set, and one that
 grows faster than the body still fails. `test_every_mutating_call_is_timed` keeps the list complete as the API grows;
-two reads whose cost grows with the body are timed the same way (READS_TIMED).
+the reads whose cost grew with the body are timed the same way (READS_TIMED).
 
 Each paragraph of the two documents holds 6 runs with the run properties Google Docs writes on every run; every 10th
 paragraph also holds a picture and is followed by a 2x2 table, and the documents have two sections, the first with a
@@ -803,9 +803,22 @@ TIMED.update({
         lambda doc, made: made[0].replace_xml(made[1]))),
 })
 
-# Reads whose cost grew with the body: timed as the edits are.
+def control_para(doc, k):
+    """The paragraph "control k" of the block content control probe_k."""
+    return last(doc.paragraphs, lambda p: p.text == f"control {k}")
+
+
+def cell_para(doc, k):
+    return cell(doc, k).paragraphs[0]
+
+
+# Reads whose cost grew with the body: timed as the edits are. A paragraph of a block content control or of a cell
+# reads from its direct body block alone, as a direct body paragraph does.
 READS_TIMED = {
     "Paragraph.xml": on_made(para, lambda doc, p: p.xml),
+    "Paragraph.xml (in a block content control)": on_made(control_para, lambda doc, p: p.xml),
+    "Run.xml (in a block content control)": on_made(control_para, lambda doc, p: p.runs[0].xml),
+    "Paragraph.xml (in a table cell)": on_made(cell_para, lambda doc, p: p.xml),
     "ParagraphFormat.line_spacing (read)": on_made(path(para, "paragraph_format"), lambda doc, fmt: fmt.line_spacing),
 }
 
@@ -847,7 +860,8 @@ READS = {"Document.verify_signatures", "Document.chart_legend", "Document.chart_
          "Document.word_count", "Document.character_count", "Document.page_count", "Document.validate",
          "Document.section", "Document.save", "Document.save_encrypted", "Document.image_data", "Document.pictures", "Document.part_names",
          "Document.part_xml", "Document.legacy_form_fields", "Document.content_controls", "Document.layout",
-         "Document.layout_page", "Document.find_content_index", "Document.find_content_indices", "Paragraph.equations",
+         "Document.layout_page", "Document.page_of", "Document.find_content_index", "Document.find_content_indices",
+         "Paragraph.equations",
          "ParagraphFormat.border", "Table.cell", "Table.border", "Cell.border", "CustomProperties.items",
          "CustomProperties.get", "FragmentConflictPolicy.with_style_reuse",
          "FragmentConflictPolicy.with_numbering_reuse", "FragmentConflictPolicy.with_related_part_reuse",

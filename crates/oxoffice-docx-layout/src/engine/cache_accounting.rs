@@ -1170,6 +1170,18 @@ pub(super) fn restart_cache_entries(cache: &RestartCache) -> usize {
 }
 
 pub(super) fn restart_cache_bytes(cache: &RestartCache) -> usize {
+    let fragment_bytes = cache
+        .body_fragments
+        .iter()
+        .map(|fragments| {
+            let inner = std::mem::size_of::<(u32, WordBodyLayoutFragment)>();
+            fragments
+                .item
+                .capacity()
+                .saturating_mul(std::mem::size_of::<WordBodyLayoutFragment>())
+                .saturating_add(fragments.inner.capacity().saturating_mul(inner))
+        })
+        .fold(0usize, usize::saturating_add);
     let vector_bytes = cache
         .body
         .capacity()
@@ -1178,19 +1190,9 @@ pub(super) fn restart_cache_bytes(cache: &RestartCache) -> usize {
             cache
                 .body_fragments
                 .capacity()
-                .saturating_mul(std::mem::size_of::<Vec<WordBodyLayoutFragment>>()),
+                .saturating_mul(std::mem::size_of::<crate::BodyItemFragments>()),
         )
-        .saturating_add(
-            cache
-                .body_fragments
-                .iter()
-                .map(|fragments| {
-                    fragments
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<WordBodyLayoutFragment>())
-                })
-                .fold(0usize, usize::saturating_add),
-        )
+        .saturating_add(fragment_bytes)
         .saturating_add(
             cache
                 .raw_pages

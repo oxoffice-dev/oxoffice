@@ -33,9 +33,11 @@ impl Document {
     ///
     /// This is the one lookup behind `render --around`, which any other page
     /// lookup of a body index should use too. A paragraph, a table or a block
-    /// content control occupies every page its fragments touch; a block
-    /// control is as long as its content, so its pages are every page it
-    /// spans, which is more than the pages of one paragraph inside it.
+    /// content control occupies every page its fragments touch. For a text,
+    /// a block control (a table of contents) gives the pages of the
+    /// paragraphs and tables inside it that hold the text
+    /// ([`Self::paragraph_pages`]), not every page it spans; for a body
+    /// index, every page of the control.
     ///
     /// A table gives, for a text, the pages its matching cell paragraphs
     /// start on; for a body index, every page of the table. Only the body
@@ -103,6 +105,29 @@ impl Document {
                     .collect::<Vec<_>>();
                 if !cells.is_empty() {
                     pages.extend(cells);
+                    continue;
+                }
+            }
+            // A block control spans pages: for a text, the pages of the
+            // blocks inside it that hold the text alone, when some do.
+            if let PageTarget::Text { text, ignore_case } = target
+                && kinds.get(&index) == Some(&BodyLineKind::ContentControl)
+            {
+                let needle = if ignore_case {
+                    text.to_lowercase()
+                } else {
+                    text.to_owned()
+                };
+                let matches = |block: &str| {
+                    if ignore_case {
+                        block.to_lowercase().contains(&needle)
+                    } else {
+                        block.contains(&needle)
+                    }
+                };
+                let inside = self.matching_control_fragments(layout, index, &matches);
+                if !inside.is_empty() {
+                    pages.extend(inside.iter().map(|fragment| fragment.physical_page));
                     continue;
                 }
             }

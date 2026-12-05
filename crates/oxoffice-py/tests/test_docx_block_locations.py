@@ -234,3 +234,23 @@ def test_a_google_docs_table_in_a_locked_control_reads_and_edits_like_any_table(
     with zipfile.ZipFile(io.BytesIO(data)) as package:
         xml = "".join(package.read(name).decode() for name in package.namelist() if name.endswith(".xml"))
     assert "F Ada" in xml and xml.count('<w:lock w:val="contentLocked"/>') == 3
+
+
+def test_a_paragraph_or_table_of_a_block_control_has_its_pages():
+    # A table of contents running over pages, then the fixture's blocks.
+    doc = document(sdt("toc", "".join(p(f"Entry {i}") for i in range(120))) + BODY)
+    control = [f for f in doc.layout() if f.body_index == 0]
+    entries = [doc.page_of(paragraph(doc, f"Entry {i}")) for i in range(120)]
+    assert all(len(pages) == 1 and pages[0].body_index == 0 for pages in entries)
+    assert [pages[0].physical_page for pages in entries[::119]] == [control[0].physical_page, control[-1].physical_page]
+    assert control[-1].physical_page > 1
+    # A direct block has the fragments of its body item; a nested control and a table in a control have their own.
+    after = doc.page_of(paragraph(doc, "After"))
+    assert after == tuple(f for f in doc.layout() if f.body_index == after[0].body_index)
+    for block in (paragraph(doc, "Inner 1"), next(t for t in doc.tables if t.cell(0, 0).text == "Boxed cell")):
+        (fragment,) = doc.page_of(block)
+        assert fragment.body_index in {f.body_index for f in doc.layout()} - {after[0].body_index}
+    with pytest.raises(ValueError, match="table cell"):
+        doc.page_of(paragraph(doc, "Cell"))
+    with pytest.raises(TypeError, match="Paragraph or Table"):
+        doc.page_of("Entry 1")
