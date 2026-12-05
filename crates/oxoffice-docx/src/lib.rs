@@ -26,6 +26,8 @@ mod building_block;
 mod comments;
 mod comparison;
 mod content_control;
+mod diff;
+mod diff_form;
 mod document;
 mod embedded;
 mod epub;
@@ -67,6 +69,10 @@ pub use content_control::{
     ControlBlock, FormEdit, FormFieldAssignment, FormFieldRule, FormFieldTarget, FormFieldValue,
     FormResetValue, FormValidationIssue,
 };
+pub use diff::{
+    Diff, DiffItem, DiffOptions, DiffSummary, FormChange, NEW_DOCUMENT, OLD_DOCUMENT, TextChange,
+    diff,
+};
 pub use document::{
     AccessibilityIssue, BodyBlockMove, BodyBlocksChange, BodyContentRef, BodyItemContext,
     BodyItemOwners, BodyItemRef, BodyLine, BodyLineKind, ContentFragment, ContentLocation,
@@ -79,15 +85,16 @@ pub use document::{
     NearMiss, NoteFamily, NoteNumberFormat, NotePlacement, NotePolicy, NoteRestart,
     NoteSpecialRecord, NumberedOutlineNode, NumberingDefinition, NumberingDefinitionLevel,
     NumberingFormat, NumberingInstance, NumberingJournal, NumberingLevel, NumberingLevelOverride,
-    OutlineEntry, OutlineNode, OwnerElementXml, PictureAnchor, PictureCrop, PictureOccurrence,
-    PictureOptions, RemovedBodyBlocks, RenderOptions, ReplaceOptions, ReplacementCountMismatch,
-    ReplacementRefusal, Section, SectionRef, SectionStory, SlotHit, StoryError, StoryId,
-    StoryItemKind, StoryItemRef, StoryItemSnapshot, StoryKind, StoryOwnerSnapshots, StoryParagraph,
-    StoryText, StoryTextItem, TextBoxDirection, TextBoxOptions, TextDiagnostic, TextReport,
-    TextSelect, TextSelection, TextWatermarkOptions, TrackedChanges, TrackedDocument,
-    TrackedSession, UncheckedReplacement, UnreachedReplacement, UnsupportedXmlRef,
-    ValidationFinding, ValidationReport, ValidationSeverity, WordCreationProfile, WordPackageClass,
-    derive_font_key, resolved_xml_events, validate_document_bytes, validate_document_file,
+    OutlineEntry, OutlineNode, OwnerElementXml, PageTarget, PagesHolding, PictureAnchor,
+    PictureCrop, PictureOccurrence, PictureOptions, RemovedBodyBlocks, RenderOptions,
+    ReplaceOptions, ReplacementCountMismatch, ReplacementRefusal, Section, SectionRef,
+    SectionStory, SlotHit, StoryError, StoryId, StoryItemKind, StoryItemRef, StoryItemSnapshot,
+    StoryKind, StoryOwnerSnapshots, StoryParagraph, StoryText, StoryTextItem, TextBoxDirection,
+    TextBoxOptions, TextDiagnostic, TextReport, TextSelect, TextSelection, TextWatermarkOptions,
+    TrackedChanges, TrackedDocument, TrackedSession, UncheckedReplacement, UnreachedReplacement,
+    UnsupportedXmlRef, ValidationFinding, ValidationReport, ValidationSeverity,
+    WordCreationProfile, WordPackageClass, derive_font_key, resolved_xml_events,
+    validate_document_bytes, validate_document_file,
 };
 pub use embedded::{
     EmbeddedContentInfo, EmbeddedContentKind, EmbeddedMutationPolicy, EmbeddedSignatureState,
@@ -156,7 +163,10 @@ pub use oxoffice_opc::{
     CoveredRelationship, SignatureIssue, SignatureReport, SignerCertificateIdentity,
 };
 pub use oxoffice_opc::{PackageReadLimits, SaveOptions};
-pub use oxoffice_pdf::{PdfConformance, RasterFormat, RasterOptions, RasterOutput};
+pub use oxoffice_pdf::{
+    ContactSheet, ContactSheetOptions, PageChanges, PdfConformance, RasterFormat, RasterOptions,
+    RasterOutput,
+};
 pub use paragraph::{
     Alignment, BorderStyle, DropCap, FrameAnchor, FrameWrap, HyperlinkItemRef, HyperlinkRef,
     Paragraph, ParagraphBorderEdge, ParagraphBorderRef, ParagraphFrame, ParagraphItemRef,

@@ -78,6 +78,10 @@ oxoffice docx diff before.docx after.docx --exit-code --json
 oxoffice docx validate report.docx --json
 oxoffice docx render report.docx --page 0 -o rendered
 oxoffice docx render report.docx --pages 1-3 -o rendered --json
+oxoffice docx render report.docx --around "Delivery dates" -o rendered   # the pages that hold a text
+oxoffice docx render report.docx --body-index 104 -o rendered            # ... or a body item
+oxoffice docx render v2.docx --changed-from v1.docx -o rendered          # the pages that differ
+oxoffice docx render report.docx --contact-sheet -o rendered             # one image, numbered thumbnails
 oxoffice docx comment list report.docx --json
 oxoffice docx comment add report.docx --start-paragraph 0 --start-run 0 \
   --end-paragraph 0 --end-run 1 --author Reviewer --text 'Check this' \
@@ -310,8 +314,19 @@ equal.
 
 `diff --json` writes a schema-1 record with the counts, each difference with
 its story kind, locations, and texts, and the stories not compared.
-`--exit-code` exits with 1 when the compared text differs and 2 on an
-error or an unreadable story, as `diff` and `cmp` do. An unreadable story
+`diff --form` also compares, where the text did not change, the resolved run
+formatting (bold, italic, underline, strike, highlight, colour, size, font,
+superscript and subscript, caps, hidden and more), the paragraph style,
+numbering (format, text and level), alignment, indentation and spacing, style
+and direct formatting merged, never by the ids a file uses. A run change is
+printed on the characters of the paragraph, from zero, end excluded, adjacent
+characters with the same change as one range: `[12] chars 4-10  bold false ->
+true`; a paragraph's own change as `[12] paragraph  style "Normal" -> "heading
+1"`. `--json` adds `form_changes` and a `form` list; `--exit-code` counts them
+only under `--form`.
+
+`--exit-code` exits with 1 when the compared text (and, under `--form`, the
+form) differs and 2 on an error or an unreadable story, as `diff` and `cmp` do. An unreadable story
 remains in `not_compared` even when another story differs. Without
 `--exit-code`, `diff` exits with 0 after printing a partial comparison.
 

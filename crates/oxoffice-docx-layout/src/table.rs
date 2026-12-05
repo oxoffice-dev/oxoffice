@@ -1980,6 +1980,26 @@ pub fn effective_table_paragraph_properties<'a>(
     &'a oxoffice_docx_oxml::text::CT_P,
     oxoffice_docx_oxml::properties::CT_PPr,
 )> {
+    effective_table_cell_layers(table, styles)
+        .into_iter()
+        .map(|(paragraph, properties, _)| (paragraph, properties))
+        .collect()
+}
+
+/// A cell paragraph with its effective paragraph properties and the run
+/// properties its table style resolved for the cell.
+pub type CellParagraphLayers<'a> = (
+    &'a oxoffice_docx_oxml::text::CT_P,
+    oxoffice_docx_oxml::properties::CT_PPr,
+    Option<oxoffice_docx_oxml::properties::CT_RPr>,
+);
+
+/// [`effective_table_paragraph_properties`] with the table style's run layer
+/// of each cell, which a run's own formatting resolves under.
+pub fn effective_table_cell_layers<'a>(
+    table: &'a CT_Tbl,
+    styles: &CT_Styles,
+) -> Vec<CellParagraphLayers<'a>> {
     let mut output = Vec::new();
     if table.accepted_view_removes() {
         return output;
@@ -2030,16 +2050,16 @@ pub fn effective_table_paragraph_properties<'a>(
                             if let Some(direct) = direct {
                                 properties.merge_from(direct);
                             }
-                            output.push((paragraph, properties));
+                            output.push((paragraph, properties, cell_style.run_properties.clone()));
                         }
                         oxoffice_docx_oxml::table::CellContent::Table(nested) => {
-                            output.extend(effective_table_paragraph_properties(nested, styles));
+                            output.extend(effective_table_cell_layers(nested, styles));
                         }
                         oxoffice_docx_oxml::table::CellContent::ContentControl(control) => {
                             collect_control_paragraph_properties(
                                 control,
                                 styles,
-                                cell_style.paragraph_properties.as_ref(),
+                                &cell_style,
                                 &mut output,
                             );
                         }
@@ -2059,11 +2079,8 @@ pub fn effective_table_paragraph_properties<'a>(
 fn collect_control_paragraph_properties<'a>(
     control: &'a CT_Sdt,
     styles: &CT_Styles,
-    table_properties: Option<&oxoffice_docx_oxml::properties::CT_PPr>,
-    output: &mut Vec<(
-        &'a oxoffice_docx_oxml::text::CT_P,
-        oxoffice_docx_oxml::properties::CT_PPr,
-    )>,
+    cell_style: &ResolvedTableCellStyle,
+    output: &mut Vec<CellParagraphLayers<'a>>,
 ) {
     for item in &control.content {
         match item {
@@ -2072,18 +2089,16 @@ fn collect_control_paragraph_properties<'a>(
                 let mut properties = crate::style_resolver::resolve_paragraph_properties_in_table(
                     direct.and_then(|properties| properties.style_id.as_deref()),
                     styles,
-                    table_properties,
+                    cell_style.paragraph_properties.as_ref(),
                 );
                 if let Some(direct) = direct {
                     properties.merge_from(direct);
                 }
-                output.push((paragraph, properties));
+                output.push((paragraph, properties, cell_style.run_properties.clone()));
             }
-            SdtContent::Table(table) => {
-                output.extend(effective_table_paragraph_properties(table, styles))
-            }
+            SdtContent::Table(table) => output.extend(effective_table_cell_layers(table, styles)),
             SdtContent::ContentControl(nested) => {
-                collect_control_paragraph_properties(nested, styles, table_properties, output);
+                collect_control_paragraph_properties(nested, styles, cell_style, output);
             }
             // Native cell layout does not admit row/cell/run/raw block owners here.
             SdtContent::Row(_)

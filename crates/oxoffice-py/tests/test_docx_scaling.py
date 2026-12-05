@@ -843,7 +843,7 @@ RAISES = {"Document.add_section", "Table.add_column", "Section.left_margin",
           "Section.different_first_page_header_footer", "TabStop.alignment"}
 READS = {"Document.verify_signatures", "Document.chart_legend", "Document.chart_data", "Document.text", "Document.text_report",
          "Document.count_text", "Document.select_text", "Document.section_range", "Document.outline",
-         "Paragraph.find_text",
+         "Paragraph.find_text", "Document.pages_holding", "Document.changed_pages", "Document.contact_sheet",
          "Document.word_count", "Document.character_count", "Document.page_count", "Document.validate",
          "Document.section", "Document.save", "Document.save_encrypted", "Document.image_data", "Document.pictures", "Document.part_names",
          "Document.part_xml", "Document.legacy_form_fields", "Document.content_controls", "Document.layout",

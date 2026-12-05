@@ -84,6 +84,7 @@ mod inspection;
 mod note_policy;
 mod numbering_types;
 mod package_class;
+mod page_lookup;
 mod render_options;
 mod story_types;
 mod text_parts;
@@ -122,6 +123,7 @@ use numbering_types::{
     xml_paragraph_numbering_properties, xml_references_numbering_instance,
 };
 pub use package_class::{WordCreationProfile, WordPackageClass};
+pub use page_lookup::{PageTarget, PagesHolding};
 pub use render_options::RenderOptions;
 use render_options::{
     FILLABLE_FORMS_NEED_ACCEPTED_VIEW, FONT_SWITCHES_EXCLUSIVE, FontPolicy,

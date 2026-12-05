@@ -1522,6 +1522,58 @@ impl PyPresentation {
         }
     }
 
+    /// The zero-based slides of this deck that are not drawn as the slide in
+    /// the same position of `other`, an earlier version of it: the check
+    /// after an edit, and the argument of `render_slides(slides=...)`.
+    /// Slides are compared by position, by what they draw (a text and a
+    /// formatting change alike), with the bundled fonts only; a slide past
+    /// the end of `other` is changed. Compare `len` of both for a different
+    /// slide count. Slides are zero-based here, one-based in the CLI.
+    fn changed_slides(
+        &self,
+        py: Python<'_>,
+        other: PyRef<'_, PyPresentation>,
+    ) -> PyResult<Vec<usize>> {
+        let other = &other.inner;
+        py.detach(|| {
+            self.inner
+                .changed_slides(other, &[], render_options(true))
+                .map(|found| found.changed)
+        })
+        .map_err(|error| pptx_to_pyerr(py, error))
+    }
+
+    /// One PNG of the zero-based `slides` (all by default) as thumbnails
+    /// numbered with their one-based slide number, in a grid of `columns`
+    /// (0 chooses the number that makes them largest). `dpi` is the most
+    /// the thumbnails use; the longest side of the image stays within
+    /// `max_size` pixels, the thumbnails shrinking to fit; a selection too
+    /// large to read raises the presentation error. Bundled fonts only (the
+    /// CLI uses system fonts unless `--bundled-fonts-only`); slides are
+    /// zero-based, labels one-based.
+    #[pyo3(signature = (slides = None, *, dpi = 150.0, columns = 0, max_size = 1600))]
+    fn contact_sheet<'py>(
+        &self,
+        py: Python<'py>,
+        slides: Option<Vec<usize>>,
+        dpi: f64,
+        columns: usize,
+        max_size: u32,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let sheet = oxoffice_pptx::ContactSheetOptions {
+            dpi,
+            columns,
+            max_width: max_size,
+            max_height: max_size,
+        };
+        py.detach(|| {
+            self.inner
+                .contact_sheet(slides.as_deref(), &[], render_options(true), sheet)
+        })
+        .map(|sheet| PyBytes::new(py, &sheet.png))
+        .map_err(|error| pptx_to_pyerr(py, error))
+    }
+
     /// Read-only fit facts from the shared native solver, with caller fonts.
     #[pyo3(signature=(*,fonts=None,font_dir=None,font_dirs=None))]
     fn fit_report<'py>(
