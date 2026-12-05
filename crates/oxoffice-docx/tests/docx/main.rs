@@ -29,6 +29,7 @@ mod lists;
 mod mail_merge_and_templates;
 mod main_part_root;
 mod notes;
+mod page_lookup;
 mod paragraph_edits_in_place;
 mod paragraphs_and_styles;
 mod pdf;

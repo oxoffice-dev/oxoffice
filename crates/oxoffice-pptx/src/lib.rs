@@ -79,7 +79,10 @@ pub use oxoffice_opc::{
 use oxoffice_opc::{OpcError, Relationships, write_atomic_file};
 pub use oxoffice_opc::{OpcPackage, PackageReadLimits, SaveOptions};
 #[cfg(feature = "render")]
-pub use oxoffice_pdf::{PdfConformance, RasterFormat, RasterOptions, RasterOutput};
+pub use oxoffice_pdf::{
+    ContactSheet, ContactSheetOptions, PageChanges, PdfConformance, RasterFormat, RasterOptions,
+    RasterOutput,
+};
 #[cfg(feature = "render")]
 pub use oxoffice_pptx_layout::timeline::{
     EvaluatedFrameState, EvaluatedMediaState, MediaPlaybackPhase, TimelinePosition,

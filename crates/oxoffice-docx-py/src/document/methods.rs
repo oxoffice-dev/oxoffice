@@ -535,6 +535,86 @@ impl PyDocument {
         })
         .map_err(|error| docx_to_pyerr(py, error))
     }
+    /// The zero-based pages that hold a text (every body item whose accepted
+    /// text contains it, a table by all its cells) or a body item
+    /// (`body_index`), ascending and each once: the argument of
+    /// `render_pages(pages=...)`, so a render of the pages around a text
+    /// needs no page computed first. Pages are those of the layout with
+    /// the bundled fonts only (the same on every machine, as `page_count`
+    /// with `bundled_fonts_only`), which can differ from the pages of the
+    /// CLI (one-based, system fonts unless `--bundled-fonts-only`). Only the
+    /// body is searched, not headers, footers, text boxes or notes. In a
+    /// table a text gives the pages its matching cells start on, a body
+    /// index every page of the table; a block content control holds all the
+    /// pages it spans. Exactly one of `text` and `body_index` (else
+    /// `ValueError`); a body index past the body raises `DocxError`, a text
+    /// found nowhere in the body gives `[]`.
+    #[pyo3(signature = (text = None, *, body_index = None, ignore_case = false))]
+    fn pages_holding(
+        &self,
+        py: Python<'_>,
+        text: Option<&str>,
+        body_index: Option<usize>,
+        ignore_case: bool,
+    ) -> PyResult<Vec<usize>> {
+        let target = match (text, body_index) {
+            (Some(text), None) => oxoffice_docx::PageTarget::Text { text, ignore_case },
+            (None, Some(index)) => oxoffice_docx::PageTarget::BodyIndex(index),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "give exactly one of text and body_index",
+                ));
+            }
+        };
+        py.detach(|| {
+            let layout = self.inner.layout_deterministic()?;
+            self.inner
+                .pages_holding(&layout, target)
+                .map(|found| found.pages.into_iter().map(|page| page - 1).collect())
+        })
+        .map_err(|error| docx_to_pyerr(py, error))
+    }
+
+    /// The zero-based pages of this document that are not drawn as the same
+    /// page of `other`, an earlier version of it: the check after an edit,
+    /// and the argument of `render_pages(pages=...)`. Pages are compared by
+    /// position, by what they draw (a text and a formatting change alike),
+    /// with the bundled fonts only. A page past the end of `other` is
+    /// changed; a change that moves the text of the following pages marks
+    /// them too. Compare `page_count` of both for a different page count.
+    fn changed_pages(&self, py: Python<'_>, other: PyRef<'_, PyDocument>) -> PyResult<Vec<usize>> {
+        let other = &other.inner;
+        py.detach(|| self.inner.changed_pages(other).map(|found| found.changed))
+            .map_err(|error| docx_to_pyerr(py, error))
+    }
+
+    /// One PNG of the zero-based `pages` (all by default) as thumbnails
+    /// numbered with their one-based page number, in a grid of `columns`
+    /// (0 chooses the number that makes them largest). `dpi` is the most
+    /// the thumbnails use; the longest side of the image stays within
+    /// `max_size` pixels, the thumbnails shrinking to fit, and a selection
+    /// too large to read, or a page that does not exist, raises
+    /// `DocxError`. Bundled fonts only; pages are zero-based, labels
+    /// one-based.
+    #[pyo3(signature = (pages = None, *, dpi = 150.0, columns = 0, max_size = 1600))]
+    fn contact_sheet<'py>(
+        &self,
+        py: Python<'py>,
+        pages: Option<Vec<usize>>,
+        dpi: f64,
+        columns: usize,
+        max_size: u32,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let options = oxoffice_docx::ContactSheetOptions {
+            dpi,
+            columns,
+            max_width: max_size,
+            max_height: max_size,
+        };
+        py.detach(|| self.inner.contact_sheet(pages.as_deref(), options))
+            .map(|sheet| PyBytes::new(py, &sheet.png))
+            .map_err(|error| docx_to_pyerr(py, error))
+    }
     /// Render `{{ path }}` tags from data; comments are left as written.
     #[pyo3(signature = (data, *, grammar_version=None))]
     fn render_template(

@@ -569,7 +569,7 @@ READS = {"Presentation.compatibility_report", "Presentation.export_html", "Prese
          "Presentation.save_html", "Presentation.save_markdown", "Presentation.save_odp", "Presentation.text_layout",
          "Presentation.validate", "Presentation.verify_signatures", "Slide.extract_media", "Shape.effective_geometry",
          "Table.cell", "ThemeColors.keys", "TextStyleList.level", "CustomProperties.get", "SlideLayoutCollection.index",
-         "SlideCollection.index", "ShapeCollection.walk"}
+         "SlideCollection.index", "ShapeCollection.walk", "Presentation.changed_slides", "Presentation.contact_sheet"}
 
 
 def mutating_surface():

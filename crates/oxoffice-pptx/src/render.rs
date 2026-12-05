@@ -326,6 +326,50 @@ impl Presentation {
         Ok((bytes, layout.diagnostics))
     }
 
+    /// The slides drawn differently from the slide in the same position of
+    /// `other`, an earlier version of this deck: the check after an edit.
+    /// Both decks are laid out whole and compared by what each slide draws
+    /// (see [`oxoffice_pdf::changed_pages`]), so a text and a formatting
+    /// change alike show; `changed` holds zero-based slide indexes, and every
+    /// slide past the end of `other` counts as changed.
+    #[cfg(feature = "render")]
+    pub fn changed_slides(
+        &self,
+        other: &Presentation,
+        font_files: &[(&str, &[u8])],
+        options: PptxRenderOptions,
+    ) -> Result<oxoffice_pdf::PageChanges> {
+        let all = |deck: &Presentation| -> Result<LayoutResult> {
+            if deck.slides.is_empty() {
+                return Ok(LayoutResult::new(Vec::new(), Vec::new(), None, Vec::new()));
+            }
+            let indices = (0..deck.slides.len()).collect::<Vec<_>>();
+            deck.render_slides_layout_with_options(&indices, font_files, options)
+        };
+        Ok(oxoffice_pdf::changed_pages(&all(other)?, &all(self)?))
+    }
+
+    /// One PNG of the zero-based `slides` (all by default) as numbered
+    /// thumbnails, each labelled with its slide number. See
+    /// [`oxoffice_pdf::ContactSheetOptions`].
+    #[cfg(feature = "render")]
+    pub fn contact_sheet(
+        &self,
+        slides: Option<&[usize]>,
+        font_files: &[(&str, &[u8])],
+        options: PptxRenderOptions,
+        sheet: oxoffice_pdf::ContactSheetOptions,
+    ) -> Result<oxoffice_pdf::ContactSheet> {
+        let all = (0..self.slides.len()).collect::<Vec<_>>();
+        let slides = slides.unwrap_or(&all);
+        if slides.is_empty() {
+            return Err(render_failure("contact sheet slide selection is empty"));
+        }
+        let layout = self.render_slides_layout_with_options(&all, font_files, options)?;
+        oxoffice_pdf::render_contact_sheet(&layout, slides, sheet)
+            .map_err(|error| render_failure(error.to_string()))
+    }
+
     /// Lays out the zero-based `slide_indices` only, as
     /// [`Self::render_with_options`] lays out every slide: page `k` of the
     /// result is slide `slide_indices[k]` (its page number is the slide's
