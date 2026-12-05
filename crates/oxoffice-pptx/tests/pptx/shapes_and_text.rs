@@ -1997,10 +1997,10 @@ fn removing_a_trigger_shape_removes_the_sequence_it_starts() {
 #[test]
 fn a_deck_that_cannot_be_opened_is_named_by_the_path_as_given() {
     let error = Presentation::open("missing/never.pptx").err().unwrap();
+    let said = error.to_string();
     assert!(
-        error
-            .to_string()
-            .contains("missing/never.pptx: No such file"),
+        said.contains("missing/never.pptx: ")
+            && (said.contains("No such file") || said.contains("cannot find")),
         "{error}"
     );
 }

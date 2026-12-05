@@ -16,7 +16,8 @@ fn a_missing_input_is_named_by_the_path_as_given() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{format}");
         assert!(
-            stderr.contains(&format!("Error: {path}: No such file or directory")),
+            stderr.contains(&format!("Error: {path}: "))
+                && (stderr.contains("No such file") || stderr.contains("cannot find")),
             "{format}: {stderr}"
         );
     }
@@ -47,13 +48,13 @@ fn an_output_that_cannot_be_written_is_named_by_the_path_as_given() {
             "docx",
             report.clone(),
             "missing/out.docx".to_owned(),
-            "No such file",
+            "not there",
         ),
         (
             "pptx",
             deck.clone(),
             "missing/out.pptx".to_owned(),
-            "No such file",
+            "not there",
         ),
     ];
     #[cfg(unix)]
@@ -89,8 +90,13 @@ fn an_output_that_cannot_be_written_is_named_by_the_path_as_given() {
             .expect("the CLI runs");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{format} {output_path}: {stderr}");
+        let said = if *reason == "not there" {
+            stderr.contains("No such file") || stderr.contains("cannot find")
+        } else {
+            stderr.contains(reason)
+        };
         assert!(
-            stderr.contains(&format!("{output_path}: {reason}")),
+            said && stderr.contains(&format!("{output_path}: ")),
             "{format} {output_path}: {stderr}"
         );
     }

@@ -435,17 +435,8 @@ impl OpcPackage {
 impl OpcPackage {
     /// Open an OPC package from a file path.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+        refuse_directory(path.as_ref())?;
         let file = std::fs::File::open(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
-        // A directory opens but does not read: name it as a missing file is.
-        if file
-            .metadata()
-            .map_err(OpcError::at(path.as_ref()))?
-            .is_dir()
-        {
-            return Err(OpcError::at(path.as_ref())(std::io::Error::other(
-                "Is a directory",
-            )));
-        }
         Self::from_reader(file)
     }
 
@@ -453,6 +444,7 @@ impl OpcPackage {
     /// that file checks. The file is read once: the bytes parsed are the
     /// bytes hashed.
     pub fn open_tracked<P: AsRef<Path>>(path: P) -> Result<(Self, Option<OpenedSource>)> {
+        refuse_directory(path.as_ref())?;
         let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let package = Self::from_reader(std::io::Cursor::new(&bytes))?;
         Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
@@ -465,6 +457,7 @@ impl OpcPackage {
         path: P,
         password: &str,
     ) -> Result<(Self, Option<OpenedSource>)> {
+        refuse_directory(path.as_ref())?;
         let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let package = Self::from_encrypted_reader(std::io::Cursor::new(&bytes), password)?;
         Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
@@ -1966,4 +1959,13 @@ fn part_name_to_rels_path(part_name: &str) -> String {
     } else {
         format!("_rels/{name}.rels")
     }
+}
+
+/// A directory given as a package, named as a missing file is, whatever the
+/// platform says on opening it (Windows: access denied).
+fn refuse_directory(path: &Path) -> Result<()> {
+    if std::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(OpcError::at(path)(std::io::Error::other("Is a directory")));
+    }
+    Ok(())
 }

@@ -6,29 +6,30 @@ use oxoffice_docx::Document;
 
 use crate::support::{corpus_files, doc_with, doc_with_body, map_in_parallel};
 
+/// Whether `message` names `path` and says it is not there, in the wording of
+/// the platform (Unix: no such file; Windows: cannot find the path or file).
+fn names_missing(message: &str, path: &str) -> bool {
+    message.contains(&format!("{path}: "))
+        && (message.contains("No such file") || message.contains("cannot find"))
+}
+
 #[test]
 fn a_file_that_cannot_be_read_or_written_is_named_by_the_path_as_given() {
     let missing = Document::open("missing/never.docx")
         .err()
         .unwrap()
         .to_string();
-    assert!(
-        missing.contains("missing/never.docx: No such file"),
-        "{missing}"
-    );
+    assert!(names_missing(&missing, "missing/never.docx"), "{missing}");
     let missing = Document::open_markdown("missing/never.md")
         .err()
         .unwrap()
         .to_string();
-    assert!(
-        missing.contains("missing/never.md: No such file"),
-        "{missing}"
-    );
+    assert!(names_missing(&missing, "missing/never.md"), "{missing}");
     let saved = doc_with(&["a"])
         .save("missing/out.docx")
         .unwrap_err()
         .to_string();
-    assert!(saved.contains("missing/out.docx: No such file"), "{saved}");
+    assert!(names_missing(&saved, "missing/out.docx"), "{saved}");
 }
 
 #[test]

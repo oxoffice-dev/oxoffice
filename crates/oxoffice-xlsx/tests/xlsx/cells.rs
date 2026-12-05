@@ -402,10 +402,10 @@ fn a_sheet_without_cells_and_a_bad_reference_are_refused() {
 #[test]
 fn a_workbook_that_cannot_be_opened_is_named_by_the_path_as_given() {
     let error = Workbook::open("missing/never.xlsx").err().unwrap();
+    let said = error.to_string();
     assert!(
-        error
-            .to_string()
-            .contains("missing/never.xlsx: No such file"),
+        said.contains("missing/never.xlsx: ")
+            && (said.contains("No such file") || said.contains("cannot find")),
         "{error}"
     );
 }

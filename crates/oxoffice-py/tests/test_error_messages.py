@@ -15,7 +15,7 @@ MISSING = [
 
 @pytest.mark.parametrize(("open_file", "error_class", "path"), MISSING)
 def test_opening_a_missing_file_names_the_path_as_given(open_file, error_class, path):
-    with pytest.raises(error_class, match=f"{path}: No such file"):
+    with pytest.raises(error_class, match=f"{path}: (No such file|The system cannot find)"):
         open_file(path)
 
 
