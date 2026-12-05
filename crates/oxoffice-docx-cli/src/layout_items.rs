@@ -128,10 +128,13 @@ fn body_item(body_index: usize, content: &BodyContent, items: &mut Vec<LayoutIte
     }
 }
 
-/// The blocks `selection` names, in document order. A body index past the
-/// body, or a path that names no paragraph or table of that control, is an
-/// error; a text found nowhere is an empty list.
+/// The blocks `selection` names, in document order. An empty text to find,
+/// a body index past the body, or a path that names no paragraph or table
+/// of that control, is an error; a text found nowhere is an empty list.
 pub(crate) fn select(body: &CT_Body, selection: &LayoutSelection) -> Result<Vec<LayoutItem>> {
+    if selection.find.as_deref() == Some("") {
+        return Err("--find needs a text: an empty one would match every paragraph".into());
+    }
     let mut items = Vec::new();
     match selection.body_index {
         Some(body_index) => {

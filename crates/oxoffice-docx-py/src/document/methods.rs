@@ -4953,6 +4953,7 @@ impl PyDocument {
         system_fonts: bool,
         bundled_fonts_only: bool,
     ) -> PyResult<Bound<'py, PyTuple>> {
+        #[derive(Clone, Copy)]
         enum Block {
             Paragraph(usize),
             Table(usize),
@@ -4966,9 +4967,25 @@ impl PyDocument {
             }
             match paragraph.validate(py)? {
                 crate::paragraph::ParagraphLocation::Body(index) => Block::Paragraph(index),
-                crate::paragraph::ParagraphLocation::Cell { .. } => {
+                crate::paragraph::ParagraphLocation::Cell { table, .. } => {
+                    // Named as `docx layout --body-index N --path I,J` names it.
+                    let named = match slf.borrow(py).inner.table_path(table).as_deref() {
+                        Some([body_index]) => format!(" at body index {body_index}"),
+                        Some([body_index, path @ ..]) => {
+                            let path = path.iter().map(usize::to_string).collect::<Vec<_>>();
+                            format!(" at body index {body_index}, path {}", path.join(","))
+                        }
+                        _ => String::new(),
+                    };
+                    return Err(PyValueError::new_err(format!(
+                        "the paragraph is in a cell of the table{named}, and a cell paragraph has no page of its own here: pass that table"
+                    )));
+                }
+                crate::paragraph::ParagraphLocation::Related(location)
+                    if location.story().kind() == oxoffice_docx::StoryKind::TableCell =>
+                {
                     return Err(PyValueError::new_err(
-                        "the paragraph is in a table cell, which has no page of its own here: pass its table",
+                        "the paragraph is in a cell of a table nested in a table cell, and a cell paragraph has no page of its own here: pass the outermost table, from doc.tables",
                     ));
                 }
                 crate::paragraph::ParagraphLocation::Related(_) => {
@@ -5015,7 +5032,10 @@ impl PyDocument {
             })
             .map_err(|error| docx_to_pyerr(py, error))?
             .ok_or_else(|| {
-                PyValueError::new_err("the table is nested in a table cell: pass its outer table")
+                PyValueError::new_err(match block {
+                    Block::Paragraph(_) => "the layout does not place this paragraph",
+                    Block::Table(_) => "the table is nested in a table cell: pass its outer table",
+                })
             })?;
         PyTuple::new(
             py,

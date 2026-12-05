@@ -812,13 +812,23 @@ def cell_para(doc, k):
     return cell(doc, k).paragraphs[0]
 
 
-# Reads whose cost grew with the body: timed as the edits are. A paragraph of a block content control or of a cell
-# reads from its direct body block alone, as a direct body paragraph does.
+def boxed_table(doc, k):
+    """The 2x2 table with "boxed k" in its first cell, alone in the block content control box_k."""
+    return last(doc.tables, lambda t: t.cell(0, 0).text == f"boxed {k}")
+
+
+# Reads whose cost grew with the body: timed as the edits are. An element of a block content control or of a cell
+# reads from its direct body block alone, as a direct body element does.
 READS_TIMED = {
     "Paragraph.xml": on_made(para, lambda doc, p: p.xml),
-    "Paragraph.xml (in a block content control)": on_made(control_para, lambda doc, p: p.xml),
-    "Run.xml (in a block content control)": on_made(control_para, lambda doc, p: p.runs[0].xml),
-    "Paragraph.xml (in a table cell)": on_made(cell_para, lambda doc, p: p.xml),
+    **{f"{kind}.xml (in a {owner})": on_made(make, lambda doc, element: element.xml) for kind, owner, make in (
+        ("Paragraph", "block content control", control_para),
+        ("Run", "block content control", lambda doc, k: control_para(doc, k).runs[0]),
+        ("Table", "block content control", boxed_table),
+        ("Cell", "block content control", lambda doc, k: boxed_table(doc, k).cell(0, 0)),
+        ("Paragraph", "table cell", cell_para),
+        ("Run", "table cell", lambda doc, k: cell_para(doc, k).runs[0]),
+    )},
     "ParagraphFormat.line_spacing (read)": on_made(path(para, "paragraph_format"), lambda doc, fmt: fmt.line_spacing),
 }
 
@@ -921,8 +931,8 @@ def measured(documents, name, expected):
 @pytest.fixture(scope="module")
 def documents(tmp_path_factory):
     folder = tmp_path_factory.mktemp("scaling")
-    return (edit_cost_docx(folder / "n.docx", N, picture_side=100, header_fields=True),
-            edit_cost_docx(folder / "large.docx", LARGE * N, picture_side=100, header_fields=True))
+    return (edit_cost_docx(folder / "n.docx", N, picture_side=100, header_fields=True, boxed_tables=True),
+            edit_cost_docx(folder / "large.docx", LARGE * N, picture_side=100, header_fields=True, boxed_tables=True))
 
 
 # Calls whose cost grows with the body, measured on a build without debug assertions: over FIXED, none over LINEAR.

@@ -86,6 +86,7 @@ fn layout_finds_a_text_and_names_a_paragraph_of_a_block_control() {
     for refused in [
         &["--body-index", "999"][..],
         &["--body-index", "1", "--path", "40"],
+        &["--find", ""],
     ] {
         let output = layout(refused);
         assert!(!output.status.success(), "{refused:?}");

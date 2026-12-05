@@ -222,7 +222,7 @@ enum Command {
         /// Only the paragraphs and tables whose text contains TEXT, each
         /// with its text and pages: direct body items and those inside a
         /// block content control at any depth (a table of contents), a
-        /// table by the text of its cells
+        /// table by the text of its cells. An empty TEXT is refused
         #[arg(long, value_name = "TEXT")]
         find: Option<String>,
         /// Only body item N (the `body_index` of `docx text --json`) and,

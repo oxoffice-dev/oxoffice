@@ -14,7 +14,8 @@ pub struct BlockPages {
     pub body_index: usize,
     /// One per page it takes, each with its physical and displayed page and
     /// its extent in points, in page order. Empty for a block that takes no
-    /// room (a paragraph an accepted deletion joins to the next).
+    /// room: a paragraph an accepted deletion joins to the next, in the body
+    /// or in a block content control.
     pub fragments: Vec<WordBodyLayoutFragment>,
 }
 
@@ -115,5 +116,17 @@ impl Document {
     pub fn table_pages(&self, layout: &WordLayoutResult, table_index: usize) -> Option<BlockPages> {
         let table = self.table(table_index)?;
         self.block_pages(layout, address(table.inner))
+    }
+
+    /// The model path of the body table `table_index` (the index of
+    /// [`Self::table`]): its body index, then the content index in each block
+    /// content control down to it, the path
+    /// [`WordLayoutResult::item_layout_fragments`] takes and `docx layout
+    /// --body-index N --path I,J` names. Returns `None` past the tables and
+    /// for a table that a control around a cell holds.
+    pub fn table_path(&self, table_index: usize) -> Option<Vec<usize>> {
+        let table = self.table(table_index)?;
+        let (body_index, route) = body_block_route(&self.document.body, address(table.inner))?;
+        Some(std::iter::once(body_index).chain(route).collect())
     }
 }

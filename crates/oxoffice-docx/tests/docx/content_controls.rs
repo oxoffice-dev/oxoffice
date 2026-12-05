@@ -3390,8 +3390,10 @@ fn a_paragraph_or_table_of_a_block_control_has_the_pages_it_takes() {
     assert_eq!(after.fragments, layout.body_layout_fragments(1).unwrap());
     assert_eq!(doc.paragraph_pages(&layout, 122), None);
     assert_eq!(doc.table_pages(&layout, 1), None);
-    // An edit after the control lays out again from where it changed: the
-    // pages of the control's paragraphs come from what was kept.
+    assert_eq!(doc.table_path(0), Some(vec![0, 120, 1]));
+    // An edit after the control lays the body out again (a body holding a
+    // block control keeps no restart record): the control's paragraphs keep
+    // their pages.
     let mut doc = doc;
     doc.paragraph_mut(121).unwrap().set_text("edited").unwrap();
     let relaid = doc.layout_deterministic().unwrap();
@@ -3402,4 +3404,31 @@ fn a_paragraph_or_table_of_a_block_control_has_the_pages_it_takes() {
             "paragraph {index}"
         );
     }
+}
+
+#[test]
+fn a_paragraph_an_accepted_deletion_joins_to_the_next_takes_no_room_in_a_block_control() {
+    // Its mark and its text are tracked deletions: accepted, it leaves
+    // nothing, as the same paragraph directly in the body.
+    let deleted = format!(
+        r#"<w:p><w:pPr><w:rPr><w:del w:id="1" {TRACKED}/></w:rPr></w:pPr>{}</w:p>"#,
+        deletion(2, "Gone")
+    );
+    let pages = |paragraphs: &str| {
+        let doc = doc_with_body(&block_control("c", paragraphs));
+        let layout = doc.layout_deterministic().unwrap();
+        let count = doc.paragraphs().len();
+        let pages = (0..count)
+            .map(|index| doc.paragraph_pages(&layout, index).unwrap().fragments)
+            .collect::<Vec<_>>();
+        (layout.body_layout_fragments(0).unwrap().to_vec(), pages)
+    };
+    let (before, after) = (text_paragraph("Before"), text_paragraph("After"));
+    let (control, paragraphs) = pages(&format!("{before}{deleted}{after}"));
+    let (plain_control, plain) = pages(&format!("{before}{after}"));
+    assert_eq!(control, plain_control);
+    assert_eq!(paragraphs, [plain[0].clone(), Vec::new(), plain[1].clone()]);
+    // The last paragraph of a control keeps its mark, as the body's last one.
+    let (_, last) = pages(&format!("{before}{deleted}"));
+    assert_eq!(last[1].len(), 1);
 }

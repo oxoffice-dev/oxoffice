@@ -755,7 +755,9 @@ struct RestartCache {
     paint: Vec<RestartPaint>,
     body: Vec<RestartBodyEntry>,
     with_provenance: bool,
-    body_fragments: Vec<crate::BodyItemFragments>,
+    /// The fragments of each direct body item. A restart record holds no
+    /// block content control, so no item has inner fragments to keep.
+    body_fragments: Vec<Vec<WordBodyLayoutFragment>>,
     raw_pages: Vec<Arc<PageFrame>>,
     raw_policies: Vec<PaintPolicies>,
     pages: Vec<Arc<PageFrame>>,

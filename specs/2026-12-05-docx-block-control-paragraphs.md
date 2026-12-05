@@ -58,8 +58,8 @@ The layout records, next to the fragments of each direct body item, one
 fragment per page for each paragraph and table of a block control. The
 paginator keys a block by its body index and its ordinal among the layout
 items of that body item (0 for the item itself), so nothing grows on the hot
-path but one small integer per block, and the restart cache keeps them with
-the item's fragments. The layout names a block by its model path: the body
+path but one small integer per block. The restart cache keeps the item's
+fragments only: a body that holds a block control is never a restart record. The layout names a block by its model path: the body
 index, then the `w:sdtContent` child index in each control down to it
 (`WordLayoutResult::item_layout_fragments`), the same indexes as the
 `path` segments of `docx text --json`.
@@ -71,12 +71,18 @@ index, then the `w:sdtContent` child index in each control down to it
 - Python: `Document.page_of(paragraph_or_table)` returns `LayoutFragment`s,
   `body_index` being the direct body item that holds it; the font options
   are those of `layout()`.
+- A paragraph of a block control whose mark is deleted or moved away joins
+  the next paragraph of that control in the accepted view, as a body
+  paragraph joins the next body paragraph: one with no accepted content takes
+  no room in the layout or the render, and has no fragment. The last
+  paragraph of a control keeps its mark, as the body's last one does.
 - CLI: `docx layout --find TEXT` lists only the paragraphs and tables whose
   text contains `TEXT` (a table by its cells), direct or in a block control
   at any depth; `--body-index N` lists body item N and, for a control, the
   blocks it holds; `--path I,J` with it names one block inside the control by
   its content indexes. Each entry carries `body_index`, `path`, `kind`,
-  `text` and `fragments`; without a filter the output is unchanged.
+  `text` and `fragments`; without a filter the output is unchanged. An
+  empty `TEXT` is refused.
 - Outline: `Document::outline` (`docx text --outline`, Python `outline`)
   gives a heading inside a block control the page of its own paragraph,
   where it gave none ([text parts](2026-12-05-docx-text-parts.md)).
@@ -87,14 +93,16 @@ index, then the `w:sdtContent` child index in each control down to it
 
 Not done: a paragraph of a table cell has no page of its own (rows are laid
 out as a whole and cells keep no block fragments). `page_of` refuses it and
-names its table, whose pages it gives.
+names its table by body index and path, as `docx layout --body-index N
+--path I,J` does (`Document::table_path`), whose pages it gives.
 
 ## Plan
 
 One pull request: reads, layout fragments, facade, CLI, Python, with the
 reads in the scaling tests (`READS_TIMED`), a Rust test comparing every new
 read with the story route, one placing the paragraphs and the table of a
-control on their pages (also after an edit that lays out again), a CLI test
+control on their pages (also after an edit that lays out again), one where
+an accepted deletion leaves a paragraph of a control no room, a CLI test
 on the Google Docs table of contents of the corpus, and a Python test.
 
 ## Links

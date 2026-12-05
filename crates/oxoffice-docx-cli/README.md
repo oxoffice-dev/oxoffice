@@ -285,10 +285,11 @@ fragment on each occupied page.
 `layout --find TEXT` lists only the paragraphs and tables whose accepted text
 contains `TEXT` (a table by the text of its cells), direct body items and those
 inside a block content control at any depth, such as the entries of a table of
-contents. `--body-index N` lists body item N and, for a block content control,
-each paragraph and table it holds; `--path I,J` with it names one of them by its
-content indexes, the `index` of each `path` segment of `text --json`. Each
-entry gives its `body_index`, `path`, `kind`, `text` and its own fragments.
+contents; an empty `TEXT` is refused. `--body-index N` lists body item N and,
+for a block content control, each paragraph and table it holds; `--path I,J`
+with it names one of them by its content indexes, the `index` of each `path`
+segment of `text --json`. Each entry gives its `body_index`, `path`, `kind`,
+`text` and its own fragments.
 
 `diff` compares the accepted-view paragraph text of every story: body
 paragraphs, the paragraphs of the body's table cells and nested tables, text

@@ -50,14 +50,16 @@ def edit_cost_pptx(path, slides, picture_side=0):
     return path
 
 
-def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=False):
+def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=False, boxed_tables=False):
     """`paragraphs` body paragraphs of 6 runs, each run with the run properties Google Docs writes on every run, and
     a 2x2 table after every 10th; with `picture_side`, every 10th paragraph also holds a random-noise PNG of that side
     in pixels (about 3 bytes a pixel), so that the package grows with the body. Two sections: the first one has a
     header, which the second one follows. The second one ends with the targets of test_docx_scaling.py, `probes` of
     each, since making one costs about as much as a timed call: paragraphs "alpha beta k" of two runs (twice as
     many), paragraphs holding a picture, paragraphs "commented k" with comment k, paragraphs with a tracked insertion
-    of id 901 + k, block content controls tagged probe_k each followed by a paragraph "spot k", a repeating section
+    of id 901 + k, block content controls tagged probe_k each followed by a paragraph "spot k" (with `boxed_tables`,
+    then block content controls tagged box_k, each holding a 2x2 table with "boxed k" in its first cell and followed by
+    a paragraph "boxed spot k"), a repeating section
     tagged rows, paragraphs holding the legacy form field bodyfieldk (with `header_fields`, `probes` more paragraphs of
     the first header hold the fields headerfieldk), 2x2 tables with "alpha k" in their first cell, and a last paragraph. Every paragraph, run and table
     row of the body carries the identifiers Word writes when it saves (saved_by_word); the header and the comments do
@@ -94,6 +96,13 @@ def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=Fal
         d.add_paragraph(f"spot {k}")._p.addprevious(parse_xml(
             f'<w:sdt {nsdecls("w")}><w:sdtPr><w:tag w:val="probe{k}"/></w:sdtPr><w:sdtContent><w:p><w:r>'
             f'<w:t>control {k}</w:t></w:r></w:p></w:sdtContent></w:sdt>'))
+    for k in range(probes if boxed_tables else 0):
+        boxed = d.add_table(rows=2, cols=2)
+        boxed.cell(0, 0).text = f"boxed {k}"
+        control = parse_xml(f'<w:sdt {nsdecls("w")}><w:sdtPr><w:tag w:val="box{k}"/></w:sdtPr><w:sdtContent/></w:sdt>')
+        boxed._tbl.addprevious(control)
+        control[1].append(boxed._tbl)
+        d.add_paragraph(f"boxed spot {k}")
     for k in range(probes):
         legacy_form_field(d.add_paragraph(), f"bodyfield{k}")
         if header_fields:

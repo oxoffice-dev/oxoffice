@@ -250,7 +250,9 @@ def test_a_paragraph_or_table_of_a_block_control_has_its_pages():
     for block in (paragraph(doc, "Inner 1"), next(t for t in doc.tables if t.cell(0, 0).text == "Boxed cell")):
         (fragment,) = doc.page_of(block)
         assert fragment.body_index in {f.body_index for f in doc.layout()} - {after[0].body_index}
-    with pytest.raises(ValueError, match="table cell"):
-        doc.page_of(paragraph(doc, "Cell"))
+    # A cell paragraph is refused with its table named as `docx layout --body-index N --path I,J` names it.
+    for text, table in (("Cell", "body index 4"), ("Boxed cell", "body index 5, path 0")):
+        with pytest.raises(ValueError, match=f"cell of the table at {table}, and"):
+            doc.page_of(paragraph(doc, text))
     with pytest.raises(TypeError, match="Paragraph or Table"):
         doc.page_of("Entry 1")

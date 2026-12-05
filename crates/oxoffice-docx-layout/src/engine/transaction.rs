@@ -579,12 +579,12 @@ impl Engine {
             let body_key = body_keys.next(content.path());
             match content {
                 // Accepting a deleted or moved-away paragraph mark joins the
-                // paragraph to the next one, so one with no accepted content
-                // leaves no block, spacing or list number behind.
+                // paragraph to the next one, in the body or in a block
+                // control, so one with no accepted content leaves no block,
+                // spacing or list number behind.
                 MainStoryLayoutItem::Paragraph(para, path)
                     if input.revision_view == RevisionView::Accepted
-                        && path.len() == 1
-                        && input.document.body.accepted_paragraph_joins_next(path[0])
+                        && input.document.body.accepted_paragraph_joins_next_at(&path)
                         && para.equations.is_empty()
                         && para.bookmark_markers.is_empty()
                         && {
@@ -1212,7 +1212,7 @@ impl Engine {
                         .enumerate()
                         .take(checkpoint.next_block_index)
                     {
-                        body_fragments[body_index].clone_from(fragments);
+                        body_fragments[body_index].item.clone_from(fragments);
                     }
                 }
                 for (key, fragment) in recorded.body_fragments.drain(..) {
@@ -1299,7 +1299,7 @@ impl Engine {
                         .skip(old_tail.next_block_index)
                     {
                         if let Some(destination) = body_fragments.get_mut(body_index) {
-                            destination.clone_from(fragments);
+                            destination.item.clone_from(fragments);
                         }
                     }
                 }
@@ -1447,7 +1447,9 @@ impl Engine {
                 *page = Arc::clone(retained);
             }
             if cache.body_fragments.len() == body_fragments.len() {
-                body_fragments.clone_from(&cache.body_fragments);
+                for (fragments, retained) in body_fragments.iter_mut().zip(&cache.body_fragments) {
+                    fragments.item.clone_from(retained);
+                }
             }
         }
         if sources.is_none() {
@@ -2090,11 +2092,22 @@ impl Engine {
                 fragments.shrink_to_fit();
             }
             body_fragments.shrink_to_fit();
+            // A body that holds a block content control is never a restart
+            // record (see `restart_record_eligible`), so the items it keeps
+            // have no inner fragments to retain.
+            debug_assert!(
+                body_fragments
+                    .iter()
+                    .all(|fragments| fragments.inner.is_empty())
+            );
             let mut candidate = RestartCache {
                 paint: producer_paints.expect("restart candidate has actual Word producers"),
                 body,
                 with_provenance: sources.is_some(),
-                body_fragments: body_fragments.clone(),
+                body_fragments: body_fragments
+                    .iter()
+                    .map(|fragments| fragments.item.clone())
+                    .collect(),
                 raw_pages: std::mem::take(raw_pages),
                 raw_policies: raw_policies
                     .take()
