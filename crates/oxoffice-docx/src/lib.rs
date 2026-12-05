@@ -26,6 +26,8 @@ mod building_block;
 mod comments;
 mod comparison;
 mod content_control;
+mod diff;
+mod diff_form;
 mod document;
 mod embedded;
 mod epub;
@@ -66,6 +68,10 @@ pub use content_control::{
     ContentControlRef, ContentControlSpec, ContentControlTypePayload, ContentControlValueOptions,
     ControlBlock, FormEdit, FormFieldAssignment, FormFieldRule, FormFieldTarget, FormFieldValue,
     FormResetValue, FormValidationIssue,
+};
+pub use diff::{
+    Diff, DiffItem, DiffOptions, DiffSummary, FormChange, NEW_DOCUMENT, OLD_DOCUMENT, TextChange,
+    diff,
 };
 pub use document::{
     AccessibilityIssue, BodyBlockMove, BodyBlocksChange, BodyContentRef, BodyItemContext,

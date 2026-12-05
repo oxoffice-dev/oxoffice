@@ -1419,7 +1419,7 @@ class Document:
         """The zero-based pages that hold a text or a body item, ascending, bundled fonts: the argument of `render_pages(pages=...)`."""
         ...
     def changed_pages(self, other: Document) -> list[int]:
-        """The zero-based pages not drawn as the page of the same position of `other`, an earlier version (bundled fonts): the check after an edit."""
+        """The zero-based pages not drawn as the page of the same position of `other`, an earlier version (bundled fonts): the check after an edit; pages are zero-based."""
         ...
     def contact_sheet(self, pages: _Sequence[int] | None = None, *, dpi: float = 150.0, columns: int = 0, max_size: int = 1600) -> bytes:
         """One PNG of the zero-based `pages` (all by default) as thumbnails numbered by page, within `max_size` pixels (bundled fonts)."""
@@ -2874,6 +2874,7 @@ class ValidationReport:
 
 def validate_bytes(data: bytes) -> ValidationReport: ...
 def validate_file(path: _Path) -> ValidationReport: ...
+def diff_json(old: object, new: object, form: bool = False) -> str: ...
 
 @_final
 class CustomFileTime:

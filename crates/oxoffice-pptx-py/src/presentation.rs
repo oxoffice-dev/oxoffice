@@ -1528,7 +1528,7 @@ impl PyPresentation {
     /// Slides are compared by position, by what they draw (a text and a
     /// formatting change alike), with the bundled fonts only; a slide past
     /// the end of `other` is changed. Compare `len` of both for a different
-    /// slide count.
+    /// slide count. Slides are zero-based here, one-based in the CLI.
     fn changed_slides(
         &self,
         py: Python<'_>,
@@ -1547,8 +1547,10 @@ impl PyPresentation {
     /// numbered with their one-based slide number, in a grid of `columns`
     /// (0 chooses the number that makes them largest). `dpi` is the most
     /// the thumbnails use; the longest side of the image stays within
-    /// `max_size` pixels, the thumbnails shrinking to fit. Bundled fonts
-    /// only.
+    /// `max_size` pixels, the thumbnails shrinking to fit; a selection too
+    /// large to read raises the presentation error. Bundled fonts only (the
+    /// CLI uses system fonts unless `--bundled-fonts-only`); slides are
+    /// zero-based, labels one-based.
     #[pyo3(signature = (slides = None, *, dpi = 150.0, columns = 0, max_size = 1600))]
     fn contact_sheet<'py>(
         &self,

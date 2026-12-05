@@ -182,7 +182,10 @@ pub fn render_contact_sheet(
     let scale = scale_for(columns);
     // Under about a 15-pixel thumbnail nothing can be read: ask for fewer pages.
     if !scale.is_finite() || scale * max_width < 15.0 {
-        return Err(RasterError::InvalidDimensions);
+        return Err(RasterError::ContactSheetTooSmall {
+            pages: count,
+            max_size: options.max_width.min(options.max_height),
+        });
     }
     let cell_width = (max_width * scale).ceil();
     let cell_height = (max_height * scale).ceil() + LABEL_HEIGHT;
@@ -225,7 +228,7 @@ pub fn render_contact_sheet(
                 sheet.fill_rect(rect, &dark, Transform::identity(), None);
             }
         }
-        let label = (index + 1).to_string();
+        let label = label_text(index);
         let label_width = (label.len() as u32 * 6 - 1) * DIGIT_SCALE;
         let label_x = x as f32 + (tw - label_width as f32) / 2.0;
         draw_number(&mut sheet, &label, label_x.max(0.0), fy + th + 5.0, &dark);
@@ -241,6 +244,11 @@ pub fn render_contact_sheet(
         rows,
         shrunk: scale < wanted,
     })
+}
+
+/// The label of a zero-based page: its one-based number.
+fn label_text(index: usize) -> String {
+    (index + 1).to_string()
 }
 
 /// 5x7 digits, one row a byte, the five low bits from the left.
@@ -276,5 +284,18 @@ fn draw_number(sheet: &mut Pixmap, text: &str, x: f32, y: f32, paint: &Paint) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_are_one_based_page_numbers() {
+        assert_eq!(
+            [0, 8, 11, 122].map(label_text),
+            ["1", "9", "12", "123"].map(String::from)
+        );
     }
 }

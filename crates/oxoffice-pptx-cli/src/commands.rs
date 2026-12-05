@@ -960,7 +960,16 @@ pub fn render(
                 list(&changes.changed)
             )
         });
+        if changes.old_page_count > changes.page_count {
+            let removed = (changes.page_count..changes.old_page_count).collect::<Vec<_>>();
+            notes.push(format!(
+                "{} slide(s) of the other version are removed: {}",
+                removed.len(),
+                list(&removed)
+            ));
+        }
         let mut record = json!({
+            "removed": (changes.page_count..changes.old_page_count).map(|s| s + 1).collect::<Vec<_>>(),
             "mode": "changed-from", "from": from.display().to_string(),
             "slide_count": changes.page_count, "from_slide_count": changes.old_page_count,
             "changed": changes.changed.iter().map(|s| s + 1).collect::<Vec<_>>(),

@@ -34,6 +34,13 @@ fn document(name: &str, middle: &str) -> PathBuf {
     path
 }
 
+fn out_dir(file: &Path) -> PathBuf {
+    scratch().join(format!(
+        "out-{}",
+        file.file_stem().unwrap().to_string_lossy()
+    ))
+}
+
 /// Runs `oxoffice <format> render <file> <args> --json` into a fresh folder,
 /// returns the record and the files written.
 fn render(format: &str, file: &Path, args: &[&str]) -> (Value, Vec<String>) {
@@ -157,6 +164,11 @@ fn pptx_render_draws_only_the_slides_that_differ_from_another_version() {
     let changed = pages(&record, "changed");
     assert_eq!(changed.len(), 1, "{record}");
     assert_eq!(files, [format!("edited_slide{}.png", changed[0])]);
+    // The image written is the changed slide's own.
+    let name = &files[0];
+    let drawn = fs::read(out_dir(&edited).join(name)).unwrap();
+    render("pptx", &edited, &["--slide", &changed[0].to_string()]);
+    assert_eq!(drawn, fs::read(out_dir(&edited).join(name)).unwrap());
     let (same, files) = render("pptx", &deck, &["--changed-from", deck.to_str().unwrap()]);
     assert!(pages(&same, "changed").is_empty() && files.is_empty());
 }

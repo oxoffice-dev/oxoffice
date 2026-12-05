@@ -314,8 +314,19 @@ equal.
 
 `diff --json` writes a schema-1 record with the counts, each difference with
 its story kind, locations, and texts, and the stories not compared.
-`--exit-code` exits with 1 when the compared text differs and 2 on an
-error or an unreadable story, as `diff` and `cmp` do. An unreadable story
+`diff --form` also compares, where the text did not change, the resolved run
+formatting (bold, italic, underline, strike, highlight, colour, size, font,
+superscript and subscript, caps, hidden and more), the paragraph style,
+numbering (format, text and level), alignment, indentation and spacing, style
+and direct formatting merged, never by the ids a file uses. A run change is
+printed on the characters of the paragraph, from zero, end excluded, adjacent
+characters with the same change as one range: `[12] chars 4-10  bold false ->
+true`; a paragraph's own change as `[12] paragraph  style "Normal" -> "heading
+1"`. `--json` adds `form_changes` and a `form` list; `--exit-code` counts them
+only under `--form`.
+
+`--exit-code` exits with 1 when the compared text (and, under `--form`, the
+form) differs and 2 on an error or an unreadable story, as `diff` and `cmp` do. An unreadable story
 remains in `not_compared` even when another story differs. Without
 `--exit-code`, `diff` exits with 0 after printing a partial comparison.
 

@@ -541,9 +541,14 @@ impl PyDocument {
     /// `render_pages(pages=...)`, so a render of the pages around a text
     /// needs no page computed first. Pages are those of the layout with
     /// the bundled fonts only (the same on every machine, as `page_count`
-    /// with `bundled_fonts_only`). A block content control holds all the
-    /// pages it spans. Exactly one of `text` and `body_index`; a body index
-    /// past the body raises `ValueError`, a text found nowhere gives `[]`.
+    /// with `bundled_fonts_only`), which can differ from the pages of the
+    /// CLI (one-based, system fonts unless `--bundled-fonts-only`). Only the
+    /// body is searched, not headers, footers, text boxes or notes. In a
+    /// table a text gives the pages its matching cells start on, a body
+    /// index every page of the table; a block content control holds all the
+    /// pages it spans. Exactly one of `text` and `body_index` (else
+    /// `ValueError`); a body index past the body raises `DocxError`, a text
+    /// found nowhere in the body gives `[]`.
     #[pyo3(signature = (text = None, *, body_index = None, ignore_case = false))]
     fn pages_holding(
         &self,
@@ -588,7 +593,9 @@ impl PyDocument {
     /// (0 chooses the number that makes them largest). `dpi` is the most
     /// the thumbnails use; the longest side of the image stays within
     /// `max_size` pixels, the thumbnails shrinking to fit, and a selection
-    /// too large to read raises `ValueError`. Bundled fonts only.
+    /// too large to read, or a page that does not exist, raises
+    /// `DocxError`. Bundled fonts only; pages are zero-based, labels
+    /// one-based.
     #[pyo3(signature = (pages = None, *, dpi = 150.0, columns = 0, max_size = 1600))]
     fn contact_sheet<'py>(
         &self,

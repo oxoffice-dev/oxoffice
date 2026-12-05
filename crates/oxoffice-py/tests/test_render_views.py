@@ -27,15 +27,17 @@ def test_pages_holding_feeds_render_pages_and_changed_pages_names_the_edit():
     assert len(before.render_pages(pages=pages, dpi=20, bundled_fonts_only=True)) == len(pages)
     with pytest.raises(ValueError):
         before.pages_holding()
-    with pytest.raises(Exception, match="past the body"):
+    with pytest.raises(oxdocx.DocxError, match="past the body"):
         before.pages_holding(body_index=999)
 
 
 def test_contact_sheet_is_one_png_within_max_size():
     width, height = png_size(make().contact_sheet(dpi=30, max_size=700))
     assert 0 < width <= 700 and 0 < height <= 700
-    with pytest.raises(Exception):
+    with pytest.raises(oxdocx.DocxError, match="out of range"):
         make().contact_sheet([999])
+    with pytest.raises(oxdocx.DocxError, match="select fewer pages"):
+        make().contact_sheet(max_size=20)
 
 
 def deck(text):

@@ -144,3 +144,34 @@ fn a_contact_sheet_stays_within_its_size_cap_and_refuses_what_it_cannot_read() {
             .is_err()
     );
 }
+
+#[test]
+fn a_text_in_a_table_names_the_page_of_its_cell_not_every_page_of_the_table() {
+    let rows = (0..200)
+        .map(|row| {
+            let text = if row == 199 {
+                "LASTROW".to_owned()
+            } else {
+                format!("row {row}")
+            };
+            format!(
+                "<w:tr><w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>\
+                 <w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr>"
+            )
+        })
+        .collect::<String>();
+    let table = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>{rows}</w:tbl>"#
+    );
+    let doc = crate::support::doc_with_body(&format!(
+        "<w:p><w:r><w:t>before</w:t></w:r></w:p>{table}<w:p><w:r><w:t>after</w:t></w:r></w:p>"
+    ));
+    let whole = pages_of(&doc, PageTarget::BodyIndex(1));
+    assert!(whole.len() >= 3, "{whole:?}");
+    let text = |text| PageTarget::Text {
+        text,
+        ignore_case: false,
+    };
+    assert_eq!(pages_of(&doc, text("LASTROW")), [*whole.last().unwrap()]);
+    assert_eq!(pages_of(&doc, text("row 0")), [whole[0]]);
+}

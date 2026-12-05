@@ -37,6 +37,10 @@ impl Document {
     /// control is as long as its content, so its pages are every page it
     /// spans, which is more than the pages of one paragraph inside it.
     ///
+    /// A table gives, for a text, the pages its matching cell paragraphs
+    /// start on; for a body index, every page of the table. Only the body
+    /// is searched, not headers, footers, text boxes or notes.
+    ///
     /// A body index past the end of the body is refused; a text found
     /// nowhere gives no body index and no page. An item that takes no room
     /// (preserved XML) has no page.
@@ -64,12 +68,48 @@ impl Document {
                 .matches
             }
         };
-        let mut pages = body_indexes
-            .iter()
-            .filter_map(|&index| layout.body_layout_fragments(index))
-            .flatten()
-            .map(|fragment| fragment.physical_page)
-            .collect::<Vec<_>>();
+        let kinds = self
+            .body_lines()
+            .into_iter()
+            .map(|line| (line.body_index, line.kind))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut pages = Vec::new();
+        for &index in &body_indexes {
+            // A table is split by rows over the pages: for a text, the page
+            // each matching cell paragraph starts on, not every page of the
+            // table. A paragraph that starts on one page and runs on to the
+            // next gives its first page.
+            if let PageTarget::Text { text, ignore_case } = target
+                && kinds.get(&index) == Some(&BodyLineKind::Table)
+                && layout.navigation_failure().is_none()
+            {
+                let needle = if ignore_case {
+                    text.to_lowercase()
+                } else {
+                    text.to_owned()
+                };
+                let cells = layout
+                    .paragraph_navigation()
+                    .filter(|(_, path, _, paragraph, _, _, _)| {
+                        path.story == oxoffice_docx_layout::WordStory::Document
+                            && path.children.first() == Some(&index)
+                            && if ignore_case {
+                                paragraph.to_lowercase().contains(&needle)
+                            } else {
+                                paragraph.contains(&needle)
+                            }
+                    })
+                    .filter_map(|(_, _, _, _, _, _, page)| page)
+                    .collect::<Vec<_>>();
+                if !cells.is_empty() {
+                    pages.extend(cells);
+                    continue;
+                }
+            }
+            if let Some(fragments) = layout.body_layout_fragments(index) {
+                pages.extend(fragments.iter().map(|fragment| fragment.physical_page));
+            }
+        }
         pages.sort_unstable();
         pages.dedup();
         Ok(PagesHolding {

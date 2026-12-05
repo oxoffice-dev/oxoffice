@@ -285,6 +285,15 @@ enum Command {
     /// that cannot be read is named as not compared. Comments pair by author
     /// and text, then by author and anchor text, not by their order in the
     /// file, so comments a producer only reordered show no difference.
+    ///
+    /// `--form` also compares, where the text did not change, the resolved
+    /// run formatting (bold, italic, underline, strike, highlight, colour,
+    /// size, font, superscript and subscript, caps, hidden and more), the
+    /// paragraph style, numbering (format, text, level), alignment,
+    /// indentation and spacing. A run change prints on character ranges of the
+    /// paragraph text (`[12] chars 4-10  bold false -> true`, from zero, end
+    /// excluded); `--json` adds a `form` list and `form_changes`, and
+    /// `--exit-code` counts them.
     Diff {
         /// First DOCX file
         file_a: PathBuf,
@@ -293,6 +302,9 @@ enum Command {
         /// Output the differences as schema-1 JSON
         #[arg(long)]
         json: bool,
+        /// Also compare the form where the text did not change
+        #[arg(long)]
+        form: bool,
         /// Exit with 1 when the files differ and 2 on an error, as `diff` does
         #[arg(long)]
         exit_code: bool,
@@ -425,15 +437,18 @@ enum Command {
         /// Preserve unpainted PNG pixels as transparent
         #[arg(long)]
         transparent: bool,
-        /// Render only the pages that hold this text (every match, see
-        /// --max-pages)
+        /// Render only the pages that hold this text in the body (not in
+        /// headers, footers, text boxes or notes): every match, see
+        /// --max-pages; in a table the pages of the matching cells. Page
+        /// numbers are one-based and those of this render (system fonts
+        /// unless --bundled-fonts-only)
         #[arg(long, conflicts_with_all = ["page", "pages", "body_index", "changed_from"])]
         around: Option<String>,
         /// Match --around without regard to case
         #[arg(long, short = 'i', requires = "around")]
         ignore_case: bool,
         /// Render only the pages that hold this body item (the index
-        /// `layout` and `text --numbered` give)
+        /// `layout` and `text --numbered` give; every page of a table)
         #[arg(long, conflicts_with_all = ["page", "pages", "changed_from"])]
         body_index: Option<usize>,
         /// Render only the pages that differ from this other version of the
@@ -1131,8 +1146,9 @@ pub fn run(cli: Cli) {
             file_a,
             file_b,
             json,
+            form,
             exit_code: _,
-        } => commands::diff(&file_a, &file_b, json, &mut diff_status),
+        } => commands::diff(&file_a, &file_b, json, form, &mut diff_status),
         Command::Replace {
             file,
             placeholder,

@@ -57,7 +57,7 @@ impl Document {
         )
     }
 
-    fn effective_numbering_level(&self, num_id: u32, level: u32) -> Option<&CT_Lvl> {
+    pub(crate) fn effective_numbering_level(&self, num_id: u32, level: u32) -> Option<&CT_Lvl> {
         if num_id == 0 {
             return None;
         }
