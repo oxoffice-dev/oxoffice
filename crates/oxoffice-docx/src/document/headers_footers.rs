@@ -852,15 +852,17 @@ impl Document {
                 "watermark image writer shape is unsupported".into(),
             ));
         };
-        let tag_end = blip_at + open.len();
-        if drawing[tag_end..].starts_with("/>") {
-            drawing.replace_range(tag_end..tag_end + 2, &format!(">{effect}</a:blip>"));
-        } else if drawing[tag_end..].starts_with('>') {
-            drawing.insert_str(tag_end + 1, &effect);
+        let shape_error = || Error::Other("watermark image writer shape is unsupported".into());
+        let tag = oxoffice_core::xml_element::start_tag(&drawing[blip_at..])
+            .map_err(|_| shape_error())?;
+        if tag.self_closing {
+            let (rest, _) =
+                oxoffice_core::xml_element::replace_content(&drawing[blip_at..], &effect)
+                    .map_err(|_| shape_error())?;
+            drawing.truncate(blip_at);
+            drawing.push_str(&rest);
         } else {
-            return Err(Error::Other(
-                "watermark image writer shape is unsupported".into(),
-            ));
+            drawing.insert_str(blip_at + tag.range.end, &effect);
         }
         let rotation = (options.rotation_degrees.rem_euclid(360.0) * 60_000.0).round() as i32;
         drawing = drawing.replacen("<a:xfrm>", &format!("<a:xfrm rot=\"{rotation}\">"), 1);

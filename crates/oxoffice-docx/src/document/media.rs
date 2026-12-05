@@ -1282,20 +1282,37 @@ fn word_chart_references(xml: &[u8]) -> Result<Vec<WordChartReference>> {
     }
 }
 
+/// The `a:blip` elements of `xml`, as the byte range of each whole element.
+fn blip_ranges(xml: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for (start, _) in xml.match_indices("<a:blip") {
+        if ranges.last().is_some_and(|last| start < last.end) {
+            continue;
+        }
+        if let Ok(span) = oxoffice_core::xml_element::element_span(&xml[start..])
+            && span.name == "a:blip"
+        {
+            let range = span.range();
+            ranges.push(start + range.start..start + range.end);
+        }
+    }
+    ranges
+}
+
 /// The relationships of the `svgBlip` extensions of the blips of `xml` whose
 /// `r:embed` is `rel_id`.
 fn svg_relationships_of_blip(xml: &str, rel_id: &str) -> Vec<String> {
     let needle = format!("embed=\"{rel_id}\"");
     let mut found = Vec::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find("<a:blip ") {
-        rest = &rest[start..];
-        let end = rest.find("</a:blip>").map_or(rest.len(), |end| end + 9);
-        let blip = &rest[..end];
-        let opening = &blip[..blip.find('>').unwrap_or(blip.len())];
-        if opening.contains(&needle)
-            && let Some(at) = blip.find("svgBlip")
-        {
+    for range in blip_ranges(xml) {
+        let blip = &xml[range];
+        let Ok(span) = oxoffice_core::xml_element::element_span(blip) else {
+            continue;
+        };
+        if !blip[span.start_tag.clone()].contains(&needle) {
+            continue;
+        }
+        if let Some(at) = blip.find("svgBlip") {
             let tag = &blip[at..blip.len().min(at + blip[at..].find('>').unwrap_or(0))];
             if let Some(embed) = tag.find(":embed=\"") {
                 let value = &tag[embed + 8..];
@@ -1304,7 +1321,6 @@ fn svg_relationships_of_blip(xml: &str, rel_id: &str) -> Vec<String> {
                 }
             }
         }
-        rest = &rest[end.max(1)..];
     }
     found.sort();
     found.dedup();
@@ -1314,6 +1330,7 @@ fn svg_relationships_of_blip(xml: &str, rel_id: &str) -> Vec<String> {
 /// `xml` with an `svgBlip` extension for relationship `svg` in each
 /// `a:blip` that embeds `rel_id`.
 fn add_svg_blip(xml: &str, rel_id: &str, svg: &str) -> String {
+    use oxoffice_core::xml_element::{element_span, replace_content};
     let extension = format!(
         "<a:ext uri=\"{}\"><asvg:svgBlip xmlns:asvg=\"{}\" r:embed=\"{svg}\"/></a:ext>",
         oxoffice_drawing::fill::SVG_BLIP_URI,
@@ -1321,39 +1338,40 @@ fn add_svg_blip(xml: &str, rel_id: &str, svg: &str) -> String {
     );
     let open = format!("<a:blip r:embed=\"{rel_id}\"");
     let mut output = String::new();
-    let mut rest = xml;
-    while let Some(at) = rest.find(&open) {
-        let after = at + open.len();
-        output.push_str(&rest[..after]);
-        rest = &rest[after..];
-        let Some(tag_end) = rest.find('>') else {
-            break;
+    let mut last = 0;
+    for range in blip_ranges(xml) {
+        let blip = &xml[range.clone()];
+        let Ok(span) = element_span(blip) else {
+            continue;
         };
-        if rest[..tag_end].ends_with('/') {
-            output.push_str(&rest[..tag_end - 1]);
-            output.push_str(&format!("><a:extLst>{extension}</a:extLst></a:blip>"));
-            rest = &rest[tag_end + 1..];
-        } else {
-            output.push_str(&rest[..=tag_end]);
-            rest = &rest[tag_end + 1..];
-            let close = rest.find("</a:blip>").unwrap_or(rest.len());
-            if let Some(list) = rest[..close].find("<a:extLst>") {
-                let list = list + "<a:extLst>".len();
-                output.push_str(&rest[..list]);
-                output.push_str(&extension);
-                rest = &rest[list..];
-            } else {
-                output.push_str(&format!("<a:extLst>{extension}</a:extLst>"));
-            }
+        if !blip.starts_with(&open) {
+            continue;
         }
+        let content = &blip[span.content.clone()];
+        // An existing extension list takes the extension first; otherwise the
+        // blip gets one.
+        let new_content = match content.find("<a:extLst>") {
+            Some(list) => {
+                let at = list + "<a:extLst>".len();
+                format!("{}{extension}{}", &content[..at], &content[at..])
+            }
+            None => format!("{content}<a:extLst>{extension}</a:extLst>"),
+        };
+        let Ok((changed, _)) = replace_content(blip, &new_content) else {
+            continue;
+        };
+        output.push_str(&xml[last..range.start]);
+        output.push_str(&changed);
+        last = range.end;
     }
-    output.push_str(rest);
+    output.push_str(&xml[last..]);
     output
 }
 
 /// `xml` without the `svgBlip` extension of relationship `svg`, and without
 /// the extension list it leaves empty.
 fn drop_svg_blip(xml: &str, svg: &str) -> String {
+    use oxoffice_core::xml_element::{element_span, find_element};
     let needle = format!("embed=\"{svg}\"");
     let mut output = xml.to_owned();
     while let Some(at) = output
@@ -1368,14 +1386,15 @@ fn drop_svg_blip(xml: &str, svg: &str) -> String {
         let Some(ext_start) = output[..at].rfind("<a:ext ") else {
             break;
         };
-        let Some(ext_end) = output[at..].find("</a:ext>").map(|end| at + end + 8) else {
+        let Ok(ext) = element_span(&output[ext_start..]) else {
             break;
         };
-        output.replace_range(ext_start..ext_end, "");
-        for empty in ["<a:extLst></a:extLst>", "<a:extLst/>"] {
-            if let Some(list) = output.find(empty) {
-                output.replace_range(list..list + empty.len(), "");
-            }
+        let range = ext.range();
+        output.replace_range(ext_start + range.start..ext_start + range.end, "");
+        if let Ok(Some(list)) = find_element(&output, "a:extLst")
+            && output[list.content.clone()].trim().is_empty()
+        {
+            output.replace_range(list.range(), "");
         }
     }
     output

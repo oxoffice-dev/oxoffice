@@ -222,6 +222,7 @@ fn png_jpeg_and_gif_pictures_keep_their_bytes_and_content_type() {
 #[test]
 fn every_editors_deck_takes_an_image_with_both_sides_given_and_refuses_other_bytes() {
     let size = Some(Emu(INCH));
+    #[cfg(feature = "svg")]
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
     for name in [
         "powerpoint/deck.pptx",
@@ -259,6 +260,7 @@ fn every_editors_deck_takes_an_image_with_both_sides_given_and_refuses_other_byt
             size,
         )
         .unwrap();
+        #[cfg(feature = "svg")]
         prs.add_picture(1, svg, "logo.svg", Emu(0), Emu(0), size, size)
             .unwrap();
         let prs = reopen(&prs);
@@ -345,6 +347,7 @@ fn an_odp_picture_a_deck_cannot_hold_is_dropped_with_a_diagnostic() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_picture_on_a_layout_reads_back_and_takes_a_new_image_there() {
     let logo = png(10, 4, [250, 120, 0]);
     let mut prs = blank_deck(1);
@@ -407,6 +410,7 @@ fn svg_picture_deck(fallback: &[u8]) -> Presentation {
 }
 
 /// The messages of a PDF render of `prs` that say content was left out.
+#[cfg(feature = "render")]
 fn left_out(prs: &Presentation) -> (Vec<u8>, Vec<String>) {
     let options = oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true);
     let (pdf, notes) = prs.to_pdf_with_diagnostics(&[], options).unwrap();
@@ -419,10 +423,12 @@ fn left_out(prs: &Presentation) -> (Vec<u8>, Vec<String>) {
 }
 
 /// The package of `prs`, opened for the tests that rewrite a part by hand.
+#[cfg(feature = "render")]
 fn package_of(prs: &Presentation) -> OpcPackage {
     OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap()
 }
 
+#[cfg(feature = "render")]
 fn deck_of(package: &OpcPackage) -> Presentation {
     let mut bytes = Cursor::new(Vec::new());
     package.write_to(&mut bytes).unwrap();
@@ -430,6 +436,7 @@ fn deck_of(package: &OpcPackage) -> Presentation {
 }
 
 #[test]
+#[cfg(feature = "svg")]
 fn an_svg_picture_takes_its_size_from_the_svg_when_none_is_given() {
     // (width, height, shown at)
     let cases = [
@@ -455,6 +462,7 @@ fn an_svg_picture_takes_its_size_from_the_svg_when_none_is_given() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn an_added_svg_is_written_as_powerpoint_writes_it_and_renders_without_a_note() {
     let mut prs = blank_deck(1);
     prs.add_picture(
@@ -491,6 +499,7 @@ fn an_added_svg_is_written_as_powerpoint_writes_it_and_renders_without_a_note() 
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
     // PowerPoint for Mac inserts an SVG with no `r:embed` on `a:blip`.
     let mut package = package_of(&svg_picture_deck(&png(2, 2, [255, 0, 0])));
@@ -508,6 +517,7 @@ fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_picture_the_render_leaves_out_is_named_with_its_slide_and_why() {
     let mut prs = blank_deck(2);
     prs.add_picture(
@@ -528,6 +538,7 @@ fn a_picture_the_render_leaves_out_is_named_with_its_slide_and_why() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_png_over_the_decode_limit_is_drawn_at_the_size_it_is_shown_in_both_outputs() {
     // 4100 x 4100 RGBA is 64.1 MiB decoded, just over the limit; the picture
     // is one inch square: red on its left half, blue on its right.
@@ -600,6 +611,7 @@ fn an_svg_picture_saved_by_powerpoint_reads_as_its_png_and_keeps_its_svg() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn replacing_the_image_of_an_svg_picture_replaces_the_svg_too() {
     let blue = png(2, 2, [0, 0, 255]);
     let new_svg: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="blue"/></svg>"#;
