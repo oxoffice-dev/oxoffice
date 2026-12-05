@@ -177,7 +177,7 @@ pub(super) fn paint_flowed_table_row(
     table: &TableView<'_>,
     row: &TableRow,
     semantics: Option<&RowSemantics>,
-    body_index: Option<usize>,
+    body_index: Option<BodyKey>,
     draw_top_border: bool,
     draw_bottom_border: bool,
 ) {
@@ -213,7 +213,7 @@ pub(super) fn repeat_table_headers(
     pager: &mut Pager<'_>,
     table: &TableView<'_>,
     before_row: usize,
-    body_index: Option<usize>,
+    body_index: Option<BodyKey>,
 ) {
     for &header_index in &table.header_row_indices {
         if header_index < before_row {

@@ -103,8 +103,8 @@ pub struct OutlineEntry {
     /// The accepted-view text, without any list number.
     pub text: String,
     /// The one-based physical page the heading starts on, when a layout was
-    /// asked for and the heading takes room on a page. `None` for a heading
-    /// inside a block content control, whose page is not known yet.
+    /// asked for and the heading takes room on a page; inside a block content
+    /// control, the page of the heading's own paragraph.
     pub page: Option<usize>,
     /// The page number shown there, after section restarts.
     pub displayed_page: Option<usize>,
@@ -194,8 +194,9 @@ impl Document {
     }
 
     /// The headings of the body, in order, with their body index, level and
-    /// style, and no page.
-    fn heading_entries(&self) -> Vec<(OutlineEntry, bool)> {
+    /// style, and no page; with, for a heading inside a block content
+    /// control, the address of its paragraph.
+    fn heading_entries(&self) -> Vec<(OutlineEntry, Option<*const u8>)> {
         let mut entries = Vec::new();
         for (index, content) in self.document.body.content.iter().enumerate() {
             let paragraphs = match content {
@@ -205,6 +206,8 @@ impl Document {
             };
             let in_control = matches!(content, BodyContent::ContentControl(_));
             for paragraph in paragraphs {
+                let in_control =
+                    in_control.then(|| super::nested_element_routes::address(paragraph));
                 if let Some(level) = self.detect_heading_level_for_toc(paragraph) {
                     entries.push((
                         OutlineEntry {
@@ -389,8 +392,9 @@ impl Document {
     /// text contains a search (`context` is not used). `pages` lays the
     /// document out (deterministic bundled fonts, as [`Self::page_count`]
     /// and `inspect` do, the layout cache shared) and reads the first
-    /// fragment of each heading's body index (no page for a heading inside a
-    /// block content control); without it, no layout is made.
+    /// fragment of each heading's body index, or, inside a block content
+    /// control, of the heading's own paragraph ([`Self::paragraph_pages`]);
+    /// without it, no layout is made.
     pub fn outline(&self, select: &TextSelect<'_>, pages: bool) -> Result<Vec<OutlineEntry>> {
         let mut entries = self.heading_entries();
         if !select.is_all() {
@@ -427,14 +431,17 @@ impl Document {
         if pages && !entries.is_empty() {
             let layout = self.layout_deterministic()?;
             for (entry, in_control) in &mut entries {
-                // A block control spans pages and its first fragment is not
-                // its heading's: no page rather than a wrong one.
-                if *in_control {
-                    continue;
-                }
-                let fragment = layout
-                    .body_layout_fragments(entry.body_index)
-                    .and_then(|fragments| fragments.first());
+                // A block control spans pages: its heading has the fragments
+                // of its own paragraph, not the control's first one.
+                let fragment = match in_control {
+                    Some(paragraph) => self
+                        .block_pages(&layout, *paragraph)
+                        .and_then(|pages| pages.fragments.first().copied()),
+                    None => layout
+                        .body_layout_fragments(entry.body_index)
+                        .and_then(|fragments| fragments.first())
+                        .copied(),
+                };
                 entry.page = fragment.map(|fragment| fragment.physical_page);
                 entry.displayed_page = fragment.map(|fragment| fragment.displayed_page);
             }

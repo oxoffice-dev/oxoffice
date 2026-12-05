@@ -25,11 +25,11 @@ use oxoffice_docx_oxml::text::{
 };
 
 use crate::block::{
-    self, CellBlockSemantics, FieldPaintOwner, LayoutBlock, LayoutBlockLike, PaintPolicies,
-    PaintedElements, ParagraphBlock, ParagraphSemantics, SharedLayoutBlock, TableSemantics,
-    WordAnchorPaint, WordAnnotationKind, WordAnnotationRecipe, WordAnnotationRootKind,
-    WordAnnotationStyle, WordFieldOccurrence, WordInputAnnotation, WordLegacyCache,
-    WordLegacyProducer, WordParagraphPaint,
+    self, BodyKey, CellBlockSemantics, FieldPaintOwner, LayoutBlock, LayoutBlockLike,
+    PaintPolicies, PaintedElements, ParagraphBlock, ParagraphSemantics, SharedLayoutBlock,
+    TableSemantics, WordAnchorPaint, WordAnnotationKind, WordAnnotationRecipe,
+    WordAnnotationRootKind, WordAnnotationStyle, WordFieldOccurrence, WordInputAnnotation,
+    WordLegacyCache, WordLegacyProducer, WordParagraphPaint,
 };
 use crate::convert;
 use crate::input::{
@@ -205,6 +205,54 @@ pub(crate) enum RawOrder {
 pub(crate) enum MainStoryLayoutItem<'a> {
     Paragraph(&'a CT_P, Vec<usize>),
     Table(&'a CT_Tbl, Vec<usize>),
+}
+
+impl MainStoryLayoutItem<'_> {
+    /// The model path: the direct body index, then the content index in
+    /// each block content control down to the item.
+    pub(crate) fn path(&self) -> &[usize] {
+        match self {
+            Self::Paragraph(_, path) | Self::Table(_, path) => path,
+        }
+    }
+}
+
+/// The [`BodyKey`] of each main-story layout item, in layout order: a direct
+/// item takes ordinal 0, the paragraphs and tables of a block content control
+/// count from 1 in that control's body item.
+#[derive(Default)]
+pub(crate) struct BodyKeys {
+    last: Option<BodyKey>,
+}
+
+impl BodyKeys {
+    pub(crate) fn next(&mut self, path: &[usize]) -> BodyKey {
+        let index = path[0];
+        let inner = match self.last {
+            _ if path.len() == 1 => 0,
+            Some(last) if last.index == index => last.inner + 1,
+            _ => 1,
+        };
+        let key = BodyKey { index, inner };
+        self.last = Some(key);
+        key
+    }
+}
+
+/// The ordinal [`BodyKeys`] gives the paragraph or table at a model path of a
+/// block content control in the body, at the cost of that control's items.
+pub(crate) fn body_control_item_ordinal(body: &CT_Body, path: &[usize]) -> Option<u32> {
+    let (&body_index, _) = path.split_first()?;
+    if path.len() < 2 {
+        return None;
+    }
+    let BodyContent::ContentControl(control) = body.content.get(body_index)? else {
+        return None;
+    };
+    let mut items = Vec::new();
+    collect_body_control_layout_items(control, &[body_index], &mut items);
+    let position = items.iter().position(|item| item.path() == path)?;
+    u32::try_from(position + 1).ok()
 }
 
 #[derive(Clone, Copy)]
@@ -394,7 +442,7 @@ pub struct Engine {
     navigation_by_source: HashMap<SourceNodeId, crate::ParagraphNavigation>,
     bookmark_numbering: HashMap<String, ResolvedNumbering>,
     bookmark_suppressed: std::collections::HashSet<String>,
-    last_body_fragments: Vec<Vec<WordBodyLayoutFragment>>,
+    last_body_fragments: Vec<crate::BodyItemFragments>,
     last_page_sections: Vec<crate::WordPageSection>,
     last_field_placements: Vec<crate::WordFieldPlacement>,
     last_bookmark_pages: HashMap<usize, crate::WordPageSection>,
@@ -707,6 +755,8 @@ struct RestartCache {
     paint: Vec<RestartPaint>,
     body: Vec<RestartBodyEntry>,
     with_provenance: bool,
+    /// The fragments of each direct body item. A restart record holds no
+    /// block content control, so no item has inner fragments to keep.
     body_fragments: Vec<Vec<WordBodyLayoutFragment>>,
     raw_pages: Vec<Arc<PageFrame>>,
     raw_policies: Vec<PaintPolicies>,

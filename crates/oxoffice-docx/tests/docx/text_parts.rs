@@ -216,7 +216,7 @@ fn an_outline_lists_the_headings_with_their_pages_and_takes_the_same_filters() {
 }
 
 #[test]
-fn an_outline_search_reads_the_heading_and_a_heading_in_a_control_has_no_page() {
+fn an_outline_search_reads_the_heading_and_a_heading_in_a_control_has_its_page() {
     let doc = doc_with_body(&[
         paragraph(Some("Heading1"), "Top"),
         format!(
@@ -236,7 +236,7 @@ fn an_outline_search_reads_the_heading_and_a_heading_in_a_control_has_no_page() 
     let all = doc.outline(&TextSelect::default(), true).unwrap();
     assert_eq!(
         all.iter().map(|e| e.page).collect::<Vec<_>>(),
-        [Some(1), None]
+        [Some(1), Some(1)]
     );
 }
 

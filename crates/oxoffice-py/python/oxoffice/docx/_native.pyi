@@ -2225,9 +2225,10 @@ class Document:
         bundled fonts only (the same on every machine, as ``page_count`` with ``bundled_fonts_only``), which can
         differ from the pages of the CLI (one-based, system fonts unless ``--bundled-fonts-only``). Only the body is
         searched, not headers, footers, text boxes or notes. In a table a text gives the pages its matching cells
-        start on, a body index every page of the table; a block content control holds all the pages it spans. Exactly
-        one of ``text`` and ``body_index`` (else ``ValueError``); a body index past the body raises ``DocxError``, a
-        text found nowhere in the body gives ``[]``.
+        start on, a body index every page of the table; in a block content control (a table of contents) a text gives
+        the pages of the paragraphs that hold it, a body index every page the control spans. Exactly one of ``text``
+        and ``body_index`` (else ``ValueError``); a body index past the body raises ``DocxError``, a text found
+        nowhere in the body gives ``[]``.
         """
         ...
     def changed_pages(self, other: Document) -> list[int]:
@@ -3139,6 +3140,15 @@ class Document:
         fragment gives ``body_index``, ``physical_page`` and ``displayed_page`` (both one-based) and ``bounds`` in
         points (72 per inch). The keyword arguments choose the fonts the same way as for ``to_pdf``; ``system_fonts``
         and ``bundled_fonts_only`` exclude each other (``ValueError``).
+        """
+    def page_of(self, item: Paragraph | Table, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False) -> tuple[LayoutFragment, ...]:
+        """The pages ``item`` takes: one ``LayoutFragment`` per page, with its physical and displayed page and its extent
+        in points, in page order.
+
+        ``item`` is a paragraph or table of the body, direct or inside a block content control at any depth (a table
+        of contents as Word and Google Docs write it); each fragment's ``body_index`` is the direct body item that
+        holds it. A paragraph that takes no room has none. A paragraph of a table cell, or of another story, is
+        refused: pass its table. The font options are those of ``layout``.
         """
     def layout_page(self, page_index: int, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False) -> LayoutPage | None:
         """The ``LayoutPage`` of the page at the zero-based ``page_index``, or ``None`` when the document has no such

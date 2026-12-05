@@ -234,7 +234,7 @@ impl PyRun {
     /// The ``w:r`` element of the run as an XML string, with the namespace declarations it needs.
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
-        self.validate(py)?;
+        let (paragraph, _) = self.validate(py)?;
         let document = self.document.borrow(py);
         let owner = self
             .owner
@@ -248,8 +248,10 @@ impl PyRun {
                 .run_element_xml(&location, &path)
                 .map_err(|error| crate::docx_to_pyerr(py, error))
         };
-        // A run of a direct body paragraph serializes with that paragraph alone.
-        let bytes = match document
+        // A run of a direct body paragraph serializes with that paragraph
+        // alone; one of a block content control or of a body table cell with
+        // its control cut down to its paragraph or its table.
+        let direct = document
             .direct_body_run_slot(owner)
             .and_then(|(slot, path)| {
                 document
@@ -257,7 +259,25 @@ impl PyRun {
                     .direct_body_run_xml(slot, &path)
                     .ok()
                     .flatten()
-            }) {
+            });
+        let nested = || {
+            let (_, path) = document.current_run_owner(owner).ok()?;
+            match paragraph {
+                ParagraphLocation::Body(index) => document.inner.control_run_xml(index, &path),
+                ParagraphLocation::Cell {
+                    table,
+                    row,
+                    cell,
+                    paragraph,
+                } => document
+                    .inner
+                    .cell_run_xml((table, row, cell, paragraph), &path),
+                ParagraphLocation::Related(_) => Ok(None),
+            }
+            .ok()
+            .flatten()
+        };
+        let bytes = match direct.or_else(nested) {
             Some(bytes) => {
                 #[cfg(debug_assertions)]
                 crate::document::assert_direct_read(&bytes, current, "run");

@@ -151,3 +151,4 @@ dependency bumps and documentation.
 | 2026-12-05 | [A picture the render leaves out is reported; large PNGs and SVGs are drawn](2026-12-05-render-left-out-pictures.md) | accepted |
 | 2026-12-05 | [docx diff --form: the form of two versions of a document](2026-12-05-docx-diff-form.md) | accepted |
 | 2026-12-05 | [A search of the Python API](2026-12-05-api-search.md) | accepted |
+| 2026-12-05 | [Paragraphs inside a block content control read flat and have a page](2026-12-05-docx-block-control-paragraphs.md) | accepted |

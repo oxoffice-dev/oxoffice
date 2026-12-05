@@ -235,6 +235,26 @@ pub(crate) fn refreshed(
     ))
 }
 
+/// The XML of the body paragraph at `location` when a block content control
+/// or a body table cell holds it, read from its direct body block alone.
+pub(crate) fn nested_paragraph_xml(
+    document: &oxoffice_docx::Document,
+    location: &ParagraphLocation,
+) -> Option<Vec<u8>> {
+    match *location {
+        ParagraphLocation::Body(index) => document.control_paragraph_xml(index),
+        ParagraphLocation::Cell {
+            table,
+            row,
+            cell,
+            paragraph,
+        } => document.cell_paragraph_xml(table, row, cell, paragraph),
+        ParagraphLocation::Related(_) => Ok(None),
+    }
+    .ok()
+    .flatten()
+}
+
 impl ParagraphLocation {
     fn refreshed(
         document: &oxoffice_docx::Document,
@@ -960,7 +980,7 @@ impl PyParagraph {
     /// The ``w:p`` element of the paragraph as an XML string, with the namespace declarations it needs.
     #[getter]
     pub(crate) fn xml(&self, py: Python<'_>) -> PyResult<String> {
-        self.validate(py)?;
+        let handle = self.validate(py)?;
         let document = self.document.borrow(py);
         let owner = self
             .owner
@@ -975,15 +995,18 @@ impl PyParagraph {
                 .map_err(|error| crate::docx_to_pyerr(py, error))
         };
         // A direct body paragraph serializes alone, without the `w14`
-        // declaration that only the rest of the body can bring. Any other
-        // owner reads the whole story source.
-        let bytes = match document.direct_body_paragraph_slot(owner).and_then(|slot| {
+        // declaration that only the rest of the body can bring; one of a
+        // block content control or of a body table cell with its control cut
+        // down to it or its table. Any other owner reads the whole story
+        // source.
+        let direct = document.direct_body_paragraph_slot(owner).and_then(|slot| {
             document
                 .inner
                 .direct_body_paragraph_xml(slot)
                 .ok()
                 .flatten()
-        }) {
+        });
+        let bytes = match direct.or_else(|| nested_paragraph_xml(&document.inner, &handle)) {
             Some(bytes) => {
                 #[cfg(debug_assertions)]
                 crate::document::assert_direct_read(&bytes, current, "paragraph");

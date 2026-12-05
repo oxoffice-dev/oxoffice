@@ -210,7 +210,7 @@ pub(crate) struct RecordedPagination {
     pub furniture_failure: Option<FurnitureFailure>,
     pub pages: Vec<PageFrame>,
     pub outlines: Vec<OutlineEntry>,
-    pub body_fragments: Vec<(usize, WordBodyLayoutFragment)>,
+    pub body_fragments: Vec<(BodyKey, WordBodyLayoutFragment)>,
     pub checkpoints: Vec<PaginationCheckpoint>,
     pub stopped_at: Option<PaginationCheckpoint>,
     pub last_flow_space: Option<PageFlowSpace>,
@@ -229,7 +229,7 @@ pub(crate) struct SharedPagination {
     pub page_sections: Vec<crate::WordPageSection>,
     pub pages: Vec<PageFrame>,
     pub outlines: Vec<OutlineEntry>,
-    pub body_fragments: Vec<(usize, WordBodyLayoutFragment)>,
+    pub body_fragments: Vec<(BodyKey, WordBodyLayoutFragment)>,
     pub last_flow_space: Option<PageFlowSpace>,
     pub endnotes_placed: Vec<NoteRef>,
     /// The indices of the blank pages added before odd-page and even-page
@@ -713,13 +713,15 @@ pub(crate) fn paginate_shared_sections(
                 .filter_map(|block| match block {
                     SharedLayoutBlock::Owned { body_index, .. }
                     | SharedLayoutBlock::Paragraph { body_index, .. }
-                    | SharedLayoutBlock::Table { body_index, .. } => *body_index,
+                    | SharedLayoutBlock::Table { body_index, .. } => {
+                        body_index.map(|key| key.index)
+                    }
                 })
                 .collect::<std::collections::HashSet<_>>();
             let occupied = result
                 .body_fragments
                 .iter()
-                .filter(|(index, _)| body_indices.contains(index))
+                .filter(|(key, _)| body_indices.contains(&key.index))
                 .map(|(_, fragment)| fragment.physical_page)
                 .collect::<std::collections::HashSet<_>>();
             let first = occupied

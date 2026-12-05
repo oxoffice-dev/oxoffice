@@ -282,9 +282,13 @@ fn the_read_commands_keep_their_json_keys() {
         .map(|file| read_json(&["docx", "comment", "list", file, "--json"]))
         .collect::<Vec<_>>();
     assert_keys("docx-comment-list", &comments);
+    let toc = path_of("google-docs/toc.docx");
     assert_keys(
         "docx-layout",
-        &[read_json(&["docx", "layout", &report, "--json"])],
+        &[
+            read_json(&["docx", "layout", &report, "--json"]),
+            read_json(&["docx", "layout", &toc, "--find", "Appendix", "--json"]),
+        ],
     );
     // LibreOffice adds header and footer paragraphs and drops an empty one:
     // both kinds of row, with and without a side.

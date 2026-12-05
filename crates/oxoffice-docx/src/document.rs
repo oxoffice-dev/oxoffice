@@ -71,6 +71,7 @@ mod checked_replacement;
 mod redline;
 mod story_paragraphs;
 mod tracked;
+pub use body_item_pages::BlockPages;
 pub use checked_replacement::{
     ReplaceOptions, ReplacementRefusal, UncheckedReplacement, UnreachedReplacement,
 };
@@ -293,8 +294,8 @@ use story_scan::{
     ComplexFieldMarker, StoryFieldContext, StoryFieldTracker, StoryTextPiece,
     accepted_story_text_visible, bind_text_box_source_owners, complex_field_marker,
     complex_field_text_visible, control_block_name, editable_note_owner, opaque_story_event,
-    paired_story_owners, prepare_semantic_paragraph_projection, scan_story_control_blocks,
-    scan_story_control_blocks_with_scope, scan_story_control_paragraphs,
+    paired_story_owners, prepare_semantic_paragraph_projection, scan_story_control_block_spans,
+    scan_story_control_blocks, scan_story_control_blocks_with_scope, scan_story_control_paragraphs,
     scan_story_control_paragraphs_with_scope, scan_story_item_links, scan_story_items,
     story_break_text, story_field_marker_tracked, structural_fingerprint,
     update_complex_field_results,
@@ -360,11 +361,13 @@ use walkers::{
 mod canonicalize;
 #[cfg(debug_assertions)]
 use canonicalize::IdentifierSummary;
+mod body_item_pages;
 mod element_routes;
 mod element_routes_in_place;
 mod flush;
 mod fragment_sources;
 mod main_source;
+mod nested_element_routes;
 mod open_save;
 mod owner_snapshots;
 pub use owner_snapshots::resolved_xml_events;
