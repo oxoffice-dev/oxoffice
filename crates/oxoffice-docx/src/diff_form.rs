@@ -2,13 +2,13 @@
 //! formatting, paragraph style, numbering, alignment, indentation and
 //! spacing. See `specs/2026-12-05-docx-diff-form.md`.
 
+use oxoffice_docx_oxml::properties::{CT_PPr, CT_RPr};
 use oxoffice_docx_oxml::shared::{ST_Jc, ST_Underline};
-use oxoffice_docx_oxml::text::CT_P;
+use oxoffice_docx_oxml::text::{CT_P, CT_R, RunContent};
 use serde_json::{Value, json};
 
 use crate::Document;
 use crate::paragraph::ParagraphRef;
-use crate::run::RunRef;
 
 /// The keys compared on a run, in the order a change lists them.
 const RUN_KEYS: [&str; 20] = [
@@ -70,6 +70,27 @@ pub(crate) struct ParagraphChange {
     pub changes: Vec<(&'static str, Value, Value)>,
 }
 
+/// A theme colour as Word shows it: a shade darkens each channel by
+/// `shade / 255`, a tint lightens it toward white by `tint / 255`.
+fn shaded_hex(rgb: [u8; 3], tint: Option<u8>, shade: Option<u8>) -> String {
+    let channel = |value: u8| {
+        let mut value = f64::from(value);
+        if let Some(shade) = shade {
+            value = (value * f64::from(shade) / 255.0).floor();
+        }
+        if let Some(tint) = tint {
+            value = (255.0 - (255.0 - value) * f64::from(tint) / 255.0).round();
+        }
+        value as u8
+    };
+    format!(
+        "{:02X}{:02X}{:02X}",
+        channel(rgb[0]),
+        channel(rgb[1]),
+        channel(rgb[2])
+    )
+}
+
 /// A number as JSON: whole values without a fraction.
 fn number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() < 1e12 {
@@ -86,9 +107,17 @@ fn points(twips: Option<oxoffice_core::Twips>) -> Value {
 impl Document {
     /// The resolved form of a paragraph: style and direct formatting merged,
     /// never the style or numbering ids of the file.
-    pub(crate) fn paragraph_form(&self, paragraph: &CT_P) -> ParagraphForm {
+    /// `table` is the paragraph and run layers a table style resolved for the
+    /// cell the paragraph sits in, outside a table `None`.
+    pub(crate) fn paragraph_form(
+        &self,
+        paragraph: &CT_P,
+        table: Option<(&CT_PPr, Option<&CT_RPr>)>,
+    ) -> ParagraphForm {
         let reference = ParagraphRef { inner: paragraph };
-        let effective = self.effective_paragraph_properties(&reference);
+        let table_paragraph = table.map(|(paragraph, _)| paragraph);
+        let table_run = table.and_then(|(_, run)| run);
+        let effective = self.effective_paragraph_properties_in_table(&reference, table_paragraph);
         let style_id = paragraph
             .properties
             .as_ref()
@@ -103,6 +132,8 @@ impl Document {
                 .get_by_id(id)
                 .and_then(|style| style.name.clone())
                 .unwrap_or_else(|| id.to_owned())
+                // Word writes `heading 1`, Google `Heading 1`.
+                .to_lowercase()
         });
         let level = effective
             .num_id
@@ -135,21 +166,21 @@ impl Document {
         let mut runs: Vec<RunSpan> = Vec::new();
         let mut position = 0;
         for run in paragraph.accepted_bookmark_runs() {
-            let run_text = run.accepted_text();
-            let length = run_text.chars().count();
-            if length == 0 {
-                continue;
+            for (run_text, values) in self.run_pieces(&reference, run, table_run) {
+                let length = run_text.chars().count();
+                if length == 0 {
+                    continue;
+                }
+                text.push_str(&run_text);
+                match runs.last_mut() {
+                    Some(last) if last.values == values => last.end += length,
+                    _ => runs.push(RunSpan {
+                        end: position + length,
+                        values,
+                    }),
+                }
+                position += length;
             }
-            text.push_str(&run_text);
-            let values = self.run_values(&reference, run);
-            match runs.last_mut() {
-                Some(last) if last.values == values => last.end += length,
-                _ => runs.push(RunSpan {
-                    end: position + length,
-                    values,
-                }),
-            }
-            position += length;
         }
         ParagraphForm {
             text,
@@ -158,28 +189,92 @@ impl Document {
         }
     }
 
+    /// The text of a run with the values of its look. A run holding a field
+    /// reads in pieces: what the field displays has the look of its own
+    /// result runs, the rest the run's.
+    fn run_pieces(
+        &self,
+        paragraph: &ParagraphRef<'_>,
+        run: &CT_R,
+        table: Option<&CT_RPr>,
+    ) -> Vec<(String, Vec<Value>)> {
+        let whole = || {
+            vec![(
+                run.accepted_text(),
+                self.run_values(paragraph, run.properties.as_ref(), table),
+            )]
+        };
+        if !run
+            .content
+            .iter()
+            .any(|content| matches!(content, RunContent::Field(_)))
+        {
+            return whole();
+        }
+        let mut pieces = Vec::new();
+        for content in &run.content {
+            let result_runs = match content {
+                RunContent::Field(field) => field.cached_result_runs().filter(|runs| {
+                    runs.iter().map(CT_R::accepted_text).collect::<String>() == field.cached_result
+                }),
+                _ => None,
+            };
+            match result_runs {
+                Some(results) => pieces.extend(results.iter().map(|result| {
+                    (
+                        result.accepted_text(),
+                        self.run_values(paragraph, result.properties.as_ref(), table),
+                    )
+                })),
+                None => {
+                    let mut one = CT_R::new("");
+                    one.content = vec![content.clone()];
+                    pieces.push((
+                        one.accepted_text(),
+                        self.run_values(paragraph, run.properties.as_ref(), table),
+                    ));
+                }
+            }
+        }
+        // The pieces must read what the run does, else keep it whole.
+        let joined: String = pieces.iter().map(|(text, _)| text.as_str()).collect();
+        if joined == run.accepted_text() {
+            pieces
+        } else {
+            whole()
+        }
+    }
+
     fn run_values(
         &self,
         paragraph: &ParagraphRef<'_>,
-        run: &oxoffice_docx_oxml::text::CT_R,
+        direct: Option<&CT_RPr>,
+        table: Option<&CT_RPr>,
     ) -> Vec<Value> {
-        let effective = self.effective_run_properties(paragraph, &RunRef { inner: run });
+        let effective = self.effective_run_properties_in_table(paragraph, direct, table);
         let flag = |value: Option<bool>| json!(value.unwrap_or(false));
         let named = |value: Option<&'static str>| match value {
             None | Some("none") => Value::Null,
             Some(name) => json!(name),
         };
         let color = match (&effective.color_theme, &effective.color) {
-            (Some(theme), _) => {
-                let mut name = theme.clone();
-                if let Some(tint) = effective.color_theme_tint {
-                    name.push_str(&format!("+tint{tint}"));
+            (Some(theme), _) => match self.theme_slot_rgb(theme) {
+                Some(rgb) => json!(shaded_hex(
+                    rgb,
+                    effective.color_theme_tint,
+                    effective.color_theme_shade
+                )),
+                None => {
+                    let mut name = theme.clone();
+                    if let Some(tint) = effective.color_theme_tint {
+                        name.push_str(&format!("+tint{tint}"));
+                    }
+                    if let Some(shade) = effective.color_theme_shade {
+                        name.push_str(&format!("+shade{shade}"));
+                    }
+                    json!(name)
                 }
-                if let Some(shade) = effective.color_theme_shade {
-                    name.push_str(&format!("+shade{shade}"));
-                }
-                json!(name)
-            }
+            },
             (None, Some(hex)) if !hex.eq_ignore_ascii_case("auto") => json!(hex.to_uppercase()),
             _ => Value::Null,
         };

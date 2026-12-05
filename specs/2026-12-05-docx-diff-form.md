@@ -23,13 +23,22 @@ item 5.
   `Diff`, `TextChange`, `FormChange`, `DiffSummary`), unchanged in what it
   compares and how it pairs; the CLI prints it and Python gets
   `oxoffice.docx.diff` (there was none) on the same result.
-- Paragraphs are aligned by the text diff. The form is compared for the pairs
-  it matched, where the text did not change; a paragraph whose text changed,
+- Paragraphs are aligned by the text diff (a shortest edit script over the
+  texts of a story, so a paragraph inserted before an edited one shifts
+  nothing). The form is compared for the pairs it matched, where the text did
+  not change; among equal paragraphs ("Yes", empty ones) the pairing is the
+  script's, so a form change can show between two paragraphs that are not the
+  same one; a paragraph whose text changed,
   added or removed lists no form. Every story the text diff covers is
   covered: body, table cells, headers, footers, notes, comments, text boxes.
 - Resolved, never by id: run properties are the effective ones (document
-  defaults, paragraph style, character style, paragraph mark, direct), the
-  paragraph's are style, numbering level and direct merged. Two files that
+  defaults, table style with its conditional regions as layout resolves them
+  for the cell, paragraph style, character style, paragraph mark, direct), the
+  paragraph's are table style, style, numbering level and direct merged. The
+  display of a field has the look of its own result runs. Style names compare
+  in lower case (Word `heading 1`, Google `Heading 1`); a theme colour is
+  resolved to its RGB in the document's theme, a tint or shade as Word applies
+  it (approximately), `auto` is `null`. Two files that
   number their styles or lists differently and look the same differ in
   nothing.
 - Run keys: `bold`, `italic`, `underline`, `strike`, `double_strike`,
@@ -58,7 +67,10 @@ item 5.
     `[12] chars 4-10  bold false -> true` or `[12] paragraph  style "Normal"
     -> "heading 1"` (`[12 -> 13]` when the paragraph moved); the summary line
     reads `..., N form change(s)` under `--form` only.
-  - JSON (schema 1, extended): `form_changes` and `form`, a list of
+  - JSON (schema 1, extended): `form_changes` and `form`, a flat record unlike
+    xlsx's nested `summary.form`, and no `kind` (a form change here is always a
+    change of a paragraph both versions have; it has `part` and `start`/`end`
+    where the workbook has `part` and `range`), a list of
     `{"story", "location_a", "location_b", "part", "start", "end",
     "changes": {key: [old, new]}}`, only under `--form`.
   - Python: `FormChange(story, old_location, new_location, part, start, end,
@@ -70,12 +82,21 @@ item 5.
   release build: `docx diff` 0.03 s, `docx diff --form` 0.04 s, 36 MB and
   37 MB peak.
 
+A story that cannot be read for the form is named in `not_compared`, never
+skipped; the CLI names the file (`(not compared: ... of old.docx ...)`).
+
+Cross-producer noise is real and stays: the `language` a producer writes
+(`en-US` against `en`), the bullet glyph of a list (`list_text`), a font a
+producer resolves to another face, a style a producer renames. They are what
+the files say; read them as such.
+
 Out of scope: the label as displayed (the counter is layout's), a list
 restart, tabs, borders and shading of a paragraph, keep and page-break
 properties, line spacing, bidirectional runs, emphasis marks, text effects,
 fonts resolved from the theme to a face, tracked formatting changes as such
 (the accepted view is compared), tables' own formatting (widths, borders,
-cell shading) and drawings; a style whose name changed with the same look
+cell shading, the table style itself) and drawings; the duplicated table walk
+(`collect_table_paragraphs` here, the `text --json` one in the CLI) is left for a follow-up; a style whose name changed with the same look
 shows as a `style` change.
 
 ## Plan

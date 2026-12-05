@@ -81,3 +81,150 @@ fn form_is_opt_in_in_the_text_the_json_and_the_exit_code() {
     assert_eq!(change["changes"]["bold"], serde_json::json!([false, true]));
     let _ = fs::remove_dir_all(dir);
 }
+
+/// Copy `source` to `target`, with `edit` applied to the text of `part`.
+fn patched(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    part: &str,
+    edit: &dyn Fn(&str) -> String,
+) {
+    use std::io::{Read, Write};
+    let mut archive = zip::ZipArchive::new(fs::File::open(source).unwrap()).unwrap();
+    let mut writer = zip::ZipWriter::new(fs::File::create(target).unwrap());
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index).unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        let name = file.name().unwrap().into_owned();
+        if name == part {
+            bytes = edit(&String::from_utf8(bytes).unwrap()).into_bytes();
+        }
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(&bytes).unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+fn form_json(old: &std::path::Path, new: &std::path::Path) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .args(["docx", "diff", "--form", "--json"])
+        .arg(old)
+        .arg(new)
+        .output()
+        .unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn corpus(name: &str) -> PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/corpus/files")
+        .join(name)
+}
+
+#[test]
+fn form_is_compared_in_every_story_and_an_unreadable_one_is_not_silent() {
+    let dir = std::env::temp_dir().join(format!(
+        "oxoffice-cli-diff-form-{}-stories",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let contract = corpus("word/contract.docx");
+    // Every run of the part turns bold.
+    let bold = |text: &str| text.replace("<w:r>", "<w:r><w:rPr><w:b/></w:rPr>");
+    for (part, story) in [
+        ("word/header1.xml", "header"),
+        ("word/footer1.xml", "footer"),
+        ("word/footnotes.xml", "footnote"),
+        ("word/comments.xml", "comment"),
+    ] {
+        let new = dir.join("new.docx");
+        patched(&contract, &new, part, &bold);
+        let record = form_json(&contract, &new);
+        assert_eq!(record["not_compared"], serde_json::json!([]), "{part}");
+        let forms = record["form"].as_array().unwrap();
+        assert!(
+            !forms.is_empty() && forms.iter().all(|change| change["story"] == story),
+            "{part}: {record}"
+        );
+        assert_eq!(
+            forms[0]["changes"]["bold"],
+            serde_json::json!([false, true]),
+            "{part}"
+        );
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_look_of_a_field_result_and_of_a_table_style_is_resolved() {
+    let dir = std::env::temp_dir().join(format!(
+        "oxoffice-cli-diff-form-{}-resolved",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // Bold on the result of a complex and of a simple field.
+    let mut doc = Document::new();
+    let mut paragraph = doc.add_paragraph("Page ");
+    paragraph
+        .add_run("")
+        .add_complex_field("PAGE", "3")
+        .unwrap();
+    let mut paragraph = doc.add_paragraph("Total ");
+    paragraph.add_run("").add_field("NUMPAGES", "9").unwrap();
+    let (old, new) = (dir.join("old.docx"), dir.join("new.docx"));
+    doc.save(&old).unwrap();
+    patched(&old, &new, "word/document.xml", &|text| {
+        text.replace(
+            "<w:r><w:t>3</w:t>",
+            "<w:r><w:rPr><w:b/></w:rPr><w:t>3</w:t>",
+        )
+        .replace(
+            "<w:r><w:t>9</w:t>",
+            "<w:r><w:rPr><w:b/></w:rPr><w:t>9</w:t>",
+        )
+    });
+    let record = form_json(&old, &new);
+    let places: Vec<(String, u64, u64)> = record["form"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| {
+            (
+                change["location_a"].as_str().unwrap().to_owned(),
+                change["start"].as_u64().unwrap(),
+                change["end"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [("1".to_owned(), 5, 6), ("2".to_owned(), 6, 7)],
+        "{record}"
+    );
+
+    // Word's header row is bold and spaced by its table style, LibreOffice
+    // wrote both directly: the same look.
+    let record = form_json(
+        &corpus("word/report.docx"),
+        &corpus("libreoffice/report.docx"),
+    );
+    let header_row: Vec<&Value> = record["form"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| {
+            change["location_a"]
+                .as_str()
+                .unwrap()
+                .starts_with("table 1, row 1,")
+        })
+        .collect();
+    assert!(header_row.is_empty(), "{header_row:?}");
+    let _ = fs::remove_dir_all(dir);
+}

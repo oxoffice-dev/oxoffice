@@ -100,7 +100,7 @@ fn paragraph_properties_are_resolved_not_compared_by_id() {
     new.add_paragraph("body").set_alignment(Alignment::Center);
     let got = lines(&form(&old, &new));
     assert!(
-        got[0].starts_with("[1] paragraph  style \"Normal\" -> \"heading 1\""),
+        got[0].starts_with("[1] paragraph  style \"normal\" -> \"heading 1\""),
         "{got:?}"
     );
     assert!(
@@ -131,4 +131,19 @@ fn a_changed_text_lists_no_form_and_the_form_is_opt_in() {
     assert_eq!(without.summary.form, None);
     assert_eq!(without.summary.total(), 1);
     assert!(!without.to_json().contains("\"form\""));
+}
+
+#[test]
+fn paragraphs_pair_by_the_text_alignment_not_by_position() {
+    let bold: &Format = &|run| run.set_bold(true);
+    let old = document(&[&[("first", &plain)], &[("second", &plain)]]);
+    let new = document(&[
+        &[("inserted", &plain)],
+        &[("first", &plain)],
+        &[("second", bold)],
+    ]);
+    assert_eq!(
+        lines(&form(&old, &new)),
+        vec!["[2 -> 3] chars 0-6  bold false -> true"]
+    );
 }

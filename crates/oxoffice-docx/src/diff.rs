@@ -12,6 +12,10 @@ use oxoffice_docx_oxml::table::{CT_Row, CT_Tbl, CT_Tc, CellContent};
 use oxoffice_docx_oxml::text::CT_P;
 use serde_json::{Value, json};
 
+use oxoffice_docx_layout::table::effective_table_cell_layers;
+use oxoffice_docx_oxml::properties::{CT_PPr, CT_RPr};
+
+use crate::ContentLocation;
 use crate::diff_form::{ParagraphForm, compare};
 use crate::{Document, HdrFtrType, HeaderFooterKind, Result, StoryId, StoryItemKind, StoryKind};
 
@@ -100,8 +104,9 @@ impl Diff {
     }
 
     /// The diff as schema-1 JSON, as the CLI prints it without the file
-    /// names. The form, when compared, adds `form` and `summary.form`
-    /// (`form_changes` in the CLI's flat record).
+    /// names. The form, when compared, adds the count `form_changes` and the
+    /// list `form` to the flat record (`xlsx diff --form` nests its count in
+    /// `summary.form`).
     pub fn to_json_value(&self) -> Value {
         let side = |item: &Option<DiffItem>, field: fn(&DiffItem) -> &str| {
             item.as_ref().map(|item| field(item).to_owned())
@@ -195,8 +200,8 @@ impl FormChange {
 /// author and text, then by author and anchor text, not by their order in
 /// the file.
 pub fn diff(old: &Document, new: &Document, options: &DiffOptions) -> Result<Diff> {
-    let (streams_a, mut not_compared) = diff_streams(old, options.form)?;
-    let (streams_b, not_compared_b) = diff_streams(new, options.form)?;
+    let (streams_a, mut not_compared) = diff_streams(old, options.form, OLD)?;
+    let (streams_b, not_compared_b) = diff_streams(new, options.form, NEW)?;
     for entry in not_compared_b {
         if !not_compared.contains(&entry) {
             not_compared.push(entry);
@@ -228,14 +233,20 @@ pub fn diff(old: &Document, new: &Document, options: &DiffOptions) -> Result<Dif
             changes.extend(diff_items(items_a, items_b, found));
         }
     }
-    let form = if options.form {
-        matched
-            .iter()
-            .flat_map(|(a, b)| form_changes(old, a, new, b))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut form = Vec::new();
+    if options.form {
+        for (a, b) in &matched {
+            match form_changes(old, a, new, b) {
+                Ok(found) => form.extend(found),
+                Err(reason) => {
+                    let entry = format!("the form of the {} ({reason})", a.story_label());
+                    if !not_compared.contains(&entry) {
+                        not_compared.push(entry);
+                    }
+                }
+            }
+        }
+    }
     let count = |a: bool, b: bool| {
         changes
             .iter()
@@ -268,11 +279,16 @@ pub fn diff(old: &Document, new: &Document, options: &DiffOptions) -> Result<Dif
 }
 
 /// The changes of form of a pair of paragraphs of the same text.
-fn form_changes(old: &Document, a: &Item<'_>, new: &Document, b: &Item<'_>) -> Vec<FormChange> {
-    let (Some(left), Some(right)) = (a.form(old), b.form(new)) else {
-        return Vec::new();
+fn form_changes(
+    old: &Document,
+    a: &Item<'_>,
+    new: &Document,
+    b: &Item<'_>,
+) -> std::result::Result<Vec<FormChange>, String> {
+    let (Some(left), Some(right)) = (a.form(old, OLD)?, b.form(new, NEW)?) else {
+        return Ok(Vec::new());
     };
-    compare(&left, &right)
+    Ok(compare(&left, &right)
         .into_iter()
         .map(|change| FormChange {
             story: a.story,
@@ -287,15 +303,28 @@ fn form_changes(old: &Document, a: &Item<'_>, new: &Document, b: &Item<'_>) -> V
             end: change.range.map(|(_, end)| end),
             changes: change.changes,
         })
-        .collect()
+        .collect())
 }
+
+/// How the two documents are named in a story that cannot be read; the CLI
+/// puts the file names in their place.
+pub const OLD_DOCUMENT: &str = "old document";
+/// See [`OLD_DOCUMENT`].
+pub const NEW_DOCUMENT: &str = "new document";
+const OLD: &str = OLD_DOCUMENT;
+const NEW: &str = NEW_DOCUMENT;
 
 /// Where a paragraph's form is read from.
 #[derive(Clone)]
 enum Source<'a> {
     None,
+    /// A body paragraph, resolved in place.
     Parsed(&'a CT_P),
-    Xml(Rc<[u8]>),
+    /// A paragraph of a table of the body, with the paragraph and run layers
+    /// its table style resolved for the cell.
+    Cell(&'a CT_P, Rc<(CT_PPr, Option<CT_RPr>)>),
+    /// A paragraph of another story, read from its package part.
+    Story(ContentLocation),
 }
 
 /// One compared paragraph or block content control.
@@ -310,13 +339,31 @@ struct Item<'a> {
 }
 
 impl Item<'_> {
-    fn form(&self, doc: &Document) -> Option<ParagraphForm> {
+    /// What the diff names a story of this item as.
+    fn story_label(&self) -> String {
+        format!("{} paragraphs", self.story.replace('_', " "))
+    }
+
+    /// The form of the paragraph; an error names why a story could not be
+    /// read, a paragraph with no source (the form was not asked) gives none.
+    fn form(
+        &self,
+        doc: &Document,
+        side: &str,
+    ) -> std::result::Result<Option<ParagraphForm>, String> {
         match &self.source {
-            Source::None => None,
-            Source::Parsed(paragraph) => Some(doc.paragraph_form(paragraph)),
-            Source::Xml(xml) => {
-                let paragraph = CT_P::from_xml_fragment(xml).ok()?;
-                Some(doc.paragraph_form(&paragraph))
+            Source::None => Ok(None),
+            Source::Parsed(paragraph) => Ok(Some(doc.paragraph_form(paragraph, None))),
+            Source::Cell(paragraph, layers) => Ok(Some(
+                doc.paragraph_form(paragraph, Some((&layers.0, layers.1.as_ref()))),
+            )),
+            Source::Story(location) => {
+                let snapshot = doc
+                    .story_range_paragraph_snapshot(location)
+                    .map_err(|error| format!("{error}, in the {side}"))?;
+                let paragraph = CT_P::from_xml_fragment(snapshot.xml())
+                    .map_err(|error| format!("{error}, in the {side}"))?;
+                Ok(Some(doc.paragraph_form(&paragraph, None)))
             }
         }
     }
@@ -331,7 +378,11 @@ struct Stream<'a> {
 
 /// Read every story of a document into comparable streams, and name the
 /// stories that could not be read instead of dropping them silently.
-fn diff_streams(doc: &Document, form: bool) -> Result<(Vec<Stream<'_>>, Vec<String>)> {
+fn diff_streams<'a>(
+    doc: &'a Document,
+    form: bool,
+    side: &str,
+) -> Result<(Vec<Stream<'a>>, Vec<String>)> {
     let body = doc
         .document
         .body
@@ -370,15 +421,24 @@ fn diff_streams(doc: &Document, form: bool) -> Result<(Vec<Stream<'_>>, Vec<Stri
             table_number += 1;
             let mut paragraphs = Vec::new();
             collect_table_paragraphs(&[], table, &mut paragraphs);
+            // The table style's layers by paragraph, as layout resolves them.
+            let layers: HashMap<*const CT_P, Rc<(CT_PPr, Option<CT_RPr>)>> = if form {
+                effective_table_cell_layers(table, &doc.styles)
+                    .into_iter()
+                    .map(|(paragraph, ppr, rpr)| (paragraph as *const CT_P, Rc::new((ppr, rpr))))
+                    .collect()
+            } else {
+                HashMap::new()
+            };
             cells.extend(paragraphs.into_iter().map(|(path, paragraph)| Item {
                 story: "table_cell",
                 location: format!("table {table_number}, {}", path_label(&path)),
                 text: paragraph.accepted_text(),
                 comment: None,
-                source: if form {
-                    Source::Parsed(paragraph)
-                } else {
-                    Source::None
+                source: match layers.get(&(paragraph as *const CT_P)) {
+                    Some(layers) => Source::Cell(paragraph, Rc::clone(layers)),
+                    None if form => Source::Parsed(paragraph),
+                    None => Source::None,
                 },
             }));
         }
@@ -395,7 +455,7 @@ fn diff_streams(doc: &Document, form: bool) -> Result<(Vec<Stream<'_>>, Vec<Stri
             not_compared.extend(unsupported);
         }
         Err(error) => not_compared.push(format!(
-            "headers, footers, footnotes, endnotes, comments and text boxes ({error})"
+            "headers, footers, footnotes, endnotes, comments and text boxes of the {side} ({error})"
         )),
     }
     Ok((streams, not_compared))
@@ -663,7 +723,7 @@ fn other_story_streams<'a>(doc: &Document, form: bool) -> Result<(Vec<Stream<'a>
             text: item.text().unwrap_or_default().to_owned(),
             comment: (story.kind() == StoryKind::Comment).then(|| story.owner_index()),
             source: if form && is_paragraph {
-                Source::Xml(Rc::from(item.xml()))
+                Source::Story(item.location().clone())
             } else {
                 Source::None
             },

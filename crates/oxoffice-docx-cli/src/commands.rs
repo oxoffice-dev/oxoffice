@@ -1090,7 +1090,19 @@ pub fn diff(
 ) -> Result<()> {
     let doc_a = open_document(file_a)?;
     let doc_b = open_document(file_b)?;
-    let result = oxoffice_docx::diff(&doc_a, &doc_b, &oxoffice_docx::DiffOptions { form })?;
+    let mut result = oxoffice_docx::diff(&doc_a, &doc_b, &oxoffice_docx::DiffOptions { form })?;
+    // The library names the sides; the files are named here.
+    for entry in &mut result.not_compared {
+        *entry = entry
+            .replace(
+                &format!("the {}", oxoffice_docx::OLD_DOCUMENT),
+                &file_a.display().to_string(),
+            )
+            .replace(
+                &format!("the {}", oxoffice_docx::NEW_DOCUMENT),
+                &file_b.display().to_string(),
+            );
+    }
     *diff_status = if !result.not_compared.is_empty() {
         2
     } else if result.summary.total() == 0 {
