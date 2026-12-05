@@ -1271,14 +1271,23 @@ fn render_image(
     mask: Option<&Mask>,
 ) {
     // Decode the image
-    let decoded = crate::image::decode_image(data, content_type);
+    // The pixels the picture takes on the page at this resolution.
+    let target = crate::image::ImageTarget {
+        width_px: (f64::from(rect.width as f32) * f64::from(transform.sx.hypot(transform.ky)))
+            .ceil()
+            .clamp(1.0, u32::MAX as f64) as u32,
+        height_px: (f64::from(rect.height as f32) * f64::from(transform.kx.hypot(transform.sy)))
+            .ceil()
+            .clamp(1.0, u32::MAX as f64) as u32,
+    };
+    let decoded = crate::image::decode_image(data, content_type, Some(target));
     let Some(decoded) = decoded else {
         return;
     };
 
     // Create a pixmap from the decoded image data
     let img_pixmap = if decoded.is_jpeg {
-        decode_jpeg_pixmap(data, decoded.width, decoded.height)
+        decode_jpeg_pixmap(data, decoded.width, decoded.height, target)
     } else if decoded.color_space == "DeviceRGB" {
         // Convert RGB to RGBA
         let mut rgba = Vec::with_capacity(decoded.width as usize * decoded.height as usize * 4);
@@ -1318,8 +1327,9 @@ fn render_image(
     if decoded.width == 0 || decoded.height == 0 {
         return;
     }
-    let sx = rect.width as f32 / decoded.width as f32;
-    let sy = rect.height as f32 / decoded.height as f32;
+    let (pixmap_width, pixmap_height) = (img_pixmap.width(), img_pixmap.height());
+    let sx = rect.width as f32 / pixmap_width as f32;
+    let sy = rect.height as f32 / pixmap_height as f32;
 
     let img_transform = transform
         .pre_translate(rect.x as f32, rect.y as f32)
@@ -1338,22 +1348,52 @@ fn render_image(
         ..Paint::default()
     };
 
-    let fill_rect =
-        tiny_skia::Rect::from_xywh(0.0, 0.0, decoded.width as f32, decoded.height as f32);
+    let fill_rect = tiny_skia::Rect::from_xywh(0.0, 0.0, pixmap_width as f32, pixmap_height as f32);
     if let Some(fill_rect) = fill_rect {
         pixmap.fill_rect(fill_rect, &paint, img_transform, mask);
     }
 }
 
-fn decode_jpeg_pixmap(data: &[u8], width: u32, height: u32) -> Option<Pixmap> {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+fn decode_jpeg_pixmap(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    target: crate::image::ImageTarget,
+) -> Option<Pixmap> {
+    let (source_width, source_height) = (width as usize, height as usize);
+    if source_width * source_height * 4 <= crate::image::MAX_DECODED_BYTES {
+        let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+        let rgba = decoder.decode().ok()?;
+        let (decoded_width, decoded_height) = decoder.dimensions()?;
+        if decoded_width != source_width || decoded_height != source_height {
+            return None;
+        }
+        let size = tiny_skia::IntSize::from_wh(width, height)?;
+        return Pixmap::from_vec(rgba, size);
+    }
+    // Too large for four bytes a pixel: decoded as RGB (three) and averaged
+    // down to the size it is shown at.
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let rgba = decoder.decode().ok()?;
+    let rgb = decoder.decode().ok()?;
     let (decoded_width, decoded_height) = decoder.dimensions()?;
-    if decoded_width != width as usize || decoded_height != height as usize {
+    if decoded_width != source_width || decoded_height != source_height {
         return None;
     }
-    let size = tiny_skia::IntSize::from_wh(width, height)?;
+    let target_width = (target.width_px as usize).clamp(1, source_width);
+    let target_height = (target.height_px as usize).clamp(1, source_height);
+    let small = crate::image::downsample_rgb(
+        &rgb,
+        (source_width, source_height),
+        (target_width, target_height),
+    );
+    drop(rgb);
+    let mut rgba = Vec::with_capacity(small.len() / 3 * 4);
+    for pixel in small.chunks_exact(3) {
+        rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+    }
+    let size = tiny_skia::IntSize::from_wh(target_width as u32, target_height as u32)?;
     Pixmap::from_vec(rgba, size)
 }
 

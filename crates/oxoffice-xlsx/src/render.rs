@@ -496,6 +496,8 @@ impl Workbook {
             .into_iter()
             .map(|message| Diagnostic { message })
             .collect();
+        let undrawn = oxoffice_pdf::undrawn_image_diagnostics(&result);
+        result.diagnostics.extend(undrawn);
         Ok(result)
     }
 

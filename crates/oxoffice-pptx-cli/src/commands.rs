@@ -51,6 +51,8 @@ pub struct ImageOptions<'a> {
     pub slides: Option<&'a str>,
     pub quality: u8,
     pub transparent: bool,
+    /// Fail with exit code 3 when the render left content out.
+    pub strict: bool,
 }
 
 /// The render options the image and PDF commands ask for.
@@ -409,6 +411,29 @@ fn converted_json(file: &Path, format: &str, dpi: Option<f64>, outputs: Vec<Valu
     record
 }
 
+/// Puts the render's notes in a `--json` record, as `diagnostics`: the lines
+/// printed on standard error.
+fn with_diagnostics(mut record: Value, diagnostics: &[oxoffice_layout::Diagnostic]) -> Value {
+    record["diagnostics"] = json!(
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>()
+    );
+    record
+}
+
+/// `--strict`: an error, after the output is written, when a note says the
+/// render left content out.
+fn check_strict(strict: bool, diagnostics: &[oxoffice_layout::Diagnostic]) -> Result<()> {
+    Ok(oxoffice_cli_support::check_strict(
+        strict,
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str()),
+    )?)
+}
+
 /// The name a record gives an image format, one spelling for each.
 fn format_name(extension: &str) -> &str {
     match extension {
@@ -534,9 +559,14 @@ pub fn convert(
             write_render_diagnostics(&diagnostics)?;
             if as_json {
                 drop(stdout);
-                return print_json(converted_json(file, "pdf", None, written));
+                print_json(with_diagnostics(
+                    converted_json(file, "pdf", None, written),
+                    &diagnostics,
+                ))?;
+            } else {
+                writeln!(stdout, "Written to {}", output.display())?;
             }
-            writeln!(stdout, "Written to {}", output.display())?;
+            check_strict(image.strict, &diagnostics)?;
         }
         "png" | "jpg" | "jpeg" | "tif" | "tiff" => {
             if presentation.is_empty() {
@@ -611,13 +641,12 @@ pub fn convert(
             write_render_diagnostics(&layout.diagnostics)?;
             if as_json {
                 drop(stdout);
-                return print_json(converted_json(
-                    file,
-                    format_name(extension),
-                    Some(dpi),
-                    written,
-                ));
+                print_json(with_diagnostics(
+                    converted_json(file, format_name(extension), Some(dpi), written),
+                    &layout.diagnostics,
+                ))?;
             }
+            check_strict(image.strict, &layout.diagnostics)?;
         }
         _ => unreachable!(),
     }
@@ -962,15 +991,12 @@ pub fn render(
     write_render_diagnostics(&layout.diagnostics)?;
     if as_json {
         drop(stdout);
-        return print_json(converted_json(
-            file,
-            format_name(extension),
-            Some(dpi),
-            written,
-        ));
+        print_json(with_diagnostics(
+            converted_json(file, format_name(extension), Some(dpi), written),
+            &layout.diagnostics,
+        ))?;
     }
-
-    Ok(())
+    check_strict(image.strict, &layout.diagnostics)
 }
 
 pub fn thumbnail(

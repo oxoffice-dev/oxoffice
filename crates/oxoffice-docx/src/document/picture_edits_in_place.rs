@@ -177,11 +177,9 @@ impl Document {
                     image_data,
                     image_filename,
                 )?;
-                let drawing = picture_drawing(
-                    &relationship,
-                    document.identifiers.reserve_drawing_id()?,
-                    &options,
-                );
+                let drawing_id = document.identifiers.reserve_drawing_id()?;
+                let drawing =
+                    document.picture_drawing_in(&part_name, &relationship, drawing_id, &options);
                 let mut holder = CT_P::new();
                 holder.runs.push(CT_R {
                     alt_drawings: Vec::new(),
@@ -618,7 +616,8 @@ impl Document {
                     image_filename,
                 )?;
                 let drawing_id = document.identifiers.reserve_drawing_id()?;
-                let drawing = picture_drawing(&relationship_id, drawing_id, &options);
+                let drawing =
+                    document.picture_drawing_in(&part_name, &relationship_id, drawing_id, &options);
                 let mut paragraph = CT_P::new();
                 paragraph.runs.push(CT_R {
                     alt_drawings: Vec::new(),

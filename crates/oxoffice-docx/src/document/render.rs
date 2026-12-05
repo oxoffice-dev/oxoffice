@@ -1290,12 +1290,7 @@ impl Document {
                     if let Some(data) = self.package.get_part(&image_part) {
                         images.insert(
                             format!("{part_rel_id}\0{}", image_relationship.id),
-                            ImageData {
-                                data: data.to_vec(),
-                                content_type: oxoffice_media::resolve(data, &image_part)
-                                    .content_type()
-                                    .to_owned(),
-                            },
+                            layout_image(data, &image_part),
                         );
                     }
                 }
@@ -1353,16 +1348,7 @@ impl Document {
                         let part_name =
                             OpcPackage::resolve_rel_target(&self.doc_part_name, &rel.target);
                         if let Some(data) = self.package.get_part(&part_name) {
-                            let content_type = oxoffice_media::resolve(data, &part_name)
-                                .content_type()
-                                .to_owned();
-                            images.insert(
-                                rel.id.clone(),
-                                ImageData {
-                                    data: data.to_vec(),
-                                    content_type,
-                                },
-                            );
+                            images.insert(rel.id.clone(), layout_image(data, &part_name));
                         }
                     }
                     t if t == rel_types::CHART => {
@@ -1874,6 +1860,29 @@ impl Document {
     }
 }
 
+/// The image a layout draws from a package image part: the part as it is,
+/// except an SVG, which is drawn from the PNG it rasterizes to.
+fn layout_image(data: &[u8], part_name: &str) -> oxoffice_docx_layout::ImageData {
+    #[cfg(feature = "svg")]
+    if oxoffice_media::ImageFormat::sniff(data) == Some(oxoffice_media::ImageFormat::Svg) {
+        let fonts = oxoffice_layout::bundled_fonts::bundled_font_data();
+        if let Ok(png) = oxoffice_media::rasterize_svg_declared(data, &fonts) {
+            return oxoffice_docx_layout::ImageData {
+                data: png,
+                content_type: "image/png".to_owned(),
+            };
+        }
+    }
+    oxoffice_docx_layout::ImageData {
+        data: data.to_vec(),
+        content_type: oxoffice_media::resolve(data, part_name)
+            .content_type()
+            .to_owned(),
+    }
+}
+
+/// Says, for each picture the page could not draw, which page it is on and
+/// why it is missing: `page 3: picture (rId5) left out of the render: ...`.
 fn annotate_undrawable_images(
     layout: &mut oxoffice_docx_layout::WordLayoutResult,
     input: &oxoffice_docx_layout::LayoutInput,
@@ -1886,23 +1895,45 @@ fn annotate_undrawable_images(
         let Some(image) = input.images.get(&key) else {
             continue;
         };
-        let detail = match oxoffice_pdf::classify_image_draw(&image.data, &image.content_type) {
+        let reason = match oxoffice_pdf::classify_image_draw(&image.data, &image.content_type) {
             oxoffice_pdf::ImageDrawClass::UnsupportedFormat { kind } => {
                 format!("uses unsupported image format {kind}")
             }
             oxoffice_pdf::ImageDrawClass::CouldNotDecode => "could not be decoded".to_owned(),
-            oxoffice_pdf::ImageDrawClass::Drawn | oxoffice_pdf::ImageDrawClass::NotThisDecoder => {
-                continue;
+            oxoffice_pdf::ImageDrawClass::TooLarge => oxoffice_pdf::TOO_LARGE_REASON.to_owned(),
+            oxoffice_pdf::ImageDrawClass::NotThisDecoder => {
+                oxoffice_pdf::not_drawn_reason(&image.data)
             }
+            oxoffice_pdf::ImageDrawClass::Drawn => continue,
         };
-        let mut message = format!("picture relationship {id} {detail}");
+        let mut subject = format!("picture ({id})");
         if let Some(story) = story {
-            message.push_str(&format!(" in related story {story}"));
+            subject.push_str(&format!(" in related story {story}"));
         }
-        if !messages.contains(&message) {
-            messages.push(message);
+        // The pages that show it: the layout carries the picture's bytes by
+        // identity, so every page that draws these bytes is named.
+        let media = oxoffice_layout::MediaId::from_bytes(&image.data);
+        let mut pages = Vec::new();
+        for page in &layout.layout.pages {
+            let mut shown = false;
+            oxoffice_layout::walk(&page.elements, &mut |element, _| {
+                if let oxoffice_layout::PositionedElement::Image { media_id, .. } = element {
+                    shown |= *media_id == media;
+                }
+            });
+            if shown {
+                pages.push(page.page_number);
+            }
+        }
+        let diagnostic = oxoffice_layout::Diagnostic::left_out(&subject, &reason);
+        if pages.is_empty() {
+            messages.push(diagnostic.message.clone());
+        }
+        for page in pages {
+            messages.push(diagnostic.clone().at(&format!("page {page}")).message);
         }
     }
+    messages.dedup();
     for message in messages {
         if !layout
             .layout

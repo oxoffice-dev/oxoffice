@@ -406,19 +406,141 @@ fn svg_picture_deck(fallback: &[u8]) -> Presentation {
     Presentation::from_bytes(&bytes.into_inner()).expect("SVG picture deck opens")
 }
 
+/// The messages of a PDF render of `prs` that say content was left out.
+fn left_out(prs: &Presentation) -> (Vec<u8>, Vec<String>) {
+    let options = oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true);
+    let (pdf, notes) = prs.to_pdf_with_diagnostics(&[], options).unwrap();
+    let notes = notes
+        .into_iter()
+        .filter(|note| note.is_left_out())
+        .map(|note| note.message)
+        .collect();
+    (pdf, notes)
+}
+
+/// The package of `prs`, opened for the tests that rewrite a part by hand.
+fn package_of(prs: &Presentation) -> OpcPackage {
+    OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap()
+}
+
+fn deck_of(package: &OpcPackage) -> Presentation {
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    Presentation::from_bytes(&bytes.into_inner()).unwrap()
+}
+
 #[test]
-fn an_svg_picture_needs_an_explicit_size() {
+fn an_svg_picture_takes_its_size_from_the_svg_when_none_is_given() {
+    // (width, height, shown at)
+    let cases = [
+        (None, None, (19_050, 19_050)),
+        (Some(INCH), None, (INCH, INCH)),
+        (None, Some(2 * INCH), (2 * INCH, 2 * INCH)),
+    ];
+    for (width, height, (shown_width, shown_height)) in cases {
+        let mut prs = blank_deck(1);
+        let picture = prs
+            .add_picture(
+                0,
+                SVG,
+                "logo.svg",
+                Emu(0),
+                Emu(0),
+                width.map(Emu),
+                height.map(Emu),
+            )
+            .unwrap();
+        assert_eq!(picture.size(), Some((Emu(shown_width), Emu(shown_height))));
+    }
+}
+
+#[test]
+fn an_added_svg_is_written_as_powerpoint_writes_it_and_renders_without_a_note() {
     let mut prs = blank_deck(1);
-    let before = prs.to_bytes().unwrap();
-    let error = prs
-        .add_picture(0, SVG, "logo.svg", Emu(0), Emu(0), Some(Emu(INCH)), None)
-        .err()
-        .expect("refused");
+    prs.add_picture(
+        0,
+        SVG,
+        "logo.svg",
+        Emu(0),
+        Emu(0),
+        Some(Emu(INCH)),
+        Some(Emu(INCH)),
+    )
+    .unwrap();
+    let prs = reopen(&prs);
+    let package = package_of(&prs);
+    let slide =
+        String::from_utf8(package.get_part("/ppt/slides/slide1.xml").unwrap().to_vec()).unwrap();
     assert!(
-        matches!(error, Error::UnavailablePictureDimensions { .. }),
-        "{error}"
+        slide.contains("{96DAC541-7B7A-43D3-8B79-37D633B846F1}"),
+        "{slide}"
     );
-    assert_eq!(prs.to_bytes().unwrap(), before);
+    assert!(slide.contains("svgBlip"), "{slide}");
+    let media = media_parts(&prs);
+    assert_eq!(media.len(), 2, "{:?}", media.keys());
+    // The fallback is a PNG of 192 dpi at one inch, numbered before the SVG.
+    let png = media
+        .iter()
+        .find(|(name, _)| name.ends_with(".png"))
+        .unwrap()
+        .1;
+    assert_eq!(&png[16..24], &[0, 0, 0, 192, 0, 0, 0, 192]);
+    let (pdf, notes) = left_out(&prs);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+}
+
+#[test]
+fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
+    // PowerPoint for Mac inserts an SVG with no `r:embed` on `a:blip`.
+    let mut package = package_of(&svg_picture_deck(&png(2, 2, [255, 0, 0])));
+    let slide = "/ppt/slides/slide1.xml";
+    let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec())
+        .unwrap()
+        .replacen("<a:blip r:embed=\"rId20\">", "<a:blip>", 1);
+    package.set_part(slide, xml.into_bytes());
+    let (pdf, notes) = left_out(&deck_of(&package));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+}
+
+#[test]
+fn a_picture_the_render_leaves_out_is_named_with_its_slide_and_why() {
+    let mut prs = blank_deck(2);
+    prs.add_picture(
+        1,
+        &gif(2, 2),
+        "dot.gif",
+        Emu(0),
+        Emu(0),
+        Some(Emu(INCH)),
+        Some(Emu(INCH)),
+    )
+    .unwrap();
+    let (_, notes) = left_out(&prs);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("slide 2: picture "), "{}", notes[0]);
+    assert!(notes[0].contains("left out of the render"), "{}", notes[0]);
+    assert!(notes[0].contains("gif"), "{}", notes[0]);
+}
+
+#[test]
+fn a_png_over_the_decode_limit_is_drawn_downsampled() {
+    // 4100 x 4100 RGBA is 64.1 MiB decoded, just over the limit.
+    let mut prs = blank_deck(1);
+    prs.add_picture(
+        0,
+        &png(4100, 4100, [10, 120, 200]),
+        "big.png",
+        Emu(0),
+        Emu(0),
+        Some(Emu(INCH)),
+        Some(Emu(INCH)),
+    )
+    .unwrap();
+    let (pdf, notes) = left_out(&prs);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
 }
 
 #[test]

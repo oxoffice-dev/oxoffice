@@ -85,9 +85,11 @@ impl Document {
             image_data,
             image_filename,
         )?;
-        let drawing = picture_drawing(
+        let drawing_id = candidate.identifiers.reserve_drawing_id()?;
+        let drawing = candidate.picture_drawing_in(
+            position.location.story.part_name(),
             &relationship,
-            candidate.identifiers.reserve_drawing_id()?,
+            drawing_id,
             &options,
         );
         let mut paragraph = CT_P::new();
@@ -356,7 +358,8 @@ impl Document {
             candidate.add_image_relationship_checked(&part_name, image_data, image_filename)?;
         let drawing_id = candidate.identifiers.reserve_drawing_id()?;
 
-        let drawing = picture_drawing(&relationship_id, drawing_id, &options);
+        let drawing =
+            candidate.picture_drawing_in(&part_name, &relationship_id, drawing_id, &options);
         let mut paragraph = CT_P::new();
         paragraph.runs.push(CT_R {
             alt_drawings: Vec::new(),
@@ -461,7 +464,7 @@ impl Document {
         let relationship_id =
             candidate.add_image_relationship_checked(&owner, image_data, image_filename)?;
         let drawing_id = candidate.identifiers.reserve_drawing_id()?;
-        let drawing = picture_drawing(&relationship_id, drawing_id, &options);
+        let drawing = candidate.picture_drawing_in(&owner, &relationship_id, drawing_id, &options);
         let mut paragraph = CT_P::new();
         paragraph.runs.push(CT_R {
             alt_drawings: Vec::new(),

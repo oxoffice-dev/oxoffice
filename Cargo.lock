@@ -1179,7 +1179,6 @@ dependencies = [
  "pulldown-cmark",
  "quick-xml",
  "regex",
- "resvg",
  "scraper",
  "serde_json",
  "sha2",
@@ -1294,6 +1293,9 @@ dependencies = [
 [[package]]
 name = "oxoffice-media"
 version = "0.16.0"
+dependencies = [
+ "resvg",
+]
 
 [[package]]
 name = "oxoffice-numfmt"

@@ -650,7 +650,50 @@ pub struct Blip {
     raw_children: OrderedRawChildren,
 }
 
+/// The extension URI of `asvg:svgBlip`, the SVG a picture carries beside its
+/// PNG fallback.
+pub const SVG_BLIP_URI: &str = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
+/// The namespace of `asvg:svgBlip`.
+pub const SVG_BLIP_NS: &str = "http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+
 impl Blip {
+    /// The relationship id of the SVG this blip carries in its `a:extLst`
+    /// (`asvg:svgBlip/@r:embed`), when it has one. The blip's own `r:embed`
+    /// is then the PNG fallback, or absent when the producer wrote none.
+    pub fn svg_embed(&self) -> Option<String> {
+        svg_blip_embed(self.raw_children.iter().find_map(|raw| {
+            let text = std::str::from_utf8(raw).ok()?;
+            text.contains("svgBlip").then_some(text)
+        })?)
+    }
+
+    /// Adds `asvg:svgBlip` pointing at the SVG relationship `relationship_id`
+    /// as PowerPoint and Word write it. Returns `false`, and changes nothing,
+    /// when the blip already has an extension list.
+    pub fn set_svg_embed(&mut self, relationship_id: &str) -> bool {
+        if self
+            .raw_children
+            .iter()
+            .any(|raw| String::from_utf8_lossy(raw).contains("extLst"))
+        {
+            return false;
+        }
+        let mut escaped = String::new();
+        for character in relationship_id.chars() {
+            match character {
+                '&' => escaped.push_str("&amp;"),
+                '<' => escaped.push_str("&lt;"),
+                '"' => escaped.push_str("&quot;"),
+                other => escaped.push(other),
+            }
+        }
+        let raw = format!(
+            "<a:extLst><a:ext uri=\"{SVG_BLIP_URI}\"><asvg:svgBlip xmlns:asvg=\"{SVG_BLIP_NS}\" xmlns:r=\"{R_NS}\" r:embed=\"{escaped}\"/></a:ext></a:extLst>"
+        );
+        self.raw_children.push(1, raw.into_bytes());
+        true
+    }
+
     fn from_start(start: &BytesStart<'_>) -> Self {
         Self {
             embed: get_attr(start, b"embed"),
@@ -1557,9 +1600,36 @@ fn write_end<W: Write>(writer: &mut Writer<W>, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The `r:embed` value of the `svgBlip` element in `extension_list` XML.
+fn svg_blip_embed(extension_list: &str) -> Option<String> {
+    let start = extension_list.find("svgBlip")?;
+    let tag = &extension_list[start..extension_list[start..].find('>')? + start];
+    let attribute = tag.find(":embed=").map(|index| index + ":embed=".len())?;
+    let rest = &tag[attribute..];
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let value = &rest[1..];
+    Some(value[..value.find(quote)?].to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_svg_blip_is_written_in_the_extension_list_and_read_back() {
+        let fill = BlipFill::from_xml_with_inherited_namespaces(
+            picture_fill("a").as_bytes(),
+            &[("r".to_owned(), R_NS.to_owned())],
+        )
+        .expect("parses");
+        let mut blip = fill.blip.expect("a blip");
+        assert_eq!(blip.svg_embed(), None);
+        assert!(blip.set_svg_embed("rId9"));
+        assert_eq!(blip.svg_embed().as_deref(), Some("rId9"));
+        // One extension list only: a blip that has one is left as it is.
+        assert!(!blip.set_svg_embed("rId10"));
+        assert_eq!(blip.svg_embed().as_deref(), Some("rId9"));
+    }
 
     /// A picture fill under `prefix`, bound to DrawingML above the fill,
     /// with a fixed opacity of 40 %.

@@ -1349,7 +1349,7 @@ fn a_diagnostic_fails_its_file_unless_it_changes_nothing_drawn() {
     for dropped in [
         "OfficeMath content at paragraph/0 was preserved but could not be rendered",
         "Word chart relationship rId5: the chart part is missing",
-        "picture relationship rId7 could not be decoded",
+        "page 3: picture (rId7) left out of the render: could not be decoded",
     ] {
         assert!(!harmless(dropped), "{dropped}");
     }

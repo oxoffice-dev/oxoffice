@@ -382,7 +382,13 @@ pub fn layout_selected_slides(
                     slide.unresolved_member_count
                 ),
             });
-            summary.into_iter().chain(slide.diagnostics.iter().cloned())
+            let place = format!("slide {}", deck_index + 1);
+            summary.into_iter().chain(
+                slide
+                    .diagnostics
+                    .iter()
+                    .map(move |diagnostic| diagnostic.clone().at(&place)),
+            )
         })
         .collect();
     diagnostics.extend(

@@ -349,7 +349,9 @@ pdf = Document("form.docx").to_pdf(fillable_forms=True)
   `docx` and `pptx` commands give a `--json` record with a versioned
   `schema`, take their lists as JSON where they have one (`replace --map`),
   and name the cause when they refuse. The plain text output stays readable for a person
-  checking by hand. When a choice has to be made, the agent's needs decide.
+  checking by hand. `render` and `convert` list what the render left out under `diagnostics`, and
+  `--strict` exits with code 3 when something was left out (1 stays for a failure, 2 for
+  `diff --exit-code`). When a choice has to be made, the agent's needs decide.
 - **Python covers the whole Rust API**, so that when the CLI is not enough
   you switch to Python and keep going, without changing tools.
 - Rust, CLI and Python go together. None is preferred over the others, and a

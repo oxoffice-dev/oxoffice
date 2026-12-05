@@ -179,6 +179,38 @@ impl Document {
         image_data: &[u8],
         filename: &str,
     ) -> Result<String> {
+        self.add_image_relationship_sized(owner, image_data, filename, None)
+    }
+
+    /// Adds an image relationship; `display` is the size (EMU) the picture is
+    /// shown at, which sizes the PNG fallback of an SVG. An SVG is written as
+    /// Word writes it: the relationship returned is the PNG's, and the SVG has
+    /// one of its own that [`Document::svg_alternate`] finds.
+    pub(super) fn add_image_relationship_sized(
+        &mut self,
+        owner: &str,
+        image_data: &[u8],
+        filename: &str,
+        display: Option<(i64, i64)>,
+    ) -> Result<String> {
+        if oxoffice_media::ImageFormat::sniff(image_data) == Some(oxoffice_media::ImageFormat::Svg)
+        {
+            let png = svg_fallback_png(image_data, filename, display)?;
+            let png_relationship =
+                self.add_image_relationship_sized(owner, &png, "image.png", None)?;
+            let (svg_part, format) = self.reserve_image_part(image_data, filename)?;
+            self.install_reserved_image_part(&svg_part, image_data, format);
+            let svg_relationship = self.add_relative_internal_relationship_checked(
+                owner,
+                rel_types::IMAGE,
+                &svg_part,
+            )?;
+            self.identifiers.svg_alternates.0.insert(
+                (owner.to_owned(), png_relationship.clone()),
+                svg_relationship,
+            );
+            return Ok(png_relationship);
+        }
         let (part_name, format) = self.reserve_image_part(image_data, filename)?;
         self.install_reserved_image_part(&part_name, image_data, format);
         self.add_relative_internal_relationship_checked(owner, rel_types::IMAGE, &part_name)
@@ -526,5 +558,78 @@ impl Document {
         self.theme_part_name = Some(theme_part);
         self.theme_dirty = false;
         Ok(())
+    }
+}
+
+impl Document {
+    /// The relationship of the SVG beside the PNG fallback `relationship_id`
+    /// of `owner`, for a picture an SVG was added as.
+    pub(super) fn svg_alternate(&self, owner: &str, relationship_id: &str) -> Option<String> {
+        let svg = self
+            .identifiers
+            .svg_alternates
+            .0
+            .get(&(owner.to_owned(), relationship_id.to_owned()))?;
+        let relationships = self.package.get_part_rels(owner)?;
+        let target_of = |id: &str| {
+            relationships
+                .items
+                .iter()
+                .find(|rel| rel.id == id)
+                .map(|rel| rel.target.to_ascii_lowercase())
+        };
+        let png = target_of(relationship_id)?;
+        (!png.ends_with(".svg") && target_of(svg)?.ends_with(".svg")).then(|| svg.clone())
+    }
+
+    /// [`picture_drawing`], with the SVG a picture of an SVG carries beside its PNG.
+    pub(super) fn picture_drawing_in(
+        &self,
+        owner: &str,
+        relationship_id: &str,
+        drawing_id: u32,
+        options: &PictureOptions,
+    ) -> CT_Drawing {
+        let mut drawing = picture_drawing(relationship_id, drawing_id, options);
+        let svg = self.svg_alternate(owner, relationship_id);
+        if let Some(inline) = drawing.inline.as_mut() {
+            inline.svg_embed_id = svg.clone();
+        }
+        if let Some(anchor) = drawing.anchor.as_mut() {
+            anchor.svg_embed_id = svg;
+        }
+        drawing
+    }
+}
+
+/// The PNG an SVG picture shows: 192 dpi at the size it is shown at, or at
+/// its own size when none is given.
+fn svg_fallback_png(
+    image_data: &[u8],
+    filename: &str,
+    display: Option<(i64, i64)>,
+) -> Result<Vec<u8>> {
+    #[cfg(feature = "svg")]
+    {
+        let svg_error = |reason: &str| Error::Other(format!("picture {filename} {reason}"));
+        let (width, height) = match display {
+            Some(size) => size,
+            None => {
+                let (width, height) =
+                    oxoffice_media::svg_size_px(image_data).map_err(|error| svg_error(&error.0))?;
+                ((width * 9_525.0) as i64, (height * 9_525.0) as i64)
+            }
+        };
+        let (width_px, height_px) = oxoffice_media::fallback_pixels(width, height);
+        let fonts = oxoffice_layout::bundled_fonts::bundled_font_data();
+        oxoffice_media::rasterize_svg(image_data, width_px, height_px, &fonts)
+            .map_err(|error| svg_error(&error.0))
+    }
+    #[cfg(not(feature = "svg"))]
+    {
+        let _ = (image_data, display);
+        Err(Error::Other(format!(
+            "picture {filename} is an SVG, and this build has no SVG support"
+        )))
     }
 }

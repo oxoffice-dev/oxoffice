@@ -19,7 +19,9 @@ crates/
                          what a compound file holds (legacy or encrypted),
                          the core / app / custom property parts patched in
                          place (properties.rs)
-  oxoffice-media         image and media sniffing, dimensions, DPI, MIME
+  oxoffice-media         image and media sniffing, dimensions, DPI, MIME,
+                         and, behind the `svg` feature, the SVG rasteriser
+                         (resvg) that writes the PNG fallback of an SVG picture
   oxoffice-drawing       DrawingML: colour, transforms, geometry, fills,
                          lines, effects, theme, text body
   oxoffice-layout        layout output types, font manager, 33 bundled
@@ -231,6 +233,19 @@ render:
               paginator, page decorators; charts through oxoffice-chart) ─→ layout output
   layout output ─→ oxoffice-pdf ─→ PDF, or rasterised PNG
 ```
+
+Pictures, in every family, go through one decoder, `oxoffice-pdf`'s
+`image.rs`, with one bound: a PNG that decodes to more than 64 MiB (four bytes
+a pixel) is decoded row by row and averaged down to the size it is shown at
+(300 dpi in a PDF, the render resolution in a PNG), so memory stays bounded.
+An interlaced PNG over the bound and a JPEG over 64 megapixels cannot be
+streamed; they are reported as left out, with that reason. Whatever the
+render cannot draw is a note carrying `Diagnostic::LEFT_OUT` with the slide or
+page and the picture (see [TESTING.md](TESTING.md)). An SVG picture is
+written as PowerPoint and Word write it: `a:blip r:embed` is a PNG drawn by
+resvg (192 dpi at the displayed size, longest side capped at 4096 px), and the
+SVG is `asvg:svgBlip` in the blip's `a:extLst`. The render draws the PNG, or
+rasterises the SVG when a producer wrote no PNG.
 
 A workbook render writes its numbers in the locale of `RenderOptions::locale`
 (CLI `--locale`, Python `locale=`; en-US by default) for the cells and the

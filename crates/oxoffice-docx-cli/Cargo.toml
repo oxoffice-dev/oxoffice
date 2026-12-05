@@ -18,7 +18,7 @@ system-fonts = ["oxoffice-docx/system-fonts"]
 bundled-fonts = ["oxoffice-docx/bundled-fonts"]
 
 [dependencies]
-oxoffice-docx = { workspace = true, features = ["agile-encryption", "digital-signatures"] }
+oxoffice-docx = { workspace = true, features = ["agile-encryption", "digital-signatures", "svg"] }
 oxoffice-docx-oxml = { workspace = true }
 oxoffice-layout = { workspace = true }
 oxoffice-pdf = { workspace = true }

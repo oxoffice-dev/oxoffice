@@ -617,3 +617,60 @@ pub fn signature_report_json(report: &oxoffice_opc::SignatureReport) -> serde_js
         "issues": issues,
     })
 }
+
+/// The exit code of a `--strict` render or conversion that left content out
+/// (a picture it could not draw). The files are written first: the code says
+/// they are incomplete. `1` stays the code of every failure, `2` the one of
+/// `diff --exit-code`.
+pub const LEFT_OUT_EXIT_CODE: i32 = 3;
+
+/// Content the render left out, found by `--strict`.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{count} {what} left out of the render (--strict exits with code {LEFT_OUT_EXIT_CODE}); \
+     the output was written"
+)]
+pub struct LeftOut {
+    count: usize,
+    what: &'static str,
+}
+
+/// The note a render makes of content it left out (see
+/// `oxoffice_layout::Diagnostic::LEFT_OUT`): a picture it could not draw.
+const LEFT_OUT_MARK: &str = "left out of the render";
+
+/// `Ok` unless `strict` is set and a message says content was left out.
+/// Other notes (a font substituted, an approximation) never fail it.
+pub fn check_strict<'a>(
+    strict: bool,
+    messages: impl IntoIterator<Item = &'a str>,
+) -> Result<(), LeftOut> {
+    if !strict {
+        return Ok(());
+    }
+    let count = messages
+        .into_iter()
+        .filter(|message| message.contains(LEFT_OUT_MARK))
+        .count();
+    match count {
+        0 => Ok(()),
+        count => Err(LeftOut {
+            count,
+            what: if count == 1 {
+                "piece of content was"
+            } else {
+                "pieces of content were"
+            },
+        }),
+    }
+}
+
+/// The process exit code of a failed command: [`LEFT_OUT_EXIT_CODE`] for a
+/// `--strict` render that left content out, `1` for any other error.
+pub fn exit_code(error: &(dyn std::error::Error + 'static)) -> i32 {
+    if error.downcast_ref::<LeftOut>().is_some() {
+        LEFT_OUT_EXIT_CODE
+    } else {
+        1
+    }
+}

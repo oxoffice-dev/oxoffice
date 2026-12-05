@@ -1400,7 +1400,7 @@ impl CT_Shape {
         non_visual_drawing_id(&self.raw.non_visual_drawing_properties)
     }
 
-    pub(crate) fn non_visual_name(&self) -> Option<&str> {
+    pub fn non_visual_name(&self) -> Option<&str> {
         self.raw.non_visual_name.as_deref()
     }
 

@@ -22,6 +22,8 @@ pub struct Render<'a> {
     pub date: Option<&'a str>,
     /// The tag of the locale the numbers and dates are written in.
     pub locale: Option<&'a str>,
+    /// Fail with exit code 3 when the render left content out.
+    pub strict: bool,
     /// Write the files made as JSON instead of "Written to" lines.
     pub json: bool,
 }
@@ -67,6 +69,17 @@ fn options(workbook: &Workbook, render: &Render<'_>) -> Result<RenderOptions> {
         Some(date) => options.with_date(date),
         None => options,
     })
+}
+
+/// `--strict`: an error, after the output is written, when a note says the
+/// render left content out. A font substitution is not one.
+fn check_strict(render: &Render<'_>, diagnostics: &[oxoffice_layout::Diagnostic]) -> Result<()> {
+    Ok(oxoffice_cli_support::check_strict(
+        render.strict,
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str()),
+    )?)
 }
 
 fn write_diagnostics(diagnostics: &[oxoffice_layout::Diagnostic]) -> Result<()> {
@@ -182,6 +195,7 @@ fn print_report(
     dpi: Option<f64>,
     files: &[(PathBuf, Vec<u8>)],
     pages: &[Vec<usize>],
+    diagnostics: &[oxoffice_layout::Diagnostic],
 ) -> Result<()> {
     let outputs: Vec<serde_json::Value> = files
         .iter()
@@ -198,6 +212,10 @@ fn print_report(
         "file": file.display().to_string(),
         "format": format,
         "outputs": outputs,
+        "diagnostics": diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>(),
     });
     if let Some(dpi) = dpi {
         record["dpi"] = serde_json::json!(dpi);
@@ -243,10 +261,11 @@ pub fn convert(
         write_diagnostics(&layout.diagnostics)?;
         if render.json {
             let pages: Vec<usize> = (1..=layout.pages.len()).collect();
-            return print_report(file, "pdf", None, &made, &[pages]);
+            print_report(file, "pdf", None, &made, &[pages], &layout.diagnostics)?;
+        } else {
+            writeln!(stdout, "Written to {}", output.display())?;
         }
-        writeln!(stdout, "Written to {}", output.display())?;
-        return Ok(());
+        return check_strict(render, &layout.diagnostics);
     }
     let (format, extension) = image_format(&to, images)?;
     let output = output
@@ -285,12 +304,20 @@ pub fn convert(
         } else {
             extension
         };
-        return print_report(file, name, Some(images.dpi), &files, &held);
+        print_report(
+            file,
+            name,
+            Some(images.dpi),
+            &files,
+            &held,
+            &layout.diagnostics,
+        )?;
+        return check_strict(render, &layout.diagnostics);
     }
     for (path, _) in &files {
         writeln!(stdout, "Written to {}", path.display())?;
     }
-    Ok(())
+    check_strict(render, &layout.diagnostics)
 }
 
 pub fn render_pages(
@@ -329,11 +356,19 @@ pub fn render_pages(
         } else {
             extension
         };
-        return print_report(file, name, Some(images.dpi), &files, &held);
+        print_report(
+            file,
+            name,
+            Some(images.dpi),
+            &files,
+            &held,
+            &layout.diagnostics,
+        )?;
+        return check_strict(render, &layout.diagnostics);
     }
     let mut stdout = io::stdout().lock();
     for (path, _) in &files {
         writeln!(stdout, "Written to {}", path.display())?;
     }
-    Ok(())
+    check_strict(render, &layout.diagnostics)
 }

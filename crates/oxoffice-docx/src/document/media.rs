@@ -36,11 +36,16 @@ impl Document {
     ) -> Result<()> {
         let mut candidate = self.clone_for_staging();
         let owner = candidate.doc_part_name.clone();
-        let rel_id =
-            candidate.add_image_relationship_checked(&owner, image_data, image_filename)?;
+        let rel_id = candidate.add_image_relationship_sized(
+            &owner,
+            image_data,
+            image_filename,
+            Some((width.to_emu(), height.to_emu())),
+        )?;
         let drawing_id = candidate.identifiers.reserve_drawing_id()?;
 
         let mut inline = CT_Inline::new(&rel_id, width.to_emu(), height.to_emu());
+        inline.svg_embed_id = candidate.svg_alternate(&owner, &rel_id);
         inline.doc_pr_id = drawing_id;
 
         let drawing = CT_Drawing::inline(inline);

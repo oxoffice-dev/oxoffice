@@ -37,12 +37,21 @@ impl Document {
             return Ok(());
         }
         let mut result = Ok(());
+        let main_part = self.doc_part_name.clone();
+        let svg_alternates = self.identifiers.svg_alternates.0.clone();
         let identifiers = &mut self.identifiers;
         visit_authored_drawings_mut(&mut self.document.body.content, &mut |drawing| {
             if let Some(inline) = &mut drawing.inline
                 && inline.doc_pr_id_unallocated
                 && result.is_ok()
             {
+                // A handle added the PNG fallback of an SVG picture: the SVG
+                // goes beside it, as for a picture the document adds.
+                if inline.svg_embed_id.is_none() {
+                    inline.svg_embed_id = svg_alternates
+                        .get(&(main_part.clone(), inline.embed_id.clone()))
+                        .cloned();
+                }
                 match identifiers.reserve_drawing_id() {
                     Ok(allocated) => {
                         inline.doc_pr_id = allocated;

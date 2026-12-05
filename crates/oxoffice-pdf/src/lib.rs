@@ -14,7 +14,10 @@ mod writer;
 use oxoffice_layout::LayoutResult;
 
 pub use forms::untypable_form_text;
-pub use image::{ImageDrawClass, classify_image_draw};
+pub use image::{
+    ImageDrawClass, MAX_DECODED_BYTES, MAX_JPEG_PIXELS, TOO_LARGE_REASON, classify_image_draw,
+    not_drawn_reason, undrawn_image_diagnostics,
+};
 
 pub use conformance::{PdfConformance, PdfError, PdfOptions};
 pub use raster::{

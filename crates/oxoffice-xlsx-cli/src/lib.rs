@@ -410,6 +410,11 @@ enum Command {
         /// es-ES, it-IT, nl-NL, pt-PT or pt-BR
         #[arg(long)]
         locale: Option<String>,
+        /// Exit with code 3, after writing the output, when the render left
+        /// content out (a picture it could not draw); a font substitution
+        /// does not count. The `--json` record lists every note as `diagnostics`
+        #[arg(long)]
+        strict: bool,
         /// Write the files made as schema-1 JSON on standard output
         #[arg(long)]
         json: bool,
@@ -454,6 +459,11 @@ enum Command {
         /// es-ES, it-IT, nl-NL, pt-PT or pt-BR
         #[arg(long)]
         locale: Option<String>,
+        /// Exit with code 3, after writing the output, when the render left
+        /// content out (a picture it could not draw); a font substitution
+        /// does not count. The `--json` record lists every note as `diagnostics`
+        #[arg(long)]
+        strict: bool,
         /// Write the files made as schema-1 JSON on standard output
         #[arg(long)]
         json: bool,
@@ -900,6 +910,7 @@ pub fn run(cli: Cli) {
             transparent,
             date,
             locale,
+            strict,
             json,
         } => render::convert(
             &file,
@@ -913,6 +924,7 @@ pub fn run(cli: Cli) {
                 system_fonts,
                 date: date.as_deref(),
                 locale: locale.as_deref(),
+                strict,
                 json,
             },
             &render::Images {
@@ -937,6 +949,7 @@ pub fn run(cli: Cli) {
             transparent,
             date,
             locale,
+            strict,
             json,
         } => render::render_pages(
             &file,
@@ -950,6 +963,7 @@ pub fn run(cli: Cli) {
                 system_fonts,
                 date: date.as_deref(),
                 locale: locale.as_deref(),
+                strict,
                 json,
             },
             &render::Images {
@@ -1174,7 +1188,14 @@ pub fn run(cli: Cli) {
     let flushed = io::stdout().flush();
     if let Err(error) = result.and(flushed.map_err(Into::into)) {
         eprintln!("Error: {error}");
-        process::exit(if exit_code { 2 } else { 1 });
+        let code = oxoffice_cli_support::exit_code(&*error);
+        process::exit(if code != 1 {
+            code
+        } else if exit_code {
+            2
+        } else {
+            1
+        });
     }
     if exit_code && differs {
         process::exit(1);

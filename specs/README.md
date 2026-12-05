@@ -148,3 +148,4 @@ dependency bumps and documentation.
 | 2026-12-03 | [A save over the source refuses a file that changed since the open](2026-12-03-save-over-source-if-unchanged.md) | accepted |
 | 2026-12-03 | [Whether a cell font sets its own size or inherits it](2026-12-03-xlsx-font-size-own-or-inherited.md) | accepted |
 | 2026-12-03 | [diff --form: the form of two versions of a workbook](2026-12-03-xlsx-diff-form.md) | accepted |
+| 2026-12-05 | [A picture the render leaves out is reported; large PNGs and SVGs are drawn](2026-12-05-render-left-out-pictures.md) | accepted |

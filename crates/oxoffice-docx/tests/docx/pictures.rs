@@ -2665,3 +2665,132 @@ fn pictures_shown_by_include_picture_fields_are_compared_by_what_they_show() {
         picture_payloads(&mut original())
     );
 }
+
+// ---- SVG, and pictures the render cannot draw ----
+
+const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>"#;
+
+/// The text of one part of the saved `doc`.
+fn saved_part(doc: &mut Document, name: &str) -> String {
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    String::from_utf8(package.get_part(name).unwrap().to_vec()).unwrap()
+}
+
+/// The PDF of `doc` and the notes that say content was left out.
+fn render_notes(doc: &Document) -> (Vec<u8>, Vec<String>) {
+    let (pdf, notes) = doc
+        .to_pdf_with_diagnostics(&[], oxoffice_docx::RenderOptions::default())
+        .unwrap();
+    let notes = notes
+        .into_iter()
+        .filter(|note| note.is_left_out())
+        .map(|note| note.message)
+        .collect();
+    (pdf, notes)
+}
+
+fn has_image(pdf: &[u8]) -> bool {
+    String::from_utf8_lossy(pdf).contains("/Subtype /Image")
+}
+
+#[test]
+fn an_added_svg_is_written_as_word_writes_it_and_renders_without_a_note() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        SVG,
+        "logo.svg",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(
+        body.contains("{96DAC541-7B7A-43D3-8B79-37D633B846F1}"),
+        "{body}"
+    );
+    assert!(body.contains("svgBlip"), "{body}");
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    // The PNG fallback is numbered first, the SVG second, both under the
+    // ordinary image relationship type.
+    assert!(package.get_part("/word/media/image1.png").is_some());
+    assert_eq!(package.get_part("/word/media/image2.svg"), Some(SVG));
+    let rels = package.get_part_rels("/word/document.xml").unwrap();
+    assert_eq!(
+        rels.items
+            .iter()
+            .filter(|rel| rel.rel_type == IMAGE)
+            .count(),
+        2
+    );
+    assert_eq!(
+        package
+            .content_types
+            .content_type_for("/word/media/image2.svg"),
+        Some("image/svg+xml")
+    );
+    // The fallback is 192 dpi at the displayed size: 192 px for one inch.
+    let png = package.get_part("/word/media/image1.png").unwrap();
+    assert_eq!(&png[16..24], &[0, 0, 0, 192, 0, 0, 0, 192]);
+    let (pdf, notes) = render_notes(&doc);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(has_image(&pdf));
+}
+
+#[test]
+fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        SVG,
+        "logo.svg",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let body = saved_part(&mut doc, "/word/document.xml");
+    let start = body.find("<a:blip ").expect("a blip");
+    let end = body[start..].find('>').unwrap() + start;
+    let stripped = format!("{}<a:blip{}", &body[..start], &body[end..]);
+    package.set_part("/word/document.xml", stripped.into_bytes());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    let doc = Document::from_bytes(&bytes.into_inner()).unwrap();
+    let (pdf, notes) = render_notes(&doc);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(has_image(&pdf));
+}
+
+#[test]
+fn a_picture_the_render_cannot_decode_is_named_with_its_page_and_why() {
+    let mut broken = png(4, 4, 90);
+    let idat = broken.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    broken[idat..idat + 6].fill(0xFF);
+    let mut doc = Document::new();
+    doc.add_picture(
+        &broken,
+        "broken.png",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let doc = reopen(&mut doc);
+    let (_, notes) = render_notes(&doc);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("page 1: picture (rId"), "{}", notes[0]);
+    assert!(notes[0].contains("left out of the render"), "{}", notes[0]);
+}
+
+#[test]
+fn a_png_over_the_decode_limit_is_drawn_downsampled() {
+    // 4100 x 4100 pixels are 64.1 MiB at four bytes a pixel, over the limit.
+    let mut doc = Document::new();
+    doc.add_picture(
+        &png(4100, 4100, 128),
+        "big.png",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let doc = reopen(&mut doc);
+    let (pdf, notes) = render_notes(&doc);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(has_image(&pdf));
+}

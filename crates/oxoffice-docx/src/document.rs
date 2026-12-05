@@ -640,6 +640,21 @@ pub struct Section<'a> {
 /// Each set represents one OOXML scope. References are deliberately excluded
 /// from definition sets, so a bookmark end, comment anchor, or numbering use
 /// does not collide with the definition it names.
+/// The SVG relationships beside PNG fallback relationships. A lookup checks
+/// the relationships still exist, so an edit that is undone leaves nothing
+/// stale behind; the map is no part of what an undo must restore, and two
+/// of them always compare equal.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SvgAlternates(HashMap<(String, String), String>);
+
+impl PartialEq for SvgAlternates {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SvgAlternates {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DocumentIdentifiers {
     relationship_ids: HashMap<String, HashSet<String>>,
@@ -668,6 +683,9 @@ pub(crate) struct DocumentIdentifiers {
     content_type_overrides: HashSet<String>,
     authored_content_type_defaults: HashSet<String>,
     preserved_relationship_ids: HashMap<String, HashSet<String>>,
+    /// The SVG relationship beside a PNG fallback relationship, by owner part
+    /// and PNG relationship id, for the pictures an SVG was added as.
+    svg_alternates: SvgAlternates,
     preserved_comment_ids: HashSet<i32>,
     preserved_drawing_ids: HashSet<u32>,
     preserved_abstract_numbering_ids: HashSet<u32>,
