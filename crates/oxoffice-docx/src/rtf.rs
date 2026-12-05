@@ -64,7 +64,8 @@ impl Document {
 
     /// Open and convert an RTF file into an editable document.
     pub fn open_rtf<P: AsRef<Path>>(path: P) -> Result<RtfReadResult> {
-        let mut file = std::fs::File::open(path)?;
+        let mut file =
+            std::fs::File::open(path.as_ref()).map_err(crate::Error::io_at(path.as_ref()))?;
         let declared_len = file.metadata()?.len();
         if declared_len > MAX_INPUT_BYTES as u64 {
             return Err(rtf_error(0, "RTF input exceeds the size limit"));

@@ -42,6 +42,13 @@ pub enum Error {
     PasswordNotText { name: &'static str },
 }
 
+/// The conversion of an I/O error on `path`, as given, to one whose message
+/// names it (`path: reason`), for `map_err(io_at(path))`. The kind is kept.
+pub fn io_at(path: &Path) -> impl FnOnce(io::Error) -> io::Error {
+    let path = path.to_path_buf();
+    move |error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 /// The environment variable that holds the password of an encrypted input.
 pub const PASSWORD_VAR: &str = "OXOFFICE_PASSWORD";
 /// The environment variable that holds the password of an encrypted output,

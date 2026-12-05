@@ -71,6 +71,7 @@ impl Document {
             .zip(&toc_fields)
             .filter_map(|(span, field)| field.is_some().then_some(span.clone()))
             .collect::<Vec<_>>();
+        refuse_unmatched_bookmarks_in_results(&bookmark_state, &toc_spans, &toc_fields)?;
         let bookmark_repairs =
             toc_crossing_bookmark_repairs(&bookmark_state, &toc_spans, &toc_fields);
         let authored_bookmark_names = candidate.identifiers.authored_bookmark_names().clone();
@@ -326,6 +327,18 @@ struct TocBookmarkState {
     named_ranges: HashMap<String, (TocDocumentPosition, TocDocumentPosition)>,
     whole_paragraphs: HashMap<usize, (i32, String)>,
     ranges: Vec<TocBookmarkRange>,
+    /// The bookmark starts and ends with no pair. A rebuild leaves them
+    /// alone unless one lies in the result it rewrites.
+    unmatched: Vec<TocUnmatchedBookmark>,
+}
+
+#[derive(Debug, Clone)]
+struct TocUnmatchedBookmark {
+    id: i32,
+    /// The name, which only a start carries.
+    name: Option<String>,
+    paragraph: usize,
+    offset: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -407,10 +420,35 @@ fn inspect_toc_bookmarks(body: &CT_Body, xml: &[u8]) -> Result<TocBookmarkState>
             }
         }
     }
-    if starts.len() != ends.len() || starts.keys().any(|id| !ends.contains_key(id)) {
-        return Err(Error::Other(
-            "table of contents source has an unmatched bookmark".to_owned(),
-        ));
+    // A start with no end, or an end with no start, is no range: it is set
+    // aside, and only refused where a rebuild would have to move it.
+    let mut unmatched = Vec::new();
+    for &id in &start_order {
+        if !ends.contains_key(&id) {
+            let (name, paragraph, _) = &starts[&id];
+            unmatched.push(TocUnmatchedBookmark {
+                id,
+                name: Some(name.clone()),
+                paragraph: *paragraph,
+                offset: marker_offsets.get(&(id, true)).copied(),
+            });
+        }
+    }
+    start_order.retain(|id| ends.contains_key(id));
+    let mut loose_ends = ends
+        .iter()
+        .filter(|(id, _)| !starts.contains_key(id))
+        .map(|(id, (paragraph, _))| (*id, *paragraph))
+        .collect::<Vec<_>>();
+    loose_ends.sort_unstable();
+    for (id, paragraph) in loose_ends {
+        unmatched.push(TocUnmatchedBookmark {
+            id,
+            name: None,
+            paragraph,
+            offset: marker_offsets.get(&(id, false)).copied(),
+        });
+        ends.remove(&id);
     }
     let mut named_ranges = HashMap::new();
     let mut whole_paragraphs = HashMap::new();
@@ -462,7 +500,42 @@ fn inspect_toc_bookmarks(body: &CT_Body, xml: &[u8]) -> Result<TocBookmarkState>
         named_ranges,
         whole_paragraphs,
         ranges,
+        unmatched,
     })
+}
+
+/// Refuses a rebuild that would rewrite a result holding a bookmark start or
+/// end with no pair, naming it: such a bookmark cannot be moved to the new
+/// result. One outside every rewritten result is left as it is.
+fn refuse_unmatched_bookmarks_in_results(
+    state: &TocBookmarkState,
+    spans: &[DynamicTocSpan],
+    fields: &[Option<TocField>],
+) -> Result<()> {
+    for bookmark in &state.unmatched {
+        let Some(offset) = bookmark.offset else {
+            continue;
+        };
+        let inside = spans.iter().zip(fields).any(|(span, field)| {
+            field.is_some() && offset >= span.result_start && offset < span.result_end
+        });
+        if inside {
+            let what = match &bookmark.name {
+                Some(name) => format!("start of bookmark {} (id {})", name, bookmark.id),
+                None => format!("end of a bookmark with id {} and no start", bookmark.id),
+            };
+            return Err(Error::Other(format!(
+                "table of contents source holds the {what} in its result, in paragraph {}, with no matching {}: remove it or add its pair",
+                bookmark.paragraph,
+                if bookmark.name.is_some() {
+                    "end"
+                } else {
+                    "start"
+                }
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn toc_crossing_bookmark_repairs(

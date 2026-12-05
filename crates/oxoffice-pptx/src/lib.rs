@@ -312,7 +312,7 @@ pub use tables::{CellBorder, TableCellMut, TableCellRef};
 use tables::{invalid_table_mutation, table_properties_mut};
 use text::collect_text;
 pub use text::{
-    ReplacementCountMismatch, TextParagraphMut, TextParagraphRef, TextRunMut, TextRunRef,
+    NearMiss, ReplacementCountMismatch, TextParagraphMut, TextParagraphRef, TextRunMut, TextRunRef,
 };
 
 /// The presentation's relationship to its classic comment authors.

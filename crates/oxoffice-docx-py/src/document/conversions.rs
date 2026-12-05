@@ -33,7 +33,8 @@ pub(super) fn html_diagnostics<'py>(
 pub(super) fn read_import_text(path: PathBuf) -> PyResult<String> {
     use std::io::Read;
     const LIMIT: u64 = 64 * 1024 * 1024;
-    let file = std::fs::File::open(path)?;
+    let file = std::fs::File::open(&path)
+        .map_err(|error| oxoffice_py_support::os_error_at(&path, &error))?;
     if file.metadata()?.len() > LIMIT {
         return Err(PyValueError::new_err(
             "HTML or Markdown input exceeds the 64 MiB limit",

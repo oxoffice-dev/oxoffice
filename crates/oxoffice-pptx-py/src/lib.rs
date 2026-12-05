@@ -61,8 +61,11 @@ pub(crate) fn replacement_count_to_pyerr(
     placeholder: &str,
     expected: usize,
     found: usize,
+    near_miss_note: &str,
 ) -> PyErr {
-    let message = format!("expected {expected} replacement(s) of \"{placeholder}\", found {found}");
+    let message = format!(
+        "expected {expected} replacement(s) of \"{placeholder}\", found {found}{near_miss_note}"
+    );
     match public_exception_type(py, "ReplacementCountError") {
         Ok(class) => PyErr::from_type(class, (message, expected, found)),
         Err(_) => PyRuntimeError::new_err(message),

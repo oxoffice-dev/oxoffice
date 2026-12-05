@@ -1993,3 +1993,34 @@ fn removing_a_trigger_shape_removes_the_sequence_it_starts() {
         "{raw}"
     );
 }
+
+#[test]
+fn a_deck_that_cannot_be_opened_is_named_by_the_path_as_given() {
+    let error = Presentation::open("missing/never.pptx").err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("missing/never.pptx: No such file"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_counted_replacement_names_the_look_alike_character_it_missed() {
+    // The slide holds a no-break space where the searched text has a space.
+    let mut prs = text_box_deck("ratio 0.84\u{a0}in the group");
+    let mismatch = prs
+        .try_replace_all_expected(&[("0.84 in", "0.85 in", Some(1))])
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        mismatch.near_miss_note(),
+        ", and the text is there but for one character: slide 0 holds it with U+00A0 (no-break space) at offset 10"
+    );
+    // Nothing near: nothing said.
+    let mismatch = prs
+        .try_replace_all_expected(&[("absent", "x", Some(1))])
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(mismatch.near_miss_note(), "");
+}

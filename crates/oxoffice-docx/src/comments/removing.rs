@@ -509,14 +509,16 @@ impl Document {
                 }
                 outer.push(range);
             }
-            let mut xml = self
+            let held = self
                 .package
                 .get_part(&part)
-                .ok_or_else(|| Error::Other("comment removal part disappeared".into()))?
-                .to_vec();
+                .ok_or_else(|| Error::Other("comment removal part disappeared".into()))?;
+            let mut xml = held.to_vec();
             for range in outer.into_iter().rev() {
                 xml.drain(range);
             }
+            // A control that held nothing but those marks goes with them.
+            let xml = without_newly_emptied_controls(held, xml)?;
             if self.comments_extended_part_name.as_deref() == Some(part.as_str()) {
                 self.comments_extended = Some(CT_CommentsEx::from_xml(&xml)?);
             }

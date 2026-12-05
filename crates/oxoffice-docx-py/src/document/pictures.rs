@@ -228,8 +228,8 @@ pub(crate) fn picture_input(
             ));
         }
     };
-    let bytes = std::fs::read(&path)
-        .map_err(|error| pyo3::exceptions::PyOSError::new_err(error.to_string()))?;
+    let bytes =
+        std::fs::read(&path).map_err(|error| oxoffice_py_support::os_error_at(&path, &error))?;
     Ok((
         bytes,
         filename.map(str::to_owned).unwrap_or_else(|| {

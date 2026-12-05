@@ -99,7 +99,8 @@ pub(crate) fn image_bytes(image_file: &Bound<'_, PyAny>) -> PyResult<(Vec<u8>, S
         return Ok((blob(&image_file.call_method0("read")?)?, "image".to_owned()));
     }
     let path = image_file.extract::<PathBuf>()?;
-    let bytes = std::fs::read(&path)?;
+    let bytes =
+        std::fs::read(&path).map_err(|error| oxoffice_py_support::os_error_at(&path, &error))?;
     let filename = path
         .file_name()
         .and_then(|name| name.to_str())
