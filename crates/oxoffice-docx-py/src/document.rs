@@ -255,6 +255,7 @@ pub struct PyStoryParagraph {
     story: PyStory,
     index_path: Vec<usize>,
     style: Option<String>,
+    style_name: Option<String>,
     text: String,
 }
 

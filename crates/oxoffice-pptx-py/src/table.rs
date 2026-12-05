@@ -72,7 +72,7 @@ fn restructure(
     {
         let mut table = crate::shape::native_shape_mut_at(&mut candidate, &current)
             .and_then(oxoffice_pptx::ShapeMut::into_table_mut)
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))?;
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))?;
         edit(&mut table).map_err(|error| pptx_to_pyerr(py, error))?;
     }
     let survivors = presentation.grid_changed_owners(path)?;
@@ -162,7 +162,7 @@ impl PyTable {
         shape_ref_at(&self.presentation.borrow(py), &self.path)
             .and_then(|shape| shape.table())
             .map(|table| (table.row_count(), table.column_count()))
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))
     }
 }
 
@@ -176,7 +176,7 @@ impl PyTable {
         shape_ref_at(&self.presentation.borrow(py), &self.path)
             .and_then(|shape| shape.table())
             .map(|table| read(&table))
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))
     }
 
     fn edit_properties(
@@ -192,7 +192,7 @@ impl PyTable {
         let mut candidate = presentation.inner.clone();
         let mut table = crate::shape::native_shape_mut_at(&mut candidate, &current)
             .and_then(oxoffice_pptx::ShapeMut::into_table_mut)
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))?;
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))?;
         edit(&mut table).map_err(|error| pptx_to_pyerr(py, error))?;
         drop(table);
         let proofs = presentation.unchanged_owners()?;
@@ -317,6 +317,12 @@ impl PyTable {
         })
     }
 
+    /// The number of columns, as `len(table.columns)`.
+    #[getter]
+    fn column_count(&self, py: Python<'_>) -> PyResult<usize> {
+        Ok(self.dimensions(py)?.1)
+    }
+
     #[getter]
     fn style_id(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.dimensions(py)?;
@@ -411,7 +417,7 @@ impl PyColumnCollection {
         shape_ref_at(&self.presentation.borrow(py), &self.path)
             .and_then(|shape| shape.table())
             .map(|table| table.column_count())
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))
     }
 
     fn item(&self, py: Python<'_>, index: usize) -> PyResult<Py<PyColumn>> {
@@ -605,7 +611,7 @@ impl PyColumn {
             .ok_or_else(|| PyIndexError::new_err("column index is missing"))?;
         shape_mut_at(&mut self.presentation.borrow_mut(py), &self.path)
             .and_then(oxoffice_pptx::ShapeMut::into_table_mut)
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))?
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))?
             .set_column_width(column, oxoffice_pptx::Emu(width))
             .map_err(|error| crate::pptx_to_pyerr(py, error))
     }
@@ -629,7 +635,7 @@ impl PyRowCollection {
         shape_ref_at(&self.presentation.borrow(py), &self.path)
             .and_then(|shape| shape.table())
             .map(|table| table.row_count())
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))
     }
 
     fn item(&self, py: Python<'_>, index: usize) -> PyResult<Py<PyRow>> {
@@ -846,7 +852,7 @@ impl PyRow {
             row_index(&self.path).ok_or_else(|| PyIndexError::new_err("row index is missing"))?;
         shape_mut_at(&mut self.presentation.borrow_mut(py), &self.path)
             .and_then(oxoffice_pptx::ShapeMut::into_table_mut)
-            .ok_or_else(|| PyValueError::new_err("shape has no table"))?
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no table"))?
             .set_row_height(row, oxoffice_pptx::Emu(height))
             .map_err(|error| pptx_to_pyerr(py, error))
     }

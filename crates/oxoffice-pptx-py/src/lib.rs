@@ -54,6 +54,12 @@ fn public_error(py: Python<'_>, class_name: &str, message: String) -> PyErr {
     oxoffice_py_support::public_error(py, "oxoffice.pptx", class_name, message)
 }
 
+/// The error of a property that belongs to one kind of shape, read on
+/// another: an `AttributeError` and a `ValueError`.
+pub(crate) fn shape_kind_error(py: Python<'_>, message: impl Into<String>) -> PyErr {
+    public_error(py, "ShapeKindError", message.into())
+}
+
 /// A counted replacement that matched a different number of times than the
 /// caller expected, worded like `oxoffice pptx replace --expect`.
 pub(crate) fn replacement_count_to_pyerr(

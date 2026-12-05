@@ -655,6 +655,18 @@ impl PyMailMergePackageDiagnostic {
     fn message(&self) -> &str {
         &self.inner.message
     }
+
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.kind(), self.inner.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "MailMergePackageDiagnostic(kind={:?}, message={:?})",
+            self.kind(),
+            self.inner.message
+        )
+    }
 }
 
 #[pymethods]

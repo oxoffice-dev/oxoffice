@@ -316,7 +316,7 @@ impl PyTextFrame {
         self.validate(py)?;
         text_frame_ref_at(&self.presentation.borrow(py), &self.path)
             .map(read)
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))
     }
 
     fn update<T>(
@@ -328,7 +328,7 @@ impl PyTextFrame {
         let mut presentation = self.presentation.borrow_mut(py);
         text_frame_mut_at(&mut presentation, &self.path)
             .map(|mut frame| update(&mut frame))
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))
     }
 
     fn margin(
@@ -396,7 +396,7 @@ impl PyTextFrame {
         self.validate(py)?;
         text_frame_ref_at(&self.presentation.borrow(py), &self.path)
             .map(|frame| frame.text())
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))
     }
 
     #[setter]
@@ -409,7 +409,7 @@ impl PyTextFrame {
         let mut candidate = presentation.inner.clone();
         native_text_frame_mut_at(&mut candidate, &current)
             .map(|mut frame| frame.set_text(value))
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))?;
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))?;
         let survivors = presentation.text_changed_owners(&self.path)?;
         let prepared = presentation.prepare_owners(
             &candidate,
@@ -434,7 +434,7 @@ impl PyTextFrame {
         let mut candidate = presentation.inner.clone();
         native_text_frame_mut_at(&mut candidate, &current)
             .map(|mut frame| frame.set_text(""))
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))?;
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))?;
         let survivors = presentation.text_changed_owners(&self.path)?;
         let prepared = presentation.prepare_owners(
             &candidate,
@@ -575,7 +575,7 @@ impl PyTextFrame {
             .ok_or_else(|| PyIndexError::new_err("owner is absent"))?;
         let mut candidate = presentation.inner.clone();
         let count = native_text_frame_mut_at(&mut candidate, &current)
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))?
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))?
             .try_replace_text(placeholder, replacement, expect)
             .map_err(|error| pptx_to_pyerr(py, error))?;
         if let Some(expected) = expect.filter(|&expected| expected != count) {
@@ -605,7 +605,7 @@ impl PyTextFrame {
         let mut candidate = presentation.inner.clone();
         let index = {
             let mut frame = native_text_frame_mut_at(&mut candidate, &current)
-                .ok_or_else(|| PyValueError::new_err("shape has no text frame"))?;
+                .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))?;
             let index = frame.paragraph_count();
             frame.add_paragraph();
             index
@@ -1499,7 +1499,7 @@ impl PyParagraphCollection {
         drop(presentation);
         text_frame_ref_at(&self.presentation.borrow(py), &self.path)
             .map(|frame| frame.paragraph_count())
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))
     }
 
     fn item(&self, py: Python<'_>, index: usize) -> PyResult<Py<PyParagraph>> {
@@ -1621,7 +1621,7 @@ impl PyRun {
             run_index(&self.path).ok_or_else(|| PyIndexError::new_err("run index is missing"))?;
         let mut presentation = self.presentation.borrow_mut(py);
         let frame = text_frame_mut_at(&mut presentation, &self.path)
-            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))?;
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text frame"))?;
         let mut paragraph = frame
             .into_paragraph_mut(paragraph)
             .ok_or_else(|| PyIndexError::new_err("paragraph index out of range"))?;

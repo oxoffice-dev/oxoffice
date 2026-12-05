@@ -3882,6 +3882,10 @@ impl PyDocument {
                     kind: story_kind_name(paragraph.kind).to_owned(),
                     story: self.owned_story_snapshot(paragraph.location.story())?,
                     index_path: paragraph.location.index_path().to_vec(),
+                    style_name: crate::paragraph::style_name_of(
+                        &self.inner,
+                        paragraph.style.as_deref(),
+                    ),
                     style: paragraph.style,
                     text: paragraph.text,
                 })

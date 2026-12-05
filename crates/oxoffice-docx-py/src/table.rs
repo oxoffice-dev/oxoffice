@@ -904,13 +904,33 @@ impl PyTable {
     fn columns(&self, py: Python<'_>) -> PyResult<()> {
         self.validate(py)?;
         Err(pyo3::exceptions::PyNotImplementedError::new_err(
-            "use table.grid_widths and table.set_column_width(column, width), or cell.width",
+            "use table.column_count for the count (or len(table.rows[0].cells)), table.grid_widths and table.set_column_width(column, width) for the widths, or cell.width",
         ))
     }
 
+    /// The table style's ID, the string `style` accepts back; `style_name`
+    /// is its display name.
     #[getter]
     fn style(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |table| table.style_id().map(str::to_owned))
+    }
+
+    /// The display name of the table style, `None` when the table has no
+    /// style or the style has no name.
+    #[getter]
+    fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        let id = self.style(py)?;
+        Ok(crate::paragraph::style_name_of(
+            &self.document.borrow(py).inner,
+            id.as_deref(),
+        ))
+    }
+
+    /// The number of columns of the table grid (what python-docx's
+    /// `len(table.columns)` gives).
+    #[getter]
+    fn column_count(&self, py: Python<'_>) -> PyResult<usize> {
+        self.read(py, |table| table.column_count())
     }
 
     #[setter]
@@ -3166,6 +3186,7 @@ impl PyCell {
             ),
         )
     }
+    #[pyo3(signature = (text = ""))]
     fn add_paragraph(&self, py: Python<'_>, text: &str) -> PyResult<Py<PyParagraph>> {
         let (table, row, cell) = self.validate(py)?;
         crate::refuse_non_xml_characters(py, "paragraph text", text)?;
