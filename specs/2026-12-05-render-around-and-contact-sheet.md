@@ -40,8 +40,8 @@ Three ways to choose the pages `render` draws, one extra output, one lookup.
   change; a display-list comparison would have to ignore result-local ids
   (source node ids shift when a paragraph is added before, font ids when a
   font appears), a list that grows with the layout. The price is one raster
-  of each page of both versions (about 0.03 s a page in a debug build,
-  threads included), small beside laying both documents out. A change that
+  of each page of both versions (threads included), small beside laying both
+  documents out: on 54 pages, 1.0 s in all against 0.44 s for one page. A change that
   moves the text of the following pages marks them too: they do differ. A
   different page count is compared by position: pages past the other's end
   are changed, pages the new version lost show in `from_page_count` and a
