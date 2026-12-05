@@ -382,6 +382,69 @@ impl PyDocument {
     fn text_report(&self, py: Python<'_>) -> PyTextReport {
         py.detach(|| self.inner.text_report()).into()
     }
+    /// The lines of a part of the body, by body index: the body indexes
+    /// `body_range` (first and last, inclusive), the section whose heading
+    /// reads `section`, the indexes that contain `grep` with `context`
+    /// indexes around each; every filter given applies.
+    #[pyo3(signature = (*, body_range = None, section = None, grep = None, ignore_case = false, context = 0))]
+    fn select_text(
+        &self,
+        py: Python<'_>,
+        body_range: Option<(usize, usize)>,
+        section: Option<String>,
+        grep: Option<String>,
+        ignore_case: bool,
+        context: usize,
+    ) -> PyResult<PyTextSelection> {
+        let select = oxoffice_docx::TextSelect {
+            range: body_range,
+            section: section.as_deref(),
+            grep: grep.as_deref(),
+            ignore_case,
+            context,
+        };
+        py.detach(|| self.inner.select_text(&select))
+            .map(Into::into)
+            .map_err(|error| docx_to_pyerr(py, error))
+    }
+    /// The first and last body index of the section whose heading reads
+    /// `heading`; a text that matches no heading, or several, is refused.
+    fn section_range(&self, py: Python<'_>, heading: &str) -> PyResult<(usize, usize)> {
+        py.detach(|| self.inner.section_range(heading))
+            .map(|(_, range)| range)
+            .map_err(|error| docx_to_pyerr(py, error))
+    }
+    /// The headings with their body index, level, style and, with `pages`,
+    /// the page they start on (the document is laid out, with the bundled
+    /// fonts). The filters are those of `select_text`.
+    #[pyo3(signature = (*, pages = true, body_range = None, section = None, grep = None, ignore_case = false))]
+    fn outline<'py>(
+        &self,
+        py: Python<'py>,
+        pages: bool,
+        body_range: Option<(usize, usize)>,
+        section: Option<String>,
+        grep: Option<String>,
+        ignore_case: bool,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let select = oxoffice_docx::TextSelect {
+            range: body_range,
+            section: section.as_deref(),
+            grep: grep.as_deref(),
+            ignore_case,
+            context: 0,
+        };
+        let entries = py
+            .detach(|| self.inner.outline(&select, pages))
+            .map_err(|error| docx_to_pyerr(py, error))?;
+        PyTuple::new(
+            py,
+            entries
+                .into_iter()
+                .map(|entry| Py::new(py, PyOutlineEntry::from(entry)))
+                .collect::<PyResult<Vec<_>>>()?,
+        )
+    }
     fn word_count(&self) -> usize {
         self.inner.word_count()
     }

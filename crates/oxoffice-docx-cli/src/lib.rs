@@ -122,13 +122,47 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Extract plain text from a DOCX file
+    /// Extract plain text from a DOCX file, all of it or a part
+    ///
+    /// Without a filter the text of the whole document, the body then the
+    /// other stories. `--range`, `--section` and `--grep` read a part of the
+    /// body instead (the other stories are left out) and combine: a search
+    /// inside a section inside a range. They count body indexes as the rest
+    /// of the CLI does, a table or a block content control being one index.
+    /// `--outline` lists the headings alone, with their page.
     Text {
         /// Path to the DOCX file
         file: PathBuf,
         /// Output accepted-view rich text as schema-1 JSON
         #[arg(long)]
         json: bool,
+        /// Body indexes `A-B`, inclusive (`A` alone, `A-` and `-B` also read)
+        #[arg(long, value_name = "A-B", allow_hyphen_values = true)]
+        range: Option<String>,
+        /// A heading and what it holds, down to the next heading of its level
+        /// or higher; matched exactly, then without regard to case
+        #[arg(long, value_name = "HEADING")]
+        section: Option<String>,
+        /// Only the body indexes that contain this literal text, with
+        /// `--context` around each
+        #[arg(long, value_name = "TEXT")]
+        grep: Option<String>,
+        /// Match `--grep` without regard to case
+        #[arg(short = 'i', long, requires = "grep")]
+        ignore_case: bool,
+        /// Body indexes read around each `--grep` match; stretches that touch
+        /// are merged, the others are separated by `--`
+        #[arg(long, value_name = "N", requires = "grep", conflicts_with = "outline")]
+        context: Option<usize>,
+        /// Prefix each line with its body index and style id,
+        /// `[104 Heading1] Introduction` (`[12 table]` for a table, JSON
+        /// always carries both)
+        #[arg(long, conflicts_with_all = ["json", "outline"])]
+        numbered: bool,
+        /// Only the headings, each with its body index, level, style and
+        /// page (a layout is made for it, with the bundled fonts)
+        #[arg(long)]
+        outline: bool,
     },
     /// Count a literal text in every story, by story kind
     ///
@@ -958,7 +992,29 @@ pub fn run(cli: Cli) {
         },
 
         Command::Inspect { file, json } => commands::inspect(&file, json),
-        Command::Text { file, json } => commands::text(&file, json),
+        Command::Text {
+            file,
+            json,
+            range,
+            section,
+            grep,
+            ignore_case,
+            context,
+            numbered,
+            outline,
+        } => commands::text(
+            &file,
+            json,
+            &commands::TextParts {
+                range,
+                section,
+                grep,
+                ignore_case,
+                context: context.unwrap_or(0),
+                numbered,
+                outline,
+            },
+        ),
         Command::Count { file, text, json } => commands::count(&file, &text, json),
         Command::Layout {
             file,

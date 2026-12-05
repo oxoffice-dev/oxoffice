@@ -46,5 +46,6 @@ mod story_paragraphs;
 mod support;
 mod tables;
 mod text_and_runs;
+mod text_parts;
 mod tracked_changes;
 mod written_references;
