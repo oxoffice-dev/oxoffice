@@ -904,7 +904,7 @@ impl PyTable {
     fn columns(&self, py: Python<'_>) -> PyResult<()> {
         self.validate(py)?;
         Err(pyo3::exceptions::PyNotImplementedError::new_err(
-            "use table.column_count for the count (or len(table.rows[0].cells)), table.grid_widths and table.set_column_width(column, width) for the widths, or cell.width",
+            "use table.column_count for the number of grid columns (len(table.rows[i].cells) counts the cells of one row, fewer when cells are merged), table.grid_widths and table.set_column_width(column, width) for the widths, or cell.width",
         ))
     }
 

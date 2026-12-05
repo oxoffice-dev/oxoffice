@@ -392,7 +392,24 @@ pub(crate) fn style_name_of(
         .styles()
         .iter()
         .find(|style| style.style_id() == style_id)
-        .and_then(|style| style.name().map(str::to_owned))
+        .and_then(|style| style.name().map(ui_style_name))
+}
+
+/// The name Word shows for a style stored under `name`: the built-in styles
+/// are stored lower case (`heading 1`) and shown as `Heading 1`, as
+/// python-docx translates them. Other names are kept as stored.
+fn ui_style_name(name: &str) -> String {
+    match name {
+        "caption" | "footer" | "header" => {
+            let mut shown = name.to_owned();
+            shown[..1].make_ascii_uppercase();
+            shown
+        }
+        _ => match name.strip_prefix("heading ") {
+            Some(level) if matches!(level.as_bytes(), [b'1'..=b'9']) => format!("Heading {level}"),
+            _ => name.to_owned(),
+        },
+    }
 }
 
 /// The type and ID of the style of any type a value names, as [`find_style`]

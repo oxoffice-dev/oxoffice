@@ -143,7 +143,11 @@ fn datetime_from_text<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, P
     let zone = match offset {
         None => None,
         Some((sign, offset)) => {
-            let (hours, minutes) = offset.split_once(':').unwrap_or((offset, "00"));
+            let (hours, minutes) = match offset.split_once(':') {
+                Some(parts) => parts,
+                None if offset.len() == 4 && offset.is_ascii() => offset.split_at(2),
+                None => (offset, "00"),
+            };
             let minutes = sign * (number(hours, 2)? * 60 + number(minutes, 2)?) as i64;
             let delta = datetime
                 .getattr("timedelta")?

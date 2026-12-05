@@ -1049,9 +1049,15 @@ pub fn file_input(value: &Bound<'_, PyAny>, class_name: &str) -> PyResult<FileIn
         return Ok(FileInput::Path(path));
     }
     let stream_error = |error: PyErr| {
-        if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(value.py()) {
+        let py = value.py();
+        let unseekable = py
+            .import("io")
+            .and_then(|io| io.getattr("UnsupportedOperation"))
+            .map(|class| error.matches(py, class).unwrap_or(false))
+            .unwrap_or(false);
+        if unseekable || error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) {
             PyTypeError::new_err(format!(
-                "{class_name} takes a filesystem path or a seekable binary stream; use {class_name}.from_bytes(bytes)"
+                "{class_name} takes a filesystem path or a seekable binary stream (read from its start); use {class_name}.from_bytes(bytes)"
             ))
         } else {
             error
