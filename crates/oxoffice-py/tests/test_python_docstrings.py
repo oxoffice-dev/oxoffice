@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 # The formats whose docstrings are complete. The pptx and docx pull requests add theirs once they have written
 # the missing ones (see specs/2026-12-06-python-docstrings.md).
-CHECKED = ["xlsx"]
+CHECKED = ["xlsx", "pptx"]
 
 
 def tool():
