@@ -149,3 +149,4 @@ dependency bumps and documentation.
 | 2026-12-03 | [Whether a cell font sets its own size or inherits it](2026-12-03-xlsx-font-size-own-or-inherited.md) | accepted |
 | 2026-12-03 | [diff --form: the form of two versions of a workbook](2026-12-03-xlsx-diff-form.md) | accepted |
 | 2026-12-05 | [docx diff --form: the form of two versions of a document](2026-12-05-docx-diff-form.md) | accepted |
+| 2026-12-05 | [A search of the Python API](2026-12-05-api-search.md) | accepted |

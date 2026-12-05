@@ -93,6 +93,7 @@ import json as _json  # noqa: E402
 import os as _os  # noqa: E402
 from typing import Any as _Any  # noqa: E402
 
+from .._api import ApiResult as _ApiResult, search as _search_api  # noqa: E402
 from ._native import (  # noqa: E402
     Alignment,
     AppProperties,
@@ -140,7 +141,20 @@ from ._native import (  # noqa: E402
 )
 from ._native import diff_json as _diff_json  # noqa: E402
 
+def api(*words: str) -> "_ApiResult":
+    """Search the public API of ``oxoffice.xlsx``: the names that match all the words.
+
+    A word matches in the name of a class, method, property or function first, then in its docstring, in any
+    order (``api("comment")``, ``api("bookmark", "range")``). A class name written as it is lists the class and its
+    members (``api("Paragraph")``). Each match is an ``ApiEntry`` that prints as a line with its signature and the
+    first sentence of its docstring; ``print(api(...))`` is what ``oxoffice xlsx api`` prints, ``.text(all=True)``
+    every match.
+    """
+    return _search_api("xlsx", words)
+
+
 __all__ = [
+    "api",
     "Alignment",
     "AppProperties",
     "AutoFilter",

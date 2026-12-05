@@ -85,13 +85,98 @@ fn number_argument(value: &Bound<'_, PyAny>, name: &str, unit: &str) -> PyResult
         .map_err(|_| PyTypeError::new_err(format!("{name} is a number of {unit}")))
 }
 
+/// The `datetime` an ISO 8601 date and time string stands for, as
+/// `Comment.date` writes it (`2026-01-02T03:04:05.00`): a fraction of any
+/// length, then none, `Z` or an offset (`+02:00`); without one, UTC.
+fn datetime_from_text<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+    let bad = || {
+        PyValueError::new_err(format!(
+            "{text:?} is not a date and time like '2026-01-02T03:04:05' (a datetime is accepted too)"
+        ))
+    };
+    let number = |part: &str, digits: usize| -> PyResult<u32> {
+        if part.len() == digits && part.bytes().all(|byte| byte.is_ascii_digit()) {
+            part.parse().map_err(|_| bad())
+        } else {
+            Err(bad())
+        }
+    };
+    let (date, time) = text.split_once(['T', ' ']).ok_or_else(bad)?;
+    let (clock, offset) = match time.strip_suffix('Z') {
+        Some(clock) => (clock, Some((1, "00:00"))),
+        None => match time.rfind(['+', '-']) {
+            Some(at) => (
+                &time[..at],
+                Some((
+                    if time[at..].starts_with('-') { -1 } else { 1 },
+                    &time[at + 1..],
+                )),
+            ),
+            None => (time, None),
+        },
+    };
+    let mut date = date.split('-');
+    let (year, month, day) = (
+        number(date.next().ok_or_else(bad)?, 4)?,
+        number(date.next().ok_or_else(bad)?, 2)?,
+        number(date.next().ok_or_else(bad)?, 2)?,
+    );
+    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, ""));
+    let mut parts = clock.split(':');
+    let hour = number(parts.next().ok_or_else(bad)?, 2)?;
+    let minute = number(parts.next().ok_or_else(bad)?, 2)?;
+    let second = parts.next().map_or(Ok(0), |part| number(part, 2))?;
+    if date.next().is_some()
+        || parts.next().is_some()
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(bad());
+    }
+    let micro: u32 = fraction
+        .chars()
+        .chain("000000".chars())
+        .take(6)
+        .collect::<String>()
+        .parse()
+        .map_err(|_| bad())?;
+    let datetime = py.import("datetime")?;
+    let zone = match offset {
+        None => None,
+        Some((sign, offset)) => {
+            let (hours, minutes) = match offset.split_once(':') {
+                Some(parts) => parts,
+                None if offset.len() == 4 && offset.is_ascii() => offset.split_at(2),
+                None => (offset, "00"),
+            };
+            let minutes = sign * (number(hours, 2)? * 60 + number(minutes, 2)?) as i64;
+            let delta = datetime
+                .getattr("timedelta")?
+                .call((0, minutes * 60), None)?;
+            Some(datetime.getattr("timezone")?.call1((delta,))?)
+        }
+    };
+    datetime
+        .getattr("datetime")?
+        .call1((year, month, day, hour, minute, second, micro, zone))
+        .map_err(|_| bad())
+}
+
 /// A `datetime` argument in UTC, or none: one with a time zone is converted,
-/// one without is taken as UTC.
+/// one without is taken as UTC. An ISO 8601 string, as `Comment.date` gives,
+/// stands for the `datetime` it reads as.
 fn datetime_argument(
     value: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<oxoffice_xlsx::DateTime>> {
     let Some(value) = value.filter(|value| !value.is_none()) else {
         return Ok(None);
+    };
+    let parsed;
+    let value = match value.extract::<&str>() {
+        Ok(text) => {
+            parsed = datetime_from_text(value.py(), text)?;
+            &parsed
+        }
+        Err(_) => value,
     };
     let offset = value.getattr_opt("utcoffset")?;
     let aware = match offset {
@@ -262,9 +347,21 @@ impl PyWorkbook {
     /// `Sheet1`, or with an empty sheet for each name of `sheets`.
     #[new]
     #[pyo3(signature = (path = None, *, sheets = None))]
-    fn new(py: Python<'_>, path: Option<PathBuf>, sheets: Option<Vec<String>>) -> PyResult<Self> {
+    fn new(
+        py: Python<'_>,
+        path: Option<&Bound<'_, PyAny>>,
+        sheets: Option<Vec<String>>,
+    ) -> PyResult<Self> {
         match (path, sheets) {
-            (Some(path), None) => workbook(py, py.detach(|| oxoffice_xlsx::Workbook::open(path))),
+            (Some(path), None) => match oxoffice_py_support::file_input(path, "Workbook")? {
+                oxoffice_py_support::FileInput::Path(path) => {
+                    workbook(py, py.detach(|| oxoffice_xlsx::Workbook::open(path)))
+                }
+                oxoffice_py_support::FileInput::Bytes(bytes) => workbook(
+                    py,
+                    py.detach(|| oxoffice_xlsx::Workbook::from_bytes(&bytes)),
+                ),
+            },
             (None, None) => Ok(PyWorkbook {
                 inner: oxoffice_xlsx::Workbook::new(),
             }),
@@ -275,9 +372,9 @@ impl PyWorkbook {
         }
     }
 
-    /// Opens the workbook at `path`.
+    /// Opens the workbook at `path` (or from a binary stream), as `Workbook(path)` does.
     #[staticmethod]
-    fn open(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
+    fn open(py: Python<'_>, path: &Bound<'_, PyAny>) -> PyResult<Self> {
         Self::new(py, Some(path), None)
     }
 
@@ -2283,7 +2380,7 @@ impl PyWorksheet {
         })
     }
 
-    /// Starts a comment thread on `cell`, at `at` (a `datetime`; the clock when `None`: only a call
+    /// Starts a comment thread on `cell`, at `at` (a `datetime`, or the string `Comment.date` gives; the clock when `None`: only a call
     /// that passes `at` writes the same bytes twice). `width` and `height` size the box of its
     /// note copy, as for `add_note`.
     #[pyo3(signature = (cell, author, text, at = None, *, width = None, height = None))]

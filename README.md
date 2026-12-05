@@ -59,6 +59,8 @@ file with `gh attestation verify <file> --repo oxoffice-dev/oxoffice`. Details, 
 ```bash
 oxoffice docx inspect report.docx
 oxoffice docx text report.docx
+oxoffice docx text report.docx --outline
+oxoffice docx text report.docx --section "Methods" --numbered
 oxoffice docx convert report.docx --to pdf
 oxoffice docx replace report.docx -p "{{client}}" -v "Acme" -o out.docx
 oxoffice docx diff v1.docx v2.docx

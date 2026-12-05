@@ -159,6 +159,9 @@ __all__ = [
     "RtfDiagnostic",
     "EpubDiagnostic",
     "TextDiagnostic",
+    "BodyLine",
+    "OutlineEntry",
+    "TextSelection",
     "ValidationFinding",
     "OdtExportResult",
     "RtfExportResult",
@@ -738,6 +741,9 @@ class StoryParagraph:
     def index_path(self) -> tuple[int, ...]: ...
     @property
     def style(self) -> str | None: ...
+    @property
+    def style_name(self) -> str | None:
+        """The display name of the style (``None`` for a paragraph read from a refusal)."""
     @property
     def text(self) -> str: ...
 
@@ -1388,6 +1394,21 @@ class Document:
         convert`` appends them); equations are written as LaTeX."""
     def text(self) -> str: ...
     def text_report(self) -> TextReport: ...
+    def select_text(self, *, body_range: tuple[int, int] | None = None, section: str | None = None, grep: str | None = None, ignore_case: bool = False, context: int = 0) -> TextSelection:
+        """The lines of a part of the body, by body index (``oxoffice docx text --range --section --grep
+        --context``): the indexes ``body_range`` (first and last, inclusive; a last index past the end is
+        cut), the section whose heading reads ``section`` (see ``section_range``), the indexes whose
+        accepted text contains ``grep`` with ``context`` indexes around each. Every filter given applies.
+        The other stories are not read. Raises when the range starts past the body or ends before it
+        starts, when the section matches no heading or several, and for an empty ``grep``."""
+    def section_range(self, heading: str) -> tuple[int, int]:
+        """First and last body index of a heading and what it holds, down to the next heading of its level
+        or higher (to the end of the body for the last). ``heading`` is matched exactly, then without
+        regard to case; no match, or several, raises with the candidate headings."""
+    def outline(self, *, pages: bool = True, body_range: tuple[int, int] | None = None, section: str | None = None, grep: str | None = None, ignore_case: bool = False) -> tuple[OutlineEntry, ...]:
+        """The headings alone (``oxoffice docx text --outline``), each with its body index, level, style and,
+        with ``pages``, its page: the document is laid out with the bundled fonts, as ``page_count`` and
+        ``inspect`` do; ``pages=False`` lays nothing out. The filters are those of ``select_text``."""
     def to_odt(self) -> OdtExportResult: ...
     def to_rtf(self) -> RtfExportResult: ...
     def to_epub(self) -> EpubExportResult: ...
@@ -2170,7 +2191,7 @@ class Paragraph:
     def alignment(self) -> _text.WD_ALIGN_PARAGRAPH | None: ...
     @alignment.setter
     def alignment(self, value: _text.WD_ALIGN_PARAGRAPH | None) -> None: ...
-    def add_run(self, text: str) -> Run: ...
+    def add_run(self, text: str = "") -> Run: ...
     def add_hyperlink(self, text: str, url: str | None = None, *, tooltip: str | None = None, anchor: object | None = None) -> Run:
         """Append a link run. Under a tracked changes session an external link is written as an inserted ``HYPERLINK``
         field (``\\o`` for the tooltip), as a tracked insertion holds it."""
@@ -2178,7 +2199,11 @@ class Paragraph:
     @property
     def paragraph_format(self) -> ParagraphFormat: ...
     @property
-    def style(self) -> str | None: ...
+    def style(self) -> str | None:
+        """The paragraph style's ID (``"Heading1"``), not python-docx's style object; ``style_name`` gives the display name."""
+    @property
+    def style_name(self) -> str | None:
+        """The display name of the paragraph style (``"Heading 1"``)."""
     @style.setter
     def style(self, value: str | None) -> None:
         """Assign a paragraph style by ID, or by name as python-docx does.
@@ -2238,6 +2263,9 @@ class Run:
     def font(self) -> Font: ...
     @property
     def style_id(self) -> str | None: ...
+    @property
+    def style_name(self) -> str | None:
+        """The display name of the character style."""
     @style_id.setter
     def style_id(self, value: str | None) -> None: ...
     def add_tab(self) -> None: ...
@@ -2477,7 +2505,11 @@ class ParagraphFormat:
 class Table:
     def add_column(self, width: int) -> _Never: ...
     @property
-    def columns(self) -> _Never: ...
+    def columns(self) -> _Never:
+        """Not modelled: raises ``NotImplementedError`` naming ``column_count``."""
+    @property
+    def column_count(self) -> int:
+        """The number of columns of the table grid."""
     @property
     def element(self) -> Table: ...
     @property
@@ -2488,7 +2520,11 @@ class Table:
     def rows(self) -> RowCollection: ...
     def cell(self, row: int, col: int) -> Cell: ...
     @property
-    def style(self) -> str | None: ...
+    def style(self) -> str | None:
+        """The table style's ID, which the setter accepts back (it also takes the name)."""
+    @property
+    def style_name(self) -> str | None:
+        """The display name of the table style."""
     @style.setter
     def style(self, value: str) -> None: ...
     @property
@@ -2634,7 +2670,7 @@ class Cell:
     def add_table(self, rows: int, cols: int) -> Table: ...
     def merge(self, other: Cell) -> Cell: ...
     def split(self) -> None: ...
-    def add_paragraph(self, text: str) -> Paragraph: ...
+    def add_paragraph(self, text: str = "") -> Paragraph: ...
     @property
     def width(self) -> _shared.Length | None: ...
     @width.setter
@@ -2723,6 +2759,57 @@ class TextDiagnostic:
     def __new__(cls) -> _Never: ...
     @property
     def message(self) -> str: ...
+
+@_final
+class BodyLine:
+    """What one body index prints in ``text()``, without its final newline."""
+    def __new__(cls) -> _Never: ...
+    @property
+    def body_index(self) -> int: ...
+    @property
+    def first_index(self) -> int:
+        """Below ``body_index`` only for paragraphs that join (a tracked deleted mark); a range naming any of them reads the line."""
+    @property
+    def kind(self) -> _Literal["paragraph", "table", "content-control"]: ...
+    @property
+    def style(self) -> str | None:
+        """The paragraph style id; None for a table, a content control or a paragraph without one."""
+    @property
+    def text(self) -> str: ...
+
+@_final
+class OutlineEntry:
+    def __new__(cls) -> _Never: ...
+    @property
+    def body_index(self) -> int: ...
+    @property
+    def level(self) -> int: ...
+    @property
+    def style(self) -> str | None: ...
+    @property
+    def text(self) -> str: ...
+    @property
+    def page(self) -> int | None:
+        """One-based physical page the heading starts on; None without a layout."""
+    @property
+    def displayed_page(self) -> int | None:
+        """The page number shown there, after section restarts."""
+
+@_final
+class TextSelection:
+    def __new__(cls) -> _Never: ...
+    @property
+    def region(self) -> tuple[int, int] | None:
+        """The body indexes the range and the section leave to read; None when they share none."""
+    @property
+    def section(self) -> OutlineEntry | None: ...
+    @property
+    def matches(self) -> tuple[int, ...]: ...
+    @property
+    def groups(self) -> tuple[tuple[int, int], ...]:
+        """The stretches of body indexes read, apart from each other; the region itself without a search."""
+    @property
+    def lines(self) -> tuple[BodyLine, ...]: ...
 
 @_final
 class ValidationFinding:

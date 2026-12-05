@@ -691,6 +691,17 @@ impl PyRun {
         Ok(crate::formatting::run_snapshot(py, &self.document, location, run_index)?.style_id)
     }
 
+    /// The display name of the character style, `None` when the run has no
+    /// style or the style has no name.
+    #[getter]
+    fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        let id = self.style_id(py)?;
+        Ok(crate::paragraph::style_name_of(
+            &self.document.borrow(py).inner,
+            id.as_deref(),
+        ))
+    }
+
     #[setter]
     fn set_style_id(&self, py: Python<'_>, value: Option<&str>) -> PyResult<()> {
         let (location, _) = self.validate(py)?;

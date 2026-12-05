@@ -59,8 +59,9 @@ use content_controls::{
     content_control_lock_from_name, content_control_placement_from_name, optional_python_bool,
 };
 pub use conversions::{
-    PyEpubDiagnostic, PyHtmlDiagnostic, PyOdtDiagnostic, PyRtfDiagnostic, PyTextDiagnostic,
-    PyTextReport, PyValidationFinding, PyValidationReport, validate_bytes, validate_file,
+    PyBodyLine, PyEpubDiagnostic, PyHtmlDiagnostic, PyOdtDiagnostic, PyOutlineEntry,
+    PyRtfDiagnostic, PyTextDiagnostic, PyTextReport, PyTextSelection, PyValidationFinding,
+    PyValidationReport, validate_bytes, validate_file,
 };
 use conversions::{html_diagnostics, read_import_text};
 pub use fonts::{PyEmbeddedFont, PyFontDefinition, PyFontEmbeddingLicense};
@@ -255,6 +256,7 @@ pub struct PyStoryParagraph {
     story: PyStory,
     index_path: Vec<usize>,
     style: Option<String>,
+    style_name: Option<String>,
     text: String,
 }
 
