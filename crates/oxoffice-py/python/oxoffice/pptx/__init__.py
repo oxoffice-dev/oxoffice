@@ -5,6 +5,7 @@ from .dml.color import RGBColor
 from .enum.shapes import MSO_SHAPE, PP_PLACEHOLDER, PP_PLACEHOLDER_TYPE
 from .enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, MSO_UNDERLINE, PP_ALIGN
 from .util import Inches, Length, Pt
+from .._api import ApiResult as _ApiResult, search as _search_api
 
 
 class PptxError(Exception):
@@ -21,6 +22,14 @@ class XmlError(PptxError, ValueError):
     Also a ``ValueError``: a value holding a character XML 1.0 cannot carry is
     refused with this error, where python-docx and python-pptx raise
     ``ValueError``.
+    """
+
+
+class ShapeKindError(AttributeError, ValueError):
+    """A property that belongs to one kind of shape was read on another.
+
+    An ``AttributeError``, so that ``getattr(shape, "image", None)`` works as in
+    python-pptx, and still a ``ValueError``, as this library raised before.
     """
 
 
@@ -48,7 +57,20 @@ from ._native import NotesSlide, NotesTextFrame, SlideTransition, HeaderFooter, 
 from ._native import FitReport, FitFrameReport, FitTrial, AutofitRefreshResult, AutofitUpdate, BoundingBox, TextFrameLayout, TextLineLayout, ValidationIssue
 from ._native import ClassicComment, CompatibilityItem, ConvertedComment
 
+def api(*words: str) -> "_ApiResult":
+    """Search the public API of ``oxoffice.pptx``: the names that match all the words.
+
+    A word matches in the name of a class, method, property or function first, then in its docstring, in any
+    order (``api("comment")``, ``api("bookmark", "range")``). A class name written as it is lists the class and its
+    members (``api("Paragraph")``). Each match is an ``ApiEntry`` that prints as a line with its signature and the
+    first sentence of its docstring; ``print(api(...))`` is what ``oxoffice pptx api`` prints, ``.text(all=True)``
+    every match.
+    """
+    return _search_api("pptx", words)
+
+
 __all__ = [
+    "api",
     "Element",
     "FontEmbeddingLicense",
     "EmbeddedFont",
@@ -94,6 +116,7 @@ __all__ = [
     "RGBColor",
     "ReplacementCountError",
     "PptxError",
+    "ShapeKindError",
     "StaleElementError",
     "TextFrameLayout",
     "TextLineLayout",

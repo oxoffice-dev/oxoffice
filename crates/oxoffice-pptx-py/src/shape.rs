@@ -512,13 +512,16 @@ impl PyShape {
         ) {
             Ok(())
         } else {
-            Err(PyValueError::new_err(format!("shape has no {property}")))
+            Err(crate::shape_kind_error(
+                py,
+                format!("shape has no {property}"),
+            ))
         }
     }
 
     fn crop(&self, py: Python<'_>) -> PyResult<Crop> {
         self.read(py, |shape| shape.crop())?
-            .ok_or_else(|| PyValueError::new_err("shape is not a picture"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape is not a picture"))
     }
 
     fn crop_edge(
@@ -604,7 +607,7 @@ impl PyShape {
                 shape_owner(&resolved)?,
                 self.presentation.borrow(py).checked_shape_id(&self.path)?,
             )),
-            _ => Err(PyValueError::new_err("shape is not a picture")),
+            _ => Err(crate::shape_kind_error(py, "shape is not a picture")),
         }
     }
 }
@@ -656,7 +659,7 @@ impl PyShape {
     #[getter]
     fn placeholder_format(&self, py: Python<'_>) -> PyResult<PyPlaceholderFormat> {
         if !self.is_placeholder(py)? {
-            return Err(PyValueError::new_err("shape is not a placeholder"));
+            return Err(crate::shape_kind_error(py, "shape is not a placeholder"));
         }
         let current = self
             .presentation
@@ -1138,7 +1141,7 @@ impl PyShape {
                 .call_method1("from_xml", (preset,))
                 .map(|member| Some(member.unbind())),
             (oxoffice_pptx::ShapeKind::Picture, None) => Ok(None),
-            _ => Err(PyValueError::new_err("shape is not an auto shape")),
+            _ => Err(crate::shape_kind_error(py, "shape is not an auto shape")),
         }
     }
 
@@ -1153,7 +1156,7 @@ impl PyShape {
             _ => true,
         })?;
         if refused {
-            return Err(PyValueError::new_err("shape is not an auto shape"));
+            return Err(crate::shape_kind_error(py, "shape is not an auto shape"));
         }
         let preset = preset_name(py, value)?;
         self.edit(py, ShapeEdit::Staged, "Shape.auto_shape_type", |shape| {
@@ -1164,7 +1167,7 @@ impl PyShape {
     #[getter]
     fn adjustments(&self, py: Python<'_>) -> PyResult<Py<PyAdjustmentCollection>> {
         if self.read(py, |shape| shape.kind())? != oxoffice_pptx::ShapeKind::Shape {
-            return Err(PyValueError::new_err("shape has no adjustments"));
+            return Err(crate::shape_kind_error(py, "shape has no adjustments"));
         }
         let current = self
             .presentation
@@ -1236,7 +1239,7 @@ impl PyShape {
                 ));
             }
             oxoffice_pptx::ShapeKind::AlternateContent => {
-                return Err(PyValueError::new_err("shape has no shadow"));
+                return Err(crate::shape_kind_error(py, "shape has no shadow"));
             }
         }
         let current = self
@@ -1416,7 +1419,7 @@ impl PyShape {
         let presentation = self.presentation.borrow(py);
         shape_ref_at(&presentation, &self.path)
             .and_then(|shape| shape.text())
-            .ok_or_else(|| PyValueError::new_err("shape has no text"))
+            .ok_or_else(|| crate::shape_kind_error(py, "shape has no text"))
     }
 
     #[setter]
@@ -1460,7 +1463,7 @@ impl PyShape {
             .and_then(|shape| shape.text_frame())
             .is_none()
         {
-            return Err(PyValueError::new_err("shape has no text frame"));
+            return Err(crate::shape_kind_error(py, "shape has no text frame"));
         }
         drop(presentation);
         let current = self
@@ -1484,7 +1487,7 @@ impl PyShape {
     fn chart(&self, py: Python<'_>) -> PyResult<Py<PyChart>> {
         self.validate(py)?;
         if !self.has_chart(py)? {
-            return Err(PyValueError::new_err("shape has no chart"));
+            return Err(crate::shape_kind_error(py, "shape has no chart"));
         }
         let presentation = self.presentation.borrow(py);
         let current = presentation
@@ -1518,7 +1521,7 @@ impl PyShape {
             .and_then(|shape| shape.table())
             .is_none()
         {
-            return Err(PyValueError::new_err("shape has no table"));
+            return Err(crate::shape_kind_error(py, "shape has no table"));
         }
         drop(presentation);
         let current = self
@@ -1550,7 +1553,7 @@ impl PyPlaceholderFormat {
             path: self.path.clone(),
         }
         .read(py, |shape| shape.placeholder_idx())?
-        .ok_or_else(|| PyValueError::new_err("shape is not a placeholder"))
+        .ok_or_else(|| crate::shape_kind_error(py, "shape is not a placeholder"))
     }
 
     #[getter]
@@ -1565,7 +1568,7 @@ impl PyPlaceholderFormat {
                 shape.placeholder_type().map(str::to_owned),
             )
         })?;
-        idx.ok_or_else(|| PyValueError::new_err("shape is not a placeholder"))?;
+        idx.ok_or_else(|| crate::shape_kind_error(py, "shape is not a placeholder"))?;
         Ok(py
             .import("oxoffice.pptx.enum.shapes")?
             .getattr("PP_PLACEHOLDER")?

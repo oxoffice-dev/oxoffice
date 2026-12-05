@@ -27,6 +27,19 @@ impl From<oxoffice_docx::MathConversionDiagnostic> for PyMathConversionDiagnosti
         }
     }
 }
+#[pymethods]
+impl PyMathConversionDiagnostic {
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.path, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "MathConversionDiagnostic(path={:?}, message={:?})",
+            self.path, self.message
+        )
+    }
+}
 #[pyclass(name = "MathConversionResult", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyMathConversionResult {
@@ -365,6 +378,37 @@ pub(crate) fn style_id_of_type(
             style_type.to_str()
         ))),
         None => Err(no_style_error(value)),
+    }
+}
+
+/// The display name of the style whose ID is `style_id`, `None` when the
+/// package defines no such style or it has no name.
+pub(crate) fn style_name_of(
+    document: &oxoffice_docx::Document,
+    style_id: Option<&str>,
+) -> Option<String> {
+    let style_id = style_id?;
+    document
+        .styles()
+        .iter()
+        .find(|style| style.style_id() == style_id)
+        .and_then(|style| style.name().map(ui_style_name))
+}
+
+/// The name Word shows for a style stored under `name`: the built-in styles
+/// are stored lower case (`heading 1`) and shown as `Heading 1`, as
+/// python-docx translates them. Other names are kept as stored.
+fn ui_style_name(name: &str) -> String {
+    match name {
+        "caption" | "footer" | "header" => {
+            let mut shown = name.to_owned();
+            shown[..1].make_ascii_uppercase();
+            shown
+        }
+        _ => match name.strip_prefix("heading ") {
+            Some(level) if matches!(level.as_bytes(), [b'1'..=b'9']) => format!("Heading {level}"),
+            _ => name.to_owned(),
+        },
     }
 }
 
@@ -1295,6 +1339,7 @@ impl PyParagraph {
         )
     }
 
+    #[pyo3(signature = (text = ""))]
     fn add_run(&self, py: Python<'_>, text: &str) -> PyResult<Py<PyRun>> {
         self.append_run(py, text, None, None)
     }
@@ -1370,10 +1415,23 @@ impl PyParagraph {
         )
     }
 
+    /// The paragraph style's ID (`"Heading1"`), the string `style` accepts
+    /// back; `style_name` is its display name.
     #[getter]
     fn style(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let location = self.validate(py)?;
         Ok(crate::formatting::paragraph_snapshot(py, &self.document, location)?.style_id)
+    }
+
+    /// The display name of the paragraph style (`"Heading 1"`), `None` when
+    /// the paragraph has no style or the style has no name.
+    #[getter]
+    fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        let id = self.style(py)?;
+        Ok(style_name_of(
+            &self.document.borrow(py).inner,
+            id.as_deref(),
+        ))
     }
 
     #[setter]

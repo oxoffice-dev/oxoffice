@@ -243,6 +243,9 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<document::PyRtfExportResult>()?;
     module.add_class::<document::PyEpubExportResult>()?;
     module.add_class::<document::PyTextReport>()?;
+    module.add_class::<document::PyBodyLine>()?;
+    module.add_class::<document::PyOutlineEntry>()?;
+    module.add_class::<document::PyTextSelection>()?;
     module.add_class::<paragraph::PyMathConversionDiagnostic>()?;
     module.add_class::<paragraph::PyMathConversionResult>()?;
     module.add_class::<paragraph::PyEquationConversionResult>()?;

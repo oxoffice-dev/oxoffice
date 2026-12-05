@@ -22,6 +22,17 @@ impl PyComparisonDiagnostic {
     fn new(location: String, message: String) -> Self {
         Self { location, message }
     }
+
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.location, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ComparisonDiagnostic(location={:?}, message={:?})",
+            self.location, self.message
+        )
+    }
 }
 
 #[pyclass(name = "SvgDiagnostic", frozen, get_all, eq, skip_from_py_object)]
@@ -37,6 +48,17 @@ impl PySvgDiagnostic {
     #[pyo3(signature = (*, path, message))]
     fn new(path: String, message: String) -> Self {
         Self { path, message }
+    }
+
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.path, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SvgDiagnostic(path={:?}, message={:?})",
+            self.path, self.message
+        )
     }
 }
 

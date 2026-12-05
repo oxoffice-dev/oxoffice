@@ -10,6 +10,23 @@ pub struct PyHtmlDiagnostic {
     pub message: String,
 }
 
+#[pymethods]
+impl PyHtmlDiagnostic {
+    fn __str__(&self) -> String {
+        match &self.property {
+            Some(property) => format!("{} ({}): {}", self.location, property, self.message),
+            None => format!("{}: {}", self.location, self.message),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "HtmlDiagnostic(location={:?}, property={:?}, message={:?})",
+            self.location, self.property, self.message
+        )
+    }
+}
+
 pub(super) fn html_diagnostics<'py>(
     py: Python<'py>,
     diagnostics: Vec<oxoffice_docx::HtmlDiagnostic>,
@@ -58,12 +75,46 @@ pub struct PyOdtDiagnostic {
     pub message: String,
 }
 
+#[pymethods]
+impl PyOdtDiagnostic {
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.path, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "OdtDiagnostic(path={:?}, message={:?})",
+            self.path, self.message
+        )
+    }
+}
+
 #[pyclass(name = "RtfDiagnostic", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyRtfDiagnostic {
     pub offset: usize,
     pub destination: Option<String>,
     pub message: String,
+}
+
+#[pymethods]
+impl PyRtfDiagnostic {
+    fn __str__(&self) -> String {
+        match &self.destination {
+            Some(destination) => format!(
+                "offset {} in {}: {}",
+                self.offset, destination, self.message
+            ),
+            None => format!("offset {}: {}", self.offset, self.message),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtfDiagnostic(offset={:?}, destination={:?}, message={:?})",
+            self.offset, self.destination, self.message
+        )
+    }
 }
 
 #[pyclass(name = "EpubDiagnostic", frozen, get_all, eq, skip_from_py_object)]
@@ -73,10 +124,35 @@ pub struct PyEpubDiagnostic {
     pub message: String,
 }
 
+#[pymethods]
+impl PyEpubDiagnostic {
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.path, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "EpubDiagnostic(path={:?}, message={:?})",
+            self.path, self.message
+        )
+    }
+}
+
 #[pyclass(name = "TextDiagnostic", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyTextDiagnostic {
     pub message: String,
+}
+
+#[pymethods]
+impl PyTextDiagnostic {
+    fn __str__(&self) -> String {
+        self.message.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("TextDiagnostic(message={:?})", self.message)
+    }
 }
 
 #[pyclass(name = "ValidationFinding", frozen, get_all, eq, skip_from_py_object)]
@@ -84,6 +160,20 @@ pub struct PyTextDiagnostic {
 pub struct PyValidationFinding {
     pub severity: String,
     pub message: String,
+}
+
+#[pymethods]
+impl PyValidationFinding {
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.severity, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ValidationFinding(severity={:?}, message={:?})",
+            self.severity, self.message
+        )
+    }
 }
 #[pymethods]
 impl PyOdtExportResult {
@@ -185,6 +275,36 @@ impl From<oxoffice_docx::ValidationReport> for PyValidationReport {
 }
 #[pymethods]
 impl PyValidationReport {
+    /// `valid` or `invalid`, then one line for each finding.
+    fn __str__(&self) -> String {
+        let verdict = if self.is_valid() { "valid" } else { "invalid" };
+        let mut text = verdict.to_owned();
+        if !self.findings.is_empty() {
+            text.push_str(&format!(", {} finding(s):", self.findings.len()));
+            for finding in &self.findings {
+                text.push_str(&format!("\n  {}: {}", finding.severity, finding.message));
+            }
+        }
+        text
+    }
+
+    fn __repr__(&self) -> String {
+        let findings: Vec<String> = self
+            .findings
+            .iter()
+            .map(|finding| {
+                format!(
+                    "ValidationFinding(severity={:?}, message={:?})",
+                    finding.severity, finding.message
+                )
+            })
+            .collect();
+        format!(
+            "ValidationReport(is_valid={}, findings=({}))",
+            if self.is_valid() { "True" } else { "False" },
+            findings.join(", ")
+        )
+    }
     #[getter]
     fn findings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.findings.iter().cloned())
@@ -207,4 +327,95 @@ pub fn validate_file(path: PathBuf, py: Python<'_>) -> PyResult<PyValidationRepo
     py.detach(|| oxoffice_docx::validate_document_file(path))
         .map(Into::into)
         .map_err(|error| docx_to_pyerr(py, error))
+}
+
+/// One body index of [`PyTextSelection`].
+#[pyclass(name = "BodyLine", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyBodyLine {
+    pub body_index: usize,
+    pub first_index: usize,
+    pub kind: String,
+    pub style: Option<String>,
+    pub text: String,
+}
+impl From<oxoffice_docx::BodyLine> for PyBodyLine {
+    fn from(line: oxoffice_docx::BodyLine) -> Self {
+        Self {
+            body_index: line.body_index,
+            first_index: line.first_index,
+            kind: line.kind.name().to_owned(),
+            style: line.style,
+            text: line.text,
+        }
+    }
+}
+
+/// One heading of the body.
+#[pyclass(name = "OutlineEntry", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyOutlineEntry {
+    pub body_index: usize,
+    pub level: u32,
+    pub style: Option<String>,
+    pub text: String,
+    pub page: Option<usize>,
+    pub displayed_page: Option<usize>,
+}
+impl From<oxoffice_docx::OutlineEntry> for PyOutlineEntry {
+    fn from(entry: oxoffice_docx::OutlineEntry) -> Self {
+        Self {
+            body_index: entry.body_index,
+            level: entry.level,
+            style: entry.style,
+            text: entry.text,
+            page: entry.page,
+            displayed_page: entry.displayed_page,
+        }
+    }
+}
+
+/// The lines of a part of the body.
+#[pyclass(name = "TextSelection", frozen, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyTextSelection {
+    region: Option<(usize, usize)>,
+    section: Option<PyOutlineEntry>,
+    matches: Vec<usize>,
+    groups: Vec<(usize, usize)>,
+    lines: Vec<PyBodyLine>,
+}
+#[pymethods]
+impl PyTextSelection {
+    #[getter]
+    fn region(&self) -> Option<(usize, usize)> {
+        self.region
+    }
+    #[getter]
+    fn section(&self) -> Option<PyOutlineEntry> {
+        self.section.clone()
+    }
+    #[getter]
+    fn matches<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.matches.iter().copied())
+    }
+    #[getter]
+    fn groups<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.groups.iter().copied())
+    }
+    #[getter]
+    fn lines<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.lines.iter().cloned())
+    }
+}
+impl From<oxoffice_docx::TextSelection> for PyTextSelection {
+    fn from(selection: oxoffice_docx::TextSelection) -> Self {
+        Self {
+            region: selection.region,
+            section: selection.section.map(Into::into),
+            matches: selection.matches,
+            groups: selection.groups,
+            lines: selection.lines.into_iter().map(Into::into).collect(),
+        }
+    }
 }

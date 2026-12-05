@@ -225,14 +225,154 @@ fn inspect_json(file: &Path, doc: &Document, style_ids: Vec<String>) -> Result<V
     }))?)
 }
 
+/// The part of the body `text` reads, from its flags.
+#[derive(Debug, Default)]
+pub struct TextParts {
+    pub range: Option<String>,
+    pub section: Option<String>,
+    pub grep: Option<String>,
+    pub ignore_case: bool,
+    pub context: usize,
+    pub numbered: bool,
+    pub outline: bool,
+}
+
+impl TextParts {
+    fn selects(&self) -> bool {
+        self.range.is_some() || self.section.is_some() || self.grep.is_some()
+    }
+
+    fn select(&self) -> Result<oxoffice_docx::TextSelect<'_>> {
+        Ok(oxoffice_docx::TextSelect {
+            range: self.range.as_deref().map(parse_body_range).transpose()?,
+            section: self.section.as_deref(),
+            grep: self.grep.as_deref(),
+            ignore_case: self.ignore_case,
+            context: self.context,
+        })
+    }
+}
+
+/// `A-B`, `A`, `A-` or `-B` as first and last body index.
+fn parse_body_range(text: &str) -> Result<(usize, usize)> {
+    let bad = || format!("--range {text:?} is not A-B, A, A- or -B with body indexes");
+    let number = |part: &str| part.trim().parse::<usize>().map_err(|_| bad());
+    Ok(match text.split_once('-') {
+        None => {
+            let index = number(text)?;
+            (index, index)
+        }
+        Some((from, "")) => (number(from)?, usize::MAX),
+        Some(("", to)) => (0, number(to)?),
+        Some((from, to)) => (number(from)?, number(to)?),
+    })
+}
+
+/// The `[104 Heading1] ` prefix of a line of a body index.
+fn line_prefix(line: &oxoffice_docx::BodyLine) -> String {
+    match (&line.style, line.kind) {
+        (Some(style), _) => format!("[{} {style}] ", line.body_index),
+        (None, oxoffice_docx::BodyLineKind::Paragraph) => format!("[{}] ", line.body_index),
+        (None, kind) => format!("[{} {}] ", line.body_index, kind.name()),
+    }
+}
+
+fn outline_json(entries: &[oxoffice_docx::OutlineEntry]) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|entry| {
+            json!({
+                "body_index": entry.body_index,
+                "level": entry.level,
+                "style": entry.style,
+                "text": entry.text,
+                "page": entry.page,
+                "displayed_page": entry.displayed_page,
+            })
+        })
+        .collect()
+}
+
+fn text_outline(doc: &Document, json_output: bool, parts: &TextParts) -> Result<()> {
+    let entries = doc.outline(&parts.select()?, true)?;
+    if json_output {
+        print_json(json!({
+            "scope": "main",
+            "revision_view": "accepted",
+            "page_source": "deterministic-layout",
+            "headings": outline_json(&entries),
+        }))?;
+    } else {
+        let mut stdout = io::stdout().lock();
+        for entry in &entries {
+            let indent = "  ".repeat(entry.level.saturating_sub(1) as usize);
+            let style = entry.style.as_deref().unwrap_or("-");
+            let page = entry.page.map_or(String::new(), |page| format!(" p{page}"));
+            writeln!(
+                stdout,
+                "{indent}[{} L{} {style}{page}] {}",
+                entry.body_index, entry.level, entry.text
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Print the lines of a selection, the stretches apart by `--` as grep does.
+fn print_selected_lines(selection: &oxoffice_docx::TextSelection, numbered: bool) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    for (index, (from, to)) in selection.groups.iter().enumerate() {
+        if index > 0 {
+            writeln!(stdout, "--")?;
+        }
+        for line in selection
+            .lines
+            .iter()
+            .filter(|line| (*from..=*to).contains(&line.body_index))
+        {
+            let prefix = if numbered {
+                line_prefix(line)
+            } else {
+                String::new()
+            };
+            for physical in line.text.split('\n') {
+                writeln!(stdout, "{prefix}{physical}")?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Extract plain text from a DOCX file.
 ///
 /// Body paragraphs and table cell text are both emitted, in document order —
 /// printing only `paragraphs()` would silently drop everything inside tables.
 /// Every other story follows the body: text boxes, headers, footers,
 /// footnotes, endnotes, and comments.
-pub fn text(file: &Path, json_output: bool) -> Result<()> {
+///
+/// With a range, a section or a search (`parts`), only those body indexes are
+/// read and the other stories are left out; `--outline` lists the headings.
+pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
     let doc = open_document(file)?;
+    if parts.outline {
+        return text_outline(&doc, json_output, parts);
+    }
+    let selection = if parts.selects() {
+        let selection = doc.select_text(&parts.select()?)?;
+        if selection.lines.is_empty() {
+            eprintln!(
+                "Warning: {}",
+                if selection.region.is_none() {
+                    "the range and the section share no body index"
+                } else {
+                    "no body index matches"
+                }
+            );
+        }
+        Some(selection)
+    } else {
+        None
+    };
     if json_output {
         let document = parsed_main_document(file)?;
         let mut paragraphs = Vec::new();
@@ -254,6 +394,29 @@ pub fn text(file: &Path, json_output: bool) -> Result<()> {
                 }
                 BodyContent::RawXml(_) => {}
             }
+        }
+        if let Some(selection) = &selection {
+            // The paragraphs of the selected lines, by the index they carry.
+            paragraphs.retain(|paragraph| {
+                let index = paragraph["body_index"].as_u64().unwrap_or(0) as usize;
+                selection.lines.iter().any(|line| line.body_index == index)
+            });
+            return print_json(json!({
+                "scope": "main",
+                "revision_view": "accepted",
+                "selection": {
+                    "range": selection.region,
+                    "section": selection.section.as_ref().map(|entry| json!({
+                        "body_index": entry.body_index,
+                        "level": entry.level,
+                        "text": entry.text,
+                    })),
+                    "matches": parts.grep.as_ref().map(|_| &selection.matches),
+                    "shown": selection.groups,
+                },
+                "paragraphs": paragraphs,
+                "stories": [],
+            }));
         }
         let stories = readable_stories(&doc);
         // Without the other stories the record covers the main story only.
@@ -314,12 +477,23 @@ pub fn text(file: &Path, json_output: bool) -> Result<()> {
             "paragraphs": paragraphs,
             "stories": stories,
         }))?;
+    } else if let Some(selection) = &selection {
+        print_selected_lines(selection, parts.numbered)?;
     } else {
         let report = doc.text_report();
         for diagnostic in &report.diagnostics {
             eprintln!("Warning: {}", diagnostic.message);
         }
-        write!(io::stdout().lock(), "{}", report.text)?;
+        if parts.numbered {
+            // The body with its prefixes, then the other stories as they are.
+            let all = doc.select_text(&oxoffice_docx::TextSelect::default())?;
+            print_selected_lines(&all, true)?;
+            let body = doc.text();
+            let others = report.text.strip_prefix(body.as_str()).unwrap_or_default();
+            write!(io::stdout().lock(), "{others}")?;
+        } else {
+            write!(io::stdout().lock(), "{}", report.text)?;
+        }
     }
     Ok(())
 }

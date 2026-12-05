@@ -317,6 +317,12 @@ impl PyTable {
         })
     }
 
+    /// The number of columns, as `len(table.columns)`.
+    #[getter]
+    fn column_count(&self, py: Python<'_>) -> PyResult<usize> {
+        Ok(self.dimensions(py)?.1)
+    }
+
     #[getter]
     fn style_id(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.dimensions(py)?;

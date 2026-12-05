@@ -32,6 +32,14 @@ fn limitations_json() -> &'static str {
     oxoffice_cli::LIMITATIONS_JSON
 }
 
+/// The matches of an API search as schema-1 JSON, see `oxoffice.docx.api()`.
+#[pyfunction]
+fn api_search_json(format: &str, words: Vec<String>) -> PyResult<String> {
+    oxoffice_cli::api_search_json(format, &words).ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err(format!("unknown format {format:?}"))
+    })
+}
+
 fn register_family(
     parent: &Bound<'_, PyModule>,
     qualified: &str,
@@ -70,5 +78,6 @@ fn _oxoffice(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add_function(wrap_pyfunction!(run_cli, module)?)?;
     module.add_function(wrap_pyfunction!(limitations_json, module)?)?;
+    module.add_function(wrap_pyfunction!(api_search_json, module)?)?;
     Ok(())
 }

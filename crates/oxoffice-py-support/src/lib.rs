@@ -9,7 +9,7 @@ use thiserror::Error;
 use oxoffice_core::Length;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyString;
+use pyo3::types::{PyBytes, PyString};
 
 /// Validate an RGBColor, a legacy channel triple, or optional-hash ASCII hex.
 /// Callers handle their own None and auto policies before extraction.
@@ -1051,4 +1051,45 @@ pub fn public_error(py: Python<'_>, module: &str, class_name: &str, message: Str
         Ok(class) => PyErr::from_type(class, (message,)),
         Err(_) => pyo3::exceptions::PyRuntimeError::new_err(message),
     }
+}
+
+/// What `Document(x)`, `Presentation(x)` and `Workbook(x)` open: the path of a
+/// file, or the bytes of one read from a binary stream.
+pub enum FileInput {
+    Path(std::path::PathBuf),
+    Bytes(Vec<u8>),
+}
+
+/// Read the argument of a constructor or `open` of the three formats: a path
+/// (`str` or `os.PathLike`) or a seekable binary stream, as python-docx and
+/// python-pptx accept.
+pub fn file_input(value: &Bound<'_, PyAny>, class_name: &str) -> PyResult<FileInput> {
+    if let Ok(path) = value.extract::<std::path::PathBuf>() {
+        return Ok(FileInput::Path(path));
+    }
+    let stream_error = |error: PyErr| {
+        let py = value.py();
+        let unseekable = py
+            .import("io")
+            .and_then(|io| io.getattr("UnsupportedOperation"))
+            .map(|class| error.matches(py, class).unwrap_or(false))
+            .unwrap_or(false);
+        if unseekable || error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) {
+            PyTypeError::new_err(format!(
+                "{class_name} takes a filesystem path or a seekable binary stream (read from its start); use {class_name}.from_bytes(bytes)"
+            ))
+        } else {
+            error
+        }
+    };
+    value.call_method1("seek", (0,)).map_err(stream_error)?;
+    let bytes = value.call_method0("read").map_err(stream_error)?;
+    bytes
+        .cast::<PyBytes>()
+        .map(|bytes| FileInput::Bytes(bytes.as_bytes().to_vec()))
+        .map_err(|_| {
+            PyTypeError::new_err(format!(
+                "stream.read() must return binary bytes; use {class_name}.from_bytes(bytes)"
+            ))
+        })
 }
