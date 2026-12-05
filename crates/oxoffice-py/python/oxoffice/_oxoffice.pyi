@@ -9,3 +9,6 @@ def run_cli(argv: Sequence[str]) -> int:
 
 def limitations_json() -> str:
     """The known limitations of this build as a JSON array."""
+
+def api_search_json(format: str, words: Sequence[str]) -> str:
+    """The matches of an API search as schema-1 JSON, see ``oxoffice.docx.api()``."""

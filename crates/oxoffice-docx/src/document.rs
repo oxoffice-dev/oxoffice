@@ -86,6 +86,7 @@ mod numbering_types;
 mod package_class;
 mod render_options;
 mod story_types;
+mod text_parts;
 mod text_report;
 mod validation;
 
@@ -131,6 +132,7 @@ pub use story_types::{
     BodyItemOwners, BodyItemRef, ElementExtent, HeaderFooterKind, OwnerElementXml, StoryError,
     StoryItemKind, StoryKind, StoryOwnerSnapshots,
 };
+pub use text_parts::{BodyLine, BodyLineKind, OutlineEntry, TextSelect, TextSelection};
 use text_report::STORY_TEXT_RELATIONSHIPS;
 pub use text_report::{StoryText, StoryTextItem, TextDiagnostic, TextReport};
 use validation::document_style_references;

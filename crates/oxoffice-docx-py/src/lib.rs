@@ -220,6 +220,51 @@ pub(crate) fn docx_to_pyerr(py: Python<'_>, error: oxoffice_docx::Error) -> PyEr
     public_error(py, class_name, message)
 }
 
+/// A document of `diff`: one the caller holds, or one opened from a path.
+enum DiffSide<'p> {
+    Held(PyRef<'p, PyDocument>),
+    Opened(Box<oxoffice_docx::Document>),
+}
+
+impl DiffSide<'_> {
+    fn document(&self) -> &oxoffice_docx::Document {
+        match self {
+            Self::Held(held) => &held.inner,
+            Self::Opened(opened) => opened,
+        }
+    }
+}
+
+/// The JSON of the diff of two documents, each a `Document` or a path.
+#[pyfunction]
+#[pyo3(signature = (old, new, form = false))]
+fn diff_json<'p>(
+    py: Python<'p>,
+    old: &Bound<'p, PyAny>,
+    new: &Bound<'p, PyAny>,
+    form: bool,
+) -> PyResult<String> {
+    let load = |value: &Bound<'p, PyAny>| -> PyResult<DiffSide<'p>> {
+        if let Ok(document) = value.extract::<PyRef<'p, PyDocument>>() {
+            return Ok(DiffSide::Held(document));
+        }
+        let path: std::path::PathBuf = value.extract().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err("a document is a Document or the path of a file")
+        })?;
+        py.detach(|| oxoffice_docx::Document::open(path))
+            .map(|document| DiffSide::Opened(Box::new(document)))
+            .map_err(|error| docx_to_pyerr(py, error))
+    };
+    let (old, new) = (load(old)?, load(new)?);
+    oxoffice_docx::diff(
+        old.document(),
+        new.document(),
+        &oxoffice_docx::DiffOptions { form },
+    )
+    .map(|diff| diff.to_json())
+    .map_err(|error| docx_to_pyerr(py, error))
+}
+
 /// Register every class and function of the docx bindings on `module`.
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDocument>()?;
@@ -243,6 +288,9 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<document::PyRtfExportResult>()?;
     module.add_class::<document::PyEpubExportResult>()?;
     module.add_class::<document::PyTextReport>()?;
+    module.add_class::<document::PyBodyLine>()?;
+    module.add_class::<document::PyOutlineEntry>()?;
+    module.add_class::<document::PyTextSelection>()?;
     module.add_class::<paragraph::PyMathConversionDiagnostic>()?;
     module.add_class::<paragraph::PyMathConversionResult>()?;
     module.add_class::<paragraph::PyEquationConversionResult>()?;
@@ -283,6 +331,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<document::PyBibliographyUpdateReport>()?;
     module.add_function(wrap_pyfunction!(document::validate_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(document::validate_file, module)?)?;
+    module.add_function(wrap_pyfunction!(diff_json, module)?)?;
 
     module.add_class::<PyRunPosition>()?;
     module.add_class::<PyRunRange>()?;

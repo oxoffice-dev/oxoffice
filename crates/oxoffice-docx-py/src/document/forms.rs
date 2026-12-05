@@ -598,6 +598,17 @@ pub struct PyFormValidationIssue {
 
 #[pymethods]
 impl PyFormValidationIssue {
+    fn __str__(&self) -> String {
+        format!("{} #{}: {}", self.source_part, self.ordinal, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "FormValidationIssue(source_part={:?}, ordinal={}, message={:?})",
+            self.source_part, self.ordinal, self.message
+        )
+    }
+
     #[new]
     fn new(_private: &Bound<'_, PyAny>) -> PyResult<Self> {
         Err(refuse_direct("FormValidationIssue"))

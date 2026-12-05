@@ -10,6 +10,10 @@ use clap::{Args, Parser, Subcommand};
 mod bibliography;
 mod commands;
 
+/// The index `oxoffice docx api` searches: a JSON array of the public names of
+/// `oxoffice.docx`, built from the Python stubs by `scripts/gen_api_index.py`.
+pub const API_INDEX: &str = include_str!("../api-index.json");
+
 #[derive(Parser)]
 #[command(version, about = "CLI tool for DOCX files")]
 pub struct Cli {
@@ -91,6 +95,19 @@ enum FontCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Search the Python API: the public names that match all the words, in the name first, then the
+    /// docstring. A class name alone lists its members
+    Api {
+        /// Words to match, in any order (`comment`, `bookmark range`, `Paragraph`)
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// Print every match, not the first few
+        #[arg(long)]
+        all: bool,
+        /// Output the matches as schema-1 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Sign current package content with a local PKCS#8 key and X.509 certificate
     Sign {
         file: PathBuf,
@@ -122,13 +139,47 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Extract plain text from a DOCX file
+    /// Extract plain text from a DOCX file, all of it or a part
+    ///
+    /// Without a filter the text of the whole document, the body then the
+    /// other stories. `--range`, `--section` and `--grep` read a part of the
+    /// body instead (the other stories are left out) and combine: a search
+    /// inside a section inside a range. They count body indexes as the rest
+    /// of the CLI does, a table or a block content control being one index.
+    /// `--outline` lists the headings alone, with their page.
     Text {
         /// Path to the DOCX file
         file: PathBuf,
         /// Output accepted-view rich text as schema-1 JSON
         #[arg(long)]
         json: bool,
+        /// Body indexes `A-B`, inclusive (`A` alone, `A-` and `-B` also read)
+        #[arg(long, value_name = "A-B", allow_hyphen_values = true)]
+        range: Option<String>,
+        /// A heading and what it holds, down to the next heading of its level
+        /// or higher; matched exactly, then without regard to case
+        #[arg(long, value_name = "HEADING")]
+        section: Option<String>,
+        /// Only the body indexes that contain this literal text, with
+        /// `--context` around each
+        #[arg(long, value_name = "TEXT")]
+        grep: Option<String>,
+        /// Match `--grep` without regard to case
+        #[arg(short = 'i', long, requires = "grep")]
+        ignore_case: bool,
+        /// Body indexes read around each `--grep` match; stretches that touch
+        /// are merged, the others are separated by `--`
+        #[arg(long, value_name = "N", requires = "grep", conflicts_with = "outline")]
+        context: Option<usize>,
+        /// Prefix each line with its body index and style id,
+        /// `[104 Heading1] Introduction` (`[12 table]` for a table, JSON
+        /// always carries both)
+        #[arg(long, conflicts_with_all = ["json", "outline"])]
+        numbered: bool,
+        /// Only the headings, each with its body index, level, style and
+        /// page (a layout is made for it, with the bundled fonts)
+        #[arg(long)]
+        outline: bool,
     },
     /// Count a literal text in every story, by story kind
     ///
@@ -239,6 +290,15 @@ enum Command {
     /// that cannot be read is named as not compared. Comments pair by author
     /// and text, then by author and anchor text, not by their order in the
     /// file, so comments a producer only reordered show no difference.
+    ///
+    /// `--form` also compares, where the text did not change, the resolved
+    /// run formatting (bold, italic, underline, strike, highlight, colour,
+    /// size, font, superscript and subscript, caps, hidden and more), the
+    /// paragraph style, numbering (format, text, level), alignment,
+    /// indentation and spacing. A run change prints on character ranges of the
+    /// paragraph text (`[12] chars 4-10  bold false -> true`, from zero, end
+    /// excluded); `--json` adds a `form` list and `form_changes`, and
+    /// `--exit-code` counts them.
     Diff {
         /// First DOCX file
         file_a: PathBuf,
@@ -247,6 +307,9 @@ enum Command {
         /// Output the differences as schema-1 JSON
         #[arg(long)]
         json: bool,
+        /// Also compare the form where the text did not change
+        #[arg(long)]
+        form: bool,
         /// Exit with 1 when the files differ and 2 on an error, as `diff` does
         #[arg(long)]
         exit_code: bool,
@@ -857,6 +920,10 @@ enum TocCommand {
 /// Run one parsed command. Errors are printed to standard error and end
 /// the process with the documented exit status.
 pub fn run(cli: Cli) {
+    if let Command::Api { words, all, json } = &cli.command {
+        oxoffice_cli_support::api::run(API_INDEX, "docx", words, *all, *json);
+        return;
+    }
     let signing_command = matches!(&cli.command, Command::Sign { .. });
     if let Command::VerifySignatures { file, json } = &cli.command {
         let result = commands::verify_signatures(file, *json);
@@ -901,6 +968,7 @@ pub fn run(cli: Cli) {
 
     let result = match cli.command {
         Command::VerifySignatures { .. } => unreachable!("verification is dispatched above"),
+        Command::Api { .. } => unreachable!("the API search is dispatched above"),
         Command::Sign {
             file,
             key,
@@ -968,7 +1036,29 @@ pub fn run(cli: Cli) {
         },
 
         Command::Inspect { file, json } => commands::inspect(&file, json),
-        Command::Text { file, json } => commands::text(&file, json),
+        Command::Text {
+            file,
+            json,
+            range,
+            section,
+            grep,
+            ignore_case,
+            context,
+            numbered,
+            outline,
+        } => commands::text(
+            &file,
+            json,
+            &commands::TextParts {
+                range,
+                section,
+                grep,
+                ignore_case,
+                context: context.unwrap_or(0),
+                numbered,
+                outline,
+            },
+        ),
         Command::Count { file, text, json } => commands::count(&file, &text, json),
         Command::Layout {
             file,
@@ -1035,8 +1125,9 @@ pub fn run(cli: Cli) {
             file_a,
             file_b,
             json,
+            form,
             exit_code: _,
-        } => commands::diff(&file_a, &file_b, json, &mut diff_status),
+        } => commands::diff(&file_a, &file_b, json, form, &mut diff_status),
         Command::Replace {
             file,
             placeholder,

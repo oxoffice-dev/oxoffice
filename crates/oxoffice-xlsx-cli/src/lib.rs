@@ -54,6 +54,10 @@ pub(crate) fn save_workbook(workbook: &Workbook, path: &Path, options: SaveOptio
     Ok(())
 }
 
+/// The index `oxoffice xlsx api` searches: a JSON array of the public names of
+/// `oxoffice.xlsx`, built from the Python stubs by `scripts/gen_api_index.py`.
+pub const API_INDEX: &str = include_str!("../api-index.json");
+
 #[derive(Parser)]
 #[command(version, about = "CLI tool for XLSX files")]
 pub struct Cli {
@@ -151,6 +155,19 @@ enum AlignArg {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Search the Python API: the public names that match all the words, in the name first, then the
+    /// docstring. A class name alone lists its members
+    Api {
+        /// Words to match, in any order (`comment`, `bookmark range`, `Paragraph`)
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// Print every match, not the first few
+        #[arg(long)]
+        all: bool,
+        /// Output the matches as schema-1 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the sheets of a workbook, their used ranges, the date system and class
     Inspect {
         file: PathBuf,
@@ -876,6 +893,10 @@ enum Command {
 /// Runs a parsed `oxoffice xlsx` command. A failure prints its error and
 /// ends the process with status 1.
 pub fn run(cli: Cli) {
+    if let Command::Api { words, all, json } = &cli.command {
+        oxoffice_cli_support::api::run(API_INDEX, "xlsx", words, *all, *json);
+        return;
+    }
     let mut differs = false;
     let exit_code = matches!(
         cli.command,
@@ -1184,6 +1205,7 @@ pub fn run(cli: Cli) {
         Command::Grid { file, sheet, json } => grid(&file, &sheet, json),
         Command::Names { file, json } => objects::names_command(&file, json),
         Command::Tables { file, json } => objects::tables_command(&file, json),
+        Command::Api { .. } => unreachable!("the API search is dispatched above"),
     };
     let flushed = io::stdout().flush();
     if let Err(error) = result.and(flushed.map_err(Into::into)) {

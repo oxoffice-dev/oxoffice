@@ -26,6 +26,8 @@ mod building_block;
 mod comments;
 mod comparison;
 mod content_control;
+mod diff;
+mod diff_form;
 mod document;
 mod embedded;
 mod epub;
@@ -67,26 +69,31 @@ pub use content_control::{
     ControlBlock, FormEdit, FormFieldAssignment, FormFieldRule, FormFieldTarget, FormFieldValue,
     FormResetValue, FormValidationIssue,
 };
+pub use diff::{
+    Diff, DiffItem, DiffOptions, DiffSummary, FormChange, NEW_DOCUMENT, OLD_DOCUMENT, TextChange,
+    diff,
+};
 pub use document::{
     AccessibilityIssue, BodyBlockMove, BodyBlocksChange, BodyContentRef, BodyItemContext,
-    BodyItemOwners, BodyItemRef, ContentFragment, ContentLocation, ContentMeasurement, Document,
-    DocumentFragment, DrawingHorizontalAlignment, DrawingHorizontalRelativeFrom,
-    DrawingVerticalAlignment, DrawingVerticalRelativeFrom, DrawingWrap, EditReport, EditUndo,
-    EditUnit, ElementExtent, EmbeddedFont, EmbeddedFontKind, FontDefinition, FontEmbeddingLicense,
-    FragmentConflictPolicy, HeaderFooterKind, HeadingHyperlinkInPlace, ImageInfo,
-    ImageWatermarkOptions, IssueSeverity, LinkInfo, ListItemKind, ListLevel, ListLevelRestart,
-    ListLevelSuffix, ListNumberFormat, MovedBodyBlock, NoteFamily, NoteNumberFormat, NotePlacement,
-    NotePolicy, NoteRestart, NoteSpecialRecord, NumberedOutlineNode, NumberingDefinition,
-    NumberingDefinitionLevel, NumberingFormat, NumberingInstance, NumberingJournal, NumberingLevel,
-    NumberingLevelOverride, OutlineNode, OwnerElementXml, PictureAnchor, PictureCrop,
-    PictureOccurrence, PictureOptions, RemovedBodyBlocks, RenderOptions, ReplaceOptions,
-    ReplacementCountMismatch, ReplacementRefusal, Section, SectionRef, SectionStory, SlotHit,
-    StoryError, StoryId, StoryItemKind, StoryItemRef, StoryItemSnapshot, StoryKind,
-    StoryOwnerSnapshots, StoryParagraph, StoryText, StoryTextItem, TextBoxDirection,
-    TextBoxOptions, TextDiagnostic, TextReport, TextWatermarkOptions, TrackedChanges,
-    TrackedDocument, TrackedSession, UncheckedReplacement, UnreachedReplacement, UnsupportedXmlRef,
-    ValidationFinding, ValidationReport, ValidationSeverity, WordCreationProfile, WordPackageClass,
-    derive_font_key, resolved_xml_events, validate_document_bytes, validate_document_file,
+    BodyItemOwners, BodyItemRef, BodyLine, BodyLineKind, ContentFragment, ContentLocation,
+    ContentMeasurement, Document, DocumentFragment, DrawingHorizontalAlignment,
+    DrawingHorizontalRelativeFrom, DrawingVerticalAlignment, DrawingVerticalRelativeFrom,
+    DrawingWrap, EditReport, EditUndo, EditUnit, ElementExtent, EmbeddedFont, EmbeddedFontKind,
+    FontDefinition, FontEmbeddingLicense, FragmentConflictPolicy, HeaderFooterKind,
+    HeadingHyperlinkInPlace, ImageInfo, ImageWatermarkOptions, IssueSeverity, LinkInfo,
+    ListItemKind, ListLevel, ListLevelRestart, ListLevelSuffix, ListNumberFormat, MovedBodyBlock,
+    NoteFamily, NoteNumberFormat, NotePlacement, NotePolicy, NoteRestart, NoteSpecialRecord,
+    NumberedOutlineNode, NumberingDefinition, NumberingDefinitionLevel, NumberingFormat,
+    NumberingInstance, NumberingJournal, NumberingLevel, NumberingLevelOverride, OutlineEntry,
+    OutlineNode, OwnerElementXml, PictureAnchor, PictureCrop, PictureOccurrence, PictureOptions,
+    RemovedBodyBlocks, RenderOptions, ReplaceOptions, ReplacementCountMismatch, ReplacementRefusal,
+    Section, SectionRef, SectionStory, SlotHit, StoryError, StoryId, StoryItemKind, StoryItemRef,
+    StoryItemSnapshot, StoryKind, StoryOwnerSnapshots, StoryParagraph, StoryText, StoryTextItem,
+    TextBoxDirection, TextBoxOptions, TextDiagnostic, TextReport, TextSelect, TextSelection,
+    TextWatermarkOptions, TrackedChanges, TrackedDocument, TrackedSession, UncheckedReplacement,
+    UnreachedReplacement, UnsupportedXmlRef, ValidationFinding, ValidationReport,
+    ValidationSeverity, WordCreationProfile, WordPackageClass, derive_font_key,
+    resolved_xml_events, validate_document_bytes, validate_document_file,
 };
 pub use embedded::{
     EmbeddedContentInfo, EmbeddedContentKind, EmbeddedMutationPolicy, EmbeddedSignatureState,

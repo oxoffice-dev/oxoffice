@@ -8,7 +8,7 @@
 use std::ffi::OsString;
 use std::io::Write;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 /// The known limitations of this build, with their workarounds, as a JSON
 /// array. Each entry has `id`, `format` (`docx`, `pptx`, `xlsx` or `all`),
@@ -17,6 +17,20 @@ use clap::{Args, Parser, Subcommand};
 /// this crate's manifest, one file per entry, joined in file name order by
 /// the build script.
 pub const LIMITATIONS_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/limitations.json"));
+
+/// The schema-1 JSON of an API search (`oxoffice <format> api WORD... --all
+/// --json`), for `oxoffice.<format>.api()`. `format` is `docx`, `pptx` or
+/// `xlsx`; any other value is `None`.
+pub fn api_search_json(format: &str, words: &[String]) -> Option<String> {
+    let index = match format {
+        "docx" => oxoffice_docx_cli::API_INDEX,
+        "pptx" => oxoffice_pptx_cli::API_INDEX,
+        "xlsx" => oxoffice_xlsx_cli::API_INDEX,
+        _ => return None,
+    };
+    let found = oxoffice_cli_support::api::search(index, format, words);
+    Some(found.to_json(true).to_string())
+}
 
 #[derive(Parser)]
 #[command(
@@ -79,8 +93,30 @@ pub fn main(args: Vec<OsString>) {
     run(args);
 }
 
+/// Parse the arguments. `--encrypt` is global, so every command lists it;
+/// `api` writes nothing, so its help hides it.
+fn parse(args: Vec<OsString>) -> Cli {
+    let mut command = Cli::command();
+    for family in ["docx", "pptx", "xlsx"] {
+        command = command.mut_subcommand(family, |family| {
+            // The same id as the global flag: clap keeps this hidden one and
+            // does not propagate its own, so help does not list it.
+            family.mut_subcommand("api", |api| {
+                api.arg(
+                    clap::Arg::new("encrypt")
+                        .long("encrypt")
+                        .hide(true)
+                        .action(clap::ArgAction::SetTrue),
+                )
+            })
+        });
+    }
+    let mut matches = command.get_matches_from(args);
+    Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit())
+}
+
 fn run(args: Vec<OsString>) {
-    let cli = Cli::parse_from(args);
+    let cli = parse(args);
     oxoffice_cli_support::set_encrypt_output(cli.encrypt);
     match cli.family {
         Family::Docx(cli) => oxoffice_docx_cli::run(cli),

@@ -3,7 +3,7 @@
 import datetime
 import os
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Any, Literal, overload
+from typing import Any, BinaryIO, Literal, overload
 
 from . import CellError
 
@@ -59,8 +59,8 @@ class Workbook:
         """
 
     @overload
-    def __init__(self, path: _Path) -> None:
-        """Opens the workbook at ``path``."""
+    def __init__(self, path: _Path | BinaryIO) -> None:
+        """Opens the workbook at ``path`` (or from a seekable binary stream)."""
 
     @overload
     def __init__(self, *, sheets: Sequence[str]) -> None:
@@ -72,8 +72,8 @@ class Workbook:
         """
 
     @staticmethod
-    def open(path: _Path) -> Workbook:
-        """Opens the workbook at ``path``."""
+    def open(path: _Path | BinaryIO) -> Workbook:
+        """Opens the workbook at ``path`` (or from a seekable binary stream), as ``Workbook(path)`` does."""
 
     @staticmethod
     def from_bytes(data: bytes) -> Workbook:
@@ -864,13 +864,13 @@ class Worksheet:
         cell: str | tuple[int, int],
         author: str,
         text: str,
-        at: datetime.datetime | None = None,
+        at: datetime.datetime | str | None = None,
         *,
         width: float | None = None,
         height: float | None = None,
     ) -> None:
         """Starts a comment thread, with a person for ``author`` and the note copy that older Excel and Google Sheets
-        read. ``at`` dates it, in UTC: a ``datetime`` with a time zone is converted, one without is taken as UTC.
+        read. ``at`` dates it, in UTC: a ``datetime`` with a time zone is converted, one without is taken as UTC; a string, as ``Comment.date`` gives, is read as ISO 8601.
         Without ``at`` the clock is read, so only a call that passes it writes the same bytes twice. ``width`` and
         ``height`` size the box of the note copy, as for ``add_note``.
 
@@ -886,7 +886,7 @@ class Worksheet:
         no note ``XlsxError``."""
 
     def reply(
-        self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | None = None
+        self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | str | None = None
     ) -> None:
         """Adds a reply to the thread on ``cell``; ``at`` as in ``add_thread``. A thread that Google Sheets saved as a
         note becomes a thread of Excel again, as it does when it is edited, resolved or loses a reply;

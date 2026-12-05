@@ -1360,6 +1360,43 @@ impl Document {
     /// Resolve inherited, numbering-level, and direct properties for a
     /// concrete paragraph.
     pub fn effective_paragraph_properties(&self, paragraph: &ParagraphRef<'_>) -> CT_PPr {
+        self.effective_paragraph_properties_in_table(paragraph, None)
+    }
+
+    /// The RGB of a Word theme colour name (`accent1`, `text2`, ...) in the
+    /// document's theme, when the theme gives it as a plain value.
+    pub(crate) fn theme_slot_rgb(&self, name: &str) -> Option<[u8; 3]> {
+        use oxoffice_drawing::color::ColorChoice;
+        let scheme = &self.theme.as_ref()?.theme_elements.color_scheme;
+        let choice = match name {
+            "dark1" | "text1" => &scheme.dark1,
+            "light1" | "background1" => &scheme.light1,
+            "dark2" | "text2" => &scheme.dark2,
+            "light2" | "background2" => &scheme.light2,
+            "accent1" => &scheme.accent1,
+            "accent2" => &scheme.accent2,
+            "accent3" => &scheme.accent3,
+            "accent4" => &scheme.accent4,
+            "accent5" => &scheme.accent5,
+            "accent6" => &scheme.accent6,
+            "hyperlink" => &scheme.hyperlink,
+            "followedHyperlink" => &scheme.followed_hyperlink,
+            _ => return None,
+        };
+        match choice {
+            ColorChoice::Srgb { value, .. } => Some(value.components()),
+            ColorChoice::System { last_color, .. } => last_color.map(|value| value.components()),
+            _ => None,
+        }
+    }
+
+    /// As [`Self::effective_paragraph_properties`], with the layer the table
+    /// style resolved for the cell the paragraph sits in.
+    pub(crate) fn effective_paragraph_properties_in_table(
+        &self,
+        paragraph: &ParagraphRef<'_>,
+        table: Option<&CT_PPr>,
+    ) -> CT_PPr {
         let direct = paragraph.inner.properties.as_ref();
         let style_id = direct
             .and_then(|properties| properties.style_id.as_deref())
@@ -1368,7 +1405,12 @@ impl Document {
                     .get_default(StyleType::Paragraph)
                     .map(|style| style.style_id.as_str())
             });
-        let mut effective = style::resolve_paragraph_properties(style_id, &self.styles);
+        let mut effective =
+            oxoffice_docx_layout::style_resolver::resolve_paragraph_properties_in_table(
+                style_id,
+                &self.styles,
+                table,
+            );
         // `w:numId` and `w:ilvl` merge on their own: a direct `w:numId` keeps
         // the level the style chain gives.
         effective.num_id = direct
@@ -1409,7 +1451,18 @@ impl Document {
         paragraph: &ParagraphRef<'_>,
         run: &RunRef<'_>,
     ) -> CT_RPr {
-        self.effective_run_properties_from_direct(paragraph, run.inner.properties.as_ref())
+        self.effective_run_properties_from_direct(paragraph, run.inner.properties.as_ref(), None)
+    }
+
+    /// As [`Self::effective_run_properties`] for a bare run, with the layer
+    /// the table style resolved for the cell the paragraph sits in.
+    pub(crate) fn effective_run_properties_in_table(
+        &self,
+        paragraph: &ParagraphRef<'_>,
+        direct: Option<&CT_RPr>,
+        table: Option<&CT_RPr>,
+    ) -> CT_RPr {
+        self.effective_run_properties_from_direct(paragraph, direct, table)
     }
 
     /// Resolve inherited, paragraph-mark, and direct properties for one cached
@@ -1419,19 +1472,21 @@ impl Document {
         paragraph: &ParagraphRef<'_>,
         segment: &FieldDisplaySegmentRef<'_>,
     ) -> CT_RPr {
-        self.effective_run_properties_from_direct(paragraph, segment.properties())
+        self.effective_run_properties_from_direct(paragraph, segment.properties(), None)
     }
 
     fn effective_run_properties_from_direct(
         &self,
         paragraph: &ParagraphRef<'_>,
         direct: Option<&CT_RPr>,
+        table: Option<&CT_RPr>,
     ) -> CT_RPr {
         let paragraph_properties = paragraph.inner.properties.as_ref();
-        let mut effective = style::resolve_run_properties(
+        let mut effective = oxoffice_docx_layout::style_resolver::resolve_run_properties(
             paragraph_properties.and_then(|properties| properties.style_id.as_deref()),
             direct.and_then(|properties| properties.style_id.as_deref()),
             &self.styles,
+            table,
         );
         if let Some(properties) =
             paragraph_properties.and_then(|properties| properties.rpr.as_ref())
