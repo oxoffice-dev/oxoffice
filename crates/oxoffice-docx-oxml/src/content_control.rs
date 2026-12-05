@@ -2167,6 +2167,27 @@ impl CT_Sdt {
         &self.revisions
     }
 
+    /// This control holding `child` alone: its properties, root and content
+    /// attributes, prefixes and other root children around one block, so
+    /// that the XML of that block reads as it reads in the whole control,
+    /// at the cost of the block. The revisions and the run sources of the
+    /// other children are not kept.
+    #[doc(hidden)]
+    pub fn with_only_child(&self, child: SdtContent) -> Self {
+        Self {
+            properties: self.properties.clone(),
+            content: vec![child],
+            revisions: Vec::new(),
+            extra_attributes: self.extra_attributes.clone(),
+            content_attributes: self.content_attributes.clone(),
+            slots: self.slots.clone(),
+            word_prefixes: self.word_prefixes.clone(),
+            content_word_prefixes: self.content_word_prefixes.clone(),
+            inline_run_sources: Vec::new(),
+            pending_inline_field_edits: Vec::new(),
+        }
+    }
+
     /// Mutate physical revision projection metadata on a layout-only clone.
     /// This does not publish an edit or rewrite the producer's raw XML.
     #[doc(hidden)]

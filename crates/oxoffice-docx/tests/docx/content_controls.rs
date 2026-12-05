@@ -13,6 +13,7 @@ use oxoffice_docx::{
     FormFieldRule, FormFieldTarget, FormFieldValue, FormResetValue, HdrFtrType, HeaderFooterKind,
     LegacyFormFieldValue, Length, ProtectionMode, StoryId, StoryItemKind, StoryKind,
 };
+use oxoffice_docx_layout::WordBodyLayoutFragment;
 use oxoffice_docx_oxml::content_control::SdtType;
 use oxoffice_docx_oxml::document::{BodyContent, CT_Body};
 use oxoffice_docx_oxml::text::CT_P;
@@ -3179,4 +3180,226 @@ fn a_store_refused_after_its_reservations_leaves_the_document_as_it_was() {
         .to_string();
     assert!(error.contains("dangling custom XML edge"), "{error}");
     assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
+/// A table of contents control as Word and Google Docs write it, holding a
+/// nested block control with a table, a table, and a field across its
+/// paragraphs; then a body table with a control in a cell.
+const CONTROL_BLOCKS: &str = concat!(
+    r#"<w:p><w:r><w:t>first</w:t></w:r></w:p>"#,
+    r#"<w:sdt><w:sdtPr><w:id w:val="1"/><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtEndPr/><w:sdtContent>"#,
+    r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Entry 0</w:t></w:r></w:p>"#,
+    r#"<w:p><w:r><w:t>Entry 1</w:t></w:r><w:r><w:t xml:space="preserve"> two</w:t></w:r></w:p>"#,
+    r#"<w:sdt><w:sdtPr><w:tag w:val="inner"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>nested a</w:t></w:r></w:p>"#,
+    r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>nc</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:sdtContent></w:sdt>"#,
+    r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>c00</w:t></w:r></w:p><w:p><w:r><w:t>c00b</w:t></w:r></w:p></w:tc>"#,
+    r#"<w:tc><w:p><w:r><w:t>c01</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    r#"<w:p><w:r><w:t>Entry 2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    r#"</w:sdtContent></w:sdt>"#,
+    r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>d00</w:t></w:r></w:p></w:tc><w:tc><w:sdt><w:sdtPr/><w:sdtContent>"#,
+    r#"<w:p><w:r><w:t>d01 in control</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:t>d01</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    r#"<w:p><w:r><w:t>last</w:t></w:r></w:p>"#,
+);
+
+#[test]
+fn the_xml_of_a_block_in_a_control_or_a_cell_reads_from_its_body_block_as_the_story_reads_it() {
+    let doc = doc_with_body(CONTROL_BLOCKS);
+    // The direct reads decide `w14` from the root and the block alone.
+    let same = |direct: Vec<u8>, whole: Vec<u8>| {
+        let strip = |xml: Vec<u8>| {
+            String::from_utf8(xml).unwrap().replacen(
+                r#" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml""#,
+                "",
+                1,
+            )
+        };
+        assert_eq!(strip(direct), strip(whole));
+    };
+    let mut in_controls = Vec::new();
+    for index in 0..doc.paragraph_count() {
+        let location = doc.paragraph_story_location(index).unwrap().unwrap();
+        let read = doc.control_paragraph_xml(index).unwrap();
+        assert_eq!(
+            read.is_some(),
+            location.index_path().len() == 2,
+            "paragraph {index}"
+        );
+        if let Some(xml) = read {
+            same(xml, doc.paragraph_element_xml(&location).unwrap());
+            in_controls.push(doc.paragraph(index).unwrap().text());
+            let path = oxoffice_docx_oxml::CT_P::from_xml_fragment(
+                &doc.paragraph_element_xml(&location).unwrap(),
+            )
+            .unwrap()
+            .accepted_run_paths()
+            .pop()
+            .unwrap();
+            same(
+                doc.control_run_xml(index, &path).unwrap().unwrap(),
+                doc.run_element_xml(&location, &path).unwrap(),
+            );
+        }
+    }
+    assert_eq!(
+        in_controls,
+        ["Entry 0", "Entry 1 two", "nested a", "Entry 2"]
+    );
+    // The tables of the controls, then the body table: [c, k] by control.
+    let controls: Vec<usize> = doc
+        .story_items(&body(&doc))
+        .unwrap()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, item)| item.kind() == StoryItemKind::ContentControl)
+        .map(|(index, _)| index)
+        .collect();
+    let tables = [
+        Some(ContentLocation::new(
+            body(&doc),
+            StoryItemKind::Table,
+            vec![controls[1], 0],
+        )),
+        Some(ContentLocation::new(
+            body(&doc),
+            StoryItemKind::Table,
+            vec![controls[0], 0],
+        )),
+        None,
+    ];
+    for (index, location) in tables.iter().enumerate() {
+        let read = doc.control_table_xml(index).unwrap();
+        assert_eq!(read.is_some(), location.is_some(), "table {index}");
+        if let Some(location) = location {
+            same(read.unwrap(), doc.table_element_xml(location).unwrap());
+        }
+        let table = doc.table(index).unwrap();
+        for row in 0..table.row_count() {
+            for cell in 0..table.row(row).unwrap().cell_count() {
+                if let Some(location) = location {
+                    same(
+                        doc.control_cell_xml(index, row, cell).unwrap().unwrap(),
+                        doc.cell_element_xml(location, row, cell).unwrap(),
+                    );
+                }
+                let count = table.cell(row, cell).unwrap().paragraphs().count();
+                for paragraph in 0..count {
+                    let story = doc
+                        .cell_paragraph_story_location(index, row, cell, paragraph)
+                        .unwrap();
+                    let whole = doc.paragraph_element_xml(&story).unwrap();
+                    same(
+                        doc.cell_paragraph_xml(index, row, cell, paragraph)
+                            .unwrap()
+                            .unwrap(),
+                        whole.clone(),
+                    );
+                    let path = oxoffice_docx_oxml::CT_P::from_xml_fragment(&whole)
+                        .unwrap()
+                        .accepted_run_paths()
+                        .pop()
+                        .unwrap();
+                    same(
+                        doc.cell_run_xml((index, row, cell, paragraph), &path)
+                            .unwrap()
+                            .unwrap(),
+                        doc.run_element_xml(&story, &path).unwrap(),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_paragraph_or_table_of_a_block_control_has_the_pages_it_takes() {
+    // A table of contents long enough to run over pages, as Word and Google
+    // Docs write it, then a nested control with a paragraph and a table.
+    // Entry 110, late in the control, is a heading.
+    let entries = (0..120)
+        .map(|index| {
+            let style = if index == 110 {
+                r#"<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>"#
+            } else {
+                ""
+            };
+            format!("<w:p>{style}<w:r><w:t>Entry {index}</w:t></w:r></w:p>")
+        })
+        .collect::<String>();
+    let body = format!(
+        concat!(
+            r#"<w:sdt><w:sdtPr><w:id w:val="1"/></w:sdtPr><w:sdtContent>{}"#,
+            r#"<w:sdt><w:sdtPr><w:id w:val="2"/></w:sdtPr><w:sdtContent>"#,
+            r#"<w:p><w:r><w:t>nested</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"</w:sdtContent></w:sdt></w:sdtContent></w:sdt>"#,
+            r#"<w:p><w:r><w:t>after</w:t></w:r></w:p>"#,
+        ),
+        entries
+    );
+    let doc = doc_with_body(&body);
+    let layout = doc.layout_deterministic().unwrap();
+    let control = layout.body_layout_fragments(0).unwrap().to_vec();
+    assert!(control.len() > 1, "the control runs over pages");
+    let within = |inner: &WordBodyLayoutFragment| {
+        control.iter().any(|outer| {
+            outer.physical_page == inner.physical_page
+                && outer.displayed_page == inner.displayed_page
+                && inner.x >= outer.x - 0.01
+                && inner.y >= outer.y - 0.01
+                && inner.x + inner.width <= outer.x + outer.width + 0.01
+                && inner.y + inner.height <= outer.y + outer.height + 0.01
+        })
+    };
+    let mut pages = Vec::new();
+    for index in 0..121 {
+        let pages_of = doc.paragraph_pages(&layout, index).unwrap();
+        assert_eq!(pages_of.body_index, 0);
+        let fragments = pages_of.fragments;
+        let [fragment] = fragments.as_slice() else {
+            panic!("paragraph {index} takes one page: {fragments:?}");
+        };
+        assert!(within(fragment), "paragraph {index} lies in its control");
+        pages.push(fragment.physical_page);
+    }
+    assert!(pages.is_sorted());
+    assert_eq!(pages.first(), Some(&control[0].physical_page));
+    let table = doc.table_pages(&layout, 0).unwrap().fragments;
+    assert!(!table.is_empty() && table.iter().all(within));
+    let mut occupied = pages.clone();
+    occupied.extend(table.iter().map(|fragment| fragment.physical_page));
+    occupied.dedup();
+    let control_pages = control
+        .iter()
+        .map(|fragment| fragment.physical_page)
+        .collect::<Vec<_>>();
+    assert_eq!(occupied, control_pages);
+    // The outline gives the heading the page of its own paragraph.
+    let outline = doc
+        .outline(&oxoffice_docx::TextSelect::default(), true)
+        .unwrap();
+    let heading = outline
+        .iter()
+        .find(|entry| entry.text == "Entry 110")
+        .unwrap();
+    assert_eq!(heading.body_index, 0);
+    assert_eq!(heading.page, Some(pages[110]));
+    assert_ne!(heading.page, Some(control[0].physical_page));
+    // A direct paragraph has the fragments of its body item.
+    let after = doc.paragraph_pages(&layout, 121).unwrap();
+    assert_eq!(after.body_index, 1);
+    assert_eq!(after.fragments, layout.body_layout_fragments(1).unwrap());
+    assert_eq!(doc.paragraph_pages(&layout, 122), None);
+    assert_eq!(doc.table_pages(&layout, 1), None);
+    // An edit after the control lays out again from where it changed: the
+    // pages of the control's paragraphs come from what was kept.
+    let mut doc = doc;
+    doc.paragraph_mut(121).unwrap().set_text("edited").unwrap();
+    let relaid = doc.layout_deterministic().unwrap();
+    for index in [0, 60, 119, 120] {
+        assert_eq!(
+            doc.paragraph_pages(&relaid, index),
+            doc.paragraph_pages(&layout, index),
+            "paragraph {index}"
+        );
+    }
 }

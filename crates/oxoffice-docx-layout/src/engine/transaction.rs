@@ -223,7 +223,7 @@ impl Engine {
         std::mem::take(&mut self.last_field_source_xml)
     }
 
-    pub(crate) fn take_body_fragments(&mut self) -> Vec<Vec<WordBodyLayoutFragment>> {
+    pub(crate) fn take_body_fragments(&mut self) -> Vec<crate::BodyItemFragments> {
         std::mem::take(&mut self.last_body_fragments)
     }
 
@@ -574,7 +574,9 @@ impl Engine {
         let item_sections = main_story_item_sections(&items, &final_sect_pr);
 
         let mut carried: Option<CT_P> = None;
+        let mut body_keys = BodyKeys::default();
         for (content, sect_pr_for_layout) in items.into_iter().zip(item_sections) {
+            let body_key = body_keys.next(content.path());
             match content {
                 // Accepting a deleted or moved-away paragraph mark joins the
                 // paragraph to the next one, so one with no accepted content
@@ -756,7 +758,7 @@ impl Engine {
                         num_state.record_navigation(source, facts);
                     }
                     if sources.is_some() {
-                        block.set_body_index(path[0]);
+                        block.set_body_index(body_key);
                     }
 
                     current_blocks.push(block);
@@ -870,7 +872,7 @@ impl Engine {
                         record_table_navigation(block, semantics, registry, &mut num_state);
                     }
                     if sources.is_some() {
-                        table_block.set_body_index(path[0]);
+                        table_block.set_body_index(body_key);
                     }
                     current_blocks.push(table_block);
                 }
@@ -1199,7 +1201,8 @@ impl Engine {
                 {
                     mark_remaining_artifacts(&mut page.elements, policies)?;
                 }
-                let mut body_fragments = vec![Vec::new(); input.document.body.content.len()];
+                let mut body_fragments =
+                    vec![crate::BodyItemFragments::default(); input.document.body.content.len()];
                 if let Some(checkpoint) = restart_checkpoint
                     && let Some(cache) = self.restart_cache.as_ref()
                 {
@@ -1212,9 +1215,9 @@ impl Engine {
                         body_fragments[body_index].clone_from(fragments);
                     }
                 }
-                for (body_index, fragment) in recorded.body_fragments.drain(..) {
-                    if let Some(fragments) = body_fragments.get_mut(body_index) {
-                        fragments.push(fragment);
+                for (key, fragment) in recorded.body_fragments.drain(..) {
+                    if let Some(fragments) = body_fragments.get_mut(key.index) {
+                        fragments.push(key.inner, fragment);
                     }
                 }
                 let mut pages = restart_checkpoint.map_or_else(Vec::new, |checkpoint| {
@@ -1420,10 +1423,11 @@ impl Engine {
                     mark_remaining_artifacts(&mut page.elements, policies)?;
                 }
                 page_sections = pagination.page_sections;
-                let mut body_fragments = vec![Vec::new(); input.document.body.content.len()];
-                for (body_index, fragment) in pagination.body_fragments {
-                    if let Some(fragments) = body_fragments.get_mut(body_index) {
-                        fragments.push(fragment);
+                let mut body_fragments =
+                    vec![crate::BodyItemFragments::default(); input.document.body.content.len()];
+                for (key, fragment) in pagination.body_fragments {
+                    if let Some(fragments) = body_fragments.get_mut(key.index) {
+                        fragments.push(key.inner, fragment);
                     }
                 }
                 (

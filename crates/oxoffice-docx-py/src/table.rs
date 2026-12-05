@@ -190,6 +190,15 @@ fn followed_path(
     followed
 }
 
+/// Whether the current table owner `owner` is a table of the body story, the
+/// tables `Document::table` counts (a table of another story or of a cell is
+/// not).
+fn body_table_owner(document: &PyDocument, owner: &oxoffice_py_support::RevisionState) -> bool {
+    document
+        .current_table_owner(owner)
+        .is_ok_and(|location| location.story().kind() == oxoffice_docx::StoryKind::Body)
+}
+
 fn table_index(path: &ContentPath) -> PyResult<usize> {
     path_index(
         path,
@@ -783,7 +792,7 @@ impl PyTable {
 
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
-        self.validate(py)?;
+        let table = self.validate(py)?;
         let document = self.document.borrow(py);
         let owner = self
             .owner
@@ -798,11 +807,17 @@ impl PyTable {
                 .map_err(|error| docx_to_pyerr(py, error))
         };
         // A direct body table serializes alone, without the `w14`
-        // declaration that only the rest of the body can bring.
-        let bytes = match document
+        // declaration that only the rest of the body can bring; one of a
+        // block content control with its control cut down to it.
+        let direct = document
             .direct_body_table_slot(owner)
-            .and_then(|slot| document.inner.direct_body_table_xml(slot).ok().flatten())
-        {
+            .and_then(|slot| document.inner.direct_body_table_xml(slot).ok().flatten());
+        let nested = || {
+            body_table_owner(&document, owner)
+                .then(|| document.inner.control_table_xml(table).ok().flatten())
+                .flatten()
+        };
+        let bytes = match direct.or_else(nested) {
             Some(bytes) => {
                 #[cfg(debug_assertions)]
                 crate::document::assert_direct_read(&bytes, current, "table");
@@ -2547,7 +2562,7 @@ impl PyCell {
 
     #[getter]
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
-        self.validate(py)?;
+        let (table, row, column) = self.validate(py)?;
         let document = self.document.borrow(py);
         let owner = self
             .owner
@@ -2561,8 +2576,10 @@ impl PyCell {
                 .cell_element_xml(&location, row, cell)
                 .map_err(|error| docx_to_pyerr(py, error))
         };
-        // A cell of a direct body table serializes with that table alone.
-        let bytes = match document
+        // A cell of a direct body table serializes with that table alone, one
+        // of a table of a block content control with its control cut down to
+        // the table.
+        let direct = document
             .direct_body_cell_slot(owner)
             .and_then(|(slot, row, cell)| {
                 document
@@ -2570,7 +2587,20 @@ impl PyCell {
                     .direct_body_cell_xml(slot, row, cell)
                     .ok()
                     .flatten()
-            }) {
+            });
+        let nested = || {
+            let (location, ..) = document.current_cell_owner(owner).ok()?;
+            (location.story().kind() == oxoffice_docx::StoryKind::Body)
+                .then(|| {
+                    document
+                        .inner
+                        .control_cell_xml(table, row, column)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+        };
+        let bytes = match direct.or_else(nested) {
             Some(bytes) => {
                 #[cfg(debug_assertions)]
                 crate::document::assert_direct_read(&bytes, current, "cell");

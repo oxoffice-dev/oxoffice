@@ -68,6 +68,8 @@ oxoffice docx text report.docx
 oxoffice docx text report.docx --json
 oxoffice docx count report.docx 'Acme Corp' --json
 oxoffice docx layout report.docx --json
+oxoffice docx layout report.docx --find 'Appendix'
+oxoffice docx layout report.docx --body-index 1 --path 6 --json
 oxoffice docx replace template.docx -p TOKEN -v ready --expect 1 -o report.docx
 oxoffice docx convert report.docx --to pdf -o report.pdf
 oxoffice docx convert redline.docx --to pdf --revision-view tracked -o redline.pdf
@@ -279,6 +281,14 @@ item, including preserved items that have no fragments. Each laid-out fragment
 uses points from the top-left page origin and records one-based physical and
 displayed page numbers. A body item that crosses a page boundary has one
 fragment on each occupied page.
+
+`layout --find TEXT` lists only the paragraphs and tables whose accepted text
+contains `TEXT` (a table by the text of its cells), direct body items and those
+inside a block content control at any depth, such as the entries of a table of
+contents. `--body-index N` lists body item N and, for a block content control,
+each paragraph and table it holds; `--path I,J` with it names one of them by its
+content indexes, the `index` of each `path` segment of `text --json`. Each
+entry gives its `body_index`, `path`, `kind`, `text` and its own fragments.
 
 `diff` compares the accepted-view paragraph text of every story: body
 paragraphs, the paragraphs of the body's table cells and nested tables, text

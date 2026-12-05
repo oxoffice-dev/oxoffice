@@ -175,3 +175,26 @@ fn a_text_in_a_table_names_the_page_of_its_cell_not_every_page_of_the_table() {
     assert_eq!(pages_of(&doc, text("LASTROW")), [*whole.last().unwrap()]);
     assert_eq!(pages_of(&doc, text("row 0")), [whole[0]]);
 }
+
+#[test]
+fn a_text_inside_a_table_of_contents_control_names_the_page_of_its_entry() {
+    // A table of contents control of 120 entries runs over pages, as Word
+    // and Google Docs write it.
+    let entries = (0..120)
+        .map(|index| format!("<w:p><w:r><w:t>Entry {index}</w:t></w:r></w:p>"))
+        .collect::<String>();
+    let doc = crate::support::doc_with_body(&format!(
+        r#"<w:sdt><w:sdtPr><w:id w:val="1"/></w:sdtPr><w:sdtContent>{entries}</w:sdtContent></w:sdt><w:p><w:r><w:t>after</w:t></w:r></w:p>"#
+    ));
+    let control = pages_of(&doc, PageTarget::BodyIndex(0));
+    assert!(control.len() > 1, "{control:?}");
+    let layout = doc.layout_deterministic().unwrap();
+    let entry = |index| doc.paragraph_pages(&layout, index).unwrap().fragments[0].physical_page;
+    let text = |text| PageTarget::Text {
+        text,
+        ignore_case: false,
+    };
+    assert_eq!(pages_of(&doc, text("Entry 119")), [entry(119)]);
+    assert_eq!(pages_of(&doc, text("Entry 0")), [1]);
+    assert_eq!(*control.last().unwrap(), entry(119));
+}
