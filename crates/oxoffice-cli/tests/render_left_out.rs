@@ -38,6 +38,25 @@ fn undecodable_png() -> Vec<u8> {
     bytes
 }
 
+/// A JPEG whose frame header claims 9000 x 9000 (81 Mpx): a PDF carries the
+/// bytes as they are, an image render cannot decode it.
+fn huge_jpeg() -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x23, 0x28, 0x23, 0x28, 3];
+    for component in 1..=3 {
+        bytes.extend([component, 0x11, 0]);
+    }
+    bytes.extend([0xFF, 0xD9]);
+    bytes
+}
+
+fn docx_with(name: &str, picture: &[u8]) -> PathBuf {
+    let mut doc = Document::new();
+    doc.add_picture(picture, "huge.jpg", Length::emu(INCH), Length::emu(INCH));
+    let path = scratch(name);
+    fs::write(&path, doc.to_bytes().unwrap()).unwrap();
+    path
+}
+
 fn docx(name: &str, picture: bool) -> PathBuf {
     let mut doc = Document::new();
     doc.add_paragraph("Body ")
@@ -148,6 +167,40 @@ fn a_left_out_picture_is_named_in_the_json_and_strict_exits_3_after_writing() {
         assert_eq!(output.status.code(), Some(3), "{output:?}");
         assert!(out.exists(), "the output is written before the exit");
     }
+}
+
+#[test]
+fn a_jpeg_over_64_megapixels_is_left_out_of_an_image_render_only() {
+    let input = docx_with("huge.docx", &huge_jpeg());
+    let left_out = |output: &Output| {
+        notes(output)
+            .into_iter()
+            .filter(|note| note.contains("left out of the render"))
+            .collect::<Vec<_>>()
+    };
+    // A PDF carries the JPEG as it is: no note, strict passes.
+    let (pdf, _) = run(&["docx", "convert", "--strict"], &input, "huge.pdf");
+    assert_eq!(pdf.status.code(), Some(0), "{pdf:?}");
+    assert!(left_out(&pdf).is_empty(), "{:?}", left_out(&pdf));
+    // A PNG render cannot decode it: a note, and --strict exits 3 after writing.
+    let png = |extra: &[&str]| {
+        let out = scratch("huge.png");
+        let _ = fs::remove_file(&out);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_oxoffice"));
+        command.args(["docx", "convert"]).arg(&input);
+        command.args(["--to", "png", "--json", "--force", "-o"]);
+        command.arg(&out).args(extra);
+        (command.output().unwrap(), out)
+    };
+    let (plain, _) = png(&[]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let found = left_out(&plain);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("page 1: picture "), "{}", found[0]);
+    assert!(found[0].contains("64 megapixels"), "{}", found[0]);
+    let (strict, out) = png(&["--strict"]);
+    assert_eq!(strict.status.code(), Some(3), "{strict:?}");
+    assert!(out.exists());
 }
 
 #[test]

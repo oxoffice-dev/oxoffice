@@ -1018,11 +1018,30 @@ impl Document {
         let xml = candidate.document.to_xml()?;
         let text = String::from_utf8_lossy(&xml).into_owned();
         let svg_relationships = svg_relationships_of_blip(&text, rel_id);
-        if svg_relationships.is_empty() {
-            return Ok(false);
-        }
         let is_svg = oxoffice_media::ImageFormat::sniff(image_data)
             == Some(oxoffice_media::ImageFormat::Svg);
+        if svg_relationships.is_empty() {
+            if !is_svg || !text.contains(&format!("<a:blip r:embed=\"{rel_id}\"")) {
+                return Ok(false);
+            }
+            // A raster picture takes an SVG: the pair Word writes, the PNG
+            // fallback in place of the raster and the SVG beside it.
+            let shown = super::render::svg_shown_size(Some(&xml), rel_id);
+            let png = super::relationships::svg_fallback_png(image_data, "image.svg", shown)?;
+            candidate.replace_image_relationship(owner, rel_id, &png)?;
+            let (svg_part, format) = candidate.reserve_image_part(image_data, "image.svg")?;
+            candidate.install_reserved_image_part(&svg_part, image_data, format);
+            let svg = candidate.add_relative_internal_relationship_checked(
+                owner,
+                rel_types::IMAGE,
+                &svg_part,
+            )?;
+            let updated = add_svg_blip(&text, rel_id, &svg);
+            set_story_source_xml(&mut candidate, owner, updated.into_bytes())?;
+            let reopened = candidate.prepare_and_reopen_staged()?;
+            self.commit_staged_mutation(reopened);
+            return Ok(true);
+        }
         let mut updated = text;
         if is_svg {
             let shown = super::render::svg_shown_size(Some(&xml), rel_id);
@@ -1290,6 +1309,46 @@ fn svg_relationships_of_blip(xml: &str, rel_id: &str) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// `xml` with an `svgBlip` extension for relationship `svg` in each
+/// `a:blip` that embeds `rel_id`.
+fn add_svg_blip(xml: &str, rel_id: &str, svg: &str) -> String {
+    let extension = format!(
+        "<a:ext uri=\"{}\"><asvg:svgBlip xmlns:asvg=\"{}\" r:embed=\"{svg}\"/></a:ext>",
+        oxoffice_drawing::fill::SVG_BLIP_URI,
+        oxoffice_drawing::fill::SVG_BLIP_NS,
+    );
+    let open = format!("<a:blip r:embed=\"{rel_id}\"");
+    let mut output = String::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find(&open) {
+        let after = at + open.len();
+        output.push_str(&rest[..after]);
+        rest = &rest[after..];
+        let Some(tag_end) = rest.find('>') else {
+            break;
+        };
+        if rest[..tag_end].ends_with('/') {
+            output.push_str(&rest[..tag_end - 1]);
+            output.push_str(&format!("><a:extLst>{extension}</a:extLst></a:blip>"));
+            rest = &rest[tag_end + 1..];
+        } else {
+            output.push_str(&rest[..=tag_end]);
+            rest = &rest[tag_end + 1..];
+            let close = rest.find("</a:blip>").unwrap_or(rest.len());
+            if let Some(list) = rest[..close].find("<a:extLst>") {
+                let list = list + "<a:extLst>".len();
+                output.push_str(&rest[..list]);
+                output.push_str(&extension);
+                rest = &rest[list..];
+            } else {
+                output.push_str(&format!("<a:extLst>{extension}</a:extLst>"));
+            }
+        }
+    }
+    output.push_str(rest);
+    output
 }
 
 /// `xml` without the `svgBlip` extension of relationship `svg`, and without

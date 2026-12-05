@@ -241,6 +241,7 @@ impl Document {
         story: &StoryId,
         image_data: &[u8],
         filename: &str,
+        display: Option<(i64, i64)>,
     ) -> Result<String> {
         if !(story.kind == StoryKind::Body
             && story.owner_index == 0
@@ -251,7 +252,7 @@ impl Document {
         }
         let owner = story.part_name.clone();
         let relationship_id =
-            self.add_image_relationship_checked(&owner, image_data, filename, None)?;
+            self.add_image_relationship_checked(&owner, image_data, filename, display)?;
         if owner == self.doc_part_name && story.kind != StoryKind::Body {
             self.identifiers
                 .register_nested_story_relationship(story, relationship_id.clone());

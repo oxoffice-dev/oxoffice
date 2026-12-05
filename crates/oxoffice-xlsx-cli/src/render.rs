@@ -271,8 +271,10 @@ pub fn convert(
     let output = output
         .map(Path::to_path_buf)
         .unwrap_or_else(|| default_output_path(file, extension));
-    let (_, layout) = layout(file, render)?;
+    let (_, mut layout) = layout(file, render)?;
     let pages = selected_pages(layout.pages.len(), images.pages)?;
+    let raster_notes = oxoffice_pdf::raster_left_out_diagnostics(&layout, &pages);
+    layout.diagnostics.extend(raster_notes);
     let parent = output.parent().unwrap_or_else(|| Path::new(".")).to_owned();
     let stem = output
         .file_stem()
@@ -329,8 +331,10 @@ pub fn render_pages(
     images: &Images<'_>,
 ) -> Result<()> {
     let (format, extension) = image_format(&format.to_ascii_lowercase(), images)?;
-    let (_, layout) = layout(file, render)?;
+    let (_, mut layout) = layout(file, render)?;
     let pages = selected_pages(layout.pages.len(), images.pages)?;
+    let raster_notes = oxoffice_pdf::raster_left_out_diagnostics(&layout, &pages);
+    layout.diagnostics.extend(raster_notes);
     let folder = output.unwrap_or_else(|| Path::new("."));
     let stem = file
         .file_stem()

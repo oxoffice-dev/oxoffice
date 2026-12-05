@@ -574,7 +574,7 @@ pub fn convert(
             }
             let selected = selected_zero_based_slides(presentation.len(), image.slides)?;
             // Only the selected slides are laid out: page k is slide selected[k].
-            let layout = presentation.render_slides_layout_with_options(
+            let mut layout = presentation.render_slides_layout_with_options(
                 &selected,
                 &font_refs,
                 render_options(&image),
@@ -591,6 +591,8 @@ pub fn convert(
                 validate_raster_dimensions(page.width, page.height, dpi)?;
             }
             let positions = (0..selected.len()).collect::<Vec<_>>();
+            let raster_notes = oxoffice_pdf::raster_left_out_diagnostics(&layout, &positions);
+            layout.diagnostics.extend(raster_notes);
             let (format, extension) = image_format?;
             match format {
                 RasterFormat::Tiff => {
@@ -926,7 +928,7 @@ pub fn render(
     let output = output.unwrap_or_else(|| Path::new("."));
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     // Only the selected slides are laid out: page k is slide selected[k].
-    let layout = presentation.render_slides_layout_with_options(
+    let mut layout = presentation.render_slides_layout_with_options(
         &selected,
         &font_refs,
         render_options(&image),
@@ -939,6 +941,8 @@ pub fn render(
         validate_raster_dimensions(page.width, page.height, dpi)?;
     }
     let positions = (0..selected.len()).collect::<Vec<_>>();
+    let raster_notes = oxoffice_pdf::raster_left_out_diagnostics(&layout, &positions);
+    layout.diagnostics.extend(raster_notes);
     let mut written = Vec::new();
     let mut stdout = io::stdout().lock();
     match format {

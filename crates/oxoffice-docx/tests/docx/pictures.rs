@@ -2909,6 +2909,52 @@ fn replacing_an_svg_picture_writes_a_new_pair_or_drops_the_svg() {
     }
 }
 
+/// An SVG embedded before its size is known (`embed_image`, then a run's
+/// `add_picture`) takes its PNG fallback from the size it is shown at: 192 dpi
+/// of 2 x 1 in.
+#[test]
+fn an_svg_embedded_before_its_size_is_known_gets_a_fallback_at_the_size_it_is_shown() {
+    let mut doc = Document::new();
+    let relationship = doc.embed_image(SVG, "a.svg");
+    doc.add_paragraph("").add_run("").add_picture(
+        &relationship,
+        Length::emu(2 * EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let (pngs, svg_parts, svg_rels) = media_audit(&mut doc);
+    assert_eq!(pngs, vec![(384, 192)]);
+    assert_eq!((svg_parts, svg_rels), (1, 1));
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(body.contains("svgBlip"), "{body}");
+}
+
+/// A raster picture that takes an SVG becomes the pair Word writes.
+#[test]
+fn replacing_a_raster_picture_by_an_svg_writes_the_png_and_svg_pair() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        &png(4, 4, 90),
+        "dot.png",
+        Length::emu(2 * EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(!body.contains("svgBlip"));
+    let at = body.find("r:embed=\"").unwrap() + 9;
+    let rel = body[at..body[at..].find('"').unwrap() + at].to_string();
+    doc.replace_image(&rel, SVG).unwrap();
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(body.contains("svgBlip"), "{body}");
+    let (pngs, svg_parts, svg_rels) = media_audit(&mut doc);
+    assert_eq!(pngs, vec![(384, 192)]);
+    assert_eq!((svg_parts, svg_rels), (1, 1));
+    let (_, notes) = render_notes(&doc);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
 /// A grey PNG, `side` pixels square, black on its left half and white on its right.
 fn halves_png(side: u32) -> Vec<u8> {
     let mut data = png(side, side, 0);

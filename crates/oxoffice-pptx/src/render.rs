@@ -283,7 +283,11 @@ impl Presentation {
         let positions = (0..layout.pages.len()).collect::<Vec<_>>();
         let output = oxoffice_pdf::render_pages(&layout, &positions, options)
             .map_err(|error| render_failure(error.to_string()))?;
-        Ok((output, layout.diagnostics))
+        let mut diagnostics = layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout, &positions,
+        ));
+        Ok((output, diagnostics))
     }
 
     /// Render caller-selected fonts to a checked deterministic PDF.
@@ -323,7 +327,9 @@ impl Presentation {
         }
         let layout = self.render_slides_layout_with_options(&[slide_index], font_files, options)?;
         let bytes = render_export_png(&layout, 0, dpi)?;
-        Ok((bytes, layout.diagnostics))
+        let mut diagnostics = layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(&layout, &[0]));
+        Ok((bytes, diagnostics))
     }
 
     /// Lays out the zero-based `slide_indices` only, as

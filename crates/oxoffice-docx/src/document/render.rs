@@ -1113,7 +1113,12 @@ impl Document {
     ) -> Result<(Option<Vec<u8>>, Vec<oxoffice_layout::Diagnostic>)> {
         let layout = self.layout_with_font_policy(font_policy(options), font_files, options)?;
         let bytes = oxoffice_pdf::render_page_to_png(&layout.layout, page_index, dpi);
-        Ok((bytes, layout.layout.diagnostics.clone()))
+        let mut diagnostics = layout.layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout.layout,
+            &[page_index],
+        ));
+        Ok((bytes, diagnostics))
     }
 
     /// Paint every PNG page once and return the same bundle's ordered facts.
@@ -1125,7 +1130,13 @@ impl Document {
     ) -> Result<(Vec<Vec<u8>>, Vec<oxoffice_layout::Diagnostic>)> {
         let layout = self.layout_with_font_policy(font_policy(options), font_files, options)?;
         let bytes = oxoffice_pdf::render_all_pages(&layout.layout, dpi);
-        Ok((bytes, layout.layout.diagnostics.clone()))
+        let every_page = (0..layout.layout.pages.len()).collect::<Vec<_>>();
+        let mut diagnostics = layout.layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout.layout,
+            &every_page,
+        ));
+        Ok((bytes, diagnostics))
     }
 
     /// Paint explicit or all pages from one configured bundle, preserving TIFF.
@@ -1146,7 +1157,12 @@ impl Document {
             }
         };
         let bytes = oxoffice_pdf::render_pages(&layout.layout, selected, raster_options)?;
-        Ok((bytes, layout.layout.diagnostics.clone()))
+        let mut diagnostics = layout.layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(
+            &layout.layout,
+            selected,
+        ));
+        Ok((bytes, diagnostics))
     }
 
     /// Render one zero-based PNG page with caller fonts, under the font

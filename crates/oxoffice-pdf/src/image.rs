@@ -1959,6 +1959,42 @@ pub fn undrawn_image_diagnostics_named(
     diagnostics
 }
 
+/// The notes for what a raster render (PNG, JPEG, TIFF) of `pages` leaves out
+/// that a PDF draws: a JPEG over [`MAX_JPEG_PIXELS`], which the raster decoder
+/// cannot read. Each picture is named once a page, as
+/// `page 2: picture left out of the render: ...`.
+pub fn raster_left_out_diagnostics(
+    layout: &oxoffice_layout::LayoutResult,
+    pages: &[usize],
+) -> Vec<oxoffice_layout::Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for page in pages.iter().filter_map(|index| layout.pages.get(*index)) {
+        let mut named = Vec::new();
+        oxoffice_layout::walk(&page.elements, &mut |element, _| {
+            let oxoffice_layout::PositionedElement::Image { data, media_id, .. } = element else {
+                return;
+            };
+            if named.contains(media_id) || ImageFormat::sniff(data) != Some(ImageFormat::Jpeg) {
+                return;
+            }
+            let over = oxoffice_media::probe(data).is_some_and(|info| {
+                u64::from(info.width_px) * u64::from(info.height_px) > MAX_JPEG_PIXELS
+            });
+            if over {
+                named.push(*media_id);
+                diagnostics.push(
+                    oxoffice_layout::Diagnostic::left_out(
+                        "picture",
+                        "is a JPEG over 64 megapixels, which an image render does not draw (a PDF does)",
+                    )
+                    .at(&format!("page {}", page.page_number)),
+                );
+            }
+        });
+    }
+    diagnostics
+}
+
 #[cfg(test)]
 mod downsampling_tests {
     use super::*;

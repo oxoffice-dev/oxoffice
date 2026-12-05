@@ -4191,6 +4191,7 @@ impl Importer<'_> {
                             }
                         }
                     };
+                    let shown = Some((width.to_emu(), height.to_emu()));
                     let rel_id = if let Some(rel_id) = self.embedded_images.get(source) {
                         rel_id.clone()
                     } else {
@@ -4199,10 +4200,14 @@ impl Importer<'_> {
                                 story,
                                 &resource.bytes,
                                 &resource.filename,
+                                shown,
                             )?
                         } else {
-                            self.document
-                                .embed_image(&resource.bytes, &resource.filename)
+                            self.document.embed_image_sized(
+                                &resource.bytes,
+                                &resource.filename,
+                                shown,
+                            )
                         };
                         self.embedded_images
                             .insert(source.to_owned(), rel_id.clone());

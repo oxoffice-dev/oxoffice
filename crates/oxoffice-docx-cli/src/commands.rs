@@ -1250,7 +1250,16 @@ pub fn convert(
                     }
                 }
             }
-            for diagnostic in &layout.layout.diagnostics {
+            for diagnostic in
+                layout
+                    .layout
+                    .diagnostics
+                    .iter()
+                    .chain(&oxoffice_pdf::raster_left_out_diagnostics(
+                        &layout.layout,
+                        &selected,
+                    ))
+            {
                 eprintln!("{}", diagnostic.message);
                 notes.push(diagnostic.message.clone());
             }
@@ -2312,7 +2321,16 @@ pub fn render(
     }
 
     let mut notes = Vec::new();
-    for diagnostic in &layout.layout.diagnostics {
+    for diagnostic in
+        layout
+            .layout
+            .diagnostics
+            .iter()
+            .chain(&oxoffice_pdf::raster_left_out_diagnostics(
+                &layout.layout,
+                &selected,
+            ))
+    {
         eprintln!("{}", diagnostic.message);
         notes.push(diagnostic.message.clone());
     }

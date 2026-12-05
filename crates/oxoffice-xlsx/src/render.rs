@@ -550,7 +550,9 @@ impl Workbook {
     ) -> Result<(Vec<Vec<u8>>, Vec<Diagnostic>)> {
         let layout = self.render_layout(fonts, options)?;
         let images = layout_pages_to_png(&layout, pages, dpi)?;
-        Ok((images, layout.diagnostics))
+        let mut diagnostics = layout.diagnostics.clone();
+        diagnostics.extend(oxoffice_pdf::raster_left_out_diagnostics(&layout, pages));
+        Ok((images, diagnostics))
     }
 
     /// The page at the 0-based `page` as a PNG image, `None` past the last
