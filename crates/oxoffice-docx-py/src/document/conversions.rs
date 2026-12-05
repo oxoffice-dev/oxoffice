@@ -207,3 +207,92 @@ pub fn validate_file(path: PathBuf, py: Python<'_>) -> PyResult<PyValidationRepo
         .map(Into::into)
         .map_err(|error| docx_to_pyerr(py, error))
 }
+
+/// One body index of [`PyTextSelection`].
+#[pyclass(name = "BodyLine", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyBodyLine {
+    pub body_index: usize,
+    pub kind: String,
+    pub style: Option<String>,
+    pub text: String,
+}
+impl From<oxoffice_docx::BodyLine> for PyBodyLine {
+    fn from(line: oxoffice_docx::BodyLine) -> Self {
+        Self {
+            body_index: line.body_index,
+            kind: line.kind.name().to_owned(),
+            style: line.style,
+            text: line.text,
+        }
+    }
+}
+
+/// One heading of the body.
+#[pyclass(name = "OutlineEntry", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyOutlineEntry {
+    pub body_index: usize,
+    pub level: u32,
+    pub style: Option<String>,
+    pub text: String,
+    pub page: Option<usize>,
+    pub displayed_page: Option<usize>,
+}
+impl From<oxoffice_docx::OutlineEntry> for PyOutlineEntry {
+    fn from(entry: oxoffice_docx::OutlineEntry) -> Self {
+        Self {
+            body_index: entry.body_index,
+            level: entry.level,
+            style: entry.style,
+            text: entry.text,
+            page: entry.page,
+            displayed_page: entry.displayed_page,
+        }
+    }
+}
+
+/// The lines of a part of the body.
+#[pyclass(name = "TextSelection", frozen, eq, skip_from_py_object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyTextSelection {
+    region: Option<(usize, usize)>,
+    section: Option<PyOutlineEntry>,
+    matches: Vec<usize>,
+    groups: Vec<(usize, usize)>,
+    lines: Vec<PyBodyLine>,
+}
+#[pymethods]
+impl PyTextSelection {
+    #[getter]
+    fn region(&self) -> Option<(usize, usize)> {
+        self.region
+    }
+    #[getter]
+    fn section(&self) -> Option<PyOutlineEntry> {
+        self.section.clone()
+    }
+    #[getter]
+    fn matches<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.matches.iter().copied())
+    }
+    #[getter]
+    fn groups<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.groups.iter().copied())
+    }
+    #[getter]
+    fn lines<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.lines.iter().cloned())
+    }
+}
+impl From<oxoffice_docx::TextSelection> for PyTextSelection {
+    fn from(selection: oxoffice_docx::TextSelection) -> Self {
+        Self {
+            region: selection.region,
+            section: selection.section.map(Into::into),
+            matches: selection.matches,
+            groups: selection.groups,
+            lines: selection.lines.into_iter().map(Into::into).collect(),
+        }
+    }
+}
