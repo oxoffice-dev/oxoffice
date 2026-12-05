@@ -46,7 +46,7 @@ AppleScript, files seen only there):
    The limit applies only where pixels are decoded: a JPEG in a PDF is passed
    through undecoded at any size. In a PNG render a JPEG over 64 megapixels
    is not drawn (the decoder cannot stream); that is the limitation
-   `all-render-jpeg-over-64-megapixels`, linked to #906.
+   the limitations `docx-`, `pptx-` and `xlsx-render-jpeg-over-64-megapixels`, linked to #906.
 2. **Left out is a note with a marker.** `Diagnostic` has over a hundred
    literal constructions, so it keeps its shape: a note about content left
    out carries `Diagnostic::LEFT_OUT` ("left out of the render") and is built

@@ -1,6 +1,6 @@
 {
-  "id": "all-render-jpeg-over-64-megapixels",
-  "format": "all",
+  "id": "xlsx-render-jpeg-over-64-megapixels",
+  "format": "xlsx",
   "area": "pdf",
   "title": "A JPEG over 64 megapixels is left out of a PNG render, and drawn in a PDF",
   "symptom": "render and convert to png, jpeg or tiff leave out, without a note, a JPEG picture of more than 64 megapixels (the JPEG decoder reads the whole image, three bytes a pixel); a PDF carries the JPEG as it is and draws it",
