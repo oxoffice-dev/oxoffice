@@ -873,6 +873,7 @@ impl DocumentIdentifiers {
                 .collect(),
             authored_content_type_defaults: HashSet::new(),
             preserved_relationship_ids: HashMap::new(),
+            svg_alternates: SvgAlternates::default(),
             preserved_comment_ids: HashSet::new(),
             preserved_drawing_ids: HashSet::new(),
             preserved_abstract_numbering_ids: HashSet::new(),

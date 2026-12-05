@@ -1303,9 +1303,14 @@ fn replace_rich_run(
                         "rich mail merge image {field_name} has non-positive dimensions"
                     )));
                 }
-                let rel_id = document.embed_image(&image.data, &image.filename);
+                let rel_id = document.embed_image_sized(
+                    &image.data,
+                    &image.filename,
+                    Some((image.width.to_emu(), image.height.to_emu())),
+                );
                 let mut inline =
                     CT_Inline::new(&rel_id, image.width.to_emu(), image.height.to_emu());
+                inline.svg_embed_id = document.svg_alternate(&document.doc_part_name, &rel_id);
                 inline.doc_pr_id = document.identifiers.reserve_drawing_id()?;
                 *content = RunContent::Drawing(CT_Drawing::inline(inline));
             }

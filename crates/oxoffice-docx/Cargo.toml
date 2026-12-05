@@ -13,9 +13,11 @@ categories.workspace = true
 readme = "README.md"
 
 [features]
-default = ["system-fonts", "bundled-fonts"]
+default = ["system-fonts", "bundled-fonts", "svg"]
 system-fonts = ["oxoffice-layout/system-fonts", "oxoffice-docx-layout/system-fonts"]
 bundled-fonts = ["oxoffice-layout/bundled-fonts"]
+# SVG pictures: written with a PNG fallback, and drawn when only the SVG is there.
+svg = ["oxoffice-media/svg"]
 agile-encryption = ["oxoffice-opc/agile-encryption"]
 digital-signatures = ["oxoffice-opc/digital-signatures"]
 
@@ -47,5 +49,4 @@ lopdf = { workspace = true }
 miniz_oxide = { workspace = true }
 oxoffice-render-test = { workspace = true }
 oxoffice-xml-test = { workspace = true }
-resvg = { version = "=0.48.1", default-features = false, features = ["raster-images", "text"] }
 oxoffice-pptx = { workspace = true, features = ["default-template", "render"] }

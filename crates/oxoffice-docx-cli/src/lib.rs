@@ -265,6 +265,11 @@ enum Command {
         /// Preserve unpainted PNG pixels as transparent
         #[arg(long)]
         transparent: bool,
+        /// Exit with code 3, after writing the output, when the render left
+        /// content out (a picture it could not draw); a font substitution
+        /// does not count. The `--json` record lists every note as `diagnostics`
+        #[arg(long)]
+        strict: bool,
         /// Export the content controls and legacy form fields of the body, its
         /// text boxes, the headers and footers and the notes as fillable PDF form fields (PDF only, accepted view). A control tagged `signature` or
         /// `signature:<name>` becomes an empty signature field.
@@ -439,6 +444,11 @@ enum Command {
         /// Preserve unpainted PNG pixels as transparent
         #[arg(long)]
         transparent: bool,
+        /// Exit with code 3, after writing the output, when the render left
+        /// content out (a picture it could not draw); a font substitution
+        /// does not count. The `--json` record lists every note as `diagnostics`
+        #[arg(long)]
+        strict: bool,
         /// Render only the pages that hold this text in the body (not in
         /// headers, footers, text boxes or notes): every match, see
         /// --max-pages; in a table the pages of the matching cells. Page
@@ -1113,6 +1123,7 @@ pub fn run(cli: Cli) {
             pages,
             quality,
             transparent,
+            strict,
             fillable_forms,
             json,
         } => commands::convert_input(
@@ -1128,6 +1139,7 @@ pub fn run(cli: Cli) {
                 || font_dir.is_some()
                 || system_fonts
                 || bundled_fonts_only
+                || strict
                 || fillable_forms,
             output.as_deref(),
             force,
@@ -1140,6 +1152,7 @@ pub fn run(cli: Cli) {
                 pages: pages.as_deref(),
                 quality: quality.unwrap_or(90),
                 transparent,
+                strict,
             },
             fillable_forms,
             json,
@@ -1194,6 +1207,7 @@ pub fn run(cli: Cli) {
             revision_style,
             quality,
             transparent,
+            strict,
             around,
             ignore_case,
             body_index,
@@ -1218,6 +1232,7 @@ pub fn run(cli: Cli) {
                 revision_style,
                 quality,
                 transparent,
+                strict,
             },
             commands::RenderView {
                 around: around.as_deref(),
@@ -1463,7 +1478,14 @@ pub fn run(cli: Cli) {
             .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe);
         if !closed_stdout || signing_command {
             eprintln!("Error: {e}");
-            process::exit(if diff_exit_code { 2 } else { 1 });
+            let code = oxoffice_cli_support::exit_code(&*e);
+            process::exit(if code != 1 {
+                code
+            } else if diff_exit_code {
+                2
+            } else {
+                1
+            });
         }
     }
     if diff_exit_code && diff_status != 0 {

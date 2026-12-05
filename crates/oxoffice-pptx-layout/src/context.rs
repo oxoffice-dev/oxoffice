@@ -1418,7 +1418,13 @@ impl<'a> ResolveCtx<'a> {
             Some(Fill::Blip(fill))
                 if matches!(shape.shape_properties.fill, Some(Fill::Blip(_))) =>
             {
-                match resolve_image_fill(fill, source, media, self.media_failures, "shape") {
+                match resolve_image_fill(
+                    fill,
+                    source,
+                    media,
+                    self.media_failures,
+                    ("shape", shape.non_visual_name()),
+                ) {
                     Ok(image) => (None, Some(image), None, None),
                     Err((category, message)) => (None, None, Some(category), Some(message)),
                 }
@@ -1676,7 +1682,13 @@ fn resolve_picture_content(
             diagnostics,
         );
     };
-    match resolve_image_fill(fill, source, media, failures, "picture") {
+    match resolve_image_fill(
+        fill,
+        source,
+        media,
+        failures,
+        ("picture", picture.non_visual_name()),
+    ) {
         Ok(image) => (ResolvedContent::Image(image), None),
         Err((category, message)) => unsupported_picture(category, &message, diagnostics),
     }
@@ -1697,7 +1709,18 @@ fn resolve_ole_preview(
     {
         return None;
     }
-    resolve_image_fill(fill, source, Some(media), failures, "picture").ok()
+    resolve_image_fill(fill, source, Some(media), failures, ("picture", None)).ok()
+}
+
+/// What the diagnostic of a picture left out names: its role, the name of
+/// the shape that shows it, and the relationship that holds its image.
+fn picture_subject(role: &str, name: Option<&str>, relationship_id: &str) -> String {
+    let named = name.map_or_else(String::new, |name| format!(" `{name}`"));
+    match role {
+        "shape" => format!("picture fill of shape{named} ({relationship_id})"),
+        "background" => format!("background picture ({relationship_id})"),
+        _ => format!("picture{named} ({relationship_id})"),
+    }
 }
 
 fn resolve_image_fill(
@@ -1705,7 +1728,7 @@ fn resolve_image_fill(
     source: FlattenedSource,
     media: Option<&ScopedMediaIds>,
     failures: Option<&ScopedMediaFailures>,
-    role: &str,
+    (role, name): (&str, Option<&str>),
 ) -> Result<ResolvedImage, (&'static str, String)> {
     let missing_blip_category = match role {
         "picture" => "missing picture blip",
@@ -1723,7 +1746,10 @@ fn resolve_image_fill(
             format!("{role} fill has no modelled embedded blip"),
         ));
     };
-    let Some(relationship_id) = blip.embed.as_deref() else {
+    // A blip with only an `asvg:svgBlip` (PowerPoint for Mac writes one for an
+    // inserted SVG) shows the SVG, drawn from its own relationship.
+    let svg_embed = blip.svg_embed();
+    let Some(relationship_id) = blip.embed.as_deref().or(svg_embed.as_deref()) else {
         let message = if let Some(link) = blip.link.as_deref() {
             format!("external {role} relationship `{link}` is unsupported")
         } else {
@@ -1740,16 +1766,20 @@ fn resolve_image_fill(
     if let Some(failure) = failures.and_then(|failures| failures.get(source, relationship_id)) {
         return Err((
             "image render failure",
-            format!("{role} image relationship `{relationship_id}` {failure}"),
+            Diagnostic::left_out(&picture_subject(role, name, relationship_id), failure).message,
         ));
     }
     let Some(media_id) = media.get(source, relationship_id) else {
         return Err((
             "missing image relationship",
-            format!(
-                "missing {} {role} image relationship `{relationship_id}`",
-                flattened_source_name(source)
-            ),
+            Diagnostic::left_out(
+                &picture_subject(role, name, relationship_id),
+                &format!(
+                    "the {} has no image part for relationship `{relationship_id}`",
+                    flattened_source_name(source)
+                ),
+            )
+            .message,
         ));
     };
     Ok(ResolvedImage {
@@ -1964,7 +1994,13 @@ impl ResolveCtx<'_> {
     ) -> Result<(Option<ResolvedBackground>, Option<&'static str>), ResolveError> {
         if let Fill::Blip(fill) = fill {
             return Ok(
-                match resolve_image_fill(fill, source, media, self.media_failures, "background") {
+                match resolve_image_fill(
+                    fill,
+                    source,
+                    media,
+                    self.media_failures,
+                    ("background", None),
+                ) {
                     Ok(image) => (Some(ResolvedBackground::Image(image)), None),
                     Err((_category, message)) => {
                         diagnostics.push(Diagnostic { message });

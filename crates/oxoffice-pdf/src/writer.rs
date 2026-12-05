@@ -522,13 +522,19 @@ pub(crate) fn write_pdf_impl(
     for (page_idx, page) in layout.pages.iter().enumerate() {
         walk_leaves(&page.elements, &mut |current_idx, element, _| {
             if let PositionedElement::Image {
-                data, content_type, ..
+                data,
+                content_type,
+                rect,
+                ..
             } = element
             {
                 if data.is_empty() {
                     return;
                 }
-                if let Some(decoded) = image::decode_image(data, content_type) {
+                // An image over the decoded-image bound goes into the PDF at
+                // 300 dpi, sharp enough to print, and not at its stored size.
+                let target = image::target_at(rect.width, rect.height, 300.0);
+                if let Some(decoded) = image::decode_image(data, content_type, Some(target)) {
                     let xobject_ref = alloc();
                     let smask_ref = if decoded.alpha.is_some() {
                         Some(alloc())

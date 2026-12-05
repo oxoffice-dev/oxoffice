@@ -36,11 +36,16 @@ impl Document {
     ) -> Result<()> {
         let mut candidate = self.clone_for_staging();
         let owner = candidate.doc_part_name.clone();
-        let rel_id =
-            candidate.add_image_relationship_checked(&owner, image_data, image_filename)?;
+        let rel_id = candidate.add_image_relationship_sized(
+            &owner,
+            image_data,
+            image_filename,
+            Some((width.to_emu(), height.to_emu())),
+        )?;
         let drawing_id = candidate.identifiers.reserve_drawing_id()?;
 
         let mut inline = CT_Inline::new(&rel_id, width.to_emu(), height.to_emu());
+        inline.svg_embed_id = candidate.svg_alternate(&owner, &rel_id);
         inline.doc_pr_id = drawing_id;
 
         let drawing = CT_Drawing::inline(inline);
@@ -731,7 +736,6 @@ impl Document {
         image_filename: &str,
     ) -> Paragraph<'_> {
         let mut candidate = self.clone_for_staging();
-        let rel_id = candidate.embed_image(image_data, image_filename);
 
         // Get page dimensions from section properties (default US Letter)
         let sect = candidate
@@ -752,7 +756,13 @@ impl Document {
             .to_emu()
             .0;
 
+        let rel_id = candidate.embed_image_sized(
+            image_data,
+            image_filename,
+            Some((page_width_emu, page_height_emu)),
+        );
         let mut anchor = CT_Anchor::background(&rel_id, page_width_emu, page_height_emu);
+        anchor.svg_embed_id = candidate.svg_alternate(&candidate.doc_part_name, &rel_id);
         // A full-page background is decoration: screen readers skip it and
         // Word's accessibility checker asks no alt text of it.
         anchor.decorative = true;
@@ -793,9 +803,14 @@ impl Document {
         behind_text: bool,
     ) -> Paragraph<'_> {
         let mut candidate = self.clone_for_staging();
-        let rel_id = candidate.embed_image(image_data, image_filename);
+        let rel_id = candidate.embed_image_sized(
+            image_data,
+            image_filename,
+            Some((width.to_emu(), height.to_emu())),
+        );
 
         let mut anchor = CT_Anchor::background(&rel_id, width.to_emu(), height.to_emu());
+        anchor.svg_embed_id = candidate.svg_alternate(&candidate.doc_part_name, &rel_id);
         anchor.doc_pr_id = candidate
             .identifiers
             .reserve_drawing_id()
@@ -878,10 +893,21 @@ impl Document {
     /// Public so callers can pre-embed an image and then pass the returned
     /// `rel_id` to [`crate::Cell::add_picture`] for inline cell images.
     pub fn embed_image(&mut self, image_data: &[u8], filename: &str) -> String {
+        self.embed_image_sized(image_data, filename, None)
+    }
+
+    /// [`Document::embed_image`] for a picture shown at `display` EMU, which
+    /// sizes the PNG fallback of an SVG.
+    pub(crate) fn embed_image_sized(
+        &mut self,
+        image_data: &[u8],
+        filename: &str,
+        display: Option<(i64, i64)>,
+    ) -> String {
         let mut candidate = self.clone_for_staging();
         let owner = candidate.doc_part_name.clone();
         let relationship_id = candidate
-            .add_image_relationship_checked(&owner, image_data, filename)
+            .add_image_relationship_checked(&owner, image_data, filename, display)
             .expect("an in-memory package cannot exhaust every relationship identifier");
         candidate.invalidate_layout();
         self.commit_staged_mutation(candidate);
@@ -965,9 +991,94 @@ impl Document {
     /// The relationship and every drawing that shows the picture, with its
     /// extent, alt text and position, stay as they are. Shared target parts use
     /// copy-on-write, and the target name and content type follow the new bytes.
+    ///
+    /// A picture that is an SVG (a PNG fallback in its blip and the SVG in
+    /// its `svgBlip`) is replaced as a whole: given an SVG, both images are
+    /// written again (the PNG at the size the picture is shown at); given
+    /// another image, the `svgBlip` is dropped, with its relationship and
+    /// part when nothing else shows them, so Office shows the new picture.
     pub fn replace_image(&mut self, rel_id: &str, image_data: &[u8]) -> Result<()> {
         let owner = self.doc_part_name.clone();
+        if self.replace_svg_picture_image(&owner, rel_id, image_data)? {
+            return Ok(());
+        }
         self.replace_image_relationship(&owner, rel_id, image_data)
+    }
+
+    /// [`Self::replace_image`] for a picture whose blip carries an SVG:
+    /// `Ok(false)` when it does not.
+    fn replace_svg_picture_image(
+        &mut self,
+        owner: &str,
+        rel_id: &str,
+        image_data: &[u8],
+    ) -> Result<bool> {
+        let mut candidate = self.clone_for_staging();
+        candidate.flush_to_package()?;
+        let xml = candidate.document.to_xml()?;
+        let text = String::from_utf8_lossy(&xml).into_owned();
+        let svg_relationships = svg_relationships_of_blip(&text, rel_id);
+        let is_svg = oxoffice_media::ImageFormat::sniff(image_data)
+            == Some(oxoffice_media::ImageFormat::Svg);
+        if svg_relationships.is_empty() {
+            if !is_svg || !text.contains(&format!("<a:blip r:embed=\"{rel_id}\"")) {
+                return Ok(false);
+            }
+            // A raster picture takes an SVG: the pair Word writes, the PNG
+            // fallback in place of the raster and the SVG beside it.
+            let shown = super::render::svg_shown_size(Some(&xml), rel_id);
+            let png = super::relationships::svg_fallback_png(image_data, "image.svg", shown)?;
+            candidate.replace_image_relationship(owner, rel_id, &png)?;
+            let (svg_part, format) = candidate.reserve_image_part(image_data, "image.svg")?;
+            candidate.install_reserved_image_part(&svg_part, image_data, format);
+            let svg = candidate.add_relative_internal_relationship_checked(
+                owner,
+                rel_types::IMAGE,
+                &svg_part,
+            )?;
+            let updated = add_svg_blip(&text, rel_id, &svg);
+            set_story_source_xml(&mut candidate, owner, updated.into_bytes())?;
+            let reopened = candidate.prepare_and_reopen_staged()?;
+            self.commit_staged_mutation(reopened);
+            return Ok(true);
+        }
+        let mut updated = text;
+        if is_svg {
+            let shown = super::render::svg_shown_size(Some(&xml), rel_id);
+            let png = super::relationships::svg_fallback_png(image_data, "image.svg", shown)?;
+            candidate.replace_image_relationship(owner, rel_id, &png)?;
+            for svg in &svg_relationships {
+                candidate.replace_image_relationship(owner, svg, image_data)?;
+            }
+        } else {
+            candidate.replace_image_relationship(owner, rel_id, image_data)?;
+            for svg in &svg_relationships {
+                updated = drop_svg_blip(&updated, svg);
+            }
+            for svg in &svg_relationships {
+                if updated.contains(&format!("embed=\"{svg}\"")) {
+                    continue;
+                }
+                let part = candidate
+                    .package
+                    .get_part_rels(owner)
+                    .and_then(|rels| rels.get_by_id(svg))
+                    .map(|rel| OpcPackage::resolve_rel_target(owner, &rel.target));
+                candidate
+                    .package
+                    .remove_relationships_where(owner, |rel| rel.id == *svg);
+                if let Some(part) = part
+                    && candidate.internal_references_to(&part) == 0
+                {
+                    candidate.package.remove_part(&part);
+                    candidate.package.remove_part_rels(&part);
+                }
+            }
+        }
+        set_story_source_xml(&mut candidate, owner, updated.into_bytes())?;
+        let reopened = candidate.prepare_and_reopen_staged()?;
+        self.commit_staged_mutation(reopened);
+        Ok(true)
     }
 
     /// Resize every main-document picture that shows one image relationship.
@@ -1169,4 +1280,129 @@ fn word_chart_references(xml: &[u8]) -> Result<Vec<WordChartReference>> {
             _ => {}
         }
     }
+}
+
+/// The `a:blip` elements of `xml`, as the byte range of each whole element.
+fn blip_ranges(xml: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for (start, _) in xml.match_indices("<a:blip") {
+        if ranges.last().is_some_and(|last| start < last.end) {
+            continue;
+        }
+        if let Ok(span) = oxoffice_core::xml_element::element_span(&xml[start..])
+            && span.name == "a:blip"
+        {
+            let range = span.range();
+            ranges.push(start + range.start..start + range.end);
+        }
+    }
+    ranges
+}
+
+/// The relationships of the `svgBlip` extensions of the blips of `xml` whose
+/// `r:embed` is `rel_id`.
+fn svg_relationships_of_blip(xml: &str, rel_id: &str) -> Vec<String> {
+    let needle = format!("embed=\"{rel_id}\"");
+    let mut found = Vec::new();
+    for range in blip_ranges(xml) {
+        let blip = &xml[range];
+        let Ok(span) = oxoffice_core::xml_element::element_span(blip) else {
+            continue;
+        };
+        if !blip[span.start_tag.clone()].contains(&needle) {
+            continue;
+        }
+        if let Some(at) = blip.find("svgBlip") {
+            let tag = &blip[at..blip.len().min(at + blip[at..].find('>').unwrap_or(0))];
+            if let Some(embed) = tag.find(":embed=\"") {
+                let value = &tag[embed + 8..];
+                if let Some(close) = value.find('"') {
+                    found.push(value[..close].to_owned());
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// `xml` with an `svgBlip` extension for relationship `svg` in each
+/// `a:blip` that embeds `rel_id`.
+fn add_svg_blip(xml: &str, rel_id: &str, svg: &str) -> String {
+    use oxoffice_core::xml_element::{element_span, replace_content};
+    let extension = format!(
+        "<a:ext uri=\"{}\"><asvg:svgBlip xmlns:asvg=\"{}\" r:embed=\"{svg}\"/></a:ext>",
+        oxoffice_drawing::fill::SVG_BLIP_URI,
+        oxoffice_drawing::fill::SVG_BLIP_NS,
+    );
+    let open = format!("<a:blip r:embed=\"{rel_id}\"");
+    let mut output = String::new();
+    let mut last = 0;
+    for range in blip_ranges(xml) {
+        let blip = &xml[range.clone()];
+        let Ok(span) = element_span(blip) else {
+            continue;
+        };
+        if !blip.starts_with(&open) {
+            continue;
+        }
+        let content = &blip[span.content.clone()];
+        // An existing extension list takes the extension first; otherwise the
+        // blip gets one.
+        let new_content = match content.find("<a:extLst>") {
+            Some(list) => {
+                let at = list + "<a:extLst>".len();
+                format!("{}{extension}{}", &content[..at], &content[at..])
+            }
+            None => format!("{content}<a:extLst>{extension}</a:extLst>"),
+        };
+        let Ok((changed, _)) = replace_content(blip, &new_content) else {
+            continue;
+        };
+        output.push_str(&xml[last..range.start]);
+        output.push_str(&changed);
+        last = range.end;
+    }
+    output.push_str(&xml[last..]);
+    output
+}
+
+/// `xml` without the `svgBlip` extension of relationship `svg`, and without
+/// the extension list it leaves empty.
+fn drop_svg_blip(xml: &str, svg: &str) -> String {
+    use oxoffice_core::xml_element::element_span;
+    let needle = format!("embed=\"{svg}\"");
+    let mut output = xml.to_owned();
+    while let Some(at) = output
+        .match_indices("svgBlip")
+        .map(|(at, _)| at)
+        .find(|at| {
+            output[*at..]
+                .find('>')
+                .is_some_and(|end| output[*at..*at + end].contains(&needle))
+        })
+    {
+        let Some(ext_start) = output[..at].rfind("<a:ext ") else {
+            break;
+        };
+        let Ok(ext) = element_span(&output[ext_start..]) else {
+            break;
+        };
+        let range = ext.range();
+        output.replace_range(ext_start + range.start..ext_start + range.end, "");
+        // The list that held the extension, not the first one of the part
+        // (Word writes one in `wp:docPr` before every picture).
+        if let Some(list_start) = output[..ext_start].rfind("<a:extLst")
+            && let Ok(list) = element_span(&output[list_start..])
+            && list.name == "a:extLst"
+            && output[list_start + list.content.start..list_start + list.content.end]
+                .trim()
+                .is_empty()
+        {
+            let range = list.range();
+            output.replace_range(list_start + range.start..list_start + range.end, "");
+        }
+    }
+    output
 }

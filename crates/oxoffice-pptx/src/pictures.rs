@@ -52,39 +52,64 @@ impl Presentation {
         height: Option<Emu>,
     ) -> Result<&mut ShapeTreeChild> {
         let slide_part = self.owner_part_name(owner)?.to_owned();
-        let (width, height) = picture_dimensions(image_data, image_filename, width, height)?;
+        let svg = ImageFormat::sniff(image_data) == Some(ImageFormat::Svg);
+        let (width, height) = if svg {
+            svg_dimensions(image_data, image_filename, width, height)?
+        } else {
+            picture_dimensions(image_data, image_filename, width, height)?
+        };
         let id = ShapeIdAllocator::scan(&self.owner_data(owner)?.shape_tree).allocate();
 
         let mut package = self.package.clone();
         let mut media_store = self.media_store.clone();
-        let media_part = media_store.insert(&mut package, image_data, image_filename);
         let mut relationships = package
             .get_part_rels(&slide_part)
             .cloned()
             .unwrap_or_default();
-        let relationship_id = relationships
-            .items
-            .iter()
-            .find(|relationship| {
-                relationship.rel_type == rel_types::IMAGE
-                    && !relationship_is_external(relationship)
-                    && OpcPackage::resolve_rel_target(&slide_part, &relationship.target)
-                        == media_part
-            })
-            .map(|relationship| relationship.id.clone())
-            .unwrap_or_else(|| {
-                relationships.add(
-                    rel_types::IMAGE,
-                    &relative_part_target(&slide_part, &media_part),
-                )
-            });
-        let picture = CT_Picture::new(
+        // An SVG is written as PowerPoint writes it: the picture shows a PNG
+        // drawn from it, and the SVG rides in the blip's extension list.
+        let (media_part, svg_part) = if svg {
+            let png = svg_fallback_png(image_data, image_filename, width, height)?;
+            let png_part = media_store.insert(&mut package, &png, "image.png");
+            let svg_part = media_store.insert(&mut package, image_data, image_filename);
+            (png_part, Some(svg_part))
+        } else {
+            (
+                media_store.insert(&mut package, image_data, image_filename),
+                None,
+            )
+        };
+        let mut relationship_for = |part: &str| {
+            relationships
+                .items
+                .iter()
+                .find(|relationship| {
+                    relationship.rel_type == rel_types::IMAGE
+                        && !relationship_is_external(relationship)
+                        && OpcPackage::resolve_rel_target(&slide_part, &relationship.target) == part
+                })
+                .map(|relationship| relationship.id.clone())
+                .unwrap_or_else(|| {
+                    relationships.add(rel_types::IMAGE, &relative_part_target(&slide_part, part))
+                })
+        };
+        let relationship_id = relationship_for(&media_part);
+        let svg_relationship = svg_part.as_deref().map(&mut relationship_for);
+        let mut picture = CT_Picture::new(
             id,
             &format!("Picture {id}"),
             &relationship_id,
             positioned_transform(left, top, width, height),
         )
         .map_err(|error| invalid_shape_construction("add picture", error))?;
+        if let Some(svg_relationship) = svg_relationship {
+            let blip = picture
+                .blip_fill
+                .as_mut()
+                .and_then(|fill| fill.blip.as_mut())
+                .expect("a new picture has a blip");
+            blip.set_svg_embed(&svg_relationship);
+        }
 
         package.set_part_rels(&slide_part, relationships);
         self.package = package;
@@ -103,6 +128,7 @@ impl Presentation {
         image_filename: &str,
     ) -> Result<()> {
         const OPERATION: &str = "fill picture placeholder";
+        refuse_svg(image_data, image_filename, OPERATION)?;
         self.require_slide_index(slide_index)?;
         let child = child_at(
             &self.slides[slide_index]
@@ -315,6 +341,7 @@ impl Presentation {
         filename: &str,
     ) -> Result<()> {
         self.owner_data(owner.owner())?;
+        refuse_svg(image_data, filename, "set picture fill")?;
         picture_dimensions(image_data, filename, None, None)?;
         let mut candidate = self.clone();
         let slide_part = candidate.owner_part_name(owner.owner())?.to_owned();
@@ -536,8 +563,11 @@ impl Presentation {
     /// split first, a part no other relationship targets is rewritten in
     /// place when its extension fits the new format, and any other part is
     /// left to its remaining users while the picture moves to a new or equal
-    /// media part. A picture that carries a second image, such as an SVG
-    /// alternate, is rejected because PowerPoint would keep showing it.
+    /// media part. A picture that is an SVG (a PNG fallback in its blip and
+    /// the SVG in its `svgBlip`) is replaced as a whole: given an SVG, both
+    /// images are written again, the PNG at the size the picture is shown at;
+    /// given another image, the `svgBlip` is dropped, with its relationship
+    /// and part when nothing else shows them, so PowerPoint shows the new one.
     pub fn replace_picture_image(
         &mut self,
         slide_index: usize,
@@ -566,8 +596,37 @@ impl Presentation {
             operation: OPERATION,
             message: "replacement bytes are not a supported image".to_owned(),
         })?;
+        if format == ImageFormat::Svg {
+            return self.replace_picture_with_svg(owner, shape_id, image_data);
+        }
         let mut staged = self.clone();
         let slide_part = staged.owner_part_name(owner)?.to_owned();
+        // A picture that carries an SVG shows it before its own image: the
+        // SVG goes, with its relationship and part when nothing else shows it.
+        let mut dropped_svg: Option<String> = None;
+        {
+            let picture = find_picture_mut(
+                &mut staged.owner_data_mut(owner)?.shape_tree.children,
+                shape_id,
+            )
+            .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
+            if let Some(blip) = picture
+                .blip_fill
+                .as_mut()
+                .and_then(|fill| fill.blip.as_mut())
+                && let Some(svg) = blip.svg_embed()
+            {
+                if !blip.clear_svg_embed() {
+                    return Err(invalid_shape_mutation(
+                        OPERATION,
+                        format!(
+                            "picture {shape_id} carries an SVG next to extensions of another producer"
+                        ),
+                    ));
+                }
+                dropped_svg = Some(svg);
+            }
+        }
         let picture = find_picture(&staged.owner_data(owner)?.shape_tree.children, shape_id)
             .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
         let relationship_id = picture_image_relationship(picture, OPERATION, shape_id)?.to_owned();
@@ -640,6 +699,20 @@ impl Presentation {
         } else {
             relationship_id
         };
+        let mut dropped_svg_part = None;
+        if let Some(svg) = &dropped_svg
+            && relationship_ids(&slide_xml)
+                .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?
+                .iter()
+                .all(|id| id != svg)
+        {
+            dropped_svg_part = relationships.get_by_id(svg).map(|relationship| {
+                OpcPackage::resolve_rel_target(&slide_part, &relationship.target)
+            });
+            relationships
+                .items
+                .retain(|relationship| relationship.id != *svg);
+        }
         let part_users = std::iter::once(("/", &staged.package.package_rels))
             .chain(
                 staged
@@ -683,7 +756,138 @@ impl Presentation {
             relationship.target = relative_part_target(&slide_part, &new_part);
         }
         staged.package.set_part_rels(&slide_part, relationships);
-        prune_unreachable_parts(&mut staged.package, &HashSet::from([old_part]));
+        let mut pruned = HashSet::from([old_part]);
+        pruned.extend(dropped_svg_part);
+        prune_unreachable_parts(&mut staged.package, &pruned);
+        staged.media_store = staged.media_store.rescan(&staged.package);
+        if matches!(owner, ShapeOwner::Slide(_)) {
+            self.commit_candidate(staged)
+        } else {
+            staged.commit_owned_parts(None)?;
+            *self = staged;
+            Ok(())
+        }
+    }
+}
+
+impl Presentation {
+    /// [`Presentation::replace_picture_image_at`] given an SVG: the picture
+    /// gets a new PNG fallback, drawn at the size it is shown at, and the SVG
+    /// in its `svgBlip`, as `add_picture` writes them. The images it showed
+    /// go with their relationships when nothing else shows them.
+    fn replace_picture_with_svg(
+        &mut self,
+        owner: ShapeOwner,
+        shape_id: u32,
+        image_data: &[u8],
+    ) -> Result<()> {
+        const OPERATION: &str = "replace picture image";
+        let mut staged = self.clone();
+        let slide_part = staged.owner_part_name(owner)?.to_owned();
+        let picture = find_picture(&staged.owner_data(owner)?.shape_tree.children, shape_id)
+            .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
+        let old_png = picture
+            .blip_fill
+            .as_ref()
+            .and_then(|fill| fill.blip.as_ref())
+            .and_then(|blip| blip.embed.clone());
+        let old_svg = picture
+            .blip_fill
+            .as_ref()
+            .and_then(|fill| fill.blip.as_ref())
+            .and_then(|blip| blip.svg_embed());
+        let extent = picture
+            .shape_properties
+            .transform
+            .as_ref()
+            .and_then(|transform| transform.extent.as_ref())
+            .map(|extent| (extent.cx, extent.cy))
+            .ok_or_else(|| invalid_shape_mutation(OPERATION, "picture has no size of its own"))?;
+        let png = svg_fallback_png(image_data, "replacement", extent.0, extent.1)?;
+        let png_part = staged
+            .media_store
+            .insert(&mut staged.package, &png, "image.png");
+        let svg_part =
+            staged
+                .media_store
+                .insert(&mut staged.package, image_data, "replacement.svg");
+        let mut relationships = staged
+            .package
+            .get_part_rels(&slide_part)
+            .cloned()
+            .unwrap_or_default();
+        let mut relationship_for = |part: &str| {
+            relationships
+                .items
+                .iter()
+                .find(|relationship| {
+                    relationship.rel_type == rel_types::IMAGE
+                        && !relationship_is_external(relationship)
+                        && OpcPackage::resolve_rel_target(&slide_part, &relationship.target) == part
+                })
+                .map(|relationship| relationship.id.clone())
+                .unwrap_or_else(|| {
+                    relationships.add(rel_types::IMAGE, &relative_part_target(&slide_part, part))
+                })
+        };
+        let png_relationship = relationship_for(&png_part);
+        let svg_relationship = relationship_for(&svg_part);
+        {
+            let picture = find_picture_mut(
+                &mut staged.owner_data_mut(owner)?.shape_tree.children,
+                shape_id,
+            )
+            .ok_or_else(|| not_a_picture(OPERATION, shape_id))?;
+            let blip = picture
+                .blip_fill
+                .as_mut()
+                .and_then(|fill| fill.blip.as_mut())
+                .ok_or_else(|| invalid_shape_mutation(OPERATION, "picture has no image fill"))?;
+            if blip.svg_embed().is_some() && !blip.clear_svg_embed() {
+                return Err(invalid_shape_mutation(
+                    OPERATION,
+                    format!(
+                        "picture {shape_id} carries an SVG next to extensions of another producer"
+                    ),
+                ));
+            }
+            blip.embed = Some(png_relationship);
+            if !blip.set_svg_embed(&svg_relationship) {
+                return Err(invalid_shape_mutation(
+                    OPERATION,
+                    format!("picture {shape_id} has an extension list that cannot take an SVG"),
+                ));
+            }
+        }
+        let slide_xml = match owner {
+            ShapeOwner::Slide(index) => staged.slides[index].slide.to_xml(),
+            ShapeOwner::Layout(index) => staged.layouts[index].layout.to_xml(),
+            ShapeOwner::Master(index) => staged.masters[index]
+                .master
+                .as_ref()
+                .expect("checked owner")
+                .to_xml(),
+        }
+        .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?;
+        let used = relationship_ids(&slide_xml)
+            .map_err(|error| invalid_shape_mutation(OPERATION, error.to_string()))?;
+        let mut pruned = HashSet::new();
+        for old in old_png.into_iter().chain(old_svg) {
+            if used.contains(&old) {
+                continue;
+            }
+            if let Some(relationship) = relationships.get_by_id(&old) {
+                pruned.insert(OpcPackage::resolve_rel_target(
+                    &slide_part,
+                    &relationship.target,
+                ));
+            }
+            relationships
+                .items
+                .retain(|relationship| relationship.id != old);
+        }
+        staged.package.set_part_rels(&slide_part, relationships);
+        prune_unreachable_parts(&mut staged.package, &pruned);
         staged.media_store = staged.media_store.rescan(&staged.package);
         if matches!(owner, ShapeOwner::Slide(_)) {
             self.commit_candidate(staged)
@@ -762,6 +966,86 @@ fn picture_image_relationship<'a>(
                 format!("picture {shape_id} has no embedded image"),
             )
         })
+}
+
+/// The size an SVG picture is shown at: the sides given, the missing one from
+/// the aspect of the SVG, both from its declared size (96 CSS pixels to the
+/// inch) when none is given.
+fn svg_dimensions(
+    image_data: &[u8],
+    image_filename: &str,
+    width: Option<Emu>,
+    height: Option<Emu>,
+) -> Result<(Emu, Emu)> {
+    if let (Some(width), Some(height)) = (width, height) {
+        return Ok((width, height));
+    }
+    #[cfg(feature = "svg")]
+    {
+        let (svg_width, svg_height) = oxoffice_media::svg_size_px(image_data)
+            .map_err(|error| svg_error(image_filename, &error.0))?;
+        if svg_width > 0.0 && svg_height > 0.0 {
+            let emu = |pixels: f64| Emu((pixels * 9_525.0).round() as i64);
+            return Ok(match (width, height) {
+                (Some(width), None) => (
+                    width,
+                    Emu((width.0 as f64 * svg_height / svg_width).round() as i64),
+                ),
+                (None, Some(height)) => (
+                    Emu((height.0 as f64 * svg_width / svg_height).round() as i64),
+                    height,
+                ),
+                _ => (emu(svg_width), emu(svg_height)),
+            });
+        }
+    }
+    let _ = image_data;
+    Err(Error::UnavailablePictureDimensions {
+        filename: image_filename.to_owned(),
+    })
+}
+
+/// The PNG an SVG picture shows: 192 dpi at the size it is shown at.
+fn svg_fallback_png(
+    image_data: &[u8],
+    image_filename: &str,
+    width: Emu,
+    height: Emu,
+) -> Result<Vec<u8>> {
+    #[cfg(feature = "svg")]
+    {
+        let (width_px, height_px) = oxoffice_media::fallback_pixels(width.0, height.0);
+        let fonts = oxoffice_layout::bundled_fonts::bundled_font_data();
+        oxoffice_media::rasterize_svg(image_data, width_px, height_px, &fonts)
+            .map_err(|error| svg_error(image_filename, &error.0))
+    }
+    #[cfg(not(feature = "svg"))]
+    {
+        let _ = (image_data, width, height);
+        Err(invalid_shape_mutation(
+            "add picture",
+            format!("picture {image_filename} is an SVG, and this build has no SVG support"),
+        ))
+    }
+}
+
+#[cfg(feature = "svg")]
+fn svg_error(image_filename: &str, reason: &str) -> Error {
+    invalid_shape_mutation("add picture", format!("picture {image_filename} {reason}"))
+}
+
+/// Refuses an SVG where only the pictures `add_picture` writes can carry one.
+fn refuse_svg(image_data: &[u8], image_filename: &str, operation: &'static str) -> Result<()> {
+    if ImageFormat::sniff(image_data) == Some(ImageFormat::Svg) {
+        return Err(invalid_shape_mutation(
+            operation,
+            format!(
+                "picture {image_filename} is an SVG, which only add_picture accepts \
+                 (it writes the PNG fallback PowerPoint shows beside it)"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn picture_dimensions(
