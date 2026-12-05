@@ -9,11 +9,12 @@ use oxoffice_xlsx::{
     CellError, CellInput, CellRange, DateTime, DateValue, FormulaOptions, Spill, Value,
 };
 
-/// A formula, for a bulk write or a value: its text as Excel displays it
-/// (an `=` accepted), or as the file stores it with `stored`; `spill` for a
-/// dynamic array formula that spills from its cell: `True` (over its
-/// result's range, or the most the data can fill, when the formula gives
-/// it), or its range (`"J2:J5"`).
+/// A formula, for ``Worksheet.write`` and ``set_value``: a str is never a formula.
+///
+/// ``text`` is the formula as Excel displays it after its ``=`` (an ``=`` is accepted), or as the file stores it
+/// with ``stored`` (``_xlfn.XLOOKUP(...)``); ``spill`` writes a dynamic array formula that spills from its cell:
+/// ``True`` (over its result's range, or the most the data can fill, when the formula gives it; else on its cell
+/// alone, where Google Sheets shows the first value alone) or its range, ``"J2:J5"`` from the cell.
 #[pyclass(
     name = "Formula",
     module = "oxoffice.xlsx",

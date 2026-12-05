@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use oxoffice_xlsx::{Alignment, Border, BorderSide, Color, Fill, Font, ResolvedStyle};
 
-/// A colour resolved to RGB, with where it comes from.
+/// A colour of a style resolved to RGB, with where it comes from.
 #[pyclass(
     name = "Color",
     module = "oxoffice.xlsx",
@@ -146,7 +146,7 @@ pub struct PyGradientStop {
     color: Option<PyColor>,
 }
 
-/// The fill of a style: a pattern, or a gradient.
+/// A pattern fill (``kind == "pattern"``) or a gradient (``kind == "gradient"``).
 #[pyclass(
     name = "Fill",
     module = "oxoffice.xlsx",
@@ -357,7 +357,12 @@ pub struct PyProtection {
     hidden: bool,
 }
 
-/// The style of a cell, resolved.
+/// The style of a cell, resolved: the theme and indexed colours turned into RGB.
+///
+/// Read it by property path: ``cell.style.font.size``, ``.font.bold``, ``.font.color.rgb``, ``.fill.foreground.rgb``
+/// (a solid fill's colour, ``.fill.pattern`` says ``"solid"``), ``.border.bottom.style``, ``.border.bottom.color.rgb``,
+/// ``.alignment.horizontal``, ``.alignment.wrap_text``, ``.protection.locked``. A style is not a dict
+/// (``style["font"]`` raises ``TypeError``): ``to_dict()`` gives the record ``oxoffice xlsx cells --json`` prints.
 #[pyclass(
     name = "Style",
     module = "oxoffice.xlsx",

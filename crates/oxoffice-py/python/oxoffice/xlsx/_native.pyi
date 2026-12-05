@@ -101,7 +101,8 @@ class Workbook:
         Assign a sheet, its name or its 0-based tab position: the workbook then opens on it, with its tab selected
         and no other (a selection of several tabs ends), and the tab bar scrolled to it when it opened scrolled past
         it. Raises ``KeyError`` or ``IndexError`` for a sheet that is not there, ``TypeError`` for another type and
-        ``XlsxError`` for a hidden or very hidden sheet, which Excel cannot open on."""
+        ``XlsxError`` for a hidden or very hidden sheet, which Excel cannot open on.
+        """
 
     @active_sheet.setter
     def active_sheet(self, sheet: Worksheet | str | int) -> None: ...
@@ -185,7 +186,8 @@ class Workbook:
 
     def set_sheet_state(self, name: str, state: Literal["visible", "hidden", "veryHidden"]) -> None:
         """Hides or shows a sheet. Hiding the sheet the workbook opens on moves the tab to the next visible
-        sheet to its right, else to its left. Raises ``XlsxError`` for the last visible sheet."""
+        sheet to its right, else to its left. Raises ``XlsxError`` for the last visible sheet.
+        """
 
     @property
     def date1904(self) -> bool:
@@ -194,7 +196,8 @@ class Workbook:
     @property
     def recalculation_needed(self) -> bool:
         """Whether the cached values of formulas may be out of date: the file asks for a recalculation on open,
-        or an edit since the workbook was opened changed a workbook that holds a formula."""
+        or an edit since the workbook was opened changed a workbook that holds a formula.
+        """
 
     @property
     def calculation(self) -> Literal["automatic", "manual"]:
@@ -224,7 +227,8 @@ class Workbook:
         dates in: its decimal and group separators (``135 425,43`` for ``135,425.43``), the short date of the formats
         that follow the system, and the month and day names of a date code that names no language. Format codes keep
         their en-US form; ``cell.text``, ``to_csv`` and ``to_markdown`` stay en-US. Any other tag raises ``ValueError``
-        naming the supported ones. Every render method takes it."""
+        naming the supported ones. Every render method takes it.
+        """
 
     def to_pdf_with_diagnostics(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> tuple[bytes, tuple[str, ...]]:
         """``to_pdf`` and the messages about what the render approximated or left out."""
@@ -240,7 +244,8 @@ class Workbook:
 
     def render_pages_with_diagnostics(self, pages: Sequence[int], dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> tuple[list[bytes], tuple[str, ...]]:
         """The pages at the 0-based `pages` as PNG images at `dpi`, with the
-        render's messages."""
+        render's messages.
+        """
 
     def render_all_pages(self, dpi: float = 150.0, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> list[bytes]:
         """Every page as a PNG image."""
@@ -316,7 +321,8 @@ class Worksheet:
 
     def remove(self) -> None:
         """Removes the sheet from its workbook, as ``Workbook.remove_sheet`` does. Every later call on this
-        handle raises ``XlsxError("this sheet was removed")``."""
+        handle raises ``XlsxError("this sheet was removed")``.
+        """
 
     def move(self, to: int) -> None:
         """Moves the sheet to the 0-based tab position ``to`` it has once moved."""
@@ -384,7 +390,8 @@ class Worksheet:
 
     def insert_columns(self, columns: str) -> None:
         """Inserts columns before the columns ``columns`` names: ``"C"`` or ``"C:D"``. The new columns take the
-        width (when it was set), format and outline of the column to their left. See ``insert_rows``."""
+        width (when it was set), format and outline of the column to their left. See ``insert_rows``.
+        """
 
     def delete_columns(self, columns: str) -> None:
         """Deletes the columns ``columns`` names; a reference to a deleted column becomes ``#REF!``."""
@@ -399,18 +406,21 @@ class Worksheet:
 
     def set_autofilter(self, range: str) -> None:
         """Puts an autofilter on ``range`` (``"A1:F20"``): its first row is the header, no row is hidden. A sheet that
-        has a filter, a range that meets a table or a merge over several rows of its body raises ``XlsxError``."""
+        has a filter, a range that meets a table or a merge over several rows of its body raises ``XlsxError``.
+        """
 
     def autofilter(self, table: str | None = None) -> AutoFilter | None:
         """The autofilter of the sheet, or of the table ``table``, with the criteria of its columns; ``None`` when
-        there is none. A filter of another kind (top 10, average, colour, icon, date) reads as ``Other``."""
+        there is none. A filter of another kind (top 10, average, colour, icon, date) reads as ``Other``.
+        """
 
     def set_filter(
         self, column: str | tuple[str, str], criterion: Criterion, *, table: str | None = None
     ) -> FilterOutcome:
         """Filters ``column`` (``"C"``, or ``("header", "Amount")``) and hides the body rows that do not pass every
         criterion; a row a collapsed group keeps hidden stays hidden. A formula in the column whose value is not
-        current, or a column that holds a filter of another kind, raises ``XlsxError``, naming it."""
+        current, or a column that holds a filter of another kind, raises ``XlsxError``, naming it.
+        """
 
     def clear_filter(self, column: str | tuple[str, str] | None = None, *, table: str | None = None) -> FilterOutcome:
         """Takes the criterion off a column, or off every column, and applies what remains."""
@@ -439,13 +449,15 @@ class Worksheet:
         puts lower case first at equal letters. The cells of a row move with their formulas written as if copied,
         their styles, notes and links; a row keeps its height and visibility; rows a filter hides do not move. A key
         outside the block or twice, a merge, an array formula or a pivot table in the block, a range that cuts a table
-        and a key formula whose value is not current raise ``XlsxError``, and nothing changes."""
+        and a key formula whose value is not current raise ``XlsxError``, and nothing changes.
+        """
 
     def merge(self, range: str, *, across: bool = False) -> list[str]:
         """Merges the cells of ``range``: the top-left cell keeps its content, the others lose theirs and keep their
         styles. Returns the cells that lost a value or a formula. ``across`` makes one merge for each row. A merge
         that cuts another, touches an array formula, a table, a pivot table or more than one row of a filter, or
-        would drop a note, a thread or a hyperlink with a cell's content raises ``XlsxError``."""
+        would drop a note, a thread or a hyperlink with a cell's content raises ``XlsxError``.
+        """
 
     def unmerge(self, range: str) -> list[str]:
         """Removes every merge ``range`` touches, whole or in part; returns the merges removed."""
@@ -471,7 +483,7 @@ class Worksheet:
     def ungroup_columns(self, columns: str) -> None:
         """Outline level -1 on the columns (0 stays 0)."""
     def collapse_rows(self, rows: str) -> None:
-        """Hides the group the rows are in and flags its summary row."""
+        """Hides the group the rows are in and flags its summary row; raises ``XlsxError`` when they hold no group."""
 
     def expand_rows(self, rows: str) -> None:
         """Shows the group the rows are in and clears the flag on its summary row, the reverse of ``collapse_rows``; raises ``XlsxError`` when they hold no group."""
@@ -500,7 +512,8 @@ class Worksheet:
         (column_dimension reads the Windows one, 7 pixels for Calibri 11).
 
         `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
-        not measured gives a UserWarning: its widths are an estimate."""
+        not measured gives a UserWarning: its widths are an estimate.
+        """
 
     def autofit_rows(self, rows: str) -> dict[int, float]:
         """Fits rows (such as "2:40") to their cells; returns {row number: ht} for the rows given a height."""
@@ -519,7 +532,7 @@ class Worksheet:
     @default_row_height.setter
     def default_row_height(self, height: float) -> None: ...
     def split_panes(self, x: float, y: float) -> None:
-        """Splits the view in panes that scroll, ``x`` and ``y`` points from the top-left of the window (0 for none)."""
+        """Splits the view in panes that scroll, ``x`` and ``y`` points from the top-left of the window (0 for no split on that axis, not both: ``ValueError``; ``remove_panes`` removes the panes)."""
 
     def remove_panes(self) -> None:
         """Removes the panes, frozen or split."""
@@ -541,7 +554,8 @@ class Worksheet:
     def show_gridlines(self) -> bool:
         """Whether the first view shows the grid lines (``True`` unless the sheet says otherwise).
 
-        Assigning shows or hides them on every view of the sheet, as Excel's View > Gridlines does."""
+        Assigning shows or hides them on every view of the sheet, as Excel's View > Gridlines does.
+        """
 
     @show_gridlines.setter
     def show_gridlines(self, show: bool) -> None: ...
@@ -549,7 +563,8 @@ class Worksheet:
     def tab_color(self) -> str | None:
         """The colour of the sheet's tab as it shows, ``"RRGGBB"`` (a theme colour resolved), or ``None``.
 
-        Assign ``"RRGGBB"`` (a leading ``#`` is fine) to colour the tab, ``None`` to remove the colour; a worksheet only."""
+        Assign ``"RRGGBB"`` (a leading ``#`` is fine) to colour the tab, ``None`` to remove the colour; a worksheet only.
+        """
 
     @tab_color.setter
     def tab_color(self, color: str | None) -> None: ...
@@ -585,7 +600,8 @@ class Worksheet:
         ``&T`` the time, ``&F`` the file, ``&A`` the sheet, ``&&`` an ampersand. ``""`` removes one; more than
         255 characters (the codes counted) raises ``ValueError``. The even and the first strings print only with
         ``different_odd_even`` and ``different_first``; ``scale_with_doc`` and ``align_with_margins`` are on by
-        default. Margins, breaks and the printer settings are not changed; read it all back with ``page_setup``."""
+        default. Margins, breaks and the printer settings are not changed; read it all back with ``page_setup``.
+        """
 
     def set_print_area(self, ranges: str | Sequence[str] | None) -> None:
         """Sets the print area: a range (``"A1:B10"``), several separated by commas or in a list, whole rows
@@ -594,14 +610,16 @@ class Worksheet:
         What ``page_setup.print_area`` reads (``"Sheet1!$A$1:$B$10"``) is accepted back; another sheet's name is
         not. It is written as Excel writes it, the built-in name ``_xlnm.Print_Area`` of the sheet with absolute
         references, and follows the sheet through renames and moves and the rows inserted or deleted. Raises
-        ``ValueError`` for text that is no range and ``XlsxError`` on a chartsheet."""
+        ``ValueError`` for text that is no range and ``XlsxError`` on a chartsheet.
+        """
 
     def set_print_titles(self, *, rows: str | None = None, columns: str | None = None) -> None:
         """Sets the rows (``"1:2"``) and the columns (``"A:B"``) repeated on every printed page.
 
         What is not given is cleared, so no argument clears them. Written as the built-in name
         ``_xlnm.Print_Titles`` of the sheet (``Sheet1!$A:$B,Sheet1!$1:$2``). Raises ``ValueError`` for text that is
-        no span of whole rows or columns."""
+        no span of whole rows or columns.
+        """
 
     def set_value(self, cell: _CellAddress, value: _Input) -> None:
         """Writes ``value`` into ``cell``, keeping its style.
@@ -844,19 +862,22 @@ class Worksheet:
 
     def rename_table_column(self, table: str, old: str, new: str) -> None:
         """Renames a column: its header cell, the column and every structured reference to it (cells, calculated
-        columns, names, conditional formats, validations, charts)."""
+        columns, names, conditional formats, validations, charts).
+        """
 
     def set_table_style(self, name: str, style: str | None) -> None:
         """Gives the table a style, or none with ``None``."""
 
     def set_totals_row(self, name: str, on: bool = True) -> None:
         """Turns the totals row on (written under the table: ``Total`` in the first column, a ``SUBTOTAL`` in the
-        last, a sum of numbers or else a count) or off (the row is cleared). The row under the table must be free."""
+        last, a sum of numbers or else a count) or off (the row is cleared). The row under the table must be free.
+        """
 
     def set_table_total(self, table: str, column: str, function: str) -> None:
         """Chooses what the totals row of ``table`` shows under ``column``: ``"none"``, ``"sum"``, ``"average"``,
         ``"count"``, ``"countNums"``, ``"max"``, ``"min"``, ``"stdDev"``, ``"var"`` (the ``SUBTOTAL`` Excel writes),
-        or a formula that starts with ``=``. The table needs its totals row; the column's label is replaced."""
+        or a formula that starts with ``=``. The table needs its totals row; the column's label is replaced.
+        """
 
     def add_note(
         self,
@@ -871,7 +892,8 @@ class Worksheet:
         a note has its text replaced; one that holds a thread is refused. ``width`` and ``height`` (points, both or
         neither) size its box, as ``set_note_size`` does; Excel's default box is 108 by 59.25 points. An empty text,
         one over 32,767 characters and a thread on the cell raise ``XlsxError``. Google Sheets shows a note of an
-        ``.xlsx`` it did not convert as a comment; for a discussion, use ``add_thread``."""
+        ``.xlsx`` it did not convert as a comment; for a discussion, use ``add_thread``.
+        """
 
     def add_thread(
         self,
@@ -891,20 +913,23 @@ class Worksheet:
         Excel shows the thread. Google Sheets, on an ``.xlsx`` it did not convert, shows the copy, whose text is
         written so that it reads the authors, the dates and the replies. When Excel saves the file it writes its own
         notice in every copy, and when Google saves it, it replaces every thread by a note: see the limitation
-        ``xlsx-threads-google-sheets``."""
+        ``xlsx-threads-google-sheets``.
+        """
 
     def set_note_size(self, cell: str | tuple[int, int], width: float, height: float) -> None:
         """Sizes the box of the note on ``cell`` (a note, or a thread's note copy): ``width`` and ``height`` in
         points, from above 0 to 4000. The box keeps its top-left corner; its anchor, which Excel draws it from, is
         measured on the sheet's column widths and row heights. A size out of range raises ``ValueError``, a cell with
-        no note ``XlsxError``."""
+        no note ``XlsxError``.
+        """
 
     def reply(
         self, cell: str | tuple[int, int], author: str, text: str, at: datetime.datetime | str | None = None
     ) -> None:
         """Adds a reply to the thread on ``cell``; ``at`` as in ``add_thread``. A thread that Google Sheets saved as a
         note becomes a thread of Excel again, as it does when it is edited, resolved or loses a reply;
-        ``Workbook.repair_threads`` does it for every thread."""
+        ``Workbook.repair_threads`` does it for every thread.
+        """
 
     def edit_comment(self, cell: str | tuple[int, int], text: str) -> None:
         """Changes the text of the note on ``cell``, or of the first comment of its thread (the replies stay)."""
@@ -920,7 +945,8 @@ class Worksheet:
 
     def remove_table(self, name: str) -> None:
         """Removes the table: its cells stay, and the formulas that named it read the cells (``Sales[Qty]`` is
-        ``$B$2:$B$4``), as Convert to Range does, but the table's banding and header look is not baked into the cells."""
+        ``$B$2:$B$4``), as Convert to Range does, but the table's banding and header look is not baked into the cells.
+        """
 
     @property
     def validations(self) -> list[Validation]:
@@ -985,12 +1011,14 @@ class Worksheet:
 
     def remove_hyperlink(self, range: str) -> None:
         """Removes the hyperlinks that lie within the cells of ``range``; one that reaches beyond them, or none,
-        raises ``XlsxError``."""
+        raises ``XlsxError``.
+        """
 
     @property
     def conditional_formats(self) -> list[ConditionalFormat]:
         """The conditional formats of the sheet, one per rule; a kind this library does not write reads as
-        ``other:<type>``."""
+        ``other:<type>``.
+        """
 
     def add_conditional_format(
         self,
@@ -1067,7 +1095,9 @@ class Worksheet:
         """
 
     def remove_conditional_format(self, range: str, priority: int | None = None) -> None:
-        """Removes the conditional formats of exactly the cells of ``range``, or the one of ``priority``."""
+        """Removes the conditional formats over exactly the cells of ``range`` (required); ``priority`` narrows it to the one
+        of that priority.
+        """
 
     @property
     def merged_ranges(self) -> list[str]:
@@ -1076,16 +1106,19 @@ class Worksheet:
     @property
     def sheet_format(self) -> SheetFormat:
         """What the sheet says about the columns and rows it does not name: default width and height, whether
-        unwritten rows are hidden, the deepest outline levels."""
+        unwritten rows are hidden, the deepest outline levels.
+        """
 
     @property
     def column_dimensions(self) -> list[ColumnDimension]:
         """The ``col`` runs the sheet writes, in order. Widths are characters, as ``set_column_width`` takes them;
-        nothing is measured in pixels."""
+        nothing is measured in pixels.
+        """
 
     def column_dimension(self, columns: str) -> ColumnDimension:
         """The columns ``columns`` names (``"B"`` or ``"A:C"``). A column no run names reads as unwritten (width
-        ``None``). Columns that do not read alike raise."""
+        ``None``). Columns that do not read alike raise.
+        """
 
     @property
     def row_dimensions(self) -> list[RowDimension]:
@@ -1094,17 +1127,20 @@ class Worksheet:
     def row_dimension(self, rows: str) -> RowDimension:
         """The rows ``rows`` names (``"3"`` or ``"2:5"``, 1-based labels), in points; ``.row`` and ``.last`` of the result
         are 0-based. A row of a ``zero_height`` sheet that is not written reads hidden. Rows that do not read alike
-        raise."""
+        raise.
+        """
 
     @property
     def hidden_rows(self) -> list[HiddenRow]:
         """The hidden rows, in order, each with who hid it: ``"manual"`` (by hand or a collapsed group: ``SUBTOTAL``
-        1-11 count it) or ``"filter"`` (under a filter with a criterion: no ``SUBTOTAL`` counts it)."""
+        1-11 count it) or ``"filter"`` (under a filter with a criterion: no ``SUBTOTAL`` counts it).
+        """
 
     @property
     def comments(self) -> list[Comment]:
         """The notes and comment threads, by cell, row by row. A note in the text form Google Sheets saves a thread in
-        is that thread. Who wrote a thread typed in Excel is lost once Google saved it: its authors are ``None``."""
+        is that thread. Who wrote a thread typed in Excel is lost once Google saved it: its authors are ``None``.
+        """
 
     @property
     def page_setup(self) -> PageSetup:
@@ -1152,7 +1188,8 @@ class Cell:
     @property
     def formula_kind(self) -> Literal["shared", "array", "data_table"] | None:
         """The kind of the cell's formula, or of the array formula or data table whose range holds the cell;
-        ``None`` for a plain formula or none."""
+        ``None`` for a plain formula or none.
+        """
 
     @property
     def array_range(self) -> str | None:
@@ -1161,7 +1198,8 @@ class Cell:
     @property
     def stale(self) -> bool:
         """Whether the cached value of the formula, or of the array formula whose range holds the cell, may be out
-        of date."""
+        of date.
+        """
 
     @property
     def number_format(self) -> str:
@@ -1186,11 +1224,13 @@ class Cell:
     @property
     def runs(self) -> list[RichRun]:
         """The runs of a rich text cell (a shared string or an inline string with runs), each with the font parts it
-        names; ``[]`` for any other cell. ``value`` holds their text joined."""
+        names; ``[]`` for any other cell. ``value`` holds their text joined.
+        """
 
 class RichRun:
     """A run of rich text: its text and the font parts it names; a part it leaves out is not set (``False``,
-    ``None``), and the cell's font shows."""
+    ``None``), and the cell's font shows.
+    """
 
     def __init__(
         self,
@@ -1306,6 +1346,8 @@ class Color:
         """-1.0 (black) to 1.0 (white), already applied to ``rgb``."""
 
 class Font:
+    """The font of a style."""
+
     @property
     def name(self) -> str | None:
         """The font name (``"Calibri"``), ``None`` when the font writes none."""
@@ -1334,6 +1376,8 @@ class Font:
         """The colour of the text, ``None`` when the font writes none."""
 
 class GradientStop:
+    """A stop of a gradient fill."""
+
     @property
     def position(self) -> float:
         """Where the stop sits along the gradient, 0.0 to 1.0."""
@@ -1380,6 +1424,8 @@ class Fill:
         """The colour stops of a gradient, as ``GradientStop``; ``[]`` for a pattern."""
 
 class BorderSide:
+    """A side of a border."""
+
     @property
     def style(self) -> str:
         """``"none"``, ``"thin"``, ``"medium"``, ``"double"``..."""
@@ -1389,6 +1435,8 @@ class BorderSide:
         """The colour of the line, ``None`` when the side writes none (automatic)."""
 
 class Border:
+    """The borders of a style."""
+
     @property
     def left(self) -> BorderSide:
         """The left side."""
@@ -1412,6 +1460,8 @@ class Border:
         """Whether the diagonal falls from the top left to the bottom right."""
 
 class Alignment:
+    """The alignment of a style."""
+
     @property
     def horizontal(self) -> str:
         """``"general"``, ``"left"``, ``"center"``, ``"right"``, ``"fill"``, ``"justify"``..."""
@@ -1438,6 +1488,8 @@ class Alignment:
         """0 from the content, 1 left to right, 2 right to left."""
 
 class Protection:
+    """The protection of a style."""
+
     @property
     def locked(self) -> bool:
         """Whether the cell is locked (it takes effect when the sheet is protected)."""
@@ -1480,7 +1532,8 @@ class Style:
     @property
     def font_size_inherited(self) -> bool:
         """``True`` when ``font.size`` is the workbook's first font's because the cell's font writes no ``sz``
-        (Google Sheets' fonts); ``False`` when the font writes its size. ``font.size`` reads the same either way."""
+        (Google Sheets' fonts); ``False`` when the font writes its size. ``font.size`` reads the same either way.
+        """
     @property
     def fill(self) -> Fill:
         """The fill."""
@@ -1554,6 +1607,8 @@ class HeaderFooter:
         """Whether the header and footer align with the page margins."""
 
 class PageBreak:
+    """A manual or automatic page break."""
+
     @property
     def id(self) -> int:
         """The row or column number (from 1) the break follows."""
@@ -1708,7 +1763,8 @@ class ColumnDimension:
         """In characters, under the rule of 5 pixels of padding on the digit of the Normal font at 96 dpi (7 pixels
         for Calibri 11 / Arial 10, 9 for Arial 12): exact for files written by ``set_column_width`` or by Windows
         Excel, approximate (about 0.2) for one Excel for Mac wrote on its own digit. ``None`` when the run writes
-        none and the columns take the sheet's default."""
+        none and the columns take the sheet's default.
+        """
     @property
     def stored_width(self) -> float | None:
         """The file's own value, with the padding, in 256ths of a digit: exact."""
@@ -1737,7 +1793,8 @@ class RowDimension:
     @property
     def row(self) -> int:
         """The first row, 0-based (the binding's convention: A1-style labels go in, 0-based indexes come out, so
-        ``row_dimension("3").row == 2``)."""
+        ``row_dimension("3").row == 2``).
+        """
     @property
     def last(self) -> int:
         """The last row asked for, 0-based; equal to ``row`` for a listed row."""
@@ -1776,7 +1833,8 @@ class HiddenRow:
 
 class Panes:
     """How a view is divided: ``kind`` is ``"frozen"`` (``rows`` and ``columns`` stay in view, ``top_left`` is the
-    first cell that scrolls) or ``"split"`` (``x`` and ``y`` points from the top-left of the window)."""
+    first cell that scrolls) or ``"split"`` (``x`` and ``y`` points from the top-left of the window).
+    """
 
     @property
     def kind(self) -> str:
@@ -2079,7 +2137,8 @@ class ConditionalFormat:
     def style(self) -> dict[str, bool | str]:
         """What the rule changes: only the parts it sets, under the names ``add_conditional_format`` takes (the font
         effects and colour, ``fill``, ``number_format`` and the sides of the border, ``border_bottom`` with
-        ``border_bottom_color``...), so that ``add_conditional_format(range, rule, **cf.style)`` writes the rule again."""
+        ``border_bottom_color``...), so that ``add_conditional_format(range, rule, **cf.style)`` writes the rule again.
+        """
 
 class CoreProperties:
     """The core properties of a workbook (``docProps/core.xml``), as those of a presentation.
@@ -2234,6 +2293,7 @@ class CustomProperties:
         """The property called ``name``, or ``None``."""
     def set(self, name: str, value: str | int | float | bool | datetime.datetime | CustomFileTime | None) -> None:
         """Sets the property `name`: a new one is appended, one that exists keeps
-        its place, and a string keeps the kind of string it was."""
+        its place, and a string keeps the kind of string it was.
+        """
     def delete(self, name: str) -> None:
         """Removes ``name``; one the workbook lacks is nothing to remove."""

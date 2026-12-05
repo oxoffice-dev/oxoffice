@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use oxoffice_xlsx::{ColumnDimension, HiddenRow, RowDimension, SheetFormat};
 
-/// What a sheet says about the columns and rows it does not name.
+/// The sheet's defaults for what it does not name.
 #[pyclass(
     name = "SheetFormat",
     module = "oxoffice.xlsx",
@@ -35,7 +35,7 @@ pub struct PySheetFormat {
     summary_right: bool,
 }
 
-/// A run of columns that share a `col`, 0-based, both ends included.
+/// A run of columns that share a ``col``; ``first`` and ``last`` are 0-based, both included.
 #[pyclass(
     name = "ColumnDimension",
     module = "oxoffice.xlsx",
@@ -71,7 +71,7 @@ pub struct PyColumnDimension {
     style: u32,
 }
 
-/// A row the sheet writes with a height, a state, a level or a style of its own, 0-based.
+/// A row, 0-based.
 #[pyclass(
     name = "RowDimension",
     module = "oxoffice.xlsx",
@@ -103,7 +103,7 @@ pub struct PyRowDimension {
     style: Option<u32>,
 }
 
-/// A hidden row, 0-based, and who hid it: `"manual"` or `"filter"`.
+/// A hidden row, 0-based, and who hid it.
 #[pyclass(
     name = "HiddenRow",
     module = "oxoffice.xlsx",

@@ -28,13 +28,17 @@ members that had both, 22 were identical.
 - **The stub docstring is a copy**, written by
   `python3 scripts/py_docstrings.py sync <format>` from the installed package
   (`maturin develop` first): it rewrites the docstring of every stub member
-  that is not overloaded, turning `def f(...): ...` into a def with its
+  turning `def f(...): ...` into a def with its
   docstring, deterministically (one line when it fits in 120 columns, else
   the text lines then the closing quotes). Then
   `python3 scripts/gen_api_index.py`.
-- **An overloaded member** (several `@overload` in the stub) keeps one
-  docstring per overload in the stub; `sync` leaves them alone and the guard
-  only asks that the Rust comment exists (it says what the overloads share).
+- **A class defined in Rust** follows the same rule: its docstring is the
+  `///` on the `#[pyclass]`, and `sync` writes it into the stub (adding one to
+  a stub class that has none). `import` copies stub class docstrings too.
+- **Layout**: a docstring of several lines has its closing quotes on a line of
+  their own; one line stays on one line, however long. `sync` rewrites any
+  docstring whose literal differs from that layout, so a second run changes
+  nothing.
 - **A class written in Python** (`Values`, `Diff`, the exceptions...) has its
   docstring in `__init__.py`, the one place, and is not checked by the guard.
 - **Migration of a format whose stub was written by hand**:
@@ -44,8 +48,8 @@ members that had both, 22 were identical.
   Run it once per format; the pptx and docx pull requests do.
 - **The guard** is `crates/oxoffice-py/tests/test_python_docstrings.py`. For
   each format in its `CHECKED` list it fails, with the regenerate command in
-  its message, when a public member of a native class has no docstring or
-  when a stub docstring differs from the runtime one. xlsx is checked now;
+  its message, when a native class or one of its public members has no
+  docstring or when a stub docstring differs from the runtime one. xlsx is checked now;
   pptx and docx add their name to `CHECKED` in their pull request, once their
   docstrings are complete.
 

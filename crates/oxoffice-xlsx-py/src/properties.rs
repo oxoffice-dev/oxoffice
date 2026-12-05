@@ -15,8 +15,11 @@ use crate::{PyWorkbook, xlsx_to_pyerr};
 type CoreField = fn(&mut oxoffice_xlsx::CoreProperties) -> &mut Option<String>;
 type AppField = fn(&mut oxoffice_xlsx::AppProperties) -> &mut Option<String>;
 
-/// The core properties of a workbook: text fields read as `""` when unset,
-/// dates as aware UTC `datetime`s.
+/// The core properties of a workbook (``docProps/core.xml``), as those of a presentation.
+///
+/// A text reads as ``""`` when unset and is removed when set to ``None`` or ``""``; one holds at most
+/// 255 characters. A date is an aware UTC ``datetime`` (a naive one is taken as UTC). A save never changes
+/// ``modified`` or ``last_modified_by``: set them. A workbook without the part gets it on the first set.
 #[pyclass(name = "CoreProperties", module = "oxoffice.xlsx")]
 pub struct PyCoreProperties {
     workbook: Py<PyWorkbook>,
@@ -167,8 +170,11 @@ text_properties! {
     version, set_version => version, "The version text of the document: ``\"\"`` when unset, at most 255 characters.";
 }
 
-/// The application properties of a workbook: what the producer wrote, and
-/// the manager and the company, which can be set.
+/// The application properties of a workbook (``docProps/app.xml``).
+///
+/// What the producer wrote is read; the manager and the company are set (``None`` or ``""`` removes
+/// them). The custom properties of a Strict Open XML workbook read as none and are not edited
+/// (``XlsxError``).
 #[pyclass(name = "AppProperties", module = "oxoffice.xlsx")]
 pub struct PyAppProperties {
     workbook: Py<PyWorkbook>,
@@ -241,7 +247,7 @@ impl PyAppProperties {
     }
 }
 
-/// A date held by a custom property: a RFC 3339 text with its zone.
+/// A date held by a custom property: an RFC 3339 text with its zone, such as ``2026-12-01T00:00:00Z``.
 #[pyclass(name = "CustomFileTime", module = "oxoffice.xlsx", frozen, get_all)]
 pub struct PyCustomFileTime {
     /// The date as RFC 3339 text with its zone (``"2026-01-05T10:00:00Z"``).
@@ -261,7 +267,7 @@ impl PyCustomFileTime {
     }
 }
 
-/// One custom property: its name, identity, kind of value and value.
+/// One custom property. ``kind`` is ``lpstr``, ``lpwstr``, ``i4``, ``r8``, ``bool``, ``filetime``, ``empty`` or ``raw``.
 #[pyclass(name = "CustomProperty", module = "oxoffice.xlsx", frozen, get_all)]
 pub struct PyCustomProperty {
     /// The name, ``None`` when the file gives none.
@@ -306,8 +312,11 @@ fn custom_property_result(
     )
 }
 
-/// The custom properties of a workbook, by name: a string, a number, a bool
-/// or a date (`CustomFileTime`, or a `datetime`, taken as UTC when naive).
+/// The custom properties of a workbook (``docProps/custom.xml``), by name.
+///
+/// A value is a string, an ``int`` of 32 bits, a finite ``float``, a ``bool``, a ``CustomFileTime`` or a
+/// ``datetime`` (a date; a naive one is taken as UTC), or ``None``. A property that exists keeps its place and
+/// its identity; a new one is appended, and a workbook without the part gets it.
 #[pyclass(name = "CustomProperties", module = "oxoffice.xlsx")]
 pub struct PyCustomProperties {
     workbook: Py<PyWorkbook>,
