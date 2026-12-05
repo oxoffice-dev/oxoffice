@@ -396,12 +396,10 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
             }
         }
         if let Some(selection) = &selection {
+            // The paragraphs of the selected lines, by the index they carry.
             paragraphs.retain(|paragraph| {
                 let index = paragraph["body_index"].as_u64().unwrap_or(0) as usize;
-                selection
-                    .groups
-                    .iter()
-                    .any(|(from, to)| (*from..=*to).contains(&index))
+                selection.lines.iter().any(|line| line.body_index == index)
             });
             return print_json(json!({
                 "scope": "main",

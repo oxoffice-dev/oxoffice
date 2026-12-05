@@ -55,14 +55,19 @@ instead of a second command: the filters are the same for both, so
   `  [13 L2 Heading2 p2] 3.1 Support`. The page is the physical page of the
   first layout fragment of the heading's body index, from the deterministic
   layout (bundled fonts, as `inspect`'s `page_count`; the layout cache is
-  shared); JSON adds `displayed_page` and `page_source`. `--numbered` and
+  shared); a heading inside a block content control has no page (`null`, no
+  `pN`) until the page lookup of paragraphs in block controls lands (#909),
+  the control's first fragment being wrong for a late heading; JSON adds `displayed_page` and `page_source`. `--numbered` and
   `--context` do not apply. Filters keep the headings inside a range or a
-  section, or whose text contains the search.
+  section, or whose own text contains the search (not other text at its index).
 - **Rust**: `Document::body_lines`, `section_range`, `select_text(&TextSelect)`
   and `outline(&TextSelect, pages)`; the CLI only formats. **Python**:
   `doc.select_text(body_range=, section=, grep=, ignore_case=, context=)`,
   `doc.section_range(heading)`, `doc.outline(pages=True, ...)`, with `BodyLine`,
   `TextSelection` and `OutlineEntry`.
+
+A paragraph whose mark is deleted joins the next: its line is read by any
+index it spans (`--range 1-1` finds it), and carries the last index.
 
 Not done: heading numbers in `--section` (the layout is not run for a text
 read), regular expressions, the other stories inside a filtered read, a page

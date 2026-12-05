@@ -137,7 +137,7 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// Body indexes `A-B`, inclusive (`A` alone, `A-` and `-B` also read)
-        #[arg(long, value_name = "A-B")]
+        #[arg(long, value_name = "A-B", allow_hyphen_values = true)]
         range: Option<String>,
         /// A heading and what it holds, down to the next heading of its level
         /// or higher; matched exactly, then without regard to case

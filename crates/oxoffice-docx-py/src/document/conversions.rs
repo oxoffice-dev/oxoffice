@@ -213,6 +213,7 @@ pub fn validate_file(path: PathBuf, py: Python<'_>) -> PyResult<PyValidationRepo
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBodyLine {
     pub body_index: usize,
+    pub first_index: usize,
     pub kind: String,
     pub style: Option<String>,
     pub text: String,
@@ -221,6 +222,7 @@ impl From<oxoffice_docx::BodyLine> for PyBodyLine {
     fn from(line: oxoffice_docx::BodyLine) -> Self {
         Self {
             body_index: line.body_index,
+            first_index: line.first_index,
             kind: line.kind.name().to_owned(),
             style: line.style,
             text: line.text,

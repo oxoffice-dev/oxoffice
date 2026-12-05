@@ -2749,6 +2749,9 @@ class BodyLine:
     @property
     def body_index(self) -> int: ...
     @property
+    def first_index(self) -> int:
+        """Below ``body_index`` only for paragraphs that join (a tracked deleted mark); a range naming any of them reads the line."""
+    @property
     def kind(self) -> _Literal["paragraph", "table", "content-control"]: ...
     @property
     def style(self) -> str | None:

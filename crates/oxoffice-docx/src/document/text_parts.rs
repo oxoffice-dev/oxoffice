@@ -36,6 +36,9 @@ impl BodyLineKind {
 pub struct BodyLine {
     /// The direct body index, as the rest of the facade counts them.
     pub body_index: usize,
+    /// The first body index of the line: below `body_index` only for
+    /// paragraphs that join, so a range naming any of them reads the line.
+    pub first_index: usize,
     pub kind: BodyLineKind,
     /// The paragraph style id; `None` for a table, a content control or a
     /// paragraph with no style of its own.
@@ -100,7 +103,8 @@ pub struct OutlineEntry {
     /// The accepted-view text, without any list number.
     pub text: String,
     /// The one-based physical page the heading starts on, when a layout was
-    /// asked for and the heading takes room on a page.
+    /// asked for and the heading takes room on a page. `None` for a heading
+    /// inside a block content control, whose page is not known yet.
     pub page: Option<usize>,
     /// The page number shown there, after section restarts.
     pub displayed_page: Option<usize>,
@@ -112,12 +116,16 @@ impl Document {
     pub fn body_lines(&self) -> Vec<BodyLine> {
         let mut lines = Vec::new();
         let mut joined = String::new();
+        let mut join_start = 0;
         let body = &self.document.body;
         for (index, content) in body.content.iter().enumerate() {
             let (kind, style, mut text) = match content {
                 BodyContent::Paragraph(paragraph) => {
                     let text = ParagraphRef { inner: paragraph }.text();
                     if body.accepted_paragraph_joins_next(index) {
+                        if joined.is_empty() {
+                            join_start = index;
+                        }
                         joined.push_str(&text);
                         continue;
                     }
@@ -144,6 +152,7 @@ impl Document {
                     // A joined paragraph followed by a block: its own line.
                     lines.push(BodyLine {
                         body_index: index - 1,
+                        first_index: join_start,
                         kind: BodyLineKind::Paragraph,
                         style: None,
                         text: std::mem::take(&mut joined),
@@ -156,11 +165,16 @@ impl Document {
                 if text.ends_with('\n') {
                     text.pop();
                 }
-            } else {
-                text.insert_str(0, &std::mem::take(&mut joined));
             }
+            let first_index = if kind == BodyLineKind::Paragraph && !joined.is_empty() {
+                text.insert_str(0, &std::mem::take(&mut joined));
+                join_start
+            } else {
+                index
+            };
             lines.push(BodyLine {
                 body_index: index,
+                first_index,
                 kind,
                 style,
                 text,
@@ -170,6 +184,7 @@ impl Document {
             // A joined paragraph at the very end of the body.
             lines.push(BodyLine {
                 body_index: body.content.len() - 1,
+                first_index: join_start,
                 kind: BodyLineKind::Paragraph,
                 style: None,
                 text: joined,
@@ -180,7 +195,7 @@ impl Document {
 
     /// The headings of the body, in order, with their body index, level and
     /// style, and no page.
-    fn heading_entries(&self) -> Vec<OutlineEntry> {
+    fn heading_entries(&self) -> Vec<(OutlineEntry, bool)> {
         let mut entries = Vec::new();
         for (index, content) in self.document.body.content.iter().enumerate() {
             let paragraphs = match content {
@@ -188,19 +203,23 @@ impl Document {
                 BodyContent::ContentControl(_) => block_paragraphs(std::slice::from_ref(content)),
                 BodyContent::Table(_) | BodyContent::RawXml(_) => continue,
             };
+            let in_control = matches!(content, BodyContent::ContentControl(_));
             for paragraph in paragraphs {
                 if let Some(level) = self.detect_heading_level_for_toc(paragraph) {
-                    entries.push(OutlineEntry {
-                        body_index: index,
-                        level,
-                        style: paragraph
-                            .properties
-                            .as_ref()
-                            .and_then(|properties| properties.style_id.clone()),
-                        text: paragraph.accepted_text(),
-                        page: None,
-                        displayed_page: None,
-                    });
+                    entries.push((
+                        OutlineEntry {
+                            body_index: index,
+                            level,
+                            style: paragraph
+                                .properties
+                                .as_ref()
+                                .and_then(|properties| properties.style_id.clone()),
+                            text: paragraph.accepted_text(),
+                            page: None,
+                            displayed_page: None,
+                        },
+                        in_control,
+                    ));
                 }
             }
         }
@@ -216,7 +235,11 @@ impl Document {
     /// regard to case. A text that matches no heading, or several, is
     /// refused with the candidate headings.
     pub fn section_range(&self, heading: &str) -> Result<(OutlineEntry, (usize, usize))> {
-        let entries = self.heading_entries();
+        let entries = self
+            .heading_entries()
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect::<Vec<_>>();
         let exact: Vec<_> = entries.iter().filter(|e| e.text == heading).collect();
         let lower = heading.to_lowercase();
         let found: Vec<&OutlineEntry> = if exact.is_empty() {
@@ -311,7 +334,7 @@ impl Document {
         }
         selection.region = Some((first, end));
         let mut lines = self.body_lines();
-        lines.retain(|line| (first..=end).contains(&line.body_index));
+        lines.retain(|line| line.body_index >= first && line.first_index <= end);
         match select.grep {
             None => {
                 selection.groups = vec![(first, end)];
@@ -349,7 +372,7 @@ impl Document {
                     selection
                         .groups
                         .iter()
-                        .any(|(from, to)| (*from..=*to).contains(&line.body_index))
+                        .any(|(from, to)| line.body_index >= *from && line.first_index <= *to)
                 });
                 selection.lines = lines;
             }
@@ -366,24 +389,49 @@ impl Document {
     /// text contains a search (`context` is not used). `pages` lays the
     /// document out (deterministic bundled fonts, as [`Self::page_count`]
     /// and `inspect` do, the layout cache shared) and reads the first
-    /// fragment of each heading's body index; without it, no layout is made.
+    /// fragment of each heading's body index (no page for a heading inside a
+    /// block content control); without it, no layout is made.
     pub fn outline(&self, select: &TextSelect<'_>, pages: bool) -> Result<Vec<OutlineEntry>> {
         let mut entries = self.heading_entries();
         if !select.is_all() {
+            // The range and the section decide where; a search is then read
+            // in the heading's own text, not in what else its index holds.
             let kept = self.select_text(&TextSelect {
+                grep: None,
                 context: 0,
                 ..select.clone()
             })?;
-            entries.retain(|entry| {
+            let needle = select.grep.map(|text| {
+                if select.ignore_case {
+                    text.to_lowercase()
+                } else {
+                    text.to_owned()
+                }
+            });
+            entries.retain(|(entry, _)| {
                 kept.groups
                     .iter()
                     .any(|(from, to)| (*from..=*to).contains(&entry.body_index))
-                    && (select.grep.is_none() || kept.matches.contains(&entry.body_index))
+                    && needle.as_ref().is_none_or(|needle| {
+                        if select.ignore_case {
+                            entry.text.to_lowercase().contains(needle)
+                        } else {
+                            entry.text.contains(needle)
+                        }
+                    })
             });
+        }
+        if select.grep == Some("") {
+            return Err(Error::Other("the text to search is empty".to_owned()));
         }
         if pages && !entries.is_empty() {
             let layout = self.layout_deterministic()?;
-            for entry in &mut entries {
+            for (entry, in_control) in &mut entries {
+                // A block control spans pages and its first fragment is not
+                // its heading's: no page rather than a wrong one.
+                if *in_control {
+                    continue;
+                }
                 let fragment = layout
                     .body_layout_fragments(entry.body_index)
                     .and_then(|fragments| fragments.first());
@@ -391,6 +439,6 @@ impl Document {
                 entry.displayed_page = fragment.map(|fragment| fragment.displayed_page);
             }
         }
-        Ok(entries)
+        Ok(entries.into_iter().map(|(entry, _)| entry).collect())
     }
 }

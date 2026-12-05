@@ -95,6 +95,13 @@ fn a_section_and_a_search_are_the_same_in_plain_text_and_json() {
 }
 
 #[test]
+fn a_range_may_start_with_a_hyphen() {
+    let lines = stdout(&["--range", "-1", "--numbered"]);
+    assert_eq!(lines.lines().count(), 2, "{lines}");
+    assert!(lines.starts_with("[0 Titre] "), "{lines}");
+}
+
+#[test]
 fn bad_filters_are_refused_with_a_plain_message() {
     for (args, message) in [
         (vec!["--section", "Operation"], "headings that contain it"),

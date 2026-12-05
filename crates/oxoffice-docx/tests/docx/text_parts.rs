@@ -138,6 +138,11 @@ fn filters_combine_and_a_search_reads_the_cells_of_a_table() {
         .unwrap();
     assert_eq!(merged.matches, [3, 4]);
     assert_eq!(merged.groups, [(2, 5)]);
+    // Matches next to each other touch and merge even without context.
+    let touching = doc
+        .select_text(&select(None, None, Some("needle"), 0))
+        .unwrap();
+    assert_eq!(touching.groups, [(3, 4)]);
     let apart = doc
         .select_text(&select(None, None, Some("one"), 0))
         .unwrap();
@@ -182,7 +187,11 @@ fn an_outline_lists_the_headings_with_their_pages_and_takes_the_same_filters() {
             (9, 1, "alpha")
         ]
     );
-    assert!(all.iter().all(|entry| entry.page == Some(1)), "{all:?}");
+    assert!(
+        all.iter()
+            .all(|entry| entry.page == Some(1) || entry.body_index == 7),
+        "{all:?}"
+    );
     assert!(
         doc.outline(&TextSelect::default(), false)
             .unwrap()
@@ -204,4 +213,42 @@ fn an_outline_lists_the_headings_with_their_pages_and_takes_the_same_filters() {
         found.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
         ["Sub"]
     );
+}
+
+#[test]
+fn an_outline_search_reads_the_heading_and_a_heading_in_a_control_has_no_page() {
+    let doc = doc_with_body(&[
+        paragraph(Some("Heading1"), "Top"),
+        format!(
+            r#"<w:sdt><w:sdtPr><w:id w:val="7"/></w:sdtPr><w:sdtContent>{}{}</w:sdtContent></w:sdt>"#,
+            paragraph(Some("Heading2"), "In control"),
+            paragraph(None, "ctl text")
+        ),
+    ]
+    .concat());
+    let search = |grep| TextSelect {
+        grep: Some(grep),
+        ..TextSelect::default()
+    };
+    // "text" is in the control's other paragraph, not in a heading.
+    assert!(doc.outline(&search("text"), false).unwrap().is_empty());
+    assert_eq!(doc.outline(&search("control"), false).unwrap().len(), 1);
+    let all = doc.outline(&TextSelect::default(), true).unwrap();
+    assert_eq!(
+        all.iter().map(|e| e.page).collect::<Vec<_>>(),
+        [Some(1), None]
+    );
+}
+
+#[test]
+fn a_paragraph_with_a_deleted_mark_is_read_by_any_index_it_spans() {
+    let deleted = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/></w:rPr></w:pPr><w:r><w:t>a0</w:t></w:r></w:p>"#;
+    let doc = doc_with_body(&[deleted.to_owned(), paragraph(None, "Dup")].concat());
+    for range in [(0, 0), (1, 1), (0, 1)] {
+        let select = TextSelect {
+            range: Some(range),
+            ..TextSelect::default()
+        };
+        assert_eq!(texts(&doc, &select), ["a0Dup"], "{range:?}");
+    }
 }
