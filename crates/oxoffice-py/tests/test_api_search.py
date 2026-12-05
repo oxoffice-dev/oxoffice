@@ -82,3 +82,42 @@ def test_python_and_command_line_agree(fmt, words):
     assert cli(fmt, "api", *words).splitlines()[: hits.shown] == [
         line for e in hits[: hits.shown] for line in str(e).splitlines()
     ]
+
+
+def test_example_is_the_call_line_of_the_first_example_block():
+    gen = generator()
+    source = '''
+class Thing:
+    def __new__(cls) -> _Never: ...
+    def a(self) -> None:
+        """Do a.
+
+        >>> doc = Document()
+        >>> doc.a(
+        ...     1)
+        >>> doc.other()
+        """
+    def b(self) -> None:
+        """Do b.
+
+        Example::
+
+            thing = doc.thing
+            thing.b(2)
+
+        More text.
+        """
+    def c(self) -> None:
+        """Do c."""
+'''
+    entries = {e["n"]: e for e in gen.scan(__import__("ast").parse(source))}
+    assert entries["a"]["e"] == "doc.other()"
+    assert entries["b"]["e"] == "thing.b(2)"
+    assert "e" not in entries["c"]
+    assert "a" not in entries["Thing"]  # `__new__` returns _Never: not constructible
+
+
+def test_api_help_lists_no_flag_that_does_nothing_there():
+    help_text = cli("docx", "api", "--help")
+    assert "--all" in help_text and "--json" in help_text and "--encrypt" not in help_text
+    assert docx.api("AppProperties")[0].signature == "class AppProperties"  # not constructible: no constructor

@@ -57,21 +57,38 @@ def split_doc(doc: str | None) -> tuple[str, str, str]:
     rest = first[len(summary) :].strip()
     if len(summary) > SUMMARY_LIMIT:
         summary = summary[: SUMMARY_LIMIT - 3].rstrip() + "..."
-    example = ""
+    example = extract_example(doc)
+    # The rest of the docstring is searched too, up to a limit.
+    others = " ".join(flat(p) for p in paragraphs[1:])
+    return summary, (rest + " " + others).strip()[:TEXT_LIMIT], example
+
+
+def extract_example(doc: str) -> str:
+    """The call line of the first example of a cleaned docstring, '' for none.
+
+    An example is the first block of `>>>` lines (with their `...` continuations), or the first indented block
+    after a paragraph ending in `::`. Its call line is the last statement of the block, not a setup line such as
+    `>>> doc = Document()`; for `>>>` that is the last line that starts with `>>>`.
+    """
     lines = doc.splitlines()
     for i, line in enumerate(lines):
         if line.lstrip().startswith(">>> "):
-            example = line.lstrip()[4:].strip()
-            break
+            last = line
+            for follow in lines[i + 1 :]:
+                if follow.lstrip().startswith(">>> "):
+                    last = follow
+                elif not follow.lstrip().startswith("..."):
+                    break
+            return last.lstrip()[4:].strip()[:120]
         if line.rstrip().endswith("::"):
+            block = []
             for follow in lines[i + 1 :]:
                 if follow.strip():
-                    example = follow.strip()
+                    block.append(follow.strip())
+                elif block:
                     break
-            break
-    # The rest of the docstring is searched too, up to a limit.
-    others = " ".join(flat(p) for p in paragraphs[1:])
-    return summary, (rest + " " + others).strip()[:TEXT_LIMIT], example[:120]
+            return block[-1][:120] if block else ""
+    return ""
 
 
 def inspect_cleandoc(doc: str) -> str:
@@ -177,7 +194,9 @@ def scan(tree: ast.Module) -> list[dict]:
                 ):
                     members.append(entry("attribute", node.name, item.target.id, None, None, unparse(item.annotation)))
             args = arguments(ctor.args, True) if ctor else None
-            if args is not None and "_Never" in args:  # `*, _private: _Never`: built by the library, not by the caller
+            if ctor is not None and (
+                "_Never" in (args or "") or unparse(ctor.returns) == "_Never"
+            ):  # built by the library, not by the caller
                 args = None
             out.append(entry("class", "", node.name, ast.get_docstring(node, clean=False), args, None))
             out.extend(members)

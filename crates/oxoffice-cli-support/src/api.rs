@@ -16,6 +16,17 @@ use serde_json::{Value, json};
 pub const TEXT_BUDGET: usize = 2000;
 const MIN_SHOWN: usize = 3;
 const ARGS_LIMIT: usize = 100;
+/// The classes a caller starts from: their members rank before a namesake on
+/// another class (`Document.text` before `Bookmark.text`).
+const MAIN_CLASSES: [&str; 7] = [
+    "Document",
+    "Presentation",
+    "Workbook",
+    "Worksheet",
+    "Slide",
+    "Paragraph",
+    "Table",
+];
 
 /// One public name of the API, read from the index.
 #[derive(Debug, Clone)]
@@ -209,8 +220,15 @@ fn score(entry: &Entry, words: &[String]) -> Option<(bool, u32)> {
         };
         all_in_name &= in_name || in_class;
     }
-    // Among equal hits, the one that says what it does comes first.
-    Some((all_in_name, total + if summary.is_empty() { 0 } else { 4 }))
+    // Among equal hits, the one that says what it does comes first, and the
+    // one on a class the caller starts from before a namesake on a minor one.
+    let documented = if summary.is_empty() { 0 } else { 4 };
+    let main = if MAIN_CLASSES.contains(&entry.class.as_str()) {
+        8
+    } else {
+        0
+    };
+    Some((all_in_name, total + documented + main))
 }
 
 fn distance(a: &str, b: &str) -> usize {
@@ -387,4 +405,74 @@ pub fn run(index: &str, format: &str, words: &[String], all: bool, json: bool) {
         found.text(all, "--all")
     };
     let _ = out.write_all(text.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small index: namesakes in a minor class before the main class, one
+    /// documented and one not, and an example.
+    const INDEX: &str = r#"[
+        {"k":"class","c":"","n":"Document","d":"A document."},
+        {"k":"class","c":"","n":"Bookmark"},
+        {"k":"property","c":"Bookmark","n":"tables","r":"int"},
+        {"k":"property","c":"Bookmark","n":"bookmarks","r":"int"},
+        {"k":"property","c":"Document","n":"tables","r":"int"},
+        {"k":"property","c":"HeaderFooter","n":"tables","r":"int","d":"The tables of the header."},
+        {"k":"method","c":"Document","n":"save","a":"path: str","r":"None","d":"Save it.","e":"doc.save('a.docx')"},
+        {"k":"method","c":"Document","n":"remove","a":"id: int","d":"Remove a bookmark.","t":"More words."},
+        {"k":"method","c":"Document","n":"add_bookmark","a":"name: str"}
+    ]"#;
+
+    fn first(words: &[&str]) -> String {
+        let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+        search(INDEX, "docx", &words).entries[0].qualified()
+    }
+
+    #[test]
+    fn a_documented_member_ranks_before_an_undocumented_namesake() {
+        // Bookmark.tables comes first in the index and has no summary.
+        let found = search(INDEX, "docx", &["tables".to_owned()]);
+        let order: Vec<String> = found.entries.iter().map(Entry::qualified).collect();
+        let documented = order
+            .iter()
+            .position(|q| q == "HeaderFooter.tables")
+            .unwrap();
+        let undocumented = order.iter().position(|q| q == "Bookmark.tables").unwrap();
+        assert!(documented < undocumented, "{order:?}");
+    }
+
+    #[test]
+    fn a_member_of_the_main_class_ranks_before_a_namesake_on_a_minor_class() {
+        assert_eq!(first(&["tables"]), "Document.tables");
+    }
+
+    #[test]
+    fn a_plural_matches_its_singular_name_but_the_exact_name_wins() {
+        // `add_bookmark` holds no "bookmarks"; the plural of the word reaches `bookmark`.
+        let found = search(INDEX, "docx", &["bookmarks".to_owned()]);
+        let names: Vec<String> = found.entries.iter().map(Entry::qualified).collect();
+        assert!(
+            names.contains(&"Document.add_bookmark".to_owned()),
+            "{names:?}"
+        );
+        assert_eq!(names[0], "Bookmark.bookmarks");
+    }
+
+    #[test]
+    fn an_example_prints_on_its_own_line_and_is_in_the_json() {
+        let found = search(INDEX, "docx", &["save".to_owned()]);
+        let text = found.text(true, "--all");
+        assert!(
+            text.contains(
+                "Document.save(path: str) -> None -- Save it.\n    e.g. doc.save('a.docx')\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            found.to_json(true)["entries"][0]["example"],
+            "doc.save('a.docx')"
+        );
+    }
 }

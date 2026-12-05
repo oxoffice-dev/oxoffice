@@ -182,8 +182,11 @@ docstrings) and the Python modules next to them, committed inside each CLI
 crate so that `cargo package` carries it, and checked by
 `crates/oxoffice-py/tests/test_api_search.py`, which fails with the command
 above when it is stale. The first sentence of a docstring is what the search
-prints, so a member with a docstring ranks above one without; an example is a
-`>>>` line or the first line after a paragraph ending in `::`. The search
+prints, so a member with a docstring ranks above one without, and a member
+of `Document`, `Presentation`, `Workbook`, `Worksheet`, `Slide`, `Paragraph` or
+`Table` above a namesake on another class. An example is the last `>>>` line of
+the first `>>>` block (the call, not a setup line), or the last line of the
+first indented block after a paragraph ending in `::`. The search
 itself is `oxoffice_cli_support::api`.
 
 - **Exclude the Python crates from `cargo test` on the workspace**
