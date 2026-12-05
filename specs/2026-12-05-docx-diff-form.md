@@ -39,7 +39,9 @@ item 5.
   in lower case (Word `heading 1`, Google `Heading 1`); a theme colour is
   resolved to its RGB in the document's theme, a tint or shade on the HSL lightness as Word applies it (a channel can be
   one step off Word's own cached value, three of seven checked values are),
-  `auto` is `null`. Two files that
+  `auto` is `null`. Colours (`color`, `shading`) compare as the same when every
+  channel is within one step, in both directions, so a computed theme colour
+  does not differ from the literal value a producer cached for it. Two files that
   number their styles or lists differently and look the same differ in
   nothing.
 - Run keys: `bold`, `italic`, `underline`, `strike`, `double_strike`,

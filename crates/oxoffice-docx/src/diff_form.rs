@@ -399,10 +399,33 @@ pub(crate) fn compare(old: &ParagraphForm, new: &ParagraphForm) -> Vec<Paragraph
     changes
 }
 
+/// Whether two values of a key are the same look. Colours (`color`,
+/// `shading`) are the same when every channel is within one step: a colour
+/// computed from a theme shade or tint can be one step off the value Word
+/// cached for it.
+fn same_value(key: &str, old: &Value, new: &Value) -> bool {
+    if old == new {
+        return true;
+    }
+    if !matches!(key, "color" | "shading") {
+        return false;
+    }
+    let channels = |value: &Value| -> Option<Vec<i32>> {
+        let hex = value.as_str().filter(|hex| hex.len() == 6)?;
+        (0..3)
+            .map(|at| i32::from_str_radix(hex.get(2 * at..2 * at + 2)?, 16).ok())
+            .collect()
+    };
+    match (channels(old), channels(new)) {
+        (Some(a), Some(b)) => a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= 1),
+        _ => false,
+    }
+}
+
 fn keyed(keys: &[&'static str], old: &[Value], new: &[Value]) -> Vec<(&'static str, Value, Value)> {
     keys.iter()
         .zip(old.iter().zip(new))
-        .filter(|(_, (a, b))| a != b)
+        .filter(|(key, (a, b))| !same_value(key, a, b))
         .map(|(key, (a, b))| (*key, a.clone(), b.clone()))
         .collect()
 }
@@ -449,5 +472,25 @@ mod tests {
             exact += usize::from(got == expected);
         }
         assert_eq!(exact, 4);
+    }
+
+    /// A shaded theme colour is the literal value Word cached when it is one
+    /// step off in a channel, and a different colour when it is further.
+    #[test]
+    fn colours_within_one_step_are_the_same_look() {
+        use super::{RUN_KEYS, keyed};
+        use serde_json::{Value, json};
+        let values = |color: &str| {
+            let mut values = vec![Value::Null; RUN_KEYS.len()];
+            values[6] = json!(color);
+            values
+        };
+        assert_eq!(RUN_KEYS[6], "color");
+        let differ =
+            |old: &str, new: &str| !keyed(&RUN_KEYS, &values(old), &values(new)).is_empty();
+        assert!(!differ("E36C09", "E36C0A"));
+        assert!(!differ("943734", "943634"));
+        assert!(differ("E36C0A", "E36C0C"));
+        assert!(differ("E36C0A", "17365D"));
     }
 }
