@@ -203,6 +203,50 @@ fn a_jpeg_over_64_megapixels_is_left_out_of_an_image_render_only() {
     assert!(out.exists());
 }
 
+/// `render --contact-sheet` and `render --changed-from`, with `--json --strict`,
+/// carry the note and trip `--strict` as the other image renders do.
+#[test]
+fn a_contact_sheet_and_a_changed_from_render_report_a_left_out_picture_and_strict_exits_3() {
+    // Another deck, so that the slide with the picture differs from it.
+    let other_deck =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/google/deck.pptx");
+    let other_docx = scratch("sheet-before.docx");
+    let mut other = Document::new();
+    other.add_paragraph("A different text on the page.");
+    fs::write(&other_docx, other.to_bytes().unwrap()).unwrap();
+    // (command, file with the picture, a version whose page differs from it)
+    let cases = [
+        ("docx", docx("sheet.docx", true), other_docx),
+        ("pptx", pptx("sheet.pptx"), other_deck),
+    ];
+    for (format, input, before) in cases {
+        for extra in [
+            vec!["--contact-sheet".to_owned()],
+            vec!["--changed-from".to_owned(), before.display().to_string()],
+        ] {
+            let dir = scratch(&format!("{format}-views"));
+            let result = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+                .args([format, "render"])
+                .arg(&input)
+                .args(["--json", "--strict", "--force", "-o"])
+                .arg(&dir)
+                .args(&extra)
+                .output()
+                .expect("oxoffice runs");
+            let found: Vec<String> = notes(&result)
+                .into_iter()
+                .filter(|note| note.contains("left out of the render"))
+                .collect();
+            assert_eq!(found.len(), 1, "{format} {extra:?}: {found:?}");
+            assert_eq!(
+                result.status.code(),
+                Some(3),
+                "{format} {extra:?}: {result:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_font_substitution_alone_does_not_trip_strict() {
     let input = docx("substituted.docx", false);
