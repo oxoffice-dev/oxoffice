@@ -577,6 +577,8 @@ impl PyFillFormat {
 
 #[pymethods]
 impl PyFillFormat {
+    /// The kind of fill, as an ``MSO_FILL_TYPE`` member (``SOLID``, ``PATTERNED``, ``GRADIENT``, ``BACKGROUND``,
+    /// ``PICTURE``), or ``None`` when the fill is inherited.
     #[getter(r#type)]
     fn fill_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let value = match self.fill(py)? {
@@ -610,8 +612,8 @@ impl PyFillFormat {
         )
     }
 
-    /// Sets python-pptx's default linear gradient, accent 1 shaded from top
-    /// to bottom, keeping an existing gradient as it is.
+    /// Sets python-pptx's default linear gradient, accent 1 shaded from top to bottom, keeping an existing gradient
+    /// as it is.
     fn gradient(&self, py: Python<'_>) -> PyResult<()> {
         if matches!(self.fill(py)?, Some(oxoffice_pptx::Fill::Gradient(_))) {
             return Ok(());
@@ -619,9 +621,8 @@ impl PyFillFormat {
         self.set(py, parse_fill(DEFAULT_GRADIENT))
     }
 
-    /// Sets a pattern fill, five percent black dots on white, keeping an
-    /// existing pattern fill as it is. PowerPoint, LibreOffice and oxoffice draw
-    /// the supported pattern presets. Google Slides degrades them.
+    /// Sets a pattern fill, five percent black dots on white, keeping an existing pattern fill as it is. PowerPoint,
+    /// LibreOffice and oxoffice draw the supported pattern presets. Google Slides degrades them.
     fn patterned(&self, py: Python<'_>) -> PyResult<()> {
         if matches!(self.fill(py)?, Some(oxoffice_pptx::Fill::Pattern(_))) {
             return Ok(());
@@ -724,6 +725,8 @@ impl PyFillFormat {
         )
     }
 
+    /// The ``ColorFormat`` of a solid fill, or of the foreground of a pattern fill. Raises ``TypeError`` on any other
+    /// fill (none, gradient, picture): set ``solid()`` first.
     #[getter]
     fn fore_color(&self, py: Python<'_>) -> PyResult<Py<PyColorFormat>> {
         let fill = self.fill(py)?;
@@ -764,8 +767,7 @@ impl PyFillFormat {
         )
     }
 
-    /// The preset of a pattern fill as an `MSO_PATTERN_TYPE` member, or
-    /// `None` when the fill names none.
+    /// The preset of a pattern fill as an ``MSO_PATTERN_TYPE`` member, or ``None`` when the fill names none.
     #[getter]
     fn pattern(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let fill = self.fill(py)?;
@@ -797,8 +799,8 @@ impl PyFillFormat {
         self.set(py, oxoffice_pptx::Fill::Pattern(pattern))
     }
 
-    /// The angle of a linear gradient in degrees, counter-clockwise from the
-    /// positive x axis as python-pptx reports it, in `0.0 <= angle < 360.0`.
+    /// The angle of a linear gradient in degrees, counter-clockwise from the positive x axis as python-pptx reports
+    /// it, in ``0.0 <= angle < 360.0``.
     #[getter]
     fn gradient_angle(&self, py: Python<'_>) -> PyResult<f64> {
         match self.gradient_fill(py)?.geometry {
@@ -834,11 +836,9 @@ impl PyFillFormat {
         })
     }
 
-    /// The shape of a path gradient, `circle`, `rect`, or `shape`, or `None`
-    /// for a linear gradient. Assigning a shape makes the gradient radiate
-    /// from the centre, and `None` makes it linear, left to right.
-    /// PowerPoint and LibreOffice draw a path gradient, Google Slides
-    /// degrades it, and oxoffice's own renderer draws supported
+    /// The shape of a path gradient, ``circle``, ``rect``, or ``shape``, or ``None`` for a linear gradient. Assigning
+    /// a shape makes the gradient radiate from the centre, and ``None`` makes it linear, left to right. PowerPoint
+    /// and LibreOffice draw a path gradient, Google Slides degrades it, and oxoffice's own renderer draws supported
     /// path gradients.
     #[getter]
     fn gradient_path(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
@@ -906,6 +906,7 @@ pub(crate) struct GradientStopTokens {
     tokens: Vec<u64>,
 }
 
+/// The stops of a gradient fill, a sequence of ``GradientStop`` in position order.
 #[pyclass(name = "GradientStops")]
 pub struct PyGradientStops {
     presentation: Py<PyPresentation>,
@@ -980,6 +981,8 @@ impl PyGradientStops {
         state.tokens = tokens;
         Ok(())
     }
+    /// Inserts a stop at ``position`` (a ``float`` from 0.0 to 1.0, else ``ValueError``), in position order, with the
+    /// colour of the stop before it, and returns it as a ``GradientStop``.
     fn append(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<Py<PyGradientStop>> {
         let position = stop_position(finite_percentage(position, "gradient stop position")?)?;
         let format = self.format(py);
@@ -1037,6 +1040,7 @@ fn stop_position(position: f64) -> PyResult<i32> {
     Ok(percentage_thousandths(position))
 }
 
+/// One colour stop of a gradient fill, with its ``color`` and ``position``.
 #[pyclass(name = "GradientStop")]
 pub struct PyGradientStop {
     presentation: Py<PyPresentation>,
@@ -1056,6 +1060,7 @@ impl PyGradientStop {
 }
 #[pymethods]
 impl PyGradientStop {
+    /// The ``ColorFormat`` of the stop.
     #[getter]
     fn color(&self, py: Python<'_>) -> PyResult<Py<PyColorFormat>> {
         self.format(py).stop_index(py, self.token)?;
@@ -1071,6 +1076,8 @@ impl PyGradientStop {
             },
         )
     }
+    /// Where the stop sits along the gradient, from 0.0 to 1.0. Assign a ``float`` in that range, else
+    /// ``ValueError``.
     #[getter]
     fn position(&self, py: Python<'_>) -> PyResult<f64> {
         let format = self.format(py);
@@ -1312,6 +1319,8 @@ const THEME_COLORS: [&str; 16] = [
 
 #[pymethods]
 impl PyColorFormat {
+    /// The colour as an ``RGBColor``, or ``None`` when it is not an RGB colour (a theme or preset colour: see
+    /// ``theme_color``). Assigning an ``RGBColor`` makes it one.
     #[getter]
     fn rgb(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let Some(oxoffice_pptx::ColorChoice::Srgb { value, .. }) = self.color(py)? else {
@@ -1341,6 +1350,8 @@ impl PyColorFormat {
         self.write_color(py, Some(color))
     }
 
+    /// The kind of colour, as an ``MSO_COLOR_TYPE`` member (``RGB``, ``SCHEME``, ``PRESET``, ``SYSTEM``), or ``None``
+    /// when there is no colour.
     #[getter(r#type)]
     fn color_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.color(py)?
@@ -1356,6 +1367,9 @@ impl PyColorFormat {
             .transpose()
     }
 
+    /// The theme slot of a theme colour, as an ``MSO_THEME_COLOR`` member; ``NOT_THEME_COLOR`` for another kind of
+    /// colour. Raises ``AttributeError`` when there is no colour yet, and ``NotImplementedError`` for a scheme token
+    /// it cannot project. Assign a member (or its name) to make it a theme colour.
     #[getter]
     fn theme_color(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let color = self.color(py)?.ok_or_else(|| {
@@ -1450,6 +1464,9 @@ impl PyColorFormat {
         self.write_color(py, Some(color))
     }
 
+    /// The lightening (positive) or darkening (negative) applied to the colour, from -1.0 to 1.0, ``0.0`` for none,
+    /// ``None`` when there is no colour. Assign a number in that range, else ``ValueError``; a colour it cannot model
+    /// raises.
     #[getter]
     fn brightness(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         let Some(color) = self.color(py)? else {
@@ -1524,8 +1541,7 @@ impl PyColorFormat {
     }
 }
 
-/// A live view of the outline of one shape, picture, or connector, or of one
-/// table cell border.
+/// A live view of the outline of one shape, picture, or connector, or of one table cell border.
 #[pyclass(name = "LineFormat")]
 pub struct PyLineFormat {
     presentation: Py<PyPresentation>,
@@ -1561,7 +1577,7 @@ impl PyLineFormat {
 
 #[pymethods]
 impl PyLineFormat {
-    /// Returns the line colour. Setting its `rgb` makes the line fill solid.
+    /// Returns the line colour. Setting its ``rgb`` makes the line fill solid.
     #[getter]
     fn color(&self, py: Python<'_>) -> PyResult<Py<PyColorFormat>> {
         self.validate(py)?;
@@ -1578,6 +1594,7 @@ impl PyLineFormat {
         )
     }
 
+    /// The ``FillFormat`` of the outline.
     #[getter]
     fn fill(&self, py: Python<'_>) -> PyResult<Py<PyFillFormat>> {
         self.validate(py)?;
@@ -1591,6 +1608,8 @@ impl PyLineFormat {
         )
     }
 
+    /// The width of the outline as a ``Length`` (EMU; ``.pt``), ``0`` when not set. Assign an ``int`` (EMU), a
+    /// ``Length`` or ``None`` (zero), within the range PowerPoint takes, else ``ValueError``.
     #[getter]
     fn width(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.validate(py)?;
@@ -1616,7 +1635,7 @@ impl PyLineFormat {
         write_line(py, &mut presentation, &self.path, self.target, line)
     }
 
-    /// Returns the preset dash, or `None` without one or with a custom dash.
+    /// Returns the preset dash, or ``None`` without one or with a custom dash.
     #[getter]
     fn dash_style(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.validate(py)?;
@@ -1630,7 +1649,7 @@ impl PyLineFormat {
             .transpose()
     }
 
-    /// Writes `a:prstDash`. `None` removes a preset or custom dash.
+    /// Writes ``a:prstDash``. ``None`` removes a preset or custom dash.
     #[setter]
     fn set_dash_style(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         self.validate(py)?;
@@ -1657,13 +1676,13 @@ impl PyLineFormat {
         )
     }
 
-    /// Returns the `a:headEnd`, the end at the first point of the line.
+    /// Returns the ``a:headEnd``, the end at the first point of the line.
     #[getter]
     fn head_end(&self, py: Python<'_>) -> PyResult<Py<PyLineEndFormat>> {
         self.line_end(py, false)
     }
 
-    /// Returns the `a:tailEnd`, the end at the last point of the line.
+    /// Returns the ``a:tailEnd``, the end at the last point of the line.
     #[getter]
     fn tail_end(&self, py: Python<'_>) -> PyResult<Py<PyLineEndFormat>> {
         self.line_end(py, true)
@@ -1685,11 +1704,10 @@ impl PyLineFormat {
     }
 }
 
-/// A live view of one end of a line, its `a:headEnd` or `a:tailEnd`.
+/// A live view of one end of a line, its ``a:headEnd`` or ``a:tailEnd``.
 ///
-/// Each property is `None` when its attribute is absent. Assigning `None`
-/// removes the attribute, and an end left with no attribute is removed. An
-/// `a:ln` left empty is kept, as python-pptx keeps it.
+/// Each property is ``None`` when its attribute is absent. Assigning ``None`` removes the attribute, and an end left
+/// with no attribute is removed. An ``a:ln`` left empty is kept, as python-pptx keeps it.
 #[pyclass(name = "LineEndFormat")]
 pub struct PyLineEndFormat {
     presentation: Py<PyPresentation>,
@@ -1751,6 +1769,8 @@ impl PyLineEndFormat {
 
 #[pymethods]
 impl PyLineEndFormat {
+    /// The shape of the arrowhead, as an ``MSO_ARROWHEAD_STYLE`` member, or ``None`` when not set. Assign a member or
+    /// ``None``; ``NONE`` writes ``type="none"``, as PowerPoint scripting does.
     #[getter(r#type)]
     fn end_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.end(py)?
@@ -1759,13 +1779,14 @@ impl PyLineEndFormat {
             .transpose()
     }
 
-    /// Writes `type`. `NONE` writes `type="none"`, as PowerPoint scripting does.
     #[setter(r#type)]
     fn set_end_type(&self, py: Python<'_>, value: Option<i32>) -> PyResult<()> {
         let kind = value.map(end_type_from_value).transpose()?;
         self.update(py, kind.is_some(), |end| end.kind = kind)
     }
 
+    /// The width of the arrowhead, as an ``MSO_ARROWHEAD_WIDTH`` member (``NARROW``, ``MEDIUM``, ``WIDE``), or
+    /// ``None`` when not set. Assign a member or ``None``.
     #[getter]
     fn width(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.end(py)?
@@ -1782,6 +1803,8 @@ impl PyLineEndFormat {
         self.update(py, size.is_some(), |end| end.width = size)
     }
 
+    /// The length of the arrowhead, as an ``MSO_ARROWHEAD_LENGTH`` member (``SHORT``, ``MEDIUM``, ``LONG``), or
+    /// ``None`` when not set. Assign a member or ``None``.
     #[getter]
     fn length(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.end(py)?
@@ -1916,13 +1939,11 @@ fn check_shadow_length(name: &str, value: i64) -> PyResult<i64> {
 
 /// A live view of the shadow of one shape, picture, connector, or group.
 ///
-/// `inherit` is python-pptx's: whether the shape has no `a:effectLst` of
-/// its own and so takes its theme effect. The other properties read and
-/// write the shape's own `a:outerShdw`. They read `None` when the shape has
-/// none, and a property the element omits reads as its schema default.
-/// Setting one on a shape without an outer shadow first adds PowerPoint's
-/// Offset Diagonal Bottom Right shadow, preset black at 40% opacity with a
-/// 4 pt blur, 3 pt away at 45 degrees.
+/// ``inherit`` is python-pptx's: whether the shape has no ``a:effectLst`` of its own and so takes its theme effect.
+/// The other properties read and write the shape's own ``a:outerShdw``. They read ``None`` when the shape has none,
+/// and a property the element omits reads as its schema default. Setting one on a shape without an outer shadow first
+/// adds PowerPoint's Offset Diagonal Bottom Right shadow, preset black at 40% opacity with a 4 pt blur, 3 pt away at
+/// 45 degrees.
 #[pyclass(name = "ShadowFormat")]
 pub struct PyShadowFormat {
     presentation: Py<PyPresentation>,
@@ -1975,9 +1996,8 @@ impl PyShadowFormat {
 impl PyShadowFormat {
     /// Whether the shape takes its effects from the theme.
     ///
-    /// Setting `True` removes the shape's `a:effectLst`, and with it every
-    /// effect of its own. Setting `False` adds an empty one when absent, so
-    /// no effect shows, as python-pptx does.
+    /// Setting ``True`` removes the shape's ``a:effectLst``, and with it every effect of its own. Setting ``False``
+    /// adds an empty one when absent, so no effect shows, as python-pptx does.
     #[getter]
     fn inherit(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |effects| effects.is_none())
@@ -1995,10 +2015,9 @@ impl PyShadowFormat {
 
     /// Whether the shape has an outer shadow of its own.
     ///
-    /// A theme shadow reached through `inherit` is not reported. Setting
-    /// `False` removes the outer shadow and keeps the effect list, so the
-    /// theme shadow does not return either. On a shape without an outer
-    /// shadow of its own it changes nothing.
+    /// A theme shadow reached through ``inherit`` is not reported. Setting ``False`` removes the outer shadow and
+    /// keeps the effect list, so the theme shadow does not return either. On a shape without an outer shadow of its
+    /// own it changes nothing.
     #[getter]
     fn visible(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.read_shadow(py, |_| ())?.is_some())
@@ -2018,6 +2037,7 @@ impl PyShadowFormat {
         self.write(py, Some(effects))
     }
 
+    /// The ``ColorFormat`` of the shadow.
     #[getter]
     fn color(&self, py: Python<'_>) -> PyResult<Py<PyColorFormat>> {
         self.read(py, |_| ())?;
@@ -2033,8 +2053,8 @@ impl PyShadowFormat {
 
     /// The shadow opacity from 0.0, transparent, to 1.0, opaque.
     ///
-    /// A colour oxoffice does not model, `a:scrgbClr` or `a:hslClr`, reads
-    /// `None` and refuses a new opacity until `color.rgb` replaces it.
+    /// A colour oxoffice does not model, ``a:scrgbClr`` or ``a:hslClr``, reads ``None`` and refuses a new opacity
+    /// until ``color.rgb`` replaces it.
     #[getter]
     fn alpha(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         let alpha = self.read_shadow(py, |shadow| {
@@ -2092,6 +2112,8 @@ impl PyShadowFormat {
         })
     }
 
+    /// The blur radius of the shadow, as a ``Length`` (EMU; ``.pt``), ``0`` when not set. Assign an ``int`` (EMU) or
+    /// a ``Length``.
     #[getter]
     fn blur_radius(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let blur = self.read_shadow(py, |shadow| shadow.blur_radius.unwrap_or(0))?;
@@ -2106,6 +2128,8 @@ impl PyShadowFormat {
         self.edit(py, |shadow| shadow.blur_radius = Some(value))
     }
 
+    /// How far the shadow is from the shape, as a ``Length`` (EMU; ``.pt``), ``0`` when not set. Assign an ``int``
+    /// (EMU) or a ``Length``.
     #[getter]
     fn distance(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let distance = self.read_shadow(py, |shadow| shadow.distance.unwrap_or(0))?;
@@ -2119,8 +2143,8 @@ impl PyShadowFormat {
         self.edit(py, |shadow| shadow.distance = Some(value))
     }
 
-    /// The direction the shadow is cast in, in degrees clockwise from the
-    /// positive x axis, normalized to `0.0 <= direction < 360.0`.
+    /// The direction the shadow is cast in, in degrees clockwise from the positive x axis, normalized to ``0.0 <=
+    /// direction < 360.0``.
     #[getter]
     fn direction(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         self.read_shadow(py, |shadow| {
@@ -2142,8 +2166,8 @@ impl PyShadowFormat {
         self.edit(py, |shadow| shadow.direction = Some(angle))
     }
 
-    /// The `ST_RectAlignment` token the shadow is anchored at: `tl`, `t`,
-    /// `tr`, `l`, `ctr`, `r`, `bl`, `b`, or `br`.
+    /// The ``ST_RectAlignment`` token the shadow is anchored at: ``tl``, ``t``, ``tr``, ``l``, ``ctr``, ``r``,
+    /// ``bl``, ``b``, or ``br``.
     #[getter]
     fn align(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
         self.read_shadow(py, |shadow| {
@@ -2164,6 +2188,7 @@ impl PyShadowFormat {
         self.edit(py, |shadow| shadow.alignment = Some(alignment))
     }
 
+    /// Whether the shadow turns with the shape; ``True`` when not set. Assign a ``bool``.
     #[getter]
     fn rotate_with_shape(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.read_shadow(py, |shadow| shadow.rotate_with_shape.unwrap_or(true))

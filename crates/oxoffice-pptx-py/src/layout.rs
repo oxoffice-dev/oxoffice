@@ -15,6 +15,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// A rectangle on the slide, with ``x``, ``y``, ``width`` and ``height`` in points.
 #[pyclass(name = "BoundingBox", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct PyBoundingBox {
@@ -28,6 +29,7 @@ pub struct PyBoundingBox {
     pub height: f64,
 }
 
+/// One laid-out line of text: its paragraph, text, ``BoundingBox``, baseline and font size, in points.
 #[pyclass(name = "TextLineLayout", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq)]
 pub struct PyTextLineLayout {
@@ -71,6 +73,8 @@ impl PyTextLineLayout {
     }
 }
 
+/// The measured layout of one text frame: frame and usable boxes, font scale, height, overflow flag and the laid-out
+/// ``TextLineLayout`` lines.
 #[pyclass(name = "TextFrameLayout", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq)]
 pub struct PyTextFrameLayout {
@@ -165,7 +169,8 @@ impl PyTextFrameLayout {
         self.name.as_deref()
     }
 
-    /// The autofit mode in effect after placeholder inheritance: ``"none"``, ``"normal"`` (shrink text) or ``"shape"`` (resize shape).
+    /// The autofit mode in effect after placeholder inheritance: ``"none"``, ``"normal"`` (shrink text) or
+    /// ``"shape"`` (resize shape).
     #[getter]
     fn autofit(&self) -> &'static str {
         self.autofit
@@ -177,7 +182,8 @@ impl PyTextFrameLayout {
         self.frame
     }
 
-    /// The text rectangle minus insets and scaled by ``width_factor``, where lines wrap, as a ``BoundingBox`` in points.
+    /// The text rectangle minus insets and scaled by ``width_factor``, where lines wrap, as a ``BoundingBox`` in
+    /// points.
     #[getter]
     fn usable(&self) -> PyBoundingBox {
         self.usable
@@ -301,6 +307,8 @@ impl PyAutofitUpdate {
     }
 }
 
+/// The result of refreshing the stored autofit scales: one ``AutofitUpdate`` per frame, the diagnostics and whether
+/// the file changed.
 #[pyclass(name = "AutofitRefreshResult", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq)]
 pub struct PyAutofitRefreshResult {
@@ -378,12 +386,15 @@ pub struct PyFitFrameReport {
     measured_font_scale: Option<f64>,
     /// The line spacing reduction in force (a fraction), or ``None`` when the text was not measured.
     current_line_spacing_reduction: Option<f64>,
-    /// The ``FitTrial`` with every font size rounded to whole points at the needed scale, as an editor that writes sizes would lay it out; ``None`` when no scale is needed.
+    /// The ``FitTrial`` with every font size rounded to whole points at the needed scale, as an editor that writes
+    /// sizes would lay it out; ``None`` when no scale is needed.
     quantized_trial: Option<PyFitTrial>,
-    /// The ``FitTrial`` as the renderer draws the needed scale once stored in the file (fractional sizes); ``None`` when no scale is needed.
+    /// The ``FitTrial`` as the renderer draws the needed scale once stored in the file (fractional sizes); ``None``
+    /// when no scale is needed.
     persisted_trial: Option<PyFitTrial>,
 }
 
+/// The result of a text fit check: one ``FitFrameReport`` per text frame, and the diagnostics.
 #[pyclass(name = "FitReport", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq)]
 pub struct PyFitReport {
