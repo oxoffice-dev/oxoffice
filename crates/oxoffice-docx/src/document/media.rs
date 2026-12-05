@@ -1371,7 +1371,7 @@ fn add_svg_blip(xml: &str, rel_id: &str, svg: &str) -> String {
 /// `xml` without the `svgBlip` extension of relationship `svg`, and without
 /// the extension list it leaves empty.
 fn drop_svg_blip(xml: &str, svg: &str) -> String {
-    use oxoffice_core::xml_element::{element_span, find_element};
+    use oxoffice_core::xml_element::element_span;
     let needle = format!("embed=\"{svg}\"");
     let mut output = xml.to_owned();
     while let Some(at) = output
@@ -1391,10 +1391,17 @@ fn drop_svg_blip(xml: &str, svg: &str) -> String {
         };
         let range = ext.range();
         output.replace_range(ext_start + range.start..ext_start + range.end, "");
-        if let Ok(Some(list)) = find_element(&output, "a:extLst")
-            && output[list.content.clone()].trim().is_empty()
+        // The list that held the extension, not the first one of the part
+        // (Word writes one in `wp:docPr` before every picture).
+        if let Some(list_start) = output[..ext_start].rfind("<a:extLst")
+            && let Ok(list) = element_span(&output[list_start..])
+            && list.name == "a:extLst"
+            && output[list_start + list.content.start..list_start + list.content.end]
+                .trim()
+                .is_empty()
         {
-            output.replace_range(list.range(), "");
+            let range = list.range();
+            output.replace_range(list_start + range.start..list_start + range.end, "");
         }
     }
     output

@@ -2909,6 +2909,42 @@ fn replacing_an_svg_picture_writes_a_new_pair_or_drops_the_svg() {
     }
 }
 
+/// Word 365 writes an extension list in `wp:docPr` before every picture: the
+/// blip's own emptied list goes, the one of `wp:docPr` stays.
+#[test]
+fn dropping_an_svg_leaves_the_extension_list_of_the_drawing_properties() {
+    let mut doc = Document::new();
+    doc.add_picture(
+        SVG,
+        "a.svg",
+        Length::emu(2 * EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    let at = body.find("r:embed=\"").unwrap() + 9;
+    let rel = body[at..body[at..].find('"').unwrap() + at].to_string();
+    let creation = "<a:extLst><a:ext uri=\"{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}\"><a16:creationId xmlns:a16=\"http://schemas.microsoft.com/office/drawing/2014/main\" id=\"{00000000-0000-0000-0000-000000000001}\"/></a:ext></a:extLst>";
+    let start = body.find("<wp:docPr").unwrap();
+    let tag_end = start + body[start..].find("/>").unwrap();
+    let with_creation = format!(
+        "{}>{creation}</wp:docPr>{}",
+        &body[..tag_end],
+        &body[tag_end + 2..]
+    );
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    package.set_part("/word/document.xml", with_creation.into_bytes());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    let mut doc = Document::from_bytes(&bytes.into_inner()).unwrap();
+    doc.replace_image(&rel, &png(4, 4, 90)).unwrap();
+    let mut doc = reopen(&mut doc);
+    let body = saved_part(&mut doc, "/word/document.xml");
+    assert!(!body.contains("svgBlip"), "{body}");
+    assert_eq!(body.matches("extLst").count(), 2, "{body}");
+    assert!(body.contains("creationId"), "{body}");
+}
+
 /// An SVG embedded before its size is known (`embed_image`, then a run's
 /// `add_picture`) takes its PNG fallback from the size it is shown at: 192 dpi
 /// of 2 x 1 in.
