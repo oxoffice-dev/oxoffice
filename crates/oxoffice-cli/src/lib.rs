@@ -18,6 +18,20 @@ use clap::{Args, Parser, Subcommand};
 /// the build script.
 pub const LIMITATIONS_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/limitations.json"));
 
+/// The schema-1 JSON of an API search (`oxoffice <format> api WORD... --all
+/// --json`), for `oxoffice.<format>.api()`. `format` is `docx`, `pptx` or
+/// `xlsx`; any other value is `None`.
+pub fn api_search_json(format: &str, words: &[String]) -> Option<String> {
+    let index = match format {
+        "docx" => oxoffice_docx_cli::API_INDEX,
+        "pptx" => oxoffice_pptx_cli::API_INDEX,
+        "xlsx" => oxoffice_xlsx_cli::API_INDEX,
+        _ => return None,
+    };
+    let found = oxoffice_cli_support::api::search(index, format, words);
+    Some(found.to_json(true).to_string())
+}
+
 #[derive(Parser)]
 #[command(
     name = "oxoffice",

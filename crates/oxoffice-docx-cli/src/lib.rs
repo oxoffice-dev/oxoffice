@@ -10,6 +10,10 @@ use clap::{Args, Parser, Subcommand};
 mod bibliography;
 mod commands;
 
+/// The index `oxoffice docx api` searches: a JSON array of the public names of
+/// `oxoffice.docx`, built from the Python stubs by `scripts/gen_api_index.py`.
+pub const API_INDEX: &str = include_str!("../api-index.json");
+
 #[derive(Parser)]
 #[command(version, about = "CLI tool for DOCX files")]
 pub struct Cli {
@@ -91,6 +95,19 @@ enum FontCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Search the Python API: the public names that match all the words, in the name first, then the
+    /// docstring. A class name alone lists its members
+    Api {
+        /// Words to match, in any order (`comment`, `bookmark range`, `Paragraph`)
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// Print every match, not the first few
+        #[arg(long)]
+        all: bool,
+        /// Output the matches as schema-1 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Sign current package content with a local PKCS#8 key and X.509 certificate
     Sign {
         file: PathBuf,
@@ -881,6 +898,10 @@ enum TocCommand {
 /// Run one parsed command. Errors are printed to standard error and end
 /// the process with the documented exit status.
 pub fn run(cli: Cli) {
+    if let Command::Api { words, all, json } = &cli.command {
+        oxoffice_cli_support::api::run(API_INDEX, "docx", words, *all, *json);
+        return;
+    }
     let signing_command = matches!(&cli.command, Command::Sign { .. });
     if let Command::VerifySignatures { file, json } = &cli.command {
         let result = commands::verify_signatures(file, *json);
@@ -925,6 +946,7 @@ pub fn run(cli: Cli) {
 
     let result = match cli.command {
         Command::VerifySignatures { .. } => unreachable!("verification is dispatched above"),
+        Command::Api { .. } => unreachable!("the API search is dispatched above"),
         Command::Sign {
             file,
             key,
