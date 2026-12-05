@@ -124,6 +124,7 @@ impl PyStoryParagraph {
             story: story_snapshot(paragraph.location.story()),
             index_path: paragraph.location.index_path().to_vec(),
             style: paragraph.style,
+            style_name: None,
             text: paragraph.text,
         }
     }
@@ -158,6 +159,13 @@ impl PyStoryParagraph {
     #[getter]
     fn style(&self) -> Option<&str> {
         self.style.as_deref()
+    }
+
+    /// The display name of the paragraph's style, `None` when it has none or
+    /// the style has no name.
+    #[getter]
+    fn style_name(&self) -> Option<&str> {
+        self.style_name.as_deref()
     }
 
     #[getter]

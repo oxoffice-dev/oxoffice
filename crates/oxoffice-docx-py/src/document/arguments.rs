@@ -37,11 +37,11 @@ pub(super) fn open_document_input(
     py: Python<'_>,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<oxoffice_docx::Document> {
-    if let Ok(path) = value.extract::<PathBuf>() {
-        return oxoffice_docx::Document::open(path).map_err(|error| docx_to_pyerr(py, error));
+    match oxoffice_py_support::file_input(value, "Document")? {
+        oxoffice_py_support::FileInput::Path(path) => oxoffice_docx::Document::open(path),
+        oxoffice_py_support::FileInput::Bytes(bytes) => oxoffice_docx::Document::from_bytes(&bytes),
     }
-    oxoffice_docx::Document::from_bytes(&binary_stream_bytes(value, true)?)
-        .map_err(|error| docx_to_pyerr(py, error))
+    .map_err(|error| docx_to_pyerr(py, error))
 }
 
 pub(super) fn checked_heading_level(value: &Bound<'_, PyAny>) -> PyResult<i64> {

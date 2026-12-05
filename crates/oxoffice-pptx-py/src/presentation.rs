@@ -231,6 +231,20 @@ pub struct PyValidationIssue {
     pub message: String,
 }
 
+#[pymethods]
+impl PyValidationIssue {
+    fn __str__(&self) -> String {
+        self.message.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ValidationIssue(kind={:?}, message={:?})",
+            self.kind, self.message
+        )
+    }
+}
+
 impl From<&oxoffice_pptx::ValidationIssue> for PyValidationIssue {
     fn from(issue: &oxoffice_pptx::ValidationIssue) -> Self {
         let kind = issue.kind();
@@ -1003,15 +1017,29 @@ impl PyPresentation {
 impl PyPresentation {
     #[new]
     #[pyo3(signature = (path = None))]
-    fn new(path: Option<PathBuf>, py: Python<'_>) -> PyResult<Self> {
+    fn new(path: Option<&Bound<'_, PyAny>>, py: Python<'_>) -> PyResult<Self> {
         match path {
-            Some(path) => oxoffice_pptx::Presentation::open(path)
-                .map_err(|error| pptx_to_pyerr(py, error))
-                .and_then(Self::from_presentation_owned),
+            Some(path) => match oxoffice_py_support::file_input(path, "Presentation")? {
+                oxoffice_py_support::FileInput::Path(path) => {
+                    oxoffice_pptx::Presentation::open(path)
+                }
+                oxoffice_py_support::FileInput::Bytes(bytes) => {
+                    oxoffice_pptx::Presentation::from_bytes(&bytes)
+                }
+            }
+            .map_err(|error| pptx_to_pyerr(py, error))
+            .and_then(Self::from_presentation_owned),
             None => oxoffice_pptx::Presentation::new()
                 .map_err(|error| pptx_to_pyerr(py, error))
                 .and_then(Self::from_presentation_owned),
         }
+    }
+
+    /// Opens the presentation at `path` (or from a binary stream), as
+    /// `Presentation(path)` does.
+    #[staticmethod]
+    fn open(path: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<Self> {
+        Self::new(Some(path), py)
     }
 
     /// Opens the password-protected presentation at `path`.

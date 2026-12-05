@@ -10,6 +10,23 @@ pub struct PyHtmlDiagnostic {
     pub message: String,
 }
 
+#[pymethods]
+impl PyHtmlDiagnostic {
+    fn __str__(&self) -> String {
+        match &self.property {
+            Some(property) => format!("{} ({}): {}", self.location, property, self.message),
+            None => format!("{}: {}", self.location, self.message),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "HtmlDiagnostic(location={:?}, property={:?}, message={:?})",
+            self.location, self.property, self.message
+        )
+    }
+}
+
 pub(super) fn html_diagnostics<'py>(
     py: Python<'py>,
     diagnostics: Vec<oxoffice_docx::HtmlDiagnostic>,
@@ -57,12 +74,46 @@ pub struct PyOdtDiagnostic {
     pub message: String,
 }
 
+#[pymethods]
+impl PyOdtDiagnostic {
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.path, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "OdtDiagnostic(path={:?}, message={:?})",
+            self.path, self.message
+        )
+    }
+}
+
 #[pyclass(name = "RtfDiagnostic", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyRtfDiagnostic {
     pub offset: usize,
     pub destination: Option<String>,
     pub message: String,
+}
+
+#[pymethods]
+impl PyRtfDiagnostic {
+    fn __str__(&self) -> String {
+        match &self.destination {
+            Some(destination) => format!(
+                "offset {} in {}: {}",
+                self.offset, destination, self.message
+            ),
+            None => format!("offset {}: {}", self.offset, self.message),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtfDiagnostic(offset={:?}, destination={:?}, message={:?})",
+            self.offset, self.destination, self.message
+        )
+    }
 }
 
 #[pyclass(name = "EpubDiagnostic", frozen, get_all, eq, skip_from_py_object)]
@@ -72,10 +123,35 @@ pub struct PyEpubDiagnostic {
     pub message: String,
 }
 
+#[pymethods]
+impl PyEpubDiagnostic {
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.path, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "EpubDiagnostic(path={:?}, message={:?})",
+            self.path, self.message
+        )
+    }
+}
+
 #[pyclass(name = "TextDiagnostic", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyTextDiagnostic {
     pub message: String,
+}
+
+#[pymethods]
+impl PyTextDiagnostic {
+    fn __str__(&self) -> String {
+        self.message.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("TextDiagnostic(message={:?})", self.message)
+    }
 }
 
 #[pyclass(name = "ValidationFinding", frozen, get_all, eq, skip_from_py_object)]
@@ -83,6 +159,20 @@ pub struct PyTextDiagnostic {
 pub struct PyValidationFinding {
     pub severity: String,
     pub message: String,
+}
+
+#[pymethods]
+impl PyValidationFinding {
+    fn __str__(&self) -> String {
+        format!("{}: {}", self.severity, self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ValidationFinding(severity={:?}, message={:?})",
+            self.severity, self.message
+        )
+    }
 }
 #[pymethods]
 impl PyOdtExportResult {
@@ -184,6 +274,36 @@ impl From<oxoffice_docx::ValidationReport> for PyValidationReport {
 }
 #[pymethods]
 impl PyValidationReport {
+    /// `valid` or `invalid`, then one line for each finding.
+    fn __str__(&self) -> String {
+        let verdict = if self.is_valid() { "valid" } else { "invalid" };
+        let mut text = verdict.to_owned();
+        if !self.findings.is_empty() {
+            text.push_str(&format!(", {} finding(s):", self.findings.len()));
+            for finding in &self.findings {
+                text.push_str(&format!("\n  {}: {}", finding.severity, finding.message));
+            }
+        }
+        text
+    }
+
+    fn __repr__(&self) -> String {
+        let findings: Vec<String> = self
+            .findings
+            .iter()
+            .map(|finding| {
+                format!(
+                    "ValidationFinding(severity={:?}, message={:?})",
+                    finding.severity, finding.message
+                )
+            })
+            .collect();
+        format!(
+            "ValidationReport(is_valid={}, findings=({}))",
+            if self.is_valid() { "True" } else { "False" },
+            findings.join(", ")
+        )
+    }
     #[getter]
     fn findings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.findings.iter().cloned())

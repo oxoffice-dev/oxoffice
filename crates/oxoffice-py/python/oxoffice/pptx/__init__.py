@@ -24,6 +24,14 @@ class XmlError(PptxError, ValueError):
     """
 
 
+class ShapeKindError(AttributeError, ValueError):
+    """A property that belongs to one kind of shape was read on another.
+
+    An ``AttributeError``, so that ``getattr(shape, "image", None)`` works as in
+    python-pptx, and still a ``ValueError``, as this library raised before.
+    """
+
+
 class StaleElementError(PptxError):
     """A held content handle was invalidated by structural mutation."""
 
@@ -94,6 +102,7 @@ __all__ = [
     "RGBColor",
     "ReplacementCountError",
     "PptxError",
+    "ShapeKindError",
     "StaleElementError",
     "TextFrameLayout",
     "TextLineLayout",
