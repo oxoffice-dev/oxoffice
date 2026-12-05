@@ -801,9 +801,9 @@ pub fn replace(
             value,
             expect,
         }],
-        (None, Some(map)) if expect.is_none() => {
-            parse_replacement_map(&std::fs::read_to_string(map)?)?
-        }
+        (None, Some(map)) if expect.is_none() => parse_replacement_map(
+            &std::fs::read_to_string(map).map_err(oxoffice_cli_support::io_at(map))?,
+        )?,
         _ => return Err("give -p and -v, or --map without --expect".into()),
     };
     let refs = pairs
@@ -813,8 +813,12 @@ pub fn replace(
     let mut presentation = open_presentation(file)?;
     let counts = presentation.try_replace_all_expected(&refs)?.map_err(|m| {
         format!(
-            "pair {}: expected {} replacement(s) of \"{}\", found {}, nothing written",
-            m.index, m.expected, m.placeholder, m.found
+            "pair {}: expected {} replacement(s) of \"{}\", found {}{}, nothing written",
+            m.index,
+            m.expected,
+            m.placeholder,
+            m.found,
+            m.near_miss_note()
         )
     })?;
     for (index, (pair, count)) in pairs.iter().zip(&counts).enumerate() {
@@ -2544,10 +2548,13 @@ fn font_setting(value: Option<&str>) -> Result<Option<Option<bool>>> {
 fn read_font_file(path: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     const LIMIT: usize = 64 * 1024 * 1024;
-    if !std::fs::metadata(path)?.is_file() {
+    if !std::fs::metadata(path)
+        .map_err(oxoffice_cli_support::io_at(path))?
+        .is_file()
+    {
         return Err("font input must be a local regular file".into());
     }
-    let mut file = std::fs::File::open(path)?;
+    let mut file = std::fs::File::open(path).map_err(oxoffice_cli_support::io_at(path))?;
     if !file.metadata()?.is_file() {
         return Err("font input must be a local regular file".into());
     }
@@ -2714,7 +2721,8 @@ fn signing_material_file(path: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     const LIMIT: u64 = 1024 * 1024;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    std::fs::File::open(path)
+        .map_err(oxoffice_cli_support::io_at(path))?
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.is_empty() || bytes.len() as u64 > LIMIT {

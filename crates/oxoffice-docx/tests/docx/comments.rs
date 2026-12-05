@@ -2166,3 +2166,96 @@ fn a_reference_run_with_root_attributes_travels_whole_in_place() {
         );
     }
 }
+
+/// The main part of `doc` as saved, for a check of what its markup holds.
+fn main_part(doc: &mut Document) -> String {
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let part = package.main_document_part().unwrap();
+    String::from_utf8(package.get_part(&part).unwrap().to_vec()).unwrap()
+}
+
+#[test]
+fn removing_or_moving_a_comment_removes_the_google_control_it_left_empty() {
+    // Google Docs saves the start of a comment range alone in an inline
+    // content control tagged `goog_rdk_N`. The control goes with the mark
+    // when it held nothing else (removed, or moved to another text); one that
+    // held more, and one that was empty before, stay.
+    let control = |tag: &str, inside: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:id w:val="{}"/><w:tag w:val="{tag}"/></w:sdtPr><w:sdtContent>{inside}</w:sdtContent></w:sdt>"#,
+            tag.len() * 7919
+        )
+    };
+    for (moves, case, tag, extra, controls_left, other_comment) in [
+        (false, "alone", "goog_rdk_0", "", 1, false),
+        (false, "alone, among others", "goog_rdk_0", "", 1, true),
+        (
+            false,
+            "with a run",
+            "goog_rdk_1",
+            "<w:r><w:t>kept</w:t></w:r>",
+            2,
+            true,
+        ),
+        (false, "not Google's", "other", "", 2, true),
+        (true, "moved", "goog_rdk_0", "", 1, false),
+    ] {
+        let mut doc = Document::new();
+        let mut paragraph = doc.add_paragraph("");
+        paragraph.add_run("one two");
+        paragraph.add_run(" three");
+        if other_comment {
+            doc.add_comment(run_range(0, 1, 0, 2), "Ben", None, "stays")
+                .unwrap();
+        }
+        let id = doc
+            .add_comment(run_range(0, 0, 0, 1), "Ada", None, "remark")
+            .unwrap();
+        let mark = format!(r#"<w:commentRangeStart w:id="{id}"/>"#);
+        let xml = main_part(&mut doc);
+        assert!(xml.contains(&mark), "{case}");
+        // The control around the mark, and a control that was empty before.
+        let xml = xml
+            .replace(&mark, &control(tag, &format!("{mark}{extra}")))
+            .replace(
+                "<w:body>",
+                &format!("<w:body><w:p>{}</w:p>", control("goog_rdk_9", "")),
+            );
+        let mut doc = Document::from_bytes(&crate::support::with_main_part(
+            doc.to_bytes().unwrap(),
+            &xml,
+        ))
+        .unwrap();
+        let id = doc
+            .comments()
+            .iter()
+            .find(|comment| comment.author() == Some("Ada"))
+            .unwrap()
+            .id();
+        if moves {
+            doc.move_comment_to_text(id, "three", 0).unwrap();
+        } else {
+            assert!(doc.remove_comment(id).unwrap(), "{case}");
+        }
+        let xml = main_part(&mut doc);
+        assert_eq!(
+            xml.matches("<w:commentRangeStart").count(),
+            usize::from(other_comment || moves),
+            "{case}"
+        );
+        assert_eq!(xml.matches("<w:sdt>").count(), controls_left, "{case}");
+        assert!(
+            xml.contains("goog_rdk_9"),
+            "{case}: the empty control stays"
+        );
+        // A save and a reopen leave the document as the edit did. (A control
+        // nested in another control Google left is not handled: only the
+        // control that holds the mark directly is removed.)
+        let mut reopened = crate::support::reopen(&mut doc);
+        assert_eq!(
+            main_part(&mut reopened).matches("<w:sdt>").count(),
+            controls_left,
+            "{case}: after a reopen"
+        );
+    }
+}

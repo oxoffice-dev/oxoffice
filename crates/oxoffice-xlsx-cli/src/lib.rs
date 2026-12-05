@@ -1473,7 +1473,8 @@ fn sheet_edit(
 
 fn edit_workbook(file: &Path, map: &Path, output: &Output) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
-    let edits = edit::parse(&std::fs::read_to_string(map)?)?;
+    let edits =
+        edit::parse(&std::fs::read_to_string(map).map_err(oxoffice_cli_support::io_at(map))?)?;
     let mut workbook = crate::open_workbook(file)?;
     // The map is one call: the formulas are calculated once, at its end.
     workbook.set_calculation(Calculation::Manual)?;
@@ -1539,7 +1540,7 @@ fn import_csv(
     output: &Output,
 ) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
-    let text = std::fs::read(csv)?;
+    let text = std::fs::read(csv).map_err(oxoffice_cli_support::io_at(csv))?;
     let mut workbook = crate::open_workbook(file)?;
     if output.no_calc {
         workbook.set_calculation(Calculation::Manual)?;

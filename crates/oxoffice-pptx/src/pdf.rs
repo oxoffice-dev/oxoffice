@@ -397,7 +397,7 @@ impl Presentation {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_pdf<P: AsRef<Path>>(path: P, mode: PdfImportMode) -> Result<PdfImportResult> {
         let limits = PdfImportLimits::default();
-        let file = std::fs::File::open(path).map_err(OpcError::from)?;
+        let file = std::fs::File::open(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let length = file.metadata().map_err(OpcError::from)?.len();
         if length > limits.max_input_bytes {
             return Err(import_error(

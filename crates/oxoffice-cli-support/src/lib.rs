@@ -44,6 +44,24 @@ pub enum Error {
     PasswordNotText { name: &'static str },
 }
 
+/// The conversion of an I/O error on `path`, as given, to one whose message
+/// names it (`path: reason`), for `map_err(io_at(path))`. The kind is kept.
+pub fn io_at(path: &Path) -> impl FnOnce(io::Error) -> io::Error {
+    let path = path.to_path_buf();
+    move |error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+/// `error` on writing the output `path`, with `path` in its message unless
+/// it is there already. The kind is kept.
+fn named_output(path: &Path, error: io::Error) -> io::Error {
+    let shown = path.display().to_string();
+    if error.to_string().contains(&shown) {
+        error
+    } else {
+        io::Error::new(error.kind(), format!("{shown}: {error}"))
+    }
+}
+
 /// The environment variable that holds the password of an encrypted input.
 pub const PASSWORD_VAR: &str = "OXOFFICE_PASSWORD";
 /// The environment variable that holds the password of an encrypted output,
@@ -419,10 +437,11 @@ impl StagedOutputSet {
                 ),
             ));
         }
-        let (temp_path, mut file) = create_temp_file(final_path)?;
+        let (temp_path, mut file) =
+            create_temp_file(final_path).map_err(|error| named_output(final_path, error))?;
         if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
             let _ = fs::remove_file(&temp_path);
-            return Err(error);
+            return Err(named_output(final_path, error));
         }
         self.staged.push(StagedOutput {
             final_path: final_path.to_path_buf(),
@@ -438,7 +457,8 @@ impl StagedOutputSet {
                 fs::rename(&staged.temp_path, &staged.final_path)
             } else {
                 publish_staged_output(staged)
-            };
+            }
+            .map_err(|error| named_output(&staged.final_path, error));
             match result {
                 Ok(()) => {
                     published.push(staged.final_path.clone());

@@ -82,7 +82,7 @@ impl Presentation {
 
     /// Opens and converts one ODP path through the bounded default profile.
     pub fn open_odp<P: AsRef<Path>>(path: P) -> Result<OdpReadResult> {
-        let file = std::fs::File::open(path).map_err(OpcError::from)?;
+        let file = std::fs::File::open(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let mut bytes = Vec::new();
         file.take(
             OdpLimits::DEFAULT

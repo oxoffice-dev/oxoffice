@@ -2049,6 +2049,7 @@ impl PyPresentation {
                     &mismatch.placeholder,
                     mismatch.expected,
                     mismatch.found,
+                    &mismatch.near_miss_note(),
                 );
                 if let Err(attribute_error) = error
                     .value(py)
@@ -2202,8 +2203,7 @@ impl PyPresentation {
             source.extract::<Vec<u8>>()?
         } else {
             let path = source.extract::<PathBuf>()?;
-            std::fs::read(path)
-                .map_err(|error| pyo3::exceptions::PyOSError::new_err(error.to_string()))?
+            std::fs::read(&path).map_err(|error| oxoffice_py_support::os_error_at(&path, &error))?
         };
         let package = oxoffice_pptx::OpcPackage::from_reader(std::io::Cursor::new(bytes))
             .map_err(|error| pptx_to_pyerr(py, error.into()))?;
@@ -5244,7 +5244,18 @@ impl PyPresentation {
             .detach(|| candidate.try_replace_text(placeholder, replacement))
             .map_err(|error| pptx_to_pyerr(py, error))?;
         if let Some(expected) = expect.filter(|expected| *expected != count) {
-            return Err(replacement_count_to_pyerr(py, placeholder, expected, count));
+            let note = if count < expected {
+                self.inner.near_miss_note(placeholder, None)
+            } else {
+                String::new()
+            };
+            return Err(replacement_count_to_pyerr(
+                py,
+                placeholder,
+                expected,
+                count,
+                &note,
+            ));
         }
         if count > 0 {
             let survivors = self.replaced_text_owners(&candidate)?;

@@ -208,7 +208,7 @@ const STORED_TABLE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006
 /// checks cover a finite source subset, not full schema validation, and
 /// existing live-model issues are appended after the stored ones.
 pub fn validate_presentation_file<P: AsRef<Path>>(path: P) -> Result<Vec<ValidationIssue>> {
-    let bytes = std::fs::read(path.as_ref()).map_err(OpcError::from)?;
+    let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
     let package = match OpcPackage::from_reader(Cursor::new(&bytes)) {
         Ok(package) => package,
         Err(OpcError::InvalidXmlCharacter {

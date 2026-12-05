@@ -125,7 +125,8 @@ impl Document {
 
     /// Open and convert an ODT package from a path.
     pub fn open_odt<P: AsRef<Path>>(path: P) -> Result<OdtReadResult> {
-        let file = std::fs::File::open(path)?;
+        let file =
+            std::fs::File::open(path.as_ref()).map_err(crate::Error::io_at(path.as_ref()))?;
         let declared = file.metadata()?.len();
         if declared > OdtLimits::DEFAULT.archive.max_total_uncompressed_bytes {
             return Err(odt_error(None, 0, "ODT input exceeds the size limit"));

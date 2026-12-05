@@ -39,7 +39,7 @@ pub(crate) fn open_document<P: AsRef<Path>>(path: P) -> Result<Document> {
 fn open_package(path: &Path) -> Result<oxoffice_opc::OpcPackage> {
     match oxoffice_cli_support::input_password(path)? {
         Some(password) => Ok(oxoffice_opc::OpcPackage::from_encrypted_reader(
-            std::fs::File::open(path)?,
+            std::fs::File::open(path).map_err(oxoffice_cli_support::io_at(path))?,
             &password,
         )?),
         None => Ok(oxoffice_opc::OpcPackage::open(path)?),
@@ -2204,7 +2204,9 @@ pub fn replace(
     ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let pairs = if let Some(map) = input.map {
-        oxoffice_cli_support::parse_replacement_map(&std::fs::read_to_string(map)?)?
+        oxoffice_cli_support::parse_replacement_map(
+            &std::fs::read_to_string(map).map_err(oxoffice_cli_support::io_at(map))?,
+        )?
     } else {
         let (placeholder, value) = input.pair.ok_or("replace requires a pair or --map")?;
         vec![oxoffice_cli_support::ReplacementPair {
@@ -2230,12 +2232,7 @@ pub fn replace(
             oxoffice_docx::TrackedChanges::new(author, date)
         })
         .transpose()?;
-    let mismatch_message = |mismatch: ReplacementCountMismatch| {
-        format!(
-            "pair {}: expected {} replacement(s) of {:?}, found {}",
-            mismatch.index, mismatch.expected, mismatch.placeholder, mismatch.found
-        )
-    };
+    let mismatch_message = |mismatch: ReplacementCountMismatch| mismatch.to_string();
     let mut revision_ids = None;
     let counts = if input.regex {
         match &changes {
@@ -2441,7 +2438,7 @@ pub fn render(
             let RasterOutput::MultiPageTiff(tiff) = output else {
                 return Err("TIFF render did not produce one stream".into());
             };
-            std::fs::create_dir_all(out_dir)?;
+            std::fs::create_dir_all(out_dir).map_err(oxoffice_cli_support::io_at(out_dir))?;
             let tiff_len = tiff.len();
             stage_and_publish(&[(out_path.clone(), tiff)], force)?;
             let pages = selected.iter().map(|page| page + 1).collect::<Vec<_>>();
@@ -2468,7 +2465,7 @@ pub fn render(
                     out_dir.join(format!("{stem}_page{one_based}.{extension}"))
                 })
                 .collect::<Vec<_>>();
-            std::fs::create_dir_all(out_dir)?;
+            std::fs::create_dir_all(out_dir).map_err(oxoffice_cli_support::io_at(out_dir))?;
             ensure_output_paths_allowed(&output_paths, file, force)?;
             let mut staged = StagedOutputSet::with_replace_existing(force);
             let mut rendered = Vec::with_capacity(selected.len());
@@ -2852,7 +2849,7 @@ pub fn fields_update(
 ) -> Result<()> {
     ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    let source_path = std::fs::canonicalize(file)?;
+    let source_path = std::fs::canonicalize(file).map_err(oxoffice_cli_support::io_at(file))?;
     let file_name = source_path
         .file_name()
         .and_then(|name| name.to_str())
@@ -2925,7 +2922,8 @@ fn parse_form_values(path: &Path) -> Result<Vec<(String, Value)>> {
     const MAX_BYTES: u64 = 1024 * 1024;
     const MAX_ASSIGNMENTS: usize = 4096;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    std::fs::File::open(path)
+        .map_err(oxoffice_cli_support::io_at(path))?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BYTES {
@@ -3679,10 +3677,13 @@ fn font_setting(value: Option<&str>) -> Result<Option<Option<bool>>> {
 fn read_font_file(path: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     const LIMIT: usize = 64 * 1024 * 1024;
-    if !std::fs::metadata(path)?.is_file() {
+    if !std::fs::metadata(path)
+        .map_err(oxoffice_cli_support::io_at(path))?
+        .is_file()
+    {
         return Err("font input must be a local regular file".into());
     }
-    let mut file = std::fs::File::open(path)?;
+    let mut file = std::fs::File::open(path).map_err(oxoffice_cli_support::io_at(path))?;
     if !file.metadata()?.is_file() {
         return Err("font input must be a local regular file".into());
     }
@@ -3879,7 +3880,8 @@ fn signing_material_file(path: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     const LIMIT: u64 = 1024 * 1024;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    std::fs::File::open(path)
+        .map_err(oxoffice_cli_support::io_at(path))?
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.is_empty() || bytes.len() as u64 > LIMIT {

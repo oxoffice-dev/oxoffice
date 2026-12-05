@@ -24,6 +24,7 @@ mod adding;
 mod anchors;
 mod bookmarks;
 mod companions;
+mod emptied_controls;
 mod fragments;
 mod moving;
 mod ownership;
@@ -40,6 +41,7 @@ use adding::{
 pub(crate) use anchors::comment_source_markers;
 use anchors::without_comment_marks;
 pub(crate) use bookmarks::validate_bookmark_name;
+pub(crate) use emptied_controls::without_newly_emptied_controls;
 use fragments::only_authored_comment_root_attributes;
 use ownership::comment_part_entries;
 pub(crate) use para_ids::{allocate_durable_id_from_occupied, allocate_para_id_from_occupied};

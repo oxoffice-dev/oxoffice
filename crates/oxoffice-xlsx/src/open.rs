@@ -20,7 +20,7 @@ impl Workbook {
     /// The workbook remembers the file, and [`Workbook::save`] refuses to
     /// replace it unless asked, see [`Workbook::save_with_options`].
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let bytes = std::fs::read(path.as_ref())?;
+        let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let mut workbook = Self::from_bytes(&bytes)?;
         workbook.source = OpenedSource::new(path.as_ref(), &bytes);
         Ok(workbook)
@@ -35,7 +35,7 @@ impl Workbook {
     /// Opens a password-protected workbook (Agile encryption) from a path.
     #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
-        let bytes = std::fs::read(path.as_ref())?;
+        let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let mut workbook = Self::from_encrypted_bytes(&bytes, password)?;
         workbook.source = OpenedSource::new(path.as_ref(), &bytes);
         Ok(workbook)

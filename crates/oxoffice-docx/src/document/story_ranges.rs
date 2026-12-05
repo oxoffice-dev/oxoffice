@@ -495,10 +495,12 @@ impl Document {
                     .map(|span| span.len())
                     .sum::<usize>())
         };
-        let mut updated = xml;
+        let mut updated = xml.clone();
         for span in edits.iter().rev() {
             updated.drain(span.clone());
         }
+        // A control that held nothing but the moved marks goes with them.
+        let updated = crate::comments::without_newly_emptied_controls(&xml, updated)?;
         let updated = self.comment_move_source_with_namespaces(&part_name, updated, id, true)?;
         set_story_source_xml(self, &part_name, updated)?;
         let stories = self.stories()?;
@@ -594,10 +596,12 @@ impl Document {
     ) -> Result<Vec<u8>> {
         let (part, xml, selected) = self.story_range_marker_spans(entry, true)?;
         let (edits, reference, _) = comment_move_source_edits(&xml, &selected)?;
-        let mut updated = xml;
+        let mut updated = xml.clone();
         for span in edits.iter().rev() {
             updated.drain(span.clone());
         }
+        // A control that held nothing but the moved marks goes with them.
+        let updated = crate::comments::without_newly_emptied_controls(&xml, updated)?;
         let updated = self.comment_move_source_with_namespaces(
             &part,
             updated,

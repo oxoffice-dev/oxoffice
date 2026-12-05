@@ -192,6 +192,7 @@ impl Document {
                                 expected,
                                 found,
                                 unreached: 0,
+                                near_misses: Vec::new(),
                             });
                             Err(Error::Other("replacement count mismatch".to_owned()))
                         }

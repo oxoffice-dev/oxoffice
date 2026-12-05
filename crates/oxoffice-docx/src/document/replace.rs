@@ -1,11 +1,13 @@
 //! Replacing text: placeholders, batches and regular expressions, in every story.
 
+pub use super::near_miss::NearMiss;
+use super::near_miss::near_miss_note;
 use super::*;
 
 /// The pair of a [`Document::try_replace_all_expected`] batch whose count
 /// differed from the count its caller expected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("pair {index}: expected {expected} replacement(s) of \"{placeholder}\", found {found}{}", out_of_reach(*.unreached))]
+#[error("pair {index}: expected {expected} replacement(s) of \"{placeholder}\", found {found}{}{}", out_of_reach(*.unreached), near_miss_note(.near_misses))]
 pub struct ReplacementCountMismatch {
     /// Zero-based position of the pair in the batch.
     pub index: usize,
@@ -20,6 +22,11 @@ pub struct ReplacementCountMismatch {
     /// reach, such as a field's result. Zero for a table, a cell and a
     /// document-wide pair.
     pub unreached: usize,
+    /// Where the paragraphs hold the text with a look-alike character (a
+    /// no-break space for a space, a curly quote, a dash, a soft hyphen, a
+    /// zero-width character). Read only when fewer matches were found than
+    /// expected.
+    pub near_misses: Vec<NearMiss>,
 }
 
 impl ReplacementCountMismatch {
@@ -31,7 +38,21 @@ impl ReplacementCountMismatch {
             expected,
             found,
             unreached: 0,
+            near_misses: Vec::new(),
         }
+    }
+
+    /// This mismatch with the near misses of the document, read now, when it
+    /// found fewer matches than expected.
+    pub(crate) fn with_near_misses(
+        mut self,
+        document: &Document,
+        scope: Option<&ContentLocation>,
+    ) -> Self {
+        if self.found < self.expected {
+            self.near_misses = document.near_misses(&self.placeholder, scope);
+        }
+        self
     }
 }
 
@@ -670,6 +691,7 @@ impl Document {
             // What a reader sees of the placeholder in the item, beyond what
             // the replacement found there.
             let unreached = searched
+                .clone()
                 .filter(|location| location.item_kind != StoryItemKind::Table)
                 .map_or(0, |location| {
                     candidate.story_paragraphs().map_or(0, |paragraphs| {
@@ -691,12 +713,17 @@ impl Document {
                             .saturating_sub(count)
                     })
                 });
-            return Ok(Err(ReplacementCountMismatch {
+            let mismatch = ReplacementCountMismatch {
                 index: 0,
                 placeholder: placeholder.into(),
                 expected,
                 found: count,
                 unreached,
+                near_misses: Vec::new(),
+            };
+            return Ok(Err(match &searched {
+                Some(location) => mismatch.with_near_misses(&candidate, Some(location)),
+                None => mismatch,
             }));
         }
         if count == 0 {
@@ -876,7 +903,9 @@ impl Document {
                     expected,
                     found,
                     unreached: 0,
-                }));
+                    near_misses: Vec::new(),
+                }
+                .with_near_misses(&candidate, None)));
             }
             counts.push(found);
         }
@@ -907,7 +936,9 @@ impl Document {
                     expected,
                     found,
                     unreached: 0,
-                }));
+                    near_misses: Vec::new(),
+                }
+                .with_near_misses(&self, None)));
             }
             counts.push(found);
         }
@@ -1096,6 +1127,7 @@ impl Document {
                     expected: *expected,
                     found,
                     unreached: 0,
+                    near_misses: Vec::new(),
                 }));
             }
             counts.push(found);

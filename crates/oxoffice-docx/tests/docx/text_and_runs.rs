@@ -819,6 +819,7 @@ fn counted_replacement_changes_nothing_when_a_count_is_wrong() {
             expected: 1,
             found: 2,
             unreached: 0,
+            near_misses: Vec::new(),
         }
     );
     // The first pair matched, and is not applied either.

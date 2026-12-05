@@ -175,6 +175,16 @@ pub fn with_body(bytes: Vec<u8>, body: &str) -> Vec<u8> {
     out.into_inner()
 }
 
+/// These document bytes with their main part replaced by `xml`.
+pub fn with_main_part(bytes: Vec<u8>, xml: &str) -> Vec<u8> {
+    let mut package = OpcPackage::from_reader(Cursor::new(bytes)).expect("package opens");
+    let part = package.main_document_part().expect("main document part");
+    package.set_part(&part, xml.as_bytes().to_vec());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).expect("package writes");
+    out.into_inner()
+}
+
 /// A floating text box holding `content`, as Word writes it: DrawingML in
 /// `mc:Choice` and a VML copy in `mc:Fallback`.
 pub fn text_box_run(id: u32, content: &str) -> String {

@@ -1723,7 +1723,7 @@ impl Presentation {
         path: &Path,
         images: &[HtmlImageResource<'_>],
     ) -> Result<HtmlReadResult> {
-        let mut file = std::fs::File::open(path).map_err(OpcError::from)?;
+        let mut file = std::fs::File::open(path).map_err(OpcError::at(path))?;
         let expected = usize::try_from(file.metadata().map_err(OpcError::from)?.len())
             .map_err(|_| html_error("input", "HTML input size is not representable"))?;
         let bytes = read_bounded(&mut file, expected, MAX_INPUT_BYTES)?;

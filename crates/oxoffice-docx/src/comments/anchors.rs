@@ -229,11 +229,12 @@ pub(super) fn without_comment_marks(xml: &[u8], ids: &HashSet<i32>) -> Result<Ve
         }
         outer.push(range);
     }
-    let mut xml = xml.to_vec();
+    let mut drained = xml.to_vec();
     for range in outer.into_iter().rev() {
-        xml.drain(range);
+        drained.drain(range);
     }
-    Ok(xml)
+    // A control that held nothing but those marks goes with them.
+    without_newly_emptied_controls(xml, drained)
 }
 
 pub(crate) fn comment_source_markers(xml: &[u8]) -> Result<Vec<CommentSourceMarker>> {

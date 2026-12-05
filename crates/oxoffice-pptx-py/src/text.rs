@@ -566,7 +566,7 @@ impl PyTextFrame {
                 ));
             }
             if let Some(expected) = expect.filter(|&expected| expected != 0) {
-                return Err(replacement_count_to_pyerr(py, placeholder, expected, 0));
+                return Err(replacement_count_to_pyerr(py, placeholder, expected, 0, ""));
             }
             return Ok(0);
         }
@@ -579,7 +579,13 @@ impl PyTextFrame {
             .try_replace_text(placeholder, replacement, expect)
             .map_err(|error| pptx_to_pyerr(py, error))?;
         if let Some(expected) = expect.filter(|&expected| expected != count) {
-            return Err(replacement_count_to_pyerr(py, placeholder, expected, count));
+            return Err(replacement_count_to_pyerr(
+                py,
+                placeholder,
+                expected,
+                count,
+                "",
+            ));
         }
         if count > 0 {
             let survivors = presentation.text_changed_owners(&self.path)?;

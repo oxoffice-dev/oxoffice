@@ -367,6 +367,11 @@ struct StoryScanContext<'a> {
     suppressed: usize,
     suppressed_error: bool,
     bookmarks: BTreeMap<i32, usize>,
+    /// Each bookmark start's name and paragraph, by id, and each end's
+    /// paragraph; a paragraph counts from 0 in the part.
+    bookmark_starts: BTreeMap<i32, (String, usize)>,
+    bookmark_ends: BTreeMap<i32, usize>,
+    paragraphs: usize,
 }
 
 impl StoryScanContext<'_> {
@@ -550,12 +555,29 @@ impl StoryScanContext<'_> {
                     }
                 ));
             }
-            if local == "bookmarkStart"
+            if local == "p" {
+                self.paragraphs += 1;
+            }
+            let paragraph = self.paragraphs.saturating_sub(1);
+            if matches!(local.as_str(), "bookmarkStart" | "bookmarkEnd")
                 && let Some(id) = attributes
                     .get(b"id".as_slice())
                     .and_then(|value| value.parse::<i32>().ok())
             {
-                *self.bookmarks.entry(id).or_default() += 1;
+                if local == "bookmarkStart" {
+                    *self.bookmarks.entry(id).or_default() += 1;
+                    self.bookmark_starts.entry(id).or_insert_with(|| {
+                        (
+                            attributes
+                                .get(b"name".as_slice())
+                                .cloned()
+                                .unwrap_or_default(),
+                            paragraph,
+                        )
+                    });
+                } else {
+                    self.bookmark_ends.entry(id).or_insert(paragraph);
+                }
             }
         }
         let frame = StoryScanFrame {
@@ -610,6 +632,9 @@ fn document_story_findings(
         suppressed: 0,
         suppressed_error: false,
         bookmarks: BTreeMap::new(),
+        bookmark_starts: BTreeMap::new(),
+        bookmark_ends: BTreeMap::new(),
+        paragraphs: 0,
     };
     let mut reader = NsReader::from_reader(xml);
     let mut open = Vec::new();
@@ -650,6 +675,34 @@ fn document_story_findings(
             _ => {}
         }
         buffer.clear();
+    }
+    // A bookmark start with no end, or an end with no start: no range, and
+    // what a tool that moves bookmarks (a table of contents rebuild) cannot place.
+    let starts = std::mem::take(&mut context.bookmark_starts);
+    let ends = std::mem::take(&mut context.bookmark_ends);
+    // LibreOffice writes a form field's bookmark as a start with no end
+    // followed by one of the same name that has one; the name is carried by a
+    // range, so that start is no stray.
+    let ended_names = starts
+        .iter()
+        .filter(|(id, _)| ends.contains_key(id))
+        .map(|(_, (name, _))| name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    for (id, (name, paragraph)) in &starts {
+        if !ends.contains_key(id) && !ended_names.contains(name.as_str()) {
+            context.finding(
+                ValidationSeverity::Warning,
+                format!("bookmark start {name:?} (id {id}) in paragraph {paragraph} has no end"),
+            );
+        }
+    }
+    for (id, paragraph) in &ends {
+        if !starts.contains_key(id) {
+            context.finding(
+                ValidationSeverity::Warning,
+                format!("bookmark end with id {id} in paragraph {paragraph} has no start"),
+            );
+        }
     }
     let bookmarks = std::mem::take(&mut context.bookmarks);
     for (id, count) in bookmarks {

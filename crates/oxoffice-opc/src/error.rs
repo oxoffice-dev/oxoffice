@@ -10,6 +10,14 @@ pub enum OpcError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// An I/O error on a file, with the path as it was given: the message
+    /// is `path: reason`, as the shell tools say it.
+    #[error("{}: {source}", path.display())]
+    IoAt {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
+
     #[error("XML error: {0}")]
     Xml(#[from] quick_xml::Error),
 
@@ -94,6 +102,15 @@ pub enum OpcError {
 
     #[error("UTF-8 error: {0}")]
     Utf8(#[from] std::str::Utf8Error),
+}
+
+impl OpcError {
+    /// The conversion of an I/O error on `path` (as given), for
+    /// `map_err(OpcError::at(path))`.
+    pub fn at(path: impl AsRef<std::path::Path>) -> impl FnOnce(std::io::Error) -> OpcError {
+        let path = path.as_ref().to_path_buf();
+        move |source| OpcError::IoAt { path, source }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, OpcError>;
