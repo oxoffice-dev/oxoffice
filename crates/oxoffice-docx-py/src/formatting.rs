@@ -699,9 +699,10 @@ impl PyFont {
         self.apply(py, FontUpdate::Name(value))
     }
 
-    /// The font size as a ``Length`` (EMU; ``.pt`` for points), or ``None`` when inherited. Assign a length
-    /// (``Pt(11)``): a bare integer is EMU, and a nonzero one too small to make a half-point raises ``ValueError``.
-    /// Word stores half-points, so the size is cut to the half-point (``Pt(11.2)`` reads back 11 pt).
+    /// The font size as a ``Length`` (EMU; ``.pt`` for points), or ``None`` when inherited. Word stores half-points,
+    /// so the size is cut to the half-point (``Pt(11.2)`` reads back 11 pt). Assign a length (``Pt(11)``). A bare
+    /// nonzero integer (EMU) too small to make a half-point raises ``ValueError``, while a ``Length`` is taken as
+    /// given: ``Emu(10)`` is accepted and reads back 0.
     #[getter]
     fn size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?

@@ -925,13 +925,14 @@ impl PyTable {
         ))
     }
 
-    /// The table style's ID, which the setter accepts back (it also takes the name).
+    /// The table style's ID, the string the setter accepts back (it also takes the name); ``style_name`` is its
+    /// display name.
     #[getter]
     fn style(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |table| table.style_id().map(str::to_owned))
     }
 
-    /// The display name of the table style.
+    /// The display name of the table style, ``None`` when the table has no style or the style has no name.
     #[getter]
     fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let id = self.style(py)?;
@@ -941,7 +942,8 @@ impl PyTable {
         ))
     }
 
-    /// The number of columns of the table grid.
+    /// The number of columns of the table grid (what python-docx's ``len(table.columns)`` gives; ``columns`` itself
+    /// raises).
     #[getter]
     fn column_count(&self, py: Python<'_>) -> PyResult<usize> {
         self.read(py, |table| table.column_count())
@@ -3046,7 +3048,8 @@ impl PyCell {
 
     /// The text of the cell's paragraphs, joined with ``"\n"``, as the paragraphs read it with tracked changes
     /// accepted. Assigning sets the text of the first paragraph and leaves the other paragraphs as they are (a
-    /// character XML cannot carry raises ``XmlError``); it retires the ``Run`` handles of the document.
+    /// character XML cannot carry raises ``XmlError``); it retires the paragraph and run handles of the cell and the
+    /// story items.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         self.read(py, |cell| cell.text())

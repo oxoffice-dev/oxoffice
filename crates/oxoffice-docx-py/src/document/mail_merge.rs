@@ -288,8 +288,8 @@ impl PyMailMergePackageSource {
         })
     }
 
-    /// Build a source declared by ``uri`` (a file or a connection). oxoffice opens nothing: Word connects when the
-    /// user merges. An invalid URI raises.
+    /// Build a source declared by ``uri``, which must be a ``file:`` or ``https:`` URI (``odbc://``, ``http://`` and
+    /// a bare path raise ``DocxError``). oxoffice opens nothing: Word connects when the user merges.
     #[staticmethod]
     #[pyo3(signature = (uri,), text_signature = "(uri)")]
     fn external(py: Python<'_>, uri: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -518,7 +518,7 @@ impl PyMailMergeFieldMapping {
         })
     }
 
-    /// The column of the data source that this mapping applies to.
+    /// The zero-based column of the data source that this mapping applies to.
     #[getter]
     fn column(&self) -> u32 {
         self.inner.column
@@ -582,7 +582,7 @@ impl PyMailMergeRecipient {
         })
     }
 
-    /// The column of the data source this recipient entry refers to.
+    /// The zero-based column of the data source this recipient entry refers to.
     #[getter]
     fn column(&self) -> u32 {
         self.inner.column

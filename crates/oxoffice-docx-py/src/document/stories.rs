@@ -179,7 +179,8 @@ impl PyStoryParagraph {
         self.style.as_deref()
     }
 
-    /// The display name of the style (``None`` for a paragraph read from a refusal).
+    /// The display name of the style, ``None`` when the paragraph has none or the style has no name (and for a
+    /// paragraph read from a refusal).
     #[getter]
     fn style_name(&self) -> Option<&str> {
         self.style_name.as_deref()

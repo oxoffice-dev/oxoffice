@@ -1474,15 +1474,16 @@ impl PyParagraph {
         )
     }
 
-    /// The paragraph style's ID (``"Heading1"``), not python-docx's style object; ``style_name`` gives the display
-    /// name.
+    /// The paragraph style's ID (``"Heading1"``), the string ``style`` accepts back, not python-docx's style object;
+    /// ``style_name`` is its display name.
     #[getter]
     fn style(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let location = self.validate(py)?;
         Ok(crate::formatting::paragraph_snapshot(py, &self.document, location)?.style_id)
     }
 
-    /// The display name of the paragraph style (``"Heading 1"``).
+    /// The display name of the paragraph style (``"Heading 1"``), ``None`` when the paragraph has no style or the
+    /// style has no name.
     #[getter]
     fn style_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let id = self.style(py)?;

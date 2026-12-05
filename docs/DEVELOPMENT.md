@@ -181,8 +181,8 @@ Rust item of `crates/oxoffice-*-py` (what `help()` reads); the docstring in
 `_native.pyi` is a copy that `python3 scripts/py_docstrings.py sync <format>`
 writes from the installed package, and `test_python_docstrings.py` fails
 (with that command) when a public member has none or the two differ. xlsx is
-checked; pptx and docx join its `CHECKED` list when their docstrings are
-complete. Design: [specs/2026-12-06-python-docstrings.md](../specs/2026-12-06-python-docstrings.md).
+checked, and so are pptx and docx (all three formats are in its `CHECKED` list).
+Design: [specs/2026-12-06-python-docstrings.md](../specs/2026-12-06-python-docstrings.md).
 
 **Generated files.** `crates/oxoffice-<docx|pptx|xlsx>-cli/api-index.json` is
 the index that `oxoffice <format> api WORD...` and `oxoffice.<format>.api()`

@@ -53,9 +53,9 @@ impl PyFragmentConflictPolicy {
             inner: self.inner.with_related_part_reuse(reuse),
         }
     }
-    /// Keep the destination's definition of a style the source also defines under the same id and type, and its
-    /// document defaults, as Word's Insert > Text from File does; otherwise a different style is imported under a new
-    /// id.
+    /// Select whether imported content takes the destination's look: a style the source also defines under the same
+    /// id and type keeps the destination's definition, and so do the document defaults (the source's are not
+    /// carried), as Word's Insert > Text from File does. Otherwise a different style is imported under a new id.
     fn with_destination_formatting(&self, keep: bool) -> Self {
         Self {
             inner: self.inner.with_destination_formatting(keep),
@@ -103,7 +103,7 @@ impl PyContentLocation {
         }
     }
     /// The boundary after the last child of the content of the block content control that is story item
-    /// ``control_index``. ``(control_index, n)``, past its ``n`` paragraphs (or tables), names nothing.
+    /// ``control_index`` of ``story``. ``(control_index, n)``, past its ``n`` paragraphs (or tables), names nothing.
     #[staticmethod]
     fn control_end(story: PyRef<'_, PyStory>, control_index: usize) -> Self {
         Self {

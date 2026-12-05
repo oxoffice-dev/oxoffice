@@ -327,9 +327,10 @@ impl PyDocument {
         Ok(PyTuple::new(py, reports)?.unbind())
     }
 
-    /// Saves to ``path``, which refuses the file the document was opened from unless ``overwrite_source`` is true.
-    /// Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the document was
-    /// opened from (someone else saved it since): open it again and redo the edits.
+    /// Save to ``path``, a filesystem path or a binary stream (a ``BytesIO``, ``open(f, "wb")``). A document opened
+    /// from a file refuses to replace that file unless ``overwrite_source`` is true, unlike python-docx. Even then it
+    /// raises ``PackageError``, writing nothing, if that file holds other bytes than the document was opened from
+    /// (someone else saved it since): open it again and redo the edits.
     #[pyo3(signature = (path, *, overwrite_source = false))]
     fn save(
         &mut self,
@@ -368,7 +369,8 @@ impl PyDocument {
         Ok(())
     }
 
-    /// Saves to ``path`` protected by ``password``, as ``save`` does.
+    /// Save to ``path`` protected by ``password``, refusing the file the document was opened from as ``save`` does
+    /// (``overwrite_source=True`` replaces it).
     #[pyo3(signature = (path, password, *, overwrite_source = false))]
     fn save_encrypted(
         &self,
@@ -414,9 +416,9 @@ impl PyDocument {
     fn to_markdown(&self, py: Python<'_>) -> String {
         py.detach(|| self.inner.to_markdown())
     }
-    /// The accepted-view text of the body as one string: a paragraph ends with a newline, a table row is one line
-    /// whose cell paragraphs end with a tab, tracked insertions are included and tracked deletions are left out.
-    /// Headers, footers and notes are not included; see ``text_report``.
+    /// A method, not a property: returns the accepted-view text of the body as one string. A paragraph ends with a
+    /// newline, a table row is one line whose cell paragraphs end with a tab, tracked insertions are included and
+    /// tracked deletions are left out. Headers, footers and notes are not included; see ``text_report``.
     fn text(&self, py: Python<'_>) -> String {
         py.detach(|| self.inner.text_report().text)
     }
@@ -492,8 +494,8 @@ impl PyDocument {
                 .collect::<PyResult<Vec<_>>>()?,
         )
     }
-    /// The number of whitespace-separated words of the accepted body text (tracked insertions counted, deletions
-    /// not), as an ``int``. Headers, footers and notes are not counted.
+    /// A method, not a property: returns the number of whitespace-separated words of the accepted body text as an
+    /// ``int`` (tracked insertions counted, deletions not). Headers, footers and notes are not counted.
     fn word_count(&self) -> usize {
         self.inner.word_count()
     }
@@ -598,8 +600,15 @@ impl PyDocument {
         })
         .map_err(|error| docx_to_pyerr(py, error))
     }
-    /// The zero-based pages that hold a text or a body item, ascending, bundled fonts: the argument of
-    /// ``render_pages(pages=...)``.
+    /// The zero-based pages that hold a text (every body item whose accepted text contains it, a table by all its
+    /// cells) or a body item (``body_index``), ascending and each once: the argument of ``render_pages(pages=...)``,
+    /// so a render of the pages around a text needs no page computed first. Pages are those of the layout with the
+    /// bundled fonts only (the same on every machine, as ``page_count`` with ``bundled_fonts_only``), which can
+    /// differ from the pages of the CLI (one-based, system fonts unless ``--bundled-fonts-only``). Only the body is
+    /// searched, not headers, footers, text boxes or notes. In a table a text gives the pages its matching cells
+    /// start on, a body index every page of the table; a block content control holds all the pages it spans. Exactly
+    /// one of ``text`` and ``body_index`` (else ``ValueError``); a body index past the body raises ``DocxError``, a
+    /// text found nowhere in the body gives ``[]``.
     #[pyo3(signature = (text = None, *, body_index = None, ignore_case = false))]
     fn pages_holding(
         &self,
@@ -626,16 +635,22 @@ impl PyDocument {
         .map_err(|error| docx_to_pyerr(py, error))
     }
 
-    /// The zero-based pages not drawn as the page of the same position of ``other``, an earlier version (bundled
-    /// fonts): the check after an edit; pages are zero-based.
+    /// The zero-based pages of this document that are not drawn as the same page of ``other``, an earlier version of
+    /// it: the check after an edit, and the argument of ``render_pages(pages=...)``. Pages are compared by position,
+    /// by what they draw (a text and a formatting change alike), with the bundled fonts only. A page past the end of
+    /// ``other`` is changed; a change that moves the text of the following pages marks them too. Compare
+    /// ``page_count`` of both for a different page count.
     fn changed_pages(&self, py: Python<'_>, other: PyRef<'_, PyDocument>) -> PyResult<Vec<usize>> {
         let other = &other.inner;
         py.detach(|| self.inner.changed_pages(other).map(|found| found.changed))
             .map_err(|error| docx_to_pyerr(py, error))
     }
 
-    /// One PNG of the zero-based ``pages`` (all by default) as thumbnails numbered by page, within ``max_size``
-    /// pixels (bundled fonts).
+    /// One PNG of the zero-based ``pages`` (all by default) as thumbnails numbered with their one-based page number,
+    /// in a grid of ``columns`` (0 chooses the number that makes them largest). ``dpi`` is the most the thumbnails
+    /// use; the longest side of the image stays within ``max_size`` pixels, the thumbnails shrinking to fit, and a
+    /// selection too large to read, or a page that does not exist, raises ``DocxError``. Bundled fonts only; pages
+    /// are zero-based, labels one-based.
     #[pyo3(signature = (pages = None, *, dpi = 150.0, columns = 0, max_size = 1600))]
     fn contact_sheet<'py>(
         &self,
@@ -959,10 +974,10 @@ impl PyDocument {
         Ok(result)
     }
 
-    /// The legacy form fields of the document (Word's ``FORMTEXT``, ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in
-    /// every story) as a tuple of ``LegacyFormField`` (``name``, ``type``, ``value``, ``default_value``, ``choices``,
-    /// ``source_part``, ``ordinal``...); empty when there are none. Use ``source_part`` and ``ordinal`` to address
-    /// one in ``set_legacy_form_field_value``.
+    /// A method, not a property: returns a tuple of the document's legacy form fields (Word's ``FORMTEXT``,
+    /// ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in every story) as ``LegacyFormField`` (``name``, ``type``,
+    /// ``value``, ``default_value``, ``choices``, ``source_part``, ``ordinal``...); empty when there are none. Use
+    /// ``source_part`` and ``ordinal`` to address one in ``set_legacy_form_field_value``.
     fn legacy_form_fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let fields = self
             .inner
@@ -1138,11 +1153,13 @@ impl PyDocument {
         Ok(())
     }
 
-    /// Sets the value of a legacy form field (``FORMTEXT``, ``FORMCHECKBOX``, ``FORMDROPDOWN``) found by ``name``, or
-    /// by ``source_part`` and ``ordinal`` given together, and returns the updated ``LegacyFormField``. A text field
-    /// takes a ``str``, a check box a ``bool``, a drop-down the index of one of its choices; a wrong type raises
-    /// ``TypeError``, an unknown or ambiguous name (use ``source_part`` and ``ordinal``) raises ``ValueError``, and a
-    /// call under ``track_changes`` raises ``DocxError``.
+    /// Set the value of the legacy form field (``FORMTEXT``, ``FORMCHECKBOX``, ``FORMDROPDOWN``) called ``name`` and
+    /// return the updated ``LegacyFormField``. ``name`` is required; when several fields share it, ``source_part``
+    /// and ``ordinal`` (both, from ``LegacyFormField``) pick one, and ``source_part`` without ``ordinal`` raises
+    /// ``ValueError``. An unknown or ambiguous name, or a ``name`` that does not match the field at that ordinal,
+    /// raises ``ValueError``. A text field takes a ``str``, a check box a ``bool``, a drop-down the index of one of
+    /// its choices: a wrong type raises ``TypeError``, an index past the choices ``XmlError``, a negative one
+    /// ``OverflowError``. Under ``track_changes`` it raises ``DocxError``.
     #[pyo3(signature = (name, value, *, source_part=None, ordinal=None))]
     fn set_legacy_form_field_value(
         &mut self,
@@ -2013,7 +2030,9 @@ impl PyDocument {
         Ok(result)
     }
 
-    /// Frozen snapshots distinguish physical drawings of the same media.
+    /// A method, not a property: returns a tuple of ``Picture`` snapshots, one per drawing of an image in the stories
+    /// of the document (the body, headers and footers among them). ``Picture.media_part_name`` tells when two
+    /// drawings share one image.
     fn pictures<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         self.ensure_word_authority(py)?;
         let values = self
@@ -3803,8 +3822,9 @@ impl PyDocument {
             .map_err(|error| docx_to_pyerr(py, error))
     }
 
-    /// The names of every part the package would write now, as a tuple of ``str`` with a leading slash and sorted
-    /// (``/[Content_Types].xml``, ``/_rels/.rels`` and the other ``.rels`` parts included).
+    /// A method, not a property: returns the names of every part the package would write now, as a sorted tuple of
+    /// ``str`` with a leading slash (``/[Content_Types].xml``, ``/_rels/.rels`` and the other ``.rels`` parts
+    /// included).
     fn part_names<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
             py,
@@ -5085,12 +5105,11 @@ impl PyDocument {
         Ok(id)
     }
 
-    /// Move an existing root thread to a checked current story range.
-    ///
-    /// Replies with their own range and reference move with the root and cross its new range as ``reply_to`` writes
-    /// them. Replies with no marker at all follow through the thread. Any other reply anchor, such as a reference
-    /// without a range, refuses the move. A reply id is refused: move its thread root. Moving a root onto its own
-    /// range brings back replies that a 0.17.0 move left behind.
+    /// Move an existing root thread to a checked current story range, atomically. Replies with their own range and
+    /// reference move with the root and cross its new range as ``reply_to`` writes them. Replies with no marker at
+    /// all follow through the thread. Any other reply anchor, such as a reference without a range, refuses the move.
+    /// A reply id is refused: move its thread root. Moving a root onto its own range reattaches replies an earlier
+    /// move left behind.
     fn move_comment(
         &mut self,
         id: i32,
@@ -5122,9 +5141,8 @@ impl PyDocument {
         Ok(())
     }
 
-    /// Move an existing root thread onto a literal main-story occurrence.
-    ///
-    /// Replies move with the root, as in ``move_comment``.
+    /// Move a root comment and its replies onto a literal main-story occurrence, atomically. Replies move with the
+    /// root, as in ``move_comment``.
     #[pyo3(signature = (id, anchor, *, occurrence = 0))]
     fn move_comment_to_text(
         &mut self,
@@ -5556,8 +5574,9 @@ impl PyDocument {
         })
     }
 
-    /// Accepts the one revision whose id is ``id`` (see ``Document.revisions``) and returns the number accepted; an
-    /// unknown id is not an error and returns 0. It retires every handle taken before the call.
+    /// Accept the one revision whose id is ``id`` (see ``Document.revisions``) and return the number accepted; an
+    /// unknown id is not an error and returns 0. Every handle stays valid, those of the paragraph that held the
+    /// revision included, which read the accepted text.
     fn accept_revision_id(&mut self, py: Python<'_>, id: i32) -> PyResult<usize> {
         const OPERATION: &str = "Document.accept_revision_id";
         if let Some(count) = self.revision_id_in_place(py, id, true, OPERATION)? {
@@ -5568,8 +5587,9 @@ impl PyDocument {
         })
     }
 
-    /// Reject the tracked change with id ``id`` (see ``doc.revisions``); returns the number of revisions rejected,
-    /// ``0`` when no revision has that id. Handles into the document are retired.
+    /// Reject the revision whose id is ``id`` (see ``Document.revisions``); returns the number of revisions rejected,
+    /// ``0`` when no revision has that id. Every handle stays valid, those of the paragraph that held the revision
+    /// included, which read the rejected text.
     fn reject_revision_id(&mut self, py: Python<'_>, id: i32) -> PyResult<usize> {
         const OPERATION: &str = "Document.reject_revision_id";
         if let Some(count) = self.revision_id_in_place(py, id, false, OPERATION)? {
@@ -7048,12 +7068,13 @@ impl PyDocument {
             .transpose()?;
         Ok(removed)
     }
-    /// Embeds the TrueType or OpenType face ``font`` (a path, bytes or a binary file) in the font record called
+    /// Embed the TrueType or OpenType face ``font`` (a path, bytes or a binary file) in the font record called
     /// ``name``, creating the record when there is none, as the face ``kind`` (``"regular"``, ``"bold"``,
     /// ``"italic"`` or ``"bold_italic"``). ``license`` is required, with ``authorized=True`` and a non-empty identity
     /// (``ValueError`` otherwise); a face of the same kind is replaced, and an unsupported font raises ``DocxError``.
-    /// ``font_key`` is the GUID the face is stored under, derived from the font data when omitted, and ``subsetted``
-    /// records that only used characters are kept. It retires every handle.
+    /// ``font_key`` is the GUID the face is stored under, derived from the font data when omitted; one that is not a
+    /// 16-byte GUID raises ``DocxError``. ``subsetted`` only writes the flag that says the font is a subset: the
+    /// whole font is stored. Every handle stays valid.
     #[pyo3(signature = (name, font, kind="regular", *, license, font_key=None, subsetted=false))]
     #[allow(clippy::too_many_arguments)] // Explicit operands match the native font authoring contract.
     fn embed_font(
@@ -7072,8 +7093,8 @@ impl PyDocument {
             .map_err(|e| docx_to_pyerr(py, e))
     }
     /// Like ``embed_font`` but addresses the font record by its 0-based index in ``Document.fonts`` instead of its
-    /// name (``IndexError`` when out of range) and never creates a record. The same ``license`` is required, and a
-    /// face of the same kind is replaced.
+    /// name (``IndexError`` when out of range) and never creates a record. The same ``license`` is required, a face
+    /// of the same kind is replaced, and every handle stays valid.
     #[pyo3(signature = (index, font, kind="regular", *, license, font_key=None, subsetted=false))]
     #[allow(clippy::too_many_arguments)] // Explicit operands match the native font authoring contract.
     fn embed_font_at(
@@ -7183,10 +7204,11 @@ impl PyDocument {
 
     /// Read the records of the stored mail-merge package without merging: returns a ``MailMergePreparedData`` whose
     /// ``records`` are dicts (column to text) and ``diagnostics`` explain what could not be read. With
-    /// ``policy="offline"`` (default) only an embedded data source is read, and an external one gives an
-    /// ``external_source_blocked`` diagnostic and no records; with ``policy="caller_supplied"`` the rows you pass in
-    /// ``external_records`` are returned instead. ``DocxError`` when the document has no mail-merge package or when
-    /// ``external_records`` is given with the offline policy; ``ValueError`` for another ``policy``.
+    /// ``policy="offline"`` (default) only an embedded data source is read: an external one gives an
+    /// ``external_source_blocked`` diagnostic and no records, and an embedded one whose recipients carry a tag it
+    /// cannot match gives an ``unsupported_source`` diagnostic and no records. With ``policy="caller_supplied"`` the
+    /// rows you pass in ``external_records`` are returned instead. ``DocxError`` when the document has no mail-merge
+    /// package or when ``external_records`` is given with the offline policy; ``ValueError`` for another ``policy``.
     #[pyo3(
         signature = (*, policy = "offline", external_records = None),
         text_signature = "($self, *, policy='offline', external_records=None)"

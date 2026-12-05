@@ -913,7 +913,9 @@ class Revision:
 
 @_final
 class TrackedChanges:
-    """A tracked changes session of a document, made by ``Document.track_changes``."""
+    """A tracked changes session of a document, made by ``Document.track_changes``: its author, its date and the
+    revisions it wrote. A context manager that ends the session on exit.
+    """
     @property
     def author(self) -> str:
         """The author the session writes its tracked changes under. Read-only."""
@@ -1032,7 +1034,9 @@ class StoryParagraph:
         """
     @property
     def style_name(self) -> str | None:
-        """The display name of the style (``None`` for a paragraph read from a refusal)."""
+        """The display name of the style, ``None`` when the paragraph has none or the style has no name (and for a
+        paragraph read from a refusal).
+        """
     @property
     def text(self) -> str:
         """The accepted-view text of the paragraph: tracked insertions in, deletions and moved-away text out, a tab as
@@ -1852,8 +1856,8 @@ class MailMergePackageSource:
         """
     @staticmethod
     def external(uri: str) -> MailMergePackageSource:
-        """Build a source declared by ``uri`` (a file or a connection). oxoffice opens nothing: Word connects when the
-        user merges. An invalid URI raises.
+        """Build a source declared by ``uri``, which must be a ``file:`` or ``https:`` URI (``odbc://``, ``http://`` and
+        a bare path raise ``DocxError``). oxoffice opens nothing: Word connects when the user merges.
         """
     @property
     def kind(self) -> _Literal["embedded", "external"]:
@@ -1942,7 +1946,7 @@ class MailMergeFieldMapping:
     def __new__(cls, column: int, source_name: str, mapped_name: str, *, language: str | None = None, dynamic_address: bool | None = None) -> MailMergeFieldMapping: ...
     @property
     def column(self) -> int:
-        """The column of the data source that this mapping applies to."""
+        """The zero-based column of the data source that this mapping applies to."""
     @property
     def source_name(self) -> str:
         """The name of the column in the data source."""
@@ -1967,7 +1971,7 @@ class MailMergeRecipient:
     def __new__(cls, column: int, unique_tag: bytes, *, active: bool = True) -> MailMergeRecipient: ...
     @property
     def column(self) -> int:
-        """The column of the data source this recipient entry refers to."""
+        """The zero-based column of the data source this recipient entry refers to."""
     @property
     def unique_tag(self) -> bytes:
         """The opaque identity bytes of the recipient."""
@@ -2058,10 +2062,11 @@ class Document:
     def prepare_mail_merge_data(self, *, policy: _Literal["offline", "caller_supplied"] = "offline", external_records: _Sequence[_Mapping[str, str]] | None = None) -> MailMergePreparedData:
         """Read the records of the stored mail-merge package without merging: returns a ``MailMergePreparedData`` whose
         ``records`` are dicts (column to text) and ``diagnostics`` explain what could not be read. With
-        ``policy="offline"`` (default) only an embedded data source is read, and an external one gives an
-        ``external_source_blocked`` diagnostic and no records; with ``policy="caller_supplied"`` the rows you pass in
-        ``external_records`` are returned instead. ``DocxError`` when the document has no mail-merge package or when
-        ``external_records`` is given with the offline policy; ``ValueError`` for another ``policy``.
+        ``policy="offline"`` (default) only an embedded data source is read: an external one gives an
+        ``external_source_blocked`` diagnostic and no records, and an embedded one whose recipients carry a tag it
+        cannot match gives an ``unsupported_source`` diagnostic and no records. With ``policy="caller_supplied"`` the
+        rows you pass in ``external_records`` are returned instead. ``DocxError`` when the document has no mail-merge
+        package or when ``external_records`` is given with the offline policy; ``ValueError`` for another ``policy``.
         """
     def verify_signatures(self) -> tuple[_SignatureReport, ...]:
         """Verify serialized current content, without publishing state or asserting chain trust."""
@@ -2080,17 +2085,18 @@ class Document:
         else ``DocxError`` ("does not rename"); an ``index`` out of range raises ``IndexError``.
         """
     def embed_font(self, name: str, font: _FontInput, kind: _FontKind = "regular", *, license: FontEmbeddingLicense, font_key: str | None = None, subsetted: bool = False) -> None:
-        """Embeds the TrueType or OpenType face ``font`` (a path, bytes or a binary file) in the font record called
+        """Embed the TrueType or OpenType face ``font`` (a path, bytes or a binary file) in the font record called
         ``name``, creating the record when there is none, as the face ``kind`` (``"regular"``, ``"bold"``,
         ``"italic"`` or ``"bold_italic"``). ``license`` is required, with ``authorized=True`` and a non-empty identity
         (``ValueError`` otherwise); a face of the same kind is replaced, and an unsupported font raises ``DocxError``.
-        ``font_key`` is the GUID the face is stored under, derived from the font data when omitted, and ``subsetted``
-        records that only used characters are kept. It retires every handle.
+        ``font_key`` is the GUID the face is stored under, derived from the font data when omitted; one that is not a
+        16-byte GUID raises ``DocxError``. ``subsetted`` only writes the flag that says the font is a subset: the
+        whole font is stored. Every handle stays valid.
         """
     def embed_font_at(self, index: int, font: _FontInput, kind: _FontKind = "regular", *, license: FontEmbeddingLicense, font_key: str | None = None, subsetted: bool = False) -> None:
         """Like ``embed_font`` but addresses the font record by its 0-based index in ``Document.fonts`` instead of its
-        name (``IndexError`` when out of range) and never creates a record. The same ``license`` is required, and a
-        face of the same kind is replaced.
+        name (``IndexError`` when out of range) and never creates a record. The same ``license`` is required, a face
+        of the same kind is replaced, and every handle stays valid.
         """
     def remove_font(self, name: str) -> FontDefinition | None:
         """Remove the font record called ``name`` and its embedded faces from the font table; returns the removed
@@ -2160,9 +2166,9 @@ class Document:
         them); equations are written as LaTeX.
         """
     def text(self) -> str:
-        """The accepted-view text of the body as one string: a paragraph ends with a newline, a table row is one line
-        whose cell paragraphs end with a tab, tracked insertions are included and tracked deletions are left out.
-        Headers, footers and notes are not included; see ``text_report``.
+        """A method, not a property: returns the accepted-view text of the body as one string. A paragraph ends with a
+        newline, a table row is one line whose cell paragraphs end with a tab, tracked insertions are included and
+        tracked deletions are left out. Headers, footers and notes are not included; see ``text_report``.
         """
     def text_report(self) -> TextReport:
         """The body text of ``text`` followed by the other stories, each under a ``--- kind (part name) ---`` line, as a
@@ -2200,8 +2206,8 @@ class Document:
         ``EpubDiagnostic`` (``path``, ``message``) names something that was dropped or simplified.
         """
     def word_count(self) -> int:
-        """The number of whitespace-separated words of the accepted body text (tracked insertions counted, deletions
-        not), as an ``int``. Headers, footers and notes are not counted.
+        """A method, not a property: returns the number of whitespace-separated words of the accepted body text as an
+        ``int`` (tracked insertions counted, deletions not). Headers, footers and notes are not counted.
         """
     def character_count(self, *, include_spaces: bool = True) -> int:
         """Returns the number of characters of the body and its tables, as Word counts them; ``include_spaces=False``
@@ -2213,18 +2219,31 @@ class Document:
         missing ``font_dir`` raises ``FileNotFoundError``), so the count can differ with other fonts.
         """
     def pages_holding(self, text: str | None = None, *, body_index: int | None = None, ignore_case: bool = False) -> list[int]:
-        """The zero-based pages that hold a text or a body item, ascending, bundled fonts: the argument of
-        ``render_pages(pages=...)``.
+        """The zero-based pages that hold a text (every body item whose accepted text contains it, a table by all its
+        cells) or a body item (``body_index``), ascending and each once: the argument of ``render_pages(pages=...)``,
+        so a render of the pages around a text needs no page computed first. Pages are those of the layout with the
+        bundled fonts only (the same on every machine, as ``page_count`` with ``bundled_fonts_only``), which can
+        differ from the pages of the CLI (one-based, system fonts unless ``--bundled-fonts-only``). Only the body is
+        searched, not headers, footers, text boxes or notes. In a table a text gives the pages its matching cells
+        start on, a body index every page of the table; a block content control holds all the pages it spans. Exactly
+        one of ``text`` and ``body_index`` (else ``ValueError``); a body index past the body raises ``DocxError``, a
+        text found nowhere in the body gives ``[]``.
         """
         ...
     def changed_pages(self, other: Document) -> list[int]:
-        """The zero-based pages not drawn as the page of the same position of ``other``, an earlier version (bundled
-        fonts): the check after an edit; pages are zero-based.
+        """The zero-based pages of this document that are not drawn as the same page of ``other``, an earlier version of
+        it: the check after an edit, and the argument of ``render_pages(pages=...)``. Pages are compared by position,
+        by what they draw (a text and a formatting change alike), with the bundled fonts only. A page past the end of
+        ``other`` is changed; a change that moves the text of the following pages marks them too. Compare
+        ``page_count`` of both for a different page count.
         """
         ...
     def contact_sheet(self, pages: _Sequence[int] | None = None, *, dpi: float = 150.0, columns: int = 0, max_size: int = 1600) -> bytes:
-        """One PNG of the zero-based ``pages`` (all by default) as thumbnails numbered by page, within ``max_size``
-        pixels (bundled fonts).
+        """One PNG of the zero-based ``pages`` (all by default) as thumbnails numbered with their one-based page number,
+        in a grid of ``columns`` (0 chooses the number that makes them largest). ``dpi`` is the most the thumbnails
+        use; the longest side of the image stays within ``max_size`` pixels, the thumbnails shrinking to fit, and a
+        selection too large to read, or a page that does not exist, raises ``DocxError``. Bundled fonts only; pages
+        are zero-based, labels one-based.
         """
         ...
     def validate(self) -> ValidationReport:
@@ -2336,13 +2355,16 @@ class Document:
         document; under a tracked changes session the inserted content is a tracked insertion.
         """
     def save(self, path: _Path | _BinaryIO, *, overwrite_source: bool = False) -> None:
-        """Saves to ``path``, which refuses the file the document was opened from unless ``overwrite_source`` is true.
-        Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the document was
-        opened from (someone else saved it since): open it again and redo the edits.
+        """Save to ``path``, a filesystem path or a binary stream (a ``BytesIO``, ``open(f, "wb")``). A document opened
+        from a file refuses to replace that file unless ``overwrite_source`` is true, unlike python-docx. Even then it
+        raises ``PackageError``, writing nothing, if that file holds other bytes than the document was opened from
+        (someone else saved it since): open it again and redo the edits.
         """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
-        """Saves to ``path`` protected by ``password``, as ``save`` does."""
+        """Save to ``path`` protected by ``password``, refusing the file the document was opened from as ``save`` does
+        (``overwrite_source=True`` replaces it).
+        """
 
     def to_encrypted_bytes(self, password: str) -> bytes:
         """The bytes of the document protected by ``password``."""
@@ -2373,7 +2395,10 @@ class Document:
         ``paragraph`` handle stays valid.
         """
     def pictures(self) -> tuple[Picture, ...]:
-        """Frozen snapshots distinguish physical drawings of the same media."""
+        """A method, not a property: returns a tuple of ``Picture`` snapshots, one per drawing of an image in the stories
+        of the document (the body, headers and footers among them). ``Picture.media_part_name`` tells when two
+        drawings share one image.
+        """
     def set_picture_size(self, picture: Picture, width: int, height: int) -> None:
         """Resizes that one ``Picture`` to ``width`` by ``height``, plain ints in EMU or ``Length`` values; zero or
         negative sizes raise ``DocxError``. The picture handle is retired by the edit, so re-fetch with ``pictures()``
@@ -2730,8 +2755,9 @@ class Document:
         bool, or any other type is refused and the document stays unchanged.
         """
     def part_names(self) -> tuple[str, ...]:
-        """The names of every part the package would write now, as a tuple of ``str`` with a leading slash and sorted
-        (``/[Content_Types].xml``, ``/_rels/.rels`` and the other ``.rels`` parts included).
+        """A method, not a property: returns the names of every part the package would write now, as a sorted tuple of
+        ``str`` with a leading slash (``/[Content_Types].xml``, ``/_rels/.rels`` and the other ``.rels`` parts
+        included).
         """
     def part_xml(self, name: str) -> str:
         """The XML of the package part ``name`` as a save would write it now, edits included, as a ``str``; the leading
@@ -2908,10 +2934,10 @@ class Document:
     def bind_content_controls(self, values: dict[str, str], *, date_names_fallback: str | None = None) -> int:
         """Set values by tag, then by alias. For ``date_names_fallback`` see set_content_control_value_by_tag."""
     def legacy_form_fields(self) -> tuple[LegacyFormField, ...]:
-        """The legacy form fields of the document (Word's ``FORMTEXT``, ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in
-        every story) as a tuple of ``LegacyFormField`` (``name``, ``type``, ``value``, ``default_value``, ``choices``,
-        ``source_part``, ``ordinal``...); empty when there are none. Use ``source_part`` and ``ordinal`` to address
-        one in ``set_legacy_form_field_value``.
+        """A method, not a property: returns a tuple of the document's legacy form fields (Word's ``FORMTEXT``,
+        ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in every story) as ``LegacyFormField`` (``name``, ``type``,
+        ``value``, ``default_value``, ``choices``, ``source_part``, ``ordinal``...); empty when there are none. Use
+        ``source_part`` and ``ordinal`` to address one in ``set_legacy_form_field_value``.
         """
     def insert_legacy_form_field(self, position: StoryRunPosition, definition: LegacyFormFieldDefinition) -> None:
         """Insert a legacy form field (Word's older ``FORMTEXT``, ``FORMCHECKBOX`` or ``FORMDROPDOWN`` field) built from
@@ -2980,11 +3006,13 @@ class Document:
         nothing.
         """
     def set_legacy_form_field_value(self, name: str | None, value: str | bool | int, *, source_part: str | None = None, ordinal: int | None = None) -> LegacyFormField:
-        """Sets the value of a legacy form field (``FORMTEXT``, ``FORMCHECKBOX``, ``FORMDROPDOWN``) found by ``name``, or
-        by ``source_part`` and ``ordinal`` given together, and returns the updated ``LegacyFormField``. A text field
-        takes a ``str``, a check box a ``bool``, a drop-down the index of one of its choices; a wrong type raises
-        ``TypeError``, an unknown or ambiguous name (use ``source_part`` and ``ordinal``) raises ``ValueError``, and a
-        call under ``track_changes`` raises ``DocxError``.
+        """Set the value of the legacy form field (``FORMTEXT``, ``FORMCHECKBOX``, ``FORMDROPDOWN``) called ``name`` and
+        return the updated ``LegacyFormField``. ``name`` is required; when several fields share it, ``source_part``
+        and ``ordinal`` (both, from ``LegacyFormField``) pick one, and ``source_part`` without ``ordinal`` raises
+        ``ValueError``. An unknown or ambiguous name, or a ``name`` that does not match the field at that ordinal,
+        raises ``ValueError``. A text field takes a ``str``, a check box a ``bool``, a drop-down the index of one of
+        its choices: a wrong type raises ``TypeError``, an index past the choices ``XmlError``, a negative one
+        ``OverflowError``. Under ``track_changes`` it raises ``DocxError``.
         """
     def content_controls(self) -> tuple[ContentControl, ...]:
         """A method, not a property: returns the content controls of the body as a tuple of ``ContentControl`` (``tag``,
@@ -3055,18 +3083,16 @@ class Document:
         paragraph. A match whose range would also show other text, such as a field result, raises.
         """
     def move_comment(self, id: int, range: StoryRunRange) -> None:
-        """Move an existing root thread to a checked current story range.
-
-        Replies with their own range and reference move with the root and cross its new range as ``reply_to`` writes
-        them. Replies with no marker at all follow through the thread. Any other reply anchor, such as a reference
-        without a range, refuses the move. A reply id is refused: move its thread root. Moving a root onto its own
-        range brings back replies that a 0.17.0 move left behind.
+        """Move an existing root thread to a checked current story range, atomically. Replies with their own range and
+        reference move with the root and cross its new range as ``reply_to`` writes them. Replies with no marker at
+        all follow through the thread. Any other reply anchor, such as a reference without a range, refuses the move.
+        A reply id is refused: move its thread root. Moving a root onto its own range reattaches replies an earlier
+        move left behind.
         """
         ...
     def move_comment_to_text(self, id: int, anchor: str, *, occurrence: int = 0) -> None:
-        """Move an existing root thread onto a literal main-story occurrence.
-
-        Replies move with the root, as in ``move_comment``.
+        """Move a root comment and its replies onto a literal main-story occurrence, atomically. Replies move with the
+        root, as in ``move_comment``.
         """
         ...
     def reply_to(
@@ -3296,12 +3322,14 @@ class Document:
         or when ``start`` is after ``end``. Handles into the document are retired.
         """
     def accept_revision_id(self, id: int) -> int:
-        """Accepts the one revision whose id is ``id`` (see ``Document.revisions``) and returns the number accepted; an
-        unknown id is not an error and returns 0. It retires every handle taken before the call.
+        """Accept the one revision whose id is ``id`` (see ``Document.revisions``) and return the number accepted; an
+        unknown id is not an error and returns 0. Every handle stays valid, those of the paragraph that held the
+        revision included, which read the accepted text.
         """
     def reject_revision_id(self, id: int) -> int:
-        """Reject the tracked change with id ``id`` (see ``doc.revisions``); returns the number of revisions rejected,
-        ``0`` when no revision has that id. Handles into the document are retired.
+        """Reject the revision whose id is ``id`` (see ``Document.revisions``); returns the number of revisions rejected,
+        ``0`` when no revision has that id. Every handle stays valid, those of the paragraph that held the revision
+        included, which read the rejected text.
         """
     def track_changes(self, author: str, *, timestamp: str | None = None, undated: bool = False) -> TrackedChanges:
         """Start a tracked changes session by ``author``, also a context manager that ends it.
@@ -3633,12 +3661,14 @@ class Paragraph:
         """The ``ParagraphFormat`` of the paragraph, a live view of its direct formatting."""
     @property
     def style(self) -> str | None:
-        """The paragraph style's ID (``"Heading1"``), not python-docx's style object; ``style_name`` gives the display
-        name.
+        """The paragraph style's ID (``"Heading1"``), the string ``style`` accepts back, not python-docx's style object;
+        ``style_name`` is its display name.
         """
     @property
     def style_name(self) -> str | None:
-        """The display name of the paragraph style (``"Heading 1"``)."""
+        """The display name of the paragraph style (``"Heading 1"``), ``None`` when the paragraph has no style or the
+        style has no name.
+        """
     @style.setter
     def style(self, value: str | None) -> None:
         """Assign a paragraph style by ID, or by name as python-docx does.
@@ -3728,7 +3758,7 @@ class Run:
         """The id of the character style of the run (``"Strong"``), or ``None`` when it has none."""
     @property
     def style_name(self) -> str | None:
-        """The display name of the character style."""
+        """The display name of the character style, ``None`` when the run has no style or the style has no name."""
     @style_id.setter
     def style_id(self, value: str | None) -> None: ...
     def add_tab(self) -> None:
@@ -3889,9 +3919,10 @@ class Font:
     def name(self, value: str | None) -> None: ...
     @property
     def size(self) -> _shared.Length | None:
-        """The font size as a ``Length`` (EMU; ``.pt`` for points), or ``None`` when inherited. Assign a length
-        (``Pt(11)``): a bare integer is EMU, and a nonzero one too small to make a half-point raises ``ValueError``.
-        Word stores half-points, so the size is cut to the half-point (``Pt(11.2)`` reads back 11 pt).
+        """The font size as a ``Length`` (EMU; ``.pt`` for points), or ``None`` when inherited. Word stores half-points,
+        so the size is cut to the half-point (``Pt(11.2)`` reads back 11 pt). Assign a length (``Pt(11)``). A bare
+        nonzero integer (EMU) too small to make a half-point raises ``ValueError``, while a ``Length`` is taken as
+        given: ``Emu(10)`` is accepted and reads back 0.
         """
     @size.setter
     def size(self, value: int | None) -> None: ...
@@ -4121,7 +4152,9 @@ class Table:
         """Not modelled: raises ``NotImplementedError`` naming ``column_count``."""
     @property
     def column_count(self) -> int:
-        """The number of columns of the table grid."""
+        """The number of columns of the table grid (what python-docx's ``len(table.columns)`` gives; ``columns`` itself
+        raises).
+        """
     @property
     def element(self) -> Table:
         """This table itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
@@ -4148,10 +4181,12 @@ class Table:
         """
     @property
     def style(self) -> str | None:
-        """The table style's ID, which the setter accepts back (it also takes the name)."""
+        """The table style's ID, the string the setter accepts back (it also takes the name); ``style_name`` is its
+        display name.
+        """
     @property
     def style_name(self) -> str | None:
-        """The display name of the table style."""
+        """The display name of the table style, ``None`` when the table has no style or the style has no name."""
     @style.setter
     def style(self, value: str) -> None: ...
     @property
@@ -4389,7 +4424,8 @@ class Cell:
     def text(self) -> str:
         """The text of the cell's paragraphs, joined with ``"\\n"``, as the paragraphs read it with tracked changes
         accepted. Assigning sets the text of the first paragraph and leaves the other paragraphs as they are (a
-        character XML cannot carry raises ``XmlError``); it retires the ``Run`` handles of the document.
+        character XML cannot carry raises ``XmlError``); it retires the paragraph and run handles of the cell and the
+        story items.
         """
     @text.setter
     def text(self, value: str) -> None: ...
@@ -4945,9 +4981,9 @@ class FragmentConflictPolicy:
         ``reuse`` is ``True``, or copies each when ``False``. The policy it is called on does not change.
         """
     def with_destination_formatting(self, keep: bool) -> FragmentConflictPolicy:
-        """Keep the destination's definition of a style the source also defines under the same id and type, and its
-        document defaults, as Word's Insert > Text from File does; otherwise a different style is imported under a new
-        id.
+        """Select whether imported content takes the destination's look: a style the source also defines under the same
+        id and type keeps the destination's definition, and so do the document defaults (the source's are not
+        carried), as Word's Insert > Text from File does. Otherwise a different style is imported under a new id.
         """
 
 @_final
@@ -4964,7 +5000,7 @@ class ContentLocation:
     @staticmethod
     def control_end(story: Story, control_index: int) -> ContentLocation:
         """The boundary after the last child of the content of the block content control that is story item
-        ``control_index``. ``(control_index, n)``, past its ``n`` paragraphs (or tables), names nothing.
+        ``control_index`` of ``story``. ``(control_index, n)``, past its ``n`` paragraphs (or tables), names nothing.
         """
     @property
     def is_end(self) -> bool:

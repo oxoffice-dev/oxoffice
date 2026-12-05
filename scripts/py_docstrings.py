@@ -49,16 +49,28 @@ def member_doc(static: object) -> str | None:
     return getattr(static, "__doc__", None)
 
 
-def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
-    """(class, member) -> cleaned docstring, for the members the issue's coverage script counts."""
+def runtime_namespace(fmt: str) -> dict[str, type]:
+    """Every public class of `oxoffice.<fmt>` and of its `_native` module, what the stub declares included."""
     import importlib
 
     module = importlib.import_module(f"oxoffice.{fmt}")
+    native = importlib.import_module(f"oxoffice.{fmt}._native")
+    found: dict[str, type] = {}
+    for source in (native, module):
+        for name in dir(source):
+            cls = getattr(source, name)
+            if not name.startswith("_") and inspect.isclass(cls):
+                found.setdefault(name, cls)
+    for name in native_classes(fmt):
+        if not name.startswith("_") and inspect.isclass(cls := getattr(native, name, None)):
+            found.setdefault(name, cls)
+    return found
+
+
+def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
+    """(class, member) -> cleaned docstring, for the members the issue's coverage script counts."""
     out: dict[tuple[str, str], str] = {}
-    for name in dir(module):
-        cls = getattr(module, name)
-        if name.startswith("_") or not inspect.isclass(cls):
-            continue
+    for name, cls in runtime_namespace(fmt).items():
         for member in dir(cls):
             if member.startswith("_"):
                 continue
@@ -70,14 +82,8 @@ def runtime_members(fmt: str) -> dict[tuple[str, str], str]:
 
 
 def runtime_classes(fmt: str) -> dict[str, str]:
-    import importlib
-
-    module = importlib.import_module(f"oxoffice.{fmt}")
-    return {
-        name: clean(cls.__doc__)
-        for name in dir(module)
-        if not name.startswith("_") and inspect.isclass(cls := getattr(module, name)) and name in native_classes(fmt)
-    }
+    declared = native_classes(fmt)
+    return {name: clean(cls.__doc__) for name, cls in runtime_namespace(fmt).items() if name in declared}
 
 
 def native_classes(fmt: str) -> set[str]:
@@ -238,57 +244,66 @@ def rust_items(fmt: str) -> tuple[dict[tuple[str, str], RustItem], dict[str, Rus
     """Every Python member the Rust of `fmt` defines at a place a comment can go, and the classes."""
     members: dict[tuple[str, str], RustItem] = {}
     classes: dict[str, RustItem] = {}
-    for directory in RUST[fmt]:
-        for path in sorted((ROOT / directory).rglob("*.rs")):
-            lines = path.read_text(encoding="utf-8").split("\n")
-            python_name: dict[str, str] = {}  # Rust struct -> Python class
-            exposed: dict[str, bool] = {}  # Rust struct -> get_all
-            impl_of: str | None = None
-            struct: str | None = None
-            for group, i in attribute_groups(lines):
-                line = lines[i]
-                attrs = group_text(lines, group)
-                indent = line[: len(line) - len(line.lstrip())]
-                if indent == "" and re.match(r"(pub(\([a-z]+\))? )?(struct|enum) \w+", line) and "#[pyclass" in attrs:
-                    rust = re.search(r"(?:struct|enum) (\w+)", line).group(1)
-                    name = re.search(r'name\s*=\s*"(\w+)"', attrs)
-                    python_name[rust] = name.group(1) if name else rust
-                    exposed[rust] = bool(re.search(r"\bget_all\b", attrs))
-                    classes[python_name[rust]] = RustItem(path, "", group[0] if group else i, doc_span(lines, group))
-                    struct = rust if line.rstrip().endswith("{") else None
-                    impl_of = None
-                    continue
-                if indent == "" and line.startswith("impl"):
-                    struct = None
-                    match = re.match(r"impl(?:<[^>]*>)? (\w+)\s*\{?", line)
-                    impl_of = match.group(1) if match and "#[pymethods]" in attrs else None
-                    continue
-                if indent == "" and line.startswith("}"):
-                    struct = impl_of = None
-                    continue
-                if struct and indent == "    ":
-                    field = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(\w+)\s*:", line)
-                    if field and (exposed[struct] or re.search(r"#\[pyo3\([^)]*\bget\b", attrs)):
-                        explicit = re.search(r'name\s*=\s*"(\w+)"', attrs)
-                        name = explicit.group(1) if explicit else field.group(1)
-                        cls = python_name[struct]
-                        members[(cls, name)] = RustItem(path, indent, group[0] if group else i, doc_span(lines, group))
-                    continue
-                if impl_of and impl_of in python_name and indent == "    ":
-                    fn = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:async )?fn (\w+)", line)
-                    if not fn:
-                        continue
-                    name = fn.group(1)
-                    explicit = re.search(r'#\[pyo3\([^\]]*?\bname\s*=\s*"(\w+)"', attrs, re.S)
-                    if "#[new]" in attrs or "#[setter" in attrs or "#[classattr]" in attrs:
-                        continue
-                    getter = re.search(r"#\[getter(?:\((\w+)\))?\]", attrs)
-                    if getter:
-                        name = getter.group(1) or (name[4:] if name.startswith("get_") else name)
-                    if explicit:
-                        name = explicit.group(1)
-                    cls = python_name[impl_of]
+    python_name: dict[str, str] = {}  # Rust struct -> Python class, across every file of the crate
+    exposed: dict[str, bool] = {}  # Rust struct -> get_all
+    paths = [path for directory in RUST[fmt] for path in sorted((ROOT / directory).rglob("*.rs"))]
+    for path in paths:  # a #[pyclass] and its #[pymethods] can sit in different files, in either order
+        lines = path.read_text(encoding="utf-8").split("\n")
+        for group, i in attribute_groups(lines):
+            attrs = group_text(lines, group)
+            found = re.match(r"(pub(\([a-z]+\))? )?(?:struct|enum) (\w+)", lines[i])
+            if found and not lines[i].startswith(" ") and "#[pyclass" in attrs:
+                name = re.search(r'name\s*=\s*"(\w+)"', attrs)
+                python_name[found.group(3)] = name.group(1) if name else found.group(3)
+                exposed[found.group(3)] = bool(re.search(r"\bget_all\b", attrs))
+    for path in paths:
+        lines = path.read_text(encoding="utf-8").split("\n")
+        impl_of: str | None = None
+        struct: str | None = None
+        for group, i in attribute_groups(lines):
+            line = lines[i]
+            attrs = group_text(lines, group)
+            indent = line[: len(line) - len(line.lstrip())]
+            if indent == "" and re.match(r"(pub(\([a-z]+\))? )?(struct|enum) \w+", line) and "#[pyclass" in attrs:
+                rust = re.search(r"(?:struct|enum) (\w+)", line).group(1)
+                name = re.search(r'name\s*=\s*"(\w+)"', attrs)
+                python_name[rust] = name.group(1) if name else rust
+                exposed[rust] = bool(re.search(r"\bget_all\b", attrs))
+                classes[python_name[rust]] = RustItem(path, "", group[0] if group else i, doc_span(lines, group))
+                struct = rust if line.rstrip().endswith("{") else None
+                impl_of = None
+                continue
+            if indent == "" and line.startswith("impl"):
+                struct = None
+                match = re.match(r"impl(?:<[^>]*>)? (\w+)\s*\{?", line)
+                impl_of = match.group(1) if match and "#[pymethods]" in attrs else None
+                continue
+            if indent == "" and line.startswith("}"):
+                struct = impl_of = None
+                continue
+            if struct and indent == "    ":
+                field = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:r#)?(\w+)\s*:", line)
+                if field and (exposed[struct] or re.search(r"#\[pyo3\([^)]*\bget\b", attrs)):
+                    explicit = re.search(r'name\s*=\s*"(\w+)"', attrs)
+                    name = explicit.group(1) if explicit else field.group(1)
+                    cls = python_name[struct]
                     members[(cls, name)] = RustItem(path, indent, group[0] if group else i, doc_span(lines, group))
+                continue
+            if impl_of and impl_of in python_name and indent == "    ":
+                fn = re.match(r"\s+(?:pub(?:\([a-z]+\))? )?(?:async )?fn (?:r#)?(\w+)", line)
+                if not fn:
+                    continue
+                name = fn.group(1)
+                explicit = re.search(r'#\[pyo3\([^\]]*?\bname\s*=\s*"(\w+)"', attrs, re.S)
+                if "#[new]" in attrs or "#[setter" in attrs or "#[classattr]" in attrs:
+                    continue
+                getter = re.search(r"#\[getter(?:\((?:r#)?(\w+)\))?\]", attrs)
+                if getter:
+                    name = getter.group(1) or (name[4:] if name.startswith("get_") else name)
+                if explicit:
+                    name = explicit.group(1)
+                cls = python_name[impl_of]
+                members[(cls, name)] = RustItem(path, indent, group[0] if group else i, doc_span(lines, group))
     return members, classes
 
 

@@ -93,7 +93,8 @@ fn session_gate() -> oxoffice_py_support::RevisionGate {
     }
 }
 
-/// A tracked changes session of a document, made by ``Document.track_changes``.
+/// A tracked changes session of a document, made by ``Document.track_changes``: its author, its date and the
+/// revisions it wrote. A context manager that ends the session on exit.
 #[pyclass(name = "TrackedChanges", frozen)]
 pub struct PyTrackedChanges {
     document: Py<PyDocument>,
