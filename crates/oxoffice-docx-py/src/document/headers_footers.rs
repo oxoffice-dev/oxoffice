@@ -24,31 +24,39 @@ impl PyHeaderFooterVariant {
         }
     }
 
+    /// The index of the section, counted from 0.
     #[getter]
     fn section_index(&self) -> usize {
         self.section_index
     }
 
+    /// ``"header"`` or ``"footer"``.
     #[getter]
     fn kind(&self) -> &str {
         &self.kind
     }
 
+    /// ``"default"``, ``"first"`` or ``"even"``.
     #[getter]
     fn variant(&self) -> &str {
         &self.variant
     }
 
+    /// The ``Story`` shown in this slot, or ``None`` when there is none.
     #[getter]
     fn story(&self) -> Option<PyStory> {
         self.story.clone()
     }
 
+    /// The index (from 0) of the section whose story this slot shows: its own when ``inherited`` is ``False``, an
+    /// earlier one when it is ``True``, and ``None`` when no section has a story for the slot.
     #[getter]
     fn source_section(&self) -> Option<usize> {
         self.source_section
     }
 
+    /// ``True`` when the section has no story of its own for this slot and shows an earlier section's
+    /// (``source_section``).
     #[getter]
     fn inherited(&self) -> bool {
         self.inherited
@@ -70,6 +78,9 @@ impl PyHeaderFooter {
 
 #[pymethods]
 impl PyHeaderFooter {
+    /// ``True`` when the section has no story of its own and shows the previous section's. Assign ``False`` to give
+    /// the section its own story, which starts as a copy of the inherited content; assign ``True`` to drop the
+    /// section's own story and inherit again.
     #[getter]
     fn is_linked_to_previous(&self, py: Python<'_>) -> PyResult<bool> {
         self.validate(py)?;
@@ -112,6 +123,8 @@ impl PyHeaderFooter {
             .0;
         Ok(())
     }
+    /// The paragraphs of the story as a tuple; tables are not included. For a linked header or footer these are the
+    /// paragraphs of the section it inherits from, and the tuple is empty when no section has one.
     #[getter]
     fn paragraphs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         self.validate(py)?;
@@ -142,6 +155,10 @@ impl PyHeaderFooter {
         }
         PyTuple::new(py, result)
     }
+    /// Append a paragraph with ``text`` to the end of the story and return it, creating the story first when the
+    /// section has none. ``style`` is a paragraph style name or id; when omitted the document's ``Header`` or
+    /// ``Footer`` style is used if it has one. On a linked header or footer the paragraph goes into the shared story
+    /// of the earlier section, and ``is_linked_to_previous`` stays ``True``.
     #[pyo3(signature = (text = "", style = None))]
     fn add_paragraph(
         &mut self,
@@ -210,6 +227,7 @@ impl PyHeaderFooter {
                 .bind_current(py, Some(scope))?,
         )
     }
+    /// The tables of the header or footer, those written in its block content controls too.
     #[getter]
     fn tables<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         self.validate(py)?;
@@ -238,6 +256,8 @@ impl PyHeaderFooter {
         }
         PyTuple::new(py, tables)
     }
+    /// Append a table of ``rows`` by ``cols`` to the end of the story and return it, creating the story first when
+    /// the section has none. As ``add_paragraph``, on a linked header or footer the table goes into the shared story.
     fn add_table(&mut self, py: Python<'_>, rows: usize, cols: usize) -> PyResult<Py<PyTable>> {
         self.validate(py)?;
         let fragment = related_table_fragment(rows, cols)?;

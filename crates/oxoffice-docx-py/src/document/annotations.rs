@@ -24,51 +24,80 @@ impl PyBookmark {
         }
     }
 
+    /// The ``w:id`` of the bookmark as an ``int``, or ``None`` when the marker has none.
     #[getter]
     fn id(&self) -> Option<i32> {
         self.id
     }
 
+    /// The bookmark name, or ``None`` when the marker has none.
     #[getter]
     fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
+    /// The bookmark as a ``RunRange`` that counts paragraphs through tables and block content controls, or ``None``
+    /// when it cannot be placed.
     #[getter]
     fn range(&self) -> Option<PyRunRange> {
         self.range
     }
 
+    /// The bookmark as a ``RunRange`` in direct body indexes, the ones ``Document.add_bookmark`` takes. ``None`` when
+    /// a marker sits in a table cell or a block content control, or when the bookmark has an ``issue``.
     #[getter]
     fn direct_range(&self) -> Option<PyRunRange> {
         self.direct_range
     }
 
+    /// The text the bookmark covers, with the paragraphs it spans joined by a newline.
     #[getter]
     fn text(&self) -> &str {
         &self.text
     }
 
+    /// ``None`` for a well-formed bookmark; otherwise a message that says what is wrong with the marker.
     #[getter]
     fn issue(&self) -> Option<&str> {
         self.issue.as_deref()
     }
 }
 
+/// A comment of the document, a read-only snapshot taken by ``Document.comments``. A reply has a ``parent_id``. Edit
+/// comments through ``Document`` (``add_comment``, ``reply_to``, ``resolve_comment``, ``move_comment``,
+/// ``remove_comment``).
 #[pyclass(name = "Comment", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyComment {
+    /// The comment ``w:id``, an ``int``. The ids ``Document.reply_to``, ``resolve_comment``, ``move_comment`` and
+    /// ``remove_comment`` take.
     pub id: i32,
+    /// The author name, or ``None`` when the file holds none.
     pub author: Option<String>,
+    /// The author initials, or ``None`` when the file holds none.
     pub initials: Option<String>,
+    /// The comment date as the string stored in the file (RFC 3339 form, for example ``"2026-12-05T22:21:22Z"``), or
+    /// ``None`` for a comment written undated.
     pub date: Option<String>,
+    /// The text of the comment, with its paragraphs joined by a newline.
     pub text: String,
+    /// The ``id`` of the comment this one replies to, or ``None`` for a top-level comment.
     pub parent_id: Option<i32>,
+    /// ``True`` when the comment is marked done, ``False`` when it is not, and ``None`` when the file holds no
+    /// resolution entry for it (no ``commentsExtended`` entry).
     pub resolved: Option<bool>,
+    /// The durable id Word keeps for the comment in ``commentsIds.xml``, eight hexadecimal digits, or ``None`` when
+    /// the file holds none.
     pub durable_id: Option<String>,
+    /// The instant of the comment in UTC as a string, as Word keeps it in ``commentsExtensible.xml``, or ``None``
+    /// when the file holds none for the comment.
     pub date_utc: Option<String>,
+    /// The text the comment is anchored to, or ``None`` when the anchor could not be read.
     pub anchor_text: Option<String>,
+    /// The commented text as a ``StoryRunRange``, or ``None`` when the comment has no readable anchor;
+    /// ``anchor_issue`` then says why.
     pub anchor: Option<PyStoryRunRange>,
+    /// ``None`` when the anchor was read; otherwise the message that says why it could not be read or placed.
     pub anchor_issue: Option<String>,
 }
 
@@ -126,14 +155,28 @@ impl PyComment {
     }
 }
 
+/// A tracked change of the document, a read-only snapshot taken by ``Document.revisions``. Accept or reject one with
+/// ``Document.accept_revision_id`` or ``Document.reject_revision_id``.
 #[pyclass(name = "Revision", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyRevision {
+    /// The ``w:id`` of the change, an ``int``, as ``Document.accept_revision_id`` and ``reject_revision_id`` take it.
     pub id: i32,
+    /// The author of the change.
     pub author: String,
+    /// The date of the change as the string stored in the file (RFC 3339 form), or ``None`` when the change is
+    /// undated.
     pub timestamp: Option<String>,
+    /// The kind as a string: ``"insertion"``, ``"deletion"``, ``"move_from"``, ``"move_to"``,
+    /// ``"run_property_change"``, ``"paragraph_property_change"``, ``"table_property_change"``,
+    /// ``"section_property_change"``, ``"row_property_change"``, ``"cell_property_change"``,
+    /// ``"table_property_exception_change"``, ``"table_grid_change"``, ``"numbering_change"``, ``"cell_insertion"``
+    /// or ``"cell_deletion"``.
     pub kind: String,
+    /// The ``Story`` that holds the change, or ``None`` when it is not known.
     pub story: Option<PyStory>,
+    /// The text the change covers: the inserted or deleted text, or the text of the runs a property change applies
+    /// to.
     pub text: String,
 }
 
@@ -216,31 +259,38 @@ impl PyHyperlink {
         }
     }
 
+    /// The ``Story`` that holds the link.
     #[getter]
     fn story(&self) -> PyStory {
         self.story.clone()
     }
 
+    /// The position of the paragraph that holds the link in its story, as a tuple of indexes; links in one paragraph
+    /// share it.
     #[getter]
     fn index_path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.index_path.iter().copied())
     }
 
+    /// The visible text of the link.
     #[getter]
     fn text(&self) -> &str {
         &self.text
     }
 
+    /// The target address of an external link, or ``None`` for an internal link.
     #[getter]
     fn url(&self) -> Option<&str> {
         self.url.as_deref()
     }
 
+    /// The bookmark name an internal link points to, or ``None`` for an external link.
     #[getter]
     fn anchor(&self) -> Option<&str> {
         self.anchor.as_deref()
     }
 
+    /// The relationship id (for example ``"rId1"``) of an external link, or ``None`` for an internal link.
     #[getter]
     fn relationship_id(&self) -> Option<&str> {
         self.relationship_id.as_deref()

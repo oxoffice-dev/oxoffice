@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Keyword-only options for ``Document.add_picture`` and the other ``add_picture`` calls: the ``name``,
+/// ``description`` (alternative text) and ``title`` of the picture, ``decorative``, ``crop``, and for a floating
+/// picture the ``placement`` (``"inline"`` by default), its offsets, alignment, distances and ``relative_height``.
+/// Lengths are EMU.
 #[pyclass(name = "PictureOptions", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyPictureOptions {
@@ -250,60 +254,78 @@ pub struct PyPicture {
 
 #[pymethods]
 impl PyPicture {
+    /// The width of the picture as drawn, in EMU (a plain ``int``; ``Length(width).inches`` converts).
     #[getter]
     fn width(&self) -> i64 {
         self.inner.width
     }
+    /// The height of the picture as drawn, in EMU (a plain ``int``).
     #[getter]
     fn height(&self) -> i64 {
         self.inner.height
     }
+    /// The relationship id of the image part in the story's part (``"rId3"``). Several pictures can share one: it
+    /// names the media, not the drawing.
     #[getter]
     fn relationship_id(&self) -> &str {
         &self.inner.relationship_id
     }
+    /// The package name of the image part (``"/word/media/image1.png"``), or ``None`` for a linked image that is not
+    /// embedded. Equal for two pictures that share one image.
     #[getter]
     fn media_part_name(&self) -> Option<&str> {
         self.inner.media_part_name.as_deref()
     }
+    /// The address of a linked (not embedded) image, or ``None`` for an embedded one. It is metadata only and is
+    /// never fetched.
     #[getter]
     fn external_url(&self) -> Option<&str> {
         self.inner.external_url.as_deref()
     }
+    /// The media type of the image (``"image/png"``).
     #[getter]
     fn content_type(&self) -> &str {
         &self.inner.content_type
     }
+    /// The alternative text (``descr``) of the picture, or ``None`` when it has none.
     #[getter]
     fn description(&self) -> Option<&str> {
         self.inner.description.as_deref()
     }
+    /// The title of the picture, or ``None`` when it has none.
     #[getter]
     fn title(&self) -> Option<&str> {
         self.inner.title.as_deref()
     }
+    /// The name of the drawing object (``"Picture 1"``), or ``None``.
     #[getter]
     fn name(&self) -> Option<&str> {
         self.inner.name.as_deref()
     }
+    /// Whether the picture is marked decorative, so that readers skip it.
     #[getter]
     fn decorative(&self) -> bool {
         self.inner.decorative
     }
+    /// Whether the picture floats (anchored to a position) rather than sitting inline in the text.
     #[getter]
     fn anchored(&self) -> bool {
         self.inner.anchored
     }
+    /// The bytes of the image file, as stored in the package.
     #[getter]
     fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.inner.bytes)
     }
+    /// The ``Story`` that holds the picture (``kind`` is ``"body"``, ``"header"``, ``"footnote"``...).
     #[getter]
     fn story(&self) -> PyStory {
         let mut story = story_snapshot(self.inner.location.story());
         story.binding = Some(self.binding.clone());
         story
     }
+    /// The ``ContentLocation`` of the paragraph that holds the picture, to pass to the block operations. Combine with
+    /// ``occurrence`` to tell two pictures of one paragraph apart.
     #[getter]
     fn location(&self) -> PyContentLocation {
         let mut story = story_snapshot(self.inner.location.story());
@@ -315,6 +337,7 @@ impl PyPicture {
             is_end: false,
         }
     }
+    /// The position of this picture among the pictures of its paragraph, from 0.
     #[getter]
     fn occurrence(&self) -> usize {
         self.inner.ordinal

@@ -4,14 +4,18 @@ use super::*;
 
 #[pymethods]
 impl PyStory {
+    /// The kind of the story: ``"body"``, ``"table_cell"``, ``"header"``, ``"footer"``, ``"footnote"``,
+    /// ``"endnote"``, ``"comment"`` or ``"text_box"``.
     #[getter]
     fn kind(&self) -> &str {
         &self.kind
     }
+    /// The name of the package part the story is in, for example ``/word/document.xml``.
     #[getter]
     fn part_name(&self) -> &str {
         &self.part_name
     }
+    /// The index of the story's owner in its part. It is 0 for the body.
     #[getter]
     fn owner_index(&self) -> usize {
         self.owner_index
@@ -54,43 +58,53 @@ impl PyStoryItem {
         }
     }
 
+    /// The ``Story`` that holds the item.
     #[getter]
     fn story(&self) -> PyStory {
         self.story.clone()
     }
 
+    /// The kind of item: ``"paragraph"``, ``"table"``, ``"content_control"``, ``"field"``, ``"drawing"`` or
+    /// ``"preserved_node"``.
     #[getter]
     fn kind(&self) -> &str {
         &self.kind
     }
 
+    /// The position of the item in its story, as a tuple of indexes through nested content.
     #[getter]
     fn index_path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.index_path.iter().copied())
     }
 
+    /// The index of the item among the direct children of the main body, the coordinate ``RunPosition`` takes.
+    /// ``None`` for an item outside the main body or nested in a table or a content control.
     #[getter]
     fn direct_body_index(&self) -> Option<usize> {
         self.direct_body_index
     }
 
+    /// The text of the item, or ``None`` when it has none (a table, a preserved node or an empty paragraph).
     #[getter]
     fn text(&self) -> Option<&str> {
         self.text.as_deref()
     }
 
+    /// The XML of the item as ``bytes``, with the namespaces in scope declared so it parses alone.
     #[getter]
     fn xml<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.xml)
     }
 
+    /// The document revision counter at the moment of the snapshot. It lets the document tell that the item is stale
+    /// after a structural edit.
     #[getter]
     fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// A paragraph handle for this paragraph item, or `None` for another kind
-    /// or an item that was not read from a document.
+    /// A paragraph handle for this paragraph item, or ``None`` for another kind or an item that was not read from a
+    /// document.
     #[getter]
     fn paragraph(&self, py: Python<'_>) -> PyResult<Option<Py<PyParagraph>>> {
         let (Some(document), "paragraph", [index, ..]) = (
@@ -132,42 +146,48 @@ impl PyStoryParagraph {
 
 #[pymethods]
 impl PyStoryParagraph {
-    /// The story of the part: body, header, footer, footnote, endnote or
-    /// comment. A table cell or a text box takes the kind of the story around it.
+    /// The story of the part: body, header, footer, footnote, endnote or comment. A table cell or a text box takes
+    /// the kind of the story around it.
     #[getter]
     fn kind(&self) -> &str {
         &self.kind
     }
 
+    /// The name of the package part the paragraph is in, for example ``/word/document.xml``.
     #[getter]
     fn part_name(&self) -> &str {
         &self.story.part_name
     }
 
-    /// The story that holds the paragraph: the part's story, a table cell or
-    /// a text box.
+    /// The story that holds the paragraph: the part's story, a table cell or a text box.
     #[getter]
     fn story(&self) -> PyStory {
         self.story.clone()
     }
 
+    /// The index path of the paragraph's item in its story, as ``Document.story_items`` uses it. It counts every item
+    /// of the story, not only paragraphs.
     #[getter]
     fn index_path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.index_path.iter().copied())
     }
 
+    /// The style the paragraph names in its own properties, or ``None`` when it names none and the default paragraph
+    /// style applies.
     #[getter]
     fn style(&self) -> Option<&str> {
         self.style.as_deref()
     }
 
-    /// The display name of the paragraph's style, `None` when it has none or
-    /// the style has no name.
+    /// The display name of the style, ``None`` when the paragraph has none or the style has no name (and for a
+    /// paragraph read from a refusal).
     #[getter]
     fn style_name(&self) -> Option<&str> {
         self.style_name.as_deref()
     }
 
+    /// The accepted-view text of the paragraph: tracked insertions in, deletions and moved-away text out, a tab as
+    /// ``\t`` and a break as ``\n``.
     #[getter]
     fn text(&self) -> &str {
         &self.text
@@ -210,11 +230,13 @@ impl PyStoryRunPosition {
         Ok(Self { item, run_index })
     }
 
+    /// The ``StoryItem`` of the paragraph the position is in.
     #[getter]
     fn item(&self) -> PyStoryItem {
         self.item.clone()
     }
 
+    /// The run boundary in the paragraph, counted from zero.
     #[getter]
     fn run_index(&self) -> usize {
         self.run_index
@@ -232,11 +254,13 @@ impl PyStoryRunRange {
         }
     }
 
+    /// The ``StoryRunPosition`` where the range starts, included.
     #[getter]
     fn start(&self) -> PyStoryRunPosition {
         self.start.clone()
     }
 
+    /// The ``StoryRunPosition`` where the range ends, excluded.
     #[getter]
     fn end(&self) -> PyStoryRunPosition {
         self.end.clone()

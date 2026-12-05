@@ -2,10 +2,15 @@
 
 use super::*;
 
+/// An insertion point between two runs of a body paragraph, named by body index and run boundary.
 #[pyclass(name = "RunPosition", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PyRunPosition {
+    /// The direct body index of the paragraph, where a table or a block content control counts as one child.
+    /// ``Document.find_content_index`` returns it.
     pub body_index: usize,
+    /// The run boundary in the paragraph, counted over the runs that ``Paragraph.runs`` lists, those inside inline
+    /// content controls and tracked insertions included.
     pub run_index: usize,
 }
 
@@ -30,6 +35,8 @@ impl From<PyRunPosition> for oxoffice_docx::RunPosition {
     }
 }
 
+/// A range of runs in the body, half-open: ``start`` is included and ``end`` is excluded. It is what
+/// ``Document.add_bookmark`` takes and what ``Bookmark.range`` returns.
 #[pyclass(name = "RunRange", frozen, eq, skip_from_py_object)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PyRunRange {
@@ -48,11 +55,13 @@ impl PyRunRange {
         }
     }
 
+    /// The ``RunPosition`` where the range starts, included.
     #[getter]
     fn start(&self) -> PyRunPosition {
         self.start
     }
 
+    /// The ``RunPosition`` where the range ends, excluded.
     #[getter]
     fn end(&self) -> PyRunPosition {
         self.end

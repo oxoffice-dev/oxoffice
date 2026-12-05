@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 # The formats whose docstrings are complete. The pptx and docx pull requests add theirs once they have written
 # the missing ones (see specs/2026-12-06-python-docstrings.md).
-CHECKED = ["xlsx", "pptx"]
+CHECKED = ["xlsx", "pptx", "docx"]
 
 
 def tool():
@@ -68,3 +68,22 @@ def test_a_class_only_the_native_module_exports_is_checked_too(fmt):
     module = tool()
     declared = {name for name in module.native_classes(fmt) if not name.startswith("_")}
     assert declared <= set(module.runtime_classes(fmt)), "a class of _native.pyi is not walked"
+
+
+def test_a_class_and_its_methods_in_different_files_are_matched_whatever_the_file_order(tmp_path):
+    module = tool()
+    source = tmp_path / "src"
+    (source / "sub").mkdir(parents=True)
+    # `sub/methods.rs` sorts before `thing.rs`, which holds the class: the methods are read first.
+    (source / "sub" / "methods.rs").write_text(
+        "#[pymethods]\nimpl PyThing {\n    #[getter]\n    fn size(&self) -> u8 {\n        0\n    }\n}\n",
+        encoding="utf-8",
+    )
+    (source / "thing.rs").write_text(
+        '#[pyclass(name = "Thing")]\npub struct PyThing {\n    inner: u8,\n}\n', encoding="utf-8"
+    )
+    module.RUST = {"split": [str(source)]}
+    module.ROOT = Path("/")
+    members, classes = module.rust_items("split")
+    assert ("Thing", "size") in members
+    assert "Thing" in classes

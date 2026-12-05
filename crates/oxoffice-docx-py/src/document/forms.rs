@@ -5,22 +5,34 @@ use super::*;
 /// An owned immutable legacy field inventory entry.
 #[pyclass(name = "LegacyFormField", frozen)]
 pub struct PyLegacyFormField {
+    /// The name of the part that holds the field, for example ``"/word/document.xml"`` or a header part.
     #[pyo3(get)]
     source_part: String,
+    /// The zero-based position of the field among the legacy fields of its part, in document order. With
+    /// ``source_part`` it identifies the field when several share a name.
     #[pyo3(get)]
     ordinal: usize,
+    /// The name of the field, or ``None`` when it has none.
     #[pyo3(get)]
     name: Option<String>,
+    /// ``True`` when the user can fill the field.
     #[pyo3(get)]
     enabled: bool,
+    /// ``True`` when the field is set to run its calculation on exit.
     #[pyo3(get)]
     calculate_on_exit: bool,
+    /// The kind of the field: ``"text"``, ``"checkbox"`` or ``"dropdown"``.
     #[pyo3(get, name = "type")]
     field_type: &'static str,
+    /// The current value of the field: a ``str`` for a text field, a ``bool`` for a check box, the ``int`` index of
+    /// the selected choice for a drop-down.
     #[pyo3(get)]
     value: Py<PyAny>,
+    /// The choices of a drop-down field as a tuple of ``str``; empty for a text field or a check box.
     #[pyo3(get)]
     choices: Py<PyTuple>,
+    /// The default value of the field (``str`` for a text field, ``bool`` for a check box, ``int`` index for a
+    /// drop-down), or ``None`` when the field defines none.
     #[pyo3(get)]
     default_value: Py<PyAny>,
 }
@@ -256,6 +268,11 @@ impl PyLegacyFormFieldDefinition {
         ))
     }
 
+    /// Definition of a text field. ``value`` is its current text, ``default`` its default text (``None`` for none),
+    /// ``input_type`` one of ``"regular"``, ``"number"``, ``"date"``, ``"currentTime"``, ``"currentDate"`` or
+    /// ``"calculated"``, ``max_length`` a length limit (``None`` for none) and ``format`` Word's format string.
+    /// ``name`` is the field name, ``enabled`` and ``calculate_on_exit`` are flags, and ``help_text`` and
+    /// ``status_text`` are ``("text", str)`` or ``("autoText", name)`` pairs or ``None``.
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (
@@ -302,6 +319,9 @@ impl PyLegacyFormFieldDefinition {
         )
     }
 
+    /// Definition of a check box field. ``checked`` is its current state and ``default`` its default;
+    /// ``size_half_points`` is the box size in half points (``None`` for automatic). ``name``, ``enabled``,
+    /// ``calculate_on_exit``, ``help_text`` and ``status_text`` are as for ``text_input``.
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (
@@ -337,6 +357,9 @@ impl PyLegacyFormFieldDefinition {
         )
     }
 
+    /// Definition of a drop-down field with the given ``choices`` (a sequence of ``str``). ``selected_index`` is the
+    /// current choice and ``default_index`` the default, both zero-based. ``name``, ``enabled``,
+    /// ``calculate_on_exit``, ``help_text`` and ``status_text`` are as for ``text_input``.
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (
@@ -434,6 +457,7 @@ impl PyFormFieldTarget {
         Err(refuse_direct("FormFieldTarget"))
     }
 
+    /// Target every content control that has the given ``tag``.
     #[staticmethod]
     fn content_control_tag(tag: String) -> Self {
         Self {
@@ -441,6 +465,8 @@ impl PyFormFieldTarget {
         }
     }
 
+    /// Target one legacy form field, named by the ``source_part`` and ``ordinal`` of a ``LegacyFormField`` from
+    /// ``Document.legacy_form_fields``. ``ordinal`` is an integer that cannot be negative.
     #[staticmethod]
     fn legacy(source_part: String, #[pyo3(from_py_with = strict_index)] ordinal: usize) -> Self {
         Self {
@@ -466,6 +492,8 @@ impl PyFormFieldValue {
         Err(refuse_direct("FormFieldValue"))
     }
 
+    /// A text value: for a text field, a date control (``YYYY-MM-DD``) or a combo box or drop-down control (one of
+    /// its items).
     #[staticmethod]
     fn text(py: Python<'_>, value: String) -> PyResult<Self> {
         Ok(Self {
@@ -473,6 +501,7 @@ impl PyFormFieldValue {
         })
     }
 
+    /// A check box value: ``True`` for checked. ``value`` must be a ``bool``.
     #[staticmethod]
     fn checked(#[pyo3(from_py_with = strict_flag)] value: bool) -> Self {
         Self {
@@ -480,6 +509,8 @@ impl PyFormFieldValue {
         }
     }
 
+    /// The value of a legacy drop-down: the zero-based index of one of its choices. ``value`` must be an ``int`` that
+    /// is not negative.
     #[staticmethod]
     fn selected_index(#[pyo3(from_py_with = strict_index)] value: usize) -> Self {
         Self {
@@ -502,6 +533,7 @@ impl PyFormResetValue {
         Err(refuse_direct("FormResetValue"))
     }
 
+    /// Reset the field to the given ``FormFieldValue`` (it must be a ``FormFieldValue``, otherwise ``TypeError``).
     #[staticmethod]
     fn value(value: &Bound<'_, PyAny>) -> PyResult<Self> {
         let value = value
@@ -515,6 +547,7 @@ impl PyFormResetValue {
         })
     }
 
+    /// Reset a content control to its placeholder text ``text``. It does not apply to legacy fields.
     #[staticmethod]
     fn placeholder(py: Python<'_>, text: String) -> PyResult<Self> {
         Ok(Self {
@@ -528,10 +561,13 @@ impl PyFormResetValue {
 /// One transient validation and reset rule.
 #[pyclass(name = "FormFieldRule", frozen, skip_from_py_object)]
 pub struct PyFormFieldRule {
+    /// The ``FormFieldTarget`` this rule applies to.
     #[pyo3(get)]
     target: Py<PyFormFieldTarget>,
+    /// The ``FormResetValue`` that ``Document.reset_form`` writes to the target.
     #[pyo3(get)]
     reset: Py<PyFormResetValue>,
+    /// ``True`` when the field must not be empty for ``Document.validate_form`` to report no issue.
     #[pyo3(get)]
     required: bool,
 }
@@ -562,8 +598,10 @@ impl PyFormFieldRule {
 /// One value to publish for a target that a rule already names.
 #[pyclass(name = "FormFieldAssignment", frozen, skip_from_py_object)]
 pub struct PyFormFieldAssignment {
+    /// The ``FormFieldTarget`` to write.
     #[pyo3(get)]
     target: Py<PyFormFieldTarget>,
+    /// The ``FormFieldValue`` to write to the target.
     #[pyo3(get)]
     value: Py<PyFormFieldValue>,
 }
@@ -586,12 +624,18 @@ impl PyFormFieldAssignment {
 /// One current-state problem for one physical control or legacy field.
 #[pyclass(name = "FormValidationIssue", frozen, skip_from_py_object)]
 pub struct PyFormValidationIssue {
+    /// The ``FormFieldTarget`` of the rule that selected the field. A target that matches several fields gives one
+    /// issue per field, told apart by ``source_part`` and ``ordinal``.
     #[pyo3(get)]
     target: Py<PyFormFieldTarget>,
+    /// The name of the part (for example ``"/word/document.xml"``) that holds the control or field with the problem.
     #[pyo3(get)]
     source_part: String,
+    /// The ordinal of the control or field with the problem within ``source_part``. For a legacy field it is the
+    /// ``LegacyFormField.ordinal``.
     #[pyo3(get)]
     ordinal: usize,
+    /// The problem found, for example ``"required value is empty"`` or ``"current form value is invalid"``.
     #[pyo3(get)]
     message: String,
 }
@@ -663,6 +707,7 @@ impl PyDocumentProtection {
         })
     }
 
+    /// The editing restriction (``w:edit``): ``"readOnly"``, ``"comments"``, ``"trackedChanges"`` or ``"forms"``.
     #[getter]
     fn mode(&self) -> &'static str {
         match self.inner.mode {
@@ -673,16 +718,19 @@ impl PyDocumentProtection {
         }
     }
 
+    /// The ``w:enforcement`` flag: whether the protection is enforced. ``None`` when not set.
     #[getter]
     fn enforcement(&self) -> Option<bool> {
         self.inner.enforcement
     }
 
+    /// The ``w:formatting`` flag: whether formatting is restricted to the permitted styles. ``None`` when not set.
     #[getter]
     fn formatting(&self) -> Option<bool> {
         self.inner.formatting
     }
 
+    /// The ``w:cryptProviderType``: ``"rsaAES"``, ``"rsaFull"`` or ``"custom"``, or ``None`` when not set.
     #[getter]
     fn provider_type(&self) -> Option<&'static str> {
         self.inner.provider_type.map(|value| match value {
@@ -692,6 +740,7 @@ impl PyDocumentProtection {
         })
     }
 
+    /// The ``w:cryptAlgorithmClass``: ``"hash"`` or ``"custom"``, or ``None`` when not set.
     #[getter]
     fn algorithm_class(&self) -> Option<&'static str> {
         self.inner.algorithm_class.map(|value| match value {
@@ -700,6 +749,7 @@ impl PyDocumentProtection {
         })
     }
 
+    /// The ``w:cryptAlgorithmType``: ``"typeAny"`` or ``"custom"``, or ``None`` when not set.
     #[getter]
     fn algorithm_type(&self) -> Option<&'static str> {
         self.inner.algorithm_type.map(|value| match value {
@@ -708,21 +758,26 @@ impl PyDocumentProtection {
         })
     }
 
+    /// The ``w:cryptAlgorithmSid`` (the algorithm id) as an ``int``, or ``None`` when not set.
     #[getter]
     fn algorithm_sid(&self) -> Option<u32> {
         self.inner.algorithm_sid
     }
 
+    /// The ``w:cryptSpinCount`` (the hash iteration count) as an ``int``, or ``None`` when not set.
     #[getter]
     fn spin_count(&self) -> Option<u32> {
         self.inner.spin_count
     }
 
+    /// The ``w:hash`` value, the password hash as the caller supplied it, or ``None``. The library does not compute
+    /// it.
     #[getter]
     fn hash(&self) -> Option<&str> {
         self.inner.hash.as_deref()
     }
 
+    /// The ``w:salt`` value as the caller supplied it, or ``None``.
     #[getter]
     fn salt(&self) -> Option<&str> {
         self.inner.salt.as_deref()

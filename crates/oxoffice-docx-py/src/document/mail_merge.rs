@@ -265,6 +265,8 @@ fn string_tuple<'py>(py: Python<'py>, values: &[String]) -> PyResult<Bound<'py, 
     PyTuple::new(py, values.iter().map(String::as_str))
 }
 
+/// The data of a mail merge: rows held in the document (``MailMergePackageSource.embedded``) or a declaration of an
+/// external source (``MailMergePackageSource.external``). oxoffice does not open an external source.
 #[pyclass(frozen, name = "MailMergePackageSource")]
 pub(crate) struct PyMailMergePackageSource {
     inner: oxoffice_docx::MailMergePackageSource,
@@ -272,6 +274,8 @@ pub(crate) struct PyMailMergePackageSource {
 
 #[pymethods]
 impl PyMailMergePackageSource {
+    /// Build a source from rows held in the document: ``columns`` are the column names and ``records`` the rows, each
+    /// a sequence of strings.
     #[staticmethod]
     #[pyo3(signature = (columns, records), text_signature = "(columns, records)")]
     fn embedded(
@@ -284,6 +288,8 @@ impl PyMailMergePackageSource {
         })
     }
 
+    /// Build a source declared by ``uri``, which must be a ``file:`` or ``https:`` URI (``odbc://``, ``http://`` and
+    /// a bare path raise ``DocxError``). oxoffice opens nothing: Word connects when the user merges.
     #[staticmethod]
     #[pyo3(signature = (uri,), text_signature = "(uri)")]
     fn external(py: Python<'_>, uri: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -297,6 +303,7 @@ impl PyMailMergePackageSource {
         })
     }
 
+    /// ``"embedded"`` for rows held in the document, ``"external"`` for a declared source.
     #[getter]
     fn kind(&self) -> &'static str {
         match self.inner {
@@ -305,6 +312,7 @@ impl PyMailMergePackageSource {
         }
     }
 
+    /// The column names of an embedded source as a tuple of ``str``; empty for an external source.
     #[getter]
     fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         match &self.inner {
@@ -315,6 +323,7 @@ impl PyMailMergePackageSource {
         }
     }
 
+    /// The rows of an embedded source as a tuple of tuples of ``str``; empty for an external source.
     #[getter]
     fn records<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         match &self.inner {
@@ -329,6 +338,7 @@ impl PyMailMergePackageSource {
         }
     }
 
+    /// The URI of an external source, or ``None`` for an embedded one.
     #[getter]
     fn uri(&self) -> Option<&str> {
         match &self.inner {
@@ -338,6 +348,8 @@ impl PyMailMergePackageSource {
     }
 }
 
+/// Word's ``w:mailMerge`` settings of a document (main document type, data type, query, destination, ...). A field
+/// that is not set reads ``None``. Used in ``MailMergePackageOptions.settings``.
 #[pyclass(frozen, name = "MailMergeSettings")]
 pub(crate) struct PyMailMergeSettings {
     inner: oxoffice_docx::MailMerge,
@@ -406,60 +418,76 @@ impl PyMailMergeSettings {
         })
     }
 
+    /// The kind of main document: ``"catalog"``, ``"envelopes"``, ``"mailingLabels"``, ``"formLetters"``, ``"email"``
+    /// or ``"fax"``, or ``None`` when not set.
     #[getter]
     fn main_document_type(&self) -> Option<&'static str> {
         self.inner.main_document_type.map(main_document_type_name)
     }
+    /// Whether the document is linked to the query, or ``None`` when not set.
     #[getter]
     fn link_to_query(&self) -> Option<bool> {
         self.inner.link_to_query
     }
+    /// The data source type (for example ``"textFile"``), or ``None`` when not set.
     #[getter]
     fn data_type(&self) -> Option<&str> {
         self.inner.data_type.as_deref()
     }
+    /// The connection string of the data source, or ``None`` when not set.
     #[getter]
     fn connect_string(&self) -> Option<&str> {
         self.inner.connect_string.as_deref()
     }
+    /// The query that selects the data, or ``None`` when not set.
     #[getter]
     fn query(&self) -> Option<&str> {
         self.inner.query.as_deref()
     }
+    /// ``True`` when blank lines are not suppressed, ``None`` when not set.
     #[getter]
     fn do_not_suppress_blank_lines(&self) -> Option<bool> {
         self.inner.do_not_suppress_blank_lines
     }
+    /// Where the merge goes: ``"newDocument"``, ``"printer"``, ``"email"`` or ``"fax"``, or ``None`` when not set.
     #[getter]
     fn destination(&self) -> Option<&'static str> {
         self.inner.destination.map(destination_name)
     }
+    /// The name of the address field, or ``None`` when not set.
     #[getter]
     fn address_field_name(&self) -> Option<&str> {
         self.inner.address_field_name.as_deref()
     }
+    /// The subject of the merged mail, or ``None`` when not set.
     #[getter]
     fn mail_subject(&self) -> Option<&str> {
         self.inner.mail_subject.as_deref()
     }
+    /// Whether the merged document is mailed as an attachment, or ``None`` when not set.
     #[getter]
     fn mail_as_attachment(&self) -> Option<bool> {
         self.inner.mail_as_attachment
     }
+    /// Whether the merged data is shown in place of the fields, or ``None`` when not set.
     #[getter]
     fn view_merged_data(&self) -> Option<bool> {
         self.inner.view_merged_data
     }
+    /// The active record number, or ``None`` when not set.
     #[getter]
     fn active_record(&self) -> Option<i32> {
         self.inner.active_record
     }
+    /// The error-checking mode number, or ``None`` when not set.
     #[getter]
     fn check_errors(&self) -> Option<i32> {
         self.inner.check_errors
     }
 }
 
+/// Maps one column of a mail-merge data source to one of Word's address roles (``FirstName``, ``LastName``,
+/// ``EmailAddress``, ...). Passed in ``MailMergePackageOptions.mappings`` and read back from it.
 #[pyclass(frozen, name = "MailMergeFieldMapping")]
 pub(crate) struct PyMailMergeFieldMapping {
     inner: oxoffice_docx::MailMergeFieldMapping,
@@ -490,28 +518,36 @@ impl PyMailMergeFieldMapping {
         })
     }
 
+    /// The zero-based column of the data source that this mapping applies to.
     #[getter]
     fn column(&self) -> u32 {
         self.inner.column
     }
+    /// The name of the column in the data source.
     #[getter]
     fn source_name(&self) -> &str {
         &self.inner.source_name
     }
+    /// The Word address role the column is mapped to, such as ``"FirstName"``, ``"LastName"``, ``"EmailAddress"`` or
+    /// ``"Address1"``.
     #[getter]
     fn mapped_name(&self) -> &str {
         &self.inner.mapped_name
     }
+    /// The language of the mapping, or ``None`` when not stated.
     #[getter]
     fn language(&self) -> Option<&str> {
         self.inner.language.as_deref()
     }
+    /// Whether the mapping is dynamic for an address, or ``None`` when not stated.
     #[getter]
     fn dynamic_address(&self) -> Option<bool> {
         self.inner.dynamic_address
     }
 }
 
+/// Includes or leaves out one recipient of a mail-merge data source. Passed in ``MailMergePackageOptions.recipients``
+/// and read back from it.
 #[pyclass(frozen, name = "MailMergeRecipient")]
 pub(crate) struct PyMailMergeRecipient {
     inner: oxoffice_docx::MailMergeRecipient,
@@ -546,14 +582,17 @@ impl PyMailMergeRecipient {
         })
     }
 
+    /// The zero-based column of the data source this recipient entry refers to.
     #[getter]
     fn column(&self) -> u32 {
         self.inner.column
     }
+    /// The opaque identity bytes of the recipient.
     #[getter]
     fn unique_tag<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.inner.unique_tag)
     }
+    /// ``True`` when the recipient is included in the merge, ``False`` when it is left out.
     #[getter]
     fn active(&self) -> bool {
         self.inner.active
@@ -586,6 +625,7 @@ impl PyMailMergePackageOptions {
         })
     }
 
+    /// The ``MailMergePackageSource`` of the package: its embedded rows or its external declaration.
     #[getter]
     fn source(&self) -> PyMailMergePackageSource {
         PyMailMergePackageSource {
@@ -593,6 +633,7 @@ impl PyMailMergePackageOptions {
         }
     }
 
+    /// The ``MailMergeSettings`` of the package.
     #[getter]
     fn settings(&self) -> PyMailMergeSettings {
         PyMailMergeSettings {
@@ -600,6 +641,7 @@ impl PyMailMergePackageOptions {
         }
     }
 
+    /// The field mappings of the package as a tuple of ``MailMergeFieldMapping``.
     #[getter]
     fn mappings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let mut items = Vec::with_capacity(self.inner.mappings.len());
@@ -614,6 +656,7 @@ impl PyMailMergePackageOptions {
         PyTuple::new(py, items)
     }
 
+    /// The recipient entries of the package as a tuple of ``MailMergeRecipient``.
     #[getter]
     fn recipients<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let mut items = Vec::with_capacity(self.inner.recipients.len());
@@ -629,6 +672,8 @@ impl PyMailMergePackageOptions {
     }
 }
 
+/// Why ``Document.prepare_mail_merge_data`` returned no records. Read-only; found in
+/// ``MailMergePreparedData.diagnostics``.
 #[pyclass(frozen, name = "MailMergePackageDiagnostic")]
 pub(crate) struct PyMailMergePackageDiagnostic {
     inner: oxoffice_docx::MailMergePackageDiagnostic,
@@ -636,6 +681,8 @@ pub(crate) struct PyMailMergePackageDiagnostic {
 
 #[pymethods]
 impl PyMailMergePackageDiagnostic {
+    /// Why no records were returned: ``"external_source_blocked"`` (an external source while the policy is offline),
+    /// ``"external_source_unavailable"`` or ``"unsupported_source"``.
     #[getter]
     fn kind(&self) -> &'static str {
         match self.inner.kind {
@@ -651,6 +698,7 @@ impl PyMailMergePackageDiagnostic {
         }
     }
 
+    /// A text explaining the diagnostic.
     #[getter]
     fn message(&self) -> &str {
         &self.inner.message
@@ -671,6 +719,7 @@ impl PyMailMergePackageDiagnostic {
 
 #[pymethods]
 impl PyMailMergePreparedData {
+    /// The records as a tuple of dicts, each mapping a column name to its text.
     #[getter]
     fn records<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let mut items = Vec::with_capacity(self.inner.records.len());
@@ -684,6 +733,7 @@ impl PyMailMergePreparedData {
         PyTuple::new(py, items)
     }
 
+    /// Why ``records`` is empty, as a tuple of ``MailMergePackageDiagnostic`` (empty when the records were prepared).
     #[getter]
     fn diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let mut items = Vec::with_capacity(self.inner.diagnostics.len());

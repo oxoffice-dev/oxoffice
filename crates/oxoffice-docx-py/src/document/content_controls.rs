@@ -4,6 +4,7 @@ use super::*;
 
 #[pymethods]
 impl PyContentControlTypePayload {
+    /// Payload for a rich text control.
     #[staticmethod]
     fn rich_text() -> Self {
         Self {
@@ -11,6 +12,7 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a plain text control.
     #[staticmethod]
     fn plain_text() -> Self {
         Self {
@@ -18,6 +20,8 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a date control showing its date in the Word date pattern ``format`` (``"dd/MM/yyyy"``, ``"d MMMM
+    /// yyyy"``, ...). The control is written without a language, so names are English.
     #[staticmethod]
     fn date(format: String) -> Self {
         Self {
@@ -25,6 +29,7 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a check box control, written unchecked.
     #[staticmethod]
     fn checkbox() -> Self {
         Self {
@@ -32,6 +37,8 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a combo box control with the given ``items``, a sequence of ``(display text, value)`` pairs. The
+    /// list must not be empty and a value must not repeat.
     #[staticmethod]
     fn combo_box(items: Vec<(String, String)>) -> Self {
         Self {
@@ -39,6 +46,8 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a drop-down list control with the given ``items``, a sequence of ``(display text, value)`` pairs.
+    /// The list must not be empty and a value must not repeat.
     #[staticmethod]
     fn drop_down_list(items: Vec<(String, String)>) -> Self {
         Self {
@@ -46,6 +55,8 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a picture control. ``relationship_id`` names an image relationship of the same part that the
+    /// control's content embeds, otherwise setting the type fails.
     #[staticmethod]
     fn picture(relationship_id: String) -> Self {
         Self {
@@ -53,6 +64,7 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a group control.
     #[staticmethod]
     fn group() -> Self {
         Self {
@@ -60,6 +72,8 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a repeating section control. The control needs content that is a sequence of blocks: its content
+    /// is wrapped in one repeating section item when it is not one already, and a section with no content is refused.
     #[staticmethod]
     fn repeating_section() -> Self {
         Self {
@@ -67,6 +81,7 @@ impl PyContentControlTypePayload {
         }
     }
 
+    /// Payload for a repeating section item control.
     #[staticmethod]
     fn repeating_section_item() -> Self {
         Self {
@@ -79,14 +94,21 @@ impl PyContentControlTypePayload {
 #[pyclass(name = "ContentControl", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyContentControl {
+    /// The tag of the control, or ``None`` when it has none.
     #[pyo3(get)]
     tag: Option<String>,
+    /// The alias (title) of the control, or ``None`` when it has none.
     #[pyo3(get)]
     alias: Option<String>,
+    /// The numeric id of the control, or ``None`` when it has none.
     #[pyo3(get)]
     id: Option<i32>,
+    /// The type of the control as a string, for example ``"rich_text"``, ``"plain_text"``, ``"date"``,
+    /// ``"checkbox"``, ``"combo_box"``, ``"dropdown_list"``, ``"picture"``, ``"group"`` or ``"repeating_section"``. A
+    /// control without a type element is ``"rich_text"``.
     #[pyo3(get, name = "type")]
     control_type: &'static str,
+    /// The text content of the control, as a ``str`` (empty when the control shows nothing).
     #[pyo3(get)]
     text: String,
 }

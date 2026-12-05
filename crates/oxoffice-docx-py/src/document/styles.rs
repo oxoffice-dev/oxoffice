@@ -2,22 +2,39 @@
 
 use super::*;
 
+/// A style of the document, a read-only snapshot taken by ``Document.styles``. Style references (``based_on``,
+/// ``next_style``, ``linked_style``) are style ids, not names. Change styles with ``Document.set_style`` and
+/// ``Document.add_style``.
 #[pyclass(name = "Style", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyStyle {
+    /// The style id, the key the document and ``based_on`` use.
     pub style_id: String,
+    /// The style name as the user sees it (for example ``"heading 1"`` for the id ``Heading1``), or ``None``.
     pub name: Option<String>,
+    /// The style id of the style this one is based on, or ``None``.
     pub based_on: Option<String>,
+    /// The type: ``"paragraph"``, ``"character"``, ``"table"`` or ``"numbering"``.
     pub style_type: String,
+    /// The style id of the linked paragraph or character style, or ``None``.
     pub linked_style: Option<String>,
+    /// The style id applied to the paragraph that follows, or ``None``.
     pub next_style: Option<String>,
+    /// The ``w:uiPriority`` sort order of the style, an ``int``, or ``None``.
     pub priority: Option<u32>,
+    /// The ``w:autoRedefine`` flag, or ``None`` when the file does not hold it.
     pub auto_redefine: Option<bool>,
+    /// The ``w:hidden`` flag, or ``None`` when the file does not hold it.
     pub hidden: Option<bool>,
+    /// The ``w:semiHidden`` flag, or ``None`` when the file does not hold it.
     pub semi_hidden: Option<bool>,
+    /// The ``w:unhideWhenUsed`` flag, or ``None`` when the file does not hold it.
     pub unhide_when_used: Option<bool>,
+    /// The ``w:qFormat`` flag (shown in the quick style gallery), or ``None`` when the file does not hold it.
     pub quick_format: Option<bool>,
+    /// The ``w:locked`` flag, or ``None`` when the file does not hold it.
     pub locked: Option<bool>,
+    /// Whether this is the default style of its type.
     pub is_default: bool,
 }
 

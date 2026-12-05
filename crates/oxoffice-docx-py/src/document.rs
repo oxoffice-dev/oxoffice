@@ -155,6 +155,10 @@ use snapshots::{
     style_snapshot,
 };
 
+/// A bookmark, or a marker problem, read by ``Document.bookmarks``.
+///
+/// ``range`` counts paragraphs through tables and block content controls. ``direct_range`` uses the direct body index
+/// ``add_bookmark`` takes and is ``None`` when a marker sits in a table cell or a block content control.
 #[pyclass(name = "Bookmark", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBookmark {
@@ -166,6 +170,7 @@ pub struct PyBookmark {
     issue: Option<String>,
 }
 
+/// What ``Document.render_page_to_svg`` returns: one page as an SVG document and the diagnostics of the conversion.
 #[pyclass(name = "SvgRenderResult", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PySvgRenderResult {
@@ -173,6 +178,8 @@ pub struct PySvgRenderResult {
     diagnostics: Vec<PySvgDiagnostic>,
 }
 
+/// The part of one body block that sits on one page, as ``Document.layout`` returns it. A block that runs over
+/// several pages gives one fragment on each. Read-only snapshot data.
 #[pyclass(name = "LayoutFragment", frozen, eq, skip_from_py_object)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct PyLayoutFragment {
@@ -182,6 +189,8 @@ pub struct PyLayoutFragment {
     bounds: PyBoundingBox,
 }
 
+/// What ``Document.rebuild_toc`` returns: how many entries and bookmarks the rebuild wrote, and its diagnostics.
+/// Read-only snapshot data.
 #[pyclass(name = "TocRebuildReport", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyTocRebuildReport {
@@ -190,6 +199,9 @@ pub struct PyTocRebuildReport {
     diagnostics: Vec<String>,
 }
 
+/// How many field caches that depend on the page layout were written, by kind, by
+/// ``Document.update_layout_backed_fields``; also the ``layout`` of a ``FieldsUpdateReport``. Read-only snapshot
+/// data.
 #[pyclass(
     name = "LayoutBackedFieldUpdateReport",
     frozen,
@@ -206,24 +218,43 @@ pub struct PyLayoutBackedFieldUpdateReport {
     diagnostics: Vec<String>,
 }
 
+/// The evaluation of one field, in ``FieldsUpdateReport.evaluations``. Read-only snapshot data.
 #[pyclass(name = "FieldEvaluation", frozen, get_all, skip_from_py_object)]
 pub struct PyFieldEvaluation {
+    /// The position of the field among the document's fields, in document order.
     field_index: usize,
+    /// The field's instruction text.
     instruction: String,
+    /// The result text stored in the document for the field before the update.
     cached_result: String,
+    /// What the evaluation decided, as a dict with a ``"kind"`` key (``"resolved"``, ``"deferred_pagination"``,
+    /// ``"keep_stored"``, ``"table_of_contents"``, ``"table_of_contents_entry"``, ``"mail_merge_control"`` or
+    /// ``"barcode"``) and the facts of that kind, such as ``"text"`` for ``"resolved"`` and ``"diagnostic"`` for
+    /// ``"keep_stored"``.
     outcome: Py<PyDict>,
 }
 
+/// What ``Document.update_all_fields`` returns: how many field caches were updated, the evaluation of each field and
+/// the diagnostics. Read-only snapshot data.
 #[pyclass(name = "FieldsUpdateReport", frozen, get_all, skip_from_py_object)]
 pub struct PyFieldsUpdateReport {
+    /// How many fields whose result does not depend on the page layout were updated.
     ordinary_updated: usize,
+    /// The ``LayoutBackedFieldUpdateReport`` for the caches that depend on the page layout (page numbers, page
+    /// counts, page references, sections).
     layout: Py<PyLayoutBackedFieldUpdateReport>,
+    /// A tuple of ``FieldEvaluation``, one for each field, in document order.
     evaluations: Py<PyTuple>,
+    /// A tuple of strings, one for each problem met while updating the fields. Empty when there was none.
     diagnostics: Py<PyTuple>,
+    /// The number of field caches updated in all: ``ordinary_updated`` plus those of ``layout``.
     total_updated: usize,
+    /// A string naming which caches were saved. Header and footer PAGE and NUMPAGES fields stay stored as they were.
     saved_cache_scope: String,
 }
 
+/// A story of the document: the body, a header, a footer, a footnote, an endnote, a comment, a table cell or a text
+/// box, named by its kind, its part and its owner. ``Document.stories`` lists them.
 #[pyclass(name = "Story", frozen, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyStory {
@@ -233,6 +264,8 @@ pub struct PyStory {
     binding: Option<oxoffice_py_support::ContentPath>,
 }
 
+/// One top-level item of a story (a paragraph, a table, a content control and so on), a snapshot taken by
+/// ``Document.story_items`` with the XML of the item.
 #[pyclass(name = "StoryItem", frozen, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyStoryItem {
@@ -248,7 +281,7 @@ pub struct PyStoryItem {
     document: Option<std::sync::Arc<Py<PyDocument>>>,
 }
 
-/// One paragraph of a story, as `Document.story_paragraphs` reads it.
+/// One paragraph of a story, as ``Document.story_paragraphs`` reads it.
 #[pyclass(name = "StoryParagraph", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyStoryParagraph {
@@ -260,6 +293,8 @@ pub struct PyStoryParagraph {
     text: String,
 }
 
+/// An insertion point between two runs of a paragraph in any story, named by the paragraph's ``StoryItem`` and a run
+/// boundary.
 #[pyclass(name = "StoryRunPosition", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyStoryRunPosition {
@@ -267,6 +302,8 @@ pub struct PyStoryRunPosition {
     run_index: usize,
 }
 
+/// A half-open range of runs in a story: ``start`` is included and ``end`` is excluded. Placing a range takes one
+/// story owner.
 #[pyclass(name = "StoryRunRange", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyStoryRunRange {
@@ -274,11 +311,16 @@ pub struct PyStoryRunRange {
     end: PyStoryRunPosition,
 }
 
+/// A block of content taken out of a document by ``Document.pop_content``, ready for ``Document.insert_content``. It
+/// carries the bookmark markers of the block.
 #[pyclass(name = "ContentFragment", frozen, skip_from_py_object)]
 pub struct PyContentFragment {
     inner: oxoffice_docx::ContentFragment,
 }
 
+/// A hyperlink of the document, a read-only snapshot taken by ``Document.hyperlinks``. An external link has a
+/// ``url``; an internal link has an ``anchor`` (a bookmark name). Change one with ``Document.set_hyperlink_url`` or
+/// ``Document.remove_hyperlink``.
 #[pyclass(name = "Hyperlink", frozen, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyHyperlink {
@@ -295,6 +337,8 @@ pub struct PyHyperlink {
     owner: Option<(ContentPath, RevisionState)>,
 }
 
+/// One slot of the header and footer layout of a section, read from ``Document.header_footer_variants``: a header or
+/// a footer, in the default, first-page or even-page variant, with the story it shows. It is a read-only snapshot.
 #[pyclass(name = "HeaderFooterVariant", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyHeaderFooterVariant {
@@ -306,6 +350,9 @@ pub struct PyHeaderFooterVariant {
     inherited: bool,
 }
 
+/// The live page setup of one section, from ``Document.section(i)``: margins, page size, orientation, columns,
+/// headers and footers, watermarks, page borders and note numbering. Reads and writes in place; it raises
+/// ``StaleElementError`` once an edit has retired it.
 #[pyclass(name = "SectionHandle")]
 pub struct PySectionHandle {
     document: Py<PyDocument>,
@@ -351,6 +398,8 @@ fn related_table_fragment(rows: usize, cols: usize) -> PyResult<oxoffice_docx::C
         .map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
+/// The header or footer of one section for one variant (default, first-page or even-page), read from a
+/// ``Document.section(index)`` handle. A section without a story of its own is linked to the previous one.
 #[pyclass(name = "HeaderFooter")]
 pub struct PyHeaderFooter {
     document: Py<PyDocument>,
@@ -360,6 +409,8 @@ pub struct PyHeaderFooter {
     path: oxoffice_py_support::ContentPath,
 }
 
+/// A footnote or an endnote of the document, returned by ``Document.add_footnote`` and ``Document.add_endnote``. It
+/// stays valid until the note is deleted; a later read then raises ``StaleElementError``.
 #[pyclass(name = "FootnoteEndnote")]
 pub struct PyNote {
     document: Py<PyDocument>,
@@ -368,6 +419,7 @@ pub struct PyNote {
     path: oxoffice_py_support::ContentPath,
 }
 
+/// The document settings (``word/settings.xml``) the library exposes, read from ``Document.settings``.
 #[pyclass(name = "Settings")]
 pub struct PySettings {
     document: Py<PyDocument>,
@@ -409,23 +461,27 @@ struct StyleFormatting {
     tab_stops: Option<Py<PyAny>>,
 }
 
+/// The custom document properties (``docProps/custom.xml``), read from ``Document.custom_properties``. It behaves
+/// like a mapping by name: ``props[name]``, ``props[name] = value``, ``del props[name]``, ``name in props`` and
+/// ``len(props)``; a missing name raises ``KeyError`` on read or delete. Iterating yields ``CustomProperty``
+/// snapshots.
 #[pyclass(name = "CustomProperties")]
 pub struct PyCustomProperties {
     document: Py<PyDocument>,
 }
+/// The application properties of the package (``docProps/app.xml``), read from ``Document.app_properties``. A
+/// property the file does not hold reads as ``None``. The text fields can be assigned, and ``None`` clears one; the
+/// counts and flags are read-only.
 #[pyclass(name = "AppProperties")]
 pub struct PyAppProperties {
     document: Py<PyDocument>,
 }
 
-/// The package core properties (`docProps/core.xml`) under python-docx's
-/// attribute names.
+/// The package core properties (``docProps/core.xml``) under python-docx's attribute names.
 ///
-/// Text properties read as an empty string when absent, `revision` as zero,
-/// and dates as `None`. Assigning `None` or empty text removes a property.
-/// A write replaces the native model and creates the part, its package
-/// relationship and its content type when the document has none. It changes
-/// no content, so handles stay valid.
+/// Text properties read as an empty string when absent, ``revision`` as zero, and dates as ``None``. Assigning
+/// ``None`` or empty text removes a property. A write replaces the native model and creates the part, its package
+/// relationship and its content type when the document has none. It changes no content, so handles stay valid.
 #[pyclass(name = "CoreProperties")]
 pub struct PyCoreProperties {
     document: Py<PyDocument>,
@@ -709,6 +765,10 @@ fn assert_word_pieces_rebuild(
     );
 }
 
+/// A Word document (.docx or .dotx) opened from a path or a stream, or created empty with ``Document()``. Read it
+/// with ``paragraphs``, ``tables``, ``comments``, ``revisions``; edit it with the ``add_*``, ``insert_*``,
+/// ``replace_*`` and ``remove_*`` methods; write it with ``save`` or ``to_bytes``. Handles read from it
+/// (``Paragraph``, ``Run``, ``Table``) go stale after an edit that retires them.
 #[pyclass(name = "Document")]
 pub struct PyDocument {
     pub(crate) inner: oxoffice_docx::Document,
@@ -721,12 +781,20 @@ pub struct PyDocument {
     pending_pieces: Option<WordPieces>,
 }
 
+/// How content imported from another document is reconciled with the destination: whether equivalent styles,
+/// numbering definitions and related parts are reused or given a fresh identity. Start from
+/// ``FragmentConflictPolicy.reuse_equivalent()`` or ``FragmentConflictPolicy.rename_all()`` and adjust with the
+/// ``with_*`` methods, each of which returns a new policy.
 #[pyclass(name = "FragmentConflictPolicy", frozen, skip_from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PyFragmentConflictPolicy {
     inner: oxoffice_docx::FragmentConflictPolicy,
 }
 
+/// Where a block operation reads or writes: ``(i,)``, story item ``i`` (a direct child of the story, or a block
+/// content control written in another block control); ``(c, k)``, paragraph ``k`` of block content control ``c``, or
+/// with the item kind ``"table"`` its table ``k``; ``end(story)``, after the story's last block; ``control_end(story,
+/// c)``, after the last child of control ``c``'s content.
 #[pyclass(name = "ContentLocation", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyContentLocation {
@@ -736,35 +804,42 @@ pub struct PyContentLocation {
     is_end: bool,
 }
 
+/// A range of blocks taken from a document with ``DocumentFragment.from_range``, carrying the relationships they use,
+/// to insert with ``Document.import_fragment``. It is not built directly.
 #[pyclass(name = "DocumentFragment", frozen, skip_from_py_object)]
 pub struct PyDocumentFragment {
     inner: oxoffice_docx::DocumentFragment,
 }
 
-/// Caller-supplied `w:documentProtection` metadata. No password is derived.
+/// Caller-supplied ``w:documentProtection`` metadata. No password is derived.
 #[pyclass(name = "DocumentProtection", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyDocumentProtection {
     inner: oxoffice_docx::DocumentProtection,
 }
 
+/// Everything of a document's mail-merge setup: data source, settings, field mappings and recipients. Passed to
+/// ``Document.set_mail_merge_package`` and returned by ``Document.mail_merge_package``.
 #[pyclass(frozen, name = "MailMergePackageOptions")]
 pub(crate) struct PyMailMergePackageOptions {
     inner: oxoffice_docx::MailMergePackageOptions,
 }
 
+/// The result of ``Document.prepare_mail_merge_data``: the records as dicts keyed by column name, or no records and
+/// the diagnostics that explain why. Read-only.
 #[pyclass(frozen, name = "MailMergePreparedData")]
 pub(crate) struct PyMailMergePreparedData {
     inner: oxoffice_docx::MailMergePreparedData,
 }
 
-/// Type payload for `Document.set_content_control_type`.
+/// Type payload for ``Document.set_content_control_type``.
 #[pyclass(name = "ContentControlTypePayload", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyContentControlTypePayload {
     inner: oxoffice_docx::ContentControlTypePayload,
 }
 
+/// What ``Document.to_odt`` returns: the ODT file and the losses of the conversion.
 #[pyclass(name = "OdtExportResult", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyOdtExportResult {
@@ -772,6 +847,7 @@ pub struct PyOdtExportResult {
     diagnostics: Vec<PyOdtDiagnostic>,
 }
 
+/// What ``Document.to_rtf`` returns: the RTF file and the losses of the conversion.
 #[pyclass(name = "RtfExportResult", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyRtfExportResult {
@@ -779,6 +855,7 @@ pub struct PyRtfExportResult {
     diagnostics: Vec<PyRtfDiagnostic>,
 }
 
+/// What ``Document.to_epub`` returns: the EPUB file and the losses of the conversion.
 #[pyclass(name = "EpubExportResult", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyEpubExportResult {
