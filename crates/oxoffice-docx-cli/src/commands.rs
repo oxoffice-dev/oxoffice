@@ -114,6 +114,135 @@ pub struct RenderOptions<'a> {
     pub revision_style: RevisionStyle,
 }
 
+/// Which pages `render` draws and how, beyond `--page` and `--pages`: the
+/// pages that hold a text, the pages that changed, one contact sheet.
+#[derive(Default)]
+pub struct RenderView<'a> {
+    /// `--around`: the pages holding this text.
+    pub around: Option<&'a str>,
+    /// `--ignore-case` of `--around`.
+    pub ignore_case: bool,
+    /// `--body-index`: the pages holding this body item.
+    pub body_index: Option<usize>,
+    /// `--changed-from`: the pages that differ from this version.
+    pub changed_from: Option<&'a Path>,
+    /// `--max-pages`: the most pages `--around`, `--body-index` and
+    /// `--changed-from` draw as separate images.
+    pub max_pages: usize,
+    /// `--contact-sheet`: one image of the selected pages.
+    pub contact_sheet: bool,
+    /// `--columns` of the contact sheet, 0 to choose.
+    pub columns: usize,
+    /// `--max-size` of the contact sheet, in pixels.
+    pub max_size: u32,
+}
+
+/// The pages a [`RenderView`] chose, and what to tell about the choice.
+struct ViewPages {
+    /// Zero-based pages to draw, the cap applied.
+    pages: Vec<usize>,
+    /// The `selection` record of `--json`.
+    record: Value,
+    /// The lines printed before the images.
+    notes: Vec<String>,
+}
+
+impl RenderView<'_> {
+    /// The pages `--around`, `--body-index` or `--changed-from` choose, in
+    /// the layout the render draws; `None` when none was asked.
+    fn pick(
+        &self,
+        doc: &Document,
+        layout: &oxoffice_docx::WordLayoutResult,
+        other: Option<&oxoffice_docx::WordLayoutResult>,
+    ) -> Result<Option<ViewPages>> {
+        let total = layout.layout.pages.len();
+        let cap = self.max_pages.max(1);
+        let (all, mut record, mut notes) = if let Some(other) = other {
+            let changes = oxoffice_pdf::changed_pages(&other.layout, &layout.layout);
+            let from = self.changed_from.map(|p| p.display().to_string());
+            let record = json!({
+                "mode": "changed-from", "from": from, "page_count": changes.page_count,
+                "from_page_count": changes.old_page_count,
+                "changed": changes.changed.iter().map(|p| p + 1).collect::<Vec<_>>(),
+            });
+            let mut notes = Vec::new();
+            if changes.old_page_count != changes.page_count {
+                notes.push(format!(
+                    "{} has {} pages, this document {}: pages are compared by position",
+                    from.as_deref().unwrap_or("the other version"),
+                    changes.old_page_count,
+                    changes.page_count
+                ));
+            }
+            if changes.changed.is_empty() {
+                notes.push(format!("No page differs ({total} pages)"));
+            } else {
+                notes.push(format!(
+                    "{} of {total} pages differ: {}",
+                    changes.changed.len(),
+                    page_list(&changes.changed)
+                ));
+            }
+            (changes.changed, record, notes)
+        } else {
+            let target = match (self.around, self.body_index) {
+                (Some(text), _) => oxoffice_docx::PageTarget::Text {
+                    text,
+                    ignore_case: self.ignore_case,
+                },
+                (None, Some(index)) => oxoffice_docx::PageTarget::BodyIndex(index),
+                (None, None) => return Ok(None),
+            };
+            let found = doc.pages_holding(layout, target)?;
+            if found.body_indexes.is_empty() {
+                return Err(format!(
+                    "no body item contains {:?}",
+                    self.around.unwrap_or_default()
+                )
+                .into());
+            }
+            if found.pages.is_empty() {
+                return Err("the body item takes no room on any page".into());
+            }
+            let pages = found.pages.iter().map(|p| p - 1).collect::<Vec<_>>();
+            let what = match self.around {
+                Some(text) => format!("{:?} is in {} body item(s)", text, found.body_indexes.len()),
+                None => format!("body index {}", found.body_indexes[0]),
+            };
+            let record = json!({
+                "mode": if self.around.is_some() { "around" } else { "body-index" },
+                "body_indexes": found.body_indexes, "pages": found.pages,
+            });
+            let notes = vec![format!("{what}, on page(s) {}", page_list(&pages))];
+            (pages, record, notes)
+        };
+        let mut pages = all.clone();
+        if !self.contact_sheet && pages.len() > cap {
+            pages.truncate(cap);
+            notes.push(format!(
+                "Drawing the first {cap} of {} pages (--max-pages raises it)",
+                all.len()
+            ));
+            record["capped_to"] = json!(cap);
+        }
+        Ok(Some(ViewPages {
+            pages,
+            record,
+            notes,
+        }))
+    }
+}
+
+/// Zero-based pages as the one-based list a person reads: `3, 7, 8`.
+fn page_list(pages: &[usize]) -> String {
+    pages
+        .iter()
+        .map(|page| (page + 1).to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[derive(Clone, Copy)]
 pub enum RevisionAction {
     Accept,
@@ -2798,6 +2927,7 @@ pub fn render(
     force: bool,
     dpi: f64,
     options: RenderOptions<'_>,
+    view: RenderView<'_>,
     json_output: bool,
 ) -> Result<()> {
     validate_dpi(dpi)?;
@@ -2821,14 +2951,94 @@ pub fn render(
             .with_revision_style(options.revision_style),
     );
     let layout = render_layout(&doc, &font_refs, render_options)?;
-    let selected = selected_render_pages(layout.layout.pages.len(), options.page, options.pages)?;
+    let other_layout = match view.changed_from {
+        Some(other) => {
+            let other = open_document(other)?;
+            Some(render_layout(&other, &font_refs, render_options)?)
+        }
+        None => None,
+    };
+    let picked = view.pick(&doc, &layout, other_layout.as_deref())?;
+    let mut selection_record = None;
+    let selected = match picked {
+        Some(picked) => {
+            if !json_output {
+                for note in &picked.notes {
+                    println!("{note}");
+                }
+            }
+            selection_record = Some(picked.record);
+            picked.pages
+        }
+        None => selected_render_pages(layout.layout.pages.len(), options.page, options.pages)?,
+    };
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     let legacy_single_page = options.page.is_some();
+    if view.contact_sheet {
+        if !matches!(format, RasterFormat::Png { .. }) {
+            return Err("--contact-sheet writes a PNG".into());
+        }
+        let mut written = Vec::new();
+        if !selected.is_empty() {
+            let sheet = oxoffice_pdf::render_contact_sheet(
+                &layout.layout,
+                &selected,
+                oxoffice_pdf::ContactSheetOptions {
+                    dpi,
+                    columns: view.columns,
+                    max_width: view.max_size,
+                    max_height: view.max_size,
+                },
+            )?;
+            let out_path = out_dir.join(format!("{stem}_contact.png"));
+            ensure_output_paths_allowed(std::slice::from_ref(&out_path), file, force)?;
+            std::fs::create_dir_all(out_dir)?;
+            let pages = selected.iter().map(|page| page + 1).collect::<Vec<_>>();
+            let mut record = written_json(&out_path, Some(&pages), sheet.png.len());
+            record["width"] = json!(sheet.width);
+            record["height"] = json!(sheet.height);
+            record["columns"] = json!(sheet.columns);
+            stage_and_publish(&[(out_path.clone(), sheet.png)], force)?;
+            if !json_output {
+                println!(
+                    "Contact sheet of {} page(s), {} x {} px, {} column(s) -> {}",
+                    pages.len(),
+                    sheet.width,
+                    sheet.height,
+                    sheet.columns,
+                    out_path.display()
+                );
+            }
+            written.push(record);
+        }
+        for diagnostic in &layout.layout.diagnostics {
+            eprintln!("{}", diagnostic.message);
+        }
+        if json_output {
+            let mut record = converted_json(file, "png", Some(dpi), written);
+            if let Some(selection) = selection_record {
+                record["selection"] = selection;
+            }
+            print_json(record)?;
+        }
+        return Ok(());
+    }
 
     let format_name = match extension {
         "jpg" => "jpeg",
         other => other,
     };
+    if selected.is_empty() {
+        // `--changed-from` found no page that differs: nothing to draw.
+        if json_output {
+            let mut record = converted_json(file, format_name, Some(dpi), Vec::new());
+            if let Some(selection) = selection_record {
+                record["selection"] = selection;
+            }
+            print_json(record)?;
+        }
+        return Ok(());
+    }
     let mut written = Vec::new();
     let mut stdout = io::stdout().lock();
     // Writing into a directory the user named but has not created should not
@@ -2909,7 +3119,11 @@ pub fn render(
     }
     if json_output {
         drop(stdout);
-        print_json(converted_json(file, format_name, Some(dpi), written))?;
+        let mut record = converted_json(file, format_name, Some(dpi), written);
+        if let Some(selection) = selection_record {
+            record["selection"] = selection;
+        }
+        print_json(record)?;
     }
 
     Ok(())

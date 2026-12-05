@@ -8,6 +8,7 @@ mod font;
 mod forms;
 mod image;
 pub mod raster;
+mod sheet;
 mod structure;
 mod writer;
 
@@ -15,6 +16,10 @@ use oxoffice_layout::LayoutResult;
 
 pub use forms::untypable_form_text;
 pub use image::{ImageDrawClass, classify_image_draw};
+
+pub use sheet::{
+    ContactSheet, ContactSheetOptions, PageChanges, changed_pages, render_contact_sheet,
+};
 
 pub use conformance::{PdfConformance, PdfError, PdfOptions};
 pub use raster::{

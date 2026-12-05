@@ -84,6 +84,8 @@ oxoffice pptx check --target google-slides reviewed.pptx
 oxoffice pptx comment convert --classic reviewed.pptx -o for-google.pptx
 oxoffice pptx convert deck.pptx --to pdf -o deck.pdf
 oxoffice pptx render deck.pptx --slide 2-3 -o slides --json
+oxoffice pptx render v2.pptx --changed-from v1.pptx -o slides   # the slides that differ
+oxoffice pptx render deck.pptx --contact-sheet -o slides        # one image, numbered thumbnails
 oxoffice pptx thumbnail deck.pptx -o thumbnail.png
 oxoffice pptx diff before.pptx after.pptx --json
 ```

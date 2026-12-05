@@ -78,6 +78,10 @@ oxoffice docx diff before.docx after.docx --exit-code --json
 oxoffice docx validate report.docx --json
 oxoffice docx render report.docx --page 0 -o rendered
 oxoffice docx render report.docx --pages 1-3 -o rendered --json
+oxoffice docx render report.docx --around "Delivery dates" -o rendered   # the pages that hold a text
+oxoffice docx render report.docx --body-index 104 -o rendered            # ... or a body item
+oxoffice docx render v2.docx --changed-from v1.docx -o rendered          # the pages that differ
+oxoffice docx render report.docx --contact-sheet -o rendered             # one image, numbered thumbnails
 oxoffice docx comment list report.docx --json
 oxoffice docx comment add report.docx --start-paragraph 0 --start-run 0 \
   --end-paragraph 0 --end-run 1 --author Reviewer --text 'Check this' \

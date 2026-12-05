@@ -1,0 +1,146 @@
+//! The pages that hold a text, the pages that changed between two versions
+//! and a contact sheet, on a document of several pages (bundled fonts).
+
+use oxoffice_docx::{ContactSheetOptions, Document, PageTarget};
+
+const SENTENCE: &str =
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor. ";
+
+/// 120 paragraphs of about five lines each; paragraph 60 carries `middle`,
+/// a bold run when `bold`.
+fn document(middle: &str, bold: bool) -> Document {
+    let mut doc = Document::new();
+    for index in 0..120 {
+        let text = format!("Paragraph {index}. {}", SENTENCE.repeat(5));
+        let mut paragraph = doc.add_paragraph(&text);
+        if index == 60 {
+            paragraph.add_run(middle).set_bold(bold);
+        }
+    }
+    doc.add_paragraph("the last words");
+    doc
+}
+
+fn page_count(doc: &Document) -> usize {
+    doc.layout_deterministic().unwrap().layout.pages.len()
+}
+
+fn pages_of(doc: &Document, target: PageTarget<'_>) -> Vec<usize> {
+    let layout = doc.layout_deterministic().unwrap();
+    doc.pages_holding(&layout, target).unwrap().pages
+}
+
+/// Width and height of a PNG from its header.
+fn png_size(png: &[u8]) -> (u32, u32) {
+    let read = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    (read(16), read(20))
+}
+
+#[test]
+fn a_text_and_a_body_index_name_the_pages_that_hold_them() {
+    let doc = document("needle", false);
+    let last_page = page_count(&doc);
+    assert!(last_page >= 5, "{last_page} pages");
+    let text = |text| PageTarget::Text {
+        text,
+        ignore_case: false,
+    };
+    assert_eq!(pages_of(&doc, text("Paragraph 0.")), [1]);
+    assert_eq!(pages_of(&doc, text("the last words")), [last_page]);
+    let middle = pages_of(&doc, text("needle"));
+    assert!(middle.iter().all(|page| (2..last_page).contains(page)));
+    assert_eq!(pages_of(&doc, PageTarget::BodyIndex(60)), middle);
+    // A match in several items gives every page, ascending and once.
+    let both = pages_of(&doc, text("Paragraph 1"));
+    assert!(both.len() > 3 && both.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(pages_of(&doc, text("NEEDLE")).is_empty());
+    assert_eq!(
+        pages_of(
+            &doc,
+            PageTarget::Text {
+                text: "NEEDLE",
+                ignore_case: true
+            }
+        ),
+        middle
+    );
+    let layout = doc.layout_deterministic().unwrap();
+    assert!(
+        doc.pages_holding(&layout, PageTarget::BodyIndex(500))
+            .is_err()
+    );
+}
+
+#[test]
+fn only_the_pages_an_edit_changes_are_changed_whatever_the_edit() {
+    let before = document("needle", false);
+    let pages = page_count(&before);
+    let unchanged = document("needle", false).changed_pages(&before).unwrap();
+    assert!(unchanged.changed.is_empty());
+    assert_eq!(
+        (unchanged.page_count, unchanged.old_page_count),
+        (pages, pages)
+    );
+    let middle = pages_of(&before, PageTarget::BodyIndex(60));
+    // One word of the text, then the same text in bold: each moves the page
+    // of the paragraph and no other.
+    for after in [document("noodle", false), document("needle", true)] {
+        let changes = after.changed_pages(&before).unwrap();
+        assert_eq!(
+            changes.changed.iter().map(|p| p + 1).collect::<Vec<_>>(),
+            middle
+        );
+    }
+    // Paragraphs added at the end: a different page count, the new pages changed.
+    let mut longer = document("needle", false);
+    for _ in 0..60 {
+        longer.add_paragraph(&SENTENCE.repeat(5));
+    }
+    let changes = longer.changed_pages(&before).unwrap();
+    assert_eq!(changes.old_page_count, pages);
+    assert!(changes.page_count > pages);
+    assert!(changes.changed.contains(&(pages)), "{changes:?}");
+    assert!(changes.changed.contains(&(changes.page_count - 1)));
+}
+
+#[test]
+fn a_contact_sheet_stays_within_its_size_cap_and_refuses_what_it_cannot_read() {
+    let doc = document("needle", false);
+    let pages = page_count(&doc);
+    for (selection, cap) in [(None, 1000), (Some(&[0usize, 2][..]), 600)] {
+        let sheet = doc
+            .contact_sheet(
+                selection,
+                ContactSheetOptions {
+                    max_width: cap,
+                    max_height: cap,
+                    ..ContactSheetOptions::default()
+                },
+            )
+            .unwrap();
+        let (width, height) = png_size(&sheet.png);
+        assert_eq!((width, height), (sheet.width, sheet.height));
+        assert!(width <= cap && height <= cap, "{width} x {height}");
+        assert!(sheet.columns * sheet.rows >= selection.map_or(pages, <[_]>::len));
+    }
+    let few = doc
+        .contact_sheet(
+            Some(&[0, 1]),
+            ContactSheetOptions {
+                columns: 1,
+                ..ContactSheetOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!((few.columns, few.rows), (1, 2));
+    let too_small = ContactSheetOptions {
+        max_width: 40,
+        max_height: 40,
+        ..ContactSheetOptions::default()
+    };
+    assert!(doc.contact_sheet(None, too_small).is_err());
+    assert!(
+        doc.contact_sheet(Some(&[pages]), ContactSheetOptions::default())
+            .is_err()
+    );
+}

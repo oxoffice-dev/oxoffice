@@ -336,7 +336,7 @@ fn opaque_rgb(pixmap: &Pixmap) -> Vec<u8> {
     rgb
 }
 
-fn render_page_to_pixmap_with_background(
+pub(crate) fn render_page_to_pixmap_with_background(
     page: &PageFrame,
     fonts: &[oxoffice_layout::FontData],
     dpi: f64,

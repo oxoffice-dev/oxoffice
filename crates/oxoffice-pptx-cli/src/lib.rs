@@ -233,6 +233,25 @@ enum Command {
         /// Preserve unpainted PNG pixels as transparent
         #[arg(long)]
         transparent: bool,
+        /// Render only the slides that differ from this other version of the
+        /// deck (the check after an edit); slides are compared by position,
+        /// by what they draw
+        #[arg(long, conflicts_with = "slide")]
+        changed_from: Option<PathBuf>,
+        /// The most slides --changed-from draws as separate images
+        #[arg(long, default_value = "6")]
+        max_slides: usize,
+        /// Draw the selected slides (all by default) as numbered thumbnails
+        /// in one PNG, `<name>_contact.png`; --dpi is the most it uses
+        #[arg(long)]
+        contact_sheet: bool,
+        /// Thumbnails a row of the contact sheet (by default the number that
+        /// makes them largest)
+        #[arg(long, default_value = "0", requires = "contact_sheet")]
+        columns: usize,
+        /// Longest side of the contact sheet in pixels
+        #[arg(long, default_value = "1600", requires = "contact_sheet")]
+        max_size: u32,
         /// Output the files written as schema-1 JSON
         #[arg(long)]
         json: bool,
@@ -793,6 +812,11 @@ pub fn run(cli: Cli) {
             format,
             quality,
             transparent,
+            changed_from,
+            max_slides,
+            contact_sheet,
+            columns,
+            max_size,
             json,
         } => commands::render(
             &file,
@@ -806,6 +830,13 @@ pub fn run(cli: Cli) {
                 slides: slide.as_deref(),
                 quality,
                 transparent,
+            },
+            commands::SlideView {
+                changed_from: changed_from.as_deref(),
+                max_slides,
+                contact_sheet,
+                columns,
+                max_size,
             },
             json,
         ),
