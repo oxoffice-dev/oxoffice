@@ -16,14 +16,20 @@ fn doc_with_owners(owners: &[&str]) -> Document {
     doc
 }
 
-/// The body owners of `doc` in order, written as [`doc_with_owners`] takes
-/// them.
+/// The body owners of `doc` in order, written as [`doc_with_owners`] and
+/// [`body_with_owners`] take them, a centred paragraph's text after `>`.
 pub(super) fn owners(doc: &Document) -> Vec<String> {
     doc.body_items()
         .map(|item| match item {
+            BodyItemRef::Paragraph(paragraph)
+                if paragraph.alignment() == Some(Alignment::Center) =>
+            {
+                format!(">{}", paragraph.text())
+            }
             BodyItemRef::Paragraph(paragraph) => paragraph.text(),
             BodyItemRef::Table(table) => format!("[{}]", table.cell(0, 0).unwrap().text()),
-            _ => panic!("the body holds only paragraphs and tables"),
+            BodyItemRef::ContentControl(control) => format!("{{{}}}", control.text()),
+            _ => panic!("the body holds only paragraphs, tables and block controls"),
         })
         .collect()
 }
@@ -504,4 +510,302 @@ fn a_compared_move_is_written_as_word_writes_one() {
             .unwrap()
             .contains("w:move")
     );
+}
+
+/// A body holding these owners, as [`doc_with_owners`] takes them, a block
+/// content control holding one paragraph for a text written `{text}`, and a
+/// centred paragraph for one written `>text`.
+fn body_with_owners(owners: &[&str]) -> Document {
+    let xml = owners
+        .iter()
+        .map(|owner| {
+            if let Some(text) = owner.strip_prefix('[').and_then(|o| o.strip_suffix(']')) {
+                one_cell_table(&format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
+            } else if let Some(text) = owner.strip_prefix('{').and_then(|o| o.strip_suffix('}')) {
+                format!(
+                    "<w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:sdtContent></w:sdt>"
+                )
+            } else if let Some(text) = owner.strip_prefix('>') {
+                format!(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#)
+            } else {
+                format!("<w:p><w:r><w:t>{owner}</w:t></w:r></w:p>")
+            }
+        })
+        .collect::<String>();
+    let mut doc = doc_with_body(&xml);
+    reopen(&mut doc)
+}
+
+/// Resolving one move alone, by an id of its own, gives the document with
+/// only that move done or undone, for every shape a run of owners one side
+/// alone holds can end the body with: moved together or from separate
+/// places, beside added paragraphs, with a table or block control added
+/// between them, after a table or control both versions keep. Each move,
+/// named by the text of a paragraph it moves, is accepted alone and then the
+/// rest rejected (`done`: the original with that move done), and rejected
+/// alone and then the rest accepted (`undone`: the edited version with that
+/// move undone); the other orders give the two versions back.
+#[test]
+fn a_move_at_the_end_of_the_body_resolves_alone_to_the_document_with_only_that_move() {
+    /// A move, named by the text of a paragraph it moves, with the
+    /// documents for it done and undone.
+    type Move<'a> = (&'a str, &'a [&'a str], &'a [&'a str]);
+    /// A shape: its name, the two versions and their moves.
+    type Shape<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [Move<'a>]);
+    let rows: &[Shape] = &[
+        (
+            "a block moved to the end",
+            &["A", "B", "C", "D"],
+            &["C", "D", "A", "B"],
+            &[("A", &["C", "D", "A", "B"], &["A", "B", "C", "D"])],
+        ),
+        (
+            "paragraphs moved to the end from separate places",
+            &["A", "X", "B", "Y", "C", "Z"],
+            &["X", "Y", "Z", "A", "B", "C"],
+            &[
+                (
+                    "A",
+                    &["X", "B", "Y", "C", "Z", "A"],
+                    &["A", "X", "Y", "Z", "B", "C"],
+                ),
+                (
+                    "B",
+                    &["A", "X", "Y", "C", "Z", "B"],
+                    &["X", "B", "Y", "Z", "A", "C"],
+                ),
+                (
+                    "C",
+                    &["A", "X", "B", "Y", "Z", "C"],
+                    &["X", "Y", "C", "Z", "A", "B"],
+                ),
+            ],
+        ),
+        (
+            "paragraphs moved away from the end to separate places",
+            &["P", "Q", "R", "S", "A", "B"],
+            &["B", "P", "Q", "A", "R", "S"],
+            &[
+                (
+                    "A",
+                    &["P", "Q", "A", "R", "S", "B"],
+                    &["B", "P", "Q", "R", "S", "A"],
+                ),
+                (
+                    "B",
+                    &["B", "P", "Q", "R", "S", "A"],
+                    &["P", "Q", "A", "R", "S", "B"],
+                ),
+            ],
+        ),
+        (
+            "a paragraph moved between added ones",
+            &["A", "B", "C"],
+            &["B", "C", "N", "A", "M"],
+            &[("A", &["B", "C", "A"], &["A", "B", "C", "N", "M"])],
+        ),
+        (
+            "a table added between moved paragraphs, after a centred one",
+            &["A", "X", "B", ">Y"],
+            &["X", ">Y", "A", "[T]", "B"],
+            &[
+                ("A", &["X", "B", ">Y", "A"], &["A", "X", ">Y", "[T]", "B"]),
+                ("B", &["A", "X", ">Y", "B"], &["X", "B", ">Y", "A", "[T]"]),
+            ],
+        ),
+        (
+            "a block control added between moved paragraphs, after a centred one",
+            &["A", "X", "B", ">Y"],
+            &["X", ">Y", "A", "{K}", "B"],
+            &[
+                ("A", &["X", "B", ">Y", "A"], &["A", "X", ">Y", "{K}", "B"]),
+                ("B", &["A", "X", ">Y", "B"], &["X", "B", ">Y", "A", "{K}"]),
+            ],
+        ),
+        (
+            "a block control added at the end after a moved paragraph",
+            &["A", "X"],
+            &["X", "A", "{K}"],
+            &[("A", &["X", "A"], &["A", "X", "{K}"])],
+        ),
+        (
+            "a paragraph and a block control taken from the start to the end",
+            &["A", "{K}", "X", "Y"],
+            &["X", "Y", "A", "{K}"],
+            &[("A", &["{K}", "X", "Y", "A"], &["A", "X", "Y", "{K}"])],
+        ),
+        (
+            "paragraphs moved to the end after a kept block control",
+            &["A", "X", "B", "{K}"],
+            &["X", "{K}", "A", "B"],
+            &[
+                ("A", &["X", "B", "{K}", "A"], &["A", "X", "{K}", "B"]),
+                ("B", &["A", "X", "{K}", "B"], &["X", "B", "{K}", "A"]),
+            ],
+        ),
+        // After a table, the first paragraph's own mark carries its move and
+        // the next one's: the two are one move.
+        (
+            "paragraphs moved to the end after a table that ended the body",
+            &["A", "X", "B", "[T]"],
+            &["X", "[T]", "A", "B"],
+            &[("B", &["X", "[T]", "A", "B"], &["A", "X", "B", "[T]"])],
+        ),
+        (
+            "a moved paragraph and an added one after an added table",
+            &["A", "X", "Y"],
+            &["X", "Y", "[T]", "A", "N"],
+            &[("A", &["X", "Y", "A"], &["A", "X", "Y", "[T]", "N"])],
+        ),
+        (
+            "an added paragraph and a moved one after an added table",
+            &["A", "X", "Y"],
+            &["X", "Y", "[T]", "N", "A"],
+            &[("A", &["X", "Y", "A"], &["A", "X", "Y", "[T]", "N"])],
+        ),
+        (
+            "paragraphs moved to the end after an added table",
+            &["A", "X", "B", "Y"],
+            &["X", "Y", "[T]", "A", "B"],
+            &[("B", &["X", "Y", "A", "B"], &["A", "X", "B", "Y", "[T]"])],
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (shape, original, edited, moves) in rows {
+        let mut redlined = body_with_owners(original);
+        redlined
+            .compare(&body_with_owners(edited), AUTHOR, DATE)
+            .unwrap_or_else(|e| panic!("{shape}: {e}"));
+        let mut redlined = reopen(&mut redlined);
+        for (text, done, undone) in *moves {
+            let id = redlined
+                .story_revisions()
+                .unwrap()
+                .into_iter()
+                .find(|revision| {
+                    revision.kind() == RevisionKind::MoveTo && revision.text() == *text
+                })
+                .unwrap_or_else(|| panic!("{shape}: {text} is moved"))
+                .id();
+            for (accept, rest_accepted, expected) in [
+                (true, false, *done),
+                (true, true, *edited),
+                (false, true, *undone),
+                (false, false, *original),
+            ] {
+                let mut copy = reopen(&mut redlined);
+                let alone = if accept {
+                    copy.accept_revision_id(id)
+                } else {
+                    copy.reject_revision_id(id)
+                };
+                let mut copy = reopen(&mut copy);
+                let rest = if rest_accepted {
+                    copy.accept_all()
+                } else {
+                    copy.reject_all()
+                };
+                let got = alone
+                    .and(rest)
+                    .map(|_| owners(&reopen(&mut copy)))
+                    .map_err(|e| e.to_string());
+                if got != Ok(expected.iter().map(|text| text.to_string()).collect()) {
+                    failed.push(format!(
+                        "{shape}: {} {text} alone, {} the rest: {got:?}, expected {expected:?}",
+                        if accept { "accept" } else { "reject" },
+                        if rest_accepted { "accept" } else { "reject" },
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Two paragraphs moved one after the other to the end of the body, as Word
+/// links a move's sides by name: each move's marker on the mark before its
+/// text, its range from the end of that paragraph to the end of its text,
+/// every element with an id of its own. Any id of one move resolves that
+/// move alone.
+#[test]
+fn two_named_moves_to_the_end_resolve_apart() {
+    let mark = |kind: &str, id: i32| {
+        format!(
+            r#"<w:pPr><w:rPr><w:{kind} w:id="{id}" w:author="Ada" w:date="2026-12-06T09:00:00Z"/></w:rPr></w:pPr>"#
+        )
+    };
+    let moved = |kind: &str, id: i32, text: &str| {
+        format!(
+            r#"<w:{kind} w:id="{id}" w:author="Ada" w:date="2026-12-06T09:00:00Z"><w:r><w:t>{text}</w:t></w:r></w:{kind}>"#
+        )
+    };
+    let start = |kind: &str, id: i32, name: &str| {
+        format!(
+            r#"<w:{kind}RangeStart w:id="{id}" w:author="Ada" w:date="2026-12-06T09:00:00Z" w:name="{name}"/>"#
+        )
+    };
+    let end = |kind: &str, id: i32| format!(r#"<w:{kind}RangeEnd w:id="{id}"/>"#);
+    let body = [
+        format!(
+            "<w:p>{}{}{}</w:p>{}",
+            mark("moveFrom", 1),
+            start("moveFrom", 2, "moveA"),
+            moved("moveFrom", 3, "A"),
+            end("moveFrom", 2)
+        ),
+        "<w:p><w:r><w:t>X</w:t></w:r></w:p>".to_owned(),
+        format!(
+            "<w:p>{}{}{}</w:p>{}",
+            mark("moveFrom", 4),
+            start("moveFrom", 5, "moveB"),
+            moved("moveFrom", 6, "B"),
+            end("moveFrom", 5)
+        ),
+        format!(
+            "<w:p>{}<w:r><w:t>Y</w:t></w:r>{}</w:p>",
+            mark("moveTo", 7),
+            start("moveTo", 8, "moveA")
+        ),
+        format!(
+            "<w:p>{}{}{}{}</w:p>",
+            mark("moveTo", 9),
+            moved("moveTo", 10, "A"),
+            end("moveTo", 8),
+            start("moveTo", 11, "moveB")
+        ),
+        format!(
+            "<w:p>{}{}</w:p>",
+            moved("moveTo", 12, "B"),
+            end("moveTo", 11)
+        ),
+    ]
+    .concat();
+    let mut failed = Vec::new();
+    for (id, accept, rest_accepted, expected) in [
+        (3, true, false, ["X", "B", "Y", "A"]),
+        (7, false, true, ["A", "X", "Y", "B"]),
+        (12, true, false, ["A", "X", "Y", "B"]),
+        (5, false, true, ["X", "B", "Y", "A"]),
+    ] {
+        let mut doc = doc_with_body(&body);
+        let alone = if accept {
+            doc.accept_revision_id(id)
+        } else {
+            doc.reject_revision_id(id)
+        };
+        let mut doc = reopen(&mut doc);
+        let rest = if rest_accepted {
+            doc.accept_all()
+        } else {
+            doc.reject_all()
+        };
+        let got = alone
+            .and(rest)
+            .map(|_| texts(&reopen(&mut doc)))
+            .map_err(|e| e.to_string());
+        if got != Ok(expected.map(String::from).to_vec()) {
+            failed.push(format!("id {id}, accept {accept}: {got:?}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }

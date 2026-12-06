@@ -40,16 +40,12 @@ pub(super) fn pair_moves(
 }
 
 /// Give the moved paragraphs that end a run of owners one side alone holds
-/// at the end of the body (`run`, see [`trailing_paragraphs`]) one move id,
-/// and return whether that block is the whole run. `side` gives the run's
-/// index on that side, and `edited` names the side.
-///
-/// The run's last paragraph keeps its mark as the story terminator, so its
-/// move goes on the mark before it, and a mark holds one move marker of a
-/// kind. Consecutive moved paragraphs there that also follow each other in
-/// order on the other side move as one block, as Word moves a selection of
-/// paragraphs, and the mark before the block carries it. Paragraphs moved
-/// from separate places keep their own moves.
+/// at the end of the body (`run`, see [`trailing_paragraphs`]) one move id
+/// when they also follow each other in order on the other side, as Word
+/// moves a selection of paragraphs. `side` gives the run's index on that
+/// side, and `edited` names the side. Paragraphs moved from separate places
+/// keep their own moves: each carries it on the mark before its text (see
+/// [`trailing_paragraph`]).
 pub(super) fn share_trailing_move(
     aligned: &[(Option<usize>, Option<usize>)],
     run: Option<(usize, usize)>,
@@ -57,9 +53,9 @@ pub(super) fn share_trailing_move(
     content: &[BodyContent],
     moves: &mut MovePairs,
     edited: bool,
-) -> bool {
+) {
     let Some((first, last)) = run else {
-        return false;
+        return;
     };
     let (own, other) = if edited {
         (&mut moves.edited, &mut moves.original)
@@ -85,16 +81,126 @@ pub(super) fn share_trailing_move(
     }
     if let Some(shared) = block.last().and_then(|index| own[*index]) {
         for index in &block {
-            let Some(old) = own[*index].filter(|old| *old != shared) else {
-                continue;
-            };
-            own[*index] = Some(shared);
-            for id in other.iter_mut().filter(|id| **id == Some(old)) {
-                *id = Some(shared);
+            if let Some(old) = own[*index].filter(|old| *old != shared) {
+                rename_move(own, other, old, shared);
             }
         }
     }
-    block.len() == last - first + 1
+}
+
+/// Whether the owner at `position` in `aligned` is a table or block control
+/// that only the `edited` side (or only the original) holds, which splits
+/// the run that ends the body (see [`trailing_paragraph`]). A block control
+/// ending the body with a paragraph, right after a paragraph of that side,
+/// does not: it ends the run as a final paragraph does, its change on the
+/// mark before it (see `final_control_takes_previous_mark`).
+pub(super) fn splits_run(
+    aligned: &[(Option<usize>, Option<usize>)],
+    contents: [&[BodyContent]; 2],
+    position: usize,
+    edited: bool,
+) -> bool {
+    let owner = |position: usize| match aligned[position] {
+        (None, Some(right)) if edited => contents[1].get(right),
+        (Some(left), None) if !edited => contents[0].get(left),
+        _ => None,
+    };
+    match owner(position) {
+        Some(BodyContent::Table(_)) => true,
+        Some(BodyContent::ContentControl(control)) => {
+            !(position + 1 == aligned.len()
+                && matches!(control.content.last(), Some(SdtContent::Paragraph(_)))
+                && position
+                    .checked_sub(1)
+                    .and_then(owner)
+                    .is_some_and(|before| matches!(before, BodyContent::Paragraph(_))))
+        }
+        _ => false,
+    }
+}
+
+/// Give the second of the run's last paragraphs, those after its last table
+/// or block control (see [`trailing_paragraph`]), the move of the first,
+/// when both are moved and they follow a table or block control: no mark
+/// before them can carry anything, so the first carries its move on its own
+/// mark, where the second one's goes too, and a mark holds one move marker
+/// of a kind. `contents` are the original's and the edited version's body
+/// owners, and `edited` names the run's side.
+pub(super) fn share_moves_on_one_mark(
+    aligned: &[(Option<usize>, Option<usize>)],
+    run: Option<(usize, usize)>,
+    contents: [&[BodyContent]; 2],
+    moves: &mut MovePairs,
+    edited: bool,
+) {
+    let Some((first, last)) = run else {
+        return;
+    };
+    let [original, edited_content] = contents;
+    let run_index = |position: usize| match aligned[position] {
+        (None, Some(right)) if edited => Some(right),
+        (Some(left), None) if !edited => Some(left),
+        _ => None,
+    };
+    let splits = |position: usize| splits_run(aligned, contents, position, edited);
+    // A run that ends with a table or control has no last paragraphs.
+    if (last + 1..aligned.len()).any(splits) {
+        return;
+    }
+    let start = (first..=last)
+        .rev()
+        .take_while(|position| !splits(*position))
+        .last()
+        .unwrap_or(first);
+    let ends_with_paragraph =
+        |control: &CT_Sdt| matches!(control.content.last(), Some(SdtContent::Paragraph(_)));
+    let after_table = start > first
+        || first.checked_sub(1).is_some_and(|before| {
+            splits(before)
+                || match aligned[before] {
+                    (Some(left), Some(right)) => match (&original[left], &edited_content[right]) {
+                        (BodyContent::Table(_), BodyContent::Table(_)) => true,
+                        (BodyContent::ContentControl(left), BodyContent::ContentControl(right)) => {
+                            !(ends_with_paragraph(left) && ends_with_paragraph(right))
+                        }
+                        _ => false,
+                    },
+                    (Some(index), None) => matches!(
+                        original[index],
+                        BodyContent::Table(_) | BodyContent::ContentControl(_)
+                    ),
+                    (None, Some(index)) => matches!(
+                        edited_content[index],
+                        BodyContent::Table(_) | BodyContent::ContentControl(_)
+                    ),
+                    (None, None) => false,
+                }
+        });
+    if !after_table || start == last {
+        return;
+    }
+    let (Some(first), Some(second)) = (run_index(start), run_index(start + 1)) else {
+        return;
+    };
+    let (own, other) = if edited {
+        (&mut moves.edited, &mut moves.original)
+    } else {
+        (&mut moves.original, &mut moves.edited)
+    };
+    if let (Some(kept), Some(renamed)) = (own[first], own[second])
+        && kept != renamed
+    {
+        rename_move(own, other, renamed, kept);
+    }
+}
+
+/// Rename the move `old` to `new` on both sides.
+fn rename_move(own: &mut [Option<i32>], other: &mut [Option<i32>], old: i32, new: i32) {
+    for id in own.iter_mut().chain(other.iter_mut()) {
+        if *id == Some(old) {
+            *id = Some(new);
+        }
+    }
 }
 
 /// Enforce the same whole-owner law on the authored reply-copy producer.

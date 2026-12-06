@@ -157,9 +157,9 @@ fn accept_removes(kind: &str) -> bool {
 
 /// The first and last positions of the paragraphs in the run of owners
 /// that one side alone holds (`one_sided` gives the owner) and that ends
-/// the body. The tables and block controls between them are crossed: the mark before the
-/// first paragraph carries the change of the last one, whose own mark ends
-/// the story.
+/// the body, tables and block controls of the run included. The last
+/// paragraph's own mark ends the story; [`trailing_paragraph`] says where
+/// each paragraph carries its change.
 pub(super) fn trailing_paragraphs<'d>(
     aligned: &[(Option<usize>, Option<usize>)],
     one_sided: impl Fn((Option<usize>, Option<usize>)) -> Option<&'d BodyContent>,
@@ -218,14 +218,6 @@ pub(super) fn after_kept_table(
             previous_mark_position(output, kind).map(|position| &output[position].0),
             Some(EmittedOwner::KeptTable | EmittedOwner::MarkedTable(_))
         )
-}
-
-/// Whether a final `kind` change would mark a paragraph across a table or
-/// block control the same resolution removes, which its own revisions hold.
-fn crosses_marked_table(output: &[(EmittedOwner<'_>, String)], kind: &str) -> bool {
-    output[previous_mark_position(output, kind).map_or(0, |position| position + 1)..]
-        .iter()
-        .any(|(owner, _)| matches!(owner, EmittedOwner::MarkedTable(_)))
 }
 
 /// Mark the paragraph before a final inserted or deleted paragraph, and
@@ -359,24 +351,26 @@ pub(super) fn marked_paragraph_properties_xml(
     append_word_child(properties, "pPr", &run_properties)
 }
 
-/// Emit a paragraph of the run that ends the body, with `trailing` the
-/// properties [`final_paragraph`] merges, whether a kept table precedes the
-/// run, and the moved block the emitted run paragraphs end with: its move
-/// id, and the range of `output` it fills.
+/// Emit a paragraph of the run that ends the body, with `trailing` what the
+/// run carries from one paragraph to the next.
 ///
-/// The first paragraph marks the paragraph before the run, unless a kept
-/// table precedes it: with its own change when the run is one change (one
-/// paragraph, or one move, see [`share_trailing_move`]), else with a mark of
-/// the run's resolution under a fresh id, so that resolving one move of the
-/// run alone merges nothing else. A move is not one change across a marked
-/// table: resolved alone, it leaves that table, which the merge cannot
-/// cross. Each paragraph but the last carries its own change. The last keeps
-/// its mark as the story terminator; when it is moved, its move also goes on
-/// the mark of the paragraph before its moved block, which resolving that
-/// move alone merges into it. A table before the block, or a paragraph moved
-/// from elsewhere, keeps that move off any other mark (a mark holds one move
-/// marker of a kind): resolving it alone then leaves the last paragraph
-/// empty, as Word leaves a paragraph after a table that ends the body.
+/// The last paragraph keeps its mark as the story terminator, so the run's
+/// paragraphs after its last table or block control put each change on the
+/// mark before its text, as Word writes paragraphs typed, deleted or moved
+/// at the end of a story: the first one's on the mark of the owner before
+/// the run, each later one's on the mark of the paragraph before it. The
+/// last mark stays untracked. Resolving any one change alone then removes
+/// its text and the mark before it, which merges what stays: the document
+/// with only that change done or undone.
+///
+/// A paragraph before a table or block control of the run carries its own
+/// change on its own mark, as in the middle of a story. After one, or after
+/// a table the run's resolution keeps, no mark before can carry anything:
+/// the first paragraph carries its own change on its own mark (the next
+/// one's goes there too), and the last also on its final mark, so that
+/// removing the marks removes the paragraphs, and the body ends with that
+/// table or control. Two moves of a kind cannot share that first mark (see
+/// [`share_moves_on_one_mark`]).
 pub(super) fn trailing_paragraph<'a>(
     output: &mut Vec<(EmittedOwner<'a>, String)>,
     run: TrailingRun<'a, '_>,
@@ -385,76 +379,111 @@ pub(super) fn trailing_paragraph<'a>(
     bindings: &[(String, String)],
     metadata: &mut Metadata<'_>,
 ) -> Result<()> {
-    if run.first {
-        trailing.single =
-            run.single && !(run.move_id.is_some() && crosses_marked_table(output, run.kind));
-        let (kind, move_id) = if trailing.single {
-            (run.kind, run.move_id)
-        } else if accept_removes(run.kind) {
-            ("del", None)
-        } else {
-            ("ins", None)
-        };
-        trailing.after_table = after_kept_table(output, kind, run.location);
-        if !trailing.after_table {
-            refuse_held_mark(previous_mark_position(output, kind))?;
-            trailing.merged =
-                mark_before_final_paragraph(output, kind, move_id, bindings, metadata)?;
-        }
-    }
-    if run.next_takes_mark || trailing.after_table {
-        let start = output.len();
-        output.push(unmatched_body_owner(
-            run.content,
-            run.kind,
-            run.move_id,
-            run.carried,
-            metadata,
-        )?);
-        trailing.block = run.move_id.map(|id| match trailing.block.take() {
-            Some((block_id, range)) if block_id == id && range.end == start => {
-                (id, range.start..output.len())
-            }
-            _ => (id, start..output.len()),
-        });
-        return Ok(());
-    }
-    if let Some(id) = run.move_id
-        && !trailing.single
-    {
-        let (start, previous_moved) = match &trailing.block {
-            Some((block_id, range)) if range.end == output.len() => {
-                if *block_id == id {
-                    (range.start, false)
-                } else {
-                    (output.len(), true)
-                }
-            }
-            _ => (output.len(), false),
-        };
-        if !previous_moved
-            && matches!(
-                output[..start].last(),
-                Some((EmittedOwner::Paragraph { .. }, _))
-            )
-        {
-            mark_previous_paragraph_with_id(
-                &mut output[..start],
+    let last = !run.next_takes_mark;
+    let own_marks =
+        |output: &mut Vec<(EmittedOwner<'a>, String)>, metadata: &mut Metadata<'_>| -> Result<()> {
+            output.push(unmatched_body_owner(
+                run.content,
                 run.kind,
-                id,
-                bindings,
+                run.move_id,
+                run.carried,
                 metadata,
-            )?;
+            )?);
+            Ok(())
+        };
+    if run.before_table {
+        return own_marks(output, metadata);
+    }
+    if run.after_table || run.first && after_kept_table(output, run.kind, run.location) {
+        trailing.after_table = true;
+        if !last {
+            trailing.own = Some((run.kind, run.move_id));
+        }
+        return own_marks(output, metadata);
+    }
+    if run.first {
+        trailing.after_table = false;
+        refuse_held_mark(previous_mark_position(output, run.kind))?;
+        trailing.merged =
+            mark_before_final_paragraph(output, run.kind, run.move_id, bindings, metadata)?;
+    } else {
+        let own = trailing.own.take();
+        mark_run_paragraph(output, run.kind, run.move_id, own, bindings, metadata)?;
+        if last && trailing.after_table {
+            own_marks(output, metadata)?;
+            // The first paragraph after the table, the one before this one,
+            // carries its own change and this one's on its mark: the final
+            // mark carries both too, so that once either is resolved alone,
+            // the mark that ends what is left still carries the other.
+            if let Some((kind, move_id)) = own.filter(|first| *first != (run.kind, run.move_id)) {
+                mark_run_paragraph(output, kind, move_id, None, bindings, metadata)?;
+            }
+            return Ok(());
         }
     }
+    // A paragraph whose mark the next one marks keeps its own properties;
+    // the last one takes, on the side that removes the marks, those of the
+    // paragraph the run merges into.
+    let merged = if last {
+        trailing.merged.clone()
+    } else {
+        PropertySide::of(run.paragraph, metadata)?
+    };
     output.push(final_paragraph(
         run.paragraph,
         run.kind,
         run.move_id,
         run.carried,
-        trailing.merged.clone(),
+        merged,
         metadata,
     )?);
+    Ok(())
+}
+
+/// Put a run paragraph's change, `kind` moved under `move_id` or not, on the
+/// mark of the run paragraph before it, past the tables of the run. That
+/// mark already holds `own`, its paragraph's own change, when nothing before
+/// could carry it: one insertion or deletion marker serves both, as does the
+/// marker of one move.
+fn mark_run_paragraph(
+    output: &mut [(EmittedOwner<'_>, String)],
+    kind: &str,
+    move_id: Option<i32>,
+    own: Option<(&'static str, Option<i32>)>,
+    bindings: &[(String, String)],
+    metadata: &mut Metadata<'_>,
+) -> Result<()> {
+    if let Some((own_kind, own_id)) = own
+        && own_kind == kind
+    {
+        if own_id == move_id {
+            return Ok(());
+        }
+        return Err(Error::Other(
+            "comparison would put two moves on one paragraph mark".to_owned(),
+        ));
+    }
+    let Some((_, _, control, paragraph)) =
+        previous_mark_position(output, kind).and_then(|position| mark_owner(&mut output[position]))
+    else {
+        return Err(Error::Other(
+            "comparison needs the paragraph before a paragraph of the run that ends the body"
+                .to_owned(),
+        ));
+    };
+    let marker = match move_id {
+        Some(id) => metadata.ids.generated(IdAllocator::marker_with_id(
+            kind,
+            metadata.author,
+            metadata.timestamp,
+            id,
+        ))?,
+        None => metadata
+            .ids
+            .marker(kind, metadata.author, metadata.timestamp)?,
+    };
+    let scoped = source_fragment(paragraph, bindings)?;
+    *paragraph = marked_owner_xml(&scoped, control, &marker, &metadata.ids)?;
     Ok(())
 }
 
@@ -545,6 +574,9 @@ pub(super) fn final_paragraph<'a>(
     merged: PropertySide<'a>,
     metadata: &mut Metadata<'_>,
 ) -> Result<(EmittedOwner<'a>, String)> {
+    if move_id.is_some() {
+        refuse_moved_markers(paragraph)?;
+    }
     let own = PropertySide::of(paragraph, metadata)?;
     let (accepted, rejected) = if matches!(kind, "del" | "moveFrom") {
         (merged, own.clone())

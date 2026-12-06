@@ -88,7 +88,9 @@ use guard::{
     guard_mask_coordinates, guard_source_body_at, guard_story_owners, guard_story_part,
     normalized_story_part, without_drawing_ids,
 };
-use move_pairs::{crossing_reply_additions, pair_moves, share_trailing_move};
+use move_pairs::{
+    crossing_reply_additions, pair_moves, share_moves_on_one_mark, share_trailing_move, splits_run,
+};
 use namespaces::{
     actual_root_bindings, bound_word_prefix, declared_prefixes, drawing_signature,
     element_inner_range_any_prefix, foreign_word_binding, required_external_bindings, root_prefix,
@@ -198,7 +200,8 @@ use attributed_runs::{
 };
 use body::{
     body_location, compare_body, moved_body_content, moved_paragraph, moved_table,
-    restore_current_property_roots, restore_extracted_root, retain_source_root_namespaces,
+    refuse_moved_markers, restore_current_property_roots, restore_extracted_root,
+    retain_source_root_namespaces,
 };
 use controls::{compare_control, compare_control_from_xml, marked_control};
 use fields::{
@@ -1774,13 +1777,12 @@ struct LeafPublication {
 struct TrailingState<'a> {
     /// The properties [`final_paragraph`] merges.
     merged: PropertySide<'a>,
-    /// Whether a kept table precedes the run.
+    /// Whether the run's last paragraphs follow a table or block control:
+    /// the last one then carries its change on its final mark too.
     after_table: bool,
-    /// Whether the run is one change that marks the paragraph before it.
-    single: bool,
-    /// The moved paragraphs the emitted run paragraphs end with: their move
-    /// id and the range of the output they fill.
-    block: Option<(i32, Range<usize>)>,
+    /// The change the mark of the paragraph just emitted carries for its own
+    /// paragraph (its kind and move id), when nothing before could.
+    own: Option<(&'static str, Option<i32>)>,
 }
 
 /// A paragraph of the run of owners one side alone holds that ends the
@@ -1793,9 +1795,12 @@ struct TrailingRun<'a, 'l> {
     /// Whether it is replaced whole inside a complex field (see
     /// [`deleted_paragraph`]).
     carried: bool,
-    /// Whether it is the first paragraph of the run, and the only one.
+    /// Whether it is the first paragraph of the run.
     first: bool,
-    single: bool,
+    /// Whether a table or block control of the run stands right before it,
+    /// and whether one comes after it.
+    after_table: bool,
+    before_table: bool,
     next_takes_mark: bool,
     location: &'l str,
 }

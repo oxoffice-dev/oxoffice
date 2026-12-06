@@ -109,7 +109,7 @@ fn compare_body_impl(
         left.filter(|_| right.is_none())
             .and_then(|index| original.body.content.get(index))
     });
-    let inserted_one_move = share_trailing_move(
+    share_trailing_move(
         &aligned,
         trailing_inserted,
         |(_, right)| right,
@@ -117,7 +117,7 @@ fn compare_body_impl(
         &mut moves,
         true,
     );
-    let deleted_one_move = share_trailing_move(
+    share_trailing_move(
         &aligned,
         trailing_deleted,
         |(left, _)| left,
@@ -125,6 +125,21 @@ fn compare_body_impl(
         &mut moves,
         false,
     );
+    let contents = [&original.body.content[..], &edited.body.content[..]];
+    share_moves_on_one_mark(&aligned, trailing_inserted, contents, &mut moves, true);
+    share_moves_on_one_mark(&aligned, trailing_deleted, contents, &mut moves, false);
+    // The last table or block control that splits the run that ends the
+    // body on each side (see `trailing_paragraph`).
+    let last_table = [false, true].map(|edited_side| {
+        (0..aligned.len())
+            .rposition(|position| splits_run(&aligned, contents, position, edited_side))
+    });
+    let table_around = |position: usize, edited_side: bool| {
+        (
+            position > 0 && splits_run(&aligned, contents, position - 1, edited_side),
+            last_table[usize::from(edited_side)].is_some_and(|table| table > position),
+        )
+    };
     // A final paragraph change marks the paragraph mark of an owner already
     // emitted, which must not be one that holds an existing revision.
     let refuse_held_mark = |position: Option<usize>| -> Result<()> {
@@ -337,9 +352,10 @@ fn compare_body_impl(
                 let kind = if move_id.is_some() { "moveFrom" } else { "del" };
                 let whole = carried.original.contains(&left);
                 if let BodyContent::Paragraph(paragraph) = content
-                    && let Some((first, last)) =
+                    && let Some((first, _)) =
                         trailing_deleted.filter(|&(first, _)| position >= first)
                 {
+                    let (after_table, before_table) = table_around(position, false);
                     trailing_paragraph(
                         &mut output,
                         TrailingRun {
@@ -349,7 +365,8 @@ fn compare_body_impl(
                             move_id,
                             carried: whole,
                             first: position == first,
-                            single: first == last || deleted_one_move,
+                            after_table,
+                            before_table,
                             next_takes_mark,
                             location,
                         },
@@ -411,9 +428,10 @@ fn compare_body_impl(
                 let kind = if move_id.is_some() { "moveTo" } else { "ins" };
                 let whole = carried.edited.contains(&right);
                 if let BodyContent::Paragraph(paragraph) = content
-                    && let Some((first, last)) =
+                    && let Some((first, _)) =
                         trailing_inserted.filter(|&(first, _)| position >= first)
                 {
+                    let (after_table, before_table) = table_around(position, true);
                     trailing_paragraph(
                         &mut output,
                         TrailingRun {
@@ -423,7 +441,8 @@ fn compare_body_impl(
                             move_id,
                             carried: whole,
                             first: position == first,
-                            single: first == last || inserted_one_move,
+                            after_table,
+                            before_table,
                             next_takes_mark,
                             location,
                         },
@@ -920,7 +939,7 @@ pub(super) fn moved_paragraph(
 
 /// Both ends of a move would hold the paragraph's bookmarks and comment
 /// ranges, and each may appear once.
-fn refuse_moved_markers(paragraph: &CT_P) -> Result<()> {
+pub(super) fn refuse_moved_markers(paragraph: &CT_P) -> Result<()> {
     if paragraph.bookmark_markers.is_empty() && paragraph.comment_ranges.is_empty() {
         return Ok(());
     }
