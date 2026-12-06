@@ -459,12 +459,23 @@ record refuses the whole edit. JSON success adds `revision_ids`, the ids of
 the revisions written.
 
 ```bash
+oxoffice docx fields list input.docx --json
 oxoffice docx fields update input.docx --now 2026-10-10T08:30:00 -o fields.docx --json
 oxoffice docx fill input.docx --tag client=Ada --tag status=ready -o filled.docx --json
 oxoffice docx meta get input.docx --json
 oxoffice docx meta set input.docx --title Report --custom count=int:4 -o metadata.docx --json
 oxoffice docx images extract input.docx images --json
 ```
+
+`fields list` reads every field of every story with its place: number,
+simple or complex, instruction, stored result, where it begins and, for a table
+of contents or another field that spans paragraphs, where it ends. `--json`
+gives the same facts with the anchor in the shape of `comment list` (story
+kind, part, owner, paragraph path, run index), so a field leads to its
+paragraph as a comment does. The number is the position in the listing, in document order; it is not the
+`field_index` of the `fields update` evaluations, which number only the fields
+they evaluate. A field of any name that spans paragraphs is one entry, with its
+paragraphs joined by a newline in its result.
 
 `fields update` atomically combines ordinary and deterministic layout cache
 updates through the native facade. Omitted `--now` stays unresolved, preserving

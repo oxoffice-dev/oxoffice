@@ -2910,6 +2910,63 @@ impl PyDocument {
         PyTuple::new(py, records)
     }
 
+    /// Every field of the document as a tuple of ``Field``, in document order, in a property that returns a new
+    /// snapshot each time: the fields of the body, headers, footers, notes, comments and text boxes, nested fields
+    /// included, each with the paragraph that holds it (``Field.anchor.start.item``). It reads the whole document, so
+    /// call it once and keep the result.
+    #[getter]
+    fn fields<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyTuple>> {
+        let py = slf.py();
+        let owner = std::sync::Arc::new(slf.clone().unbind());
+        let mut this = slf.borrow_mut();
+        this.ensure_word_authority(py)?;
+        let fields = this
+            .inner
+            .fields()
+            .map_err(|error| docx_to_pyerr(py, error))?;
+        let mut items = this
+            .inner
+            .standalone_story_item_snapshots()
+            .map_err(|error| docx_to_pyerr(py, error))?
+            .into_iter()
+            .map(|item| (item.location().clone(), item))
+            .collect::<HashMap<_, _>>();
+        let records = fields
+            .iter()
+            .map(|field| {
+                Ok(PyField {
+                    index: field.index(),
+                    instruction: field.instruction().to_owned(),
+                    result: field.result().to_owned(),
+                    kind: match field.kind() {
+                        oxoffice_docx::FieldKind::Simple => "simple",
+                        oxoffice_docx::FieldKind::Complex => "complex",
+                    }
+                    .to_owned(),
+                    story_kind: story_kind_name(field.story().kind()).to_owned(),
+                    anchor: PyStoryRunRange {
+                        start: this.comment_story_position(
+                            py,
+                            &field.anchor().start,
+                            &mut items,
+                            &owner,
+                        )?,
+                        end: this.comment_story_position(
+                            py,
+                            &field.anchor().end,
+                            &mut items,
+                            &owner,
+                        )?,
+                    },
+                    spans_paragraphs: field.spans_paragraphs(),
+                    dirty: field.dirty(),
+                    locked: field.locked(),
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, records)
+    }
+
     /// The sections of the document as a tuple of ``Section`` snapshots, in order, the last one being the section
     /// that ends the body (``is_final``). Lengths in a snapshot are plain EMU ints, ``None`` when the section sets
     /// none.

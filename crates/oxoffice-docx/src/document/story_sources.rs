@@ -81,8 +81,52 @@ impl Document {
         Ok(result)
     }
 
+    /// [`Self::generated_table_paragraph_positions`] in one pass over each
+    /// source instead of one per story, for a read of a large document.
+    pub(crate) fn story_paragraph_positions(
+        &self,
+        with_comments: bool,
+    ) -> Result<Vec<(ContentLocation, std::ops::Range<usize>)>> {
+        let mut result = Vec::new();
+        let mut seen = HashSet::new();
+        for source in self.story_sources()? {
+            let xml = if source.part_name == self.doc_part_name {
+                self.package
+                    .get_part(&source.part_name)
+                    .unwrap_or(source.xml.as_ref())
+            } else {
+                source.xml.as_ref()
+            };
+            let mut owners = Vec::new();
+            for owner in scan_story_owners(xml, source.root_kind)? {
+                if (owner.kind == StoryKind::Comment && !with_comments)
+                    || !seen.insert((owner.kind, source.part_name.clone(), owner.owner_index))
+                {
+                    continue;
+                }
+                let story = StoryId {
+                    kind: owner.kind,
+                    part_name: source.part_name.clone(),
+                    owner_index: owner.owner_index,
+                    fingerprint: owner.fingerprint,
+                };
+                owners.push((story, owner));
+            }
+            for paragraphs in story_range_paragraph_spans(xml, &owners)? {
+                result.extend(paragraphs);
+            }
+        }
+        result.sort_by_key(|(location, range)| {
+            (location.story().part_name().to_owned(), range.start)
+        });
+        Ok(result)
+    }
+
     /// Exact physical story-owner content, from the existing checked inventory.
-    pub(crate) fn generated_table_story_sources(&self) -> Result<Vec<GeneratedStoryOwner>> {
+    pub(crate) fn generated_table_story_sources(
+        &self,
+        with_comments: bool,
+    ) -> Result<Vec<GeneratedStoryOwner>> {
         let mut result = Vec::new();
         let mut seen = HashSet::new();
         for source in self.story_sources()? {
@@ -94,7 +138,8 @@ impl Document {
                 source.xml.as_ref()
             };
             for owner in scan_story_owners(xml, source.root_kind)? {
-                if matches!(owner.kind, StoryKind::Comment | StoryKind::TableCell)
+                if (owner.kind == StoryKind::Comment && !with_comments)
+                    || owner.kind == StoryKind::TableCell
                     || !seen.insert((owner.kind, source.part_name.clone(), owner.owner_index))
                 {
                     continue;

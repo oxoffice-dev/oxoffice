@@ -14,7 +14,7 @@ use oxoffice_py_support::StaleElementError;
 
 use document::{
     PyBookmark, PyBoundingBox, PyChart, PyComment, PyComparisonDiagnostic, PyContentFragment,
-    PyCoreProperties, PyDefaultParagraphFormat, PyDocument, PyFieldEvaluation,
+    PyCoreProperties, PyDefaultParagraphFormat, PyDocument, PyField, PyFieldEvaluation,
     PyFieldsUpdateReport, PyHeaderFooter, PyHeaderFooterVariant, PyHyperlink,
     PyLayoutBackedFieldUpdateReport, PyLayoutFragment, PyLayoutPage, PyListLevel, PyNote,
     PyRevision, PyRunPosition, PyRunRange, PySection, PySectionHandle, PySettings, PyStory,
@@ -339,6 +339,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStoryRunPosition>()?;
     module.add_class::<PyStoryRunRange>()?;
     module.add_class::<PyComment>()?;
+    module.add_class::<PyField>()?;
     module.add_class::<PyComparisonDiagnostic>()?;
     module.add_class::<PySvgDiagnostic>()?;
     module.add_class::<PySvgRenderResult>()?;

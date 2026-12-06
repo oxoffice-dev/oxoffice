@@ -284,6 +284,10 @@ fn the_read_commands_keep_their_json_keys() {
     assert_keys("docx-comment-list", &comments);
     let toc = path_of("google-docs/toc.docx");
     assert_keys(
+        "docx-fields-list",
+        &[read_json(&["docx", "fields", "list", &toc, "--json"])],
+    );
+    assert_keys(
         "docx-layout",
         &[
             read_json(&["docx", "layout", &report, "--json"]),
@@ -501,4 +505,34 @@ fn revision_list_names_every_table_and_numbering_change() {
             "numbering_change",
         ]
     );
+}
+
+#[test]
+fn fields_list_gives_one_line_per_field_with_its_place() {
+    let output = oxoffice(&["docx", "fields", "list", &path_of("word/toc.docx")]);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let toc = text
+        .lines()
+        .find(|line| {
+            line.split('\t')
+                .nth(3)
+                .is_some_and(|i| i.starts_with("TOC"))
+        })
+        .expect("the table of contents is listed");
+    // number, kind, begin -> end, instruction, result
+    let columns = toc.split('\t').collect::<Vec<_>>();
+    assert_eq!((columns[0], columns[1]), ("0", "complex"));
+    assert!(columns[2].starts_with("body#0/") && columns[2].contains(" -> body#0/"));
+    let record = read_json(&[
+        "docx",
+        "fields",
+        "list",
+        &path_of("word/toc.docx"),
+        "--json",
+    ]);
+    let fields = record["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), text.lines().count());
+    assert_eq!(fields[0]["spans_paragraphs"], true);
+    assert_eq!(fields[0]["anchor"]["start"]["story_kind"], "body");
 }

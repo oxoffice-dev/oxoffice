@@ -210,7 +210,7 @@ __all__ = [
     "Bookmark", "BoundingBox", "Cell", "CellCollection", "CellParagraphCollection",
     "Chart", "Comment", "ComparisonDiagnostic", "ContentFragment", "CoreProperties", "DefaultParagraphFormat", "Document", "Font", "ColorFormat",
     "FootnoteEndnote", "HeaderFooter", "SectionHandle", "Settings",
-    "HeaderFooterVariant", "Hyperlink", "FieldEvaluation", "FieldsUpdateReport", "LayoutBackedFieldUpdateReport", "LayoutFragment", "LayoutPage", "ListLevel", "Paragraph", "ParagraphCollection", "TextSpan",
+    "HeaderFooterVariant", "Hyperlink", "Field", "FieldEvaluation", "FieldsUpdateReport", "LayoutBackedFieldUpdateReport", "LayoutFragment", "LayoutPage", "ListLevel", "Paragraph", "ParagraphCollection", "TextSpan",
     "ParagraphFormat", "Revision", "Row", "RowCollection", "Run", "RunCollection", "RunPosition",
     "RunRange", "Section", "Story", "StoryItem", "StoryParagraph", "StoryRunPosition", "StoryRunRange", "Style",
     "SvgDiagnostic", "SvgRenderResult", "Table", "TableCollection", "TabStop", "TabStops", "TocRebuildReport",
@@ -561,6 +561,54 @@ class LayoutPage:
     @property
     def height(self) -> float:
         """Height of the page, in points."""
+
+
+@_final
+class Field:
+    """A field of the document with its place, a read-only snapshot taken by ``Document.fields``. ``anchor`` runs from the
+    field's begin to its end as a ``StoryRunRange``, so ``anchor.start.item`` is the paragraph that holds the field and
+    ``anchor.start.item.story`` the story it lives in. Find a field's paragraph this way and edit through ``Document``;
+    a snapshot changes nothing.
+    """
+
+    def __new__(cls, *, _private: _Never) -> Field: ...
+    @property
+    def index(self) -> int:
+        """The position of the field in ``Document.fields``, from zero, in document order. It is NOT the ``field_index``
+        of ``Document.update_all_fields``, which numbers the fields it evaluates and leaves some out.
+        """
+    @property
+    def instruction(self) -> str:
+        """The field instruction, trimmed, as ``FieldEvaluation.instruction`` gives it (``"PAGE"``)."""
+    @property
+    def result(self) -> str:
+        """The result text stored in the document. For a field that spans paragraphs, the paragraphs between its separator
+        and its end joined with ``"\\n"``. Empty for a field with no result.
+        """
+    @property
+    def kind(self) -> str:
+        """``"simple"`` for a ``w:fldSimple`` element, ``"complex"`` for a ``w:fldChar`` begin, separate and end sequence."""
+    @property
+    def story_kind(self) -> str:
+        """The kind of story that holds the field's beginning: ``"body"``, ``"table_cell"``, ``"header"``, ``"footer"``,
+        ``"footnote"``, ``"endnote"``, ``"comment"`` or ``"text_box"``.
+        """
+    @property
+    def anchor(self) -> StoryRunRange:
+        """The field from its begin to its end as a ``StoryRunRange``: ``start.run_index`` and ``end.run_index`` bound the
+        run that holds a field inside one paragraph (the whole hyperlink, content control or revision that owns it, so
+        a comment moved onto the anchor wraps the owner), and the two ends are in different paragraphs for a field that
+        spans paragraphs. ``anchor.start.item`` leads to the paragraph.
+        """
+    @property
+    def spans_paragraphs(self) -> bool:
+        """``True`` when the field begins and ends in different paragraphs, as a table of contents or an ``IF`` over two paragraphs does."""
+    @property
+    def dirty(self) -> bool | None:
+        """The producer's update marker (``w:dirty``) when the file writes one, else ``None``."""
+    @property
+    def locked(self) -> bool | None:
+        """The field's own lock (``w:fldLock``) when the file writes one, else ``None``."""
 
 
 @_final
@@ -2601,6 +2649,13 @@ class Document:
         """Every comment of the document as a tuple of ``Comment``, replies included (``parent_id`` names the comment
         replied to), in a property that returns a new snapshot each time. A ``date`` is ``None`` for an undated
         comment.
+        """
+    @property
+    def fields(self) -> tuple[Field, ...]:
+        """Every field of the document as a tuple of ``Field``, in document order, in a property that returns a new
+        snapshot each time: the fields of the body, headers, footers, notes, comments and text boxes, nested fields
+        included, each with the paragraph that holds it (``Field.anchor.start.item``). It reads the whole document, so
+        call it once and keep the result.
         """
     @property
     def sections(self) -> tuple[Section, ...]:

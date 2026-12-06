@@ -3001,6 +3001,84 @@ fn days_in_month(year: i32, month: u8) -> u8 {
     }
 }
 
+/// List the fields of every story with their place.
+pub fn fields_list(file: &Path, json_output: bool) -> Result<()> {
+    let doc = open_document(file)?;
+    let fields = doc.fields()?;
+    let place = |position: &oxoffice_docx::StoryRunPosition| {
+        let story = position.location.story();
+        let path = position
+            .location
+            .index_path()
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(".");
+        format!(
+            "{}#{}/{}:{}",
+            story_kind_name(story.kind()),
+            story.owner_index(),
+            path,
+            position.run_index
+        )
+    };
+    let mut stdout = io::stdout().lock();
+    if json_output {
+        let mut items = doc
+            .story_item_snapshots()?
+            .into_iter()
+            .map(|item| (item.location().clone(), item))
+            .collect::<HashMap<_, _>>();
+        let records = fields
+            .iter()
+            .map(|field| -> Result<Value> {
+                Ok(json!({
+                    "index": field.index(), "kind": match field.kind() {
+                        oxoffice_docx::FieldKind::Simple => "simple",
+                        oxoffice_docx::FieldKind::Complex => "complex",
+                    },
+                    "story_kind": story_kind_name(field.story().kind()),
+                    "instruction": field.instruction(), "result": field.result(),
+                    "spans_paragraphs": field.spans_paragraphs(),
+                    "dirty": field.dirty(), "locked": field.locked(),
+                    "anchor": {
+                        "start": comment_position_json(&doc, &field.anchor().start, &mut items)?,
+                        "end": comment_position_json(&doc, &field.anchor().end, &mut items)?,
+                    },
+                }))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        drop(stdout);
+        print_json(json!({"scope": "all_stories", "fields": records}))?;
+    } else if fields.is_empty() {
+        writeln!(stdout, "(no fields)")?;
+    } else {
+        for field in &fields {
+            let anchor = field.anchor();
+            let end = if field.spans_paragraphs() {
+                format!(" -> {}", place(&anchor.end))
+            } else {
+                String::new()
+            };
+            let result: String = field.result().replace('\n', " ").chars().take(40).collect();
+            writeln!(
+                stdout,
+                "{}\t{}\t{}{}\t{}\t{}",
+                field.index(),
+                match field.kind() {
+                    oxoffice_docx::FieldKind::Simple => "simple",
+                    oxoffice_docx::FieldKind::Complex => "complex",
+                },
+                place(&anchor.start),
+                end,
+                field.instruction(),
+                result
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Update supported caches through one native outer transaction.
 pub fn fields_update(
     file: &Path,

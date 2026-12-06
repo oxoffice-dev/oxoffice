@@ -431,10 +431,13 @@ pub(super) enum DynamicOwnerPolicy {
     Toc,
     GeneratedTables,
     Bibliography,
+    /// Every complex field, whatever its name, for the field listing.
+    AllFields,
 }
 
 pub(super) fn generated_table_opcode(name: &str, policy: DynamicOwnerPolicy) -> bool {
     name == "TOC"
+        || policy == DynamicOwnerPolicy::AllFields
         || policy != DynamicOwnerPolicy::Toc && matches!(name, "INDEX" | "TOA")
         || policy == DynamicOwnerPolicy::Bibliography && matches!(name, "CITATION" | "BIBLIOGRAPHY")
 }
@@ -615,7 +618,7 @@ pub(super) fn generated_story_inventory(
     policy: DynamicOwnerPolicy,
 ) -> Result<Vec<GeneratedStorySource>> {
     let mut result = Vec::new();
-    for owner in document.generated_table_story_sources()? {
+    for owner in document.generated_table_story_sources(policy == DynamicOwnerPolicy::AllFields)? {
         let crate::document::GeneratedStoryOwner {
             story,
             range,
@@ -2277,6 +2280,10 @@ pub(super) fn generated_simple_span(
         begin_paragraph: paragraph_index,
         end_paragraph: paragraph_index,
         begin_run_start: closed.start,
+        begin_run_position: Some(position),
+        dirty: None,
+        locked: None,
+        separator_paragraph: Some(paragraph_index),
         instruction_paragraph_start: parent.start,
         result_start: closed.start_tag_end,
         result_end: closing_start,

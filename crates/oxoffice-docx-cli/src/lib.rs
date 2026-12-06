@@ -654,6 +654,20 @@ enum Command {
 
 #[derive(Subcommand)]
 enum FieldsCommand {
+    /// List the fields of every story with their place
+    ///
+    /// One line per field: its number, simple or complex, where it begins
+    /// (story, owner, paragraph path and run) and, for a field that spans
+    /// paragraphs, where it ends, its instruction and its stored result.
+    /// Nested fields come after the field that holds them. `--json` adds the
+    /// anchor in the shape of `comments list`.
+    List {
+        /// Path to the DOCX file
+        file: PathBuf,
+        /// Output the listing as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Update PAGE, NUMPAGES, PAGEREF, SECTIONPAGES, DATE, TIME, SEQ, REF and
     /// the other supported field results
     ///
@@ -1439,6 +1453,7 @@ pub fn run(cli: Cli) {
         ),
         Command::Bibliography { command } => bibliography::run(command),
         Command::Fields { command } => match command {
+            FieldsCommand::List { file, json } => commands::fields_list(&file, json),
             FieldsCommand::Update {
                 file,
                 now,
