@@ -120,15 +120,46 @@ fn a_paragraph_moved_to_the_end_after_a_moved_table_is_compared() {
     assert_eq!(owners(&rejected(&mut doc)), original);
 }
 
-/// The distinct revision ids of `doc`, in order.
-fn distinct_ids(doc: &Document) -> Vec<i32> {
-    let mut seen = Vec::new();
-    for id in ids(doc) {
-        if !seen.contains(&id) {
-            seen.push(id);
+/// The number of named moves in the main part of `doc`: the ranges of
+/// each side, which must agree. As in Word, a range holds no text but its
+/// move's wrappers.
+fn named_moves(doc: &mut Document) -> usize {
+    let xml = main_part_xml(doc);
+    let mut count = [0; 2];
+    for (side, kind) in ["moveFrom", "moveTo"].into_iter().enumerate() {
+        let (start, open, close) = (
+            format!("<w:{kind}RangeStart "),
+            format!("<w:{kind} "),
+            format!("</w:{kind}>"),
+        );
+        for (at, _) in xml.match_indices(&start) {
+            let id = xml[at..].split('"').nth(1).expect("a range id");
+            let end = format!(r#"<w:{kind}RangeEnd w:id="{id}"/>"#);
+            let mut held = &xml[at..at + xml[at..].find(&end).expect("each range ends")];
+            // The range with the move's wrappers taken out.
+            let mut outside = String::new();
+            while let Some(wrapper) = held.find(&open) {
+                let tag = wrapper + held[wrapper..].find('>').expect("a tag ends");
+                let after = if held[..tag].ends_with('/') {
+                    tag + 1
+                } else {
+                    wrapper + held[wrapper..].find(&close).expect("a wrapper ends") + close.len()
+                };
+                outside.push_str(&held[..wrapper]);
+                held = &held[after..];
+            }
+            outside.push_str(held);
+            assert!(
+                !["<w:t>", "<w:t ", "<w:delText"]
+                    .iter()
+                    .any(|text| outside.contains(text)),
+                "range {id} holds text outside its move: {outside}"
+            );
+            count[side] += 1;
         }
     }
-    seen
+    assert_eq!(count[0], count[1], "each move has a range on each side");
+    count[0]
 }
 
 /// The body owners after resolving revision `id` alone, accepting it or
@@ -165,15 +196,17 @@ fn a_block_moved_to_the_end_after_an_added_paragraph_resolves_alone_to_either_ve
         "Beta paragraph.",
     ];
     let mut doc = redline(doc_with(&original), &doc_with(&edited));
-    let moved = doc
+    assert_eq!(
+        named_moves(&mut doc),
+        1,
+        "the two paragraphs move as one block"
+    );
+    let id = doc
         .revisions()
         .iter()
-        .filter(|revision| revision.kind() == RevisionKind::MoveTo)
-        .map(|revision| revision.id())
-        .collect::<Vec<_>>();
-    assert_eq!(moved.len(), 2, "both paragraphs are moved");
-    assert_eq!(moved[0], moved[1], "they move as one block");
-    let id = moved[0];
+        .find(|revision| revision.kind() == RevisionKind::MoveTo)
+        .expect("a move")
+        .id();
     assert_eq!(resolved_alone(&mut doc, id, true), edited);
     // The added paragraph stays, still tracked.
     assert_eq!(
@@ -205,10 +238,10 @@ fn paragraphs_moved_together_from_the_end_move_as_one_change() {
         "Delta paragraph.",
     ];
     let mut doc = redline(doc_with(&original), &doc_with(&edited));
-    let moves = distinct_ids(&doc);
-    assert_eq!(moves.len(), 1, "{:?}", kinds(&doc));
-    assert_eq!(resolved_alone(&mut doc, moves[0], true), edited);
-    assert_eq!(resolved_alone(&mut doc, moves[0], false), original);
+    assert_eq!(named_moves(&mut doc), 1, "{:?}", kinds(&doc));
+    let id = ids(&doc)[0];
+    assert_eq!(resolved_alone(&mut doc, id, true), edited);
+    assert_eq!(resolved_alone(&mut doc, id, false), original);
 }
 
 #[test]
@@ -354,6 +387,38 @@ fn two_moves_to_the_end_resolved_alone_then_the_rest_give_what_word_gives() {
             ],
         },
     ];
+    // The two compared redlines are what compare writes, byte for byte.
+    let paragraphs = |texts: &[&str]| {
+        texts
+            .iter()
+            .map(|text| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
+            .collect::<String>()
+    };
+    let table = r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Table</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let edited = [
+        paragraphs(&["Xray", "Yankee", "Alpha", "Bravo"]),
+        [
+            paragraphs(&["Xray", "Yankee"]),
+            table.to_owned(),
+            paragraphs(&["Alpha", "Bravo"]),
+        ]
+        .concat(),
+    ];
+    for (redline, edited) in redlines.iter().zip(edited) {
+        let mut doc = doc_with_body(&paragraphs(&["Alpha", "Xray", "Bravo", "Yankee"]));
+        doc.compare(&doc_with_body(&edited), "Oracle", "2026-12-06T09:00:00Z")
+            .unwrap();
+        let xml = main_part_xml(&mut doc);
+        // The bodies above leave out UTC dates and per-element namespaces.
+        let mut body = xml[xml.find("<w:body>").unwrap() + 8..xml.find("<w:sectPr").unwrap()]
+            .replace(r#" w16du:dateUtc="2026-12-06T09:00:00Z""#, "");
+        while let Some(start) = body.find(" xmlns:") {
+            let value = start + body[start..].find("=\"").unwrap() + 2;
+            let end = value + body[value..].find('"').unwrap() + 1;
+            body.replace_range(start..end, "");
+        }
+        assert_eq!(body, redline.body, "{}", redline.name);
+    }
     let mut failed = Vec::new();
     for redline in &redlines {
         let mut doc = doc_with_body(&redline.body);
@@ -376,55 +441,48 @@ fn two_moves_to_the_end_resolved_alone_then_the_rest_give_what_word_gives() {
 
 #[test]
 fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
-    // Shapes the oracle did not check, on the same rule: the source side of
-    // a move, and a table before the destination. A plain removed mark
-    // before still joins its paragraph with the next, as Word does.
-    // The original, the edited version, the moved paragraph, whether it is
-    // accepted alone, whether the rest is, and the owners that gives.
-    type Row<'a> = (
-        &'a [&'a str],
-        &'a [&'a str],
-        &'a str,
-        bool,
-        bool,
-        &'a [&'a str],
-    );
-    let rows: [Row<'_>; 5] = [
+    // Shapes the oracle did not check, on the same rule. A plain removed
+    // mark before the moves still joins its paragraph with the next, as
+    // Word does. Each shape: the original, the edited version, its number
+    // of moves, all named, and rows of the moved paragraph, whether it is
+    // accepted alone, whether the rest is, and the owners that gives. A mark
+    // carries at most one move marker of a kind.
+    type Rows<'a> = &'a [(&'a str, bool, bool, &'a [&'a str])];
+    let shapes: [(&[&str], &[&str], usize, Rows<'_>); 5] = [
+        // One paragraph moved to the end: the mark before takes an
+        // insertion of its own, as for moves from separate places.
+        (
+            &["A", "X", "Y"],
+            &["X", "Y", "A"],
+            1,
+            &[
+                ("A", true, false, &["X", "YA"]),
+                ("A", true, true, &["X", "Y", "A"]),
+                ("A", false, true, &["A", "X", "Y"]),
+                ("A", false, false, &["A", "X", "Y"]),
+            ],
+        ),
         // Bravo moved away from the end: accepting it alone removes its
         // source, and the paragraph before ends the body.
         (
             &["P", "Q", "R", "S", "A", "B"],
             &["B", "P", "Q", "A", "R", "S"],
-            "B",
-            true,
-            false,
-            &["B", "P", "Q", "R", "S", "A"],
+            2,
+            &[
+                ("B", true, false, &["B", "P", "Q", "R", "S", "A"]),
+                ("A", false, true, &["B", "P", "Q", "R", "SA"]),
+            ],
         ),
-        (
-            &["P", "Q", "R", "S", "A", "B"],
-            &["B", "P", "Q", "A", "R", "S"],
-            "A",
-            false,
-            true,
-            &["B", "P", "Q", "R", "SA"],
-        ),
-        // A table that stays before the destination ends the body.
+        // A table before the destination: one that stays ends the body,
+        // one that goes is crossed.
         (
             &["A", "X", "B", "Y"],
             &["X", "Y", "A", "[T]", "B"],
-            "B",
-            false,
-            true,
-            &["X", "B", "Y", "A", "[T]"],
-        ),
-        // A table that goes is crossed.
-        (
-            &["A", "X", "B", "Y"],
-            &["X", "Y", "A", "[T]", "B"],
-            "A",
-            true,
-            false,
-            &["X", "B", "YA"],
+            2,
+            &[
+                ("B", false, true, &["X", "B", "Y", "A", "[T]"]),
+                ("A", true, false, &["X", "B", "YA"]),
+            ],
         ),
         // A chain from a mark another change removes (the empty paragraph
         // inserted before the moves) keeps the last mark: rejecting every
@@ -432,26 +490,60 @@ fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
         (
             &["A", "X", "Y", ""],
             &["X", "", "Y", "A"],
-            "A",
-            false,
-            false,
-            &["A", "X", "Y", ""],
+            2,
+            &[("A", false, false, &["A", "X", "Y", ""])],
+        ),
+        // A block moved to the end beside a separate move: two named moves,
+        // the block's range holding the last mark.
+        (
+            &["A", "W", "X", "B", "C", "Y", "Z"],
+            &["W", "X", "Y", "Z", "A", "B", "C"],
+            2,
+            &[
+                ("A", true, false, &["W", "X", "B", "C", "Y", "ZA"]),
+                ("A", true, true, &["W", "X", "Y", "Z", "A", "B", "C"]),
+                ("A", false, true, &["A", "W", "X", "Y", "Z", "B", "C"]),
+                ("A", false, false, &["A", "W", "X", "B", "C", "Y", "Z"]),
+                ("B", true, false, &["A", "W", "X", "Y", "ZB", "C"]),
+                ("B", true, true, &["W", "X", "Y", "Z", "A", "B", "C"]),
+                ("B", false, true, &["W", "X", "B", "C", "Y", "Z", "A"]),
+                ("B", false, false, &["A", "W", "X", "B", "C", "Y", "Z"]),
+            ],
         ),
     ];
-    for (original, edited, moved, accept, rest_accepted, expected) in rows {
+    let strings = |owners: &[&str]| owners.iter().map(|owner| owner.to_string()).collect();
+    for (original, edited, moves, rows) in shapes {
         let mut doc = redline(doc_with_owners(original), &doc_with_owners(edited));
-        let id = doc
-            .story_revisions()
-            .unwrap()
-            .iter()
-            .find(|revision| revision.kind() == RevisionKind::MoveTo && revision.text() == moved)
-            .map(|revision| revision.id())
-            .expect("the paragraph is moved");
+        let xml = main_part_xml(&mut doc);
+        assert_eq!(named_moves(&mut doc), moves, "{xml}");
+        for marks in xml.split("<w:rPr>").skip(1) {
+            let marks = &marks[..marks.find("</w:rPr>").unwrap_or(marks.len())];
+            for kind in ["<w:moveFrom ", "<w:moveTo "] {
+                assert!(marks.matches(kind).count() <= 1, "{xml}");
+            }
+        }
+        assert_eq!(owners(&accepted(&mut doc)), strings(edited), "{original:?}");
         assert_eq!(
-            alone_then_rest(&mut doc, id, accept, rest_accepted),
-            Ok(expected.iter().map(|owner| owner.to_string()).collect()),
-            "{original:?} -> {edited:?}, {moved} accepted {accept}, rest accepted {rest_accepted}"
+            owners(&rejected(&mut doc)),
+            strings(original),
+            "{original:?}"
         );
+        for (moved, accept, rest_accepted, expected) in rows {
+            let id = doc
+                .story_revisions()
+                .unwrap()
+                .iter()
+                .find(|revision| {
+                    revision.kind() == RevisionKind::MoveTo && revision.text() == *moved
+                })
+                .map(|revision| revision.id())
+                .expect("the paragraph is moved");
+            assert_eq!(
+                alone_then_rest(&mut doc, id, *accept, *rest_accepted),
+                Ok(strings(expected)),
+                "{original:?} -> {edited:?}, {moved} accepted {accept}, rest accepted {rest_accepted}"
+            );
+        }
     }
 }
 

@@ -3,7 +3,7 @@
   "format": "docx",
   "area": "compare",
   "title": "Accepting one move to the end alone and rejecting the rest joins two paragraphs",
-  "symptom": "after compare moved paragraphs to the end of the body from separate places, accepting one move alone and then rejecting the other revisions joins the paragraph before the moves with the accepted one, as Word does with the same redline and with its own",
+  "symptom": "after compare moved paragraphs to the end of the body, accepting one move alone and then rejecting the other revisions joins the paragraph before the moves with the accepted one, as Word does with the same redline and with its own",
   "workaround": "accept the inserted paragraph mark before the moves together with the move, then reject the rest",
   "issue": 368
 }

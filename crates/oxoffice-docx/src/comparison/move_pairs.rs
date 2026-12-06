@@ -40,16 +40,13 @@ pub(super) fn pair_moves(
 }
 
 /// Give the moved paragraphs that end a run of owners one side alone holds
-/// at the end of the body (`run`, see [`trailing_paragraphs`]) one move id,
-/// and return whether that block is the whole run. `side` gives the run's
-/// index on that side, and `edited` names the side.
+/// at the end of the body (`run`, see [`trailing_paragraphs`]) one move id.
+/// `side` gives the run's index on that side, and `edited` names the side.
 ///
-/// The run's last paragraph keeps its mark as the story terminator, so its
-/// move goes on the mark before it, and a mark holds one move marker of a
-/// kind. Consecutive moved paragraphs there that also follow each other in
-/// order on the other side move as one block, as Word moves a selection of
-/// paragraphs, and the mark before the block carries it. Paragraphs moved
-/// from separate places keep their own moves.
+/// Consecutive moved paragraphs there that also follow each other in order
+/// on the other side move as one block, as Word moves a selection of
+/// paragraphs: one named move, whose range holds the run's last mark.
+/// Paragraphs moved from separate places keep their own moves.
 pub(super) fn share_trailing_move(
     aligned: &[(Option<usize>, Option<usize>)],
     run: Option<(usize, usize)>,
@@ -57,9 +54,9 @@ pub(super) fn share_trailing_move(
     content: &[BodyContent],
     moves: &mut MovePairs,
     edited: bool,
-) -> bool {
+) {
     let Some((first, last)) = run else {
-        return false;
+        return;
     };
     let (own, other) = if edited {
         (&mut moves.edited, &mut moves.original)
@@ -94,7 +91,6 @@ pub(super) fn share_trailing_move(
             }
         }
     }
-    block.len() == last - first + 1
 }
 
 /// Enforce the same whole-owner law on the authored reply-copy producer.
@@ -366,8 +362,9 @@ pub(super) fn name_moves(
         if sides.iter().any(Vec::is_empty) {
             continue;
         }
-        // A move at the body's end puts a mark on a paragraph it does not
-        // move (see `share_trailing_move`): such a move keeps its shape.
+        // A move whose marker goes on a paragraph it does not move (a block
+        // control that ends the body, see `mark_before_final_paragraph`)
+        // keeps its shape.
         let whole = sides.iter().all(|parts| {
             parts.iter().all(|&part| {
                 let held = block(part);

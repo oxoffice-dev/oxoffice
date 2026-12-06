@@ -33,14 +33,28 @@ one, then every move named with its destination range holding that mark (shape S
 - **Word removes the body's last paragraph with the move whose range holds its mark**: rejecting Bravo's move leaves
   no empty paragraph, and the paragraph before ends the body.
 
+main wrote other moves to the end differently: a single move, or a block of paragraphs moved together, put its
+marker on the mark before its text (shape U), so compare left it unnamed, which Word reads as a deletion and an
+insertion (W6 of `tools/word-oracle/revisions-469/RESULTS.md`). With a block beside a separate move
+(`[A, W, X, B, C, Y, Z]` to `[W, X, Y, Z, A, B, C]`), Alpha's mark carried two moveTo markers, and rejecting the
+block alone then accepting the rest left an empty last paragraph.
+
 ## Decision
 
-**The comparison output stays as main writes it.** It is as good in Word as Word's own redline, and the shapes
-tried in #930 are worse. The defect is in the resolver, which did not give Word's results on that output.
+**Every move compare writes at the end of the body is named, in the shape main writes for separate moves.** That
+shape is as good in Word as Word's own redline, and the shapes tried in #930 are worse. So a single move or a block
+moved to the end is written as separate moves are: the mark before its text takes a fresh insertion or deletion,
+each moved paragraph but the last carries its move on its own mark, the body's last mark stays unmarked, and the
+last move's range holds it (a block is one move, its range holding every paragraph of the block). A move puts no
+marker on a mark it does not move, so no mark carries two markers of a kind. Shape U is gone for paragraphs; the
+two redlines of the oracle (separate moves, with and without a table) are written byte for byte as main wrote them.
+The single and block shapes have not been shown to Word: they follow the oracle's shape, and the resolver gives
+Word's rules on them.
 
-**Resolver rule: the body's last mark goes with a move whose range holds it.** When a named move's range holds the
-mark of the body's last paragraph (the paragraph ends inside the range) and the resolution removes that side's
-content (rejecting the destination, accepting the source), the mark is resolved as removed with the move:
+**Resolver rule: the body's last mark goes with a move whose range holds it.** main's resolver did not give Word's
+results on that output. When a named move's range holds the mark of the body's last paragraph (the paragraph ends
+inside the range) and the resolution removes that side's content (rejecting the destination, accepting the source),
+the mark is resolved as removed with the move:
 
 - the paragraph, keeping nothing, goes whole, and the owner before it ends the body, as after a table that stays
   (`body_end_goes`); a table or block control before it may end the body, as it already may;
@@ -63,26 +77,28 @@ Accepted limits, as Word has them:
 - **Accepting one move to the end alone, then rejecting the rest, joins the paragraph before the moves with the
   accepted one.** Yankee's mark ended the original body; in the edited one the moves follow it, so compare writes
   it as inserted, the body's last mark staying unmarked. Accepting that insertion too keeps the paragraphs apart.
-  Only a comparison shape could avoid the join, and the ones tried are worse in Word. The limitation file is
-  narrowed to this case.
+  Only a comparison shape could avoid the join, and the ones tried are worse in Word. A single move or a block
+  moved to the end now joins the same way. The limitation file is narrowed to this case.
 - **An inserted last paragraph after a move**, rejected while the move is accepted, leaves an empty last paragraph:
   no move holds that mark, and Word keeps the body's last mark too.
 - An inserted or deleted paragraph is listed as one revision per element (its text, its mark), as everywhere in a
   story. Moves resolve whole, by any of their ids.
 
-Not covered: a block of paragraphs moved to the end beside a separate move is written unnamed, its marker on the
-mark before (`[A, W, X, B, C, Y, Z]` to `[W, X, Y, Z, A, B, C]`, where Alpha's mark carries two moveTo markers).
-Rejecting that block alone and accepting the rest leaves an empty last paragraph, on main too. Its fix is in the
-comparison (name the block, one marker per mark), left for a follow-up.
+Not covered: a block content control moved to the end of the body still puts its move on the mark before it, so
+compare leaves that move unnamed. Naming it needs the resolver rule to reach the last mark inside a control.
 
 ## Plan
 
-One PR: `selected_moves` (`revision/selection.rs`) records, for each selected move, the paragraphs whose mark one of
+One PR. Comparison: `trailing_paragraph` (`comparison/paragraph_marks.rs`) no longer moves a marker onto the mark
+before the run, and `share_trailing_move` (`comparison/move_pairs.rs`) keeps a block one named move. Resolver:
+`selected_moves` (`revision/selection.rs`) records, for each selected move, the paragraphs whose mark one of
 its ranges holds and which move; `last_mark_goes_with_move` and `chain_within_move` (`revision/paragraph_marks.rs`)
 and the chain in `render.rs` resolve the body's last one with the move. Tests in `revisions_and_compare/moves.rs`:
-one table of Word's 24 results (main's two redlines and Word's own), one of the shapes the oracles did not check,
-and a named move of two paragraphs. The oracle script and its results are kept under
-`tools/word-oracle/trailing-moves/`.
+one table of Word's 24 results (main's two redlines and Word's own), which also checks that compare still writes
+those two redlines byte for byte; one of the shapes the oracles did not check (a single move, a block beside a
+separate move, a table, an empty paragraph, a move away from the end), each move resolved alone then the rest both
+ways, with compare's own round trip and at most one move marker of a kind per mark; and a named move of two
+paragraphs. The oracle script and its results are kept under `tools/word-oracle/trailing-moves/`.
 
 ## Links
 
