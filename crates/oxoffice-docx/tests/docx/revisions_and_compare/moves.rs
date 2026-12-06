@@ -3,8 +3,12 @@
 use super::*;
 
 /// A new document holding these body owners in order: a paragraph for each
-/// text, and a one-cell table for a text written `[cell text]`.
+/// text, a one-cell table for a text written `[cell text]`, and a block
+/// content control holding one paragraph for a text written `<text>`.
 fn doc_with_owners(owners: &[&str]) -> Document {
+    if owners.iter().any(|owner| owner.starts_with('<')) {
+        return doc_with_body(&owners_body(owners));
+    }
     let mut doc = Document::new();
     for owner in owners {
         if let Some(cell) = owner.strip_prefix('[').and_then(|o| o.strip_suffix(']')) {
@@ -16,6 +20,31 @@ fn doc_with_owners(owners: &[&str]) -> Document {
     doc
 }
 
+/// The body XML of [`doc_with_owners`], every owner written plainly.
+fn owners_body(owners: &[&str]) -> String {
+    let paragraph = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+    owners
+        .iter()
+        .map(|owner| {
+            if let Some(cell) = owner.strip_prefix('[').and_then(|o| o.strip_suffix(']')) {
+                format!(
+                    r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+                    paragraph(cell)
+                )
+            } else if let Some(text) = owner.strip_prefix('<').and_then(|o| o.strip_suffix('>')) {
+                format!(
+                    r#"<w:sdt><w:sdtPr><w:alias w:val="c"/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt>"#,
+                    paragraph(text)
+                )
+            } else if owner.is_empty() {
+                "<w:p/>".to_owned()
+            } else {
+                paragraph(owner)
+            }
+        })
+        .collect()
+}
+
 /// The body owners of `doc` in order, written as [`doc_with_owners`] takes
 /// them.
 pub(super) fn owners(doc: &Document) -> Vec<String> {
@@ -23,9 +52,27 @@ pub(super) fn owners(doc: &Document) -> Vec<String> {
         .map(|item| match item {
             BodyItemRef::Paragraph(paragraph) => paragraph.text(),
             BodyItemRef::Table(table) => format!("[{}]", table.cell(0, 0).unwrap().text()),
-            _ => panic!("the body holds only paragraphs and tables"),
+            BodyItemRef::ContentControl(control) => format!("<{}>", control.text()),
+            _ => panic!("the body holds only paragraphs, tables and controls"),
         })
         .collect()
+}
+
+/// The body XML `doc` compares into with `edited` (author Oracle, the
+/// oracle's timestamp), as the oracle's files hold it: no UTC dates, no
+/// namespace declared on an element.
+fn compared_body(doc: &mut Document, edited: &Document) -> String {
+    doc.compare(edited, "Oracle", "2026-12-06T09:00:00Z")
+        .unwrap();
+    let xml = main_part_xml(doc);
+    let mut body = xml[xml.find("<w:body>").unwrap() + 8..xml.find("<w:sectPr").unwrap()]
+        .replace(r#" w16du:dateUtc="2026-12-06T09:00:00Z""#, "");
+    while let Some(start) = body.find(" xmlns:") {
+        let value = start + body[start..].find("=\"").unwrap() + 2;
+        let end = value + body[value..].find('"').unwrap() + 1;
+        body.replace_range(start..end, "");
+    }
+    body
 }
 
 /// Whether the main part of `doc` holds a table row marked as moved away
@@ -120,6 +167,17 @@ fn a_paragraph_moved_to_the_end_after_a_moved_table_is_compared() {
     assert_eq!(owners(&rejected(&mut doc)), original);
 }
 
+/// The distinct revision ids of `doc`, in order.
+fn distinct_ids(doc: &Document) -> Vec<i32> {
+    let mut seen = Vec::new();
+    for id in ids(doc) {
+        if !seen.contains(&id) {
+            seen.push(id);
+        }
+    }
+    seen
+}
+
 /// The number of named moves in the main part of `doc`: the ranges of
 /// each side, which must agree. As in Word, a range holds no text but its
 /// move's wrappers.
@@ -196,17 +254,15 @@ fn a_block_moved_to_the_end_after_an_added_paragraph_resolves_alone_to_either_ve
         "Beta paragraph.",
     ];
     let mut doc = redline(doc_with(&original), &doc_with(&edited));
-    assert_eq!(
-        named_moves(&mut doc),
-        1,
-        "the two paragraphs move as one block"
-    );
-    let id = doc
+    let moved = doc
         .revisions()
         .iter()
-        .find(|revision| revision.kind() == RevisionKind::MoveTo)
-        .expect("a move")
-        .id();
+        .filter(|revision| revision.kind() == RevisionKind::MoveTo)
+        .map(|revision| revision.id())
+        .collect::<Vec<_>>();
+    assert_eq!(moved.len(), 2, "both paragraphs are moved");
+    assert_eq!(moved[0], moved[1], "they move as one block");
+    let id = moved[0];
     assert_eq!(resolved_alone(&mut doc, id, true), edited);
     // The added paragraph stays, still tracked.
     assert_eq!(
@@ -238,10 +294,10 @@ fn paragraphs_moved_together_from_the_end_move_as_one_change() {
         "Delta paragraph.",
     ];
     let mut doc = redline(doc_with(&original), &doc_with(&edited));
-    assert_eq!(named_moves(&mut doc), 1, "{:?}", kinds(&doc));
-    let id = ids(&doc)[0];
-    assert_eq!(resolved_alone(&mut doc, id, true), edited);
-    assert_eq!(resolved_alone(&mut doc, id, false), original);
+    let moves = distinct_ids(&doc);
+    assert_eq!(moves.len(), 1, "{:?}", kinds(&doc));
+    assert_eq!(resolved_alone(&mut doc, moves[0], true), edited);
+    assert_eq!(resolved_alone(&mut doc, moves[0], false), original);
 }
 
 #[test]
@@ -388,35 +444,13 @@ fn two_moves_to_the_end_resolved_alone_then_the_rest_give_what_word_gives() {
         },
     ];
     // The two compared redlines are what compare writes, byte for byte.
-    let paragraphs = |texts: &[&str]| {
-        texts
-            .iter()
-            .map(|text| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
-            .collect::<String>()
-    };
-    let table = r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Table</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
-    let edited = [
-        paragraphs(&["Xray", "Yankee", "Alpha", "Bravo"]),
-        [
-            paragraphs(&["Xray", "Yankee"]),
-            table.to_owned(),
-            paragraphs(&["Alpha", "Bravo"]),
-        ]
-        .concat(),
+    let edited: [&[&str]; 2] = [
+        &["Xray", "Yankee", "Alpha", "Bravo"],
+        &["Xray", "Yankee", "[Table]", "Alpha", "Bravo"],
     ];
     for (redline, edited) in redlines.iter().zip(edited) {
-        let mut doc = doc_with_body(&paragraphs(&["Alpha", "Xray", "Bravo", "Yankee"]));
-        doc.compare(&doc_with_body(&edited), "Oracle", "2026-12-06T09:00:00Z")
-            .unwrap();
-        let xml = main_part_xml(&mut doc);
-        // The bodies above leave out UTC dates and per-element namespaces.
-        let mut body = xml[xml.find("<w:body>").unwrap() + 8..xml.find("<w:sectPr").unwrap()]
-            .replace(r#" w16du:dateUtc="2026-12-06T09:00:00Z""#, "");
-        while let Some(start) = body.find(" xmlns:") {
-            let value = start + body[start..].find("=\"").unwrap() + 2;
-            let end = value + body[value..].find('"').unwrap() + 1;
-            body.replace_range(start..end, "");
-        }
+        let mut doc = doc_with_body(&owners_body(&["Alpha", "Xray", "Bravo", "Yankee"]));
+        let body = compared_body(&mut doc, &doc_with_body(&owners_body(edited)));
         assert_eq!(body, redline.body, "{}", redline.name);
     }
     let mut failed = Vec::new();
@@ -440,30 +474,144 @@ fn two_moves_to_the_end_resolved_alone_then_the_rest_give_what_word_gives() {
 }
 
 #[test]
-fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
-    // Shapes the oracle did not check, on the same rule. A plain removed
-    // mark before the moves still joins its paragraph with the next, as
-    // Word does. Each shape: the original, the edited version, its number
-    // of moves, all named, and rows of the moved paragraph, whether it is
-    // accepted alone, whether the rest is, and the owners that gives. A mark
-    // carries at most one move marker of a kind.
-    type Rows<'a> = &'a [(&'a str, bool, bool, &'a [&'a str])];
-    let shapes: [(&[&str], &[&str], usize, Rows<'_>); 5] = [
-        // One paragraph moved to the end: the mark before takes an
-        // insertion of its own, as for moves from separate places.
+fn a_lone_move_to_the_end_stays_as_main_writes_it_and_several_are_named() {
+    // tools/word-oracle/trailing-moves, v3: Word for Mac shown these files
+    // named. A lone move or block at the end of the body, named, left Word a
+    // revision it cannot resolve once rejected, so compare writes it as main
+    // does, its move on the mark before it, unnamed; its rows are oxoffice's
+    // (each move alone, on its destination then on its source, then the
+    // rest). A block beside a separate move stays named: its rows are
+    // Word's, rows 1 and 5 joined as Word joins them.
+    const A: &str = r#"w:author="Oracle" w:date="2026-12-06T09:00:00Z""#;
+    type Rows<'a> = &'a [(&'a str, [&'a [&'a str]; 4])];
+    let files: [(&[&str], &[&str], String, Rows<'_>); 3] = [
         (
-            &["A", "X", "Y"],
-            &["X", "Y", "A"],
-            1,
+            &["Alpha", "Xray", "Yankee"],
+            &["Xray", "Yankee", "Alpha"],
+            format!(
+                r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFrom w:id="0" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="0" {A}/></w:rPr></w:pPr><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:moveTo w:id="0" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p>"#
+            ),
+            &[(
+                "Alpha",
+                [
+                    &["Xray", "Yankee", "Alpha"],
+                    &["Xray", "Yankee", "Alpha"],
+                    &["Alpha", "Xray", "Yankee"],
+                    &["Alpha", "Xray", "Yankee"],
+                ],
+            )],
+        ),
+        (
+            &["Alpha", "Bravo", "Xray", "Yankee"],
+            &["Xray", "Yankee", "Alpha", "Bravo"],
+            format!(
+                r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFrom w:id="0" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFrom w:id="0" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveFrom></w:p><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="0" {A}/></w:rPr></w:pPr><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="0" {A}/></w:rPr></w:pPr><w:moveTo w:id="0" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:p><w:moveTo w:id="0" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveTo></w:p>"#
+            ),
+            &[(
+                "Alpha",
+                [
+                    &["Xray", "Yankee", "Alpha", "Bravo"],
+                    &["Xray", "Yankee", "Alpha", "Bravo"],
+                    &["Alpha", "Bravo", "Xray", "Yankee"],
+                    &["Alpha", "Bravo", "Xray", "Yankee"],
+                ],
+            )],
+        ),
+        (
             &[
-                ("A", true, false, &["X", "YA"]),
-                ("A", true, true, &["X", "Y", "A"]),
-                ("A", false, true, &["A", "X", "Y"]),
-                ("A", false, false, &["A", "X", "Y"]),
+                "Alpha", "Whiskey", "Xray", "Bravo", "Charlie", "Yankee", "Zulu",
+            ],
+            &[
+                "Whiskey", "Xray", "Yankee", "Zulu", "Alpha", "Bravo", "Charlie",
+            ],
+            format!(
+                r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="4" {A} w:name="move4"/><w:moveFrom w:id="6" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="4"/><w:p><w:r><w:t>Whiskey</w:t></w:r></w:p><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="1" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="9" {A} w:name="move9"/><w:moveFrom w:id="11" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveFrom></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="12" {A}/></w:rPr></w:pPr><w:moveFrom w:id="13" {A}><w:r><w:t>Charlie</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="9"/><w:p><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:ins w:id="3" {A}/></w:rPr></w:pPr><w:r><w:t>Zulu</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="7" {A}/></w:rPr></w:pPr><w:moveToRangeStart w:id="5" {A} w:name="move4"/><w:moveTo w:id="8" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="5"/><w:p><w:pPr><w:rPr><w:moveTo w:id="14" {A}/></w:rPr></w:pPr><w:moveToRangeStart w:id="10" {A} w:name="move9"/><w:moveTo w:id="15" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveTo></w:p><w:p><w:moveTo w:id="16" {A}><w:r><w:t>Charlie</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="10"/>"#
+            ),
+            &[
+                (
+                    "Alpha",
+                    [
+                        &["Whiskey", "Xray", "Bravo", "Charlie", "Yankee", "ZuluAlpha"],
+                        &[
+                            "Whiskey", "Xray", "Yankee", "Zulu", "Alpha", "Bravo", "Charlie",
+                        ],
+                        &[
+                            "Alpha", "Whiskey", "Xray", "Yankee", "Zulu", "Bravo", "Charlie",
+                        ],
+                        &[
+                            "Alpha", "Whiskey", "Xray", "Bravo", "Charlie", "Yankee", "Zulu",
+                        ],
+                    ],
+                ),
+                (
+                    "Bravo",
+                    [
+                        &["Alpha", "Whiskey", "Xray", "Yankee", "ZuluBravo", "Charlie"],
+                        &[
+                            "Whiskey", "Xray", "Yankee", "Zulu", "Alpha", "Bravo", "Charlie",
+                        ],
+                        &[
+                            "Whiskey", "Xray", "Bravo", "Charlie", "Yankee", "Zulu", "Alpha",
+                        ],
+                        &[
+                            "Alpha", "Whiskey", "Xray", "Bravo", "Charlie", "Yankee", "Zulu",
+                        ],
+                    ],
+                ),
             ],
         ),
-        // Bravo moved away from the end: accepting it alone removes its
-        // source, and the paragraph before ends the body.
+    ];
+    let mut failed = Vec::new();
+    for (original, edited, body, rows) in files {
+        let mut doc = doc_with_body(&owners_body(original));
+        assert_eq!(
+            compared_body(&mut doc, &doc_with_body(&owners_body(edited))),
+            body,
+            "{original:?}"
+        );
+        let mut doc = doc_with_body(&body);
+        for (moved, results) in rows {
+            for kind in [RevisionKind::MoveTo, RevisionKind::MoveFrom] {
+                let id = doc
+                    .story_revisions()
+                    .unwrap()
+                    .iter()
+                    .find(|revision| revision.kind() == kind && revision.text() == *moved)
+                    .map(|revision| revision.id())
+                    .expect("the paragraph is moved");
+                // Word's rows: accept alone then reject the rest, accept
+                // then accept, reject then accept, reject then reject.
+                for ((accept, rest_accepted), expected) in
+                    [(true, false), (true, true), (false, true), (false, false)]
+                        .into_iter()
+                        .zip(results)
+                {
+                    let got = alone_then_rest(&mut doc, id, accept, rest_accepted);
+                    if got != Ok(expected.iter().map(|owner| owner.to_string()).collect()) {
+                        failed.push(format!(
+                            "{original:?} {moved} {kind:?} accepted {accept}, rest accepted {rest_accepted}: {got:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
+    // Shapes the oracles did not check. Each shape: the original, the
+    // edited version, its number of named moves, and rows of the moved
+    // owner, whether it is accepted alone, whether the rest is, and the
+    // owners that gives. Every comparison round-trips, and a mark carries
+    // at most one move marker of a kind.
+    type Rows<'a> = &'a [(&'a str, bool, bool, &'a [&'a str])];
+    let shapes: [(&[&str], &[&str], usize, Rows<'_>); 7] = [
+        // B moved away from the end: accepting it alone removes its source,
+        // and the paragraph before ends the body. A plain removed mark
+        // before the moves still joins its paragraph with the next, as Word
+        // does.
         (
             &["P", "Q", "R", "S", "A", "B"],
             &["B", "P", "Q", "A", "R", "S"],
@@ -473,14 +621,14 @@ fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
                 ("A", false, true, &["B", "P", "Q", "R", "SA"]),
             ],
         ),
-        // A table before the destination: one that stays ends the body,
-        // one that goes is crossed.
+        // A table before the destination: B's last paragraph stays after
+        // it, as Word keeps a paragraph after a table that ends the body.
         (
             &["A", "X", "B", "Y"],
             &["X", "Y", "A", "[T]", "B"],
             2,
             &[
-                ("B", false, true, &["X", "B", "Y", "A", "[T]"]),
+                ("B", false, true, &["X", "B", "Y", "A", "[T]", ""]),
                 ("A", true, false, &["X", "B", "YA"]),
             ],
         ),
@@ -493,29 +641,66 @@ fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
             2,
             &[("A", false, false, &["A", "X", "Y", ""])],
         ),
-        // A block moved to the end beside a separate move: two named moves,
-        // the block's range holding the last mark.
+        // A move after an inserted table, the original ending with an empty
+        // paragraph: the chain from the inserted paragraph keeps that last
+        // paragraph, and the move resolved alone leaves it after the table.
         (
-            &["A", "W", "X", "B", "C", "Y", "Z"],
-            &["W", "X", "Y", "Z", "A", "B", "C"],
-            2,
+            &["A", "D", "B", "F", ""],
+            &["D", "F", "A", "[T]", "B"],
+            1,
             &[
-                ("A", true, false, &["W", "X", "B", "C", "Y", "ZA"]),
-                ("A", true, true, &["W", "X", "Y", "Z", "A", "B", "C"]),
-                ("A", false, true, &["A", "W", "X", "Y", "Z", "B", "C"]),
-                ("A", false, false, &["A", "W", "X", "B", "C", "Y", "Z"]),
-                ("B", true, false, &["A", "W", "X", "Y", "ZB", "C"]),
-                ("B", true, true, &["W", "X", "Y", "Z", "A", "B", "C"]),
-                ("B", false, true, &["W", "X", "B", "C", "Y", "Z", "A"]),
-                ("B", false, false, &["A", "W", "X", "B", "C", "Y", "Z"]),
+                ("B", false, false, &["A", "D", "B", "F", ""]),
+                ("B", false, true, &["D", "B", "F", "A", "[T]", ""]),
+                ("B", true, false, &["A", "D", "F", "B"]),
+            ],
+        ),
+        // The same moved away, the edited version ending with an empty
+        // paragraph after a table: a lone move, its marker on the mark
+        // before it.
+        (
+            &["C", "[T]", "B", "A"],
+            &["A", "B", "C", "[T]", ""],
+            0,
+            &[
+                ("A", true, false, &["A", "C", "[T]", "B"]),
+                ("A", false, true, &["B", "C", "[T]", "", "A"]),
+            ],
+        ),
+        // A block control moved to the end after a lone moved paragraph:
+        // each move's marker on the mark before it, as main writes them.
+        (
+            &["A", "<B>", "X", "Y"],
+            &["X", "Y", "A", "<B>"],
+            0,
+            &[
+                ("A", true, false, &["<B>", "X", "Y", "A"]),
+                ("A", false, true, &["A", "X", "Y", "<B>"]),
+                ("B", false, true, &["<B>", "X", "Y", "A"]),
+                ("B", true, false, &["A", "X", "Y", "<B>"]),
+            ],
+        ),
+        // The same after two moves: the paragraph whose mark the control's
+        // move takes is deleted and inserted, so no named range holds a
+        // mark another move marks. Accepting A alone then rejecting the rest
+        // joins as Word does and leaves the control's last paragraph, as an
+        // inserted last paragraph rejected after an accepted move does.
+        (
+            &["<C>", "B", "X", "A", "Y"],
+            &["X", "Y", "A", "B", "<C>"],
+            1,
+            &[
+                ("C", true, false, &["B", "X", "A", "Y", "<C>"]),
+                ("C", false, true, &["<C>", "X", "Y", "A", "B"]),
+                ("A", true, false, &["<C>", "B", "X", "YA", ""]),
+                ("A", false, true, &["X", "A", "Y", "B", "<C>"]),
             ],
         ),
     ];
     let strings = |owners: &[&str]| owners.iter().map(|owner| owner.to_string()).collect();
-    for (original, edited, moves, rows) in shapes {
+    for (original, edited, named, rows) in shapes {
         let mut doc = redline(doc_with_owners(original), &doc_with_owners(edited));
         let xml = main_part_xml(&mut doc);
-        assert_eq!(named_moves(&mut doc), moves, "{xml}");
+        assert_eq!(named_moves(&mut doc), named, "{xml}");
         for marks in xml.split("<w:rPr>").skip(1) {
             let marks = &marks[..marks.find("</w:rPr>").unwrap_or(marks.len())];
             for kind in ["<w:moveFrom ", "<w:moveTo "] {
@@ -561,6 +746,29 @@ fn a_move_of_two_paragraphs_to_the_end_rejected_alone_takes_both() {
             .map(String::from)
             .to_vec())
     );
+}
+
+#[test]
+fn a_move_ending_a_table_cell_rejected_leaves_the_cell_its_paragraph() {
+    // The body's last mark alone goes with a move: at the end of a cell, as
+    // a Word file may hold a move (compare moves nothing inside a cell), the
+    // emptied paragraph stays.
+    const A: &str = r#"w:author="T" w:date="2026-12-06T09:00:00Z""#;
+    let mut doc = doc_with_body(&format!(
+        r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="1" {A} w:name="m1"/><w:moveFrom w:id="2" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="1"/><w:p><w:r><w:t>Mid</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p><w:p><w:moveToRangeStart w:id="3" {A} w:name="m1"/><w:moveTo w:id="4" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="3"/></w:tc></w:tr></w:tbl><w:p><w:r><w:t>After</w:t></w:r></w:p>"#
+    ));
+    let doc = rejected(&mut doc);
+    let BodyItemRef::Table(table) = doc.body_items().nth(2).unwrap() else {
+        panic!("the table stays third");
+    };
+    let cell = table.cell(0, 0).unwrap();
+    assert_eq!(
+        cell.paragraphs()
+            .map(|paragraph| paragraph.text())
+            .collect::<Vec<_>>(),
+        ["Cell", ""]
+    );
+    assert_eq!(owners(&doc).len(), 4);
 }
 
 #[test]

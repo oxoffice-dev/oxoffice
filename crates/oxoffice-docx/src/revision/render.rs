@@ -380,12 +380,9 @@ impl<'a> XmlTree<'a> {
                         }
                         // The body's last mark going with a move, the chain
                         // all its paragraphs: as after a table, they go when
-                        // they keep nothing, and the owner before them ends
-                        // the body.
-                        if element.children[..child_index]
-                            .iter()
-                            .any(|&before| self.story_owner(before))
-                            && self.last_mark_goes_with_move(element, next_index - 1, state)
+                        // they keep nothing, and the paragraph before them
+                        // ends the body.
+                        if self.last_mark_goes_with_move(element, next_index - 1, state)
                             && self.chain_within_move(&paragraphs, state)
                         {
                             before_table = true;
@@ -470,8 +467,14 @@ impl<'a> XmlTree<'a> {
                     siblings.push(next);
                     next_index += 1;
                     paragraphs.push(next);
+                    // The body's last mark goes on with a move only when
+                    // the chain is that move's own: one another change
+                    // starts (an inserted paragraph, across a table it
+                    // removes too) merges into the last paragraph, which
+                    // keeps its mark, as the side that ended there needs.
                     if !self.paragraph_mark_removes(next, state)
-                        && !self.last_mark_goes_with_move(element, next_index - 1, state)
+                        && !(self.last_mark_goes_with_move(element, next_index - 1, state)
+                            && self.chain_within_move(&paragraphs, state))
                     {
                         break;
                     }

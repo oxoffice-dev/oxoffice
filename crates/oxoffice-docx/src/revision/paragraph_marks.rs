@@ -60,7 +60,10 @@ impl<'a> XmlTree<'a> {
     /// its mark goes with a move this resolution removes: a range of the
     /// move holds that mark, and Word removes it with the move's content
     /// (the trailing-moves oracle, "move to 'Bravo¶'"). When the paragraph
-    /// keeps nothing, it goes, and the paragraph before ends the body.
+    /// keeps nothing, it goes, and the paragraph before ends the body: only
+    /// a paragraph (past the tables and controls the resolution removes), as
+    /// after a table or block control that stays Word keeps a paragraph to
+    /// end the body, and the mark stays.
     pub(super) fn last_mark_goes_with_move(
         &self,
         parent: &XmlElement,
@@ -72,6 +75,17 @@ impl<'a> XmlTree<'a> {
             && parent.children[position + 1..]
                 .iter()
                 .all(|&next| !self.story_owner(next))
+            && parent.children[..position]
+                .iter()
+                .rev()
+                .find(|&&before| {
+                    self.story_owner(before)
+                        && !(self.elements[before].local == "tbl"
+                            && self.owned_rows_all_remove(before, state)
+                            || self.elements[before].local == "sdt"
+                                && self.control_owners_all_remove(before, state))
+                })
+                .is_some_and(|&before| self.elements[before].local == "p")
             && state
                 .move_held_ends
                 .get(&parent.children[position])

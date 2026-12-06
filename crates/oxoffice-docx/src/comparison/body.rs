@@ -109,7 +109,7 @@ fn compare_body_impl(
         left.filter(|_| right.is_none())
             .and_then(|index| original.body.content.get(index))
     });
-    share_trailing_move(
+    let inserted_moves = share_trailing_move(
         &aligned,
         trailing_inserted,
         |(_, right)| right,
@@ -117,7 +117,7 @@ fn compare_body_impl(
         &mut moves,
         true,
     );
-    share_trailing_move(
+    let deleted_moves = share_trailing_move(
         &aligned,
         trailing_deleted,
         |(left, _)| left,
@@ -349,7 +349,8 @@ fn compare_body_impl(
                             move_id,
                             carried: whole,
                             first: position == first,
-                            single: first == last,
+                            single: first == last || deleted_moves.whole,
+                            several_moves: deleted_moves.several,
                             next_takes_mark,
                             location,
                         },
@@ -423,7 +424,8 @@ fn compare_body_impl(
                             move_id,
                             carried: whole,
                             first: position == first,
-                            single: first == last,
+                            single: first == last || inserted_moves.whole,
+                            several_moves: inserted_moves.several,
                             next_takes_mark,
                             location,
                         },

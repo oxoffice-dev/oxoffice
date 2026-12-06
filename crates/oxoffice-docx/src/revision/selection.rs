@@ -131,6 +131,10 @@ impl<'a> XmlTree<'a> {
             if selected {
                 selected_moves.parts.extend(group_parts);
                 selected_moves.marks.extend(group_marks);
+                // Only a selected move's held paragraphs: an unselected one
+                // stays tracked. Defensive, as a held paragraph keeping
+                // content is left alone anyway; it matters only for an empty
+                // held last paragraph, which no move compare writes holds.
                 selected_moves.held_ends.extend(
                     group_held
                         .into_iter()

@@ -1776,6 +1776,11 @@ struct TrailingState<'a> {
     merged: PropertySide<'a>,
     /// Whether a kept table precedes the run.
     after_table: bool,
+    /// Whether the run is one change that marks the paragraph before it.
+    single: bool,
+    /// The moved paragraphs the emitted run paragraphs end with: their move
+    /// id and the range of the output they fill.
+    block: Option<(i32, Range<usize>)>,
 }
 
 /// A paragraph of the run of owners one side alone holds that ends the
@@ -1791,6 +1796,8 @@ struct TrailingRun<'a, 'l> {
     /// Whether it is the first paragraph of the run, and the only one.
     first: bool,
     single: bool,
+    /// Whether the run holds two moves or more (see [`share_trailing_move`]).
+    several_moves: bool,
     next_takes_mark: bool,
     location: &'l str,
 }
