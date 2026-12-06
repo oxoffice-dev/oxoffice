@@ -1,4 +1,8 @@
-"""Length values used by the public oxoffice.pptx API."""
+"""Length values used by the public oxoffice.pptx API.
+
+This module has only ``Length``, ``Inches`` and ``Pt``: the other python-pptx helpers (``Emu``, ``Cm``, ``Mm``) do
+not exist here.
+"""
 
 
 class Length(int):

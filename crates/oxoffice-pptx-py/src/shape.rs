@@ -763,6 +763,9 @@ impl PyShape {
         self.set_flip_axis(py, value, false)
     }
     /// Glues the start of this connector to connection site ``site`` of ``shape``, which must be on the same slide.
+    ///
+    /// The sites of a rectangle are numbered 0 top, 1 left, 2 bottom and 3 right. Assigning ``begin_x`` or
+    /// ``begin_y`` afterwards releases the glue; ``end_x`` and ``end_y`` do the same for the end.
     fn begin_connect(&self, py: Python<'_>, shape: &Bound<'_, PyAny>, site: u32) -> PyResult<()> {
         self.connect_end(
             py,
@@ -908,6 +911,9 @@ impl PyShape {
     /// The distance from the left edge of the slide, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the
     /// shape has no transform of its own (a placeholder inheriting it from its layout: ``effective_geometry``).
     /// Assign an ``int`` (EMU) or a ``Length``.
+    ///
+    /// Assigning ``left``, ``top``, ``width`` or ``height`` on such a placeholder first copies the whole inherited
+    /// position and size, then changes that one value.
     #[getter]
     fn left(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.validate(py)?;
@@ -949,6 +955,9 @@ impl PyShape {
     }
 
     /// Whether the shape is marked decorative, so that screen readers skip it. Assignable.
+    ///
+    /// It is PowerPoint's ``Mark as decorative``, and ``alt_text`` and ``decorative`` work on every kind of shape,
+    /// tables and connectors included.
     #[getter]
     fn decorative(&self, py: Python<'_>) -> PyResult<bool> {
         self.read(py, |shape| shape.decorative())
@@ -1307,6 +1316,8 @@ impl PyShape {
     /// the theme's effect, such as the shadow of a connector from ``add_connector``. The setter takes an ``int``
     /// only: ``None`` is refused, because dropping ``p:style`` would leave a connector without a direct line
     /// invisible.
+    ///
+    /// The setter raises ``PptxError`` on a shape that has no ``p:style``.
     #[getter]
     fn theme_effect_index(&self, py: Python<'_>) -> PyResult<Option<u32>> {
         self.read(py, |shape| shape.theme_effect_index())
@@ -1390,6 +1401,9 @@ impl PyShape {
     }
 
     /// Replaces this picture placeholder and returns the new picture owner.
+    ///
+    /// It works on a picture placeholder only: a content placeholder raises ``PptxError``. The picture is cropped to
+    /// fill the frame.
     fn insert_picture(
         &self,
         py: Python<'_>,
@@ -1731,6 +1745,9 @@ pub struct PyShapeHyperlink {
 #[pymethods]
 impl PyShapeHyperlink {
     /// The address the click opens, or ``None``. Assign a ``str`` or ``None`` to remove it.
+    ///
+    /// For a click that jumps to a slide it reads the name of the target part (``slide3.xml``); ``target_slide``
+    /// gives the slide itself. When the target slide is removed, both read ``None``.
     #[getter]
     fn address(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let presentation = self.presentation.borrow(py);
@@ -2059,6 +2076,9 @@ impl PyShapeCollection {
     /// Adds a video, or an audio clip for an ``audio/`` type, played on click, with ``poster_frame_image`` shown
     /// until it plays, as python-pptx ``add_movie`` does. Without a poster a black frame shows. ``mime_type``
     /// defaults to the one the file extension names.
+    ///
+    /// ``mime_type`` is required, else ``ValueError``, when the file has no known extension (a ``bytes`` or stream
+    /// source has none).
     #[pyo3(signature = (movie_file, left, top, width, height, poster_frame_image = None, mime_type = None))]
     #[allow(clippy::too_many_arguments)]
     fn add_movie(
@@ -2407,6 +2427,9 @@ impl PyShapeCollection {
     /// ``height`` (``int`` EMU or ``Length``), filled with ``chart_data`` (``CategoryChartData`` or ``XyChartData``),
     /// and returns its ``Shape``. Only on a slide's own shapes, not in a group; an unsupported chart type raises
     /// ``ValueError``.
+    ///
+    /// The ``XL_CHART_TYPE`` members offered are ``AREA``, ``COLUMN_CLUSTERED``, ``DOUGHNUT``, ``LINE``, ``PIE``,
+    /// ``RADAR`` and ``XY_SCATTER``.
     #[allow(clippy::too_many_arguments)]
     fn add_chart(
         &self,
@@ -2520,6 +2543,10 @@ impl PyShapeCollection {
 
     /// Adds an auto shape of the preset ``shape_type`` (an ``MSO_SHAPE`` member or its name) at ``left``, ``top``
     /// with the size ``width`` by ``height`` (``int`` EMU or ``Length``) and returns its ``Shape``.
+    ///
+    /// It writes the ``p:style`` python-pptx writes: the line and fill of ``accent1``, the theme's effect style 2 and
+    /// the minor font in ``lt1``. ``add_textbox`` writes no style, and ``add_connector`` one with effect style 1. A
+    /// negative width or height raises ``PptxError``.
     fn add_shape(
         &mut self,
         py: Python<'_>,
@@ -2615,6 +2642,8 @@ impl PyShapeCollection {
     }
 
     /// Appends an empty group, which its own ``shapes`` collection populates.
+    ///
+    /// The group takes the position and size of the shapes added to its ``shapes`` and grows with each one.
     fn add_group_shape(&mut self, py: Python<'_>) -> PyResult<Py<PyShape>> {
         self.add(py, "ShapeCollection.add_group_shape", |shapes| {
             shapes.add_group_shape().map(drop)
@@ -2961,6 +2990,9 @@ impl PyShapeIterator {
 }
 
 /// The placeholders of a slide, layout or master, in order.
+///
+/// ``placeholders[idx]`` takes the ``idx`` of the placeholder (``placeholder_format.idx``), not its position, and
+/// raises ``IndexError`` when none has it. Iteration goes in ``idx`` order.
 #[pyclass(name = "PlaceholderCollection")]
 pub struct PyPlaceholderCollection {
     presentation: Py<PyPresentation>,
@@ -3319,6 +3351,8 @@ impl PyChart {
     }
     /// Replaces the categories and series with ``chart_data`` (``CategoryChartData`` or ``XyChartData``), keeping the
     /// chart type and its formatting.
+    ///
+    /// The series names, the categories and the values are replaced; the series keep their formatting.
     fn replace_data(&self, py: Python<'_>, chart_data: &Bound<'_, PyAny>) -> PyResult<()> {
         let (slide, id) = self.owner(py)?;
         let kind = self.data(py)?.0;

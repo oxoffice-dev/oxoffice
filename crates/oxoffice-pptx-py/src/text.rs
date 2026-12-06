@@ -396,6 +396,8 @@ impl PyTextFrame {
 
     /// The text of the frame, paragraphs joined by newlines. Assign a ``str`` to replace the content, one paragraph
     /// per line.
+    ///
+    /// Assigning an empty string leaves one paragraph with no run.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         self.validate(py)?;
@@ -458,6 +460,8 @@ impl PyTextFrame {
     /// typeface. ``fonts``, ``font_dir`` and ``font_dirs`` give the font files to measure with. Returns an
     /// ``AutofitUpdate`` that tells whether the file changed; an empty frame is left as it is. Raises ``PptxError``
     /// when the text does not fit even at 1 pt, or when the frame cannot be fitted.
+    ///
+    /// It turns autofit off (``auto_size`` becomes ``NONE``) and word wrap on.
     #[pyo3(signature=(font_family=None,max_size=18,*,fonts=None,font_dir=None,font_dirs=None))]
     fn fit_text<'py>(
         &self,
@@ -1143,6 +1147,8 @@ impl PyParagraph {
     /// The line spacing: a ``float`` multiple of the line height (``1.5``) or a ``Length`` in points, or ``None``
     /// when inherited. Assign a positive ``float``, a positive ``Length`` (``Pt(18)``) or ``None``; a ``bool`` raises
     /// ``TypeError``.
+    ///
+    /// Zero or a negative value raises ``ValueError``.
     #[getter]
     fn line_spacing(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.spacing(py, |properties| properties.line_spacing.as_ref())
@@ -1796,6 +1802,8 @@ impl PyHyperlink {
 #[pymethods]
 impl PyHyperlink {
     /// The address the run's click hyperlink opens, or ``None`` without one.
+    ///
+    /// It works on the runs of table cells too.
     #[getter]
     fn address(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let presentation = self.presentation.borrow(py);
@@ -2333,6 +2341,8 @@ impl PyFont {
     }
 
     /// The Latin typeface name, or ``None`` when inherited. Assign a ``str`` or ``None``.
+    ///
+    /// An empty string raises ``ValueError``; assign ``None`` to inherit.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.read(py, |properties| {

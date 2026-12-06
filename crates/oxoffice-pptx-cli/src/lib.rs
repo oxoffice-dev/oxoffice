@@ -92,6 +92,7 @@ enum FontCommand {
         /// A separate licence allows embedding a face whose own fsType forbids it (Restricted License, or bitmap embedding only)
         #[arg(long)]
         license_overrides_font_restriction: bool,
+        /// Name of the licence the font is embedded under; it must not be empty
         #[arg(long)]
         license_identity: String,
         #[arg(long, short = 'o')]
@@ -100,6 +101,9 @@ enum FontCommand {
         json: bool,
     },
     /// Remove a named font record, or only the selected embedded face
+    ///
+    /// Without `--kind` the whole record goes. With it only that face goes, and the record stays, with no face, when
+    /// it was the last. A name or kind that is not embedded exits 1 and writes nothing.
     ///
     /// Python: `Presentation.remove_embedded_font`, `Presentation.remove_font`.
     Remove {
@@ -114,6 +118,9 @@ enum FontCommand {
         json: bool,
     },
     /// Read flags, or set explicitly named tri-state flags into a new output
+    ///
+    /// Without `--output` it only reads the flags. To change one, give `--output` and at least one flag. `none`
+    /// removes the flag from the file, which is not the same as `false`.
     ///
     /// Python: `Presentation.embed_true_type_fonts`, `Presentation.save_subset_fonts`.
     Settings {
@@ -160,6 +167,10 @@ enum Command {
     },
     /// Sign current package content with a local PKCS#8 key and X.509 certificate
     ///
+    /// Signs every part and relationship and writes `/_xmlsignatures/sig1.xml`. A package that is already signed,
+    /// or has an external relationship (a hyperlink to a web address is one), is refused. Any edit afterwards makes
+    /// the signature invalid.
+    ///
     /// Python: `Presentation.sign`.
     Sign {
         file: PathBuf,
@@ -173,6 +184,9 @@ enum Command {
         json: bool,
     },
     /// Verify signatures and complete coverage, without asserting chain trust
+    ///
+    /// Exits 0 only when the deck has a signature and every one is valid and complete. An invalid or partial
+    /// signature, or no signature at all, exits 1.
     ///
     /// Python: `Presentation.verify_signatures`.
     VerifySignatures {
@@ -208,11 +222,14 @@ enum Command {
     },
     /// Convert a presentation to PDF, images, semantic HTML, or Markdown
     ///
+    /// `--notes`, `--skip-hidden` and `--embed-images` are for HTML and Markdown: with PDF or images they are
+    /// refused.
+    ///
     /// Python: `Presentation.to_pdf`, `Presentation.to_markdown`, `Presentation.to_html`,
     /// `Presentation.render_slides`.
     Convert {
         file: PathBuf,
-        /// Directory containing caller font files (.ttf/.otf/.ttc)
+        /// Directory containing caller font files (.ttf/.otf/.ttc); a folder that does not exist is an error
         #[arg(long)]
         font_dir: Option<PathBuf>,
         /// Use the embedded, caller and bundled fonts only, never a system
@@ -222,6 +239,7 @@ enum Command {
         bundled_fonts_only: bool,
         #[arg(long, short = 't')]
         to: String,
+        /// Output file. Image output of several slides writes `OUT_001.png`, `OUT_002.png` and so on beside it
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
         /// Replace existing output files, but never the input file
@@ -259,6 +277,8 @@ enum Command {
     },
     /// Compare slide text using a longest-common-subsequence diff
     ///
+    /// Prints nothing when the text of the two decks is the same.
+    ///
     /// Python: none, no call compares two decks.
     Diff {
         file_a: PathBuf,
@@ -268,6 +288,12 @@ enum Command {
         json: bool,
     },
     /// Replace literal presentation text while retaining run formatting
+    ///
+    /// Text in groups, tables and speaker notes is replaced too, and a match that spans several runs takes the
+    /// formatting of the first one. Without `--expect` every pair must match at least once, else the command fails
+    /// with `pair N: no replacements found` (N counts from 0); `--expect 0` allows none. With `--expect`, or
+    /// `expect` in a `--map` pair, nothing is written unless the count is exactly that. `--map` applies all the
+    /// pairs or none, and the error names the pair that failed.
     ///
     /// Python: `Presentation.replace_all`, `Presentation.try_replace_text`.
     Replace {
@@ -305,6 +331,8 @@ enum Command {
     /// overrides, and the existing parsed-model issues. This is not a full
     /// schema validator.
     ///
+    /// Each issue is one sentence on stdout, and any issue exits 1.
+    ///
     /// Python: `Presentation.validate`.
     Validate {
         file: PathBuf,
@@ -317,7 +345,7 @@ enum Command {
     /// Python: `Presentation.render_slides`, `Presentation.render_all_slides`.
     Render {
         file: PathBuf,
-        /// Directory containing caller font files (.ttf/.otf/.ttc)
+        /// Directory containing caller font files (.ttf/.otf/.ttc); a folder that does not exist is an error
         #[arg(long)]
         font_dir: Option<PathBuf>,
         /// Use the embedded, caller and bundled fonts only, never a system
@@ -325,6 +353,7 @@ enum Command {
         /// empty boxes
         #[arg(long)]
         bundled_fonts_only: bool,
+        /// Directory the images go to, created when absent; each is `<name>_slide<N>.png`
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
         /// Replace existing slide images, but never the input file
@@ -376,7 +405,7 @@ enum Command {
     /// Python: `Presentation.render_slide_to_png`.
     Thumbnail {
         file: PathBuf,
-        /// Directory containing caller font files (.ttf/.otf/.ttc)
+        /// Directory containing caller font files (.ttf/.otf/.ttc); a folder that does not exist is an error
         #[arg(long)]
         font_dir: Option<PathBuf>,
         /// Use the embedded, caller and bundled fonts only, never a system
@@ -407,6 +436,9 @@ enum Command {
     },
     /// Print each slide title and recursive paragraph outline
     ///
+    /// Every shape other than the title lists its paragraph tree, the members of groups and the cells of tables
+    /// included.
+    ///
     /// Python: `ShapeCollection.title`, `TextFrame.paragraphs`, `Paragraph.level`, `Slide.notes_text`.
     Outline {
         file: PathBuf,
@@ -419,11 +451,15 @@ enum Command {
     },
     /// Apply slide-owned footer fields to the presentation
     ///
+    /// Nothing is shown unless a flag asks for it.
+    ///
     /// Python: `Presentation.set_header_footer`.
     Footer {
         file: PathBuf,
+        /// Show the slide number
         #[arg(long)]
         slide_number: bool,
+        /// Footer text
         #[arg(long)]
         footer: Option<String>,
         /// off, auto for an uncached automatic field, or fixed text
@@ -438,6 +474,7 @@ enum Command {
         skip_title: bool,
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
+        /// Replace an existing output file, but never the input file
         #[arg(long)]
         force: bool,
         #[arg(long)]
@@ -476,6 +513,9 @@ enum Command {
     },
     /// Report every admitted text owner through the shared native fit solver
     ///
+    /// The whole deck is always covered. Exits 0 when every frame fits, 1 when one overflows or cannot be assessed
+    /// (reason `cannot-assess` in `--json`), and 2 when the file cannot be read.
+    ///
     /// Python: `Presentation.fit_report`, `Presentation.text_layout`.
     Fit {
         file: PathBuf,
@@ -495,6 +535,10 @@ enum Command {
 #[derive(Subcommand)]
 enum SlideCommand {
     /// Import selected slides from another deck into a new output file
+    ///
+    /// Speaker notes and comments come with the slides. A jump to a slide that was not imported is dropped and
+    /// reported. Without `--keep-source-formatting` each copy takes the layout of the destination that has the name
+    /// of its source layout, and a missing name is an error.
     ///
     /// Python: `SlideCollection.import_slides`.
     Import {
@@ -520,7 +564,7 @@ enum SlideCommand {
     /// Python: `SlideCollection.add_slide`, `SlideCollection.add_slide_at`.
     Add {
         file: PathBuf,
-        /// Layout name, or its one-based number in master order
+        /// Layout name, or its one-based number in master order; an unknown name lists the layouts
         #[arg(long)]
         layout: String,
         /// One-based position of the new slide, the end when absent
@@ -576,6 +620,8 @@ enum SlideCommand {
     },
     /// Hide one slide from the slide show
     ///
+    /// The output is written even when the slide was hidden already; `--json` then says `changed: false`.
+    ///
     /// Python: `Slide.hidden`.
     Hide {
         file: PathBuf,
@@ -588,6 +634,8 @@ enum SlideCommand {
         json: bool,
     },
     /// Show one hidden slide in the slide show again
+    ///
+    /// The output is written even when the slide was shown already; `--json` then says `changed: false`.
     ///
     /// Python: `Slide.hidden`.
     Show {
@@ -679,6 +727,9 @@ enum CommentCommand {
     },
     /// Add a comment to one slide
     ///
+    /// The comment is anchored on the slide only, not on a shape or a text. Its id is a GUID, the one `comment list
+    /// --json` shows.
+    ///
     /// Python: `Slide.add_comment`, `Presentation.add_comment_author`.
     Add {
         file: PathBuf,
@@ -707,7 +758,7 @@ enum CommentCommand {
     /// Python: `Slide.reply_to_comment`.
     Reply {
         file: PathBuf,
-        /// Comment id of the thread
+        /// Comment id of the thread (the GUID `comment list --json` shows)
         #[arg(long)]
         id: String,
         /// Reply author, reused by name or added to the author list
@@ -729,7 +780,7 @@ enum CommentCommand {
     /// Python: `Slide.resolve_comment`.
     Resolve {
         file: PathBuf,
-        /// Comment id of the thread
+        /// Comment id of the thread (the GUID `comment list --json` shows)
         #[arg(long)]
         id: String,
         #[arg(long, short = 'o')]
@@ -762,7 +813,7 @@ enum CommentCommand {
     /// Python: `Slide.remove_comment`.
     Remove {
         file: PathBuf,
-        /// Comment or reply id
+        /// Comment or reply id (the GUID `comment list --json` shows)
         #[arg(long)]
         id: String,
         #[arg(long, short = 'o')]

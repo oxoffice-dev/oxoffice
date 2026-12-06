@@ -317,6 +317,8 @@ impl PySlideLayoutCollection {
     }
 
     /// Duplicates one layout into a fresh part owned by the same master.
+    ///
+    /// The copy keeps the name of the original.
     fn duplicate(&self, py: Python<'_>, layout: &Bound<'_, PyAny>) -> PyResult<Py<PySlideLayout>> {
         self.len(py)?;
         let layout = layout.extract::<PyRef<'_, PySlideLayout>>()?;
@@ -456,6 +458,9 @@ pub struct PyMediaInfo {
 }
 
 /// One slide of a presentation: its shapes, placeholders, notes, comments, background, transition and layout.
+///
+/// The first slide id of a new deck is 256. Two ``Slide`` handles of the same slide compare equal, and a ``Slide`` is
+/// not hashable.
 #[pyclass(name = "Slide")]
 pub struct PySlide {
     pub(crate) presentation: Py<PyPresentation>,
@@ -1078,6 +1083,9 @@ impl PySlide {
     /// ``text`` you give. ``shape_id`` anchors it to a shape and, with both ``text_start`` and ``text_length``
     /// (characters), to a range of its text; ``text_start`` and ``text_length`` need each other and ``shape_id``,
     /// else ``ValueError``.
+    ///
+    /// ``id`` must be a GUID in braces and ``created`` an ``xsd:dateTime`` such as ``2026-11-21T10:00:00Z``, else
+    /// ``PptxError``. An unknown author or a ``shape_id`` that no shape has raises ``PptxError`` and changes nothing.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (*, id, author_id, created, text, shape_id=None, text_start=None, text_length=None))]
     fn add_comment(
@@ -1540,6 +1548,10 @@ impl PySlideCollection {
 
     /// Imports one slide, appending by default, with optional source formatting. With it, notes text in East Asian or
     /// complex scripts takes this deck's script fonts where the source theme leaves them automatic.
+    ///
+    /// Without ``layout`` the copy takes the layout of this deck with the name of its source layout, and
+    /// ``PptxError`` (``no layout named``) when there is none. ``layout`` together with ``keep_source_formatting``
+    /// raises ``PptxError``. Both decks are read as they are in memory, unsaved edits included.
     #[pyo3(signature = (slide, layout=None, index=None, *, keep_source_formatting=false))]
     fn import_slide(
         &self,
@@ -1566,6 +1578,10 @@ impl PySlideCollection {
 
     /// Imports one slide and returns every dropped-jump diagnostic. With keep_source_formatting, notes text in East
     /// Asian or complex scripts takes this deck's script fonts where the source theme leaves them automatic.
+    ///
+    /// The diagnostics name each jump to a slide that was not imported, which is dropped, and each embedded font left
+    /// out because this deck does not embed fonts. Otherwise the fonts of the imported text come with it and
+    /// ``embed_true_type_fonts`` is turned on.
     #[pyo3(signature = (slide, layout=None, index=None, *, keep_source_formatting=false))]
     fn import_slide_with_diagnostics(
         &self,
@@ -1598,6 +1614,11 @@ impl PySlideCollection {
     /// ``keep_sections`` brings the source sections, and ``slide_map`` lists ``(source, destination)`` index pairs so
     /// that a jump to a slide not imported still points at a slide of this deck. Returns ``(slides, diagnostics)``:
     /// the new ``Slide`` objects and one message for each jump that could not be kept.
+    ///
+    /// A jump between two imported slides is kept. ``keep_sections=True`` brings the sections of the source and puts
+    /// the slides this deck already has in a section named ``Default Section``. ``layout`` together with
+    /// ``keep_source_formatting`` raises ``PptxError``, and the diagnostics also name an embedded font left out
+    /// because this deck does not embed fonts.
     #[allow(clippy::too_many_arguments)]
     fn import_slides(
         &self,
@@ -1651,6 +1672,8 @@ impl PySlideCollection {
     }
 
     /// Returns the live zero-based position of one slide of this presentation.
+    ///
+    /// Raises ``ValueError`` for a slide of another presentation.
     fn index(&self, py: Python<'_>, slide: &Bound<'_, PyAny>) -> PyResult<usize> {
         let slide = slide
             .extract::<PyRef<'_, PySlide>>()
@@ -2133,6 +2156,9 @@ impl PyTheme {
 }
 
 /// Live access to the twelve concrete color-scheme slots of the owning theme.
+///
+/// Assign a hex string such as ``"FF8800"``, an ``(r, g, b)`` tuple or an ``RGBColor``. A slot that is not in
+/// ``keys()`` raises ``PptxError``, and iterating gives the slot names.
 #[pyclass(name = "ThemeColors")]
 pub struct PyThemeColors {
     presentation: Py<PyPresentation>,
@@ -2349,6 +2375,9 @@ pub(crate) fn header_footer_settings(
 }
 
 /// The header and footer placeholders of a slide, layout or master: slide number, footer and date.
+///
+/// ``policy_source`` is ``"layout"`` or ``"master"``, the one whose flags the slide inherits, or ``"absent"`` when
+/// neither sets any.
 #[pyclass(name = "HeaderFooter")]
 pub struct PyHeaderFooter {
     presentation: Py<PyPresentation>,
@@ -2679,6 +2708,10 @@ impl PySlideTransition {
 
     /// The direction the incoming slide moves, such as ``left`` (``dir="l"``, PowerPoint's "From Right"), ``None``
     /// for the effect's default.
+    ///
+    /// The names are ``left``, ``up``, ``right``, ``down``, ``left-up``, ``right-up``, ``left-down``, ``right-down``,
+    /// ``in``, ``out``, ``horizontal-in``, ``horizontal-out``, ``vertical-in`` and ``vertical-out``; another raises
+    /// ``ValueError``. Each effect takes only some of them, and a direction it does not take raises ``PptxError``.
     #[getter]
     fn direction(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
         Ok(self
@@ -2721,7 +2754,7 @@ impl PySlideTransition {
         })
     }
 
-    /// Whether a click advances the slide show, true by default.
+    /// Whether a click advances the slide show. ``None`` until it is set, which PowerPoint reads as true.
     #[getter]
     fn advance_on_click(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         Ok(self.current(py)?.1.advance_on_click)

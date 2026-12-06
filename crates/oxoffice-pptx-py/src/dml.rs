@@ -660,6 +660,8 @@ impl PyFillFormat {
     }
 
     /// The transparent fraction of a solid fill, from zero to one.
+    ///
+    /// It is stored as an alpha value: ``0.8`` writes ``alpha`` 20000.
     #[getter]
     fn transparency(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         let fill = self.fill(py)?;
@@ -1353,7 +1355,7 @@ impl PyColorFormat {
         self.write_color(py, Some(color))
     }
 
-    /// The kind of colour, as an ``MSO_COLOR_TYPE`` member (``RGB``, ``SCHEME``, ``PRESET``, ``SYSTEM``), or ``None``
+    /// The kind of colour, as an ``MSO_COLOR_TYPE`` member (``RGB``, ``SCHEME``, ``HSL``, ``PRESET``, ``SCRGB``, ``SYSTEM``), or ``None``
     /// when there is no colour.
     #[getter(r#type)]
     fn color_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {

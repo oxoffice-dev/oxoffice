@@ -718,6 +718,9 @@ impl PyCustomProperties {
 type CoreField = fn(&mut oxoffice_pptx::CoreProperties) -> &mut Option<String>;
 
 /// The core properties of a presentation, such as ``author``, ``title``, ``created`` and ``modified``.
+///
+/// A new presentation is stamped ``created`` and ``modified`` at 2000-01-01 UTC with revision 1. The date setters
+/// take a ``datetime``; a ``str`` raises ``TypeError``.
 #[pyclass(name = "CoreProperties")]
 pub struct PyCoreProperties {
     pub(super) presentation: Py<PyPresentation>,
