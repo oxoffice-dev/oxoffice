@@ -33,7 +33,8 @@ crates/
                          names Word's date controls share
   oxoffice-chart         ChartML model and renderer, for Word and PowerPoint
   oxoffice-sml           minimal SpreadsheetML writer for chart workbooks
-  oxoffice-cli-support   shared CLI pieces: ranges, JSON output, paths
+  oxoffice-cli-support   shared CLI pieces: ranges, JSON output, paths, the
+                         API search and the agent guide's engine
   oxoffice-py-support    shared PyO3 pieces: errors, indexes, lengths, colours, core property
                          dates, caller fonts
 

@@ -9,7 +9,8 @@ How work lands in oxoffice. Short on purpose.
    agree on it, set it to `accepted`.
 2. **Branch** off `main`: `feat/...`, `fix/...`, `perf/...`, `refactor/...`.
 3. **Implement** with tests in the same pull request. A feature reaches the
-   Rust facade, then the CLI where it makes sense and Python.
+   Rust facade, then the CLI where it makes sense and Python, and the
+   [agent guide](#the-agent-guide) says how to use it.
 4. **Pull request** with a conventional title (checked by CI). Its body
    follows `.github/pull_request_template.md`: why, what changes, impact,
    tests, next, a few short bullets each, readable at a glance. Long notes,
@@ -261,6 +262,38 @@ from the field meets a trap, try these in order:
 Some traps only a breaking change removes. The pull request makes that
 change (a `!` commit) when it is worth it. Otherwise it labels the trap and
 links the issue that asks for the redesign, or opens one if none exists.
+
+## The agent guide
+
+`oxoffice docx guide` (and `pptx`, `xlsx`; `oxoffice.docx.guide()` in
+Python) is how an agent learns to use this version, with nothing else
+installed ([spec](../specs/2026-12-06-agent-guide-in-the-tool.md)).
+
+- **Where**: one Markdown file a page in `crates/oxoffice-<fmt>-cli/guide/`,
+  listed in that crate's `GUIDE` and embedded with `include_str!`. The
+  sections every `start` page ends with (Python, reporting a bug) are
+  `crates/oxoffice-cli-support/guide/shared.md`.
+- **Shape**: `# Title`, an intro, then `## ` sections. A section is what a
+  search returns, so it stands alone. `start` is printed whole; any other
+  page prints its section titles when it is too long to show.
+- **What goes there**: what neither `--help` nor a docstring can hold:
+  the traps, the rules that prevent damage, the calls a task chains, how
+  the file behaves in Word, PowerPoint, Excel, LibreOffice and Google. One
+  command's flags stay in its `--help`, one call's arguments in its
+  docstring (`oxoffice <fmt> api`).
+- **Budget**: `start` with its shared sections at most 10 KiB, a section
+  at most 4,500 bytes, `python` 20,000 and `interop` 10,000 bytes.
+- **Kept right by tests**: `crates/oxoffice-cli/tests/guide.rs` checks the
+  budgets, that every `oxoffice ...` command and flag a page cites exists,
+  that every `oxoffice <fmt> guide WORDS` it cites finds a section, and that
+  `oxoffice --help` leads to the guide.
+  `crates/oxoffice-py/tests/test_guide.py` checks that Python and the
+  command give the same text, that every Python name and keyword a page
+  cites exists, and that every trap a `start` page states still fails as it
+  says: a trap designed away is dropped from the page and from `TRAPS`.
+- **A new Python call or docstring** changes the index `oxoffice <fmt> api`
+  searches: `python3 scripts/gen_api_index.py` (a test fails until it is
+  run).
 
 ## Known limitations
 

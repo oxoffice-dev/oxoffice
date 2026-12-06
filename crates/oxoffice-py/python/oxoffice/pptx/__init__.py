@@ -1,11 +1,14 @@
-"""PowerPoint presentations: the Python API of oxoffice-pptx."""
+"""PowerPoint presentations: the Python API of oxoffice-pptx.
+
+New here, or an agent: ``print(oxoffice.pptx.guide())``, the same as ``oxoffice pptx guide``.
+"""
 
 from .enum.dml import MSO_COLOR_TYPE, MSO_THEME_COLOR_INDEX, MSO_THEME_COLOR, MSO_PATTERN_TYPE, MSO_PATTERN
 from .dml.color import RGBColor
 from .enum.shapes import MSO_SHAPE, PP_PLACEHOLDER, PP_PLACEHOLDER_TYPE
 from .enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, MSO_UNDERLINE, PP_ALIGN
 from .util import Inches, Length, Pt
-from .._api import ApiResult as _ApiResult, search as _search_api
+from .._api import ApiResult as _ApiResult, GuideResult as _GuideResult, guide as _guide, search as _search_api
 
 
 class PptxError(Exception):
@@ -69,8 +72,21 @@ def api(*words: str) -> "_ApiResult":
     return _search_api("pptx", words)
 
 
+def guide(*args: str) -> "_GuideResult":
+    """How to do a task with this version of ``oxoffice.pptx``: the guide of ``oxoffice pptx guide``.
+
+    No argument is the ``start`` page (the rules, the core calls, the list of pages); a page name alone is that page
+    (``guide("examples")``); a page name and words, the sections of the page that match every word
+    (``guide("examples", "comment")``); words alone, those of every page. The result is a list of ``GuideUnit``
+    (``page``, ``title``, ``text``) that holds every section; ``print(guide(...))`` prints what the command prints,
+    ``all=True`` standing for ``--all``, and ``.text(all=True)`` what ``--all`` prints.
+    """
+    return _guide("pptx", args)
+
+
 __all__ = [
     "api",
+    "guide",
     "Element",
     "FontEmbeddingLicense",
     "EmbeddedFont",

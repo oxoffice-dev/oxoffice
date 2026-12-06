@@ -1,4 +1,7 @@
-"""Word documents: the Python API of oxoffice-docx."""
+"""Word documents: the Python API of oxoffice-docx.
+
+New here, or an agent: ``print(oxoffice.docx.guide())``, the same as ``oxoffice docx guide``.
+"""
 
 from __future__ import annotations
 
@@ -77,7 +80,7 @@ class UnreachedTextError(DocxError):
         return str(self.args[0])
 
 
-from .._api import ApiResult as _ApiResult, search as _search_api  # noqa: E402
+from .._api import ApiResult as _ApiResult, GuideResult as _GuideResult, guide as _guide, search as _search_api  # noqa: E402
 from ._native import (
     HtmlDiagnostic,
     FontEmbeddingLicense,
@@ -204,8 +207,21 @@ def api(*words: str) -> "_ApiResult":
     return _search_api("docx", words)
 
 
+def guide(*args: str) -> "_GuideResult":
+    """How to do a task with this version of ``oxoffice.docx``: the guide of ``oxoffice docx guide``.
+
+    No argument is the ``start`` page (the rules, the core calls, the list of pages); a page name alone is that page
+    (``guide("examples")``); a page name and words, the sections of the page that match every word
+    (``guide("examples", "comment")``); words alone, those of every page. The result is a list of ``GuideUnit``
+    (``page``, ``title``, ``text``) that holds every section; ``print(guide(...))`` prints what the command prints,
+    ``all=True`` standing for ``--all``, and ``.text(all=True)`` what ``--all`` prints.
+    """
+    return _guide("docx", args)
+
+
 __all__ = [
     "api",
+    "guide",
     "HtmlDiagnostic",
     "FontEmbeddingLicense",
     "EmbeddedFont",

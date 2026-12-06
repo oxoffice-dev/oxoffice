@@ -58,6 +58,24 @@ pub(crate) fn save_workbook(workbook: &Workbook, path: &Path, options: SaveOptio
 /// `oxoffice.xlsx`, built from the Python stubs by `scripts/gen_api_index.py`.
 pub const API_INDEX: &str = include_str!("../api-index.json");
 
+/// The pages of `oxoffice xlsx guide`, `start` first, in the order the guide
+/// lists them. A page is Markdown: a `# title`, an introduction, then `## `
+/// sections.
+pub const GUIDE: &[oxoffice_cli_support::guide::Page<'static>] = &[
+    oxoffice_cli_support::guide::Page {
+        name: "start",
+        text: include_str!("../guide/start.md"),
+    },
+    oxoffice_cli_support::guide::Page {
+        name: "python",
+        text: include_str!("../guide/python.md"),
+    },
+    oxoffice_cli_support::guide::Page {
+        name: "interop",
+        text: include_str!("../guide/interop.md"),
+    },
+];
+
 #[derive(Parser)]
 #[command(version, about = "CLI tool for XLSX files")]
 pub struct Cli {
@@ -155,6 +173,20 @@ enum AlignArg {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start here: how to do a task with this version. The rules, the core calls and the pages of the
+    /// guide; words search every page
+    Guide {
+        /// A page of the guide, then words to keep its sections that match them all; or words alone, to
+        /// search every page. Nothing prints the `start` page, which lists the pages
+        #[arg(value_name = "PAGE|WORD")]
+        args: Vec<String>,
+        /// Print every match, or the whole of a long page
+        #[arg(long)]
+        all: bool,
+        /// Output the sections as schema-1 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Search the Python API: the public names that match all the words, in the name first, then the
     /// docstring. A class name alone lists its members
     Api {
@@ -894,9 +926,21 @@ enum Command {
     },
 }
 
+impl Cli {
+    /// Whether the command only prints help for an agent (`api`, `guide`)
+    /// and writes no workbook, so that `--encrypt` means nothing to it.
+    pub fn writes_nothing(&self) -> bool {
+        matches!(self.command, Command::Api { .. } | Command::Guide { .. })
+    }
+}
+
 /// Runs a parsed `oxoffice xlsx` command. A failure prints its error and
 /// ends the process with status 1.
 pub fn run(cli: Cli) {
+    if let Command::Guide { args, all, json } = &cli.command {
+        oxoffice_cli_support::guide::run("xlsx", GUIDE, args, *all, *json);
+        return;
+    }
     if let Command::Api { words, all, json } = &cli.command {
         oxoffice_cli_support::api::run(API_INDEX, "xlsx", words, *all, *json);
         return;
@@ -1211,6 +1255,7 @@ pub fn run(cli: Cli) {
         Command::Names { file, json } => objects::names_command(&file, json),
         Command::Tables { file, json } => objects::tables_command(&file, json),
         Command::Api { .. } => unreachable!("the API search is dispatched above"),
+        Command::Guide { .. } => unreachable!("the guide is dispatched above"),
     };
     let flushed = io::stdout().flush();
     if let Err(error) = result.and(flushed.map_err(Into::into)) {

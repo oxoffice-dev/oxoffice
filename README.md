@@ -136,6 +136,14 @@ the package from a release URL (release assets send no CORS headers), so a page 
 as the demo does; importing from a CDN has to wait for an npm publish. The package's own
 [README](scripts/js_package/README.md) has the API for each format and the notes for Vite.
 
+### For agents
+
+An agent needs nothing but the tool: `oxoffice docx guide` (or `pptx`, `xlsx`) prints how to do a task with this
+version, its traps, the rules that keep a file intact and the pages to read next; words search every page
+(`oxoffice docx guide comment`). In Python, `print(oxoffice.docx.guide())`. The pages are plain Markdown in
+[docx](crates/oxoffice-docx-cli/guide), [pptx](crates/oxoffice-pptx-cli/guide) and
+[xlsx](crates/oxoffice-xlsx-cli/guide).
+
 ## 🧰 What it does
 
 A tour by family rather than a full list, as `main` stands, a step ahead of the last release: each command's
