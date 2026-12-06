@@ -728,3 +728,13 @@ def test_a_page_length_read_from_a_section_is_taken_back_by_its_setter():
     section.gutter = Twips(10)
     section.left_margin = section.gutter
     assert section.margin_left == int(Twips(10))
+
+
+def test_a_length_read_from_a_section_snapshot_is_taken_back_by_update_section():
+    """update_section(margin_top=doc.sections[0].margin_top) never raises, even for a margin under 0.05 inch."""
+    doc = oxdocx.Document()
+    doc.update_section(0, margin_top=Twips(20), gutter=Twips(10), header_distance=Twips(5))
+    snapshot = doc.sections[0]
+    assert isinstance(snapshot.margin_top, Emu) and snapshot.margin_top == int(Twips(20))
+    again = doc.update_section(0, **{name: getattr(snapshot, name) for name in SECTION_LENGTHS})
+    assert again == snapshot

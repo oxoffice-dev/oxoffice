@@ -1575,7 +1575,7 @@ class Settings:
 @_final
 class Section:
     """A read-only snapshot of the page setup of one section, from ``Document.sections`` or ``Document.update_section``.
-    Lengths are EMU integers. Use ``Document.section(i)`` for the live ``SectionHandle``, which also reaches headers
+    Lengths are ``Emu`` integers, which the length arguments of ``update_section`` take back as given. Use ``Document.section(i)`` for the live ``SectionHandle``, which also reaches headers
     and footers.
     """
 
@@ -1640,10 +1640,10 @@ class Section:
         """``"portrait"`` or ``"landscape"``, or ``None`` when the section does not say."""
     @property
     def page_width(self) -> int | None:
-        """The page width in EMU (a plain ``int``), or ``None`` when the section sets none."""
+        """The page width in EMU (an ``Emu``), or ``None`` when the section sets none."""
     @property
     def page_height(self) -> int | None:
-        """The page height in EMU (a plain ``int``), or ``None`` when the section sets none."""
+        """The page height in EMU (an ``Emu``), or ``None`` when the section sets none."""
     @property
     def margin_top(self) -> int | None:
         """The top margin in EMU, or ``None`` when the section sets none."""
