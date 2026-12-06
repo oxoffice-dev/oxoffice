@@ -198,8 +198,8 @@ impl PyPresentation {
 
     /// Opens the password-protected presentation at ``path``.
     ///
-    /// A wrong password raises ``PackageError``. ``save`` of the opened deck writes a plain file, not a protected
-    /// one.
+    /// A wrong password raises ``PackageError``. ``save`` of the opened deck keeps the password;
+    /// ``remove_password()`` first writes a plain file.
     #[staticmethod]
     fn open_encrypted(path: PathBuf, password: &str, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| oxoffice_pptx::Presentation::open_encrypted(path, password))
