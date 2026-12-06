@@ -112,12 +112,17 @@ pub struct Cli {
 #[derive(Args)]
 struct OutputArgs {
     /// The file to write, never the input and never replaced unless --force
+    ///
+    /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
     #[arg(short = 'o', long)]
     output: PathBuf,
     /// Replace the output when it exists
     #[arg(long)]
     force: bool,
     /// Drop every formula's cached value, so that LibreOffice computes them on open
+    ///
+    /// A function LibreOffice lacks then shows an error; Excel and Google Sheets calculate an edited
+    /// workbook anyway.
     #[arg(long)]
     drop_cached_values: bool,
     /// Output the result as schema-1 JSON
@@ -266,6 +271,9 @@ enum Command {
     },
     /// Print the cells of each sheet as Excel displays them
     ///
+    /// The values are the cached ones: a formula that is not computed shows its old value (`calc` lists them).
+    /// Empty rows are left out, so the rows carry no address: `--markdown` and `cells` give it.
+    ///
     /// Python: `Workbook.to_markdown`, `Worksheet.values`.
     Text {
         file: PathBuf,
@@ -281,6 +289,9 @@ enum Command {
         sheet: Vec<String>,
     },
     /// Write one sheet as CSV: displayed texts from A1 to the end of the used range
+    ///
+    /// Lines end with CRLF and fields are quoted as RFC 4180 says. With --raw a number is the shortest text that
+    /// reads back, a date its serial, a boolean TRUE or FALSE and an error its code (#DIV/0!).
     ///
     /// Python: `Worksheet.to_csv`.
     Csv {
@@ -395,6 +406,8 @@ enum Command {
     /// nothing. What was lost in the file (see `oxoffice limitations xlsx`)
     /// does not come back.
     ///
+    /// The output is written even when nothing needed repair, with `"repaired": 0` in the JSON.
+    ///
     /// Python: `Workbook.repair_threads`.
     RepairThreads {
         file: PathBuf,
@@ -415,6 +428,7 @@ enum Command {
     /// Courier New (whose metrics are bundled) is the fallback face's, an
     /// estimate. Nothing is measured: the rendered size
     /// is not computed.
+    /// The rows of `--json` count from 1 (`Worksheet.row_dimensions` counts from 0).
     ///
     /// Python: `Worksheet.column_dimensions`, `Worksheet.row_dimensions`.
     Grid {
@@ -476,6 +490,13 @@ enum Command {
     /// print titles and the manual page breaks Excel keeps (those on an axis
     /// whose fit is automatic).
     ///
+    /// A workbook in automatic calculation mode that asks for a calculation, or whose formulas hold no cached
+    /// value, is calculated on a copy first; the file is not changed. A manual one is drawn as stored.
+    /// Several images are `OUT_001.png`, `OUT_002.png`...: the page number is added to the name of `-o` (one page
+    /// takes `-o` as given). What the render approximated or left out (a data bar or an icon set it cannot draw,
+    /// a picture) is written on stderr. `--locale` changes the render only:
+    /// `text`, `csv` and `cells` stay en-US.
+    ///
     /// Python: `Workbook.to_pdf`, `Workbook.render_pages`.
     Convert {
         file: PathBuf,
@@ -515,6 +536,8 @@ enum Command {
         /// The date `&D` and `&T` print in a header or footer, ISO 8601
         /// (2026-11-28 or 2026-11-28T15:27); the workbook's last-modified
         /// date by default: a render never reads the clock
+        ///
+        /// It is also what `TODAY` and `NOW` read when the workbook is calculated for the render.
         #[arg(long)]
         date: Option<String>,
         /// The locale the numbers and dates are written in, as a machine
@@ -532,6 +555,11 @@ enum Command {
         json: bool,
     },
     /// Render selected pages to image files in a folder
+    ///
+    /// The files are `DIR/NAME_page1.png`, `NAME_page2.png`... with the name of the workbook, or `NAME.tiff` for
+    /// one multi-page TIFF. A workbook that asks for a calculation, or whose formulas hold no cached value, is
+    /// calculated on a copy first, unless its calculation mode is manual.
+    /// What the render left out is written on stderr, as for `convert`.
     ///
     /// Python: `Workbook.render_pages`.
     Render {
@@ -566,6 +594,8 @@ enum Command {
         /// The date `&D` and `&T` print in a header or footer, ISO 8601
         /// (2026-11-28 or 2026-11-28T15:27); the workbook's last-modified
         /// date by default: a render never reads the clock
+        ///
+        /// It is also what `TODAY` and `NOW` read when the workbook is calculated for the render.
         #[arg(long)]
         date: Option<String>,
         /// The locale the numbers and dates are written in, as a machine
@@ -741,6 +771,24 @@ enum Command {
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
     ///
+    /// More on the entries. A "value" string is text, never a formula: "formula" writes one. In "rich_text" a part a
+    /// run leaves out is not set, and a "value" entry over a rich cell makes it plain. A "style" takes "indent" 0
+    /// to 250, "text_rotation" 0 to 180 or 255 (vertical) and "reading_order" 0, 1 or 2. "copy_style" copies no
+    /// merged range and no conditional format, reads its source in this workbook only (a cell of another workbook
+    /// is refused) and takes "to" as cells, whole columns ("C:E") or whole rows ("2:5"). A column "width" is above
+    /// 0 and at most 255, a row "height" above 0 and at most 409.5. {"columns": "A:C", "autofit": true} sets the
+    /// widths the cells need (with "min", "max" and "autofit_rows": "2:100", the rows read), {"rows": "2:40",
+    /// "autofit": true} the heights. An "add_table" needs plain, unique, non-empty header cells; with "totals_row"
+    /// the row under the range (Total in the first column, a SUBTOTAL in the last) must be free. A conditional
+    /// format's "style" has no font name, font size or alignment; its border is "border" with "border_color"
+    /// (all four sides) or one side ("border_bottom" with "border_bottom_color"), never diagonal. A hyperlink
+    /// "target" is written as given, no scheme added. In "page_setup", "orientation" is portrait, landscape or
+    /// default (the printer's), "scale" is 10 to 400, margins and breaks cannot be changed, and the even and first
+    /// headers and footers print only with "different_odd_even" and "different_first". A "print_titles" entry clears
+    /// the rows or the columns it does not give. "define_name" refuses the built-in "_xlnm." names. A Strict Open XML
+    /// workbook reads its custom properties as none and refuses an edit of them. What Excel would repair is refused,
+    /// as for `set`.
+    ///
     /// Python: none, each kind of edit has its own call.
     Edit {
         file: PathBuf,
@@ -748,6 +796,8 @@ enum Command {
         #[arg(long, value_name = "EDITS.json")]
         map: PathBuf,
         /// The file to write, never the input and never replaced unless --force
+        ///
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: PathBuf,
         /// Replace the output when it exists
@@ -781,8 +831,10 @@ enum Command {
     /// order. The cells of each row move with their formulas written as if
     /// copied, notes and links; a row keeps its height and visibility. A
     /// range is sorted exactly as given, never widened. Rows a filter hides
-    /// do not move. A sort that cannot be made whole (a merge, an array
-    /// formula, a range that cuts a table) is refused and writes nothing.
+    /// do not move. Values not known to be current are calculated
+    /// first. A sort that cannot be made whole (a merge, an array formula, a range that cuts a table,
+    /// a key formula that cannot be calculated: a function not computed yet, calculation set to manual) is
+    /// refused and writes nothing.
     ///
     /// Python: `Worksheet.sort`.
     Sort(sort::SortArgs),
@@ -886,6 +938,11 @@ enum Command {
     /// Options go before or after CELL and VALUE; a VALUE that starts with `-`
     /// and is not a number goes last, after `--`.
     ///
+    /// What Excel would repair is refused: a value in a merged range other than in its first cell, one cell of an
+    /// array formula, a table header that is not plain unique text, a cell of a pivot table, a sheet name Excel
+    /// rejects, and a formula whose syntax or number of arguments is wrong. A sheet name with a space is quoted in a
+    /// formula (`'Q1 data'!B3`).
+    ///
     /// Python: `Worksheet.set_value`, `Worksheet.set_formula`.
     Set {
         file: PathBuf,
@@ -926,12 +983,16 @@ enum Command {
         )]
         spill_range: Option<String>,
         /// The file to write, never the input and never replaced unless --force
+        ///
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: PathBuf,
         /// Replace the output when it exists
         #[arg(long)]
         force: bool,
         /// Do not calculate the formulas: their cached values stay as they were and Excel calculates them on open
+        ///
+        /// Without it, the formulas the command changed, and those that read them, are calculated.
         #[arg(long)]
         no_calc: bool,
         /// Drop every formula's cached value, so that LibreOffice computes them on open
@@ -964,6 +1025,8 @@ enum Command {
         #[arg(long)]
         exit_code: bool,
         /// The file to write with the computed values, never the input and never replaced unless --force
+        ///
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: Option<PathBuf>,
         /// Replace the output when it exists
@@ -996,6 +1059,8 @@ enum Command {
         #[arg(long)]
         text: bool,
         /// The file to write, never the input and never replaced unless --force
+        ///
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: PathBuf,
         /// Replace the output when it exists

@@ -471,6 +471,8 @@ impl PyWorkbook {
     }
 
     /// Opens the password-protected workbook at ``path``.
+    ///
+    /// A wrong password raises ``PackageError`` (``invalid password``).
     #[staticmethod]
     fn open_encrypted(py: Python<'_>, path: PathBuf, password: &str) -> PyResult<Self> {
         workbook(
@@ -753,6 +755,9 @@ impl PyWorkbook {
 
     /// Whether the cached values of formulas may be out of date: the file asks for a recalculation on open,
     /// or an edit since the workbook was opened changed a workbook that holds a formula.
+    ///
+    /// A saved file that holds a formula whose function is not computed (see ``recalculate().skipped``) asks for a
+    /// calculation when it is opened again.
     #[getter]
     fn recalculation_needed(&self) -> bool {
         self.inner.recalculation_needed()
@@ -760,7 +765,8 @@ impl PyWorkbook {
 
     /// When the formulas are calculated: after each edit call (``"automatic"``) or when ``recalculate()`` is called.
     ///
-    /// Setting ``"automatic"`` calculates what manual edits changed.
+    /// A new workbook is ``"automatic"``, an opened one keeps the mode its file has. Setting ``"automatic"``
+    /// calculates what manual edits changed.
     #[getter]
     fn calculation(&self) -> &'static str {
         match self.inner.calculation() {
@@ -848,6 +854,11 @@ impl PyWorkbook {
     /// that follow the system, and the month and day names of a date code that names no language. Format codes keep
     /// their en-US form; ``cell.text``, ``to_csv`` and ``to_markdown`` stay en-US. Any other tag raises ``ValueError``
     /// naming the supported ones. Every render method takes it.
+    ///
+    /// A workbook in ``"automatic"`` mode that asks for a calculation, or whose formulas hold no cached value, is
+    /// calculated on a copy first: the workbook itself is not changed. A ``"manual"`` one is drawn as stored.
+    /// ``date`` is also what ``TODAY`` and ``NOW`` read in that calculation. The sheets' page setup applies: its
+    /// scale or fit to pages decides how many pages there are.
     #[pyo3(signature = (*, sheets = None, fonts = None, font_dir = None, font_dirs = None, bundled_fonts_only = false, system_fonts = false, date = None, locale = None))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf<'py>(
@@ -1133,6 +1144,9 @@ impl PyWorkbook {
     /// value of every formula, so that LibreOffice, which does not calculate
     /// on open by default, computes them (a function it lacks then shows an
     /// error); Excel and Google Sheets calculate an edited workbook anyway.
+    ///
+    /// The file is never protected, even for a workbook opened with a password: ``save_encrypted`` writes a
+    /// protected one.
     #[pyo3(signature = (path, *, overwrite_source = false, drop_cached_values = false))]
     fn save(
         &self,
@@ -1534,17 +1548,20 @@ impl PyWorksheet {
     /// Sets the paper, orientation, scale, pages the sheet is fitted to, or headers and footers; ``None`` leaves a part as it is.
     ///
     /// ``paper_size`` is the paper's id, 1 to 118 (``1`` Letter, ``5`` Legal, ``8`` A3, ``9`` A4, ``11`` A5).
-    /// ``scale`` is a percent from 10 to 400 and turns off fit to pages. ``fit_to_width`` and ``fit_to_height``
-    /// are the pages across and down (0 for as many as it takes) and turn fit to pages on; a side not given stays
-    /// as the sheet has it, 1 when it says nothing, so ``fit_to_width=1, fit_to_height=0`` is one page wide and as
-    /// many tall as it takes. A sheet is scaled or fitted, not both (``ValueError``).
+    /// ``orientation`` is ``"portrait"``, ``"landscape"`` or ``"default"`` (the printer's). ``scale`` is a percent from
+    /// 10 to 400 and turns off fit to pages. ``fit_to_width`` and ``fit_to_height`` are the pages across and down (0
+    /// for as many as it takes) and turn fit to pages on; a side not given stays as the sheet has it, 1 when it says
+    /// nothing, so ``fit_to_width=1, fit_to_height=0`` is one page wide and as many tall as it takes. A sheet is
+    /// scaled or fitted, not both (``ValueError``).
     ///
     /// The six header and footer strings are kept as given, with Excel's codes: ``&L``, ``&C`` and ``&R`` start
     /// the left, centre and right sections, ``&P`` is the page number, ``&N`` the number of pages, ``&D`` the date,
     /// ``&T`` the time, ``&F`` the file, ``&A`` the sheet, ``&&`` an ampersand. ``""`` removes one; more than
     /// 255 characters (the codes counted) raises ``ValueError``. The even and the first strings print only with
     /// ``different_odd_even`` and ``different_first``; ``scale_with_doc`` and ``align_with_margins`` are on by
-    /// default. Margins, breaks and the printer settings are not changed; read it all back with ``page_setup``.
+    /// default. Margins, breaks, centring on the page, printed headings and printed grid lines
+    /// (``page_setup.grid_lines``; ``show_gridlines`` is the screen) and the printer settings are not changed; read it
+    /// all back with ``page_setup``.
     #[pyo3(signature = (*, paper_size = None, orientation = None, scale = None, fit_to_width = None, fit_to_height = None, odd_header = None, odd_footer = None, even_header = None, even_footer = None, first_header = None, first_footer = None, different_odd_even = None, different_first = None, scale_with_doc = None, align_with_margins = None))]
     #[allow(clippy::too_many_arguments)]
     fn set_page_setup(
@@ -1761,6 +1778,11 @@ impl PyWorksheet {
     ///
     /// `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
     /// not measured gives a UserWarning: its widths are an estimate.
+    ///
+    /// The text is measured with the fonts of the render: the displayed text of each cached value (number format,
+    /// rich runs, bold, italic, indent, rotation, the room of a filter button), the longest line of a wrapped one.
+    /// Empty cells, hidden rows and cells of a merge across columns are not measured; a column with nothing to
+    /// measure, or hidden, stays as it is.
     #[pyo3(signature = (columns, *, min = None, max = None, rows = None))]
     fn autofit_columns<'py>(
         &self,
@@ -1923,8 +1945,10 @@ impl PyWorksheet {
     /// ``spill=True`` on a formula that gives no size and is not calculated is stored on its cell alone, which
     /// Google Sheets shows as one value: it raises an ``XlsxWarning`` naming the cell, to be written with
     /// ``spill="J2:J5"``. A formula Excel would repair
-    /// (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Written without a cached value, the workbook
-    /// is calculated on open.
+    /// (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Only the syntax and the number of
+    /// arguments are checked, not the names of functions or sheets. Written without a cached value, the workbook is
+    /// calculated on open. A formula whose function is not computed leaves the cell ``None``, or at the value it
+    /// held, until Excel calculates (``Workbook.recalculate().skipped`` lists it).
     #[pyo3(signature = (cell, formula, *, stored = false, spill = None))]
     fn set_formula(
         &self,
@@ -2162,11 +2186,13 @@ impl PyWorksheet {
         self.edit(py, |sheet| sheet.copy_style(&from, to_range))
     }
 
-    /// Writes a CSV from the cell ``at``: ``source`` is its text, its UTF-8 bytes or the path of its file.
+    /// Writes a CSV from the cell ``at``: ``source`` is a ``str`` (the CSV text itself), ``bytes`` (its UTF-8) or a
+    /// ``pathlib.Path`` (the file that holds it).
     ///
     /// The rectangle it covers is written, an empty field clearing its cell. With ``infer``, a field is a number
-    /// (no leading zero, at most 15 significant digits), ``TRUE`` / ``FALSE``, a date ``YYYY-MM-DD`` with a time
-    /// or not, else a str (a leading ``=`` included); without, every field is a str.
+    /// (digits with an optional ``-``, fraction and exponent: no ``+``, no bare ``.5``, no leading zero, at most 15
+    /// significant digits), ``true`` / ``false`` in any case, a date ``YYYY-MM-DD`` with a time or not, else a str (a
+    /// leading ``=`` included); without, every field is a str.
     #[pyo3(signature = (source, *, at = None, infer = true))]
     fn import_csv(
         &self,
@@ -2437,8 +2463,9 @@ impl PyWorksheet {
     }
 
     /// Filters ``column`` (``"C"``, or ``("header", "Amount")``) and hides the body rows that do not pass every
-    /// criterion; a row a collapsed group keeps hidden stays hidden. A formula in the column whose value is not
-    /// current, or a column that holds a filter of another kind, raises ``XlsxError``, naming it.
+    /// criterion; a row a collapsed group keeps hidden stays hidden. Values not known to be current are calculated
+    /// first; a formula in the column that cannot be (a function not computed yet, ``calculation`` ``"manual"``), or
+    /// a column that holds a filter of another kind, raises ``XlsxError``, naming it.
     #[pyo3(signature = (column, criterion, *, table = None))]
     fn set_filter(
         &self,
@@ -2503,8 +2530,10 @@ impl PyWorksheet {
     /// blanks last (the reverse but the blanks when descending); equal rows keep their order, and ``case_sensitive``
     /// puts lower case first at equal letters. The cells of a row move with their formulas written as if copied,
     /// their styles, notes and links; a row keeps its height and visibility; rows a filter hides do not move. A key
-    /// outside the block or twice, a merge, an array formula or a pivot table in the block, a range that cuts a table
-    /// and a key formula whose value is not current raise ``XlsxError``, and nothing changes.
+    /// outside the block or twice, a merge, an array formula or a pivot table in the block and a range that cuts a
+    /// table raise ``XlsxError``, and nothing changes. Values not known to be current are calculated first; a key
+    /// formula that cannot be calculated (a function not computed yet, ``calculation`` ``"manual"``) is refused the
+    /// same way.
     #[pyo3(signature = (range = None, *, by, header = false, case_sensitive = false, table = None, filter = false))]
     #[allow(clippy::too_many_arguments)]
     fn sort(
@@ -2547,6 +2576,8 @@ impl PyWorksheet {
     }
 
     /// The tables of the sheet.
+    ///
+    /// The list is read at each access: read it again after an edit.
     #[getter]
     fn tables(&self, py: Python<'_>) -> PyResult<Vec<objects::PyTable>> {
         self.with(py, |sheet| sheet.tables().iter().map(Into::into).collect())
@@ -2760,6 +2791,8 @@ impl PyWorksheet {
     }
 
     /// The data validation rules of the sheet.
+    ///
+    /// The list is read at each access: read it again after an edit.
     #[getter]
     fn validations(&self, py: Python<'_>) -> PyResult<Vec<objects::PyValidation>> {
         self.with(py, |sheet| {
@@ -2883,6 +2916,8 @@ impl PyWorksheet {
 
     /// The conditional formats of the sheet, one per rule; a kind this library does not write reads as
     /// ``other:<type>``.
+    ///
+    /// The list is read at each access: read it again after an edit.
     #[getter]
     fn conditional_formats(&self, py: Python<'_>) -> PyResult<Vec<objects::PyConditionalFormat>> {
         self.with(py, |sheet| {

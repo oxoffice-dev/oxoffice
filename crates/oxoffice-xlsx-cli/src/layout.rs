@@ -48,7 +48,7 @@ pub(crate) enum LayoutCommand {
     ///
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
     /// height back to automatic), `level N` (0 to 7), `height H` (points) or
-    /// autofit (the height the cells need, from the render's measures).
+    /// autofit (the height the cells need, from the render's measures). A height is above 0 and at most 409.5.
     ///
     /// Python: `Worksheet.hide_rows`, `Worksheet.show_rows`, `Worksheet.group_rows`,
     /// `Worksheet.ungroup_rows`, `Worksheet.collapse_rows`, `Worksheet.expand_rows`,
@@ -70,8 +70,8 @@ pub(crate) enum LayoutCommand {
     /// Hide, show, group, collapse or size columns
     ///
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
-    /// width back to the default), `level N` (0 to 7), `width W` (characters)
-    /// or autofit (the width the cells need: `--min`, `--max`, `--rows`; the
+    /// width back to the default), `level N` (0 to 7), `width W` (characters, above 0 and at most 255)
+    /// or autofit (the width the cells need, measured with the render's fonts: `--min`, `--max`, `--rows`; the
     /// widths printed count the Mac's 6-pixel digit, `grid` reads the Windows one: 7 pixels for Calibri 11).
     /// A width counts the digit of the workbook's Normal font: exact for
     /// Calibri, Cambria, Arial, Times New Roman and Courier New, whose

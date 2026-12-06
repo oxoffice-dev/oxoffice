@@ -107,6 +107,9 @@ pub(crate) enum FilterCommand {
     /// kind (top 10, average, colour, icon, date) is listed, kept, and never
     /// written.
     ///
+    /// Values not known to be current are calculated first; a formula in the column that cannot be calculated (a
+    /// function not computed yet, or calculation set to manual) is refused, naming its cell.
+    ///
     /// Python: `Worksheet.set_filter`.
     Where {
         /// The column letter, such as C
