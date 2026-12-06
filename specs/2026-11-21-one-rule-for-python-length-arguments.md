@@ -40,6 +40,13 @@ border sizes and `set_page_border(width, space)`, `checkbox(size_half_points)`.
 Not chosen: option B, `Length` or a bare 0 only, which breaks `Length` arithmetic (`Inches(1) + Inches(0.5)` is an
 `int`).
 
+## Amended 2026-12-06
+
+A page geometry length (margins, page size, gutter, header and footer distance) refuses a bare nonzero `int` below
+45720 EMU (0.05 inch), not only one that rounds to zero, because twips meant as EMU (`1440`, Letter's `15840`) were
+stored as a sliver of a page; see [the traps found moving the skills](2026-12-06-traps-found-moving-the-skills.md).
+Every other argument keeps the rule above.
+
 ## Plan
 
 One pull request, `fix(python)!`, with a `BREAKING CHANGE` footer. It is checked by

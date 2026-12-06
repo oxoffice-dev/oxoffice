@@ -42,7 +42,7 @@ impl PySectionHandle {
         crate::required_length(
             &value,
             &format!("SectionHandle.{name}"),
-            crate::LengthUnit::Twips,
+            crate::LengthUnit::PageGeometry,
         )?;
         // python-docx's `top_margin` and the others name the same margins.
         let name = match name {
@@ -185,7 +185,8 @@ impl PySectionHandle {
     }
 
     /// The page width in EMU, read and written; ``None`` when the section sets none. Assign a ``Length`` or an
-    /// integer EMU.
+    /// integer EMU; a bare int below 0.05 inch (45720) other than 0 raises ``ValueError``, use ``Twips(1440)`` or
+    /// ``Inches(1)``.
     #[getter]
     fn page_width(&self, py: Python<'_>) -> PyResult<Option<i64>> {
         Ok(self.snapshot(py)?.page_width)

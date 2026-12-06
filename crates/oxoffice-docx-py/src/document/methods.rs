@@ -3106,7 +3106,9 @@ impl PyDocument {
     /// Changes the page setup of section ``index`` (zero-based) and returns the updated ``Section`` snapshot; only
     /// the arguments given change. Lengths (``page_width``, ``page_height``, the margins, ``gutter``,
     /// ``column_spacing``, ``header_distance``, ``footer_distance``) are ``Length`` values or plain ints in EMU,
-    /// stored in twips, so a bare int that rounds to zero twips raises ``ValueError``. ``orientation`` is
+    /// stored in twips. A bare int is EMU: for every length but ``column_spacing`` one below 0.05 inch (45720) and not 0
+    /// raises ``ValueError``, as it is nearly always twips (``1440``); pass ``Twips(1440)`` or ``Inches(1)``. For
+    /// ``column_spacing`` a bare int that rounds to zero twips raises it. ``orientation`` is
     /// ``"portrait"`` or ``"landscape"`` (a change swaps the page size), ``break_type`` ``"nextPage"``,
     /// ``"continuous"``, ``"evenPage"``, ``"oddPage"`` or ``"nextColumn"``; an index out of range raises
     /// ``IndexError``, and under ``track_changes`` the edit is written as a section-properties revision.
@@ -3156,7 +3158,7 @@ impl PyDocument {
             crate::length_argument(
                 value.as_ref(),
                 &format!("Document.update_section({name})"),
-                crate::LengthUnit::Twips,
+                crate::LengthUnit::PageGeometry,
             )
         };
         let page_width = length(page_width, "page_width")?;
@@ -3166,7 +3168,11 @@ impl PyDocument {
         let margin_bottom = length(margin_bottom, "margin_bottom")?;
         let margin_left = length(margin_left, "margin_left")?;
         let gutter = length(gutter, "gutter")?;
-        let column_spacing = length(column_spacing, "column_spacing")?;
+        let column_spacing = crate::length_argument(
+            column_spacing.as_ref(),
+            "Document.update_section(column_spacing)",
+            crate::LengthUnit::Twips,
+        )?;
         let header_distance = length(header_distance, "header_distance")?;
         let footer_distance = length(footer_distance, "footer_distance")?;
         let orientation = orientation

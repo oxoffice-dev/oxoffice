@@ -251,3 +251,12 @@ def test_a_legacy_field_is_written_in_place(request, name):
     assert doc.reset_form(rules) == (1,) * len(rules)
     again = oxdocx.Document.from_bytes(doc.to_bytes())
     assert {f.name: f.value for f in again.legacy_form_fields()}[name] == ""
+
+
+def test_binding_a_key_that_names_no_control_raises_key_error_and_changes_nothing(saved):
+    doc = oxdocx.Document.open(saved)
+    before_bytes = doc.to_bytes()
+    with pytest.raises(KeyError, match="cty"):
+        doc.bind_content_controls({"probe0": "Paris", "cty": "x"})
+    assert doc.to_bytes() == before_bytes
+    assert doc.bind_content_controls({"probe0": "Paris", "cty": "x"}, ignore_unknown=True) == 1

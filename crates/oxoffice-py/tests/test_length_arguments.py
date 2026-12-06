@@ -44,8 +44,10 @@ class Arg:
     floats: bool = False
     package: str = "docx"
     omitted: object = None
+    page: bool = False  # a page geometry length: a bare nonzero int below PAGE_FLOOR is refused
 
 
+PAGE_FLOOR = 45720  # 0.05 inch in EMU
 ARGS = {}
 
 
@@ -175,7 +177,8 @@ def update_section(keyword):
 
 for keyword in SECTION_LENGTHS + ("column_spacing",):
     arg(f"Document.update_section({keyword})", update_section(keyword), TWIPS, "omits",
-        zero=keyword not in ("page_width", "page_height"), valid=Pt(612) if keyword.startswith("page") else None)
+        zero=keyword not in ("page_width", "page_height"), valid=Pt(612) if keyword.startswith("page") else None,
+        page=keyword in SECTION_LENGTHS)
 
 
 def section_handle(attribute):
@@ -187,7 +190,8 @@ def section_handle(attribute):
 
 for attribute in SECTION_LENGTHS + ("top_margin", "right_margin", "bottom_margin", "left_margin"):
     arg(f"SectionHandle.{attribute}", section_handle(attribute), TWIPS, "refused",
-        zero=attribute not in ("page_width", "page_height"), valid=Pt(612) if attribute.startswith("page") else None)
+        zero=attribute not in ("page_width", "page_height"), valid=Pt(612) if attribute.startswith("page") else None,
+        page=True)
 
 
 def word_table():
@@ -593,7 +597,7 @@ def test_a_length_is_stored_as_given(name):
         assert read() == stored(valid(spec), spec.unit)
 
 
-@pytest.mark.parametrize("name", rows(lambda spec: spec.unit > EMU))
+@pytest.mark.parametrize("name", rows(lambda spec: spec.unit > EMU and not spec.page))
 def test_a_bare_integer_that_rounds_to_zero_is_refused(name):
     """12, and the largest bare integers that round to zero, one unit less than a unit on each side: a property tagged
     with a smaller unit than the one it is stored in takes them."""
@@ -615,10 +619,29 @@ def test_a_bare_integer_is_emu(name):
     spec = ARGS[name]
     apply, read = spec.target()
     value = spec.unit if spec.unit > EMU and spec.zero else int(valid(spec))
+    if spec.page and spec.zero:
+        value = PAGE_FLOOR
     assert type(value) is int
     apply(value)
     if read:
         assert read() == value
+
+
+@pytest.mark.parametrize("name", rows(lambda spec: spec.page))
+def test_a_page_geometry_length_in_twips_read_as_emu_is_refused(name):
+    """1440 meant as twips (one inch), Letter's 15840 and A4's 16838 are far under 0.05 inch of EMU: they are refused
+    with a message that names Twips and Inches, and the page keeps its size."""
+    spec = ARGS[name]
+    apply, read = spec.target()
+    before = read() if read else None
+    for value in (1, 1440, 15840, 16838, PAGE_FLOOR - 1, -1440):
+        with pytest.raises(ValueError, match=rf"^{label(name)}: bare integer {value} is read as EMU.*Twips\({value}\).*Inches\(1\)"):
+            apply(value)
+        if read:
+            assert read() == before, (name, value)
+    apply(Twips(1440))
+    apply(PAGE_FLOOR)
+    apply(0) if spec.zero else None
 
 
 @pytest.mark.parametrize("name", rows(lambda spec: spec.unit > EMU and spec.zero))

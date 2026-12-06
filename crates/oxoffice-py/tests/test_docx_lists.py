@@ -131,3 +131,14 @@ def test_a_refused_numbering_addition_leaves_the_document_as_it_was():
     with pytest.raises(oxdocx.DocxError, match="numbering definition 99 does not exist"):
         doc.add_numbering_instance(99)
     assert doc.to_bytes() == before
+
+
+def test_a_paragraph_is_not_numbered_by_a_list_the_document_does_not_define():
+    doc = oxdocx.Document()
+    paragraph = doc.add_paragraph("item")
+    with pytest.raises(ValueError, match="num_id 99 is not defined"):
+        paragraph.numbering = (99, 0)
+    assert paragraph.numbering is None
+    instance = doc.add_numbering_instance(doc.add_numbering_definition([oxdocx.ListLevel(format="decimal")]))
+    paragraph.numbering = (instance, 0)
+    assert paragraph.numbering == (instance, 0)

@@ -725,6 +725,10 @@ pub enum LengthUnit {
     /// Hundredths of a point, 127 EMU, as PowerPoint stores font sizes and
     /// spacing.
     Centipoints,
+    /// A page geometry length (margins, page size, gutter, header and footer
+    /// distance): a bare nonzero integer below 45720 EMU (0.05 inch) is
+    /// refused, as it is nearly always twips read as EMU.
+    PageGeometry,
 }
 
 impl LengthUnit {
@@ -734,6 +738,7 @@ impl LengthUnit {
             Self::Twips => 635,
             Self::HalfPoints => 6350,
             Self::Centipoints => 127,
+            Self::PageGeometry => 45720,
         }
     }
 
@@ -743,6 +748,7 @@ impl LengthUnit {
             Self::Twips => "twips",
             Self::HalfPoints => "half-points",
             Self::Centipoints => "hundredths of a point",
+            Self::PageGeometry => "0.05 inch",
         }
     }
 }
@@ -827,6 +833,11 @@ fn checked_length(
         && emu / unit.emu() == 0
         && !value.is_instance(&value.py().import(classes.module)?.getattr("Length")?)?
     {
+        if unit == LengthUnit::PageGeometry {
+            return Err(PyValueError::new_err(format!(
+                "{name}: bare integer {emu} is read as EMU, under 0.05 inch; for twips pass Twips({emu}), for inches Inches(1)"
+            )));
+        }
         return Err(PyValueError::new_err(format!(
             "{name}: bare integer {emu} EMU would round to zero {}; use {}",
             unit.name(),
