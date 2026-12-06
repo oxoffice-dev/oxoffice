@@ -1346,7 +1346,8 @@ class SectionHandle:
     @property
     def page_width(self) -> int | None:
         """The page width in EMU, read and written; ``None`` when the section sets none. Assign a ``Length`` or an
-        integer EMU.
+        integer EMU; a bare int below 0.05 inch (45720) other than 0 raises ``ValueError``, use ``Twips(1440)`` or
+        ``Inches(1)``.
         """
     @page_width.setter
     def page_width(self, value: int) -> None: ...
@@ -2891,7 +2892,9 @@ class Document:
         """Changes the page setup of section ``index`` (zero-based) and returns the updated ``Section`` snapshot; only
         the arguments given change. Lengths (``page_width``, ``page_height``, the margins, ``gutter``,
         ``column_spacing``, ``header_distance``, ``footer_distance``) are ``Length`` values or plain ints in EMU,
-        stored in twips, so a bare int that rounds to zero twips raises ``ValueError``. ``orientation`` is
+        stored in twips. A bare int is EMU: for every length but ``column_spacing`` one below 0.05 inch (45720) and not 0
+        raises ``ValueError``, as it is nearly always twips (``1440``); pass ``Twips(1440)`` or ``Inches(1)``. For
+        ``column_spacing`` a bare int that rounds to zero twips raises it. ``orientation`` is
         ``"portrait"`` or ``"landscape"`` (a change swaps the page size), ``break_type`` ``"nextPage"``,
         ``"continuous"``, ``"evenPage"``, ``"oddPage"`` or ``"nextColumn"``; an index out of range raises
         ``IndexError``, and under ``track_changes`` the edit is written as a section-properties revision.
@@ -3238,7 +3241,10 @@ class Document:
         ``group`` is required (``DocxError`` otherwise), and the call retires the story item handles.
         """
     def bind_content_controls(self, values: dict[str, str], *, date_names_fallback: str | None = None, ignore_unknown: bool = False) -> int:
-        """Set values by tag, then by alias. For ``date_names_fallback`` see set_content_control_value_by_tag."""
+        """Set values by tag, then by alias. A key that is neither the tag nor the alias of any control raises
+        ``KeyError`` naming the unknown keys, and nothing changes; ``ignore_unknown=True`` skips such keys, for one
+        dictionary bound to several templates. For ``date_names_fallback`` see set_content_control_value_by_tag.
+        """
     def legacy_form_fields(self) -> tuple[LegacyFormField, ...]:
         """A method, not a property: returns a tuple of the document's legacy form fields (Word's ``FORMTEXT``,
         ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in every story) as ``LegacyFormField`` (``name``, ``type``,
@@ -4088,9 +4094,8 @@ class Paragraph:
     @property
     def numbering(self) -> tuple[int, int] | None:
         """The list the paragraph belongs to as ``(num_id, level)``, the level from 0 to 8, or ``None`` when it is not
-        numbered. Assign a pair or ``None``; a level above 8 raises ``ValueError``.
-
-        The ``num_id`` is written as given and not checked against the document's numbering definitions.
+        numbered. Assign a pair or ``None``; a level above 8, or a ``num_id`` the document does not define
+        (``add_numbering_instance`` makes one; ``0`` is Word's "no list"), raises ``ValueError``.
         """
     @numbering.setter
     def numbering(self, value: tuple[int, int] | None) -> None: ...
