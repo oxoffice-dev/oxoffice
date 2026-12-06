@@ -1367,8 +1367,26 @@ fn decode_jpeg_pixmap(
     height: u32,
     target: crate::image::ImageTarget,
 ) -> Option<Pixmap> {
+    decode_jpeg_pixmap_with(
+        data,
+        width,
+        height,
+        target,
+        crate::image::JpegLimits::DEFAULT,
+    )
+}
+
+fn decode_jpeg_pixmap_with(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    target: crate::image::ImageTarget,
+    limits: crate::image::JpegLimits,
+) -> Option<Pixmap> {
     let (source_width, source_height) = (width as usize, height as usize);
-    if source_width * source_height * 4 <= crate::image::MAX_DECODED_BYTES {
+    if source_width * source_height * 4 <= crate::image::MAX_DECODED_BYTES
+        && (source_width as u64) * (source_height as u64) <= limits.full_pixels
+    {
         let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
         let rgba = decoder.decode().ok()?;
@@ -1380,19 +1398,24 @@ fn decode_jpeg_pixmap(
         return Pixmap::from_vec(rgba, size);
     }
     // Too large for four bytes a pixel: decoded as RGB (three) and averaged
-    // down to the size it is shown at. The decoder reads the whole image, so
-    // a JPEG over MAX_JPEG_PIXELS is not decoded (a listed limitation); a
-    // PDF carries it as it is.
-    if (source_width as u64) * (source_height as u64) > crate::image::MAX_JPEG_PIXELS {
-        return None;
-    }
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let rgb = decoder.decode().ok()?;
-    let (decoded_width, decoded_height) = decoder.dimensions()?;
-    if decoded_width != source_width || decoded_height != source_height {
-        return None;
-    }
+    // down to the size it is shown at, or, over the full-decode limit, decoded
+    // at a reduced scale (the IDCT at 1/2, 1/4 or 1/8) so that only the
+    // scaled image is ever held.
+    let rgb_size = if (source_width as u64) * (source_height as u64) > limits.full_pixels {
+        let plan = crate::image::plan_scaled_jpeg_bytes(data, target, limits)?;
+        let rgb = crate::image::decode_scaled_jpeg(data, plan)?;
+        (rgb, plan.width as usize, plan.height as usize)
+    } else {
+        let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+        let rgb = decoder.decode().ok()?;
+        let (decoded_width, decoded_height) = decoder.dimensions()?;
+        if decoded_width != source_width || decoded_height != source_height {
+            return None;
+        }
+        (rgb, source_width, source_height)
+    };
+    let (rgb, source_width, source_height) = rgb_size;
     let target_width = (target.width_px as usize).clamp(1, source_width);
     let target_height = (target.height_px as usize).clamp(1, source_height);
     let small = crate::image::downsample_rgb(
@@ -1412,6 +1435,104 @@ fn decode_jpeg_pixmap(
 #[cfg(test)]
 mod image_budget_tests {
     use super::*;
+    use crate::image::{ImageTarget, JpegLimits, ScaledJpeg, plan_scaled_jpeg};
+
+    /// A flat-colour JPEG, left half red and right half blue.
+    fn two_colour_jpeg(side: usize, progressive: bool) -> Vec<u8> {
+        let mut rgb = Vec::with_capacity(side * side * 3);
+        for _ in 0..side {
+            for x in 0..side {
+                rgb.extend(if x < side / 2 {
+                    [255, 0, 0]
+                } else {
+                    [0, 0, 255]
+                });
+            }
+        }
+        let mut data = Vec::new();
+        let mut encoder = jpeg_encoder::Encoder::new(&mut data, 95);
+        encoder.set_progressive(progressive);
+        encoder
+            .encode(&rgb, side as u16, side as u16, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        data
+    }
+
+    fn target(side: u32) -> ImageTarget {
+        ImageTarget {
+            width_px: side,
+            height_px: side,
+        }
+    }
+
+    #[test]
+    fn a_jpeg_over_the_full_decode_limit_is_drawn_from_a_reduced_decode() {
+        // The limit is lowered so that a 64 x 64 JPEG takes the large path.
+        let limits = JpegLimits {
+            full_pixels: 1000,
+            ..JpegLimits::DEFAULT
+        };
+        for progressive in [false, true] {
+            let data = two_colour_jpeg(64, progressive);
+            let pixmap = decode_jpeg_pixmap_with(&data, 64, 64, target(8), limits).unwrap();
+            assert_eq!((pixmap.width(), pixmap.height()), (8, 8));
+            let at = |x: u32, y: u32| {
+                let pixel = pixmap.pixel(x, y).unwrap();
+                [pixel.red(), pixel.green(), pixel.blue()]
+            };
+            let (left, right) = (at(1, 4), at(6, 4));
+            assert!(left[0] > 235 && left[1] < 20 && left[2] < 20, "{left:?}");
+            assert!(
+                right[2] > 235 && right[0] < 20 && right[1] < 20,
+                "{right:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_reduced_decode_picks_the_smallest_scale_that_covers_the_displayed_size() {
+        let plan = |size: (u32, u32), target_side: u32| {
+            plan_scaled_jpeg(size, 3, false, target(target_side), JpegLimits::DEFAULT)
+        };
+        // 8200 x 8200 shown at 100 px or 1000 px: 1/8 (1025 px) is enough.
+        let eighth = ScaledJpeg {
+            eighths: 1,
+            width: 1025,
+            height: 1025,
+        };
+        assert_eq!(plan((8200, 8200), 100), Some(eighth));
+        assert_eq!(plan((8200, 8200), 1000), Some(eighth));
+        // Shown at 1100 px: 1/4 (2050 px).
+        assert_eq!(plan((8200, 8200), 1100).map(|p| p.eighths), Some(2));
+        // A full-size decode (201 MB) is over the ceiling: 1/2 is the most it holds.
+        assert_eq!(plan((8200, 8200), 8200).map(|p| p.eighths), Some(4));
+        // The decode buffer stays bounded: the chosen size always fits.
+        let chosen = plan((60_000, 20_000), 50_000).unwrap();
+        assert!(u64::from(chosen.width) * u64::from(chosen.height) * 3 <= 64 << 20);
+        assert_eq!(chosen.eighths, 1);
+    }
+
+    #[test]
+    fn a_jpeg_too_large_even_at_one_eighth_or_too_heavy_to_decode_is_not_planned() {
+        let limits = JpegLimits::DEFAULT;
+        // 65535 x 65535 at 1/8 is 8192 x 8192 x 3 bytes: over the 64 MiB ceiling.
+        assert_eq!(
+            plan_scaled_jpeg((65535, 65535), 3, false, target(10), limits),
+            None
+        );
+        // A four-channel JPEG is not read by the reduced decode.
+        assert_eq!(
+            plan_scaled_jpeg((9000, 9000), 4, false, target(10), limits),
+            None
+        );
+        // A progressive JPEG keeps every coefficient: 12000 x 12000 x 3 x 2 = 824 MB.
+        assert_eq!(
+            plan_scaled_jpeg((12000, 12000), 3, true, target(10), limits),
+            None
+        );
+        assert!(plan_scaled_jpeg((12000, 12000), 3, false, target(10), limits).is_some());
+        assert!(plan_scaled_jpeg((8200, 8200), 3, true, target(10), limits).is_some());
+    }
 
     #[test]
     fn a_resolution_outside_the_range_is_refused_with_the_range() {

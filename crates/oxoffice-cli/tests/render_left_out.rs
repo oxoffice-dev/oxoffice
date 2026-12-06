@@ -38,15 +38,84 @@ fn undecodable_png() -> Vec<u8> {
     bytes
 }
 
-/// A JPEG whose frame header claims 9000 x 9000 (81 Mpx): a PDF carries the
-/// bytes as they are, an image render cannot decode it.
-fn huge_jpeg() -> Vec<u8> {
-    let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x23, 0x28, 0x23, 0x28, 3];
-    for component in 1..=3 {
-        bytes.extend([component, 0x11, 0]);
-    }
-    bytes.extend([0xFF, 0xD9]);
+/// A real 8200 x 8200 colour JPEG (67 Mpx, over the 64 Mpx full-decode
+/// limit), flat black so that it encodes quickly.
+fn large_jpeg() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    jpeg_encoder::Encoder::new(&mut bytes, 90)
+        .encode_image(FlatBlack(8200))
+        .expect("a JPEG");
     bytes
+}
+
+struct FlatBlack(u16);
+
+impl jpeg_encoder::ImageBuffer for FlatBlack {
+    fn get_jpeg_color_type(&self) -> jpeg_encoder::JpegColorType {
+        jpeg_encoder::JpegColorType::Ycbcr
+    }
+    fn width(&self) -> u16 {
+        self.0
+    }
+    fn height(&self) -> u16 {
+        self.0
+    }
+    fn fill_buffers(&self, _y: u16, buffers: &mut [Vec<u8>; 4]) {
+        let width = usize::from(self.0);
+        buffers[0].extend(std::iter::repeat_n(0, width));
+        buffers[1].extend(std::iter::repeat_n(128, width));
+        buffers[2].extend(std::iter::repeat_n(128, width));
+    }
+}
+
+/// A real 8 x 8 JPEG whose frame header claims 65535 x 65535: even at 1/8
+/// scale the decode would hold more than the ceiling.
+fn beyond_the_ceiling_jpeg() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    jpeg_encoder::Encoder::new(&mut bytes, 80)
+        .encode(&[128; 8 * 8 * 3], 8, 8, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    let sof = bytes
+        .windows(2)
+        .position(|pair| pair == [0xFF, 0xC0])
+        .unwrap();
+    bytes[sof + 5..sof + 9].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    bytes
+}
+
+struct Rendered {
+    dark_pixels: usize,
+}
+
+/// Counts the near-black pixels of a rendered PNG, or of every page file
+/// (`name-1.png`, ...) a multi-page render wrote next to `path`.
+fn image_bytes(path: &Path) -> Rendered {
+    let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+    let mut files = fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|file| {
+            file.extension().is_some_and(|extension| extension == "png")
+                && file
+                    .file_stem()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(&stem))
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    assert!(!files.is_empty(), "no image written for {}", path.display());
+    let mut dark_pixels = 0;
+    for file in files {
+        let mut reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(file).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buffer).unwrap();
+        dark_pixels += buffer[..info.buffer_size()]
+            .chunks_exact(info.color_type.samples())
+            .filter(|pixel| pixel[0] < 20 && pixel[1] < 20 && pixel[2] < 20)
+            .count();
+    }
+    Rendered { dark_pixels }
 }
 
 fn docx_with(name: &str, picture: &[u8]) -> PathBuf {
@@ -76,12 +145,16 @@ fn docx(name: &str, picture: bool) -> PathBuf {
 }
 
 fn pptx(name: &str) -> PathBuf {
+    pptx_with(name, &undecodable_png())
+}
+
+fn pptx_with(name: &str, picture: &[u8]) -> PathBuf {
     let corpus =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/powerpoint/deck.pptx");
     let mut prs = Presentation::open(corpus).unwrap();
     prs.add_picture(
         0,
-        &undecodable_png(),
+        picture,
         "broken.png",
         Emu(0),
         Emu(0),
@@ -96,10 +169,14 @@ fn pptx(name: &str) -> PathBuf {
 
 /// The authored anchors workbook with its one image made undecodable.
 fn xlsx(name: &str) -> PathBuf {
+    xlsx_with(name, &undecodable_png())
+}
+
+fn xlsx_with(name: &str, picture: &[u8]) -> PathBuf {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/corpus/files/authored/render-anchors.xlsx");
     let mut package = oxoffice_opc::OpcPackage::open(corpus).unwrap();
-    package.set_part("/xl/media/image1.png", undecodable_png());
+    package.set_part("/xl/media/image1.png", picture.to_vec());
     let path = scratch(name);
     package.save(&path).unwrap();
     path
@@ -170,37 +247,57 @@ fn a_left_out_picture_is_named_in_the_json_and_strict_exits_3_after_writing() {
 }
 
 #[test]
-fn a_jpeg_over_64_megapixels_is_left_out_of_an_image_render_only() {
-    let input = docx_with("huge.docx", &huge_jpeg());
+fn a_jpeg_over_64_megapixels_is_drawn_and_one_too_large_to_decode_is_left_out() {
     let left_out = |output: &Output| {
         notes(output)
             .into_iter()
             .filter(|note| note.contains("left out of the render"))
             .collect::<Vec<_>>()
     };
-    // A PDF carries the JPEG as it is: no note, strict passes.
-    let (pdf, _) = run(&["docx", "convert", "--strict"], &input, "huge.pdf");
-    assert_eq!(pdf.status.code(), Some(0), "{pdf:?}");
-    assert!(left_out(&pdf).is_empty(), "{:?}", left_out(&pdf));
-    // A PNG render cannot decode it: a note, and --strict exits 3 after writing.
-    let png = |extra: &[&str]| {
-        let out = scratch("huge.png");
+    let png = |family: &str, input: &PathBuf, name: &str, extra: &[&str]| {
+        let out = scratch(name);
         let _ = fs::remove_file(&out);
         let mut command = Command::new(env!("CARGO_BIN_EXE_oxoffice"));
-        command.args(["docx", "convert"]).arg(&input);
+        command.args([family, "convert"]).arg(input);
         command.args(["--to", "png", "--json", "--force", "-o"]);
         command.arg(&out).args(extra);
         (command.output().unwrap(), out)
     };
-    let (plain, _) = png(&[]);
+    // 8200 x 8200 (67 Mpx) is drawn in a docx, a pptx and an xlsx: no note,
+    // strict passes, the black shows.
+    let jpeg = large_jpeg();
+    std::thread::scope(|scope| {
+        for (family, input) in [
+            ("docx", docx_with("large.docx", &jpeg)),
+            ("pptx", pptx_with("large.pptx", &jpeg)),
+            ("xlsx", xlsx_with("large.xlsx", &jpeg)),
+        ] {
+            let (png, left_out) = (&png, &left_out);
+            scope.spawn(move || {
+                let name = format!("large-{family}.png");
+                let (strict, out) = png(family, &input, &name, &["--strict"]);
+                assert_eq!(strict.status.code(), Some(0), "{family}: {strict:?}");
+                assert!(left_out(&strict).is_empty(), "{family}: {strict:?}");
+                let dark = image_bytes(&out).dark_pixels;
+                assert!(dark > 1000, "{family}: not drawn: {dark} dark pixels");
+            });
+        }
+    });
+    // A JPEG claiming 65535 x 65535 cannot be held even at 1/8 scale: a note,
+    // and --strict exits 3 after writing. A PDF carries it as it is.
+    let input = docx_with("huge.docx", &beyond_the_ceiling_jpeg());
+    let (plain, _) = png("docx", &input, "huge.png", &[]);
     assert_eq!(plain.status.code(), Some(0), "{plain:?}");
     let found = left_out(&plain);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("page 1: picture "), "{}", found[0]);
     assert!(found[0].contains("64 megapixels"), "{}", found[0]);
-    let (strict, out) = png(&["--strict"]);
+    let (strict, out) = png("docx", &input, "huge-strict.png", &["--strict"]);
     assert_eq!(strict.status.code(), Some(3), "{strict:?}");
     assert!(out.exists());
+    let (pdf, _) = run(&["docx", "convert", "--strict"], &input, "huge.pdf");
+    assert_eq!(pdf.status.code(), Some(0), "{pdf:?}");
+    assert!(left_out(&pdf).is_empty(), "{:?}", left_out(&pdf));
 }
 
 /// `render --contact-sheet` and `render --changed-from`, with `--json --strict`,

@@ -22,11 +22,146 @@ pub(crate) struct DecodedImage {
 /// above it is drawn averaged down to the size it is shown at.
 pub const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
 
-/// The most pixels of a JPEG decoded for a raster page (RGB, three bytes
-/// each, 192 MiB): above it the raster render leaves the JPEG out (a listed
-/// limitation). A PDF carries a JPEG as it is, decodes nothing and has no
-/// such limit.
+/// The most pixels of a JPEG a raster page decodes at full size (RGB, three
+/// bytes each, 192 MiB). Above it the JPEG is decoded at a reduced scale
+/// (see [`ScaledJpeg`]). A PDF carries a JPEG as it is and decodes nothing.
 pub const MAX_JPEG_PIXELS: u64 = 64 * 1024 * 1024;
+
+/// The most bytes the reduced decode of a large JPEG may hold: the RGB bytes of
+/// the scaled image. At 1/8 scale this is a JPEG up to about 1.4 gigapixels.
+pub const MAX_JPEG_SCALED_BYTES: u64 = MAX_DECODED_BYTES as u64;
+
+/// The most bytes of DCT coefficients a progressive JPEG is allowed to hold
+/// while it is decoded (the decoder keeps them all, two bytes a sample; the
+/// estimate is the worst case, no chroma subsampling).
+pub const MAX_JPEG_PROGRESSIVE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The limits of the reduced JPEG decode (a crate-private test hook lowers
+/// them so that a small JPEG takes the large path).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct JpegLimits {
+    pub full_pixels: u64,
+    pub scaled_bytes: u64,
+    pub progressive_bytes: u64,
+}
+
+impl JpegLimits {
+    pub(crate) const DEFAULT: Self = Self {
+        full_pixels: MAX_JPEG_PIXELS,
+        scaled_bytes: MAX_JPEG_SCALED_BYTES,
+        progressive_bytes: MAX_JPEG_PROGRESSIVE_BYTES,
+    };
+}
+
+/// How a JPEG over the full-decode limit is decoded: the IDCT is scaled to
+/// `eighths / 8` of the stored size (1/8, 1/4, 1/2, 1), so the decoder only
+/// ever holds `width` x `height` samples a channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ScaledJpeg {
+    /// The IDCT size: 1, 2, 4 or 8 (8 is the full size).
+    pub eighths: u8,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The reduced decode of a JPEG of `width` x `height` with `components`
+/// channels: the most reduced scale that still gives at least the `target`
+/// pixels on both axes, made more reduced if the result would not fit the
+/// ceiling. `None` when the JPEG is not decodable within the limits (a
+/// four-channel JPEG, a progressive one whose coefficients exceed the
+/// ceiling, or one whose 1/8 scale still exceeds it).
+pub(crate) fn plan_scaled_jpeg(
+    (width, height): (u32, u32),
+    components: u8,
+    progressive: bool,
+    target: ImageTarget,
+    limits: JpegLimits,
+) -> Option<ScaledJpeg> {
+    if components != 1 && components != 3 {
+        return None;
+    }
+    if progressive
+        && u64::from(width) * u64::from(height) * u64::from(components) * 2
+            > limits.progressive_bytes
+    {
+        return None;
+    }
+    let scaled =
+        |len: u32, eighths: u32| ((u64::from(len) * u64::from(eighths) - 1) / 8 + 1) as u32;
+    let covers = |eighths: u32| {
+        scaled(width, eighths) >= target.width_px && scaled(height, eighths) >= target.height_px
+    };
+    let fits = |eighths: u32| {
+        u64::from(scaled(width, eighths)) * u64::from(scaled(height, eighths)) * 3
+            <= limits.scaled_bytes
+    };
+    let mut chosen = [1u32, 2, 4, 8]
+        .into_iter()
+        .find(|&eighths| covers(eighths))
+        .unwrap_or(8);
+    while !fits(chosen) {
+        chosen = match chosen {
+            8 => 4,
+            4 => 2,
+            2 => 1,
+            _ => return None,
+        };
+    }
+    Some(ScaledJpeg {
+        eighths: chosen as u8,
+        width: scaled(width, chosen),
+        height: scaled(height, chosen),
+    })
+}
+
+/// The reduced-decode plan of JPEG bytes over `limits.full_pixels`, read from
+/// the headers alone.
+pub(crate) fn plan_scaled_jpeg_bytes(
+    data: &[u8],
+    target: ImageTarget,
+    limits: JpegLimits,
+) -> Option<ScaledJpeg> {
+    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(data));
+    decoder.read_info().ok()?;
+    let info = decoder.info()?;
+    let components = match info.pixel_format {
+        jpeg_decoder::PixelFormat::L8 => 1,
+        jpeg_decoder::PixelFormat::RGB24 => 3,
+        _ => return None,
+    };
+    plan_scaled_jpeg(
+        (u32::from(info.width), u32::from(info.height)),
+        components,
+        info.coding_process == jpeg_decoder::CodingProcess::DctProgressive,
+        target,
+        limits,
+    )
+}
+
+/// Decodes a JPEG at the reduced scale of `plan` into packed RGB.
+pub(crate) fn decode_scaled_jpeg(data: &[u8], plan: ScaledJpeg) -> Option<Vec<u8>> {
+    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(data));
+    decoder.read_info().ok()?;
+    // `scale` picks the first scale that reaches the request on one axis:
+    // asking for the plan's own size gives the plan's scale.
+    let size = decoder
+        .scale(
+            u16::try_from(plan.width).ok()?,
+            u16::try_from(plan.height).ok()?,
+        )
+        .ok()?;
+    if (u32::from(size.0), u32::from(size.1)) != (plan.width, plan.height) {
+        return None;
+    }
+    let pixels = decoder.decode().ok()?;
+    match decoder.info()?.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => Some(pixels),
+        jpeg_decoder::PixelFormat::L8 => {
+            Some(pixels.iter().flat_map(|&gray| [gray, gray, gray]).collect())
+        }
+        _ => None,
+    }
+}
 
 /// Why image bytes no decoder here draws are left out: the format named when
 /// it is one that is known.
@@ -1960,8 +2095,8 @@ pub fn undrawn_image_diagnostics_named(
 }
 
 /// The notes for what a raster render (PNG, JPEG, TIFF) of `pages` leaves out
-/// that a PDF draws: a JPEG over [`MAX_JPEG_PIXELS`], which the raster decoder
-/// cannot read. Each picture is named once a page, as
+/// that a PDF draws: a JPEG over [`MAX_JPEG_PIXELS`] that even the reduced
+/// decode cannot hold (see [`plan_scaled_jpeg`]). Each picture is named once a page, as
 /// `page 2: picture left out of the render: ...`.
 pub fn raster_left_out_diagnostics(
     layout: &oxoffice_layout::LayoutResult,
@@ -1977,15 +2112,24 @@ pub fn raster_left_out_diagnostics(
             if named.contains(media_id) || ImageFormat::sniff(data) != Some(ImageFormat::Jpeg) {
                 return;
             }
+            let limits = JpegLimits::DEFAULT;
             let over = oxoffice_media::probe(data).is_some_and(|info| {
-                u64::from(info.width_px) * u64::from(info.height_px) > MAX_JPEG_PIXELS
-            });
+                u64::from(info.width_px) * u64::from(info.height_px) > limits.full_pixels
+            }) && plan_scaled_jpeg_bytes(
+                data,
+                ImageTarget {
+                    width_px: 1,
+                    height_px: 1,
+                },
+                limits,
+            )
+            .is_none();
             if over {
                 named.push(*media_id);
                 diagnostics.push(
                     oxoffice_layout::Diagnostic::left_out(
                         "picture",
-                        "is a JPEG over 64 megapixels, which an image render does not draw (a PDF does)",
+                        "is a JPEG over 64 megapixels too large for an image render to decode even at 1/8 scale (a PDF draws it)",
                     )
                     .at(&format!("page {}", page.page_number)),
                 );
