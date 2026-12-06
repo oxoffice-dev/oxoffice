@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Word oracle v2: two paragraphs moved to the end of the body, resolved one at a time.
+"""Word oracles v2 and v3: paragraphs moved to the end of the body, resolved one move at a time.
 
 Stdlib only. Usage:
 
-    python3 oracle.py build OUTDIR   # write the three files and print what to do in Word
+    python3 oracle.py build OUTDIR   # write the files and print what to do in Word (v3)
     python3 oracle.py show FILE.docx # print the body XML of a file, for the record
 
 The edit: Alpha, Xray, Bravo, Yankee -> Xray, Yankee, Alpha, Bravo (Alpha and
@@ -24,6 +24,21 @@ what does accepting or rejecting one move's destination alone, then all the
 other changes, give? Results: RESULTS.md beside this script. The run also
 had PR #930's redliner shapes (branch.docx, branch-table.docx), dropped
 with that PR; RESULTS.md keeps what Word gave for them.
+
+v3 shows Word the shapes PR #932's compare writes and v2 did not cover,
+each file's word/document.xml byte for byte what that branch's compare
+writes with the same author and timestamp (the tests check it):
+
+- single.docx: Alpha, Xray, Yankee -> Xray, Yankee, Alpha. One named move,
+  Yankee's mark a plain insertion, Alpha's destination the body's last
+  paragraph, its untracked mark held by the move's range.
+- block.docx: Alpha, Bravo, Xray, Yankee -> Xray, Yankee, Alpha, Bravo. One
+  named move of two paragraphs, its moveTo range holding the last mark.
+- block-and-move.docx: Alpha, Whiskey, Xray, Bravo, Charlie, Yankee, Zulu ->
+  Whiskey, Xray, Yankee, Zulu, Alpha, Bravo, Charlie. Alpha moved alone and
+  the block Bravo, Charlie moved after it: two named moves.
+
+v3 also resolves each move on its source (moved-from) side.
 """
 
 import re
@@ -61,12 +76,26 @@ def paragraph(text):
     return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
 
 
-ORIGINAL = (
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-    f'<w:document xmlns:w="{W}"><w:body>'
-    + "".join(paragraph(text) for text in ["Alpha", "Xray", "Bravo", "Yankee"])
-    + f"{SECTION}</w:body></w:document>"
-)
+def document(texts):
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W}"><w:body>'
+        + "".join(paragraph(text) for text in texts)
+        + f"{SECTION}</w:body></w:document>"
+    )
+
+
+# The compare inputs: each redline is the comparison of its original with
+# its edited version.
+INPUTS = {
+    "compared": (["Alpha", "Xray", "Bravo", "Yankee"], ["Xray", "Yankee", "Alpha", "Bravo"]),
+    "single": (["Alpha", "Xray", "Yankee"], ["Xray", "Yankee", "Alpha"]),
+    "block": (["Alpha", "Bravo", "Xray", "Yankee"], ["Xray", "Yankee", "Alpha", "Bravo"]),
+    "block-and-move": (
+        ["Alpha", "Whiskey", "Xray", "Bravo", "Charlie", "Yankee", "Zulu"],
+        ["Whiskey", "Xray", "Yankee", "Zulu", "Alpha", "Bravo", "Charlie"],
+    ),
+}
 
 REDLINES = {
     "compared": (
@@ -134,15 +163,160 @@ REDLINES = {
         'r w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" '
         'w:gutter="0"/></w:sectPr></w:body></w:document>'
     ),
+    "single": (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas'
+        '.openxmlformats.org/wordprocessingml/2006/main" xmlns:w16du="http://schemas.microsoft.com/'
+        'office/word/2023/wordml/word16du" xmlns:mc="http://schemas.openxmlformats.org/markup-compa'
+        'tibility/2006" mc:Ignorable="w16du"><w:body><w:p><w:pPr><w:rPr><w:moveFrom w:id="0" w:auth'
+        'or="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr></'
+        'w:pPr><w:moveFromRangeStart w:id="2" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w:nam'
+        'e="move2"/><w:moveFrom w:id="4" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:date'
+        'Utc="2026-12-06T09:00:00Z"><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeE'
+        'nd w:id="2"/><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:ins w:id="1" w:aut'
+        'hor="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr><'
+        '/w:pPr><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:moveToRangeStart w:id="3" w:author="Oracl'
+        'e" w:date="2026-12-06T09:00:00Z" w:name="move2"/><w:moveTo w:id="5" w:author="Oracle" w:da'
+        'te="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"><w:r><w:t>Alpha</w:t></w:r>'
+        '</w:moveTo></w:p><w:moveToRangeEnd w:id="3"/><w:sectPr xmlns:w="http://schemas.openxmlform'
+        'ats.org/wordprocessingml/2006/main"><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440"'
+        ' w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        '</w:sectPr></w:body></w:document>'
+    ),
+    "block": (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas'
+        '.openxmlformats.org/wordprocessingml/2006/main" xmlns:w16du="http://schemas.microsoft.com/'
+        'office/word/2023/wordml/word16du" xmlns:mc="http://schemas.openxmlformats.org/markup-compa'
+        'tibility/2006" mc:Ignorable="w16du"><w:body><w:p><w:pPr><w:rPr><w:moveFrom w:id="0" w:auth'
+        'or="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr></'
+        'w:pPr><w:moveFromRangeStart w:id="3" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w:nam'
+        'e="move3"/><w:moveFrom w:id="5" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:date'
+        'Utc="2026-12-06T09:00:00Z"><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:p><w:pPr><w:rP'
+        'r><w:moveFrom w:id="6" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026'
+        '-12-06T09:00:00Z"/></w:rPr></w:pPr><w:moveFrom w:id="7" w:author="Oracle" w:date="2026-12-'
+        '06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"><w:r><w:t>Bravo</w:t></w:r></w:moveFrom'
+        '></w:p><w:moveFromRangeEnd w:id="3"/><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:r'
+        'Pr><w:ins w:id="2" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-'
+        '06T09:00:00Z"/></w:rPr></w:pPr><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:mov'
+        'eTo w:id="8" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:'
+        '00:00Z"/></w:rPr></w:pPr><w:moveToRangeStart w:id="4" w:author="Oracle" w:date="2026-12-06'
+        'T09:00:00Z" w:name="move3"/><w:moveTo w:id="9" w:author="Oracle" w:date="2026-12-06T09:00:'
+        '00Z" w16du:dateUtc="2026-12-06T09:00:00Z"><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:p'
+        '><w:moveTo w:id="10" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-1'
+        '2-06T09:00:00Z"><w:r><w:t>Bravo</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="4"/><w'
+        ':sectPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pgSz w:w'
+        '="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w'
+        ':header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>'
+    ),
+    "block-and-move": (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas'
+        '.openxmlformats.org/wordprocessingml/2006/main" xmlns:w16du="http://schemas.microsoft.com/'
+        'office/word/2023/wordml/word16du" xmlns:mc="http://schemas.openxmlformats.org/markup-compa'
+        'tibility/2006" mc:Ignorable="w16du"><w:body><w:p><w:pPr><w:rPr><w:moveFrom w:id="0" w:auth'
+        'or="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr></'
+        'w:pPr><w:moveFromRangeStart w:id="4" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w:nam'
+        'e="move4"/><w:moveFrom w:id="6" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:date'
+        'Utc="2026-12-06T09:00:00Z"><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeE'
+        'nd w:id="4"/><w:p><w:r><w:t>Whiskey</w:t></w:r></w:p><w:p><w:r><w:t>Xray</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:rPr><w:moveFrom w:id="1" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w1'
+        '6du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr></w:pPr><w:moveFromRangeStart w:id="9" w:autho'
+        'r="Oracle" w:date="2026-12-06T09:00:00Z" w:name="move9"/><w:moveFrom w:id="11" w:author="O'
+        'racle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"><w:r><w:t>Bravo<'
+        '/w:t></w:r></w:moveFrom></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="12" w:author="Oracle" w'
+        ':date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr></w:pPr><w:move'
+        'From w:id="13" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T0'
+        '9:00:00Z"><w:r><w:t>Charlie</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="9"/><w'
+        ':p><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:ins w:id="3" w:author="Oracle" '
+        'w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr></w:pPr><w:r><'
+        'w:t>Zulu</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="7" w:author="Oracle" w:date="'
+        '2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"/></w:rPr></w:pPr><w:moveToRange'
+        'Start w:id="5" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w:name="move4"/><w:moveTo w'
+        ':id="8" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00'
+        'Z"><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="5"/><w:p><w:pPr><w:'
+        'rPr><w:moveTo w:id="14" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:dateUtc="202'
+        '6-12-06T09:00:00Z"/></w:rPr></w:pPr><w:moveToRangeStart w:id="10" w:author="Oracle" w:date'
+        '="2026-12-06T09:00:00Z" w:name="move9"/><w:moveTo w:id="15" w:author="Oracle" w:date="2026'
+        '-12-06T09:00:00Z" w16du:dateUtc="2026-12-06T09:00:00Z"><w:r><w:t>Bravo</w:t></w:r></w:move'
+        'To></w:p><w:p><w:moveTo w:id="16" w:author="Oracle" w:date="2026-12-06T09:00:00Z" w16du:da'
+        'teUtc="2026-12-06T09:00:00Z"><w:r><w:t>Charlie</w:t></w:r></w:moveTo></w:p><w:moveToRangeE'
+        'nd w:id="10"/><w:sectPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/m'
+        'ain"><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440"'
+        ' w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:documen'
+        't>'
+    ),
 }
 
 INSTRUCTIONS = """\
+Word oracle v3: named moves at the end of the body ({outdir})
+
+Word for Mac, driven by AppleScript only (no keystrokes). The calls below are
+named as in the Word object model; use their AppleScript equivalents. Open
+each file fresh for each row and close it without saving: never save over
+the inputs. Files: single.docx, block.docx, block-and-move.docx (the
+*-original.docx and *-edited.docx files are the compare inputs, for
+reference; compared.docx and compared-table.docx were run in v2).
+
+How to record the paragraphs: every paragraph of the main story in order
+(Document.Paragraphs), its text without the paragraph mark; an empty
+paragraph as [].
+
+STEP 1, for each file: the revisions Word reads
+  Open the file. Record whether Word asks to repair it. Record
+  Document.Revisions.Count and, for each revision i, Revision.Type
+  (wdRevisionMovedFrom, wdRevisionMovedTo, wdRevisionInsert,
+  wdRevisionDelete, wdRevisionProperty...) and Revision.Range.Text.
+
+STEP 2, for each file and each move: eight rows
+  The moves: Alpha in single.docx; Alpha (the block Alpha, Bravo) in
+  block.docx; Alpha, then Bravo (the block Bravo, Charlie) in
+  block-and-move.docx. A move's "destination" is the revision whose Type is
+  wdRevisionMovedTo and whose Range.Text holds the move's first word, its
+  "source" the wdRevisionMovedFrom one (if Word reads no move there, the
+  wdRevisionInsert or wdRevisionDelete that holds it; say so).
+  For each row: open the file, call Revision.Accept or Revision.Reject on
+  that revision, record Revisions.Count and the paragraphs, then call
+  Document.Revisions.AcceptAll or RejectAll and record the paragraphs again.
+  Close without saving.
+     row  first call                  second call
+     1    Accept on the destination   RejectAll
+     2    Accept on the destination   AcceptAll
+     3    Reject on the destination   AcceptAll
+     4    Reject on the destination   RejectAll
+     5    Accept on the source        RejectAll
+     6    Accept on the source        AcceptAll
+     7    Reject on the source        AcceptAll
+     8    Reject on the source        RejectAll
+
+Right result after the second call (the document with only that move done or
+undone):
+  single.docx, Alpha
+     rows 1, 2, 5, 6: Xray, Yankee, Alpha
+     rows 3, 4, 7, 8: Alpha, Xray, Yankee
+  block.docx, Alpha
+     rows 1, 2, 5, 6: Xray, Yankee, Alpha, Bravo
+     rows 3, 4, 7, 8: Alpha, Bravo, Xray, Yankee
+  block-and-move.docx, Alpha
+     rows 1, 5: Whiskey, Xray, Bravo, Charlie, Yankee, Zulu, Alpha
+     rows 2, 6: Whiskey, Xray, Yankee, Zulu, Alpha, Bravo, Charlie
+     rows 3, 7: Alpha, Whiskey, Xray, Yankee, Zulu, Bravo, Charlie
+     rows 4, 8: Alpha, Whiskey, Xray, Bravo, Charlie, Yankee, Zulu
+  block-and-move.docx, Bravo
+     rows 1, 5: Alpha, Whiskey, Xray, Yankee, Zulu, Bravo, Charlie
+     rows 2, 6: Whiskey, Xray, Yankee, Zulu, Alpha, Bravo, Charlie
+     rows 3, 7: Whiskey, Xray, Bravo, Charlie, Yankee, Zulu, Alpha
+     rows 4, 8: Alpha, Whiskey, Xray, Bravo, Charlie, Yankee, Zulu
+
+Send back: for each file, step 1 (repair prompt, revision list) and the rows
+of step 2 (Revisions.Count after the first call, paragraphs after each
+call).
+"""
+
+V2_INSTRUCTIONS = """\
 Word oracle v2: moves at the end of the body ({outdir})
 
 Word for Mac, driven by AppleScript only (no keystrokes). The calls below are
 named as in the Word object model; use their AppleScript equivalents. Open
 each file fresh for each step and close it without saving: never save over
-the inputs. Files: compared.docx, compared-table.docx (original.docx is the
+the inputs. Files: compared.docx, compared-table.docx (compared-original.docx is the
 original, for reference).
 
 How to record the paragraphs: every paragraph of the main story in order
@@ -206,9 +380,11 @@ def write_docx(path, document):
 def build(outdir):
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    write_docx(outdir / "original.docx", ORIGINAL)
-    for name, document in REDLINES.items():
-        write_docx(outdir / f"{name}.docx", document)
+    for name, (original, edited) in INPUTS.items():
+        write_docx(outdir / f"{name}-original.docx", document(original))
+        write_docx(outdir / f"{name}-edited.docx", document(edited))
+    for name, redline in REDLINES.items():
+        write_docx(outdir / f"{name}.docx", redline)
     print(INSTRUCTIONS.format(outdir=outdir))
 
 
