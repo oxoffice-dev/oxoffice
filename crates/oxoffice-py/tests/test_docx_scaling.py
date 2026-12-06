@@ -868,7 +868,7 @@ READS = {"Document.verify_signatures", "Document.chart_legend", "Document.chart_
          "Document.count_text", "Document.select_text", "Document.section_range", "Document.outline",
          "Paragraph.find_text", "Document.pages_holding", "Document.changed_pages", "Document.contact_sheet",
          "Document.word_count", "Document.character_count", "Document.page_count", "Document.validate",
-         "Document.section", "Document.save", "Document.save_encrypted", "Document.image_data", "Document.pictures", "Document.part_names",
+         "Document.section", "Document.save", "Document.save_encrypted", "Document.remove_password", "Document.image_data", "Document.pictures", "Document.part_names",
          "Document.part_xml", "Document.legacy_form_fields", "Document.content_controls", "Document.layout",
          "Document.layout_page", "Document.page_of", "Document.find_content_index", "Document.find_content_indices",
          "Paragraph.equations",

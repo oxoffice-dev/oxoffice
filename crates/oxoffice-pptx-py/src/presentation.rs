@@ -207,7 +207,8 @@ impl PyPresentation {
             .and_then(Self::from_presentation_owned)
     }
 
-    /// Opens a password-protected presentation from the bytes of a file.
+    /// Opens a password-protected presentation from the bytes of a file. ``save`` writes the same password back, as
+    /// for ``open_encrypted``.
     #[staticmethod]
     fn from_encrypted_bytes(bytes: &[u8], password: &str, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| oxoffice_pptx::Presentation::from_encrypted_bytes(bytes, password))
@@ -294,13 +295,20 @@ impl PyPresentation {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
+    /// Whether ``save`` writes the file protected by a password: true for a file opened with a password
+    /// (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+    #[getter]
+    fn is_password_protected(&self) -> bool {
+        self.inner.is_password_protected()
+    }
+
     /// Makes the next ``save`` write a plain file: a presentation opened with a password is otherwise saved with the same
-    /// password. ``save_encrypted`` is unchanged.
+    /// password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
     fn remove_password(&mut self) {
         self.inner.remove_password();
     }
 
-    /// Saves to ``path`` protected by ``password``, as ``save`` does.
+    /// Saves to ``path`` protected by ``password``, as ``save`` does. Later ``save`` calls keep this password.
     #[pyo3(signature = (path, password, *, overwrite_source = false))]
     fn save_encrypted(
         &self,
@@ -328,7 +336,8 @@ impl PyPresentation {
             .map_err(|error| pptx_to_pyerr(py, error))
     }
 
-    /// The bytes of the saved file, for what ``save`` writes to a path.
+    /// The bytes of the presentation as a plain file, also for one opened with a password (``to_encrypted_bytes``
+    /// protects it); ``save`` writes a path.
     #[pyo3(name = "to_bytes")]
     fn serialize<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         self.inner

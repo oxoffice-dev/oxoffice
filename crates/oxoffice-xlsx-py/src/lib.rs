@@ -515,7 +515,8 @@ impl PyWorkbook {
         )
     }
 
-    /// Opens a password-protected workbook from the bytes of a file.
+    /// Opens a password-protected workbook from the bytes of a file. ``save`` writes the same password back, as for
+    /// ``open_encrypted``.
     #[staticmethod]
     fn from_encrypted_bytes(py: Python<'_>, data: &[u8], password: &str) -> PyResult<Self> {
         workbook(
@@ -1189,7 +1190,7 @@ impl PyWorkbook {
     /// error); Excel and Google Sheets calculate an edited workbook anyway.
     ///
     /// A workbook opened with a password (``open_encrypted``) is saved with the same password;
-    /// ``remove_password()`` first writes a plain file. ``save_encrypted`` writes one with a new password.
+    /// ``remove_password()`` first writes a plain file. ``save_encrypted`` protects the file with the password it is given, and later ``save`` calls keep that one.
     #[pyo3(signature = (path, *, overwrite_source = false, drop_cached_values = false))]
     fn save(
         &self,
@@ -1207,7 +1208,8 @@ impl PyWorkbook {
         warn_at_save(py, &self.inner)
     }
 
-    /// The bytes of the workbook as it stands.
+    /// The bytes of the workbook as it stands, always plain, also for one opened with a password
+    /// (``to_encrypted_bytes`` protects it).
     #[pyo3(signature = (*, drop_cached_values = false))]
     fn to_bytes<'py>(
         &self,
@@ -1225,13 +1227,20 @@ impl PyWorkbook {
         Ok(PyBytes::new(py, &bytes))
     }
 
+    /// Whether ``save`` writes the file protected by a password: true for a file opened with a password
+    /// (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+    #[getter]
+    fn is_password_protected(&self) -> bool {
+        self.inner.is_password_protected()
+    }
+
     /// Makes the next ``save`` write a plain file: a workbook opened with a password is otherwise saved with the same
-    /// password. ``save_encrypted`` is unchanged.
+    /// password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
     fn remove_password(&mut self) {
         self.inner.remove_password();
     }
 
-    /// Saves to ``path`` protected by ``password``, as ``save`` does.
+    /// Saves to ``path`` protected by ``password``, as ``save`` does. Later ``save`` calls keep this password.
     #[pyo3(signature = (path, password, *, overwrite_source = false, drop_cached_values = false))]
     fn save_encrypted(
         &self,

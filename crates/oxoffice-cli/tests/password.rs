@@ -353,3 +353,162 @@ fn a_password_variable_that_is_not_text_is_reported_as_such() {
     assert!(!output.status.success());
     assert!(stderr(&output).contains("OXOFFICE_PASSWORD environment variable is not valid UTF-8"));
 }
+
+fn is_protected(path: &str) -> bool {
+    fs::read(path)
+        .unwrap()
+        .starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+}
+
+#[test]
+fn fill_values_writes_a_protected_input_protected() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-fill-kept-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let dir_text = dir.to_str().unwrap().to_owned();
+    let form = format!("{}word/form.docx", corpus(""));
+    let env = [("OXOFFICE_PASSWORD", "secret")];
+    let locked = format!("{dir_text}/locked.docx");
+    let made = run(
+        &[
+            "docx",
+            "fill",
+            &form,
+            "--tag",
+            "date_of_incorporation=2015-01-02",
+            "--encrypt",
+            "-o",
+            &locked,
+        ],
+        &env,
+    );
+    assert!(made.status.success(), "{}", stderr(&made));
+    let values = format!("{dir_text}/values.json");
+    fs::write(&values, r#"{"date_of_incorporation": "2016-01-02"}"#).unwrap();
+    for (name, extra) in [
+        ("tag", ["--tag", "date_of_incorporation=2017-01-02"]),
+        ("values", ["--values", values.as_str()]),
+    ] {
+        let out = format!("{dir_text}/{name}.docx");
+        let filled = run(
+            &["docx", "fill", &locked, extra[0], extra[1], "-o", &out],
+            &env,
+        );
+        assert!(filled.status.success(), "{name}: {}", stderr(&filled));
+        assert!(
+            is_protected(&out),
+            "fill --{name} wrote a protected input plain"
+        );
+        let plain = format!("{dir_text}/{name}-plain.docx");
+        let filled = run(
+            &[
+                "docx",
+                "fill",
+                &locked,
+                extra[0],
+                extra[1],
+                "--decrypt",
+                "-o",
+                &plain,
+            ],
+            &env,
+        );
+        assert!(filled.status.success(), "{name}: {}", stderr(&filled));
+        assert!(
+            !is_protected(&plain),
+            "fill --{name} --decrypt wrote it protected"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_protected_output_takes_the_class_its_extension_names() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-class-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let dir_text = dir.to_str().unwrap().to_owned();
+    let env = [("OXOFFICE_PASSWORD", "secret")];
+    let corpus_dir = corpus("");
+
+    let locked = format!("{dir_text}/locked.docx");
+    let made = run(
+        &[
+            "docx",
+            "replace",
+            &format!("{corpus_dir}word/report.docx"),
+            "-p",
+            "Summary",
+            "-v",
+            "Overview",
+            "--encrypt",
+            "-o",
+            &locked,
+        ],
+        &env,
+    );
+    assert!(made.status.success(), "{}", stderr(&made));
+    for flag in [None, Some("--encrypt")] {
+        let template = format!("{dir_text}/out{}.dotx", flag.unwrap_or(""));
+        let mut args = vec![
+            "docx", "replace", &locked, "-p", "Overview", "-v", "Digest", "-o", &template,
+        ];
+        args.extend(flag);
+        let done = run(&args, &env);
+        assert!(done.status.success(), "{}", stderr(&done));
+        assert!(is_protected(&template));
+        let opened = oxoffice_docx::Document::open_encrypted(&template, "secret").unwrap();
+        assert_eq!(
+            opened.package_class().unwrap(),
+            oxoffice_docx::WordPackageClass::Template,
+            "{flag:?}"
+        );
+    }
+
+    let locked = format!("{dir_text}/locked.pptx");
+    let made = run(
+        &[
+            "pptx",
+            "replace",
+            &format!("{corpus_dir}powerpoint/deck.pptx"),
+            "-p",
+            "Highlights",
+            "-v",
+            "Overview",
+            "--encrypt",
+            "-o",
+            &locked,
+        ],
+        &env,
+    );
+    assert!(made.status.success(), "{}", stderr(&made));
+    for flag in [None, Some("--encrypt")] {
+        let show = format!("{dir_text}/out{}.ppsx", flag.unwrap_or(""));
+        let mut args = vec![
+            "pptx", "replace", &locked, "-p", "Overview", "-v", "Digest", "-o", &show,
+        ];
+        args.extend(flag);
+        let done = run(&args, &env);
+        assert!(done.status.success(), "{}", stderr(&done));
+        let opened = oxoffice_pptx::Presentation::open_encrypted(&show, "secret").unwrap();
+        assert_eq!(
+            opened.package_class().unwrap(),
+            oxoffice_pptx::PresentationPackageClass::Slideshow,
+            "{flag:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encrypt_and_decrypt_are_refused_on_a_command_that_writes_no_document() {
+    let source = format!("{}word/report.docx", corpus(""));
+    for flag in ["--encrypt", "--decrypt"] {
+        let refused = run(&["docx", "text", &source, flag], &[]);
+        assert_eq!(refused.status.code(), Some(2), "{flag}");
+        assert!(
+            stderr(&refused).contains(&format!("{flag} applies to a command that writes")),
+            "{flag}: {}",
+            stderr(&refused)
+        );
+        assert!(stdout(&refused).is_empty(), "{flag} ran the command");
+    }
+}

@@ -47,17 +47,18 @@ fn open_package(path: &Path) -> Result<oxoffice_opc::OpcPackage> {
     }
 }
 
-/// The bytes of `document` to write: password-protected when `--encrypt` is
-/// given, else saved for the class of `output` (or as opened when `None`).
+/// The bytes of `document` to write, saved for the class of `output` (or as
+/// opened when `None`): password-protected when `--encrypt` is given, or when
+/// it was opened with a password and `--decrypt` is not.
 fn output_bytes(document: &mut Document, output: Option<&Path>) -> Result<Vec<u8>> {
-    if let Some(password) = oxoffice_cli_support::output_password(document.is_password_protected())?
-    {
-        return Ok(document.to_encrypted_bytes(&password)?);
-    }
-    Ok(match output {
+    let plain = match output {
         Some(output) => document.to_bytes_for_path(output)?,
         None => document.to_bytes()?,
-    })
+    };
+    match oxoffice_cli_support::output_password(document.is_password_protected())? {
+        Some(password) => Ok(oxoffice_opc::OpcPackage::encrypt_bytes(&plain, &password)?),
+        None => Ok(plain),
+    }
 }
 
 pub struct ImageOptions<'a> {
@@ -3445,6 +3446,7 @@ pub fn fill_values(
     let bytes = candidate.to_bytes()?;
     // guard: allow, the same in-memory check
     let mut reopened = Document::from_bytes(&bytes)?;
+    reopened.keep_password_of(&candidate);
     if has_legacy && reopened.legacy_form_fields()? != expected_fields {
         return Err("form inventory did not survive final reopen".into());
     }

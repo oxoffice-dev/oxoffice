@@ -70,7 +70,9 @@ impl Workbook {
             Ok(()) => return Err(Error::NotPasswordProtected),
         }
         let package = OpcPackage::from_encrypted_reader(Cursor::new(bytes), password)?;
-        Self::from_package(package)
+        let mut workbook = Self::from_package(package)?;
+        workbook.source = Some(OpenedSource::from_password(password));
+        Ok(workbook)
     }
 
     /// The workbook a package holds, or the refusal its main content type

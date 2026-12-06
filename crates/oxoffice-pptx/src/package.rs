@@ -662,12 +662,7 @@ impl Presentation {
             "invalid presentation at path save boundary: {:?}",
             self.validate()
         );
-        let bytes = self.to_bytes_for_path(path.as_ref())?;
-        #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
-        let bytes = match self.source.as_ref().and_then(|source| source.password()) {
-            Some(password) => OpcPackage::encrypt_bytes(&bytes, password)?,
-            None => bytes,
-        };
+        let bytes = self.protect(self.to_bytes_for_path(path.as_ref())?)?;
         write_atomic_file(
             path.as_ref(),
             &bytes,
@@ -678,6 +673,16 @@ impl Presentation {
         .map_err(OpcError::from)?;
         self.record_save(path.as_ref(), &bytes);
         Ok(())
+    }
+
+    /// `plain` as the file a save writes: protected with the password the
+    /// presentation keeps, if it keeps one.
+    fn protect(&self, plain: Vec<u8>) -> Result<Vec<u8>> {
+        #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
+        if let Some(password) = self.source.as_ref().and_then(|source| source.password()) {
+            return Ok(OpcPackage::encrypt_bytes(&plain, &password)?);
+        }
+        Ok(plain)
     }
 
     /// Refuses a save to `path` that replaces the source, unless
@@ -709,6 +714,9 @@ impl Presentation {
 
     /// Saves a password-protected presentation through an atomic path publication.
     ///
+    /// `password` is the one later [`Presentation::save`] calls keep, as a
+    /// save with a new password does in PowerPoint.
+    ///
     /// A presentation opened from a file refuses to be saved over that file,
     /// as [`Presentation::save`] does;
     /// [`Presentation::save_encrypted_with_options`] replaces it.
@@ -737,6 +745,9 @@ impl Presentation {
         )
         .map_err(OpcError::from)?;
         self.record_save(path.as_ref(), &bytes);
+        if let Some(source) = &self.source {
+            source.set_password(password);
+        }
         Ok(())
     }
 
@@ -753,7 +764,7 @@ impl Presentation {
         path: P,
         class: PresentationPackageClass,
     ) -> Result<()> {
-        let bytes = self.to_bytes_as(class)?;
+        let bytes = self.protect(self.to_bytes_as(class)?)?;
         write_atomic_file(
             path.as_ref(),
             &bytes,

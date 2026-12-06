@@ -93,3 +93,46 @@ fn save_keeps_the_password_the_document_was_opened_with_until_it_is_removed() {
     assert!(fs::read(&plain).unwrap().starts_with(b"PK"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn a_document_opened_from_encrypted_bytes_is_saved_protected_and_a_new_password_replaces_it() {
+    use std::fs;
+    use std::path::Path;
+
+    use oxoffice_docx::{Document, WordPackageClass};
+
+    let dir = std::env::temp_dir().join(format!("oxoffice-docx-bytes-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/word/report.docx");
+    let bytes = Document::open(source)
+        .unwrap()
+        .to_encrypted_bytes("secret")
+        .unwrap();
+    let mut document = Document::from_encrypted_bytes(&bytes, "secret").unwrap();
+    assert!(document.is_password_protected());
+    let kept = dir.join("kept.docx");
+    document.save(&kept).unwrap();
+    assert!(Document::open_encrypted(&kept, "secret").is_ok());
+    // A class save keeps it too.
+    let template = dir.join("kept.dotx");
+    document
+        .save_as_package_class(&template, WordPackageClass::Template)
+        .unwrap();
+    assert!(
+        fs::read(&template)
+            .unwrap()
+            .starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+    );
+    assert!(Document::open_encrypted(&template, "secret").is_ok());
+    // The password of a save with a new one is the one later saves keep.
+    document
+        .save_encrypted(dir.join("fresh.docx"), "fresh")
+        .unwrap();
+    let later = dir.join("later.docx");
+    document.save(&later).unwrap();
+    assert!(Document::open_encrypted(&later, "fresh").is_ok());
+    assert!(Document::open_encrypted(&later, "secret").is_err());
+    let _ = fs::remove_dir_all(&dir);
+}

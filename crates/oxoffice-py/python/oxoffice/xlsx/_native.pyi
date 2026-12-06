@@ -91,7 +91,9 @@ class Workbook:
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Workbook:
-        """Opens a password-protected workbook from the bytes of a file."""
+        """Opens a password-protected workbook from the bytes of a file. ``save`` writes the same password back, as for
+        ``open_encrypted``.
+        """
 
     @property
     def sheets(self) -> tuple[Worksheet, ...]:
@@ -299,21 +301,29 @@ class Workbook:
         error); Excel and Google Sheets calculate an edited workbook anyway.
 
         A workbook opened with a password (``open_encrypted``) is saved with the same password;
-        ``remove_password()`` first writes a plain file. ``save_encrypted`` writes one with a new password.
+        ``remove_password()`` first writes a plain file. ``save_encrypted`` protects the file with the password it is given, and later ``save`` calls keep that one.
         """
 
     def to_bytes(self, *, drop_cached_values: bool = False) -> bytes:
-        """The bytes of the workbook as it stands."""
+        """The bytes of the workbook as it stands, always plain, also for one opened with a password
+        (``to_encrypted_bytes`` protects it).
+        """
+
+    @property
+    def is_password_protected(self) -> bool:
+        """Whether ``save`` writes the file protected by a password: true for a file opened with a password
+        (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+        """
 
     def remove_password(self) -> None:
         """Makes the next ``save`` write a plain file: a workbook opened with a password is otherwise saved with the same
-        password. ``save_encrypted`` is unchanged.
+        password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
         """
 
     def save_encrypted(
         self, path: _Path, password: str, *, overwrite_source: bool = False, drop_cached_values: bool = False
     ) -> None:
-        """Saves to ``path`` protected by ``password``, as ``save`` does."""
+        """Saves to ``path`` protected by ``password``, as ``save`` does. Later ``save`` calls keep this password."""
 
     def to_encrypted_bytes(self, password: str, *, drop_cached_values: bool = False) -> bytes:
         """The bytes of the workbook protected by ``password``."""

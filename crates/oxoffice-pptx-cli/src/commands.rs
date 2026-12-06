@@ -28,19 +28,18 @@ pub(crate) fn open_presentation<P: AsRef<Path>>(path: P) -> Result<Presentation>
     }
 }
 
-/// The bytes of `presentation` to write: password-protected when
-/// `--encrypt` is given, else saved for the class of `output` (or as opened
-/// when `None`).
+/// The bytes of `presentation` to write, saved for the class of `output` (or as
+/// opened when `None`): password-protected when `--encrypt` is given, or when
+/// it was opened with a password and `--decrypt` is not.
 fn output_bytes(presentation: &Presentation, output: Option<&Path>) -> Result<Vec<u8>> {
-    if let Some(password) =
-        oxoffice_cli_support::output_password(presentation.is_password_protected())?
-    {
-        return Ok(presentation.to_encrypted_bytes(&password)?);
-    }
-    Ok(match output {
+    let plain = match output {
         Some(output) => presentation.to_bytes_for_path(output)?,
         None => presentation.to_bytes()?,
-    })
+    };
+    match oxoffice_cli_support::output_password(presentation.is_password_protected())? {
+        Some(password) => Ok(oxoffice_opc::OpcPackage::encrypt_bytes(&plain, &password)?),
+        None => Ok(plain),
+    }
 }
 
 const MAX_RASTER_PIXELS: u64 = 8_000_000;

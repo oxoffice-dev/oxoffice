@@ -712,7 +712,9 @@ class Presentation:
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Presentation:
-        """Opens a password-protected presentation from the bytes of a file."""
+        """Opens a password-protected presentation from the bytes of a file. ``save`` writes the same password back, as
+        for ``open_encrypted``.
+        """
     def set_header_footer(self, slide_number: bool = True, footer: str | None = None, date: str | None = None, hide_on_title: bool = True, date_format: str = "datetime1", *, date_cache: str | None = None) -> None:
         """Sets the slide number, footer and date of every slide as PowerPoint's Header and Footer dialog does with Apply
         to All, on the masters and layouts too, so a slide added later gets them. ``footer`` is the footer text
@@ -825,18 +827,26 @@ class Presentation:
         ``.pptx`` becomes a presentation, and a ``.pdf`` raises ``ValueError`` (use ``to_pdf``).
         """
 
+    @property
+    def is_password_protected(self) -> bool:
+        """Whether ``save`` writes the file protected by a password: true for a file opened with a password
+        (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+        """
+
     def remove_password(self) -> None:
         """Makes the next ``save`` write a plain file: a presentation opened with a password is otherwise saved with the same
-        password. ``save_encrypted`` is unchanged.
+        password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
         """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
-        """Saves to ``path`` protected by ``password``, as ``save`` does."""
+        """Saves to ``path`` protected by ``password``, as ``save`` does. Later ``save`` calls keep this password."""
 
     def to_encrypted_bytes(self, password: str) -> bytes:
         """The bytes of the presentation protected by ``password``."""
     def to_bytes(self) -> bytes:
-        """The bytes of the saved file, for what ``save`` writes to a path."""
+        """The bytes of the presentation as a plain file, also for one opened with a password (``to_encrypted_bytes``
+        protects it); ``save`` writes a path.
+        """
     def to_pdf_with_diagnostics(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes, tuple[str, ...]]:
         """``to_pdf`` and the messages about what the render approximated or left out, as ``(pdf_bytes, messages)``."""
     def to_pdf(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes:

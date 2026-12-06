@@ -67,11 +67,11 @@ impl Presentation {
         password: &str,
         limits: PackageReadLimits,
     ) -> Result<Self> {
-        Self::from_read_package(OpcPackage::from_encrypted_reader_with_limits(
-            Cursor::new(bytes),
-            password,
-            limits,
-        )?)
+        let mut presentation = Self::from_read_package(
+            OpcPackage::from_encrypted_reader_with_limits(Cursor::new(bytes), password, limits)?,
+        )?;
+        presentation.source = Some(oxoffice_opc::OpenedSource::from_password(password));
+        Ok(presentation)
     }
 
     /// Opens a package read from bytes, keeping what it parsed for commits.

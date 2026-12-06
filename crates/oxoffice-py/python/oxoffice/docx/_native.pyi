@@ -2522,13 +2522,16 @@ class Document:
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Document:
         """Opens the password-protected document at ``path``. A wrong password raises ``PackageError``, as ``Document``,
-        ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is saved without a
-        password by ``save`` and ``to_bytes``: use ``save_encrypted`` to keep it protected.
+        ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is written without a
+        password by ``to_bytes``, which is always plain (``to_encrypted_bytes`` protects it); ``save`` writes the same
+        password back, until ``remove_password()``.
         """
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Document:
-        """Opens a password-protected document from the bytes of a file."""
+        """Opens a password-protected document from the bytes of a file. ``save`` writes the same password back, as for
+        ``open_encrypted``.
+        """
     @staticmethod
     def from_html(html: str, *, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[Document, tuple[HtmlDiagnostic, ...]]:
         """Static method: builds a new document from an HTML string and returns ``(document, diagnostics)``, each
@@ -2589,20 +2592,28 @@ class Document:
         path raises ``ValueError``: use ``to_pdf``. The file is replaced atomically and keeps its mode.
         """
 
+    @property
+    def is_password_protected(self) -> bool:
+        """Whether ``save`` writes the file protected by a password: true for a file opened with a password
+        (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+        """
+
     def remove_password(self) -> None:
         """Makes the next ``save`` write a plain file: a document opened with a password is otherwise saved with the same
-        password. ``save_encrypted`` is unchanged.
+        password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
         """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
         """Save to ``path`` protected by ``password``, refusing the file the document was opened from as ``save`` does
-        (``overwrite_source=True`` replaces it).
+        (``overwrite_source=True`` replaces it). Later ``save`` calls keep this password.
         """
 
     def to_encrypted_bytes(self, password: str) -> bytes:
         """The bytes of the document protected by ``password``."""
     def to_bytes(self) -> bytes:
-        """Serializes the document to the bytes of a ``.docx`` file; the document stays open and unchanged."""
+        """Serializes the document to the bytes of a ``.docx`` file, always plain, also for a document opened with a
+        password (``to_encrypted_bytes`` protects it); the document stays open and unchanged.
+        """
     def image_data(self, relationship_id: str) -> bytes | None:
         """Returns the bytes of the image stored under the relationship id ``relationship_id``
         (``Picture.relationship_id``), or ``None`` when there is no such image.

@@ -1715,14 +1715,14 @@ pub struct OpenedSource {
     digest: Mutex<[u8; 32]>,
     /// The password the file was opened with, which a save writes it back
     /// with unless the caller removes it.
-    password: Option<String>,
+    password: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for OpenedSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenedSource")
             .field("path", &self.path)
-            .field("password", &self.password.as_ref().map(|_| "<set>"))
+            .field("password", &self.password().map(|_| "<set>"))
             .finish_non_exhaustive()
     }
 }
@@ -1732,7 +1732,7 @@ impl Clone for OpenedSource {
         Self {
             path: self.path.clone(),
             digest: Mutex::new(self.digest()),
-            password: self.password.clone(),
+            password: Mutex::new(self.password()),
         }
     }
 }
@@ -1744,25 +1744,45 @@ impl OpenedSource {
         Some(Self {
             path: std::fs::canonicalize(path).ok()?,
             digest: Mutex::new(Sha256::digest(bytes).into()),
-            password: None,
+            password: Mutex::new(None),
         })
+    }
+
+    /// The source of a document opened from bytes with `password`: it names
+    /// no file, so no save is a save over it.
+    pub fn from_password(password: &str) -> Self {
+        Self {
+            path: PathBuf::new(),
+            digest: Mutex::new([0; 32]),
+            password: Mutex::new(Some(password.to_owned())),
+        }
     }
 
     /// This source, for a file opened with `password`.
     #[must_use]
-    pub fn with_password(mut self, password: &str) -> Self {
-        self.password = Some(password.to_owned());
+    pub fn with_password(self, password: &str) -> Self {
+        self.set_password(password);
         self
     }
 
-    /// The password the file was opened with, until [`Self::remove_password`].
-    pub fn password(&self) -> Option<&str> {
-        self.password.as_deref()
+    /// The password later saves write the file with: the one it was opened
+    /// with, or the last one a `save_encrypted` wrote, until
+    /// [`Self::remove_password`].
+    pub fn password(&self) -> Option<String> {
+        self.password
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Makes `password` the one later saves write the file with.
+    pub fn set_password(&self, password: &str) {
+        *self.password.lock().unwrap_or_else(PoisonError::into_inner) = Some(password.to_owned());
     }
 
     /// Forgets the password: a save then writes a plain file.
-    pub fn remove_password(&mut self) {
-        self.password = None;
+    pub fn remove_password(&self) {
+        *self.password.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The resolved path the document was opened from.

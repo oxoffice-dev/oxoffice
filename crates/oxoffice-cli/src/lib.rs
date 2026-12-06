@@ -187,14 +187,35 @@ pub fn command() -> clap::Command {
     command
 }
 
-/// Parse the arguments with [`command`].
-fn parse(args: Vec<OsString>) -> Cli {
+/// Parse the arguments with [`command`], and say whether the command
+/// written takes an output (`-o`): one that does writes a document or a
+/// workbook, the only kind `--encrypt` and `--decrypt` apply to.
+fn parse(args: Vec<OsString>) -> (Cli, bool) {
     let mut matches = command().get_matches_from(args);
-    Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit())
+    let takes_output = takes_output(&matches);
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+    (cli, takes_output)
+}
+
+/// Whether the command `matches` names has an output argument.
+fn takes_output(matches: &clap::ArgMatches) -> bool {
+    let mut command = command();
+    let mut matches = matches;
+    while let Some((name, sub)) = matches.subcommand() {
+        let Some(found) = command.find_subcommand(name).cloned() else {
+            return false;
+        };
+        command = found;
+        matches = sub;
+    }
+    command
+        .get_arguments()
+        .any(|arg| arg.get_id() == "output" || arg.get_long() == Some("output"))
 }
 
 fn run(args: Vec<OsString>) {
-    let cli = parse(args);
+    let (cli, takes_output) = parse(args);
+    let writes_nothing = |family: &Family| writes_nothing(family) || !takes_output;
     if cli.encrypt && writes_nothing(&cli.family) {
         clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
