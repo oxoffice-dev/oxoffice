@@ -290,10 +290,9 @@ enum Command {
     /// Replace literal presentation text while retaining run formatting
     ///
     /// Text in groups, tables and speaker notes is replaced too, and a match that spans several runs takes the
-    /// formatting of the first one. Without `--expect` every pair must match at least once, else the command fails
-    /// with `pair N: no replacements found` (N counts from 0); `--expect 0` allows none. With `--expect`, or
-    /// `expect` in a `--map` pair, nothing is written unless the count is exactly that. `--map` applies all the
-    /// pairs or none, and the error names the pair that failed.
+    /// formatting of the first one. Without `--expect` every pair must match at least once, else the command fails;
+    /// `--expect 0` allows none. With `--expect`, or `expect` in a `--map` pair, nothing is written unless the count is
+    /// exactly that. `--map` applies all the pairs or none, and the error names the pair that failed.
     ///
     /// Python: `Presentation.replace_all`, `Presentation.try_replace_text`.
     Replace {
@@ -345,7 +344,7 @@ enum Command {
     /// Python: `Presentation.render_slides`, `Presentation.render_all_slides`.
     Render {
         file: PathBuf,
-        /// Directory containing caller font files (.ttf/.otf/.ttc); a folder that does not exist is an error
+        /// Directory containing caller font files (.ttf/.otf/.ttc)
         #[arg(long)]
         font_dir: Option<PathBuf>,
         /// Use the embedded, caller and bundled fonts only, never a system
@@ -405,7 +404,7 @@ enum Command {
     /// Python: `Presentation.render_slide_to_png`.
     Thumbnail {
         file: PathBuf,
-        /// Directory containing caller font files (.ttf/.otf/.ttc); a folder that does not exist is an error
+        /// Directory containing caller font files (.ttf/.otf/.ttc)
         #[arg(long)]
         font_dir: Option<PathBuf>,
         /// Use the embedded, caller and bundled fonts only, never a system
@@ -538,7 +537,7 @@ enum SlideCommand {
     ///
     /// Speaker notes and comments come with the slides. A jump to a slide that was not imported is dropped and
     /// reported. Without `--keep-source-formatting` each copy takes the layout of the destination that has the name
-    /// of its source layout, and a missing name is an error.
+    /// of its source layout.
     ///
     /// Python: `SlideCollection.import_slides`.
     Import {

@@ -1355,8 +1355,10 @@ impl PyColorFormat {
         self.write_color(py, Some(color))
     }
 
-    /// The kind of colour, as an ``MSO_COLOR_TYPE`` member (``RGB``, ``SCHEME``, ``HSL``, ``PRESET``, ``SCRGB``, ``SYSTEM``), or ``None``
-    /// when there is no colour.
+    /// The kind of colour, as an ``MSO_COLOR_TYPE`` member: ``RGB``, ``SCHEME``, ``PRESET`` or ``SYSTEM``.
+    ///
+    /// ``None`` when there is no colour, and for an ``a:hslClr`` or ``a:scrgbClr`` colour, which oxoffice does not
+    /// model.
     #[getter(r#type)]
     fn color_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.color(py)?

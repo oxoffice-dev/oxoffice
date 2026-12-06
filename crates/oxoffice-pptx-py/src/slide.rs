@@ -1551,7 +1551,8 @@ impl PySlideCollection {
     ///
     /// Without ``layout`` the copy takes the layout of this deck with the name of its source layout, and
     /// ``PptxError`` (``no layout named``) when there is none. ``layout`` together with ``keep_source_formatting``
-    /// raises ``PptxError``. Both decks are read as they are in memory, unsaved edits included.
+    /// raises ``PptxError``, here and in ``import_slides``. Both decks are read as they are in memory, unsaved edits
+    /// included.
     #[pyo3(signature = (slide, layout=None, index=None, *, keep_source_formatting=false))]
     fn import_slide(
         &self,
@@ -1579,9 +1580,10 @@ impl PySlideCollection {
     /// Imports one slide and returns every dropped-jump diagnostic. With keep_source_formatting, notes text in East
     /// Asian or complex scripts takes this deck's script fonts where the source theme leaves them automatic.
     ///
-    /// The diagnostics name each jump to a slide that was not imported, which is dropped, and each embedded font left
-    /// out because this deck does not embed fonts. Otherwise the fonts of the imported text come with it and
-    /// ``embed_true_type_fonts`` is turned on.
+    /// The diagnostics name each jump to a slide that was not imported, which is dropped. When the source embeds
+    /// fonts and this deck declines (``embed_true_type_fonts`` is ``False``, or unset on a deck that holds faces),
+    /// each face of the imported text is left out and named too. Otherwise those faces come with the slide, and
+    /// ``embed_true_type_fonts`` is turned on when one is copied.
     #[pyo3(signature = (slide, layout=None, index=None, *, keep_source_formatting=false))]
     fn import_slide_with_diagnostics(
         &self,
@@ -1616,9 +1618,8 @@ impl PySlideCollection {
     /// the new ``Slide`` objects and one message for each jump that could not be kept.
     ///
     /// A jump between two imported slides is kept. ``keep_sections=True`` brings the sections of the source and puts
-    /// the slides this deck already has in a section named ``Default Section``. ``layout`` together with
-    /// ``keep_source_formatting`` raises ``PptxError``, and the diagnostics also name an embedded font left out
-    /// because this deck does not embed fonts.
+    /// the slides this deck already has in a section named ``Default Section``. The diagnostics also name the embedded
+    /// fonts left out, as in ``import_slide_with_diagnostics``.
     #[allow(clippy::too_many_arguments)]
     fn import_slides(
         &self,

@@ -678,6 +678,8 @@ class Presentation:
     def save_subset_fonts(self) -> bool | None:
         """Whether PowerPoint embeds only the characters used (``saveSubsetFonts``); ``None`` when the file does not say.
         Assign ``True``, ``False`` or ``None``.
+
+        ``True`` on a new deck.
         """
     @save_subset_fonts.setter
     def save_subset_fonts(self, value: bool | None) -> None: ...
@@ -764,25 +766,28 @@ class Presentation:
     def to_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str:
         """Returns semantic html text. Use export_html for diagnostics and assets.
 
-        One section per slide, in outline order, with the text escaped and spaces kept as they are. ``save_html``
-        writes the images next to ``path`` and raises ``PptxError`` if a file it would write already exists.
+        One section per slide, in outline order, with the text escaped and spaces kept as they are.
         """
     def export_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport:
         """Returns detached semantic text, image assets, and diagnostics."""
     def save_html(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]:
-        """Atomically saves semantic text and adjacent assets, returning diagnostics."""
+        """Atomically saves semantic text and adjacent assets, returning diagnostics.
+
+        The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
+        """
     def to_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str:
         """Returns semantic markdown text. Use export_markdown for diagnostics and assets.
 
         One section per slide, in outline order. Each space of a run of spaces is written as ``&#32;``, the characters
         Markdown and HTML read as markup are escaped, and bold and italic runs become ``<strong>`` and ``<em>``.
-        ``save_markdown`` writes the images next to ``path`` and raises ``PptxError`` if a file it would write
-        already exists.
         """
     def export_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport:
         """Returns detached semantic text, image assets, and diagnostics."""
     def save_markdown(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]:
-        """Atomically saves semantic text and adjacent assets, returning diagnostics."""
+        """Atomically saves semantic text and adjacent assets, returning diagnostics.
+
+        The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
+        """
     def to_odp(self) -> tuple[bytes, list[tuple[str, str]]]:
         """Serializes the deck as an OpenDocument presentation and returns the bytes with the ``(path, message)``
         diagnostics of what was left out.
@@ -1237,7 +1242,8 @@ class SlideCollection:
 
         Without ``layout`` the copy takes the layout of this deck with the name of its source layout, and
         ``PptxError`` (``no layout named``) when there is none. ``layout`` together with ``keep_source_formatting``
-        raises ``PptxError``. Both decks are read as they are in memory, unsaved edits included.
+        raises ``PptxError``, here and in ``import_slides``. Both decks are read as they are in memory, unsaved edits
+        included.
         """
     def import_slide_with_diagnostics(
         self, slide: Slide, layout: SlideLayout | None = None, index: int | None = None,
@@ -1246,9 +1252,10 @@ class SlideCollection:
         """Imports one slide and returns every dropped-jump diagnostic. With keep_source_formatting, notes text in East
         Asian or complex scripts takes this deck's script fonts where the source theme leaves them automatic.
 
-        The diagnostics name each jump to a slide that was not imported, which is dropped, and each embedded font left
-        out because this deck does not embed fonts. Otherwise the fonts of the imported text come with it and
-        ``embed_true_type_fonts`` is turned on.
+        The diagnostics name each jump to a slide that was not imported, which is dropped. When the source embeds
+        fonts and this deck declines (``embed_true_type_fonts`` is ``False``, or unset on a deck that holds faces),
+        each face of the imported text is left out and named too. Otherwise those faces come with the slide, and
+        ``embed_true_type_fonts`` is turned on when one is copied.
         """
     def import_slides(
         self, source: Presentation, indexes: _Sequence[int] | None = None,
@@ -1268,9 +1275,8 @@ class SlideCollection:
         the new ``Slide`` objects and one message for each jump that could not be kept.
 
         A jump between two imported slides is kept. ``keep_sections=True`` brings the sections of the source and puts
-        the slides this deck already has in a section named ``Default Section``. ``layout`` together with
-        ``keep_source_formatting`` raises ``PptxError``, and the diagnostics also name an embedded font left out
-        because this deck does not embed fonts.
+        the slides this deck already has in a section named ``Default Section``. The diagnostics also name the embedded
+        fonts left out, as in ``import_slide_with_diagnostics``.
         """
     def remove(self, slide: Slide) -> None:
         """Removes one slide of this presentation with its notes and owned media."""
@@ -1686,7 +1692,8 @@ class PlaceholderCollection:
     """The placeholders of a slide, layout or master, in order.
 
     ``placeholders[idx]`` takes the ``idx`` of the placeholder (``placeholder_format.idx``), not its position, and
-    raises ``IndexError`` when none has it. Iteration goes in ``idx`` order.
+    raises ``IndexError`` when none has it. Iteration on a slide goes in ``idx`` order; on a layout or a master, in
+    document order.
     """
 
     def __new__(cls, *, _private: _Never) -> PlaceholderCollection: ...
@@ -1905,8 +1912,10 @@ class ColorFormat:
     def rgb(self, value: _RGBColor | tuple[int, int, int] | str | None) -> None: ...
     @property
     def type(self) -> _MSO_COLOR_TYPE | None:
-        """The kind of colour, as an ``MSO_COLOR_TYPE`` member (``RGB``, ``SCHEME``, ``HSL``, ``PRESET``, ``SCRGB``, ``SYSTEM``), or ``None``
-        when there is no colour.
+        """The kind of colour, as an ``MSO_COLOR_TYPE`` member: ``RGB``, ``SCHEME``, ``PRESET`` or ``SYSTEM``.
+
+        ``None`` when there is no colour, and for an ``a:hslClr`` or ``a:scrgbClr`` colour, which oxoffice does not
+        model.
         """
     @property
     def theme_color(self) -> _MSO_THEME_COLOR:

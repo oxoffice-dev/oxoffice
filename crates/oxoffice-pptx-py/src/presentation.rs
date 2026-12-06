@@ -937,8 +937,7 @@ impl PyPresentation {
 
     /// Returns semantic html text. Use export_html for diagnostics and assets.
     ///
-    /// One section per slide, in outline order, with the text escaped and spaces kept as they are. ``save_html``
-    /// writes the images next to ``path`` and raises ``PptxError`` if a file it would write already exists.
+    /// One section per slide, in outline order, with the text escaped and spaces kept as they are.
     #[pyo3(signature = (*, include_notes = false, skip_hidden = false, inline_images = true))]
     fn to_html(
         &self,
@@ -982,6 +981,8 @@ impl PyPresentation {
     }
 
     /// Atomically saves semantic text and adjacent assets, returning diagnostics.
+    ///
+    /// The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
     #[pyo3(signature = (path, *, include_notes = false, skip_hidden = false, inline_images = false))]
     fn save_html<'py>(
         &self,
@@ -1006,8 +1007,6 @@ impl PyPresentation {
     ///
     /// One section per slide, in outline order. Each space of a run of spaces is written as ``&#32;``, the characters
     /// Markdown and HTML read as markup are escaped, and bold and italic runs become ``<strong>`` and ``<em>``.
-    /// ``save_markdown`` writes the images next to ``path`` and raises ``PptxError`` if a file it would write
-    /// already exists.
     #[pyo3(signature = (*, include_notes = false, skip_hidden = false, inline_images = true))]
     fn to_markdown(
         &self,
@@ -1051,6 +1050,8 @@ impl PyPresentation {
     }
 
     /// Atomically saves semantic text and adjacent assets, returning diagnostics.
+    ///
+    /// The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
     #[pyo3(signature = (path, *, include_notes = false, skip_hidden = false, inline_images = false))]
     fn save_markdown<'py>(
         &self,
@@ -1738,6 +1739,8 @@ impl PyPresentation {
     }
     /// Whether PowerPoint embeds only the characters used (``saveSubsetFonts``); ``None`` when the file does not say.
     /// Assign ``True``, ``False`` or ``None``.
+    ///
+    /// ``True`` on a new deck.
     #[getter]
     fn save_subset_fonts(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.inner

@@ -2992,7 +2992,8 @@ impl PyShapeIterator {
 /// The placeholders of a slide, layout or master, in order.
 ///
 /// ``placeholders[idx]`` takes the ``idx`` of the placeholder (``placeholder_format.idx``), not its position, and
-/// raises ``IndexError`` when none has it. Iteration goes in ``idx`` order.
+/// raises ``IndexError`` when none has it. Iteration on a slide goes in ``idx`` order; on a layout or a master, in
+/// document order.
 #[pyclass(name = "PlaceholderCollection")]
 pub struct PyPlaceholderCollection {
     presentation: Py<PyPresentation>,
