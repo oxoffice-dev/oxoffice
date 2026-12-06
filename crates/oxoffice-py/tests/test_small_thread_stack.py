@@ -1,17 +1,18 @@
-"""The heavy calls of the three formats fit well inside the stack of CPython on Windows (about 2 MB a thread).
+"""The heavy calls of the three formats fit in a thread stack of 1 MiB (CPython on Windows gives about 2 MB).
 
-A stack overflow kills the whole process, so each format runs in a subprocess, on a thread given 1.5 MiB, and the
-test asserts the exit code is 0. A build without optimisation (the `scaling` profile) gives every by-value temporary
-of the facade type its own stack slot: with the document at 34 KB, `replace_all` needed about 2.1 MiB and overflowed
-on Windows; at 5.7 KB it needs about 0.85 MiB on macOS arm64. 1.5 MiB fails the first and leaves room for the larger
-frames of another platform. The documents are built here with oxoffice itself."""
+A stack overflow kills the whole process, so each format runs in a subprocess, on a thread given 1 MiB, and the test
+asserts the exit code is 0. A build without optimisation (the `scaling` profile) gives every by-value temporary of
+the facade type its own stack slot: with the document at 34 KB, `replace_all` on the guide's `report.docx` needed
+about 2.1 MiB and overflowed on Windows, and this test's docx case overflowed 1 MiB. At 5.7 KB the docx case needs
+about 570 KiB on macOS arm64, room for the larger frames of another platform. The documents are built here with
+oxoffice itself."""
 import subprocess
 import sys
 import textwrap
 
 import pytest
 
-STACK = 1536 * 1024
+STACK = 1024 * 1024
 
 # Each script builds its file on the main thread (the build is not what is measured), then runs the calls on a thread.
 SCRIPTS = {
@@ -82,7 +83,7 @@ print("finished")
 
 
 @pytest.mark.parametrize("kind", sorted(SCRIPTS))
-def test_open_edit_and_save_fit_in_a_one_mebibyte_thread_stack(kind, tmp_path):
+def test_open_edit_and_save_fit_in_a_small_thread_stack(kind, tmp_path):
     path = tmp_path / f"stack.{kind}"
     source = RUNNER.format(script=textwrap.dedent(SCRIPTS[kind]), stack=STACK)
     run = subprocess.run([sys.executable, "-c", source, str(path)], capture_output=True, text=True)
