@@ -471,8 +471,7 @@ impl<'a> XmlTree<'a> {
                     next_index += 1;
                     paragraphs.push(next);
                     if !self.paragraph_mark_removes(next, state)
-                        && !(self.last_mark_goes_with_move(element, next_index - 1, state)
-                            && self.chain_within_move(&paragraphs, state))
+                        && !self.last_mark_goes_with_move(element, next_index - 1, state)
                     {
                         break;
                     }
