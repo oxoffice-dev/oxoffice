@@ -283,7 +283,7 @@ installed ([spec](../specs/2026-12-06-agent-guide-in-the-tool.md)).
   docstring (`oxoffice <fmt> api`).
 - **Budget**: `start` with its shared sections at most 10 KiB, a section
   at most 4,500 bytes, `python` 20,000, `interop` 10,000, `recipes` 8,000,
-  `examples` 50,000 and `output` 18,000 bytes.
+  `examples` 50,000 and `output` 21,000 bytes.
 - **`recipes` and `examples`** are code that runs: tasks that take more than
   one call, and tested code one section per subject. Write a block as a
   `python` or `bash` fence and nothing else; a block may read what an
@@ -300,9 +300,12 @@ installed ([spec](../specs/2026-12-06-agent-guide-in-the-tool.md)).
 - **`output` is generated** by `python3 scripts/gen_guide_output.py` into
   `crates/oxoffice-<fmt>-cli/guide/output.md`, from the JSON each command
   prints on the fixtures. A new command with `--json` goes in its `TABLE`
-  (or in `SKIP`, with the reason); run the script after a change to a
-  command's JSON. `test_guide_output.py` fails until it is run
-  (`--check` says the first difference).
+  (or in `SKIP`, with the reason), with a setup step when its lists would
+  be empty and a `VARIANTS` run for a flag that changes the record; run the
+  script, with the Python of an environment built from this checkout
+  (`maturin develop`), after a change to a command's JSON.
+  `test_guide_output.py` fails until it is run (`--check` says the first
+  difference).
 - **Kept right by tests**: `crates/oxoffice-cli/tests/guide.rs` checks the
   budgets, that every `oxoffice ...` command and flag a page cites exists,
   that every `oxoffice <fmt> guide WORDS` it cites finds a section, and that

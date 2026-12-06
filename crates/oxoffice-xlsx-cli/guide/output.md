@@ -1,6 +1,6 @@
 # JSON output of oxoffice xlsx
 
-The keys and types each Excel command's `--json` prints, from a run on the sample files of this guide: a flat path (`items[].text`; `[]` is each element of a list), then its type. `{key}` stands for a key that is data (a story kind, a style), not a name of the record. `null` alone is a key that had no value in the run. `schema` is the version of the record. `oxoffice xlsx guide output cells` prints one command.
+The keys and types each Excel command's `--json` prints, from a run on the sample files of this guide: a flat path (`items[].text`; `[]` is each element of a list), then its type. `{key}` stands for a key that is data (a story kind, a style), not a name of the record. `null` alone is a key that had no value in the run, and `list (empty on the sample files)` a list whose items the run did not show. `schema` is the version of the record. `oxoffice xlsx guide output cells` prints one command.
 
 ## inspect
 
@@ -13,7 +13,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `app_properties.manager`: null
 - `app_properties.template`: null
 - `class`: string
-- `custom_properties`: list
+- `custom_properties`: list (empty on the sample files)
 - `date1904`: boolean
 - `file`: string
 - `metadata.category`: null
@@ -31,18 +31,18 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `metadata.subject`: null
 - `metadata.title`: string
 - `metadata.version`: null
-- `names`: list
+- `names`: list (empty on the sample files)
 - `recalculation_needed`: boolean
 - `schema`: integer
 - `sheets[].kind`: string
 - `sheets[].name`: string
-- `sheets[].objects.conditional_formats`: list
-- `sheets[].objects.hyperlinks`: list
-- `sheets[].objects.tables`: list
-- `sheets[].objects.validations`: list
+- `sheets[].objects.conditional_formats`: list (empty on the sample files)
+- `sheets[].objects.hyperlinks`: list (empty on the sample files)
+- `sheets[].objects.tables`: list (empty on the sample files)
+- `sheets[].objects.validations`: list (empty on the sample files)
 - `sheets[].page_setup.black_and_white`: boolean
 - `sheets[].page_setup.cell_comments`: string
-- `sheets[].page_setup.column_breaks`: list
+- `sheets[].page_setup.column_breaks`: list (empty on the sample files)
 - `sheets[].page_setup.copies`: integer
 - `sheets[].page_setup.draft`: boolean
 - `sheets[].page_setup.errors`: string
@@ -77,7 +77,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `sheets[].page_setup.paper_width`: null
 - `sheets[].page_setup.print_area`: null
 - `sheets[].page_setup.print_titles`: null
-- `sheets[].page_setup.row_breaks`: list
+- `sheets[].page_setup.row_breaks`: list (empty on the sample files)
 - `sheets[].page_setup.scale`: integer
 - `sheets[].page_setup.use_first_page_number`: boolean
 - `sheets[].page_setup.vertical_centered`: boolean
@@ -91,17 +91,29 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## names
 
-`oxoffice xlsx names budget.xlsx --json`
+`oxoffice xlsx edit budget.xlsx --map names.json -o mid.xlsx && oxoffice xlsx names mid.xlsx --json`
 
-- `names`: list
+- `names[].comment`: null
+- `names[].hidden`: boolean
+- `names[].name`: string
+- `names[].refers_to`: string
+- `names[].scope`: null
 - `schema`: integer
 
 ## tables
 
-`oxoffice xlsx tables budget.xlsx --json`
+`oxoffice xlsx edit budget.xlsx --map names.json -o mid.xlsx && oxoffice xlsx tables mid.xlsx --json`
 
 - `schema`: integer
-- `tables`: list
+- `tables[].columns[].formula`: null
+- `tables[].columns[].name`: string
+- `tables[].columns[].total`: null
+- `tables[].header_row`: boolean
+- `tables[].name`: string
+- `tables[].range`: string
+- `tables[].sheet`: string
+- `tables[].style`: string
+- `tables[].totals_row`: boolean
 
 ## text
 
@@ -120,7 +132,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `sheets[].comments[].date`: null
 - `sheets[].comments[].kind`: string
 - `sheets[].comments[].ref`: string
-- `sheets[].comments[].replies`: list
+- `sheets[].comments[].replies`: list (empty on the sample files)
 - `sheets[].comments[].resolved`: boolean
 - `sheets[].comments[].text`: string
 - `sheets[].kind`: string
@@ -133,15 +145,16 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 ## cells
 
 `oxoffice xlsx cells budget.xlsx A1:C5 --json`
+`oxoffice xlsx cells budget.xlsx A3:I6 --styled --json`
 
 - `cells[].array_range`: null
-- `cells[].formula`: null
+- `cells[].formula`: string | null
 - `cells[].formula_kind`: null
 - `cells[].hyperlink`: null
 - `cells[].number_format`: string
 - `cells[].ref`: string
 - `cells[].stale`: boolean
-- `cells[].stored_formula`: null
+- `cells[].stored_formula`: string | null
 - `cells[].style.alignment.horizontal`: string
 - `cells[].style.alignment.indent`: integer
 - `cells[].style.alignment.reading_order`: integer
@@ -223,7 +236,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `sheets[].comments[].date`: null
 - `sheets[].comments[].kind`: string
 - `sheets[].comments[].ref`: string
-- `sheets[].comments[].replies`: list
+- `sheets[].comments[].replies`: list (empty on the sample files)
 - `sheets[].comments[].resolved`: boolean
 - `sheets[].comments[].text`: string
 - `sheets[].name`: string
@@ -279,12 +292,16 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `sheets[].panes.rows`: integer
 - `sheets[].panes.top_left`: string
 - `sheets[].panes.type`: string
-- `sheets[].rows`: list
+- `sheets[].rows`: list (empty on the sample files)
 - `sheets[].sheet`: integer
 
 ## diff
 
-`oxoffice xlsx diff budget.xlsx mid.xlsx --json`
+`oxoffice xlsx set budget.xlsx C4 3 --sheet Budget -o mid.xlsx && oxoffice xlsx diff budget.xlsx mid.xlsx --json`
+`oxoffice xlsx merge budget.xlsx A20:B20 --sheet Budget -o mid.xlsx && oxoffice xlsx diff budget.xlsx mid.xlsx --json`
+`oxoffice xlsx comment budget.xlsx add A1 'Check this.' --author Ada -o mid.xlsx && oxoffice xlsx diff budget.xlsx mid.xlsx --json`
+`oxoffice xlsx sheet budget.xlsx add Summary -o mid.xlsx && oxoffice xlsx diff budget.xlsx mid.xlsx --json`
+`oxoffice xlsx insert-rows budget.xlsx 5:6 --sheet Budget -o mid.xlsx && oxoffice xlsx diff budget.xlsx mid.xlsx --json`
 
 - `cells[].kind`: string
 - `cells[].new`: number
@@ -292,11 +309,25 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `cells[].recalculated`: boolean
 - `cells[].ref`: string
 - `cells[].sheet`: string
-- `comments`: list
-- `merges`: list
-- `rows`: list
+- `comments[].author`: string
+- `comments[].date`: null
+- `comments[].kind`: string
+- `comments[].new`: string
+- `comments[].old`: null
+- `comments[].ref`: string
+- `comments[].sheet`: string
+- `merges[].kind`: string
+- `merges[].range`: string
+- `merges[].sheet`: string
+- `rows[].count`: integer
+- `rows[].first`: integer
+- `rows[].kind`: string
+- `rows[].sheet`: string
 - `schema`: integer
-- `sheets`: list
+- `sheets[].kind`: string
+- `sheets[].new`: null
+- `sheets[].old`: null
+- `sheets[].sheet`: string
 - `summary.cells`: integer
 - `summary.comments`: integer
 - `summary.merges`: integer
@@ -309,7 +340,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 `oxoffice xlsx convert budget.xlsx --to pdf -o out.pdf --json`
 
-- `diagnostics`: list
+- `diagnostics`: list (empty on the sample files)
 - `file`: string
 - `format`: string
 - `outputs[].bytes`: integer
@@ -321,7 +352,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 `oxoffice xlsx render budget.xlsx -o outdir --pages 1 --json`
 
-- `diagnostics`: list
+- `diagnostics`: list (empty on the sample files)
 - `dpi`: number
 - `file`: string
 - `format`: string
@@ -353,7 +384,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 `oxoffice xlsx merge budget.xlsx A20:B20 --sheet Budget -o out.xlsx --json`
 
 - `action`: string
-- `cleared`: list
+- `cleared`: list (empty on the sample files)
 - `merges`: list of string
 - `operation`: string
 - `output`: string
@@ -362,7 +393,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## unmerge
 
-`oxoffice xlsx unmerge mid.xlsx A20:B20 --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx merge budget.xlsx A20:B20 --sheet Budget -o mid.xlsx && oxoffice xlsx unmerge mid.xlsx A20:B20 --sheet Budget -o out.xlsx --json`
 
 - `action`: string
 - `operation`: string
@@ -374,6 +405,9 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 ## rows
 
 `oxoffice xlsx rows budget.xlsx 4:5 hide --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx rows budget.xlsx 4:5 autofit --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx rows budget.xlsx 4:5 height 30 --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx rows budget.xlsx 4:5 group --sheet Budget -o out.xlsx --json`
 
 - `action`: string
 - `operation`: string
@@ -381,10 +415,15 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `rows`: string
 - `schema`: integer
 - `sheet`: integer
+- `heights`: object
+- `reset`: list (empty on the sample files)
 
 ## columns
 
 `oxoffice xlsx columns budget.xlsx B:C hide --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx columns budget.xlsx B:C autofit --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx columns budget.xlsx B:C width 20 --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx columns budget.xlsx B:C group --sheet Budget -o out.xlsx --json`
 
 - `action`: string
 - `columns`: string
@@ -392,6 +431,9 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 - `output`: string
 - `schema`: integer
 - `sheet`: integer
+- `substituted`: list (empty on the sample files)
+- `widths.B`: number
+- `widths.C`: number
 
 ## outline
 
@@ -428,17 +470,17 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## filter show
 
-`oxoffice xlsx filter mid.xlsx show --sheet Budget --json`
+`oxoffice xlsx filter budget.xlsx set A3:I12 --sheet Budget -o mid.xlsx && oxoffice xlsx filter mid.xlsx show --sheet Budget --json`
 
-- `filter.columns`: list
-- `filter.hidden_rows`: list
+- `filter.columns`: list (empty on the sample files)
+- `filter.hidden_rows`: list (empty on the sample files)
 - `filter.range`: string
 - `schema`: integer
 - `sheet`: integer
 
 ## filter remove
 
-`oxoffice xlsx filter mid.xlsx remove --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx filter budget.xlsx set A3:I12 --sheet Budget -o mid.xlsx && oxoffice xlsx filter mid.xlsx remove --sheet Budget -o out.xlsx --json`
 
 - `action`: string
 - `hidden`: integer
@@ -450,7 +492,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## filter where
 
-`oxoffice xlsx filter mid.xlsx where D --gt 100 --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx filter budget.xlsx set A3:I12 --sheet Budget -o mid.xlsx && oxoffice xlsx filter mid.xlsx where D --gt 100 --sheet Budget -o out.xlsx --json`
 
 - `action`: string
 - `hidden`: integer
@@ -462,7 +504,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## filter clear
 
-`oxoffice xlsx filter mid.xlsx clear --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx filter budget.xlsx set A3:I12 --sheet Budget -o mid.xlsx && oxoffice xlsx filter mid.xlsx clear --sheet Budget -o out.xlsx --json`
 
 - `action`: string
 - `hidden`: integer
@@ -474,7 +516,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## filter reapply
 
-`oxoffice xlsx filter mid.xlsx reapply --sheet Budget -o out.xlsx --json`
+`oxoffice xlsx filter budget.xlsx set A3:I12 --sheet Budget -o mid.xlsx && oxoffice xlsx filter mid.xlsx reapply --sheet Budget -o out.xlsx --json`
 
 - `action`: string
 - `hidden`: integer
@@ -551,7 +593,7 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## sheet show
 
-`oxoffice xlsx sheet mid.xlsx show 'Q1 notes' -o out.xlsx --json`
+`oxoffice xlsx sheet budget.xlsx hide 'Q1 notes' -o mid.xlsx && oxoffice xlsx sheet mid.xlsx show 'Q1 notes' -o out.xlsx --json`
 
 - `action`: string
 - `name`: string
@@ -630,15 +672,19 @@ The keys and types each Excel command's `--json` prints, from a run on the sampl
 
 ## calc
 
-`oxoffice xlsx calc budget.xlsx --json`
+`oxoffice xlsx set budget.xlsx C4 3 --sheet Budget --no-calc -o mid.xlsx && oxoffice xlsx calc mid.xlsx --json`
 
 - `checked`: integer
 - `computed`: integer
-- `cycles`: list
-- `differences`: list
+- `cycles`: list (empty on the sample files)
+- `differences[].cached`: string
+- `differences[].cell`: string
+- `differences[].computed`: string
+- `differences[].formula`: string
+- `differences[].sheet`: string
 - `output`: null
 - `schema`: integer
-- `skipped`: list
+- `skipped`: list (empty on the sample files)
 
 ## import-csv
 

@@ -51,7 +51,9 @@ pub(crate) enum LayoutCommand {
     /// autofit (the height the cells need, from the render's measures).
     ///
     /// Python: `Worksheet.hide_rows`, `Worksheet.show_rows`, `Worksheet.group_rows`,
-    /// `Worksheet.collapse_rows`, `Worksheet.expand_rows`, `Worksheet.set_row_height`.
+    /// `Worksheet.ungroup_rows`, `Worksheet.collapse_rows`, `Worksheet.expand_rows`,
+    /// `Worksheet.set_outline_level`, `Worksheet.set_row_height`, `Worksheet.autofit_rows`,
+    /// `Worksheet.reset_row_height`.
     Rows {
         file: PathBuf,
         /// The rows, such as 3 or 3:5
@@ -77,7 +79,9 @@ pub(crate) enum LayoutCommand {
     /// fallback face, an estimate.
     ///
     /// Python: `Worksheet.hide_columns`, `Worksheet.show_columns`, `Worksheet.group_columns`,
-    /// `Worksheet.collapse_columns`, `Worksheet.expand_columns`, `Worksheet.set_column_width`.
+    /// `Worksheet.ungroup_columns`, `Worksheet.collapse_columns`,
+    /// `Worksheet.expand_columns`, `Worksheet.set_outline_level`, `Worksheet.set_column_width`,
+    /// `Worksheet.autofit_columns`, `Worksheet.reset_column_width`.
     Columns {
         file: PathBuf,
         /// The columns, such as B or B:D

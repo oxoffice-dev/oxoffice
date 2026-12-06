@@ -19,7 +19,7 @@ const PAGE_BUDGETS: [(&str, usize); 5] = [
     ("interop", 10_000),
     ("recipes", 8_000),
     ("examples", 50_000),
-    ("output", 18_000),
+    ("output", 21_000),
 ];
 /// What a page of the skills says that has no meaning here: their shell
 /// functions, their files and the release they were checked with.
@@ -468,8 +468,48 @@ fn the_tasks_page_lists_every_command_and_a_search_finds_its_section() {
             page.text
                 .starts_with(&format!("# Tasks with oxoffice {format}\n"))
         );
-        assert!(page.text.contains("\n## Examples\n"));
-        assert!(page.text.contains("\n## Recipes\n"));
+        // Every command is there, with the calls it declares.
+        let root = oxoffice_cli::command();
+        let mut found = Vec::new();
+        leaves(
+            subcommand(&root, format).expect("the format"),
+            format,
+            &mut found,
+        );
+        for (path, leaf) in found {
+            let line = page
+                .text
+                .lines()
+                .find(|l| l.contains(&format!("`oxoffice {path}`")))
+                .unwrap_or_else(|| panic!("{format}: no row for `oxoffice {path}` in tasks"));
+            for declared in oxoffice_cli_support::guide::python_paragraphs(leaf) {
+                assert!(
+                    line.contains(&declared),
+                    "{format} {path}: {line:?} lacks {declared:?}"
+                );
+            }
+        }
+        // Every section title of examples and recipes is listed under its heading.
+        for (page_name, heading) in [("examples", "Examples"), ("recipes", "Recipes")] {
+            let listed = page
+                .text
+                .split("\n## ")
+                .find_map(|s| s.strip_prefix(&format!("{heading}\n")))
+                .unwrap_or_else(|| panic!("{format}: no {heading} section in tasks"));
+            let source = pages(format)
+                .iter()
+                .find(|p| p.name == page_name)
+                .expect("the page");
+            let titles = guide::look_up(format, pages(format), &strings(&[source.name]));
+            assert!(!titles.units.is_empty());
+            for unit in &titles.units {
+                assert!(
+                    listed.contains(&format!("\n- {}\n", unit.title)),
+                    "{format}: tasks does not list the {page_name} section {:?}",
+                    unit.title
+                );
+            }
+        }
     }
     let text = stdout(&["docx", "guide", "tasks", "replace"]);
     assert!(text.starts_with("## replace: "), "{text}");

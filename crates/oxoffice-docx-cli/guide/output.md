@@ -1,13 +1,13 @@
 # JSON output of oxoffice docx
 
-The keys and types each Word command's `--json` prints, from a run on the sample files of this guide: a flat path (`items[].text`; `[]` is each element of a list), then its type. `{key}` stands for a key that is data (a story kind, a style), not a name of the record. `null` alone is a key that had no value in the run. `schema` is the version of the record. `oxoffice docx guide output text` prints one command.
+The keys and types each Word command's `--json` prints, from a run on the sample files of this guide: a flat path (`items[].text`; `[]` is each element of a list), then its type. `{key}` stands for a key that is data (a story kind, a style), not a name of the record. `null` alone is a key that had no value in the run, and `list (empty on the sample files)` a list whose items the run did not show. `schema` is the version of the record. `oxoffice docx guide output text` prints one command.
 
 ## verify-signatures
 
 `oxoffice docx verify-signatures report.docx --json`
 
 - `schema`: integer
-- `signatures`: list
+- `signatures`: list (empty on the sample files)
 - `status`: string
 
 ## font list
@@ -15,7 +15,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 `oxoffice docx font list report.docx --json`
 
 - `fonts[].alternate_name`: null
-- `fonts[].faces`: list
+- `fonts[].faces`: list (empty on the sample files)
 - `fonts[].family`: string
 - `fonts[].index`: integer
 - `fonts[].name`: string
@@ -35,7 +35,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## font remove
 
-`oxoffice docx font remove mid.docx --name Calibri -o out.docx --json`
+`oxoffice docx font embed report.docx --name Calibri --font Aileron-Regular.ttf --license-authorized --license-identity CC0-1.0 -o mid.docx && oxoffice docx font remove mid.docx --name Calibri -o out.docx --json`
 
 - `action`: string
 - `index`: null
@@ -100,6 +100,8 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 ## text
 
 `oxoffice docx text report.docx --json`
+`oxoffice docx text report.docx --outline --json`
+`oxoffice docx text report.docx --grep Riverton --json`
 
 - `paragraphs[].body_index`: integer
 - `paragraphs[].numbering`: object | null
@@ -132,6 +134,17 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 - `stories[].kind`: string
 - `stories[].owner_index`: integer
 - `stories[].part_name`: string
+- `headings[].body_index`: integer
+- `headings[].displayed_page`: integer
+- `headings[].level`: integer
+- `headings[].page`: integer
+- `headings[].style`: string
+- `headings[].text`: string
+- `page_source`: string
+- `selection.matches`: list of integer
+- `selection.range`: list of integer
+- `selection.section`: null
+- `selection.shown[]`: list of integer
 
 ## count
 
@@ -147,6 +160,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 ## layout
 
 `oxoffice docx layout report.docx --json`
+`oxoffice docx layout report.docx --find Riverton --json`
 
 - `body_items[].body_index`: integer
 - `body_items[].fragments[].displayed_page`: integer
@@ -156,6 +170,8 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 - `body_items[].fragments[].x`: number
 - `body_items[].fragments[].y`: number
 - `body_items[].kind`: string
+- `body_items[].path`: list (empty on the sample files)
+- `body_items[].text`: string
 - `page_count`: integer
 - `revision_view`: string
 - `schema`: integer
@@ -166,7 +182,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 `oxoffice docx convert report.docx --to md -o out.md --json`
 
-- `diagnostics`: list
+- `diagnostics`: list (empty on the sample files)
 - `file`: string
 - `format`: string
 - `outputs[].bytes`: integer
@@ -175,7 +191,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## diff
 
-`oxoffice docx diff report.docx mid.docx --json`
+`oxoffice docx replace report.docx -p 'Issue B' -v 'Issue C' --expect 2 -o mid.docx && oxoffice docx diff report.docx mid.docx --json`
 
 - `added`: integer
 - `changed`: integer
@@ -187,7 +203,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 - `differences[].text_b`: string
 - `file_a`: string
 - `file_b`: string
-- `not_compared`: list
+- `not_compared`: list (empty on the sample files)
 - `removed`: integer
 - `revision_view`: string
 - `schema`: integer
@@ -212,11 +228,11 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 `oxoffice docx validate report.docx --json`
 
-- `errors`: list
+- `errors`: list (empty on the sample files)
 - `file`: string
 - `schema`: integer
 - `valid`: boolean
-- `warnings`: list
+- `warnings`: list (empty on the sample files)
 
 ## render
 
@@ -233,7 +249,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## comment list
 
-`oxoffice docx comment list mid.docx --json`
+`oxoffice docx comment add report.docx --anchor Riverton --author Ada --text 'Check the name.' -o mid.docx && oxoffice docx comment list mid.docx --json`
 
 - `comments[].anchor.end.direct_body_index`: integer
 - `comments[].anchor.end.index_path`: list of integer
@@ -275,7 +291,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## comment move
 
-`oxoffice docx comment move mid.docx 0 --text Summary -o out.docx --json`
+`oxoffice docx comment add report.docx --anchor Riverton --author Ada --text 'Check the name.' -o mid.docx && oxoffice docx comment move mid.docx 0 --text Summary -o out.docx --json`
 
 - `action`: string
 - `comment_id`: integer
@@ -285,7 +301,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## comment reply
 
-`oxoffice docx comment reply mid.docx --id 0 --author Grace --text 'Done.' -o out.docx --json`
+`oxoffice docx comment add report.docx --anchor Riverton --author Ada --text 'Check the name.' -o mid.docx && oxoffice docx comment reply mid.docx --id 0 --author Grace --text 'Done.' -o out.docx --json`
 
 - `action`: string
 - `comment_id`: integer
@@ -296,7 +312,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## comment resolve
 
-`oxoffice docx comment resolve mid.docx --id 0 -o out.docx --json`
+`oxoffice docx comment add report.docx --anchor Riverton --author Ada --text 'Check the name.' -o mid.docx && oxoffice docx comment resolve mid.docx --id 0 -o out.docx --json`
 
 - `action`: string
 - `comment_id`: integer
@@ -306,7 +322,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## comment remove
 
-`oxoffice docx comment remove mid.docx --id 0 -o out.docx --json`
+`oxoffice docx comment add report.docx --anchor Riverton --author Ada --text 'Check the name.' -o mid.docx && oxoffice docx comment remove mid.docx --id 0 -o out.docx --json`
 
 - `action`: string
 - `comment_id`: integer
@@ -316,7 +332,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## revision list
 
-`oxoffice docx revision list mid.docx --json`
+`oxoffice docx replace report.docx -p 'Issue B' -v 'Issue C' --expect 2 --track-author Ada -o mid.docx && oxoffice docx revision list mid.docx --json`
 
 - `revisions[].author`: string
 - `revisions[].id`: integer
@@ -331,7 +347,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## revision accept
 
-`oxoffice docx revision accept mid.docx -o out.docx --json`
+`oxoffice docx replace report.docx -p 'Issue B' -v 'Issue C' --expect 2 --track-author Ada -o mid.docx && oxoffice docx revision accept mid.docx -o out.docx --json`
 
 - `action`: string
 - `output`: string
@@ -342,7 +358,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## revision reject
 
-`oxoffice docx revision reject mid.docx -o out.docx --json`
+`oxoffice docx replace report.docx -p 'Issue B' -v 'Issue C' --expect 2 --track-author Ada -o mid.docx && oxoffice docx revision reject mid.docx -o out.docx --json`
 
 - `action`: string
 - `output`: string
@@ -353,16 +369,16 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## compare
 
-`oxoffice docx compare report.docx mid.docx --author Ada --timestamp 2026-01-01T00:00:00Z -o out.docx --json`
+`oxoffice docx replace report.docx -p 'Issue B' -v 'Issue C' --expect 2 -o mid.docx && oxoffice docx compare report.docx mid.docx --author Ada --timestamp 2026-01-01T00:00:00Z -o out.docx --json`
 
-- `diagnostics`: list
+- `diagnostics`: list (empty on the sample files)
 - `main_story_revisions`: integer
 - `options.granularity`: string
 - `options.ignore_comments`: boolean
 - `options.ignore_fields`: boolean
 - `options.ignore_formatting`: boolean
 - `options.ignore_whitespace`: boolean
-- `options.ignored_stories`: list
+- `options.ignored_stories`: list (empty on the sample files)
 - `output`: string
 - `revisions`: integer
 - `schema`: integer
@@ -385,14 +401,14 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## bibliography sources
 
-`oxoffice docx bibliography sources mid.docx --json`
+`oxoffice docx bibliography add-source report.docx --source source.json -o mid.docx && oxoffice docx bibliography sources mid.docx --json`
 
 - `schema`: integer
-- `sources[].diagnostics`: list
+- `sources[].diagnostics`: list (empty on the sample files)
 - `sources[].guid`: string
 - `sources[].source.contributors[].people[].first`: list of string
 - `sources[].source.contributors[].people[].last`: list of string
-- `sources[].source.contributors[].people[].middle`: list
+- `sources[].source.contributors[].people[].middle`: list (empty on the sample files)
 - `sources[].source.contributors[].role`: string
 - `sources[].source.fields[]`: list of string
 - `sources[].source.guid`: string
@@ -415,7 +431,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## bibliography replace-source
 
-`oxoffice docx bibliography replace-source mid.docx --source source.json -o out.docx --json`
+`oxoffice docx bibliography add-source report.docx --source source.json -o mid.docx && oxoffice docx bibliography replace-source mid.docx --source source.json -o out.docx --json`
 
 - `action`: string
 - `output`: string
@@ -426,7 +442,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## bibliography remove-source
 
-`oxoffice docx bibliography remove-source mid.docx Curie1903 -o out.docx --json`
+`oxoffice docx bibliography add-source report.docx --source source.json -o mid.docx && oxoffice docx bibliography remove-source mid.docx Curie1903 -o out.docx --json`
 
 - `action`: string
 - `output`: string
@@ -452,11 +468,11 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 - `schema`: integer
 - `scope`: string
 - `style`: string
-- `tags`: list
+- `tags`: list (empty on the sample files)
 
 ## bibliography cite
 
-`oxoffice docx bibliography cite mid.docx --after 'Report reference' --source Curie1903 -o out.docx --json`
+`oxoffice docx bibliography add-source report.docx --source source.json -o mid.docx && oxoffice docx bibliography cite mid.docx --after 'Report reference' --source Curie1903 -o out.docx --json`
 
 - `action`: string
 - `after`: string
@@ -476,7 +492,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 ## bibliography insert
 
-`oxoffice docx bibliography insert mid.docx --index 5 --style apa6 -o out.docx --json`
+`oxoffice docx bibliography add-source report.docx --source source.json -o mid.docx && oxoffice docx bibliography insert mid.docx --index 5 --style apa6 -o out.docx --json`
 
 - `action`: string
 - `index`: integer
@@ -486,14 +502,14 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 - `schema`: integer
 - `scope`: string
 - `style`: string
-- `tags`: list
+- `tags`: list (empty on the sample files)
 
 ## bibliography update
 
-`oxoffice docx bibliography update mid.docx --default-locale 1033 -o out.docx --json`
+`oxoffice docx bibliography add-source report.docx --source source.json -o mid.docx && oxoffice docx bibliography update mid.docx --default-locale 1033 -o out.docx --json`
 
 - `action`: string
-- `diagnostics`: list
+- `diagnostics`: list (empty on the sample files)
 - `output`: string
 - `rebuilt_bibliographies`: integer
 - `schema`: integer
@@ -605,7 +621,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 - `core.subject`: null
 - `core.title`: string
 - `core.version`: null
-- `custom`: list
+- `custom`: list (empty on the sample files)
 - `schema`: integer
 
 ## meta set

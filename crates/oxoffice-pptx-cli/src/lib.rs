@@ -196,7 +196,7 @@ enum Command {
     },
     /// Extract slide text in presentation order
     ///
-    /// Python: `Shape.text`, `Slide.shapes`.
+    /// Python: `Shape.text`, `Slide.shapes`, `TextFrame.paragraphs`, `Slide.notes_text`.
     Text {
         file: PathBuf,
         /// Output paragraphs, runs, and speaker notes as schema-1 JSON
@@ -373,7 +373,7 @@ enum Command {
     },
     /// Render slide one as a proportional 320-pixel-wide PNG
     ///
-    /// Python: none, a call renders a slide at a dpi, not at a width.
+    /// Python: `Presentation.render_slide_to_png`.
     Thumbnail {
         file: PathBuf,
         /// Directory containing caller font files (.ttf/.otf/.ttc)
@@ -407,7 +407,7 @@ enum Command {
     },
     /// Print each slide title and recursive paragraph outline
     ///
-    /// Python: `ShapeCollection.title`.
+    /// Python: `ShapeCollection.title`, `TextFrame.paragraphs`, `Paragraph.level`, `Slide.notes_text`.
     Outline {
         file: PathBuf,
         /// Output titles, outline items, and speaker notes as schema-1 JSON

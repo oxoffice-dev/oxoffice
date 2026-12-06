@@ -1,20 +1,20 @@
 # JSON output of oxoffice pptx
 
-The keys and types each PowerPoint command's `--json` prints, from a run on the sample files of this guide: a flat path (`items[].text`; `[]` is each element of a list), then its type. `{key}` stands for a key that is data (a story kind, a style), not a name of the record. `null` alone is a key that had no value in the run. `schema` is the version of the record. `oxoffice pptx guide output text` prints one command.
+The keys and types each PowerPoint command's `--json` prints, from a run on the sample files of this guide: a flat path (`items[].text`; `[]` is each element of a list), then its type. `{key}` stands for a key that is data (a story kind, a style), not a name of the record. `null` alone is a key that had no value in the run, and `list (empty on the sample files)` a list whose items the run did not show. `schema` is the version of the record. `oxoffice pptx guide output text` prints one command.
 
 ## verify-signatures
 
 `oxoffice pptx verify-signatures deck.pptx --json`
 
 - `schema`: integer
-- `signatures`: list
+- `signatures`: list (empty on the sample files)
 - `status`: string
 
 ## font list
 
 `oxoffice pptx font list deck.pptx --json`
 
-- `fonts`: list
+- `fonts`: list (empty on the sample files)
 - `schema`: integer
 
 ## font embed
@@ -29,7 +29,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 ## font remove
 
-`oxoffice pptx font remove mid.pptx --name Calibri -o out.pptx --json`
+`oxoffice pptx font embed deck.pptx --name Calibri --font Aileron-Regular.ttf --license-authorized --license-identity CC0-1.0 -o mid.pptx && oxoffice pptx font remove mid.pptx --name Calibri -o out.pptx --json`
 
 - `action`: string
 - `kind`: null
@@ -127,7 +127,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 `oxoffice pptx convert deck.pptx --to md -o out.md --json`
 
-- `assets`: list
+- `assets`: list (empty on the sample files)
 - `file`: string
 - `format`: string
 - `outputs[].bytes`: integer
@@ -136,7 +136,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 ## diff
 
-`oxoffice pptx diff deck.pptx mid.pptx --json`
+`oxoffice pptx replace deck.pptx -p Riverton -v Rivertown --expect 1 -o mid.pptx && oxoffice pptx diff deck.pptx mid.pptx --json`
 
 - `added`: integer
 - `changed`: integer
@@ -148,7 +148,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 - `differences[].text_b`: string
 - `file_a`: string
 - `file_b`: string
-- `not_compared`: list
+- `not_compared`: list (empty on the sample files)
 - `removed`: integer
 - `schema`: integer
 - `scope`: string
@@ -172,17 +172,17 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 `oxoffice pptx validate deck.pptx --json`
 
-- `errors`: list
+- `errors`: list (empty on the sample files)
 - `file`: string
 - `schema`: integer
 - `valid`: boolean
-- `warnings`: list
+- `warnings`: list (empty on the sample files)
 
 ## render
 
 `oxoffice pptx render deck.pptx -o outdir --slide 1 --json`
 
-- `diagnostics`: list
+- `diagnostics`: list (empty on the sample files)
 - `dpi`: number
 - `file`: string
 - `format`: string
@@ -250,13 +250,13 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 `oxoffice pptx check deck.pptx --target google-slides --json`
 
 - `file`: string
-- `items`: list
+- `items`: list (empty on the sample files)
 - `schema`: integer
 - `target`: string
 
 ## comment list
 
-`oxoffice pptx comment list mid.pptx --json`
+`oxoffice pptx comment add deck.pptx --slide 1 --author Ada --text 'Check the title.' --date 2026-01-01T09:00:00Z -o mid.pptx && oxoffice pptx comment list mid.pptx --json`
 
 - `comments[].author`: string
 - `comments[].date`: string
@@ -282,7 +282,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 ## comment reply
 
-`oxoffice pptx comment reply mid.pptx --id '{00000000-0000-4000-8000-000000000002}' --author Grace --text 'Done.' --date 2026-01-02T09:00:00Z -o out.pptx --json`
+`oxoffice pptx comment add deck.pptx --slide 1 --author Ada --text 'Check the title.' --date 2026-01-01T09:00:00Z -o mid.pptx && oxoffice pptx comment reply mid.pptx --id '{00000000-0000-4000-8000-000000000002}' --author Grace --text 'Done.' --date 2026-01-02T09:00:00Z -o out.pptx --json`
 
 - `action`: string
 - `comment_id`: string
@@ -293,7 +293,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 ## comment resolve
 
-`oxoffice pptx comment resolve mid.pptx --id '{00000000-0000-4000-8000-000000000002}' -o out.pptx --json`
+`oxoffice pptx comment add deck.pptx --slide 1 --author Ada --text 'Check the title.' --date 2026-01-01T09:00:00Z -o mid.pptx && oxoffice pptx comment resolve mid.pptx --id '{00000000-0000-4000-8000-000000000002}' -o out.pptx --json`
 
 - `action`: string
 - `comment_id`: string
@@ -303,12 +303,12 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 ## comment convert
 
-`oxoffice pptx comment convert mid.pptx --classic -o out.pptx --json`
+`oxoffice pptx comment add deck.pptx --slide 1 --author Ada --text 'Check the title.' --date 2026-01-01T09:00:00Z -o mid.pptx && oxoffice pptx comment convert mid.pptx --classic -o out.pptx --json`
 
 - `action`: string
 - `converted[].classic_id`: string
 - `converted[].id`: string
-- `converted[].losses`: list
+- `converted[].losses`: list (empty on the sample files)
 - `converted[].parent_id`: null
 - `converted[].slide`: integer
 - `output`: string
@@ -316,7 +316,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 ## comment remove
 
-`oxoffice pptx comment remove mid.pptx --id '{00000000-0000-4000-8000-000000000002}' -o out.pptx --json`
+`oxoffice pptx comment add deck.pptx --slide 1 --author Ada --text 'Check the title.' --date 2026-01-01T09:00:00Z -o mid.pptx && oxoffice pptx comment remove mid.pptx --id '{00000000-0000-4000-8000-000000000002}' -o out.pptx --json`
 
 - `action`: string
 - `comment_id`: string
@@ -330,7 +330,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 - `action`: string
 - `destination`: string
-- `diagnostics`: list
+- `diagnostics`: list (empty on the sample files)
 - `inserted_slides`: list of integer
 - `output`: string
 - `schema`: integer
@@ -395,7 +395,7 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 
 ## slide show
 
-`oxoffice pptx slide show mid.pptx 2 -o out.pptx --json`
+`oxoffice pptx slide hide deck.pptx 2 -o mid.pptx && oxoffice pptx slide show mid.pptx 2 -o out.pptx --json`
 
 - `action`: string
 - `changed`: boolean

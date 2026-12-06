@@ -225,7 +225,8 @@ enum Command {
     /// of the CLI does, a table or a block content control being one index.
     /// `--outline` lists the headings alone, with their page.
     ///
-    /// Python: `Document.paragraphs`, `Document.story_paragraphs`, `Document.select_text`.
+    /// Python: `Document.paragraphs`, `Document.story_paragraphs`, `Document.select_text`,
+    /// `Document.text_report`, `Document.outline`.
     Text {
         /// Path to the DOCX file
         file: PathBuf,

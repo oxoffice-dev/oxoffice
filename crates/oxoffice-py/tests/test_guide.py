@@ -52,7 +52,7 @@ def page_names(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
-@pytest.mark.parametrize("args", [(), ("python",), ("python", "handles"), ("comment",), ("zebra", "unicorn")])
+@pytest.mark.parametrize("args", [(), ("python",), ("python", "handles"), ("comment",), ("tasks",), ("zebra", "unicorn")])
 def test_python_and_the_command_line_give_the_same_guide(fmt, args):
     found = FORMATS[fmt].guide(*args)
     assert found.text(all=True) == cli(fmt, "guide", *args, "--all")

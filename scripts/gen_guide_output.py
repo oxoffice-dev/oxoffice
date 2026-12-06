@@ -59,6 +59,12 @@ EXTRA_FILES = {
     "values.json": json.dumps({}),
     "edits.json": json.dumps([{"cell": "H4", "value": "Invoiced"}]),
     "data.csv": "Item,Cost\nPaint,120\nBolts,45\n",
+    "names.json": json.dumps(
+        [
+            {"define_name": "Lines", "refers_to": "Budget!$A$4:$H$11"},
+            {"sheet": "Budget", "add_table": "Costs", "range": "A3:H11"},
+        ]
+    ),
 }
 
 # `{out}` and `{mid}` are files of the format's extension, `{dir}` a folder,
@@ -254,6 +260,12 @@ TABLE: dict[str, dict[str, str | list[str]]] = {'docx': {'verify-signatures': 'v
           'import-csv': 'import-csv budget.xlsx data.csv --sheet Budget --at K1 -o {out} '
                         '--json'}}
 
+# Runs that start from a file oxoffice has changed first, so that a list holds items.
+TABLE["xlsx"]["names"] = ["edit budget.xlsx --map names.json -o {mid}", "names {mid} --json"]
+TABLE["xlsx"]["tables"] = ["edit budget.xlsx --map names.json -o {mid}", "tables {mid} --json"]
+TABLE["xlsx"]["calc"] = ["set budget.xlsx C4 3 --sheet Budget --no-calc -o {mid}", "calc {mid} --json"]
+TABLE["xlsx"]["diff"] = ["set budget.xlsx C4 3 --sheet Budget -o {mid}", "diff budget.xlsx {mid} --json"]
+
 # A command that cannot run on the fixtures, and why.
 SKIP: dict[str, dict[str, str]] = {
     "docx": {
@@ -268,6 +280,30 @@ SKIP: dict[str, dict[str, str]] = {
 # Commands whose exit status carries a verdict, for which 1 is not a failure.
 EXIT_ONE: set[tuple[str, str]] = {("docx", "verify-signatures"), ("pptx", "verify-signatures"), ("pptx", "fit")}
 
+# More runs of a command, whose records merge into its section: a flag that
+# changes the record, or an input that gives a list its items.
+VARIANTS: dict[tuple[str, str], list[str | list[str]]] = {
+    ("docx", "text"): ["text report.docx --outline --json", "text report.docx --grep Riverton --json"],
+    ("docx", "layout"): ["layout report.docx --find Riverton --json"],
+    ("xlsx", "diff"): [
+        ["merge budget.xlsx A20:B20 --sheet Budget -o {mid}", "diff budget.xlsx {mid} --json"],
+        ["comment budget.xlsx add A1 'Check this.' --author Ada -o {mid}", "diff budget.xlsx {mid} --json"],
+        ["sheet budget.xlsx add Summary -o {mid}", "diff budget.xlsx {mid} --json"],
+        ["insert-rows budget.xlsx 5:6 --sheet Budget -o {mid}", "diff budget.xlsx {mid} --json"],
+    ],
+    ("xlsx", "rows"): [
+        "rows budget.xlsx 4:5 autofit --sheet Budget -o {out} --json",
+        "rows budget.xlsx 4:5 height 30 --sheet Budget -o {out} --json",
+        "rows budget.xlsx 4:5 group --sheet Budget -o {out} --json",
+    ],
+    ("xlsx", "columns"): [
+        "columns budget.xlsx B:C autofit --sheet Budget -o {out} --json",
+        "columns budget.xlsx B:C width 20 --sheet Budget -o {out} --json",
+        "columns budget.xlsx B:C group --sheet Budget -o {out} --json",
+    ],
+    ("xlsx", "cells"): ["cells budget.xlsx A3:I6 --styled --json"],
+}
+
 # Objects keyed by data (style names, sheet names), not by a schema: the flat
 # path of the object, whose keys are written `{key}`.
 DATA_KEYS: dict[tuple[str, str], list[str]] = {("docx", "count"): ["counts"]}
@@ -277,13 +313,30 @@ MAX_DEPTH: dict[tuple[str, str], int] = {("pptx", "inspect"): 2}
 
 
 def oxoffice_command() -> list[str]:
-    """The `oxoffice` of this Python's own environment, else the one on PATH,
-    else this Python's `-m oxoffice`."""
-    beside = Path(sys.executable).parent / "oxoffice"
-    if beside.exists():
-        return [str(beside)]
-    found = shutil.which("oxoffice")
-    return [found] if found else [sys.executable, "-m", "oxoffice"]
+    """This Python's own `oxoffice`: the build the page describes, never one
+    that happens to be on PATH."""
+    return [sys.executable, "-m", "oxoffice"]
+
+
+def workspace_version() -> str:
+    found = re.search(r'(?m)^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    return found.group(1) if found else ""
+
+
+def check_build() -> None:
+    """Refuse a build that is not this checkout's: the pages would describe
+    another release."""
+    done = subprocess.run(
+        [*oxoffice_command(), "--version"], capture_output=True, text=True, encoding="utf-8", check=False
+    )
+    have = done.stdout.strip().removeprefix("oxoffice ")
+    want = workspace_version()
+    if done.returncode != 0 or have != want:
+        sys.exit(
+            f"gen_guide_output.py: `{' '.join(oxoffice_command())}` is oxoffice {have or '(none)'}, "
+            f"this checkout is {want}. Run it with the Python of an environment built from this checkout "
+            "(maturin develop -m crates/oxoffice-py/Cargo.toml)."
+        )
 
 
 def _run(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -291,6 +344,7 @@ def _run(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProces
         [*oxoffice_command(), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=cwd,
         env={k: v for k, v in os.environ.items() if not k.startswith("OXOFFICE_")},
         check=False,
@@ -343,9 +397,7 @@ def _argv(fmt: str, step: str) -> list[str]:
     return [fmt, *shlex.split(step)]
 
 
-def run_command(fmt: str, command: str) -> tuple[str, object]:
-    """The invocation (as written) and the record `command` prints."""
-    steps = TABLE[fmt][command]
+def _run_steps(fmt: str, command: str, steps: str | list[str]) -> tuple[str, object]:
     steps = [steps] if isinstance(steps, str) else steps
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -363,8 +415,17 @@ def run_command(fmt: str, command: str) -> tuple[str, object]:
             record = json.loads(done.stdout)
         except ValueError:
             raise RuntimeError(f"{fmt} {command}: `{' '.join(argv)}` printed no JSON: {done.stdout[:200]!r}")
-    shown = steps[-1].replace("{out}", f"out.{EXT[fmt]}").replace("{mid}", f"mid.{EXT[fmt]}")
-    return f"oxoffice {fmt} {shown.replace('{dir}', 'outdir')}", record
+    shown = " && ".join(f"oxoffice {fmt} {step}" for step in steps)
+    shown = shown.replace("{out}", f"out.{EXT[fmt]}").replace("{mid}", f"mid.{EXT[fmt]}")
+    return shown.replace("{dir}", "outdir"), record
+
+
+def run_command(fmt: str, command: str) -> tuple[list[str], list[object]]:
+    """The invocations (as written) of `command`, the first then its
+    variants, and the record each prints."""
+    runs = [TABLE[fmt][command], *VARIANTS.get((fmt, command), [])]
+    done = [_run_steps(fmt, command, steps) for steps in runs]
+    return [d[0] for d in done], [d[1] for d in done]
 
 
 def _scalar(value: object) -> str:
@@ -396,7 +457,7 @@ class _Node:
 
 
 def flatten(
-    record: object, data_keys: list[str], max_depth: int | None
+    records: list[object], data_keys: list[str], max_depth: int | None
 ) -> list[tuple[str, list[str]]]:
     """The flat paths of a record with the types seen at each, parents before
     the paths below them, each in the order it first appears."""
@@ -427,7 +488,8 @@ def flatten(
         else:
             node.kinds.append(_scalar(value))
 
-    walk(record, root, "", 0)
+    for record in records:
+        walk(record, root, "", 0)
     found: list[tuple[str, list[str]]] = []
 
     def emit(node: _Node, path: str) -> None:
@@ -439,6 +501,7 @@ def flatten(
             kinds = ["list | null" if "[]" in node.children else "object | null"]
         else:
             kinds = _order(kinds)
+        kinds = [f"{k} (empty on the sample files)" if k == "list" else k for k in kinds]
         if kinds and path:
             found.append((path, kinds))
         for segment, child in node.children.items():
@@ -449,9 +512,9 @@ def flatten(
 
 
 def section(fmt: str, command: str) -> str:
-    invocation, record = run_command(fmt, command)
-    paths = flatten(record, DATA_KEYS.get((fmt, command), []), MAX_DEPTH.get((fmt, command)))
-    lines = [f"## {command}", "", f"`{invocation}`", ""]
+    invocations, records = run_command(fmt, command)
+    paths = flatten(records, DATA_KEYS.get((fmt, command), []), MAX_DEPTH.get((fmt, command)))
+    lines = [f"## {command}", "", *[f"`{i}`" for i in invocations], ""]
     for path, kinds in paths:
         lines.append(f"- `{path}`: {' | '.join(kinds)}")
     text = "\n".join(lines) + "\n"
@@ -462,6 +525,7 @@ def section(fmt: str, command: str) -> str:
 
 def build(fmt: str) -> str:
     """The text of `crates/oxoffice-<fmt>-cli/guide/output.md`."""
+    check_build()
     names = {"docx": "Word", "pptx": "PowerPoint", "xlsx": "Excel"}[fmt]
     example = "cells" if fmt == "xlsx" else "text"
     head = (
@@ -469,7 +533,8 @@ def build(fmt: str) -> str:
         f"The keys and types each {names} command's `--json` prints, from a run on the sample files of "
         f"this guide: a flat path (`items[].text`; `[]` is each element of a list), then its type. "
         f"`{{key}}` stands for a key that is data (a story kind, a style), not a name of the record. "
-        f"`null` alone is a key that had no value in the run. `schema` is the version of the record. "
+        f"`null` alone is a key that had no value in the run, and `list (empty on the sample files)` a list "
+        f"whose items the run did not show. `schema` is the version of the record. "
         f"`oxoffice {fmt} guide output {example}` prints one command.\n"
     )
     parts = [head]
