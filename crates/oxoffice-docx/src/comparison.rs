@@ -89,7 +89,7 @@ use guard::{
     normalized_story_part, without_drawing_ids,
 };
 use move_pairs::{
-    crossing_reply_additions, pair_moves, share_moves_on_one_mark, share_trailing_move, splits_run,
+    crossing_reply_additions, pair_moves, share_trailing_move, splits_run, unpair_moves_on_one_mark,
 };
 use namespaces::{
     actual_root_bindings, bound_word_prefix, declared_prefixes, drawing_signature,

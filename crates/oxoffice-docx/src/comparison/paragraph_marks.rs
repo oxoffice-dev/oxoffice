@@ -370,7 +370,7 @@ pub(super) fn marked_paragraph_properties_xml(
 /// one's goes there too), and the last also on its final mark, so that
 /// removing the marks removes the paragraphs, and the body ends with that
 /// table or control. Two moves of a kind cannot share that first mark (see
-/// [`share_moves_on_one_mark`]).
+/// [`unpair_moves_on_one_mark`]).
 pub(super) fn trailing_paragraph<'a>(
     output: &mut Vec<(EmittedOwner<'a>, String)>,
     run: TrailingRun<'a, '_>,
@@ -412,10 +412,14 @@ pub(super) fn trailing_paragraph<'a>(
         if last && trailing.after_table {
             own_marks(output, metadata)?;
             // The first paragraph after the table, the one before this one,
-            // carries its own change and this one's on its mark: the final
-            // mark carries both too, so that once either is resolved alone,
-            // the mark that ends what is left still carries the other.
-            if let Some((kind, move_id)) = own.filter(|first| *first != (run.kind, run.move_id)) {
+            // carries its own insertion or deletion and this one's change on
+            // its mark: the final mark carries both too, so that once either
+            // is resolved alone, the mark that ends what is left still
+            // carries the other. A move of the first stays off the final
+            // mark: its range would hold this paragraph's text.
+            if let Some((kind, move_id)) =
+                own.filter(|first| first.1.is_none() && *first != (run.kind, run.move_id))
+            {
                 mark_run_paragraph(output, kind, move_id, None, bindings, metadata)?;
             }
             return Ok(());

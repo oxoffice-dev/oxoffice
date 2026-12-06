@@ -82,7 +82,7 @@ pub(super) fn share_trailing_move(
     if let Some(shared) = block.last().and_then(|index| own[*index]) {
         for index in &block {
             if let Some(old) = own[*index].filter(|old| *old != shared) {
-                rename_move(own, other, old, shared);
+                rename_move(own, other, old, Some(shared));
             }
         }
     }
@@ -119,14 +119,16 @@ pub(super) fn splits_run(
     }
 }
 
-/// Give the second of the run's last paragraphs, those after its last table
-/// or block control (see [`trailing_paragraph`]), the move of the first,
-/// when both are moved and they follow a table or block control: no mark
-/// before them can carry anything, so the first carries its move on its own
-/// mark, where the second one's goes too, and a mark holds one move marker
-/// of a kind. `contents` are the original's and the edited version's body
+/// Write the move of the second of the run's last paragraphs, those after
+/// its last table or block control (see [`trailing_paragraph`]), as a
+/// deletion and an insertion, when the first is moved by another move and
+/// they follow a table or block control: no mark before them can carry
+/// anything, so the first carries its move on its own mark, where the
+/// second one's change goes too, and a mark holds one move marker of a
+/// kind. A Word move is one range on each side, so the two are not merged
+/// into one. `contents` are the original's and the edited version's body
 /// owners, and `edited` names the run's side.
-pub(super) fn share_moves_on_one_mark(
+pub(super) fn unpair_moves_on_one_mark(
     aligned: &[(Option<usize>, Option<usize>)],
     run: Option<(usize, usize)>,
     contents: [&[BodyContent]; 2],
@@ -187,18 +189,19 @@ pub(super) fn share_moves_on_one_mark(
     } else {
         (&mut moves.original, &mut moves.edited)
     };
-    if let (Some(kept), Some(renamed)) = (own[first], own[second])
-        && kept != renamed
+    if let (Some(kept), Some(unpaired)) = (own[first], own[second])
+        && kept != unpaired
     {
-        rename_move(own, other, renamed, kept);
+        rename_move(own, other, unpaired, None);
     }
 }
 
-/// Rename the move `old` to `new` on both sides.
-fn rename_move(own: &mut [Option<i32>], other: &mut [Option<i32>], old: i32, new: i32) {
+/// Rename the move `old` to `new` on both sides, or write it as a deletion
+/// and an insertion when `new` is `None`.
+fn rename_move(own: &mut [Option<i32>], other: &mut [Option<i32>], old: i32, new: Option<i32>) {
     for id in own.iter_mut().chain(other.iter_mut()) {
         if *id == Some(old) {
-            *id = Some(new);
+            *id = new;
         }
     }
 }
@@ -430,10 +433,17 @@ pub(super) fn crossing_reply_additions(
 
 /// `xml`, a compared main part, with each move the comparison wrote (its
 /// ids `written`) in Word's shape (Word checks W6 and W7): every element of
-/// it takes an id of its own, and each side is covered by a range, started
-/// in its first paragraph after the properties (before a table) and ended at
-/// body level after its last block, the two ranges named alike. Without
-/// them Word reads a deletion and an insertion (F3).
+/// it takes an id of its own, and each side is covered by a range, the two
+/// ranges named alike. Without them Word reads a deletion and an insertion
+/// (F3, and the trailing-moves oracle).
+///
+/// A range holds the move's wrappers and the paragraph marks that carry
+/// it, and no other move's: it starts in its first paragraph after the
+/// properties (before a table), or, when its first mark is the one before
+/// its text (a move at the body's end, see `trailing_paragraph`), at the
+/// end of that paragraph, as Word reads it as a move (W6); it ends at body
+/// level after its last block, or inside that block's paragraph when the
+/// mark there carries no part of it.
 pub(super) fn name_moves(
     xml: &[u8],
     written: impl Fn(i32) -> bool,
@@ -467,25 +477,32 @@ pub(super) fn name_moves(
         }
         None
     };
+    // The paragraph whose mark `index` marks, and where the resolver places
+    // a part: a mark at its paragraph's end, any other at its start.
+    let paragraph_of_mark = |index: usize| -> Option<usize> {
+        let parent = |at: usize, local: &str| {
+            elements[at]
+                .parent
+                .filter(|&parent| elements[parent].word && elements[parent].local == local)
+        };
+        parent(parent(parent(index, "rPr")?, "pPr")?, "p")
+    };
+    let position = |part: usize| {
+        paragraph_of_mark(part).map_or(elements[part].start, |paragraph| elements[paragraph].end)
+    };
+    let inside = |index: usize, ancestor: usize| {
+        let mut current = elements[index].parent;
+        while let Some(at) = current {
+            if at == ancestor {
+                return true;
+            }
+            current = elements[at].parent;
+        }
+        false
+    };
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for (id, sides) in moves {
         if sides.iter().any(Vec::is_empty) {
-            continue;
-        }
-        // A move at the body's end puts a mark on a paragraph it does not
-        // move (see `share_trailing_move`): such a move keeps its shape.
-        let whole = sides.iter().all(|parts| {
-            parts.iter().all(|&part| {
-                let held = block(part);
-                parts.iter().any(|&other| {
-                    block(other) == held
-                        && elements[other]
-                            .parent
-                            .is_none_or(|parent| elements[parent].local != "rPr")
-                })
-            })
-        });
-        if !whole {
             continue;
         }
         let ranges = [ids.allocate()?, ids.allocate()?];
@@ -507,9 +524,13 @@ pub(super) fn name_moves(
                     .ok_or_else(|| Error::Other("a written move part has no id".into()))?;
                 edits.push((at..at + id.to_string().len(), ids.allocate()?.to_string()));
             }
-            let (Some(first), Some(last)) =
-                (block(parts[0]), parts.last().and_then(|part| block(*part)))
-            else {
+            let first = parts.iter().copied().min_by_key(|&part| position(part));
+            let last = parts.iter().copied().max_by_key(|&part| position(part));
+            let (first, last) = (
+                first.expect("a move side has parts"),
+                last.expect("a move side has parts"),
+            );
+            let (Some(first_block), Some(last_block)) = (block(first), block(last)) else {
                 return Err(Error::Other(
                     "a written move part lies outside the body".into(),
                 ));
@@ -526,19 +547,41 @@ pub(super) fn name_moves(
                 ranges[side],
                 quick_xml::escape::escape(&metadata.author)
             );
-            let first_element = &elements[first];
-            let at = match first_element.local.as_str() {
-                "p" => first_element
-                    .children
+            let holds_text = |paragraph: usize| {
+                parts
                     .iter()
-                    .find(|child| elements[**child].word && elements[**child].local == "pPr")
-                    .map_or(first_element.open_end, |properties| {
-                        elements[*properties].end
-                    }),
-                _ => first_element.start,
+                    .any(|&part| paragraph_of_mark(part).is_none() && inside(part, paragraph))
+            };
+            let at = match paragraph_of_mark(first) {
+                Some(paragraph) if !holds_text(paragraph) => elements[paragraph].close_start,
+                _ => {
+                    let first_element = &elements[first_block];
+                    match first_element.local.as_str() {
+                        "p" => first_element
+                            .children
+                            .iter()
+                            .find(|child| {
+                                elements[**child].word && elements[**child].local == "pPr"
+                            })
+                            .map_or(first_element.open_end, |properties| {
+                                elements[*properties].end
+                            }),
+                        _ => first_element.start,
+                    }
+                }
             };
             edits.push((at..at, start));
-            let end = elements[last].end;
+            let last_element = &elements[last_block];
+            let end = if last_element.word
+                && last_element.local == "p"
+                && !parts
+                    .iter()
+                    .any(|&part| paragraph_of_mark(part) == Some(last_block))
+            {
+                last_element.close_start
+            } else {
+                last_element.end
+            };
             edits.push((
                 end..end,
                 format!(r#"<w:{kind}RangeEnd w:id="{}"/>"#, ranges[side]),

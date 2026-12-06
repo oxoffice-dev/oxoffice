@@ -126,8 +126,8 @@ fn compare_body_impl(
         false,
     );
     let contents = [&original.body.content[..], &edited.body.content[..]];
-    share_moves_on_one_mark(&aligned, trailing_inserted, contents, &mut moves, true);
-    share_moves_on_one_mark(&aligned, trailing_deleted, contents, &mut moves, false);
+    unpair_moves_on_one_mark(&aligned, trailing_inserted, contents, &mut moves, true);
+    unpair_moves_on_one_mark(&aligned, trailing_deleted, contents, &mut moves, false);
     // The last table or block control that splits the run that ends the
     // body on each side (see `trailing_paragraph`).
     let last_table = [false, true].map(|edited_side| {
