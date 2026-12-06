@@ -947,8 +947,9 @@ enum Command {
     ///
     /// What Excel would repair is refused: a value in a merged range other than in its first cell, one cell of an
     /// array formula, a table header that is not plain unique text, a cell of a pivot table, a sheet name Excel
-    /// rejects, and a formula whose syntax or number of arguments is wrong. A sheet name with a space is quoted in a
-    /// formula (`'Q1 data'!B3`).
+    /// rejects, a formula whose syntax or number of arguments is wrong, and a formula that names a sheet the workbook
+    /// lacks (`#REF!` is accepted) or a sheet name with a space without its quotes. A sheet name with a space is
+    /// quoted in a formula (`'Q1 data'!B3`).
     ///
     /// Python: `Worksheet.set_value`, `Worksheet.set_formula`.
     Set {

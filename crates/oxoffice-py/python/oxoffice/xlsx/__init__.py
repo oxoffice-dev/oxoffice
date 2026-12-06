@@ -30,10 +30,13 @@ Write values, dates and formulas, styles and number formats, a CSV::
     ws.import_csv("north,12\\nsouth,7\\n", at="A50")
     wb.save("edited.xlsx")
 
-An edit calculates the formulas it changes and the formulas that read them
-(`wb.calculation = "manual"` keeps them for `wb.recalculate()`); a formula the
-evaluator does not compute yet keeps its old value and Excel calculates it on
-open; the save raises an ``XlsxWarning`` that names the first of them::
+In automatic mode (a new workbook, and a file saved automatic) an edit
+calculates the formulas it changes and the formulas that read them;
+`wb.set_session_calculation("manual")` keeps them for `wb.recalculate()`
+without changing the file's mode (`wb.calculation = "manual"` is saved with
+the file). A formula the evaluator does not compute yet keeps its old value
+and Excel calculates it on open; the save raises an ``XlsxWarning`` that names
+the first of them::
 
     ws.set_value("B2", 4)                            # D2 now holds B2 * C2
     result = wb.recalculate()                        # also the volatile formulas

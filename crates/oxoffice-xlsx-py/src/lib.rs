@@ -62,6 +62,40 @@ fn xlsx_to_pyerr(py: Python<'_>, error: Error) -> PyErr {
     oxoffice_py_support::public_error(py, MODULE, class, message)
 }
 
+/// The calculation mode named `"automatic"` or `"manual"`.
+fn calculation_mode(mode: &str) -> PyResult<oxoffice_xlsx::Calculation> {
+    match mode {
+        "automatic" => Ok(oxoffice_xlsx::Calculation::Automatic),
+        "manual" => Ok(oxoffice_xlsx::Calculation::Manual),
+        other => Err(PyValueError::new_err(format!(
+            "calculation is \"automatic\" or \"manual\", not {other:?}"
+        ))),
+    }
+}
+
+/// What makes a `str` given to `import_csv` the name of a file rather than
+/// CSV text, if anything: one line that names an existing file or folder,
+/// or that ends in `.csv`, `.tsv` or `.txt` and holds no `,`, the only
+/// delimiter the import reads (a file name, maybe of a file not there).
+fn names_a_file(text: &str) -> Option<&'static str> {
+    if text.contains(['\n', '\r']) {
+        return None;
+    }
+    let path = std::path::Path::new(text);
+    if path.is_file() {
+        return Some("is the name of a file");
+    }
+    if path.is_dir() {
+        return Some("is the name of a folder");
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    (!text.contains(',') && matches!(extension.as_deref(), Some("csv" | "tsv" | "txt")))
+        .then_some("reads as the name of a file, which is not there")
+}
+
 /// A cell with its sheet as a formula writes it: `Sheet1!B2`, `'Q1 data'!B2`.
 fn place(sheet: &str, cell: &oxoffice_xlsx::CellRef) -> String {
     if sheet.chars().all(|c| c.is_alphanumeric() || c == '_') {
@@ -680,7 +714,8 @@ impl PyWorkbook {
     /// ``refers_to`` is a formula as Excel displays it (``"Budget!$B$15"``, ``"0.2"``, ``"SUM(Data!A:A)"``);
     /// ``scope`` is the name of the sheet the name belongs to, none for the workbook. Raises ``ValueError``
     /// for a name Excel refuses (empty, over 255 characters, shaped like a cell such as ``A1`` or ``R1C1``, a
-    /// character other than letters, digits, ``_``, ``.`` and ``\``) or a formula it would not read, and
+    /// character other than letters, digits, ``_``, ``.`` and ``\``), a formula it would not read, or one that names
+    /// a sheet the workbook lacks or a spaced sheet name without its quotes (``'Q1 data'!$B$2``), and
     /// ``XlsxError`` for a built-in ``_xlnm.`` name or a table's name. A formula that used the name before it
     /// existed shows ``#NAME?`` until Excel calculates the workbook, which the save asks for.
     #[pyo3(signature = (name, refers_to, *, scope = None, hidden = false, comment = None))]
@@ -766,9 +801,11 @@ impl PyWorkbook {
 
     /// When the formulas are calculated: after each edit call (``"automatic"``) or when ``recalculate()`` is called.
     ///
-    /// A new workbook is ``"automatic"``, an opened one keeps the mode its file has. Setting ``"automatic"``
-    /// calculates what manual edits changed. The mode is saved with the workbook, a new one as an opened one: a
-    /// workbook set to ``"manual"`` reopens manual.
+    /// A new workbook is ``"automatic"``, an opened one keeps the mode its file has. The mode set is saved with the
+    /// workbook, a new one as an opened one: a workbook set to ``"manual"`` reopens manual, in Excel too. To hold the
+    /// calculation back during a batch of edits without changing the file, use ``set_session_calculation``.
+    /// Setting ``"automatic"`` calculates what manual edits changed, and the whole workbook when its file was saved
+    /// manual without a calculation; a formula the evaluator cannot compute keeps ``recalculation_needed`` true.
     #[getter]
     fn calculation(&self) -> &'static str {
         match self.inner.calculation() {
@@ -779,17 +816,21 @@ impl PyWorkbook {
 
     #[setter(calculation)]
     fn set_calculation(&mut self, py: Python<'_>, mode: &str) -> PyResult<()> {
-        let mode = match mode {
-            "automatic" => oxoffice_xlsx::Calculation::Automatic,
-            "manual" => oxoffice_xlsx::Calculation::Manual,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "calculation is \"automatic\" or \"manual\", not {other:?}"
-                )));
-            }
-        };
+        let mode = calculation_mode(mode)?;
         self.inner
             .set_calculation(mode)
+            .map_err(|error| xlsx_to_pyerr(py, error))
+    }
+
+    /// Sets when the formulas are calculated for this session only: the saved file keeps the mode it has.
+    ///
+    /// ``mode`` is ``"manual"`` (the edits wait for ``recalculate()``) or ``"automatic"`` (what manual edits changed
+    /// is calculated now): ``"manual"`` before a batch of edits and ``"automatic"`` after it calculate them once.
+    /// ``calculation`` reads the mode in force; setting it instead saves the mode with the file.
+    fn set_session_calculation(&mut self, py: Python<'_>, mode: &str) -> PyResult<()> {
+        let mode = calculation_mode(mode)?;
+        self.inner
+            .set_session_calculation(mode)
             .map_err(|error| xlsx_to_pyerr(py, error))
     }
 
@@ -1947,8 +1988,10 @@ impl PyWorksheet {
     /// ``spill=True`` on a formula that gives no size and is not calculated is stored on its cell alone, which
     /// Google Sheets shows as one value: it raises an ``XlsxWarning`` naming the cell, to be written with
     /// ``spill="J2:J5"``. A formula Excel would repair
-    /// (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Only the syntax and the number of
-    /// arguments are checked, not the names of functions or sheets. Written without a cached value, the workbook is
+    /// (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``, and so does one that names a sheet the
+    /// workbook lacks (``Nope!B2``; ``#REF!`` stays accepted) or writes a sheet name with a space without its quotes
+    /// (``Q1 data!B2`` for ``'Q1 data'!B2``); another workbook's sheet (``[1]Sheet1!A1``) is not checked. The names
+    /// of functions are not checked. Written without a cached value, the workbook is
     /// calculated on open. A formula whose function is not computed leaves the cell ``None``, or at the value it
     /// held, until Excel calculates (``Workbook.recalculate().skipped`` lists it).
     #[pyo3(signature = (cell, formula, *, stored = false, spill = None))]
@@ -2191,8 +2234,9 @@ impl PyWorksheet {
     /// Writes a CSV from the cell ``at``: ``source`` is a ``str`` (the CSV text itself), ``bytes`` (its UTF-8) or a
     /// ``pathlib.Path`` (the file that holds it).
     ///
-    /// A file is a ``pathlib.Path``: a one-line ``str`` that names an existing file raises ``ValueError`` asking for
-    /// the ``Path``, so that a path is never written as a cell.
+    /// A file is a ``pathlib.Path``: a one-line ``str`` that names an existing file or folder, or that ends in
+    /// ``.csv``, ``.tsv`` or ``.txt`` and holds no ``,`` (a file name, maybe mistyped), raises ``ValueError`` asking
+    /// for the ``Path``, so that a path is never written as a cell. One line of CSV text (``"a,b"``) is read.
     ///
     /// The rectangle it covers is written, an empty field clearing its cell. With ``infer``, a field is a number
     /// (digits with an optional ``-``, fraction and exponent: no ``+``, no bare ``.5``, no leading zero, at most 15
@@ -2212,9 +2256,9 @@ impl PyWorksheet {
         };
         let bytes: Vec<u8> = if let Ok(text) = source.cast::<pyo3::types::PyString>() {
             let text = text.to_str()?;
-            if !text.contains(['\n', '\r']) && std::path::Path::new(text).is_file() {
+            if let Some(what) = names_a_file(text) {
                 return Err(PyValueError::new_err(format!(
-                    "{text:?} is the name of a file, and a str is read as the CSV text itself: \
+                    "{text:?} {what}, and a str is read as the CSV text itself: \
                      pass pathlib.Path({text:?}) to read the file"
                 )));
             }
@@ -2819,7 +2863,8 @@ impl PyWorksheet {
     /// (``value2``). A value is a number, a date (``"2026-01-01"``), a time, or a formula after ``=``
     /// (``"=TODAY()"``); a list is ``"a,b,c"`` (at most 255 characters) or ``"=$D$1:$D$5"``; a custom rule is a
     /// formula. A rule over exactly the cells of an existing one replaces it; one that only shares some of them
-    /// raises ``XlsxError`` (remove the old one first). Titles are at most 32 characters, messages 255.
+    /// raises ``XlsxError`` (remove the old one first). Titles are at most 32 characters, messages 255. A formula
+    /// that names a sheet the workbook lacks, or a spaced sheet name without its quotes, raises ``ValueError``.
     #[pyo3(signature = (
         range, r#type, *, operator = None, value = None, value2 = None, between = None,
         allow_blank = true, dropdown = true, show_input = true, show_error = true,
@@ -2947,7 +2992,8 @@ impl PyWorksheet {
     /// icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...
     /// the 17 sets of ECMA-376) takes one threshold fewer than its icons (``thresholds``, of ``threshold_type``;
     /// even percents when left out), ``reverse`` and ``show_value``, no style. Another rule raises ``ValueError``
-    /// for ``thresholds``. A border style takes one side alone
+    /// for ``thresholds``. A formula (``formula``, a value or a threshold after ``=``) that names a sheet the workbook
+    /// lacks, or a spaced sheet name without its quotes, raises ``ValueError``. A border style takes one side alone
     /// (``border_bottom`` with ``border_bottom_color``, as ``set_style`` does), not the diagonal. Raises ``XlsxError`` for a style with a font name, size or alignment.
     ///
     /// ``stop_if_true`` writes Excel's "Stop If True": where this rule holds, the rules after it (a higher priority

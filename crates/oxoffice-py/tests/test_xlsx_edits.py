@@ -72,7 +72,7 @@ def test_a_formula_is_told_from_a_text_by_formula():
         ws.set_formula("A6", "IF(A1>0;1;0)")
     with pytest.raises(TypeError):
         ws.write("A1", "abc")
-    assert wb.recalculation_needed
+    assert not wb.recalculation_needed  # every formula written was calculated
 
 
 def test_clear_style_and_number_format_take_their_keywords():
@@ -238,10 +238,14 @@ def test_import_csv_refuses_a_one_line_str_that_names_a_file(tmp_path):
     path = tmp_path / "data.csv"
     path.write_text("a,1\n")
     ws = oxlsx.Workbook().sheets[0]
-    with pytest.raises(ValueError, match="pathlib.Path"):
-        ws.import_csv(str(path))
+    for name in [str(path), str(tmp_path), str(tmp_path / "sales.csv"), "notes.TXT", "data/q1.tsv"]:
+        with pytest.raises(ValueError, match="pathlib.Path"):
+            ws.import_csv(name)
+    assert ws.cell("A1").value is None
     ws.import_csv("data.csv,1")
     assert ws.cell("A1").value == "data.csv"
+    ws.import_csv("north")  # one field, no extension: CSV text
+    assert ws.cell("A1").value == "north"
     ws.import_csv(path)
     assert ws.cell("A1").value == "a"
 
@@ -271,3 +275,21 @@ def test_a_new_workbook_is_current_after_a_calculated_edit_and_keeps_manual_mode
     path = tmp_path / "manual.xlsx"
     wb.save(path)
     assert oxlsx.Workbook(path).calculation == "manual"
+
+
+def test_the_session_calculation_mode_is_not_saved(tmp_path):
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    ws.set_value("A1", 3)
+    ws.set_formula("B1", "A1*2")
+    wb.set_session_calculation("manual")
+    assert wb.calculation == "manual"
+    ws.set_value("A1", 4)
+    assert ws.cell("B1").value == 6.0 and ws.cell("B1").stale
+    path = tmp_path / "session.xlsx"
+    wb.save(path)
+    assert oxlsx.Workbook(path).calculation == "automatic"
+    wb.set_session_calculation("automatic")
+    assert ws.cell("B1").value == 8.0 and not wb.recalculation_needed
+    with pytest.raises(ValueError, match="automatic"):
+        wb.set_session_calculation("later")

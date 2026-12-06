@@ -275,7 +275,7 @@ ws.import_csv("north,12\nsouth,007\n", at="A50")  # 12 a number, 007 a str
 ws.clear("A39:G39")                             # contents; formats=True for both
 wb.save("edited.xlsx")                          # drop_cached_values=True for LibreOffice
 ws.set_value("D2", 5)                           # H2, A40... that read D2 are calculated now
-wb.calculation = "manual"                       # edits keep what they changed until wb.recalculate()
+wb.set_session_calculation("manual")            # edits wait for wb.recalculate(); the file keeps its mode
 
 wb = Workbook()                      # one empty sheet, Calibri 11
 data = wb.add_sheet("Data")

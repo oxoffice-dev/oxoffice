@@ -25,5 +25,6 @@ application keeps only its own when it saves the `.xlsx` (what each one loses: `
 A reader that does not calculate (pandas, a script, a preview) shows the values cached in the file: oxoffice writes
 the ones it calculates, so they are current unless a formula was skipped (`oxoffice xlsx calc F` lists those).
 For LibreOffice, `--drop-cached-values` on a writing command drops every formula's cached value, so that it computes
-them on open. `--no-calc` and `wb.calculation = "manual"` defer the work of many edits;
-`wb.recalculate()` does it once.
+them on open. `--no-calc` and `wb.set_session_calculation("manual")` defer the work of many edits, and
+`wb.recalculate()` or `wb.set_session_calculation("automatic")` does it once; neither changes the file's mode.
+`wb.calculation = "manual"` is saved: the file reopens manual, in Excel too.
