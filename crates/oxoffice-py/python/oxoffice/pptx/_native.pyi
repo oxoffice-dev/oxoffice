@@ -553,7 +553,10 @@ class EmbeddedFont:
 
 @_final
 class EmbeddedFontFace:
-    """One embedded face of a typeface, as the file stores it: relationship, part name and storage format."""
+    """One embedded face of a typeface, as the file stores it: relationship, part name and storage format.
+
+    It is a detached snapshot, like ``EmbeddedTypeface``.
+    """
 
     @property
     def kind(self) -> _FontKind:
@@ -578,7 +581,10 @@ class EmbeddedFontFace:
 
 @_final
 class EmbeddedTypeface:
-    """One typeface embedded in a presentation, with the faces the file holds."""
+    """One typeface embedded in a presentation, with the faces the file holds.
+
+    It is a detached snapshot: it does not change when the deck does.
+    """
 
     @property
     def typeface(self) -> str:
@@ -615,12 +621,26 @@ class PresentationTextExport:
 class Presentation:
     """An open PowerPoint presentation (``.pptx``, ``.potx``): its slides, masters, layouts, properties and the render
     and export methods.
+
+    ``Presentation()`` is a new 16:9 deck with eleven layouts. Parts an edit does not touch keep their source bytes.
+    The package thumbnail pictures slide 1 as last saved, so an edit that can change slide 1 drops it, and a new deck
+    has none. A file protected by a password raises ``PackageError`` here: open it with ``open_encrypted``.
     """
 
     def sign(self, private_key: bytes, certificate: bytes) -> _SignatureReport:
-        """Sign current content with DER or one unencrypted PKCS#8/X.509 PEM block."""
+        """Sign current content with DER or one unencrypted PKCS#8/X.509 PEM block.
+
+        It signs every part and relationship and writes ``/_xmlsignatures/sig1.xml``; ``save`` then keeps it. A
+        package that is already signed, or has an external relationship (a hyperlink to a web address is one), raises
+        ``PackageError``. Any edit afterwards makes the signature invalid.
+        """
     def verify_signatures(self) -> tuple[_SignatureReport, ...]:
-        """Verify current content. Identity does not assert certificate-chain trust."""
+        """Verify current content. Identity does not assert certificate-chain trust.
+
+        It returns an empty tuple for an unsigned deck. Each report is a ``dict`` with ``signature_part``, ``signer``,
+        ``cryptographically_valid``, ``coverage_complete``, ``covered_parts``, ``covered_relationships`` and
+        ``issues``.
+        """
     @property
     def embedded_fonts(self) -> tuple[EmbeddedTypeface, ...]:
         """The fonts embedded in the deck, one ``EmbeddedTypeface`` per typeface with its faces, as a tuple."""
@@ -632,6 +652,10 @@ class Presentation:
         never silent. A face whose own licence forbids embedding (the ``fsType`` of its ``OS/2`` table is Restricted
         License or bitmap embedding only, as PowerPoint reads it) raises ``PptxError`` unless the licence has
         ``overrides_font_restriction=True``, for a caller who holds a separate licence.
+
+        The face is stored as an uncompressed EOT that keeps the font's ``fsType``, and ``embed_true_type_fonts`` is
+        turned on. The renders draw the embedded faces while ``embed_true_type_fonts`` is ``True``; a ``compressed_eot``
+        face is not decoded, so they do not draw it.
         """
     def remove_font(self, name: str) -> EmbeddedTypeface | None:
         """Removes the typeface ``name`` with all its faces and returns it as an ``EmbeddedTypeface``, or ``None`` when
@@ -645,6 +669,8 @@ class Presentation:
     def embed_true_type_fonts(self) -> bool | None:
         """Whether PowerPoint embeds the TrueType fonts the deck uses when it saves (``embedTrueTypeFonts``); ``None``
         when the file does not say. Assign ``True``, ``False`` or ``None``.
+
+        It is ``None`` on a new deck until a font is embedded.
         """
     @embed_true_type_fonts.setter
     def embed_true_type_fonts(self, value: bool | None) -> None: ...
@@ -652,12 +678,21 @@ class Presentation:
     def save_subset_fonts(self) -> bool | None:
         """Whether PowerPoint embeds only the characters used (``saveSubsetFonts``); ``None`` when the file does not say.
         Assign ``True``, ``False`` or ``None``.
+
+        ``True`` on a new deck.
         """
     @save_subset_fonts.setter
     def save_subset_fonts(self, value: bool | None) -> None: ...
 
     def apply_theme(self, source: _Path | bytes, *, source_master: int | None = None, import_masters: bool = False, layout_map: list[tuple[int, int]] | None = None) -> None:
-        """Applies selected branding schemes, optionally importing a fresh master graph."""
+        """Applies selected branding schemes, optionally importing a fresh master graph.
+
+        ``source`` is a path or the bytes of a ``.pptx``, a ``.potx`` or a theme package. The colour, font and format
+        schemes of one of its masters' themes (``source_master``, needed when it has several) replace this deck's.
+        ``import_masters=True`` also brings that master and its layouts into this deck, and ``layout_map`` lists
+        ``(destination layout, imported layout)`` index pairs for it. A theme package has no masters, so it raises
+        with ``source_master``, ``import_masters`` or ``layout_map``.
+        """
 
     def __new__(cls, path: _Path | _BinaryIO | None = None) -> Presentation: ...
     @staticmethod
@@ -669,7 +704,11 @@ class Presentation:
         """Opens a presentation from the bytes of a file, as ``Presentation(BytesIO(data))`` does."""
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Presentation:
-        """Opens the password-protected presentation at ``path``."""
+        """Opens the password-protected presentation at ``path``.
+
+        A wrong password raises ``PackageError``. ``save`` of the opened deck writes a plain file, not a protected
+        one.
+        """
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Presentation:
@@ -681,11 +720,16 @@ class Presentation:
         ``date_format``, ``"datetime1"`` by default, and ``date_cache`` the text shown until it is refreshed) or
         ``None`` for no date. ``hide_on_title=True`` leaves the slides on a title layout without any. It raises,
         changing nothing, when a layout lacks a placeholder a slide needs.
+
+        A slide that lacks a slide-number, footer or date placeholder gets one copied from its layout (or master), and
+        the ``hf`` flags of the layouts and masters are set to match.
         """
     @property
     def slide_number_start(self) -> int | None:
         """The number the first slide shows (``firstSlideNum``), or ``None`` when the file does not say. Assign an
         ``int`` or ``None``.
+
+        ``None`` is the number 1, as PowerPoint reads a file that does not say.
         """
     @slide_number_start.setter
     def slide_number_start(self, value: int | None) -> None: ...
@@ -711,6 +755,8 @@ class Presentation:
         """Replaces the sections with ``(name, slide_indices)`` pairs. The sections must take every slide once, in slide
         order, as PowerPoint requires, and an empty list removes them. A section keeps the id of a current section
         with the same name.
+
+        It raises ``ValueError`` when a slide is missing or repeated.
         """
     @staticmethod
     def from_odp(file: _Path | bytes) -> tuple[Presentation, list[tuple[str, str]]]:
@@ -718,17 +764,30 @@ class Presentation:
         diagnostics of what the conversion changed or left out.
         """
     def to_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str:
-        """Returns semantic html text. Use export_html for diagnostics and assets."""
+        """Returns semantic html text. Use export_html for diagnostics and assets.
+
+        One section per slide, in outline order, with the text escaped and spaces kept as they are.
+        """
     def export_html(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport:
         """Returns detached semantic text, image assets, and diagnostics."""
     def save_html(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]:
-        """Atomically saves semantic text and adjacent assets, returning diagnostics."""
+        """Atomically saves semantic text and adjacent assets, returning diagnostics.
+
+        The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
+        """
     def to_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> str:
-        """Returns semantic markdown text. Use export_markdown for diagnostics and assets."""
+        """Returns semantic markdown text. Use export_markdown for diagnostics and assets.
+
+        One section per slide, in outline order. Each space of a run of spaces is written as ``&#32;``, the characters
+        Markdown and HTML read as markup are escaped, and bold and italic runs become ``<strong>`` and ``<em>``.
+        """
     def export_markdown(self, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = True) -> PresentationTextExport:
         """Returns detached semantic text, image assets, and diagnostics."""
     def save_markdown(self, path: _Path, *, include_notes: bool = False, skip_hidden: bool = False, inline_images: bool = False) -> tuple[str, ...]:
-        """Atomically saves semantic text and adjacent assets, returning diagnostics."""
+        """Atomically saves semantic text and adjacent assets, returning diagnostics.
+
+        The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
+        """
     def to_odp(self) -> tuple[bytes, list[tuple[str, str]]]:
         """Serializes the deck as an OpenDocument presentation and returns the bytes with the ``(path, message)``
         diagnostics of what was left out.
@@ -757,6 +816,10 @@ class Presentation:
         """Saves to ``path``, which refuses the file the presentation was opened from unless ``overwrite_source`` is
         true. Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the
         presentation was opened from (someone else saved it since): open it again and redo the edits.
+
+        The file is written through a temporary file and renamed, so a failed save leaves an existing file as it was,
+        and an existing file keeps its permissions. The package kind comes from the extension: a ``.potx`` saved as
+        ``.pptx`` becomes a presentation, and a ``.pdf`` raises ``ValueError`` (use ``to_pdf``).
         """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
@@ -793,6 +856,8 @@ class Presentation:
         asks whether the text still fits a narrower frame); ``slides`` limits the measure to those zero-based slides
         (an empty, repeated or unknown index raises). ``fonts``, ``font_dir`` and ``font_dirs`` add fonts to the
         embedded and bundled ones.
+
+        Table cells and speaker notes are not measured here: ``fit_report`` covers them.
         """
     def to_notes_pdf(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes:
         """The notes pages of the deck as a PDF, as ``bytes``. Fonts: the fonts embedded in the deck, then ``fonts`` (a
@@ -815,17 +880,27 @@ class Presentation:
         With ``expect``, the replacement runs on a clone, so a count that differs raises and leaves the presentation
         and its revision as they were. Both paths prepare owner retirement before publication. The revision advances
         once only when something was replaced.
+
+        A match that spans several runs is replaced, and the replacement takes the formatting of the first run it
+        touches. Without ``expect`` a text that is not found returns 0.
         """
     def replace_all(
         self, pairs: _Sequence[tuple[str, str] | tuple[str, str, int | None]]
     ) -> tuple[int, ...]:
-        """Applies an ordered counted batch and publishes one owner revision."""
+        """Applies an ordered counted batch and publishes one owner revision.
+
+        It applies all the pairs or none: a pair whose count differs from its expected count raises
+        ``ReplacementCountError`` and nothing changes.
+        """
     def replace_text(
         self, placeholder: str, replacement: str, *, expect: int | None = None
     ) -> int:
         """Alias for the checked literal replacement operation."""
     def validate(self) -> tuple[ValidationIssue, ...]:
-        """Returns every package and PresentationML invariant violation."""
+        """Returns every package and PresentationML invariant violation.
+
+        The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to.
+        """
     def convert_comments(self, format: _Literal["classic"]) -> tuple[ConvertedComment, ...]:
         """Converts every modern comment to a classic one (the format PowerPoint 2007 to 2019 wrote), for Google Slides,
         which shows classic comments only. ``format`` must be ``"classic"``. Returns each converted comment with what
@@ -863,6 +938,8 @@ class Presentation:
     ) -> None:
         """Adds a comment author with the id ``id`` that comments then name in ``author_id``; ``initials`` is optional.
         An empty field, or an id already used, raises.
+
+        ``id`` must be a GUID in braces, such as ``{9B2E4F10-6A57-4C1D-8E3B-2D7C5A1F0E44}``, else ``PptxError``.
         """
     @property
     def slide_layouts(self) -> SlideLayoutCollection:
@@ -884,9 +961,18 @@ class Presentation:
         """
         ...
     def fit_report(self, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> FitReport:
-        """Read-only fit facts from the shared native solver, with caller fonts."""
+        """Read-only fit facts from the shared native solver, with caller fonts.
+
+        It reports every text owner of the deck: slides, layouts, masters, notes pages and masters, and table cells,
+        always the whole deck.
+        """
     def refresh_autofit(self, *, fonts: list[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None) -> AutofitRefreshResult:
-        """Explicit authoring transaction. Existing content handles keep their paths."""
+        """Explicit authoring transaction. Existing content handles keep their paths.
+
+        It writes the stored autofit only for the frames whose ``auto_size`` asks for one (``TEXT_TO_FIT_SHAPE`` or
+        ``SHAPE_TO_FIT_TEXT``) and leaves the others as they are. It raises ``PptxError`` when a shrink-text frame
+        cannot fit even at the smallest scale.
+        """
     @property
     def slides(self) -> SlideCollection:
         """The slides of the deck, as a ``SlideCollection`` (``len``, indexing, iteration, ``add_slide``)."""
@@ -951,7 +1037,10 @@ class SlideLayoutCollection:
     def index(self, slide_layout: SlideLayout) -> int:
         """Returns the zero-based index of a layout of this presentation."""
     def duplicate(self, layout: SlideLayout) -> SlideLayout:
-        """Duplicates one layout into a fresh part owned by the same master."""
+        """Duplicates one layout into a fresh part owned by the same master.
+
+        The copy keeps the name of the original.
+        """
     def remove(self, layout: SlideLayout) -> None:
         """Removes ``layout`` from the presentation. Raises ``PptxError`` when a slide or anything else still uses it, and
         ``ValueError`` when it belongs to another presentation.
@@ -960,7 +1049,11 @@ class SlideLayoutCollection:
 
 @_final
 class Slide:
-    """One slide of a presentation: its shapes, placeholders, notes, comments, background, transition and layout."""
+    """One slide of a presentation: its shapes, placeholders, notes, comments, background, transition and layout.
+
+    The first slide id of a new deck is 256. Two ``Slide`` handles of the same slide compare equal, and a ``Slide`` is
+    not hashable.
+    """
 
     @property
     def slide_id(self) -> int:
@@ -1070,6 +1163,9 @@ class Slide:
         ``text`` you give. ``shape_id`` anchors it to a shape and, with both ``text_start`` and ``text_length``
         (characters), to a range of its text; ``text_start`` and ``text_length`` need each other and ``shape_id``,
         else ``ValueError``.
+
+        ``id`` must be a GUID in braces and ``created`` an ``xsd:dateTime`` such as ``2026-11-21T10:00:00Z``, else
+        ``PptxError``. An unknown author or a ``shape_id`` that no shape has raises ``PptxError`` and changes nothing.
         """
     def reply_to_comment(
         self,
@@ -1143,6 +1239,11 @@ class SlideCollection:
     ) -> Slide:
         """Imports one slide, appending by default, with optional source formatting. With it, notes text in East Asian or
         complex scripts takes this deck's script fonts where the source theme leaves them automatic.
+
+        Without ``layout`` the copy takes the layout of this deck with the name of its source layout, and
+        ``PptxError`` (``no layout named``) when there is none. ``layout`` together with ``keep_source_formatting``
+        raises ``PptxError``, here and in ``import_slides``. Both decks are read as they are in memory, unsaved edits
+        included.
         """
     def import_slide_with_diagnostics(
         self, slide: Slide, layout: SlideLayout | None = None, index: int | None = None,
@@ -1150,6 +1251,11 @@ class SlideCollection:
     ) -> tuple[Slide, tuple[str, ...]]:
         """Imports one slide and returns every dropped-jump diagnostic. With keep_source_formatting, notes text in East
         Asian or complex scripts takes this deck's script fonts where the source theme leaves them automatic.
+
+        The diagnostics name each jump to a slide that was not imported, which is dropped. When the source embeds
+        fonts and this deck declines (``embed_true_type_fonts`` is ``False``, or unset on a deck that holds faces),
+        each face of the imported text is left out and named too. Otherwise those faces come with the slide, and
+        ``embed_true_type_fonts`` is turned on when one is copied.
         """
     def import_slides(
         self, source: Presentation, indexes: _Sequence[int] | None = None,
@@ -1167,6 +1273,10 @@ class SlideCollection:
         ``keep_sections`` brings the source sections, and ``slide_map`` lists ``(source, destination)`` index pairs so
         that a jump to a slide not imported still points at a slide of this deck. Returns ``(slides, diagnostics)``:
         the new ``Slide`` objects and one message for each jump that could not be kept.
+
+        A jump between two imported slides is kept. ``keep_sections=True`` brings the sections of the source and puts
+        the slides this deck already has in a section named ``Default Section``. The diagnostics also name the embedded
+        fonts left out, as in ``import_slide_with_diagnostics``.
         """
     def remove(self, slide: Slide) -> None:
         """Removes one slide of this presentation with its notes and owned media."""
@@ -1175,7 +1285,10 @@ class SlideCollection:
         source, and returns the new slide.
         """
     def index(self, slide: Slide) -> int:
-        """Returns the live zero-based position of one slide of this presentation."""
+        """Returns the live zero-based position of one slide of this presentation.
+
+        Raises ``ValueError`` for a slide of another presentation.
+        """
     def move(self, from_: int, to: int) -> None:
         """Moves the slide at ``from_`` so that it ends up at index ``to``."""
 
@@ -1210,7 +1323,11 @@ class Shape:
     def alt_title(self, value: str | None) -> None: ...
     @property
     def decorative(self) -> bool:
-        """Whether the shape is marked decorative, so that screen readers skip it. Assignable."""
+        """Whether the shape is marked decorative, so that screen readers skip it. Assignable.
+
+        It is PowerPoint's ``Mark as decorative``, and ``alt_text`` and ``decorative`` work on every kind of shape,
+        tables and connectors included.
+        """
     @decorative.setter
     def decorative(self, value: bool) -> None: ...
     @property
@@ -1241,6 +1358,9 @@ class Shape:
         """The distance from the left edge of the slide, as a ``Length`` (EMU; ``.inches``, ``.pt``). ``None`` when the
         shape has no transform of its own (a placeholder inheriting it from its layout: ``effective_geometry``).
         Assign an ``int`` (EMU) or a ``Length``.
+
+        Assigning ``left``, ``top``, ``width`` or ``height`` on such a placeholder first copies the whole inherited
+        position and size, then changes that one value.
         """
     @left.setter
     def left(self, value: int) -> None: ...
@@ -1311,7 +1431,11 @@ class Shape:
     @end_y.setter
     def end_y(self, value: int) -> None: ...
     def begin_connect(self, shape: Shape, site: int) -> None:
-        """Glues the start of this connector to connection site ``site`` of ``shape``, which must be on the same slide."""
+        """Glues the start of this connector to connection site ``site`` of ``shape``, which must be on the same slide.
+
+        The sites of a rectangle are numbered 0 top, 1 left, 2 bottom and 3 right. Assigning ``begin_x`` or
+        ``begin_y`` afterwards releases the glue; ``end_x`` and ``end_y`` do the same for the end.
+        """
     def end_connect(self, shape: Shape, site: int) -> None:
         """Glues the end of this connector to connection site ``site`` of ``shape``, which must be on the same slide."""
     def ungroup(self) -> list[Shape]:
@@ -1379,6 +1503,8 @@ class Shape:
         the theme's effect, such as the shadow of a connector from ``add_connector``. The setter takes an ``int``
         only: ``None`` is refused, because dropping ``p:style`` would leave a connector without a direct line
         invisible.
+
+        The setter raises ``PptxError`` on a shape that has no ``p:style``.
         """
     @theme_effect_index.setter
     def theme_effect_index(self, value: int) -> None: ...
@@ -1411,7 +1537,11 @@ class Shape:
     @crop_bottom.setter
     def crop_bottom(self, value: float) -> None: ...
     def insert_picture(self, image_file: _ImageFile) -> Shape:
-        """Replaces this picture placeholder and returns the new picture owner."""
+        """Replaces this picture placeholder and returns the new picture owner.
+
+        It works on a picture placeholder only: a content placeholder raises ``PptxError``. The picture is cropped to
+        fill the frame.
+        """
     def replace_image(self, image_file: _ImageFile) -> None:
         """Replaces the picture's image, keeping its position, size, and crop."""
     @property
@@ -1448,11 +1578,17 @@ class ShapeCollection:
         ``height`` (``int`` EMU or ``Length``), filled with ``chart_data`` (``CategoryChartData`` or ``XyChartData``),
         and returns its ``Shape``. Only on a slide's own shapes, not in a group; an unsupported chart type raises
         ``ValueError``.
+
+        The ``XL_CHART_TYPE`` members offered are ``AREA``, ``COLUMN_CLUSTERED``, ``DOUGHNUT``, ``LINE``, ``PIE``,
+        ``RADAR`` and ``XY_SCATTER``.
         """
     def add_movie(self, movie_file: _ImageFile, left: int, top: int, width: int, height: int, poster_frame_image: _ImageFile | None = None, mime_type: str | None = None) -> Shape:
         """Adds a video, or an audio clip for an ``audio/`` type, played on click, with ``poster_frame_image`` shown
         until it plays, as python-pptx ``add_movie`` does. Without a poster a black frame shows. ``mime_type``
         defaults to the one the file extension names.
+
+        ``mime_type`` is required, else ``ValueError``, when the file has no known extension (a ``bytes`` or stream
+        source has none).
         """
     def __new__(cls, *, _private: _Never) -> ShapeCollection: ...
     def __len__(self) -> int: ...
@@ -1481,6 +1617,10 @@ class ShapeCollection:
     ) -> Shape:
         """Adds an auto shape of the preset ``shape_type`` (an ``MSO_SHAPE`` member or its name) at ``left``, ``top``
         with the size ``width`` by ``height`` (``int`` EMU or ``Length``) and returns its ``Shape``.
+
+        It writes the ``p:style`` python-pptx writes: the line and fill of ``accent1``, the theme's effect style 2 and
+        the minor font in ``lt1``. ``add_textbox`` writes no style, and ``add_connector`` one with effect style 1. A
+        negative width or height raises ``PptxError``.
         """
     def add_connector(
         self,
@@ -1495,7 +1635,10 @@ class ShapeCollection:
         ``Shape``.
         """
     def add_group_shape(self) -> Shape:
-        """Appends an empty group, which its own ``shapes`` collection populates."""
+        """Appends an empty group, which its own ``shapes`` collection populates.
+
+        The group takes the position and size of the shapes added to its ``shapes`` and grows with each one.
+        """
     def add_table(
         self, rows: int, cols: int, left: int, top: int, width: int, height: int
     ) -> Shape:
@@ -1546,7 +1689,12 @@ class ShapeCollection:
 
 @_final
 class PlaceholderCollection:
-    """The placeholders of a slide, layout or master, in order."""
+    """The placeholders of a slide, layout or master, in order.
+
+    ``placeholders[idx]`` takes the ``idx`` of the placeholder (``placeholder_format.idx``), not its position, and
+    raises ``IndexError`` when none has it. Iteration on a slide goes in ``idx`` order; on a layout or a master, in
+    document order.
+    """
 
     def __new__(cls, *, _private: _Never) -> PlaceholderCollection: ...
     def __len__(self) -> int: ...
@@ -1610,7 +1758,10 @@ class FillFormat:
         """Uses a stretched image owned by this shape, cell or slide background."""
     @property
     def transparency(self) -> float | None:
-        """The transparent fraction of a solid fill, from zero to one."""
+        """The transparent fraction of a solid fill, from zero to one.
+
+        It is stored as an alpha value: ``0.8`` writes ``alpha`` 20000.
+        """
     @transparency.setter
     def transparency(self, value: float) -> None: ...
     @property
@@ -1761,8 +1912,10 @@ class ColorFormat:
     def rgb(self, value: _RGBColor | tuple[int, int, int] | str | None) -> None: ...
     @property
     def type(self) -> _MSO_COLOR_TYPE | None:
-        """The kind of colour, as an ``MSO_COLOR_TYPE`` member (``RGB``, ``SCHEME``, ``PRESET``, ``SYSTEM``), or ``None``
-        when there is no colour.
+        """The kind of colour, as an ``MSO_COLOR_TYPE`` member: ``RGB``, ``SCHEME``, ``PRESET`` or ``SYSTEM``.
+
+        ``None`` when there is no colour, and for an ``a:hslClr`` or ``a:scrgbClr`` colour, which oxoffice does not
+        model.
         """
     @property
     def theme_color(self) -> _MSO_THEME_COLOR:
@@ -1879,6 +2032,8 @@ class TextFrame:
     def text(self) -> str:
         """The text of the frame, paragraphs joined by newlines. Assign a ``str`` to replace the content, one paragraph
         per line.
+
+        Assigning an empty string leaves one paragraph with no run.
         """
     @text.setter
     def text(self, value: str) -> None: ...
@@ -1904,6 +2059,8 @@ class TextFrame:
         typeface. ``fonts``, ``font_dir`` and ``font_dirs`` give the font files to measure with. Returns an
         ``AutofitUpdate`` that tells whether the file changed; an empty frame is left as it is. Raises ``PptxError``
         when the text does not fit even at 1 pt, or when the frame cannot be fitted.
+
+        It turns autofit off (``auto_size`` becomes ``NONE``) and word wrap on.
         """
     def add_paragraph(self) -> Paragraph:
         """Appends an empty paragraph and returns it as a ``Paragraph``."""
@@ -2006,6 +2163,8 @@ class Paragraph:
         """The line spacing: a ``float`` multiple of the line height (``1.5``) or a ``Length`` in points, or ``None``
         when inherited. Assign a positive ``float``, a positive ``Length`` (``Pt(18)``) or ``None``; a ``bool`` raises
         ``TypeError``.
+
+        Zero or a negative value raises ``ValueError``.
         """
     @line_spacing.setter
     def line_spacing(self, value: float | _Length | None) -> None: ...
@@ -2132,7 +2291,10 @@ class Hyperlink:
     def __new__(cls, *, _private: _Never) -> Hyperlink: ...
     @property
     def address(self) -> str | None:
-        """The address the run's click hyperlink opens, or ``None`` without one."""
+        """The address the run's click hyperlink opens, or ``None`` without one.
+
+        It works on the runs of table cells too.
+        """
     @address.setter
     def address(self, value: str | None) -> None: ...
 
@@ -2165,7 +2327,11 @@ class ShapeHyperlink:
     def __new__(cls, *, _private: _Never) -> ShapeHyperlink: ...
     @property
     def address(self) -> str | None:
-        """The address the click opens, or ``None``. Assign a ``str`` or ``None`` to remove it."""
+        """The address the click opens, or ``None``. Assign a ``str`` or ``None`` to remove it.
+
+        For a click that jumps to a slide it reads the name of the target part (``slide3.xml``); ``target_slide``
+        gives the slide itself. When the target slide is removed, both read ``None``.
+        """
     @address.setter
     def address(self, value: str | None) -> None: ...
 
@@ -2190,7 +2356,10 @@ class Font:
     def __new__(cls, *, _private: _Never) -> Font: ...
     @property
     def name(self) -> str | None:
-        """The Latin typeface name, or ``None`` when inherited. Assign a ``str`` or ``None``."""
+        """The Latin typeface name, or ``None`` when inherited. Assign a ``str`` or ``None``.
+
+        An empty string raises ``ValueError``; assign ``None`` to inherit.
+        """
     @name.setter
     def name(self, value: str | None) -> None: ...
     @property
@@ -2343,6 +2512,8 @@ class Table:
     def style_id(self) -> str | None:
         """The id (a braced GUID) of the table style, or ``None`` when the table names none. Assign a style id or
         ``None``.
+
+        Assigning a value that is not a braced GUID raises ``PptxError``.
         """
     @style_id.setter
     def style_id(self, value: str | None) -> None: ...
@@ -2522,7 +2693,11 @@ class Cell:
 
 @_final
 class HeaderFooter:
-    """The header and footer placeholders of a slide, layout or master: slide number, footer and date."""
+    """The header and footer placeholders of a slide, layout or master: slide number, footer and date.
+
+    ``policy_source`` is ``"layout"`` or ``"master"``, the one whose flags the slide inherits, or ``"absent"`` when
+    neither sets any.
+    """
 
     def __new__(cls, *, _private: _Never) -> HeaderFooter: ...
     @property
@@ -2654,7 +2829,11 @@ class Theme:
 
 @_final
 class ThemeColors:
-    """Live access to the twelve concrete color-scheme slots of the owning theme."""
+    """Live access to the twelve concrete color-scheme slots of the owning theme.
+
+    Assign a hex string such as ``"FF8800"``, an ``(r, g, b)`` tuple or an ``RGBColor``. A slot that is not in
+    ``keys()`` raises ``PptxError``, and iterating gives the slot names.
+    """
 
     def __new__(cls, *, _private: _Never) -> ThemeColors: ...
     def __len__(self) -> int: ...
@@ -2751,6 +2930,10 @@ class SlideTransition:
     def direction(self) -> str | None:
         """The direction the incoming slide moves, such as ``left`` (``dir="l"``, PowerPoint's "From Right"), ``None``
         for the effect's default.
+
+        The names are ``left``, ``up``, ``right``, ``down``, ``left-up``, ``right-up``, ``left-down``, ``right-down``,
+        ``in``, ``out``, ``horizontal-in``, ``horizontal-out``, ``vertical-in`` and ``vertical-out``; another raises
+        ``ValueError``. Each effect takes only some of them, and a direction it does not take raises ``PptxError``.
         """
     @direction.setter
     def direction(self, value: str | None) -> None: ...
@@ -2761,7 +2944,7 @@ class SlideTransition:
     def duration(self, value: float | None) -> None: ...
     @property
     def advance_on_click(self) -> bool | None:
-        """Whether a click advances the slide show, true by default."""
+        """Whether a click advances the slide show. ``None`` until it is set, which PowerPoint reads as true."""
     @advance_on_click.setter
     def advance_on_click(self, value: bool | None) -> None: ...
     @property
@@ -2775,7 +2958,11 @@ class SlideTransition:
 
 @_final
 class CoreProperties:
-    """The core properties of a presentation, such as ``author``, ``title``, ``created`` and ``modified``."""
+    """The core properties of a presentation, such as ``author``, ``title``, ``created`` and ``modified``.
+
+    A new presentation is stamped ``created`` and ``modified`` at 2000-01-01 UTC with revision 1. The date setters
+    take a ``datetime``; a ``str`` raises ``TypeError``.
+    """
 
     def __new__(cls, *, _private: _Never) -> CoreProperties: ...
     @property
@@ -3125,6 +3312,8 @@ class Element:
         """Replaces the element with ``xml``, whose root must be the same element (namespace and name), with
         relationships it already has; it raises ``PptxError`` (``XmlError`` when the XML is malformed) and changes
         nothing when the check fails.
+
+        A ``DOCTYPE`` is refused.
         """
 @_final
 class Chart:
@@ -3162,6 +3351,8 @@ class Chart:
     def replace_data(self, chart_data: object) -> None:
         """Replaces the categories and series with ``chart_data`` (``CategoryChartData`` or ``XyChartData``), keeping the
         chart type and its formatting.
+
+        The series names, the categories and the values are replaced; the series keep their formatting.
         """
 
 @_final

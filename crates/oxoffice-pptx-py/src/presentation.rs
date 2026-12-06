@@ -120,6 +120,10 @@ fn odp_diagnostics(diagnostics: &[oxoffice_pptx::OdpDiagnostic]) -> OdpDiagnosti
 
 /// An open PowerPoint presentation (``.pptx``, ``.potx``): its slides, masters, layouts, properties and the render
 /// and export methods.
+///
+/// ``Presentation()`` is a new 16:9 deck with eleven layouts. Parts an edit does not touch keep their source bytes.
+/// The package thumbnail pictures slide 1 as last saved, so an edit that can change slide 1 drops it, and a new deck
+/// has none. A file protected by a password raises ``PackageError`` here: open it with ``open_encrypted``.
 #[pyclass(name = "Presentation")]
 pub struct PyPresentation {
     pub(crate) inner: oxoffice_pptx::Presentation,
@@ -193,6 +197,9 @@ impl PyPresentation {
     }
 
     /// Opens the password-protected presentation at ``path``.
+    ///
+    /// A wrong password raises ``PackageError``. ``save`` of the opened deck writes a plain file, not a protected
+    /// one.
     #[staticmethod]
     fn open_encrypted(path: PathBuf, password: &str, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| oxoffice_pptx::Presentation::open_encrypted(path, password))
@@ -217,6 +224,10 @@ impl PyPresentation {
     }
 
     /// Sign current content with DER or one unencrypted PKCS#8/X.509 PEM block.
+    ///
+    /// It signs every part and relationship and writes ``/_xmlsignatures/sig1.xml``; ``save`` then keeps it. A
+    /// package that is already signed, or has an external relationship (a hyperlink to a web address is one), raises
+    /// ``PackageError``. Any edit afterwards makes the signature invalid.
     fn sign(
         &mut self,
         private_key: &[u8],
@@ -242,6 +253,10 @@ impl PyPresentation {
     }
 
     /// Verify current content. Identity does not assert certificate-chain trust.
+    ///
+    /// It returns an empty tuple for an unsigned deck. Each report is a ``dict`` with ``signature_part``, ``signer``,
+    /// ``cryptographically_valid``, ``coverage_complete``, ``covered_parts``, ``covered_relationships`` and
+    /// ``issues``.
     fn verify_signatures(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
         let reports = py
             .detach(|| self.inner.verify_signatures())
@@ -256,6 +271,10 @@ impl PyPresentation {
     /// Saves to ``path``, which refuses the file the presentation was opened from unless ``overwrite_source`` is
     /// true. Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the
     /// presentation was opened from (someone else saved it since): open it again and redo the edits.
+    ///
+    /// The file is written through a temporary file and renamed, so a failed save leaves an existing file as it was,
+    /// and an existing file keeps its permissions. The package kind comes from the extension: a ``.potx`` saved as
+    /// ``.pptx`` becomes a presentation, and a ``.pdf`` raises ``ValueError`` (use ``to_pdf``).
     #[pyo3(signature = (path, *, overwrite_source = false))]
     fn save(&self, path: PathBuf, overwrite_source: bool, py: Python<'_>) -> PyResult<()> {
         if path
@@ -354,6 +373,8 @@ impl PyPresentation {
     /// Replaces the sections with ``(name, slide_indices)`` pairs. The sections must take every slide once, in slide
     /// order, as PowerPoint requires, and an empty list removes them. A section keeps the id of a current section
     /// with the same name.
+    ///
+    /// It raises ``ValueError`` when a slide is missing or repeated.
     fn set_sections(
         &mut self,
         py: Python<'_>,
@@ -608,6 +629,8 @@ impl PyPresentation {
     /// asks whether the text still fits a narrower frame); ``slides`` limits the measure to those zero-based slides
     /// (an empty, repeated or unknown index raises). ``fonts``, ``font_dir`` and ``font_dirs`` add fonts to the
     /// embedded and bundled ones.
+    ///
+    /// Table cells and speaker notes are not measured here: ``fit_report`` covers them.
     #[pyo3(signature = (*, width_factor = 1.0, slides = None, fonts = None, font_dir = None, font_dirs = None))]
     fn text_layout<'py>(
         &self,
@@ -739,6 +762,9 @@ impl PyPresentation {
     }
 
     /// Read-only fit facts from the shared native solver, with caller fonts.
+    ///
+    /// It reports every text owner of the deck: slides, layouts, masters, notes pages and masters, and table cells,
+    /// always the whole deck.
     #[pyo3(signature=(*,fonts=None,font_dir=None,font_dirs=None))]
     fn fit_report<'py>(
         &self,
@@ -759,6 +785,10 @@ impl PyPresentation {
     }
 
     /// Explicit authoring transaction. Existing content handles keep their paths.
+    ///
+    /// It writes the stored autofit only for the frames whose ``auto_size`` asks for one (``TEXT_TO_FIT_SHAPE`` or
+    /// ``SHAPE_TO_FIT_TEXT``) and leaves the others as they are. It raises ``PptxError`` when a shrink-text frame
+    /// cannot fit even at the smallest scale.
     #[pyo3(signature=(*,fonts=None,font_dir=None,font_dirs=None))]
     fn refresh_autofit<'py>(
         &mut self,
@@ -906,6 +936,8 @@ impl PyPresentation {
     }
 
     /// Returns semantic html text. Use export_html for diagnostics and assets.
+    ///
+    /// One section per slide, in outline order, with the text escaped and spaces kept as they are.
     #[pyo3(signature = (*, include_notes = false, skip_hidden = false, inline_images = true))]
     fn to_html(
         &self,
@@ -949,6 +981,8 @@ impl PyPresentation {
     }
 
     /// Atomically saves semantic text and adjacent assets, returning diagnostics.
+    ///
+    /// The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
     #[pyo3(signature = (path, *, include_notes = false, skip_hidden = false, inline_images = false))]
     fn save_html<'py>(
         &self,
@@ -970,6 +1004,9 @@ impl PyPresentation {
     }
 
     /// Returns semantic markdown text. Use export_markdown for diagnostics and assets.
+    ///
+    /// One section per slide, in outline order. Each space of a run of spaces is written as ``&#32;``, the characters
+    /// Markdown and HTML read as markup are escaped, and bold and italic runs become ``<strong>`` and ``<em>``.
     #[pyo3(signature = (*, include_notes = false, skip_hidden = false, inline_images = true))]
     fn to_markdown(
         &self,
@@ -1013,6 +1050,8 @@ impl PyPresentation {
     }
 
     /// Atomically saves semantic text and adjacent assets, returning diagnostics.
+    ///
+    /// The images go next to ``path``; ``PptxError`` if a file it would write already exists, ``path`` included.
     #[pyo3(signature = (path, *, include_notes = false, skip_hidden = false, inline_images = false))]
     fn save_markdown<'py>(
         &self,
@@ -1173,6 +1212,9 @@ impl PyPresentation {
     /// With ``expect``, the replacement runs on a clone, so a count that differs raises and leaves the presentation
     /// and its revision as they were. Both paths prepare owner retirement before publication. The revision advances
     /// once only when something was replaced.
+    ///
+    /// A match that spans several runs is replaced, and the replacement takes the formatting of the first run it
+    /// touches. Without ``expect`` a text that is not found returns 0.
     #[pyo3(signature = (placeholder, replacement, *, expect = None))]
     fn try_replace_text(
         &mut self,
@@ -1191,6 +1233,9 @@ impl PyPresentation {
     }
 
     /// Applies an ordered counted batch and publishes one owner revision.
+    ///
+    /// It applies all the pairs or none: a pair whose count differs from its expected count raises
+    /// ``ReplacementCountError`` and nothing changes.
     fn replace_all<'py>(
         &mut self,
         py: Python<'py>,
@@ -1320,6 +1365,8 @@ impl PyPresentation {
     }
 
     /// Returns every package and PresentationML invariant violation.
+    ///
+    /// The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to.
     fn validate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let issues = py.detach(|| self.inner.validate());
         PyTuple::new(py, issues.iter().map(PyValidationIssue::from))
@@ -1366,6 +1413,12 @@ impl PyPresentation {
     }
 
     /// Applies selected branding schemes, optionally importing a fresh master graph.
+    ///
+    /// ``source`` is a path or the bytes of a ``.pptx``, a ``.potx`` or a theme package. The colour, font and format
+    /// schemes of one of its masters' themes (``source_master``, needed when it has several) replace this deck's.
+    /// ``import_masters=True`` also brings that master and its layouts into this deck, and ``layout_map`` lists
+    /// ``(destination layout, imported layout)`` index pairs for it. A theme package has no masters, so it raises
+    /// with ``source_master``, ``import_masters`` or ``layout_map``.
     #[pyo3(signature = (source, *, source_master=None, import_masters=false, layout_map=None))]
     fn apply_theme(
         &mut self,
@@ -1406,6 +1459,8 @@ impl PyPresentation {
 
     /// Adds a comment author with the id ``id`` that comments then name in ``author_id``; ``initials`` is optional.
     /// An empty field, or an id already used, raises.
+    ///
+    /// ``id`` must be a GUID in braces, such as ``{9B2E4F10-6A57-4C1D-8E3B-2D7C5A1F0E44}``, else ``PptxError``.
     #[pyo3(signature = (*, id, name, user_id, provider_id, initials = None))]
     fn add_comment_author(
         &mut self,
@@ -1441,6 +1496,9 @@ impl PyPresentation {
     /// ``date_format``, ``"datetime1"`` by default, and ``date_cache`` the text shown until it is refreshed) or
     /// ``None`` for no date. ``hide_on_title=True`` leaves the slides on a title layout without any. It raises,
     /// changing nothing, when a layout lacks a placeholder a slide needs.
+    ///
+    /// A slide that lacks a slide-number, footer or date placeholder gets one copied from its layout (or master), and
+    /// the ``hf`` flags of the layouts and masters are set to match.
     #[pyo3(signature = (slide_number=true, footer=None, date=None, hide_on_title=true, date_format="datetime1", *, date_cache=None))]
     fn set_header_footer(
         mut slf: PyRefMut<'_, Self>,
@@ -1481,6 +1539,8 @@ impl PyPresentation {
 
     /// The number the first slide shows (``firstSlideNum``), or ``None`` when the file does not say. Assign an
     /// ``int`` or ``None``.
+    ///
+    /// ``None`` is the number 1, as PowerPoint reads a file that does not say.
     #[getter]
     fn slide_number_start(&self, py: Python<'_>) -> PyResult<Option<u32>> {
         self.inner
@@ -1578,6 +1638,10 @@ impl PyPresentation {
     /// never silent. A face whose own licence forbids embedding (the ``fsType`` of its ``OS/2`` table is Restricted
     /// License or bitmap embedding only, as PowerPoint reads it) raises ``PptxError`` unless the licence has
     /// ``overrides_font_restriction=True``, for a caller who holds a separate licence.
+    ///
+    /// The face is stored as an uncompressed EOT that keeps the font's ``fsType``, and ``embed_true_type_fonts`` is
+    /// turned on. The renders draw the embedded faces while ``embed_true_type_fonts`` is ``True``; a ``compressed_eot``
+    /// face is not decoded, so they do not draw it.
     #[pyo3(signature = (name, font, kind="regular", *, license))]
     fn embed_font(
         &mut self,
@@ -1657,6 +1721,8 @@ impl PyPresentation {
 
     /// Whether PowerPoint embeds the TrueType fonts the deck uses when it saves (``embedTrueTypeFonts``); ``None``
     /// when the file does not say. Assign ``True``, ``False`` or ``None``.
+    ///
+    /// It is ``None`` on a new deck until a font is embedded.
     #[getter]
     fn embed_true_type_fonts(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.inner
@@ -1673,6 +1739,8 @@ impl PyPresentation {
     }
     /// Whether PowerPoint embeds only the characters used (``saveSubsetFonts``); ``None`` when the file does not say.
     /// Assign ``True``, ``False`` or ``None``.
+    ///
+    /// ``True`` on a new deck.
     #[getter]
     fn save_subset_fonts(&self, py: Python<'_>) -> PyResult<Option<bool>> {
         self.inner
@@ -1962,6 +2030,8 @@ impl PyPptElement {
     /// Replaces the element with ``xml``, whose root must be the same element (namespace and name), with
     /// relationships it already has; it raises ``PptxError`` (``XmlError`` when the XML is malformed) and changes
     /// nothing when the check fails.
+    ///
+    /// A ``DOCTYPE`` is refused.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         let mut owner = self.presentation.borrow_mut(py);
         let path = self.checked_path(py, &owner)?;
@@ -5269,6 +5339,8 @@ impl PyEmbeddedFont {
     }
 }
 /// One embedded face of a typeface, as the file stores it: relationship, part name and storage format.
+///
+/// It is a detached snapshot, like ``EmbeddedTypeface``.
 #[pyclass(name = "EmbeddedFontFace", frozen, get_all, skip_from_py_object)]
 pub struct PyEmbeddedFontFace {
     /// The face: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``.
@@ -5330,6 +5402,8 @@ impl PyEmbeddedFontFace {
     }
 }
 /// One typeface embedded in a presentation, with the faces the file holds.
+///
+/// It is a detached snapshot: it does not change when the deck does.
 #[pyclass(name = "EmbeddedTypeface", frozen, get_all, skip_from_py_object)]
 pub struct PyEmbeddedTypeface {
     /// The name of the typeface.

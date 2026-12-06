@@ -333,6 +333,8 @@ impl PyTable {
 
     /// The id (a braced GUID) of the table style, or ``None`` when the table names none. Assign a style id or
     /// ``None``.
+    ///
+    /// Assigning a value that is not a braced GUID raises ``PptxError``.
     #[getter]
     fn style_id(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.dimensions(py)?;
