@@ -498,6 +498,29 @@ fn a_deleted_paragraph_mark_joins_two_words_into_one_as_accepting_does() {
     assert_eq!(doc.character_count(false), 12);
 }
 
+#[test]
+fn a_deleted_paragraph_mark_joins_in_a_block_control_as_it_does_in_the_body() {
+    let pair = concat!(
+        r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ana" w:date="2026-11-21T00:00:00Z"/></w:rPr></w:pPr>"#,
+        r#"<w:r><w:t>end</w:t></w:r></w:p><w:p><w:r><w:t>start</w:t></w:r></w:p>"#,
+    );
+    let control = format!(
+        r#"<w:sdt><w:sdtPr><w:tag w:val="c"/></w:sdtPr><w:sdtContent>{pair}</w:sdtContent></w:sdt>"#
+    );
+    for (place, body) in [("body", pair.to_owned()), ("control", control)] {
+        let doc = doc_with_body(&body);
+        assert_eq!(doc.text(), "endstart\n", "{place}: text");
+        let lines: Vec<_> = doc.body_lines().into_iter().map(|l| l.text).collect();
+        assert_eq!(lines, ["endstart"], "{place}: body_lines");
+        for (format, output) in [
+            ("html", doc.to_html_fragment()),
+            ("markdown", doc.to_markdown()),
+        ] {
+            assert!(output.contains("endstart"), "{place}: {format}: {output}");
+        }
+    }
+}
+
 /// The lines of the text report's part whose label starts with `label`.
 fn report_lines(doc: &Document, label: &str) -> Vec<String> {
     let text = doc.text_report().text;

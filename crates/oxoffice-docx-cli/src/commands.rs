@@ -523,7 +523,7 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
                 BodyContent::Paragraph(paragraph) => {
                     joining.push(paragraph.as_ref());
                     if !document.body.accepted_paragraph_joins_next(body_index) {
-                        paragraphs.push(joined_paragraph_json(body_index, &joining));
+                        paragraphs.push(joined_paragraph_json(body_index, &[], &joining));
                         joining.clear();
                     }
                 }
@@ -531,7 +531,7 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
                     collect_table_paragraphs(body_index, &[], table, &mut paragraphs);
                 }
                 BodyContent::ContentControl(control) => {
-                    collect_control_paragraphs(body_index, &[], control, &mut paragraphs);
+                    collect_control_paragraphs(body_index, &[], control, true, &mut paragraphs);
                 }
                 BodyContent::RawXml(_) => {}
             }
@@ -1037,15 +1037,15 @@ fn paragraph_json(body_index: usize, path: &[Value], paragraph: &CT_P) -> Value 
     })
 }
 
-fn joined_paragraph_json(body_index: usize, paragraphs: &[&CT_P]) -> Value {
-    let mut result = paragraph_json(body_index, &[], paragraphs[paragraphs.len() - 1]);
+fn joined_paragraph_json(body_index: usize, path: &[Value], paragraphs: &[&CT_P]) -> Value {
+    let mut result = paragraph_json(body_index, path, paragraphs[paragraphs.len() - 1]);
     if paragraphs.len() == 1 {
         return result;
     }
     let mut text = String::new();
     let mut runs = Vec::new();
     for paragraph in paragraphs {
-        let projected = paragraph_json(body_index, &[], paragraph);
+        let projected = paragraph_json(body_index, path, paragraph);
         text.push_str(projected["text"].as_str().unwrap_or_default());
         if let Some(projected_runs) = projected["runs"].as_array() {
             runs.extend(projected_runs.iter().cloned());
@@ -1089,7 +1089,7 @@ fn collect_table_paragraphs(
             if *at == boundary {
                 let mut control_path = path.to_vec();
                 control_path.push(path_segment("content-control", control_index));
-                collect_control_paragraphs(body_index, &control_path, control, output);
+                collect_control_paragraphs(body_index, &control_path, control, false, output);
             }
         }
         if let Some(row) = table.rows.get(boundary)
@@ -1113,7 +1113,7 @@ fn collect_row_paragraphs(
             if *at == boundary {
                 let mut control_path = path.to_vec();
                 control_path.push(path_segment("content-control", control_index));
-                collect_control_paragraphs(body_index, &control_path, control, output);
+                collect_control_paragraphs(body_index, &control_path, control, false, output);
             }
         }
         if let Some(cell) = row.cells.get(boundary) {
@@ -1143,7 +1143,7 @@ fn collect_cell_paragraphs(
             }
             CellContent::ContentControl(control) => {
                 content_path.push(path_segment("content-control", content_index));
-                collect_control_paragraphs(body_index, &content_path, control, output);
+                collect_control_paragraphs(body_index, &content_path, control, false, output);
             }
         }
     }
@@ -1153,14 +1153,22 @@ fn collect_control_paragraphs(
     body_index: usize,
     path: &[Value],
     control: &CT_Sdt,
+    joins: bool,
     output: &mut Vec<Value>,
 ) {
+    // Paragraphs of the control whose deleted mark joins them to the next
+    // one, as for the body: one entry, at the place of the last of them.
+    let mut joining: Vec<&CT_P> = Vec::new();
     for (content_index, content) in control.content.iter().enumerate() {
         let mut content_path = path.to_vec();
         match content {
             SdtContent::Paragraph(paragraph) => {
                 content_path.push(path_segment("paragraph", content_index));
-                output.push(paragraph_json(body_index, &content_path, paragraph));
+                joining.push(paragraph);
+                if !(joins && control.accepted_paragraph_joins_next(content_index)) {
+                    output.push(joined_paragraph_json(body_index, &content_path, &joining));
+                    joining.clear();
+                }
             }
             SdtContent::Table(table) => {
                 content_path.push(path_segment("table", content_index));
@@ -1177,7 +1185,7 @@ fn collect_control_paragraphs(
             }
             SdtContent::ContentControl(nested) => {
                 content_path.push(path_segment("content-control", content_index));
-                collect_control_paragraphs(body_index, &content_path, nested, output);
+                collect_control_paragraphs(body_index, &content_path, nested, joins, output);
             }
             SdtContent::Run(_) | SdtContent::RawXml(_) => {}
         }

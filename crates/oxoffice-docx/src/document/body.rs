@@ -259,8 +259,9 @@ impl Document {
     /// Each paragraph contributes its accepted-view text, the same text as
     /// [`ParagraphRef::text`]: tracked insertions are included and tracked
     /// deletions are left out. A body paragraph whose mark is deleted or moved
-    /// away joins the next body paragraph without a newline when
-    /// `CT_Body::accepted_paragraph_joins_next` says so, as accepting it does,
+    /// away joins the next body paragraph, or the next paragraph of the same block
+    /// content control, without a newline when
+    /// `CT_Body::accepted_paragraph_joins_next_at` says so, as accepting it does,
     /// so one with no accepted text leaves no line at all. A table row that
     /// accepting removes, as
     /// `CT_Row::accepted_view_removes` reports it, contributes no line, so a

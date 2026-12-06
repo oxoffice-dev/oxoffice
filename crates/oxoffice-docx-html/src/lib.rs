@@ -612,46 +612,62 @@ fn body_blocks(body: &CT_Body, preserve_field_owners: bool) -> Vec<Block<'_>> {
     let mut carried: Option<Joined> = None;
     for (index, item) in body.content.iter().enumerate() {
         match item {
-            BodyContent::Paragraph(paragraph) => {
-                let (paragraph, boundaries, bookmarks) = match carried.take() {
-                    Some(prefix) => {
-                        let joined =
-                            join_accepted_paragraphs(prefix, paragraph, preserve_field_owners);
-                        (
-                            Cow::Owned(joined.paragraph),
-                            joined.boundaries,
-                            joined.bookmarks,
-                        )
-                    }
-                    None => (Cow::Borrowed(paragraph.as_ref()), Vec::new(), Vec::new()),
-                };
-                if body.accepted_paragraph_joins_next(index) {
-                    // A paragraph the next one joins is carried as its view,
-                    // with the bookmarks it starts in that view's axis.
-                    let view = paragraph.accepted_view_with_bookmarks(preserve_field_owners);
-                    let mut projected = if preserve_field_owners {
-                        view.field_boundaries
-                    } else {
-                        Vec::new()
-                    };
-                    projected.extend(boundaries);
-                    let mut starts = bookmarks;
-                    starts.extend(view.bookmark_starts);
-                    carried = Some(Joined {
-                        paragraph: view.paragraph.into_owned(),
-                        boundaries: projected,
-                        bookmarks: starts,
-                    });
-                } else {
-                    blocks.push(Block::Paragraph(Box::new(paragraph), boundaries, bookmarks));
-                }
-            }
+            BodyContent::Paragraph(paragraph) => push_joining_paragraph(
+                paragraph,
+                body.accepted_paragraph_joins_next(index),
+                preserve_field_owners,
+                &mut carried,
+                &mut blocks,
+            ),
             BodyContent::Table(table) => blocks.push(Block::Table(table.as_ref())),
-            BodyContent::ContentControl(control) => push_control_blocks(control, &mut blocks),
+            BodyContent::ContentControl(control) => {
+                push_control_blocks(control, true, preserve_field_owners, &mut blocks)
+            }
             BodyContent::RawXml(_) => {}
         }
     }
     blocks
+}
+
+/// Write a paragraph, or carry it when accepting joins it to the next one.
+fn push_joining_paragraph<'a>(
+    paragraph: &'a CT_P,
+    joins_next: bool,
+    preserve_field_owners: bool,
+    carried: &mut Option<Joined>,
+    blocks: &mut Vec<Block<'a>>,
+) {
+    let (paragraph, boundaries, bookmarks) = match carried.take() {
+        Some(prefix) => {
+            let joined = join_accepted_paragraphs(prefix, paragraph, preserve_field_owners);
+            (
+                Cow::Owned(joined.paragraph),
+                joined.boundaries,
+                joined.bookmarks,
+            )
+        }
+        None => (Cow::Borrowed(paragraph), Vec::new(), Vec::new()),
+    };
+    if joins_next {
+        // A paragraph the next one joins is carried as its view,
+        // with the bookmarks it starts in that view's axis.
+        let view = paragraph.accepted_view_with_bookmarks(preserve_field_owners);
+        let mut projected = if preserve_field_owners {
+            view.field_boundaries
+        } else {
+            Vec::new()
+        };
+        projected.extend(boundaries);
+        let mut starts = bookmarks;
+        starts.extend(view.bookmark_starts);
+        *carried = Some(Joined {
+            paragraph: view.paragraph.into_owned(),
+            boundaries: projected,
+            bookmarks: starts,
+        });
+    } else {
+        blocks.push(Block::Paragraph(Box::new(paragraph), boundaries, bookmarks));
+    }
 }
 
 /// Paragraphs joined by deleted marks, as one accepted view: its runs, the
@@ -724,22 +740,34 @@ fn cell_blocks(cell: &CT_Tc) -> Vec<Block<'_>> {
                 Vec::new(),
             )),
             CellContent::Table(table) => blocks.push(Block::Table(table)),
-            CellContent::ContentControl(control) => push_control_blocks(control, &mut blocks),
+            CellContent::ContentControl(control) => {
+                push_control_blocks(control, false, true, &mut blocks)
+            }
         }
     }
     blocks
 }
 
-fn push_control_blocks<'a>(control: &'a CT_Sdt, blocks: &mut Vec<Block<'a>>) {
-    for item in &control.content {
+fn push_control_blocks<'a>(
+    control: &'a CT_Sdt,
+    joins: bool,
+    preserve_field_owners: bool,
+    blocks: &mut Vec<Block<'a>>,
+) {
+    let mut carried: Option<Joined> = None;
+    for (index, item) in control.content.iter().enumerate() {
         match item {
-            SdtContent::Paragraph(paragraph) => blocks.push(Block::Paragraph(
-                Box::new(Cow::Borrowed(paragraph)),
-                Vec::new(),
-                Vec::new(),
-            )),
+            SdtContent::Paragraph(paragraph) => push_joining_paragraph(
+                paragraph,
+                joins && control.accepted_paragraph_joins_next(index),
+                preserve_field_owners,
+                &mut carried,
+                blocks,
+            ),
             SdtContent::Table(table) => blocks.push(Block::Table(table)),
-            SdtContent::ContentControl(nested) => push_control_blocks(nested, blocks),
+            SdtContent::ContentControl(nested) => {
+                push_control_blocks(nested, joins, preserve_field_owners, blocks)
+            }
             // A control around a paragraph or a table holds no rows, cells or
             // runs of its own. Those around rows, cells and runs are read
             // through `CT_Tbl::rows`, `CT_Row::cells` and `CT_P::accepted_view`.
