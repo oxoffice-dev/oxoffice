@@ -76,13 +76,10 @@ pub(super) fn checked_font_license(
             "font embedding requires explicit authorization and nonempty license identity",
         ));
     }
-    let checked =
-        oxoffice_docx::FontEmbeddingLicense::new(license.authorized, license.identity.clone());
-    Ok(if license.overrides_font_restriction {
-        checked.overriding_font_restriction()
-    } else {
-        checked
-    })
+    Ok(oxoffice_docx::FontEmbeddingLicense::new(
+        license.authorized,
+        license.identity.clone(),
+    ))
 }
 
 /// The native definition of a descriptive record: `method` takes no faces.

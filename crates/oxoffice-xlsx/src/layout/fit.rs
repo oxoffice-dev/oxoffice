@@ -353,18 +353,34 @@ impl WorksheetMut<'_> {
     /// A column with an explicit width (`customWidth` without `bestFit`) is
     /// never touched; one that fits is left as it is; one widened here or by
     /// `autofit_columns` (`bestFit`) widens again when a later date needs
-    /// more. The measure is the autofit's, taken on the one cell, so the cost
-    /// of a write does not depend on the size of the sheet. A cell that shows
-    /// no text, or a font the metrics do not hold, widens nothing.
+    /// more. The width comes from the displayed text alone, by a static table
+    /// of advances (see [`text_characters`]), never from a font: the same
+    /// width on every machine and in every build, and a write that cannot
+    /// fail for want of fonts. The cost is constant for each cell, and the
+    /// column is patched once for all the dates it received.
     pub(crate) fn widen_for_dates(&mut self, cells: &[crate::CellRef]) -> Result<()> {
-        use oxoffice_xlsx_layout::{FitRequest, WorkbookInput, fit_columns};
         use oxoffice_xlsx_oxml::worksheet::patch_columns;
 
-        use crate::DateSystem;
         use crate::grid::default_column_width;
 
+        let normal = self.read().workbook.style_table()?.get(0).style.font.size;
+        let normal = normal.filter(|size| *size > 0.0).unwrap_or(11.0);
+        let mut needs: std::collections::BTreeMap<u32, f64> = std::collections::BTreeMap::new();
         for at in cells {
-            let column = at.column;
+            let Some(cell) = self.read().render_cell_at(*at)? else {
+                continue;
+            };
+            let font = &cell.style.font;
+            let scale = font.size.filter(|size| *size > 0.0).unwrap_or(normal) / normal
+                * if font.bold { 1.1 } else { 1.0 };
+            let need = text_characters(&cell.text) * scale;
+            let entry = needs.entry(at.column).or_insert(0.0);
+            *entry = entry.max(need);
+        }
+        for (column, need) in needs {
+            if need <= 0.0 {
+                continue;
+            }
             let current = self.child("cols")?;
             let mut stored_now = None;
             if let Some(cols) = &current {
@@ -387,33 +403,7 @@ impl WorksheetMut<'_> {
             if stored_now == Some(f64::INFINITY) {
                 continue;
             }
-            let Some(cell) = self.read().render_cell_at(*at)? else {
-                continue;
-            };
-            let workbook = self.read().workbook;
-            let input = WorkbookInput {
-                normal: std::sync::Arc::clone(&workbook.style_table()?.get(0).style),
-                date_1904: workbook.date_system() == DateSystem::Date1904,
-                indexed_colors: workbook.style_table()?.indexed_colors(),
-                ..WorkbookInput::default()
-            };
-            let sheet = oxoffice_xlsx_layout::SheetInput {
-                cells: vec![cell],
-                ..Default::default()
-            };
-            let request = FitRequest {
-                columns: (column, column),
-                ..FitRequest::default()
-            };
-            let fit = with_bundled_fonts(|fonts| fit_columns(&input, &sheet, &request, fonts))?;
-            let Some((_, points)) = fit.widths.first().copied() else {
-                continue;
-            };
-            let digit = fit.digit_width.max(1.0);
-            let pixels = points
-                .ceil()
-                .min(pixels_of(MAX_CHARACTERS, digit).min((MAX_STORED_WIDTH * digit).trunc()));
-            let stored = (pixels / digit * 256.0).trunc() / 256.0;
+            let stored = (((need + CELL_PADDING) * 256.0).ceil() / 256.0).min(MAX_STORED_WIDTH);
             let default_width = default_column_width(
                 self.format_element()?.as_ref(),
                 self.workbook.digit_pixels(),
@@ -445,33 +435,34 @@ impl WorksheetMut<'_> {
     }
 }
 
+/// The padding Excel adds to a column for the cell's margins, in digits.
+#[cfg(feature = "render")]
+const CELL_PADDING: f64 = 0.75;
+
+/// The width of `text` in digits of the default font, from a static table
+/// that never undershoots a common font (Calibri, Arial, Liberation): a digit
+/// is 1, a space or a punctuation mark 0.8, a lowercase letter 1.15, a
+/// capital 1.4, a wide letter (`M`, `W`, `m`, `w`) or any other character
+/// 1.8. A date shows digits, separators and month or day names, which this
+/// covers with a margin, and it needs no font.
+#[cfg(feature = "render")]
+fn text_characters(text: &str) -> f64 {
+    text.chars()
+        .map(|c| match c {
+            '0'..='9' => 1.0,
+            'M' | 'W' | 'm' | 'w' => 1.8,
+            'A'..='Z' => 1.4,
+            'a'..='z' => 1.15,
+            ' ' | '.' | ',' | ':' | ';' | '/' | '-' | '\'' | '(' | ')' | '+' => 0.8,
+            _ => 1.8,
+        })
+        .sum()
+}
+
 #[cfg(not(feature = "render"))]
 impl WorksheetMut<'_> {
     /// Without the render feature there is no measure: a date widens nothing.
     pub(crate) fn widen_for_dates(&mut self, _cells: &[crate::CellRef]) -> Result<()> {
         Ok(())
     }
-}
-
-/// Runs `measure` with the bundled fonts, loaded once for each thread: a
-/// write of a date measures one cell, and loading the fonts costs more.
-#[cfg(feature = "render")]
-fn with_bundled_fonts<T>(
-    measure: impl FnOnce(&mut oxoffice_layout::FontManager) -> T,
-) -> Result<T> {
-    use crate::render::{RenderOptions, font_manager};
-    thread_local! {
-        static FONTS: std::cell::RefCell<Option<oxoffice_layout::FontManager>> =
-            const { std::cell::RefCell::new(None) };
-    }
-    FONTS.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        if slot.is_none() {
-            *slot = Some(font_manager(
-                &[],
-                &RenderOptions::default().with_bundled_fonts_only(true),
-            )?);
-        }
-        Ok(measure(slot.as_mut().expect("fonts were just loaded")))
-    })
 }

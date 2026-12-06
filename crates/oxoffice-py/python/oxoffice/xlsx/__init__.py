@@ -84,6 +84,10 @@ class XlsxWarning(UserWarning):
     that starts with ``=`` and reads as a formula (stored as text), a ``spill=True`` formula that is stored on its
     cell alone, comment threads that only one of Excel and Google Sheets shows well (a save), and column widths
     that are an estimate.
+
+    The warning is raised after the edit or the save: what it tells is known only once the edit is made, so the
+    edit is already applied when it fires, also under ``"error"``, which raises the exception on the line after
+    the work is done.
     """
 
 

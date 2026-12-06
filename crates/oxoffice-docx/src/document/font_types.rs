@@ -52,14 +52,14 @@ pub enum EmbeddedFontKind {
 ///
 /// The authorization is the caller's claim; the font's own `OS/2` `fsType` is
 /// checked too: a face whose licence forbids embedding (Restricted License,
-/// or bitmap embedding only) is refused unless `overrides_font_restriction`
-/// says the caller holds a separate licence that allows it. The override is
-/// not written to the document.
+/// or bitmap embedding only) is refused unless the caller embeds it with
+/// `Document::embed_font_overriding_restriction`, which says the caller holds
+/// a separate licence that allows it. The override is not written to the
+/// document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontEmbeddingLicense {
     pub authorized: bool,
     pub identity: String,
-    pub overrides_font_restriction: bool,
 }
 
 impl FontEmbeddingLicense {
@@ -67,16 +67,7 @@ impl FontEmbeddingLicense {
         Self {
             authorized,
             identity: identity.into(),
-            overrides_font_restriction: false,
         }
-    }
-
-    /// States that a separate licence allows embedding the face although its
-    /// own `fsType` forbids it.
-    #[must_use]
-    pub fn overriding_font_restriction(mut self) -> Self {
-        self.overrides_font_restriction = true;
-        self
     }
 }
 

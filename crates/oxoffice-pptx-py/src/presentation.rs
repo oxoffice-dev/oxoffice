@@ -1588,12 +1588,13 @@ impl PyPresentation {
         license: PyRef<'_, PyFontEmbeddingLicense>,
     ) -> PyResult<()> {
         let kind = checked_font_kind(kind)?;
-        let license = checked_font_license(&license)?;
+        let license_native = checked_font_license(&license)?;
+        let overrides = license.overrides_font_restriction;
         let data = if let Ok(value) = font.extract::<PyRef<'_, PyEmbeddedFont>>() {
             let original = value.license.borrow(py);
-            if original.authorized != license.authorized
-                || original.identity != license.identity
-                || original.overrides_font_restriction != license.overrides_font_restriction
+            if original.authorized != license_native.authorized
+                || original.identity != license_native.identity
+                || original.overrides_font_restriction != overrides
                 || checked_font_kind(value.kind)? != kind
             {
                 return Err(PyValueError::new_err(
@@ -1605,9 +1606,13 @@ impl PyPresentation {
             checked_font_input(font)?
         };
         let mut candidate = self.inner.clone();
-        candidate
-            .embed_font(name, oxoffice_pptx::EmbeddedFont::new(kind, data, license))
-            .map_err(|e| pptx_to_pyerr(py, e))?;
+        let face = oxoffice_pptx::EmbeddedFont::new(kind, data, license_native);
+        if overrides {
+            candidate.embed_font_overriding_restriction(name, face)
+        } else {
+            candidate.embed_font(name, face)
+        }
+        .map_err(|e| pptx_to_pyerr(py, e))?;
         self.publish_font_candidate(py, candidate, "Presentation.embed_font")
     }
     /// Removes the face ``kind`` of the typeface ``name`` and returns it as an ``EmbeddedFontFace``, or ``None`` when
@@ -5221,13 +5226,10 @@ fn checked_font_license(
             "font embedding requires explicit authorization and nonempty license identity",
         ));
     }
-    let checked =
-        oxoffice_pptx::FontEmbeddingLicense::new(license.authorized, license.identity.clone());
-    Ok(if license.overrides_font_restriction {
-        checked.overriding_font_restriction()
-    } else {
-        checked
-    })
+    Ok(oxoffice_pptx::FontEmbeddingLicense::new(
+        license.authorized,
+        license.identity.clone(),
+    ))
 }
 
 /// A font file to embed in a presentation: its face, bytes and ``FontEmbeddingLicense``.

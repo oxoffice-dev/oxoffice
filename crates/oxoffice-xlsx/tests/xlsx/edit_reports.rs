@@ -41,6 +41,9 @@ fn a_date_widens_a_column_of_default_width_and_never_one_with_an_explicit_width(
     }
     let widened = width(&workbook, "A").expect("a width");
     assert!(widened > 15.0, "{widened}");
+    // The width is the static table's, not a font's: 14 digits, 4 separators
+    // and a space (18) with the padding, the same in every build.
+    assert_eq!(widened, 18.0);
     assert_eq!(width(&workbook, "D"), Some(widened));
     // An explicit width is the caller's: narrower or wider, it stays.
     assert_eq!(width(&workbook, "B"), Some(3.0));

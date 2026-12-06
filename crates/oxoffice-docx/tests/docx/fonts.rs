@@ -101,13 +101,8 @@ fn a_font_whose_licence_forbids_embedding_is_refused_unless_a_separate_licence_i
             let message = outcome.unwrap_err().to_string();
             assert!(message.contains("fsType"), "{message}");
             assert_eq!(font_names(&doc), names, "a refusal changes nothing");
-            let overriding = EmbeddedFont::new(
-                Regular,
-                font_with_fs_type(fs_type),
-                KEY,
-                license().overriding_font_restriction(),
-            );
-            doc.embed_font("Gelasio", overriding)
+            let overriding = face(Regular, font_with_fs_type(fs_type));
+            doc.embed_font_overriding_restriction("Gelasio", overriding)
                 .expect("a separate licence is accepted");
         }
     }

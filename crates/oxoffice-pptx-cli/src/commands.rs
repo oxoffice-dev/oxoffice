@@ -2609,15 +2609,7 @@ fn read_font_file(path: &Path) -> Result<Vec<u8>> {
 }
 /// The licence the options state.
 fn license(options: &FontEmbedOptions<'_>) -> oxoffice_pptx::FontEmbeddingLicense {
-    let license = oxoffice_pptx::FontEmbeddingLicense::new(
-        options.license_authorized,
-        options.license_identity,
-    );
-    if options.license_overrides_font_restriction {
-        license.overriding_font_restriction()
-    } else {
-        license
-    }
+    oxoffice_pptx::FontEmbeddingLicense::new(options.license_authorized, options.license_identity)
 }
 pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
     ensure_output_paths_allowed(&[options.output.to_path_buf()], file, true)?;
@@ -2631,10 +2623,12 @@ pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
     let data = read_font_file(options.font)?;
     let kind = font_kind(options.kind)?;
     let mut document = open_presentation(file)?;
-    document.embed_font(
-        options.name,
-        oxoffice_pptx::EmbeddedFont::new(kind, data, license(options)),
-    )?;
+    let face = oxoffice_pptx::EmbeddedFont::new(kind, data, license(options));
+    if options.license_overrides_font_restriction {
+        document.embed_font_overriding_restriction(options.name, face)?;
+    } else {
+        document.embed_font(options.name, face)?;
+    }
     let bytes = output_bytes(&document, Some(options.output))?;
     stage_and_publish(&[(options.output.to_path_buf(), bytes)], false)?;
     font_mutation_record("embed", options.name, options.output, options.json)

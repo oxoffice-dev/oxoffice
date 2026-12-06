@@ -118,22 +118,29 @@ fn warn_of_skipped(py: Python<'_>, skipped: &[oxoffice_xlsx::Skipped]) -> PyResu
 
 /// What a save warns of: the formulas that keep an old value, and the
 /// threads to repair.
-fn warn_at_save(py: Python<'_>, workbook: &mut oxoffice_xlsx::Workbook) -> PyResult<()> {
+fn warn_at_save(py: Python<'_>, workbook: &oxoffice_xlsx::Workbook) -> PyResult<()> {
     warn_of_skipped(py, &workbook.skipped_formulas())?;
     warn_of_threads(py, workbook)
 }
 
 /// Warns of the comment threads that Excel or Google Sheets saved in their own
 /// form only, which the other shows spoilt (``repair_threads`` fixes them).
-fn warn_of_threads(py: Python<'_>, workbook: &mut oxoffice_xlsx::Workbook) -> PyResult<()> {
+fn warn_of_threads(py: Python<'_>, workbook: &oxoffice_xlsx::Workbook) -> PyResult<()> {
     match workbook.threads_needing_repair() {
         Ok(0) | Err(_) => Ok(()),
-        Ok(count) => warn(
-            py,
-            &format!(
-                "{count} comment threads are in the form of only one of Excel and Google Sheets, so the other shows them spoilt (a note full of ======, or without authors); Workbook.repair_threads() makes them show in both"
-            ),
-        ),
+        Ok(count) => {
+            let (noun, verb) = if count == 1 {
+                ("thread is", "it")
+            } else {
+                ("threads are", "them")
+            };
+            warn(
+                py,
+                &format!(
+                    "{count} comment {noun} in the form of only one of Excel and Google Sheets, so the other shows {verb} spoilt (a note full of ======, or without authors); Workbook.repair_threads() makes {verb} show in both"
+                ),
+            )
+        }
     }
 }
 
@@ -1128,7 +1135,7 @@ impl PyWorkbook {
     /// error); Excel and Google Sheets calculate an edited workbook anyway.
     #[pyo3(signature = (path, *, overwrite_source = false, drop_cached_values = false))]
     fn save(
-        &mut self,
+        &self,
         py: Python<'_>,
         path: PathBuf,
         overwrite_source: bool,
@@ -1140,14 +1147,13 @@ impl PyWorkbook {
         };
         py.detach(|| self.inner.save_with_options(path, options))
             .map_err(|error| xlsx_to_pyerr(py, error))?;
-        warn_at_save(py, &mut self.inner)
+        warn_at_save(py, &self.inner)
     }
 
     /// The bytes of the workbook as it stands.
     #[pyo3(signature = (*, drop_cached_values = false))]
-    #[allow(clippy::wrong_self_convention)] // the save checks the threads, which takes the workbook mutably
     fn to_bytes<'py>(
-        &mut self,
+        &self,
         py: Python<'py>,
         drop_cached_values: bool,
     ) -> PyResult<Bound<'py, PyBytes>> {
@@ -1158,14 +1164,14 @@ impl PyWorkbook {
         let bytes = py
             .detach(|| self.inner.to_bytes_with_options(options))
             .map_err(|error| xlsx_to_pyerr(py, error))?;
-        warn_at_save(py, &mut self.inner)?;
+        warn_at_save(py, &self.inner)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
     /// Saves to ``path`` protected by ``password``, as ``save`` does.
     #[pyo3(signature = (path, password, *, overwrite_source = false, drop_cached_values = false))]
     fn save_encrypted(
-        &mut self,
+        &self,
         py: Python<'_>,
         path: PathBuf,
         password: &str,
@@ -1181,14 +1187,13 @@ impl PyWorkbook {
                 .save_encrypted_with_options(path, password, options)
         })
         .map_err(|error| xlsx_to_pyerr(py, error))?;
-        warn_at_save(py, &mut self.inner)
+        warn_at_save(py, &self.inner)
     }
 
     /// The bytes of the workbook protected by ``password``.
     #[pyo3(signature = (password, *, drop_cached_values = false))]
-    #[allow(clippy::wrong_self_convention)] // the save checks the threads, which takes the workbook mutably
     fn to_encrypted_bytes<'py>(
-        &mut self,
+        &self,
         py: Python<'py>,
         password: &str,
         drop_cached_values: bool,
@@ -1203,7 +1208,7 @@ impl PyWorkbook {
                     .to_encrypted_bytes_with_options(password, options)
             })
             .map_err(|error| xlsx_to_pyerr(py, error))?;
-        warn_at_save(py, &mut self.inner)?;
+        warn_at_save(py, &self.inner)?;
         Ok(PyBytes::new(py, &bytes))
     }
 

@@ -7268,9 +7268,12 @@ impl PyDocument {
         subsetted: bool,
     ) -> PyResult<()> {
         let font = embedded_face(py, font, kind, &license, font_key, subsetted)?;
-        self.inner
-            .embed_font(name, font)
-            .map_err(|e| docx_to_pyerr(py, e))
+        if license.overrides_font_restriction {
+            self.inner.embed_font_overriding_restriction(name, font)
+        } else {
+            self.inner.embed_font(name, font)
+        }
+        .map_err(|e| docx_to_pyerr(py, e))
     }
     /// Like ``embed_font`` but addresses the font record by its 0-based index in ``Document.fonts`` instead of its
     /// name (``IndexError`` when out of range) and never creates a record. The same ``license`` is required, a face
@@ -7289,9 +7292,12 @@ impl PyDocument {
     ) -> PyResult<()> {
         let font = embedded_face(py, font, kind, &license, font_key, subsetted)?;
         self.check_font_index(py, index)?;
-        self.inner
-            .embed_font_at(index, font)
-            .map_err(|e| docx_to_pyerr(py, e))
+        if license.overrides_font_restriction {
+            self.inner.embed_font_at_overriding_restriction(index, font)
+        } else {
+            self.inner.embed_font_at(index, font)
+        }
+        .map_err(|e| docx_to_pyerr(py, e))
     }
 
     /// Whether Word keeps embedding the document's TrueType fonts when it saves again (``w:embedTrueTypeFonts``):

@@ -106,9 +106,12 @@ impl Skipped {
             0 => String::new(),
             rest => format!(" and {rest} more"),
         };
+        let (count, noun, verb, own) = match skipped.len() {
+            1 => (1, "formula", "keeps", "its old value"),
+            count => (count, "formulas", "keep", "their old values"),
+        };
         Some(format!(
-            "{} formulas keep their old values ({why}): {cells}{more}",
-            skipped.len()
+            "{count} {noun} {verb} {own} ({why}): {cells}{more}"
         ))
     }
 }

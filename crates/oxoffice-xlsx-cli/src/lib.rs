@@ -1609,8 +1609,13 @@ fn report_threads(workbook: &mut Workbook) {
     if let Ok(count) = workbook.threads_needing_repair()
         && count > 0
     {
+        let (noun, verb) = if count == 1 {
+            ("thread is", "it")
+        } else {
+            ("threads are", "them")
+        };
         eprintln!(
-            "note: {count} comment threads are in the form of only one of Excel and Google Sheets, so the other shows them spoilt; `oxoffice xlsx repair-threads` makes them show in both"
+            "note: {count} comment {noun} in the form of only one of Excel and Google Sheets, so the other shows {verb} spoilt; `oxoffice xlsx repair-threads` makes {verb} show in both"
         );
     }
 }

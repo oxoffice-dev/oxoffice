@@ -91,7 +91,7 @@ fn a_workbook_is_checked_then_written_with_its_computed_values_and_an_edit_follo
     assert_eq!(cell(&edited, "B1"), "30");
     assert!(
         String::from_utf8_lossy(&set.stderr)
-            .contains("1 formulas keep their old values (MYFUNCTION is not computed yet)")
+            .contains("1 formula keeps its old value (MYFUNCTION is not computed yet)")
     );
 }
 

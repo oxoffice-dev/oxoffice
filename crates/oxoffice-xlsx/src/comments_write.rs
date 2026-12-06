@@ -33,7 +33,7 @@ use sha1::{Digest, Sha1};
 
 use crate::comments_google::{self, Entry};
 use crate::read::related_parts;
-use crate::{DateTime, Error, Result, SheetKind, Workbook, WorksheetMut};
+use crate::{DateTime, Error, Result, SheetKind, Workbook, Worksheet, WorksheetMut};
 
 const COMMENTS_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
@@ -1478,35 +1478,78 @@ impl Workbook {
     /// Sheets each write only their own form of a thread when they save; a
     /// count above 0 says a thread shows in the other as a note full of
     /// `======`, or without its authors.
-    pub fn threads_needing_repair(&mut self) -> Result<usize> {
+    pub fn threads_needing_repair(&self) -> Result<usize> {
         let mut count = 0;
-        let sheets = self.sheets().len();
-        for position in 0..sheets {
-            let Some(mut sheet) = self.sheet_at_mut(position) else {
+        for sheet in self.sheets() {
+            if sheet.kind() != SheetKind::Worksheet {
                 continue;
+            }
+            let part = sheet.entry().part.clone();
+            let holds_comments = self.package.get_part_rels(&part).is_some_and(|rels| {
+                rels.items.iter().any(|rel| {
+                    rel.rel_type == rel_types::THREADED_COMMENT
+                        || rel.rel_type == rel_types::COMMENTS
+                        || rel.rel_type == strict(rel_types::COMMENTS)
+                })
+            });
+            if !holds_comments {
+                continue;
+            }
+            let (sheet_part, parts) = comment_parts(&sheet)?;
+            let mut operation = Operation {
+                workbook: self,
+                sheet_part,
+                parts,
+                missing_authors: None,
             };
-            if sheet.read().kind() != SheetKind::Worksheet {
-                continue;
-            }
-            let part = sheet.read().entry().part.clone();
-            let holds_comments = sheet
-                .workbook
-                .package
-                .get_part_rels(&part)
-                .is_some_and(|rels| {
-                    rels.items.iter().any(|rel| {
-                        rel.rel_type == rel_types::THREADED_COMMENT
-                            || rel.rel_type == rel_types::COMMENTS
-                            || rel.rel_type == strict(rel_types::COMMENTS)
-                    })
-                });
-            if holds_comments {
-                count +=
-                    sheet.sheet_comments_writing(false, |operation| operation.repair_threads())?;
-            }
+            count += operation.repair_threads()?;
         }
         Ok(count)
     }
+}
+
+/// The part of `sheet` and the comment parts it holds, as an operation reads
+/// them: nothing is changed.
+fn comment_parts(sheet: &Worksheet<'_>) -> Result<(String, Parts)> {
+    let sheet_part = sheet.entry().part.clone();
+    let relationship = sheet
+        .child("legacyDrawing")?
+        .and_then(|drawing| drawing.tag.get_prefixed("id"));
+    let workbook: &Workbook = sheet.workbook;
+    let drawing = match &relationship {
+        Some(id) => {
+            let relationships = workbook.package.get_part_rels(&sheet_part);
+            let target = relationships
+                .and_then(|relationships| relationships.get_by_id(id))
+                .ok_or_else(|| Error::MissingRelationship {
+                    source_part: sheet_part.clone(),
+                    relationship_id: id.clone(),
+                })?;
+            let part = OpcPackage::resolve_rel_target(&sheet_part, &target.target);
+            let bytes = workbook
+                .package
+                .get_part(&part)
+                .ok_or_else(|| Error::MissingPart { part: part.clone() })?
+                .to_vec();
+            Some(Drawing {
+                part,
+                before: Some(bytes.clone()),
+                bytes,
+                shrunk: false,
+            })
+        }
+        None => None,
+    };
+    let parts = Parts {
+        comments: workbook.comment_part(&sheet_part, rel_types::COMMENTS)?,
+        threads: workbook.comment_part(&sheet_part, rel_types::THREADED_COMMENT)?,
+        persons: match workbook.related_part(rel_types::PERSON) {
+            Some(part) => Some(Xml::read(&workbook.package, &part)?),
+            None => None,
+        },
+        drawing,
+    };
+    Ok((sheet_part, parts))
 }
 
 impl WorksheetMut<'_> {
@@ -1538,44 +1581,8 @@ impl WorksheetMut<'_> {
         write: bool,
         change: impl FnOnce(&mut Operation<'_>) -> Result<T>,
     ) -> Result<T> {
-        let sheet_part = self.read().entry().part.clone();
-        let relationship = self
-            .child("legacyDrawing")?
-            .and_then(|drawing| drawing.tag.get_prefixed("id"));
         let workbook: &Workbook = self.workbook;
-        let drawing = match &relationship {
-            Some(id) => {
-                let relationships = workbook.package.get_part_rels(&sheet_part);
-                let target = relationships
-                    .and_then(|relationships| relationships.get_by_id(id))
-                    .ok_or_else(|| Error::MissingRelationship {
-                        source_part: sheet_part.clone(),
-                        relationship_id: id.clone(),
-                    })?;
-                let part = OpcPackage::resolve_rel_target(&sheet_part, &target.target);
-                let bytes = workbook
-                    .package
-                    .get_part(&part)
-                    .ok_or_else(|| Error::MissingPart { part: part.clone() })?
-                    .to_vec();
-                Some(Drawing {
-                    part,
-                    before: Some(bytes.clone()),
-                    bytes,
-                    shrunk: false,
-                })
-            }
-            None => None,
-        };
-        let parts = Parts {
-            comments: workbook.comment_part(&sheet_part, rel_types::COMMENTS)?,
-            threads: workbook.comment_part(&sheet_part, rel_types::THREADED_COMMENT)?,
-            persons: match workbook.related_part(rel_types::PERSON) {
-                Some(part) => Some(Xml::read(&workbook.package, &part)?),
-                None => None,
-            },
-            drawing,
-        };
+        let (sheet_part, parts) = comment_parts(&self.read())?;
         let mut operation = Operation {
             workbook,
             sheet_part,

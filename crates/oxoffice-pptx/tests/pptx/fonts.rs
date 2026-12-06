@@ -174,11 +174,8 @@ fn a_font_whose_licence_forbids_embedding_is_refused_unless_a_separate_licence_i
                 before,
                 "a refusal changes nothing"
             );
-            prs.embed_font(
-                "Noto Sans Symbols 2",
-                font(license().overriding_font_restriction()),
-            )
-            .expect("a separate licence is accepted");
+            prs.embed_font_overriding_restriction("Noto Sans Symbols 2", font(license()))
+                .expect("a separate licence is accepted");
         }
     }
 }

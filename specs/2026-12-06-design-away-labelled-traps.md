@@ -28,13 +28,20 @@ facade first, then the CLI, then Python.
    autofit "font not measured" warning uses it too.
 2. **A date widens its column.** `set_value`, `write` and a CSV import that
    write a date or a datetime widen the column of the cell as Excel does when
-   a date is typed, by the autofit's measure (`fit_columns`) taken on that one
-   cell: `Worksheet::render_cell_at` reads one row, the fonts load once for a
-   thread, so the cost of a write does not depend on the sheet. A column with
-   an explicit width (`customWidth` without `bestFit`) is never touched; one
-   that already fits is left; one widened here or by `autofit_columns`
-   (`bestFit`) widens again when a later date needs more. Without the `render`
-   feature (no measure) nothing is widened.
+   a date is typed. The width comes from the displayed text alone, never
+   from a font: a static table of advances in digits of the default font (a
+   digit 1, a space or punctuation 0.8, a lowercase letter 1.15, a capital
+   1.4, `M` `W` `m` `w` and any other character 1.8, a bold font 1.1 times,
+   the font size scaled to the default's) plus the cell padding of 0.75, which
+   never undershoots Calibri, Arial or Liberation. So the width is the same
+   on every machine and in every build, and the write cannot fail for want of
+   fonts (wasm before `registerFonts`, a build without `bundled-fonts`). The
+   cost is constant for each cell (`Worksheet::render_cell_at` reads one row),
+   and a bulk write patches each column once, with the widest of its dates. A
+   column with an explicit width (`customWidth` without `bestFit`) is never
+   touched; one that already fits is left; one widened here or by
+   `autofit_columns` (`bestFit`) widens again when a later date needs more.
+   Without the `render` feature (no formatted text) nothing is widened.
 3. **A `str` that reads as a formula is noted.** Text stays the default. When
    a `str` starts with `=` and parses as a formula, `set_value` and `write`
    leave an `EditNote::TextReadsAsFormula`. Python warns (pointing to

@@ -1,5 +1,6 @@
 """What an edit or a save does that a caller may not have meant is a warning, never silence."""
 
+import threading
 import warnings
 
 import pytest
@@ -71,6 +72,34 @@ def test_threads_that_google_sheets_saved_as_notes_are_named_at_the_save_until_r
     wb = Workbook()
     wb.sheets[0].add_note("B2", "x", "======\nID#doco.A\nJane (QA) Doe    (2026-12-02 15:15:40)\nWhy?")
     [message] = caught(wb.to_bytes)
-    assert "1 comment threads" in message and "repair_threads()" in message
+    assert "1 comment thread is" in message and "repair_threads()" in message
     assert wb.repair_threads() == 1
     assert caught(wb.to_bytes) == []
+
+
+def test_a_reader_thread_is_not_refused_while_a_save_runs():
+    """A save takes the workbook shared: it releases the GIL, and another thread may read meanwhile."""
+    workbook = Workbook()
+    sheet = workbook.sheets[0]
+    for row in range(1, 2000):
+        sheet.set_value(f"A{row}", row)
+    errors = []
+    stop = threading.Event()
+
+    def reader():
+        while not stop.is_set():
+            try:
+                sheet.cell("A1").value
+            except BaseException as error:  # a PanicException is a BaseException
+                errors.append(repr(error))
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    try:
+        for _ in range(20):
+            workbook.to_bytes()
+            workbook.to_encrypted_bytes("secret")
+    finally:
+        stop.set()
+        thread.join()
+    assert errors == []
