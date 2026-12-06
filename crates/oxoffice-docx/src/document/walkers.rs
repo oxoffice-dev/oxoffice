@@ -955,8 +955,11 @@ fn push_cell_paragraph(paragraph: &CT_P, text: &mut String) {
 
 /// Append what a block, table or row content control wraps to [`Document::text`].
 pub(super) fn push_control_text(control: &CT_Sdt, text: &mut String) {
-    for item in &control.content {
+    for (index, item) in control.content.iter().enumerate() {
         match item {
+            SdtContent::Paragraph(paragraph) if control.accepted_paragraph_joins_next(index) => {
+                text.push_str(&ParagraphRef { inner: paragraph }.text());
+            }
             SdtContent::Paragraph(paragraph) => push_paragraph_line(paragraph, text),
             SdtContent::Table(table) => push_table_text(table, text),
             SdtContent::Row(row) => push_row_text(row, text),

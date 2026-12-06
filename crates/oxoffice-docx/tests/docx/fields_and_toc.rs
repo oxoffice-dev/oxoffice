@@ -1832,6 +1832,29 @@ fn a_toc_leaves_out_a_heading_deleted_with_tracked_changes_as_word_writes_it() {
     assert_eq!(doc.revisions().len(), revisions, "the revisions stay");
 }
 
+#[test]
+fn a_toc_joins_a_heading_with_a_deleted_mark_inside_a_block_control_as_in_the_body() {
+    let toc = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p><w:p><w:r><w:t>stale</w:t></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+    let heading = |mark: &str, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/>{mark}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let deleted =
+        r#"<w:rPr><w:del w:id="9" w:author="Ana" w:date="2026-01-01T00:00:00Z"/></w:rPr>"#;
+    let pair = format!("{}{}", heading(deleted, "Joined "), heading("", "title"));
+    let control = format!(
+        r#"<w:sdt><w:sdtPr><w:tag w:val="c"/></w:sdtPr><w:sdtContent>{pair}</w:sdtContent></w:sdt>"#
+    );
+    for (place, body) in [("body", pair), ("control", control)] {
+        let mut doc = doc_with_body(&format!("{toc}{body}"));
+        let report = doc.rebuild_toc().unwrap();
+        assert_eq!(report.entry_count, 1, "{place}: {report:?}");
+        let doc = reopen(&mut doc);
+        assert_eq!(texts(&doc)[1], "Joined title\t1", "{place}");
+    }
+}
+
 /// What a tool does after each edit pass on a long document: rebuild the
 /// table of contents, refresh the page fields from the layout, save. The TOC
 /// lists the headings to its depth, in the file's own TOC styles, with the

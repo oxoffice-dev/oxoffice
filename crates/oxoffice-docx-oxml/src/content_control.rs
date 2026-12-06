@@ -1578,6 +1578,19 @@ impl CT_SdtPr {
 }
 
 impl CT_Sdt {
+    /// Whether accepting every tracked change joins the paragraph at child
+    /// `index` to the next child, as for a body paragraph (see
+    /// `CT_Body::accepted_paragraph_joins_next`): its mark is deleted or moved
+    /// away and the next child of this control is a paragraph. The last
+    /// paragraph of a control keeps its mark.
+    #[doc(hidden)]
+    pub fn accepted_paragraph_joins_next(&self, index: usize) -> bool {
+        matches!(
+            self.content.get(index),
+            Some(SdtContent::Paragraph(paragraph)) if crate::document::accepted_mark_joins(paragraph)
+        ) && matches!(self.content.get(index + 1), Some(SdtContent::Paragraph(_)))
+    }
+
     /// The root children the writer writes, in its order: the properties and
     /// the content once each, and the retained root children (`w:sdtEndPr`
     /// among them) from their bytes.
