@@ -127,6 +127,11 @@ pub struct ContentControlValueOptions {
     /// bare `en` being `en-US`. A control in a shipped language is never
     /// changed by it, and a language that is not shipped is refused.
     pub date_names_fallback: Option<String>,
+    /// Let [`Document::bind_content_controls_with_options`] skip a key that
+    /// is neither the tag nor the alias of any control, for one dictionary
+    /// bound to several templates. Without it such a key is refused and
+    /// nothing is written.
+    pub ignore_unknown: bool,
 }
 
 impl ContentControlValueOptions {
@@ -139,6 +144,13 @@ impl ContentControlValueOptions {
     /// language takes.
     pub fn with_date_names_fallback(mut self, language: impl Into<String>) -> Self {
         self.date_names_fallback = Some(language.into());
+        self
+    }
+
+    /// Skip the keys that name no control, as
+    /// [`Self::ignore_unknown`](ContentControlValueOptions::ignore_unknown) says.
+    pub fn with_ignore_unknown(mut self) -> Self {
+        self.ignore_unknown = true;
         self
     }
 
@@ -386,7 +398,28 @@ impl Document {
         )
     }
 
+    /// The keys of `values` that are neither the tag nor the alias of any
+    /// content control of [`Self::content_controls`], sorted.
+    pub fn unknown_content_control_keys(&self, values: &HashMap<String, String>) -> Vec<String> {
+        let controls = self.content_controls();
+        let mut unknown = values
+            .keys()
+            .filter(|key| {
+                !controls.iter().any(|control| {
+                    control.tag() == Some(key.as_str()) || control.alias() == Some(key.as_str())
+                })
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        unknown.sort();
+        unknown
+    }
+
     /// Apply values by tag first, then by alias when the tag has no map entry.
+    ///
+    /// A key that is neither the tag nor the alias of a control is refused
+    /// and nothing is written; [`ContentControlValueOptions::ignore_unknown`]
+    /// skips such keys instead.
     pub fn bind_content_controls(&mut self, values: &HashMap<String, String>) -> Result<usize> {
         self.bind_content_controls_with_options(values, &ContentControlValueOptions::default())
     }
@@ -397,6 +430,19 @@ impl Document {
         values: &HashMap<String, String>,
         options: &ContentControlValueOptions,
     ) -> Result<usize> {
+        if !options.ignore_unknown {
+            let unknown = self.unknown_content_control_keys(values);
+            if !unknown.is_empty() {
+                return Err(Error::Other(format!(
+                    "no content control has the tag or alias {}",
+                    unknown
+                        .iter()
+                        .map(|key| format!("{key:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+        }
         self.apply_content_control_values(
             |control| {
                 control

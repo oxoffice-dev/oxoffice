@@ -1019,13 +1019,16 @@ impl PyDocument {
         Ok(id)
     }
 
-    /// Set values by tag, then by alias.
-    #[pyo3(signature = (values, *, date_names_fallback=None))]
+    /// Set values by tag, then by alias. A key that is neither the tag nor the alias of any control raises
+    /// ``KeyError`` naming the unknown keys, and nothing changes; ``ignore_unknown=True`` skips such keys, for one
+    /// dictionary bound to several templates. For ``date_names_fallback`` see set_content_control_value_by_tag.
+    #[pyo3(signature = (values, *, date_names_fallback=None, ignore_unknown=false))]
     fn bind_content_controls(
         &mut self,
         py: Python<'_>,
         values: &Bound<'_, PyDict>,
         date_names_fallback: Option<String>,
+        ignore_unknown: bool,
     ) -> PyResult<Py<PyInt>> {
         self.inner
             .refuse_under_tracked_changes("Document.bind_content_controls")
@@ -1034,14 +1037,25 @@ impl PyDocument {
             .iter()
             .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<String>()?)))
             .collect::<PyResult<HashMap<_, _>>>()?;
+        let mut options = value_options(date_names_fallback);
+        if ignore_unknown {
+            options = options.with_ignore_unknown();
+        } else {
+            let unknown = self.inner.unknown_content_control_keys(&values);
+            if !unknown.is_empty() {
+                return Err(pyo3::exceptions::PyKeyError::new_err(format!(
+                    "no content control has the tag or alias {}",
+                    unknown
+                        .iter()
+                        .map(|key| format!("{key:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+        }
         let mut candidate = self.inner.clone_for_staging();
         let count = py
-            .detach(|| {
-                candidate.bind_content_controls_with_options(
-                    &values,
-                    &value_options(date_names_fallback),
-                )
-            })
+            .detach(|| candidate.bind_content_controls_with_options(&values, &options))
             .map_err(|error| docx_to_pyerr(py, error))?;
         let result = count.into_pyobject(py)?.unbind();
         self.publish_form_candidate(

@@ -1563,9 +1563,8 @@ impl PyParagraph {
     }
 
     /// The list the paragraph belongs to as ``(num_id, level)``, the level from 0 to 8, or ``None`` when it is not
-    /// numbered. Assign a pair or ``None``; a level above 8 raises ``ValueError``.
-    ///
-    /// The ``num_id`` is written as given and not checked against the document's numbering definitions.
+    /// numbered. Assign a pair or ``None``; a level above 8, or a ``num_id`` the document does not define
+    /// (``add_numbering_instance`` makes one; ``0`` is Word's "no list"), raises ``ValueError``.
     #[getter]
     fn numbering(&self, py: Python<'_>) -> PyResult<Option<(u32, u32)>> {
         let location = self.validate(py)?;
@@ -1579,6 +1578,19 @@ impl PyParagraph {
             return Err(PyValueError::new_err(
                 "numbering level must be between 0 and 8",
             ));
+        }
+        if let Some((num_id, _)) = value
+            && num_id != 0
+            && self
+                .document
+                .borrow(py)
+                .inner
+                .numbering_instance(num_id)
+                .is_none()
+        {
+            return Err(PyValueError::new_err(format!(
+                "numbering num_id {num_id} is not defined by the document; add it with add_numbering_instance first"
+            )));
         }
         crate::formatting::apply_paragraph_update(
             py,

@@ -3237,8 +3237,8 @@ class Document:
         ``"everyone"``) in a document under Restrict Editing, and returns the range id. Exactly one of ``editor`` and
         ``group`` is required (``DocxError`` otherwise), and the call retires the story item handles.
         """
-    def bind_content_controls(self, values: dict[str, str], *, date_names_fallback: str | None = None) -> int:
-        """Set values by tag, then by alias."""
+    def bind_content_controls(self, values: dict[str, str], *, date_names_fallback: str | None = None, ignore_unknown: bool = False) -> int:
+        """Set values by tag, then by alias. For ``date_names_fallback`` see set_content_control_value_by_tag."""
     def legacy_form_fields(self) -> tuple[LegacyFormField, ...]:
         """A method, not a property: returns a tuple of the document's legacy form fields (Word's ``FORMTEXT``,
         ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in every story) as ``LegacyFormField`` (``name``, ``type``,
