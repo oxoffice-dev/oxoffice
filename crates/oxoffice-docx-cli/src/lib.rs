@@ -15,6 +15,24 @@ mod layout_items;
 /// `oxoffice.docx`, built from the Python stubs by `scripts/gen_api_index.py`.
 pub const API_INDEX: &str = include_str!("../api-index.json");
 
+/// The pages of `oxoffice docx guide`, `start` first, in the order the guide
+/// lists them. A page is Markdown: a `# title`, an introduction, then `## `
+/// sections.
+pub const GUIDE: &[oxoffice_cli_support::guide::Page<'static>] = &[
+    oxoffice_cli_support::guide::Page {
+        name: "start",
+        text: include_str!("../guide/start.md"),
+    },
+    oxoffice_cli_support::guide::Page {
+        name: "python",
+        text: include_str!("../guide/python.md"),
+    },
+    oxoffice_cli_support::guide::Page {
+        name: "interop",
+        text: include_str!("../guide/interop.md"),
+    },
+];
+
 #[derive(Parser)]
 #[command(version, about = "CLI tool for DOCX files")]
 pub struct Cli {
@@ -99,6 +117,20 @@ enum FontCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start here: how to do a task with this version. The rules, the core calls and the pages of the
+    /// guide; words search every page
+    Guide {
+        /// A page of the guide, then words to keep its sections that match them all; or words alone, to
+        /// search every page. Nothing prints the `start` page, which lists the pages
+        #[arg(value_name = "PAGE|WORD")]
+        args: Vec<String>,
+        /// Print every match, or the whole of a long page
+        #[arg(long)]
+        all: bool,
+        /// Output the sections as schema-1 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Search the Python API: the public names that match all the words, in the name first, then the
     /// docstring. A class name alone lists its members
     Api {
@@ -992,9 +1024,21 @@ enum TocCommand {
     },
 }
 
+impl Cli {
+    /// Whether the command only prints help for an agent (`api`, `guide`)
+    /// and writes no document, so that `--encrypt` means nothing to it.
+    pub fn writes_nothing(&self) -> bool {
+        matches!(self.command, Command::Api { .. } | Command::Guide { .. })
+    }
+}
+
 /// Run one parsed command. Errors are printed to standard error and end
 /// the process with the documented exit status.
 pub fn run(cli: Cli) {
+    if let Command::Guide { args, all, json } = &cli.command {
+        oxoffice_cli_support::guide::run("docx", GUIDE, args, *all, *json);
+        return;
+    }
     if let Command::Api { words, all, json } = &cli.command {
         oxoffice_cli_support::api::run(API_INDEX, "docx", words, *all, *json);
         return;
@@ -1044,6 +1088,7 @@ pub fn run(cli: Cli) {
     let result = match cli.command {
         Command::VerifySignatures { .. } => unreachable!("verification is dispatched above"),
         Command::Api { .. } => unreachable!("the API search is dispatched above"),
+        Command::Guide { .. } => unreachable!("the guide is dispatched above"),
         Command::Sign {
             file,
             key,

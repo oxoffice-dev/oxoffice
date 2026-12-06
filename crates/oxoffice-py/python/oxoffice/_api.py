@@ -1,7 +1,7 @@
-"""Search of the Python API, behind ``oxoffice.docx.api``, ``oxoffice.pptx.api`` and ``oxoffice.xlsx.api``.
+"""Search of the Python API and of the guide, behind ``oxoffice.<format>.api`` and ``oxoffice.<format>.guide``.
 
-The search is the one of ``oxoffice <format> api``, run in Rust on an index built from the stubs, so the command line
-and Python give the same hits in the same order.
+Both run in Rust, the search on an index built from the stubs and the guide on the pages embedded in the build, so
+the command line and Python give the same hits in the same order.
 """
 
 from __future__ import annotations
@@ -81,3 +81,49 @@ def search(format: str, words: tuple[str, ...]) -> ApiResult:
     result.suggestions = tuple(record["suggestions"])
     result._message = record["message"]
     return result
+
+
+@_dataclass(frozen=True)
+class GuideUnit:
+    """One section of a page of the guide. ``str(unit)`` is its Markdown, its ``##`` heading first."""
+
+    page: str
+    title: str
+    text: str
+
+    def __str__(self) -> str:
+        return self.text
+
+
+class GuideResult(list):
+    """The sections of ``guide(...)``, a list of ``GuideUnit``: a page in its order, or the matches, best first.
+
+    It holds every section; ``print(result)`` shows what ``oxoffice <format> guide`` prints, with its budget (with
+    ``--all`` for ``guide(..., all=True)``), and ``result.text(all=True)`` what ``--all`` prints.
+    """
+
+    format: str
+    page: str | None
+    words: tuple[str, ...]
+
+    def __init__(self, format: str, args: tuple[str, ...], all: bool = False):
+        self.format = format
+        self._args = [str(a) for a in args]
+        self._all = bool(all)
+        record = _json.loads(_oxoffice.guide_json(format, self._args, True))
+        super().__init__(GuideUnit(page=u["page"], title=u["title"], text=u["text"]) for u in record["units"])
+        self.page = record["page"]
+        self.words = tuple(record["words"])
+
+    def text(self, all: bool = False) -> str:
+        """What ``oxoffice <format> guide`` prints for the same arguments, or with ``--all`` when ``all``."""
+        return _oxoffice.guide_text(self.format, self._args, all)
+
+    def __str__(self) -> str:
+        return self.text(self._all)
+
+    __repr__ = __str__
+
+
+def guide(format: str, args: tuple[str, ...], all: bool = False) -> GuideResult:
+    return GuideResult(format, args, all)

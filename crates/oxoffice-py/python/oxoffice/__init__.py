@@ -6,6 +6,10 @@
     from oxoffice.docx import Document
     from oxoffice.pptx import Presentation
     from oxoffice.xlsx import Workbook
+
+New here, or an agent: start with the guide of the format,
+``print(oxoffice.docx.guide())`` (or pptx, xlsx), the same as the command
+``oxoffice docx guide``.
 """
 
 from __future__ import annotations
@@ -38,6 +42,17 @@ def limitations(format: str | None = None) -> list[dict[str, object]]:
     """
     entries = _json.loads(_oxoffice.limitations_json())
     return [entry for entry in entries if format is None or entry["format"] in (format, "all")]
+
+
+
+def __getattr__(name: str):
+    """``oxoffice.docx``, ``oxoffice.pptx`` and ``oxoffice.xlsx`` after a plain ``import oxoffice``: each loads when
+    it is first named."""
+    if name in ("docx", "pptx", "xlsx"):
+        import importlib
+
+        return importlib.import_module(f".{name}", __name__)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = ["__version__", "limitations"]

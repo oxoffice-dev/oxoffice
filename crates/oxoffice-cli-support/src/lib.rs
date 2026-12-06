@@ -1,6 +1,7 @@
 //! Shared command-line contracts for OOXML tools.
 
 pub mod api;
+pub mod guide;
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};

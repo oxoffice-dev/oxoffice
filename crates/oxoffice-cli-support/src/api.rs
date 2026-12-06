@@ -182,7 +182,7 @@ fn forms(word: &str) -> [&str; 2] {
     [word, singular]
 }
 
-fn has(hay: &str, word: &str) -> bool {
+pub(crate) fn has(hay: &str, word: &str) -> bool {
     forms(word).iter().any(|form| hay.contains(form))
 }
 

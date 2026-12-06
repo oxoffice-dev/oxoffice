@@ -1,5 +1,7 @@
 """Excel workbooks: the Python API of oxoffice-xlsx.
 
+New here, or an agent: ``print(oxoffice.xlsx.guide())``, the same as ``oxoffice xlsx guide``.
+
 Open a workbook saved by Excel, Google Sheets or LibreOffice, read its cells
 as Excel displays them and save it without loss::
 
@@ -108,7 +110,7 @@ import json as _json  # noqa: E402
 import os as _os  # noqa: E402
 from typing import Any as _Any  # noqa: E402
 
-from .._api import ApiResult as _ApiResult, search as _search_api  # noqa: E402
+from .._api import ApiResult as _ApiResult, GuideResult as _GuideResult, guide as _guide, search as _search_api  # noqa: E402
 from ._native import (  # noqa: E402
     Alignment,
     AppProperties,
@@ -168,8 +170,21 @@ def api(*words: str) -> "_ApiResult":
     return _search_api("xlsx", words)
 
 
+def guide(*args: str, all: bool = False) -> "_GuideResult":
+    """How to do a task with this version of ``oxoffice.xlsx``: the guide of ``oxoffice xlsx guide``.
+
+    No argument is the ``start`` page (the rules, the core calls, the list of pages); a page name alone is that page
+    (``guide("python")``); a page name and words, the sections of the page that match every word
+    (``guide("python", "errors")``); words alone, those of every page. The result is a list of ``GuideUnit``
+    (``page``, ``title``, ``text``) that holds every section; ``print(guide(...))`` prints what the command prints,
+    and ``print(guide(..., all=True))`` what it prints with ``--all``.
+    """
+    return _guide("xlsx", args, all)
+
+
 __all__ = [
     "api",
+    "guide",
     "Alignment",
     "AppProperties",
     "AutoFilter",
