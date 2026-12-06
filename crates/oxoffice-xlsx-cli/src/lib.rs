@@ -113,9 +113,7 @@ pub struct Cli {
 struct OutputArgs {
     /// The file to write, never the input and never replaced unless --force
     ///
-    /// The extension names the class that is written (.xlsx, .xlsm, .xltx, .xltm); it is not checked against the
-    /// input, and one that names another format (.xls, .ods, .csv, .pdf...) is refused. An existing output is
-    /// refused with exit status 1 and a note to pass --force.
+    /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
     #[arg(short = 'o', long)]
     output: PathBuf,
     /// Replace the output when it exists
@@ -123,7 +121,8 @@ struct OutputArgs {
     force: bool,
     /// Drop every formula's cached value, so that LibreOffice computes them on open
     ///
-    /// A function LibreOffice lacks then shows an error; Excel and Google Sheets calculate an edited workbook anyway.
+    /// A function LibreOffice lacks then shows an error; Excel and Google Sheets calculate an edited
+    /// workbook anyway.
     #[arg(long)]
     drop_cached_values: bool,
     /// Output the result as schema-1 JSON
@@ -491,10 +490,11 @@ enum Command {
     /// print titles and the manual page breaks Excel keeps (those on an axis
     /// whose fit is automatic).
     ///
-    /// A workbook that asks for a calculation, or whose formulas hold no cached value, is calculated on a copy
-    /// first; the file is not changed. Several images are `OUT_001.png`, `OUT_002.png`...: the page number is
-    /// added to the name of `-o` (one page takes `-o` as given). What the render approximated or left out (a data
-    /// bar or an icon set it cannot draw, a picture) is written on stderr. `--locale` changes the render only:
+    /// A workbook in automatic calculation mode that asks for a calculation, or whose formulas hold no cached
+    /// value, is calculated on a copy first; the file is not changed. A manual one is drawn as stored.
+    /// Several images are `OUT_001.png`, `OUT_002.png`...: the page number is added to the name of `-o` (one page
+    /// takes `-o` as given). What the render approximated or left out (a data bar or an icon set it cannot draw,
+    /// a picture) is written on stderr. `--locale` changes the render only:
     /// `text`, `csv` and `cells` stay en-US.
     ///
     /// Python: `Workbook.to_pdf`, `Workbook.render_pages`.
@@ -558,7 +558,8 @@ enum Command {
     ///
     /// The files are `DIR/NAME_page1.png`, `NAME_page2.png`... with the name of the workbook, or `NAME.tiff` for
     /// one multi-page TIFF. A workbook that asks for a calculation, or whose formulas hold no cached value, is
-    /// calculated on a copy first. What the render left out is written on stderr, as for `convert`.
+    /// calculated on a copy first, unless its calculation mode is manual.
+    /// What the render left out is written on stderr, as for `convert`.
     ///
     /// Python: `Workbook.render_pages`.
     Render {
@@ -779,13 +780,14 @@ enum Command {
     /// widths the cells need (with "min", "max" and "autofit_rows": "2:100", the rows read), {"rows": "2:40",
     /// "autofit": true} the heights. An "add_table" needs plain, unique, non-empty header cells; with "totals_row"
     /// the row under the range (Total in the first column, a SUBTOTAL in the last) must be free. A conditional
-    /// format's "style" has no font name, font size, alignment or diagonal border, and a border names one side
-    /// with its colour ("border_bottom", "border_bottom_color"). A hyperlink "target" is written as given, no
-    /// scheme added. In "page_setup", "orientation" is portrait, landscape or default (the printer's), "scale" is
-    /// 10 to 400, margins and breaks cannot be changed, and the even and first headers and footers print only with
-    /// "different_odd_even" and "different_first". A "print_titles" entry clears the rows or the columns it does
-    /// not give. "define_name" refuses the built-in "_xlnm." names. A Strict Open XML workbook reads its custom
-    /// properties as none and refuses an edit of them. What Excel would repair is refused, as for `set`.
+    /// format's "style" has no font name, font size or alignment; its border is "border" with "border_color"
+    /// (all four sides) or one side ("border_bottom" with "border_bottom_color"), never diagonal. A hyperlink
+    /// "target" is written as given, no scheme added. In "page_setup", "orientation" is portrait, landscape or
+    /// default (the printer's), "scale" is 10 to 400, margins and breaks cannot be changed, and the even and first
+    /// headers and footers print only with "different_odd_even" and "different_first". A "print_titles" entry clears
+    /// the rows or the columns it does not give. "define_name" refuses the built-in "_xlnm." names. A Strict Open XML
+    /// workbook reads its custom properties as none and refuses an edit of them. What Excel would repair is refused,
+    /// as for `set`.
     ///
     /// Python: none, each kind of edit has its own call.
     Edit {
@@ -795,22 +797,16 @@ enum Command {
         map: PathBuf,
         /// The file to write, never the input and never replaced unless --force
         ///
-        /// The extension names the class that is written (.xlsx, .xlsm, .xltx, .xltm); it is not checked against the
-        /// input, and one that names another format (.xls, .ods, .csv, .pdf...) is refused. An existing output is
-        /// refused with exit status 1 and a note to pass --force.
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: PathBuf,
         /// Replace the output when it exists
         #[arg(long)]
         force: bool,
         /// Do not calculate the formulas: their cached values stay as they were and Excel calculates them on open
-        ///
-        /// Without it, the formulas the command changed, and those that read them, are calculated.
         #[arg(long)]
         no_calc: bool,
         /// Drop every formula's cached value, so that LibreOffice computes them on open
-        ///
-        /// A function LibreOffice lacks then shows an error; Excel and Google Sheets calculate an edited workbook anyway.
         #[arg(long)]
         drop_cached_values: bool,
         /// Output the result as schema-1 JSON
@@ -835,11 +831,10 @@ enum Command {
     /// order. The cells of each row move with their formulas written as if
     /// copied, notes and links; a row keeps its height and visibility. A
     /// range is sorted exactly as given, never widened. Rows a filter hides
-    /// do not move. A sort that cannot be made whole (a merge, an array
-    /// formula, a range that cuts a table) is refused and writes nothing.
-    /// Values not known to be current are calculated first; only a key formula that cannot be calculated (a
-    /// function not computed yet, calculation set to manual) is refused, so a key that holds no formula is fine
-    /// after any edit.
+    /// do not move. Values not known to be current are calculated
+    /// first. A sort that cannot be made whole (a merge, an array formula, a range that cuts a table,
+    /// a key formula that cannot be calculated: a function not computed yet, calculation set to manual) is
+    /// refused and writes nothing.
     ///
     /// Python: `Worksheet.sort`.
     Sort(sort::SortArgs),
@@ -989,9 +984,7 @@ enum Command {
         spill_range: Option<String>,
         /// The file to write, never the input and never replaced unless --force
         ///
-        /// The extension names the class that is written (.xlsx, .xlsm, .xltx, .xltm); it is not checked against the
-        /// input, and one that names another format (.xls, .ods, .csv, .pdf...) is refused. An existing output is
-        /// refused with exit status 1 and a note to pass --force.
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: PathBuf,
         /// Replace the output when it exists
@@ -1003,8 +996,6 @@ enum Command {
         #[arg(long)]
         no_calc: bool,
         /// Drop every formula's cached value, so that LibreOffice computes them on open
-        ///
-        /// A function LibreOffice lacks then shows an error; Excel and Google Sheets calculate an edited workbook anyway.
         #[arg(long)]
         drop_cached_values: bool,
         /// Output the result as schema-1 JSON
@@ -1035,9 +1026,7 @@ enum Command {
         exit_code: bool,
         /// The file to write with the computed values, never the input and never replaced unless --force
         ///
-        /// The extension names the class that is written (.xlsx, .xlsm, .xltx, .xltm); it is not checked against the
-        /// input, and one that names another format (.xls, .ods, .csv, .pdf...) is refused. An existing output is
-        /// refused with exit status 1 and a note to pass --force.
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: Option<PathBuf>,
         /// Replace the output when it exists
@@ -1071,22 +1060,16 @@ enum Command {
         text: bool,
         /// The file to write, never the input and never replaced unless --force
         ///
-        /// The extension names the class that is written (.xlsx, .xlsm, .xltx, .xltm); it is not checked against the
-        /// input, and one that names another format (.xls, .ods, .csv, .pdf...) is refused. An existing output is
-        /// refused with exit status 1 and a note to pass --force.
+        /// The extension picks the class written (.xlsx, .xlsm, .xltx, .xltm); another format is refused.
         #[arg(short = 'o', long)]
         output: PathBuf,
         /// Replace the output when it exists
         #[arg(long)]
         force: bool,
         /// Do not calculate the formulas: their cached values stay as they were and Excel calculates them on open
-        ///
-        /// Without it, the formulas the command changed, and those that read them, are calculated.
         #[arg(long)]
         no_calc: bool,
         /// Drop every formula's cached value, so that LibreOffice computes them on open
-        ///
-        /// A function LibreOffice lacks then shows an error; Excel and Google Sheets calculate an edited workbook anyway.
         #[arg(long)]
         drop_cached_values: bool,
         /// Output the result as schema-1 JSON
