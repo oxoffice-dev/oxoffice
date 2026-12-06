@@ -77,6 +77,12 @@ jobs:
             # failed after that, re-run its failed jobs instead.
             echo "::error::tag v$VERSION already exists"; exit 1
           fi
+      - name: The workspace resolves at the new version
+        # Before any build: a dependency the version step rewrites by mistake
+        # (a vendored crate, say) fails here in a minute, not in every build job.
+        run: |
+          python3 scripts/set_version.py "$VERSION"
+          cargo metadata --format-version 1 > /dev/null
       # The tests do not run in the release. Running the full checks
       # (full-checks.yml) on the commit first is the maintainer's habit, not a gate
       # (docs/RELEASE.md).
