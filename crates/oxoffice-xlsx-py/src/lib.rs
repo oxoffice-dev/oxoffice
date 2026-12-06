@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyList, PyTuple};
+use pyo3::types::{PyBytes, PyList, PyString, PyTuple};
 
 use oxoffice_xlsx::{
     Clear, ConditionalFormatOptions, CopyRowsOptions, CsvImport, CsvOptions, Error,
@@ -60,6 +60,88 @@ fn xlsx_to_pyerr(py: Python<'_>, error: Error) -> PyErr {
         }
     };
     oxoffice_py_support::public_error(py, MODULE, class, message)
+}
+
+/// A cell with its sheet as a formula writes it: `Sheet1!B2`, `'Q1 data'!B2`.
+fn place(sheet: &str, cell: &oxoffice_xlsx::CellRef) -> String {
+    if sheet.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        format!("{sheet}!{cell}")
+    } else {
+        format!("'{}'!{cell}", sheet.replace('\'', "''"))
+    }
+}
+
+/// Raises `message` as an `oxoffice.xlsx.XlsxWarning` (a `UserWarning`), at
+/// the line of the caller's own code.
+fn warn(py: Python<'_>, message: &str) -> PyResult<()> {
+    let class = py.import("oxoffice.xlsx")?.getattr("XlsxWarning")?;
+    let message = std::ffi::CString::new(message.replace('\0', " ")).unwrap_or_default();
+    PyErr::warn(py, &class, &message, 1)
+}
+
+/// Warns of what the edits since the last call did that the caller may not
+/// have meant (the notes of the facade).
+fn warn_of_notes(py: Python<'_>, notes: Vec<oxoffice_xlsx::EditNote>) -> PyResult<()> {
+    for note in notes {
+        let message = match note {
+            oxoffice_xlsx::EditNote::TextReadsAsFormula { sheet, cell, text } => {
+                let text_repr = PyString::new(py, &text).repr()?;
+                format!(
+                    "{} holds the str {text_repr}, stored as text: a str is never a formula. Write a formula with Formula({text_repr}) (or set_formula); to keep the text, filter oxoffice.xlsx.XlsxWarning",
+                    place(&sheet, &cell)
+                )
+            }
+            oxoffice_xlsx::EditNote::SpillWithoutRange { sheet, cell } => format!(
+                "{} spills (spill=True), but its text gives no range and it is not calculated: it is stored on its cell alone, so Google Sheets shows one value. Give the range the result fills: spill=\"{cell}:{}\"",
+                place(&sheet, &cell),
+                oxoffice_xlsx::CellRef::new(cell.row + 3, cell.column)
+            ),
+        };
+        warn(py, &message)?;
+    }
+    Ok(())
+}
+
+/// Warns of the formulas that keep their old cached value, which a caller
+/// who reads a figure now would take for the current one.
+fn warn_of_skipped(py: Python<'_>, skipped: &[oxoffice_xlsx::Skipped]) -> PyResult<()> {
+    match oxoffice_xlsx::Skipped::summary(skipped, 5) {
+        Some(summary) => warn(
+            py,
+            &format!(
+                "{summary}; Excel recalculates them on open. Workbook.recalculate().skipped lists them all, with the reason"
+            ),
+        ),
+        None => Ok(()),
+    }
+}
+
+/// What a save warns of: the formulas that keep an old value, and the
+/// threads to repair.
+fn warn_at_save(py: Python<'_>, workbook: &oxoffice_xlsx::Workbook) -> PyResult<()> {
+    warn_of_skipped(py, &workbook.skipped_formulas())?;
+    warn_of_threads(py, workbook)
+}
+
+/// Warns of the comment threads that Excel or Google Sheets saved in their own
+/// form only, which the other shows spoilt (``repair_threads`` fixes them).
+fn warn_of_threads(py: Python<'_>, workbook: &oxoffice_xlsx::Workbook) -> PyResult<()> {
+    match workbook.threads_needing_repair() {
+        Ok(0) | Err(_) => Ok(()),
+        Ok(count) => {
+            let (noun, verb) = if count == 1 {
+                ("thread is", "it")
+            } else {
+                ("threads are", "them")
+            };
+            warn(
+                py,
+                &format!(
+                    "{count} comment {noun} in the form of only one of Excel and Google Sheets, so the other shows {verb} spoilt (a note full of ======, or without authors); Workbook.repair_threads() makes {verb} show in both"
+                ),
+            )
+        }
+    }
 }
 
 /// A number of the units of the argument: characters for a column width,
@@ -507,7 +589,8 @@ impl PyWorkbook {
     /// thread of Excel again, and a note copy in which Excel put its notice says the authors, the dates and the
     /// replies again, which is what Google Sheets shows. Texts, authors, dates and resolved states stay, as do the
     /// notes and the threads that need nothing. What was lost in the file (the limitation
-    /// ``xlsx-threads-google-sheets``) does not come back. A refusal raises ``XlsxError`` and changes nothing.
+    /// ``xlsx-threads-google-sheets``) does not come back. A save raises an ``XlsxWarning`` while threads need this. A
+    /// refusal raises ``XlsxError`` and changes nothing.
     fn repair_threads(&mut self, py: Python<'_>) -> PyResult<usize> {
         self.inner
             .repair_threads()
@@ -737,13 +820,6 @@ impl PyWorkbook {
             .inner
             .recalculate_with(options)
             .map_err(|error| xlsx_to_pyerr(py, error))?;
-        let place = |sheet: &str, cell: &oxoffice_xlsx::CellRef| {
-            if sheet.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                format!("{sheet}!{cell}")
-            } else {
-                format!("'{}'!{cell}", sheet.replace('\'', "''"))
-            }
-        };
         Ok(PyRecalculation {
             computed: done.computed,
             changed: done.changed,
@@ -1070,7 +1146,8 @@ impl PyWorkbook {
             drop_cached_values,
         };
         py.detach(|| self.inner.save_with_options(path, options))
-            .map_err(|error| xlsx_to_pyerr(py, error))
+            .map_err(|error| xlsx_to_pyerr(py, error))?;
+        warn_at_save(py, &self.inner)
     }
 
     /// The bytes of the workbook as it stands.
@@ -1087,6 +1164,7 @@ impl PyWorkbook {
         let bytes = py
             .detach(|| self.inner.to_bytes_with_options(options))
             .map_err(|error| xlsx_to_pyerr(py, error))?;
+        warn_at_save(py, &self.inner)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
@@ -1108,7 +1186,8 @@ impl PyWorkbook {
             self.inner
                 .save_encrypted_with_options(path, password, options)
         })
-        .map_err(|error| xlsx_to_pyerr(py, error))
+        .map_err(|error| xlsx_to_pyerr(py, error))?;
+        warn_at_save(py, &self.inner)
     }
 
     /// The bytes of the workbook protected by ``password``.
@@ -1129,6 +1208,7 @@ impl PyWorkbook {
                     .to_encrypted_bytes_with_options(password, options)
             })
             .map_err(|error| xlsx_to_pyerr(py, error))?;
+        warn_at_save(py, &self.inner)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
@@ -1227,7 +1307,11 @@ impl PyWorksheet {
             .inner
             .sheet_at_mut(position)
             .expect("the position was just found");
-        edit(&mut sheet).map_err(|error| xlsx_to_pyerr(py, error))
+        let done = edit(&mut sheet).map_err(|error| xlsx_to_pyerr(py, error))?;
+        let notes = workbook.inner.take_notes();
+        drop(workbook);
+        warn_of_notes(py, notes)?;
+        Ok(done)
     }
 }
 
@@ -1698,15 +1782,9 @@ impl PyWorksheet {
             )?;
         }
         for font in &fit.substituted {
-            let message = std::ffi::CString::new(format!(
-                "{font} is not measured: its column widths are an estimate"
-            ))
-            .unwrap_or_default();
-            PyErr::warn(
+            warn(
                 py,
-                &py.get_type::<pyo3::exceptions::PyUserWarning>(),
-                &message,
-                1,
+                &format!("{font} is not measured: its column widths are an estimate"),
             )?;
         }
         Ok(widths)
@@ -1790,12 +1868,14 @@ impl PyWorksheet {
 
     /// Writes ``value`` into ``cell``, keeping its style.
     ///
-    /// A number, a ``str`` (never read as a formula; ``""`` clears), a ``bool``, a ``CellError``, ``None`` (the
-    /// content cleared), a ``datetime``, ``date``, ``time`` or ``timedelta`` (its serial; a cell shown as General
-    /// takes ``yyyy-mm-dd``, ``yyyy-mm-dd hh:mm:ss``, ``hh:mm:ss`` or ``[h]:mm:ss``), or a ``Formula``. A write into
-    /// a shared formula's range turns the group's other cells into plain formulas. A date in a column of the
-    /// default width shows ``#####`` in Excel until the column is widened (``set_column_width``): Excel widens it
-    /// when a date is typed, not when a file says it. Raises ``XlsxError`` for a
+    /// A number, a ``str`` (stored as text, never as a formula; ``""`` clears), a ``bool``, a ``CellError``, ``None``
+    /// (the content cleared), a ``datetime``, ``date``, ``time`` or ``timedelta`` (its serial; a cell shown as
+    /// General takes ``yyyy-mm-dd``, ``yyyy-mm-dd hh:mm:ss``, ``hh:mm:ss`` or ``[h]:mm:ss``), or a ``Formula``. A
+    /// ``str`` that starts with ``=`` and reads as a formula is stored as text and raises an ``XlsxWarning`` that
+    /// points to ``Formula(...)``. A write into a shared formula's range turns the group's other cells into plain
+    /// formulas. A date written into a column with no explicit width widens it as Excel does when a date is typed,
+    /// so that it shows and not ``#####``; a column with an explicit width (``set_column_width``) is never touched.
+    /// Raises ``XlsxError`` for a
     /// cell of an array formula written alone, a value under a merged range but its first cell, a table header
     /// that would no longer name its column, a cell of a pivot table; ``ValueError`` for a value a cell cannot
     /// hold; ``TypeError`` for another type. A refusal changes nothing.
@@ -1839,8 +1919,10 @@ impl PyWorksheet {
     /// ``stored`` takes the form the file stores (``_xlfn.XLOOKUP(...)``); ``spill`` writes a dynamic array
     /// formula that spills from the cell, over a range whose other cells are empty, which Google Sheets takes from
     /// the file: ``True`` for its result's range (``SORT(A2:A10)``), or the most the data can fill
-    /// (``UNIQUE(A2:A10)``), when the formula gives it, else the cell alone (Google Sheets then shows one value); or
-    /// the range (``"J2:J5"``). A formula Excel would repair
+    /// (``UNIQUE(A2:A10)``), when the formula gives it or the calculation sizes it; or the range (``"J2:J5"``).
+    /// ``spill=True`` on a formula that gives no size and is not calculated is stored on its cell alone, which
+    /// Google Sheets shows as one value: it raises an ``XlsxWarning`` naming the cell, to be written with
+    /// ``spill="J2:J5"``. A formula Excel would repair
     /// (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Written without a cached value, the workbook
     /// is calculated on open.
     #[pyo3(signature = (cell, formula, *, stored = false, spill = None))]

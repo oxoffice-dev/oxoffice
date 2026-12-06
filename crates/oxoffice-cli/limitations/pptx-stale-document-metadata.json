@@ -2,8 +2,8 @@
   "id": "pptx-stale-document-metadata",
   "format": "pptx",
   "area": "metadata",
-  "title": "An app.xml oxoffice cannot patch and the title lists go stale after some slide edits",
-  "symptom": "a save after a slide edit refreshes docProps/app.xml (slide, notes and hidden-slide counts) and drops what it does not recount (the title lists, Words and Paragraphs), but an app.xml the source-preserving patch cannot edit (one outside its namespace, for example) is left as it was, and an edit of a layout, a master or a theme alone keeps the title lists (which name fonts and themes too); the core title (dc:title) is the user's and never follows the slides",
+  "title": "An app.xml oxoffice cannot patch keeps its slide counts after a slide edit",
+  "symptom": "a save after a slide edit refreshes docProps/app.xml (slide, notes and hidden-slide counts) and drops what it does not recount (the title lists, Words and Paragraphs; an edit of a layout, a master or a theme drops the lists too), but an app.xml with a count the source-preserving patch cannot edit (one written in a foreign namespace, for example) keeps its counts as they were, only its title lists going; one whose root is outside the extended-properties namespace is no app.xml anything reads and is left as it was; the core title (dc:title) is the user's and never follows the slides",
   "workaround": "set the counts and the title through the document properties before saving (Rust set_application_properties and set_core_properties, Python prs.app_properties and prs.core_properties, CLI oxoffice pptx meta set --title for the title)",
   "issue": 812
 }

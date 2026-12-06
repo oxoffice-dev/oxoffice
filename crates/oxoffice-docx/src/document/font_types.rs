@@ -49,6 +49,13 @@ pub enum EmbeddedFontKind {
 }
 
 /// The caller's explicit authorization and exact license identity.
+///
+/// The authorization is the caller's claim; the font's own `OS/2` `fsType` is
+/// checked too: a face whose licence forbids embedding (Restricted License,
+/// or bitmap embedding only) is refused unless the caller embeds it with
+/// `Document::embed_font_overriding_restriction`, which says the caller holds
+/// a separate licence that allows it. The override is not written to the
+/// document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontEmbeddingLicense {
     pub authorized: bool,

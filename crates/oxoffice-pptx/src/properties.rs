@@ -114,8 +114,9 @@ impl Presentation {
     /// a hide or a show, or a change of the slide list, it also drops what
     /// oxoffice does not recount: the title lists (`HeadingPairs`,
     /// `TitlesOfParts`) and the `Words` and `Paragraphs` counts, which
-    /// PowerPoint writes again on its next save. A hide or a show alone
-    /// keeps them.
+    /// PowerPoint writes again on its next save. So does an edit of a
+    /// layout, a master or a theme, which the lists name. A hide or a show
+    /// alone keeps them.
     pub fn application_properties(&self) -> Option<&AppProperties> {
         self.application_properties.as_ref()
     }
@@ -261,9 +262,11 @@ impl Presentation {
     /// [`Self::refreshed_application_properties`]). After a hide or a show,
     /// only the hidden-slide count. A save refreshes them again whenever a
     /// slide, its notes or the slide list changed, so text edits, notes and
-    /// moves are covered too. An app.xml the source-preserving patch cannot
-    /// edit (one outside its namespace, or with a count in a foreign
-    /// namespace) is left as it was rather than refusing the edit.
+    /// moves are covered too. An app.xml with a count the source-preserving
+    /// patch cannot edit (a foreign or doubled spelling) keeps its counts but
+    /// loses the stale lists; one outside the extended-properties namespace
+    /// is no app.xml anything reads, and is left as it was rather than
+    /// refusing the edit.
     ///
     /// After a removal the package thumbnail goes too (see
     /// [`drop_thumbnail`]), as it does on any save after an edit of the
@@ -328,13 +331,25 @@ impl Presentation {
             .hidden_slides
             .map(|_| count(|record| record.slide.hidden()));
         let source = required_part(&self.package, &part)?;
-        let Ok((patched, (children, _))) = patch_application_properties(source, &old, &new)
-            .and_then(|patched| {
-                let ranges = property_child_ranges(&patched, EXTENDED_PROPERTIES_NS, "Properties")?;
-                Ok((patched, ranges))
-            })
-        else {
-            return Ok(None);
+        let patch = |bytes: Vec<u8>| {
+            property_child_ranges(&bytes, EXTENDED_PROPERTIES_NS, "Properties")
+                .map(|ranges| (bytes, ranges))
+        };
+        let patched = patch_application_properties(source, &old, &new).and_then(patch);
+        let mut unpatched = false;
+        let (patched, (children, _)) = match patched {
+            Ok(patched) => patched,
+            // A count the patch cannot edit (a foreign or doubled spelling)
+            // stays as it was, but the lists that went stale still go: they
+            // are found by their namespace alone.
+            Err(_) if stale => match patch(source.to_vec()) {
+                Ok(patched) => {
+                    unpatched = true;
+                    patched
+                }
+                Err(_) => return Ok(None),
+            },
+            Err(_) => return Ok(None),
         };
         let mut xml = Vec::with_capacity(patched.len());
         let mut cursor = 0;
@@ -353,8 +368,12 @@ impl Presentation {
         if xml.as_slice() == source {
             return Ok(None);
         }
-        let properties = AppProperties::from_xml(&xml)
-            .map_err(|error| footer_malformed(&part, error.to_string()))?;
+        let properties = match AppProperties::from_xml(&xml) {
+            Ok(properties) => properties,
+            // A file the properties reader refuses is left as it was.
+            Err(_) if unpatched => return Ok(None),
+            Err(error) => return Err(footer_malformed(&part, error.to_string())),
+        };
         Ok(Some((part, xml, properties)))
     }
 }

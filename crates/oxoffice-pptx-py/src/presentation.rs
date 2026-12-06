@@ -1575,7 +1575,9 @@ impl PyPresentation {
     /// ``EmbeddedFont``), a single TrueType or OpenType face (an unreadable one, or one over 64 MiB, raises).
     /// ``kind`` is ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``; the face of that kind is replaced.
     /// ``license`` is required and must be authorized with a non-empty identity, else ``ValueError``: embedding is
-    /// never silent.
+    /// never silent. A face whose own licence forbids embedding (the ``fsType`` of its ``OS/2`` table is Restricted
+    /// License or bitmap embedding only, as PowerPoint reads it) raises ``PptxError`` unless the licence has
+    /// ``overrides_font_restriction=True``, for a caller who holds a separate licence.
     #[pyo3(signature = (name, font, kind="regular", *, license))]
     fn embed_font(
         &mut self,
@@ -1586,11 +1588,13 @@ impl PyPresentation {
         license: PyRef<'_, PyFontEmbeddingLicense>,
     ) -> PyResult<()> {
         let kind = checked_font_kind(kind)?;
-        let license = checked_font_license(&license)?;
+        let license_native = checked_font_license(&license)?;
+        let overrides = license.overrides_font_restriction;
         let data = if let Ok(value) = font.extract::<PyRef<'_, PyEmbeddedFont>>() {
             let original = value.license.borrow(py);
-            if original.authorized != license.authorized
-                || original.identity != license.identity
+            if original.authorized != license_native.authorized
+                || original.identity != license_native.identity
+                || original.overrides_font_restriction != overrides
                 || checked_font_kind(value.kind)? != kind
             {
                 return Err(PyValueError::new_err(
@@ -1602,9 +1606,13 @@ impl PyPresentation {
             checked_font_input(font)?
         };
         let mut candidate = self.inner.clone();
-        candidate
-            .embed_font(name, oxoffice_pptx::EmbeddedFont::new(kind, data, license))
-            .map_err(|e| pptx_to_pyerr(py, e))?;
+        let face = oxoffice_pptx::EmbeddedFont::new(kind, data, license_native);
+        if overrides {
+            candidate.embed_font_overriding_restriction(name, face)
+        } else {
+            candidate.embed_font(name, face)
+        }
+        .map_err(|e| pptx_to_pyerr(py, e))?;
         self.publish_font_candidate(py, candidate, "Presentation.embed_font")
     }
     /// Removes the face ``kind`` of the typeface ``name`` and returns it as an ``EmbeddedFontFace``, or ``None`` when
@@ -5157,7 +5165,8 @@ pub(crate) fn collect_caller_fonts<'py>(
     })
 }
 
-/// Caller authorization is required independently of the font's own fsType bits.
+/// Caller authorization is required, and the font's own ``fsType`` is read too: a face whose licence forbids
+/// embedding (Restricted License, or bitmap embedding only) is refused unless ``overrides_font_restriction`` is true.
 #[pyclass(
     name = "FontEmbeddingLicense",
     frozen,
@@ -5171,15 +5180,19 @@ pub struct PyFontEmbeddingLicense {
     pub authorized: bool,
     /// The name of the license the caller embeds the font under; it must not be empty, else ``embed_font`` raises.
     pub identity: String,
+    /// Whether the caller states that a separate licence allows embedding a face whose own ``fsType`` forbids it
+    /// (Restricted License, or bitmap embedding only), which ``embed_font`` refuses otherwise.
+    pub overrides_font_restriction: bool,
 }
 #[pymethods]
 impl PyFontEmbeddingLicense {
     #[new]
-    #[pyo3(signature = (*, authorized, identity))]
-    fn new(authorized: bool, identity: String) -> Self {
+    #[pyo3(signature = (*, authorized, identity, overrides_font_restriction = false))]
+    fn new(authorized: bool, identity: String, overrides_font_restriction: bool) -> Self {
         Self {
             authorized,
             identity,
+            overrides_font_restriction,
         }
     }
 }

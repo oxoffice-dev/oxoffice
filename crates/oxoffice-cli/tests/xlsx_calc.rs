@@ -91,6 +91,51 @@ fn a_workbook_is_checked_then_written_with_its_computed_values_and_an_edit_follo
     assert_eq!(cell(&edited, "B1"), "30");
     assert!(
         String::from_utf8_lossy(&set.stderr)
-            .contains("1 formulas keep their old values (MYFUNCTION is not computed yet)")
+            .contains("1 formula keeps its old value (MYFUNCTION is not computed yet)")
+    );
+}
+
+#[test]
+fn a_text_that_reads_as_a_formula_and_a_spill_without_a_range_are_noted_on_stderr() {
+    let dir = scratch("notes");
+    let book = dir.join("book.xlsx");
+    ok(&["new", "-o", book.to_str().unwrap()]);
+    let set = |args: &[&str], out: &str| {
+        let out = dir.join(out);
+        let mut all = vec!["set", book.to_str().unwrap()];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["-o", out.to_str().unwrap()]);
+        String::from_utf8_lossy(&ok(&all).stderr).into_owned()
+    };
+    let note = set(&["A1", "=SUM(B1:B3)"], "a.xlsx");
+    assert!(
+        note.contains("Sheet1!A1") && note.contains("--formula"),
+        "{note}"
+    );
+    // `--text` says the text is meant, and a formula is not a text.
+    assert_eq!(set(&["A1", "=SUM(B1:B3)", "--text"], "b.xlsx"), "");
+    assert_eq!(set(&["A1", "SUM(B1:B3)", "--formula"], "c.xlsx"), "");
+    // A spill that gives no size and is not calculated stays on its cell.
+    let note = set(
+        &["D1", "SEQUENCE(B1)", "--formula", "--spill", "--no-calc"],
+        "d.xlsx",
+    );
+    assert!(
+        note.contains("Sheet1!D1") && note.contains("--spill-range"),
+        "{note}"
+    );
+    assert_eq!(
+        set(
+            &[
+                "D1",
+                "SEQUENCE(B1)",
+                "--formula",
+                "--spill-range",
+                "D1:D3",
+                "--no-calc"
+            ],
+            "e.xlsx"
+        ),
+        ""
     );
 }

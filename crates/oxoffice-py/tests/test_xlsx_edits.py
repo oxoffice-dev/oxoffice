@@ -14,6 +14,7 @@ import oxoffice.xlsx as oxlsx
 CORPUS = Path(__file__).resolve().parents[3] / "tests" / "corpus" / "files"
 
 
+@pytest.mark.filterwarnings("ignore::oxoffice.xlsx.XlsxWarning")  # "=A1" is written as text on purpose
 def test_each_python_type_is_written_and_reads_back():
     wb = oxlsx.Workbook()
     ws = wb.sheets[0]
@@ -46,6 +47,7 @@ def test_each_python_type_is_written_and_reads_back():
         ws.set_value("B1", float("nan"))
 
 
+@pytest.mark.filterwarnings("ignore::oxoffice.xlsx.XlsxWarning")  # "=A1" is written as text on purpose
 def test_a_formula_is_told_from_a_text_by_formula():
     wb = oxlsx.Workbook()
     ws = wb.sheets[0]

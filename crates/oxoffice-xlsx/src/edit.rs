@@ -300,13 +300,6 @@ impl<'a> WorksheetMut<'a> {
         }
     }
 
-    fn malformed(&self, error: OxmlError) -> Error {
-        Error::MalformedPart {
-            part: self.read().entry().part.clone(),
-            message: error.to_string(),
-        }
-    }
-
     /// The prefix the elements this sheet's edits write take: the one the
     /// root binds to SpreadsheetML, none for a default namespace.
     pub(crate) fn prefix(&self) -> Result<String> {
@@ -317,20 +310,7 @@ impl<'a> WorksheetMut<'a> {
     /// The child of the root named `name` as it stands: as an edit staged
     /// it, else as written.
     pub(crate) fn child(&self, name: &str) -> Result<Option<Element>> {
-        let sheet = self.read();
-        if let Some(staged) = sheet.entry().edits.children.get(name) {
-            return staged
-                .as_deref()
-                .map(Element::parse)
-                .transpose()
-                .map_err(|error| self.malformed(error));
-        }
-        let (xml, index) = sheet.index()?;
-        index
-            .child(name)
-            .map(|child| Element::parse(&xml[child.range.clone()]))
-            .transpose()
-            .map_err(|error| self.malformed(error))
+        self.read().child(name)
     }
 
     /// Stages the child `name` as `after`, which was `before`: nothing when
@@ -379,5 +359,29 @@ impl<'a> WorksheetMut<'a> {
             self.workbook.mark_edited();
         }
         changed
+    }
+}
+
+impl Worksheet<'_> {
+    /// The child of the root named `name` as it stands: as an edit staged
+    /// it, else as written.
+    pub(crate) fn child(&self, name: &str) -> Result<Option<Element>> {
+        let malformed = |error: OxmlError| Error::MalformedPart {
+            part: self.entry().part.clone(),
+            message: error.to_string(),
+        };
+        if let Some(staged) = self.entry().edits.children.get(name) {
+            return staged
+                .as_deref()
+                .map(Element::parse)
+                .transpose()
+                .map_err(malformed);
+        }
+        let (xml, index) = self.index()?;
+        index
+            .child(name)
+            .map(|child| Element::parse(&xml[child.range.clone()]))
+            .transpose()
+            .map_err(malformed)
     }
 }

@@ -284,5 +284,9 @@ pub(crate) fn repair(file: &Path, output: OutputArgs) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let mut workbook = crate::open_workbook(file)?;
     let repaired = workbook.repair_threads()?;
-    output.save(&workbook, "repair-threads", json!({"repaired": repaired}))
+    output.save(
+        &mut workbook,
+        "repair-threads",
+        json!({"repaired": repaired}),
+    )
 }

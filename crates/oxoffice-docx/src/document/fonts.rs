@@ -475,6 +475,15 @@ impl Document {
     /// in the record named `font_name` (added when there is none). A name
     /// several records carry is refused: `embed_font_at` addresses one.
     pub fn embed_font(&mut self, font_name: &str, embedded: EmbeddedFont) -> Result<()> {
+        self.embed_font_with(font_name, embedded, false)
+    }
+
+    fn embed_font_with(
+        &mut self,
+        font_name: &str,
+        embedded: EmbeddedFont,
+        overrides_restriction: bool,
+    ) -> Result<()> {
         if font_name.trim().is_empty()
             || font_name.len() > 4096
             || font_name
@@ -489,13 +498,35 @@ impl Document {
             .map(|table| table.font_index(font_name))
             .transpose()?
             .flatten();
-        self.embed_font_record(index, font_name, embedded)
+        self.embed_font_record(index, font_name, embedded, overrides_restriction)
+    }
+
+    /// Like `embed_font`, for a caller who holds a separate licence that
+    /// allows a face whose own `OS/2` `fsType` forbids embedding it
+    /// (Restricted License, or bitmap embedding only).
+    pub fn embed_font_overriding_restriction(
+        &mut self,
+        font_name: &str,
+        embedded: EmbeddedFont,
+    ) -> Result<()> {
+        self.embed_font_with(font_name, embedded, true)
     }
 
     /// Embed a face in the record at `index`, in `try_fonts()` order.
     pub fn embed_font_at(&mut self, index: usize, embedded: EmbeddedFont) -> Result<()> {
         let name = self.font_record_at(index)?.name.clone();
-        self.embed_font_record(Some(index), &name, embedded)
+        self.embed_font_record(Some(index), &name, embedded, false)
+    }
+
+    /// Like `embed_font_at`, for a caller who holds a separate licence that
+    /// allows a face whose own `fsType` forbids embedding it.
+    pub fn embed_font_at_overriding_restriction(
+        &mut self,
+        index: usize,
+        embedded: EmbeddedFont,
+    ) -> Result<()> {
+        let name = self.font_record_at(index)?.name.clone();
+        self.embed_font_record(Some(index), &name, embedded, true)
     }
 
     fn embed_font_record(
@@ -503,13 +534,17 @@ impl Document {
         index: Option<usize>,
         font_name: &str,
         embedded: EmbeddedFont,
+        overrides_restriction: bool,
     ) -> Result<()> {
         oxoffice_layout::font_embedding::check_embedding_license(
             embedded.license.authorized,
             &embedded.license.identity,
         )
         .map_err(Error::Other)?;
-        oxoffice_layout::font_embedding::SfntTables::parse(&embedded.data).map_err(Error::Other)?;
+        let sfnt = oxoffice_layout::font_embedding::SfntTables::parse(&embedded.data)
+            .map_err(Error::Other)?;
+        oxoffice_layout::font_embedding::check_embedding_permitted(&sfnt, overrides_restriction)
+            .map_err(Error::Other)?;
         let guid = font_key_bytes(&embedded.font_key).ok_or_else(|| {
             Error::Other("embedded font key must be a 16-byte OOXML GUID".to_owned())
         })?;

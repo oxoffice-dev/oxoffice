@@ -133,3 +133,49 @@ fn slides_imported_with_their_formatting_follow_the_destinations_font_embedding(
         "{diagnostics:?}"
     );
 }
+
+/// The face with the `fsType` of its `OS/2` table set to `fs_type`.
+fn font_with_fs_type(fs_type: u16) -> Vec<u8> {
+    let mut data = NOTO_SYMBOLS_2.to_vec();
+    let be16 = |at: usize, data: &[u8]| usize::from(u16::from_be_bytes([data[at], data[at + 1]]));
+    let os2 = (0..be16(4, &data))
+        .map(|index| 12 + index * 16)
+        .find(|record| &data[*record..*record + 4] == b"OS/2")
+        .expect("an OS/2 table");
+    let offset = u32::from_be_bytes(data[os2 + 8..os2 + 12].try_into().unwrap()) as usize;
+    data[offset + 8..offset + 10].copy_from_slice(&fs_type.to_be_bytes());
+    data
+}
+
+#[test]
+fn a_font_whose_licence_forbids_embedding_is_refused_unless_a_separate_licence_is_stated() {
+    let license = || FontEmbeddingLicense::new(true, "SIL Open Font License 1.1");
+    for (fs_type, refused) in [
+        (0x0000, false),
+        (0x0002, true),
+        (0x0200, true),
+        (0x0006, false),
+    ] {
+        let mut prs = new_deck();
+        let before = prs.to_bytes().expect("saves");
+        let font = |license| {
+            EmbeddedFont::new(
+                EmbeddedFontKind::Regular,
+                font_with_fs_type(fs_type),
+                license,
+            )
+        };
+        let outcome = prs.embed_font("Noto Sans Symbols 2", font(license()));
+        assert_eq!(outcome.is_err(), refused, "fsType {fs_type:#06x}");
+        if refused {
+            assert!(outcome.unwrap_err().to_string().contains("fsType"));
+            assert_eq!(
+                prs.to_bytes().expect("saves"),
+                before,
+                "a refusal changes nothing"
+            );
+            prs.embed_font_overriding_restriction("Noto Sans Symbols 2", font(license()))
+                .expect("a separate licence is accepted");
+        }
+    }
+}

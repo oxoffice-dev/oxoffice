@@ -31,6 +31,27 @@ pub fn check_embedding_license(authorized: bool, identity: &str) -> Result<(), S
     Ok(())
 }
 
+/// Refuse a face whose own licence forbids embedding, as Word does: the
+/// `fsType` of its `OS/2` table is Restricted License (bit 1 alone: the least
+/// restrictive of bits 1 to 3 wins, so Preview & Print or Editable with it
+/// allows embedding) or Bitmap embedding only (bit 9). `overrides` is the
+/// caller's statement that a separate licence allows embedding anyway. A face
+/// without an `OS/2` table never reaches here: [`SfntTables::parse`] refuses it.
+pub fn check_embedding_permitted(tables: &SfntTables<'_>, overrides: bool) -> Result<(), String> {
+    let kind = match tables.embedding_permissions() {
+        fs_type if fs_type & 0x000e == 0x0002 => "Restricted License embedding (bit 1)",
+        fs_type if fs_type & 0x0200 != 0 => "bitmap embedding only (bit 9)",
+        _ => return Ok(()),
+    };
+    if overrides {
+        return Ok(());
+    }
+    Err(format!(
+        "the font's own licence forbids embedding it (OS/2 fsType {:#06x}: {kind}); if you hold a separate licence that allows it, say so with overrides_font_restriction (CLI: --license-overrides-font-restriction)",
+        tables.embedding_permissions()
+    ))
+}
+
 fn read_u16_be(bytes: &[u8], offset: usize) -> Option<u16> {
     bytes
         .get(offset..offset.checked_add(2)?)
@@ -168,8 +189,59 @@ impl<'a> SfntTables<'a> {
         self.name
     }
 
+    /// The `fsType` of the `OS/2` table: what the font's licence lets an
+    /// application embed (0 is installable embedding).
+    pub fn embedding_permissions(&self) -> u16 {
+        read_u16_be(self.os2, 8).unwrap_or(0)
+    }
+
     /// The `OS/2` table version.
     pub fn os2_version(&self) -> u16 {
         read_u16_be(self.os2, 0).unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOTO_SYMBOLS_2: &[u8] = include_bytes!("../fonts/NotoSansSymbols2-bullets-subset.ttf");
+
+    /// The face with the `fsType` of its `OS/2` table set to `fs_type`.
+    pub(crate) fn with_fs_type(fs_type: u16) -> Vec<u8> {
+        let mut data = NOTO_SYMBOLS_2.to_vec();
+        let count = usize::from(read_u16_be(&data, 4).unwrap());
+        let os2 = (0..count)
+            .map(|index| 12 + index * 16)
+            .find(|record| &data[*record..*record + 4] == b"OS/2")
+            .expect("an OS/2 table");
+        let offset = read_u32_be(&data, os2 + 8).unwrap() as usize;
+        data[offset + 8..offset + 10].copy_from_slice(&fs_type.to_be_bytes());
+        data
+    }
+
+    #[test]
+    fn a_face_whose_licence_forbids_embedding_is_refused_unless_a_separate_licence_is_stated() {
+        // (fsType, refused): the least restrictive of bits 1-3 wins.
+        for (fs_type, refused) in [
+            (0x0000, false), // installable
+            (0x0002, true),  // restricted
+            (0x0006, false), // restricted and preview & print
+            (0x000a, false), // restricted and editable
+            (0x0004, false),
+            (0x0008, false),
+            (0x0200, true),  // bitmap embedding only
+            (0x0204, true),  // preview & print, bitmap only
+            (0x0100, false), // no subsetting: not a refusal
+        ] {
+            let data = with_fs_type(fs_type);
+            let tables = SfntTables::parse(&data).expect("a face");
+            let verdict = check_embedding_permitted(&tables, false);
+            assert_eq!(verdict.is_err(), refused, "fsType {fs_type:#06x}");
+            assert!(
+                check_embedding_permitted(&tables, true).is_ok(),
+                "fsType {fs_type:#06x} with a separate licence"
+            );
+        }
     }
 }

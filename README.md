@@ -257,7 +257,7 @@ from oxoffice.xlsx import Formula
 
 ws.set_value("D2", 12)                          # the shared formulas of column F stay valid
 ws.set_value("I2", datetime.date(2026, 1, 5))   # yyyy-mm-dd in a cell shown as General
-ws.set_column_width("I", 12)                    # Excel shows ##### in a default-width column
+ws.set_column_width("I", 12)                    # a date widens its column by itself; an explicit width is kept
 ws.set_formula("H2", "XLOOKUP(A2,A3:A37,F3:F37)")   # stored with _xlfn., as Excel stores it
 ws.write("A40", [["Total", None, None, Formula("SUM(D2:D37)")]])
 ws.set_formula("J2", "SORT(D2:D37)", spill=True)      # over J2:J37, its result, in Excel and Google Sheets

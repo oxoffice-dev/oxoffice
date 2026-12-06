@@ -3,7 +3,7 @@
 use super::*;
 
 use oxoffice_layout::font_embedding::{
-    MAX_EMBEDDED_FACE_BYTES, SfntTables, check_embedding_license,
+    MAX_EMBEDDED_FACE_BYTES, SfntTables, check_embedding_license, check_embedding_permitted,
 };
 
 pub(super) const EMBEDDED_FONT_CONTENT_TYPE: &str = "application/x-fontdata";
@@ -16,6 +16,12 @@ const EOT_FIXED_HEADER_LEN: usize = 80;
 ///
 /// PresentationML has no place for the license, so it is checked when a face
 /// is embedded and is not written to the package.
+///
+/// The authorization is the caller's claim; the font's own `OS/2` `fsType` is
+/// checked too: a face whose licence forbids embedding (Restricted License,
+/// or bitmap embedding only) is refused unless the caller embeds it with
+/// `Presentation::embed_font_overriding_restriction`, which says the caller
+/// holds a separate licence that allows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontEmbeddingLicense {
     pub authorized: bool,
@@ -95,9 +101,31 @@ pub(super) type DecodedEmbeddedFont = (EmbeddedFontFormat, Option<std::sync::Arc
 impl Presentation {
     /// Embeds a single sfnt face after explicit license authorization.
     pub fn embed_font(&mut self, typeface: &str, font: EmbeddedFont) -> Result<()> {
+        self.embed_font_with(typeface, font, false)
+    }
+
+    /// Like `embed_font`, for a caller who holds a separate licence that
+    /// allows a face whose own `OS/2` `fsType` forbids embedding it
+    /// (Restricted License, or bitmap embedding only).
+    pub fn embed_font_overriding_restriction(
+        &mut self,
+        typeface: &str,
+        font: EmbeddedFont,
+    ) -> Result<()> {
+        self.embed_font_with(typeface, font, true)
+    }
+
+    fn embed_font_with(
+        &mut self,
+        typeface: &str,
+        font: EmbeddedFont,
+        overrides_restriction: bool,
+    ) -> Result<()> {
         validate_font_embedding_license(&font.license).map_err(Error::InvalidFontEmbedding)?;
         let mut entry = CT_EmbeddedFontListEntry::new(typeface).map_err(font_model_error)?;
         let sfnt = SfntTables::parse(&font.data).map_err(Error::InvalidFontEmbedding)?;
+        check_embedding_permitted(&sfnt, overrides_restriction)
+            .map_err(Error::InvalidFontEmbedding)?;
         let eot = sfnt
             .embedded_open_type()
             .map_err(Error::InvalidFontEmbedding)?;
