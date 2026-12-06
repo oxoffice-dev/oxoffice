@@ -492,6 +492,7 @@ impl WorksheetMut<'_> {
             .map_err(|error| self.malformed_part(error))?;
         let prefix = index.prefix.clone().unwrap_or_default();
         let element = rule.element(&prefix, &areas, self.workbook.date_system())?;
+        self.workbook.check_element_sheets(&element)?;
         let mut container = self.container(&bytes, &index, &prefix)?;
         let mut replaced = false;
         let mut kept: Vec<Node> = Vec::new();

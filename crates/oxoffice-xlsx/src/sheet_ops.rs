@@ -292,6 +292,49 @@ impl Workbook {
         self.sheets.iter().map(|sheet| sheet.name.clone()).collect()
     }
 
+    /// Refuses a formula (in its stored form) that names a sheet the workbook
+    /// lacks. A `#REF!` written as such is not a name and passes. A sheet
+    /// name with a space or another character that asks for quotes, written
+    /// without them (`Q1 data!A1`), reads as the name after the space: the
+    /// refusal says to quote it.
+    pub(crate) fn check_element_sheets(&self, element: &oxoffice_xlsx_oxml::Element) -> Result<()> {
+        for child in element.elements() {
+            if child.tag.is("formula") || child.tag.is("formula1") || child.tag.is("formula2") {
+                self.check_formula_sheets(&child.text())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_formula_sheets(&self, stored: &str) -> Result<()> {
+        for name in oxoffice_xlsx_formula::sheet_names(stored) {
+            if self.sheet(&name).is_some() {
+                continue;
+            }
+            let lower = name.to_lowercase();
+            let quoted = self.sheets.iter().find(|sheet| {
+                let sheet = sheet.name.to_lowercase();
+                sheet.len() > lower.len()
+                    && sheet.ends_with(&lower)
+                    && sheet[..sheet.len() - lower.len()].ends_with(' ')
+            });
+            let way_out = match quoted {
+                Some(sheet) => format!(
+                    "a sheet name with a space is written between quotes: {}",
+                    oxoffice_xlsx_formula::quote_sheet_name(&sheet.name)
+                ),
+                None => format!(
+                    "the sheets are {}; add the sheet first, or write #REF! for a broken reference",
+                    self.sheet_names().join(", ")
+                ),
+            };
+            return Err(Error::InvalidArgument(format!(
+                "`{stored}` names the sheet {name:?}, which the workbook lacks: {way_out}"
+            )));
+        }
+        Ok(())
+    }
+
     /// The bytes of a part as a plan leaves them: as the plan wrote them, as a
     /// sheet's staged edits make them, or as the package holds them.
     pub(crate) fn current_bytes<'a>(&'a self, plan: &'a Plan, part: &str) -> Result<Cow<'a, [u8]>> {

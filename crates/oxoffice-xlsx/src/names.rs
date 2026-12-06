@@ -235,6 +235,7 @@ impl Workbook {
                 "`{refers_to}` is not a formula Excel reads as written: {error}"
             ))
         })?;
+        self.check_formula_sheets(&stored)?;
         if stored.is_empty() {
             return Err(Error::InvalidArgument(
                 "a name must refer to something: a reference, a constant or a formula".to_owned(),

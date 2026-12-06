@@ -756,8 +756,9 @@ impl PyWorkbook {
     /// Whether the cached values of formulas may be out of date: the file asks for a recalculation on open,
     /// or an edit since the workbook was opened changed a workbook that holds a formula.
     ///
-    /// A saved file that holds a formula whose function is not computed (see ``recalculate().skipped``) asks for a
-    /// calculation when it is opened again.
+    /// In automatic mode an edit that was calculated leaves it false again, for a new workbook as for an opened one;
+    /// a formula the evaluator cannot compute keeps it true. A saved file that holds a formula whose function is not
+    /// computed (see ``recalculate().skipped``) asks for a calculation when it is opened again.
     #[getter]
     fn recalculation_needed(&self) -> bool {
         self.inner.recalculation_needed()
@@ -766,7 +767,8 @@ impl PyWorkbook {
     /// When the formulas are calculated: after each edit call (``"automatic"``) or when ``recalculate()`` is called.
     ///
     /// A new workbook is ``"automatic"``, an opened one keeps the mode its file has. Setting ``"automatic"``
-    /// calculates what manual edits changed.
+    /// calculates what manual edits changed. The mode is saved with the workbook, a new one as an opened one: a
+    /// workbook set to ``"manual"`` reopens manual.
     #[getter]
     fn calculation(&self) -> &'static str {
         match self.inner.calculation() {
@@ -2189,6 +2191,9 @@ impl PyWorksheet {
     /// Writes a CSV from the cell ``at``: ``source`` is a ``str`` (the CSV text itself), ``bytes`` (its UTF-8) or a
     /// ``pathlib.Path`` (the file that holds it).
     ///
+    /// A file is a ``pathlib.Path``: a one-line ``str`` that names an existing file raises ``ValueError`` asking for
+    /// the ``Path``, so that a path is never written as a cell.
+    ///
     /// The rectangle it covers is written, an empty field clearing its cell. With ``infer``, a field is a number
     /// (digits with an optional ``-``, fraction and exponent: no ``+``, no bare ``.5``, no leading zero, at most 15
     /// significant digits), ``true`` / ``false`` in any case, a date ``YYYY-MM-DD`` with a time or not, else a str (a
@@ -2206,7 +2211,14 @@ impl PyWorksheet {
             None => "A1".to_owned(),
         };
         let bytes: Vec<u8> = if let Ok(text) = source.cast::<pyo3::types::PyString>() {
-            text.to_str()?.as_bytes().to_vec()
+            let text = text.to_str()?;
+            if !text.contains(['\n', '\r']) && std::path::Path::new(text).is_file() {
+                return Err(PyValueError::new_err(format!(
+                    "{text:?} is the name of a file, and a str is read as the CSV text itself: \
+                     pass pathlib.Path({text:?}) to read the file"
+                )));
+            }
+            text.as_bytes().to_vec()
         } else if let Ok(bytes) = source.cast::<PyBytes>() {
             bytes.as_bytes().to_vec()
         } else if let Ok(path) = source.extract::<PathBuf>() {

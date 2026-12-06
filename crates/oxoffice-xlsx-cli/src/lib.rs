@@ -39,10 +39,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// Opens a workbook, with the password of `OXOFFICE_PASSWORD` when the file
 /// is password-protected.
 pub(crate) fn open_workbook<P: AsRef<Path>>(path: P) -> Result<Workbook> {
-    match oxoffice_cli_support::input_password(path.as_ref())? {
-        Some(password) => Ok(Workbook::open_encrypted(path, &password)?),
-        None => Ok(Workbook::open(path)?),
-    }
+    let mut workbook = match oxoffice_cli_support::input_password(path.as_ref())? {
+        Some(password) => Workbook::open_encrypted(path, &password)?,
+        None => Workbook::open(path)?,
+    };
+    // A command calculates what it edits; the file keeps its own mode.
+    workbook.set_session_calculation(Calculation::Automatic)?;
+    Ok(workbook)
 }
 
 /// Saves `workbook` to `path`, password-protected when `--encrypt` is given.
@@ -1717,10 +1720,10 @@ fn edit_workbook(file: &Path, map: &Path, output: &Output) -> Result<()> {
         edit::parse(&std::fs::read_to_string(map).map_err(oxoffice_cli_support::io_at(map))?)?;
     let mut workbook = crate::open_workbook(file)?;
     // The map is one call: the formulas are calculated once, at its end.
-    workbook.set_calculation(Calculation::Manual)?;
+    workbook.set_session_calculation(Calculation::Manual)?;
     edit::apply(&mut workbook, &edits)?;
     if !output.no_calc {
-        workbook.set_calculation(Calculation::Automatic)?;
+        workbook.set_session_calculation(Calculation::Automatic)?;
     }
     output.save(&mut workbook, "edit", json!({"edits": edits.len()}))
 }
@@ -1757,7 +1760,7 @@ fn set(
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let mut workbook = crate::open_workbook(file)?;
     if output.no_calc {
-        workbook.set_calculation(Calculation::Manual)?;
+        workbook.set_session_calculation(Calculation::Manual)?;
     }
     let (position, reference) = sheet_position(&workbook, cell, spec)?;
     let mut sheet = workbook
@@ -1788,7 +1791,7 @@ fn import_csv(
     let text = std::fs::read(csv).map_err(oxoffice_cli_support::io_at(csv))?;
     let mut workbook = crate::open_workbook(file)?;
     if output.no_calc {
-        workbook.set_calculation(Calculation::Manual)?;
+        workbook.set_session_calculation(Calculation::Manual)?;
     }
     let (position, reference) = sheet_position(&workbook, at, spec)?;
     let mut sheet = workbook

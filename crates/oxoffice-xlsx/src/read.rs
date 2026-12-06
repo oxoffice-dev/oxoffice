@@ -86,9 +86,13 @@ impl Workbook {
     /// workbook that holds a formula (which then asks for the calculation).
     /// A file oxoffice saved after calculating every formula still asks
     /// Excel to calculate, yet its values are fresh: it carries a mark
-    /// ([`WorkbookXml::values_marked_current`]) and reads as current.
+    /// ([`WorkbookXml::values_marked_current`]) and reads as current. In
+    /// automatic mode an edit that was calculated leaves it false again, in a
+    /// new workbook as in an opened one; a formula the evaluator cannot
+    /// compute keeps it true.
     pub fn recalculation_needed(&self) -> bool {
-        self.calc.pending || asks_to_calculate(&self.workbook)
+        self.calc.pending
+            || (asks_to_calculate(&self.workbook) && !self.every_formula_calculated())
     }
 
     /// The part the first workbook relationship of `rel_type` names.

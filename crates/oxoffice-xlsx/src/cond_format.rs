@@ -1252,7 +1252,7 @@ impl WorksheetMut<'_> {
         let priority = priority + 1;
         // Everything that can refuse is built before the styles part changes.
         let anchor = areas.anchor().to_string();
-        rule_element(
+        let probe = rule_element(
             &prefix,
             &rule,
             &anchor,
@@ -1260,6 +1260,7 @@ impl WorksheetMut<'_> {
             priority,
             options.stop_if_true,
         )?;
+        self.workbook.check_element_sheets(&probe)?;
         let dxf = if colours || style == StylePatch::default() {
             None
         } else {

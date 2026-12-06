@@ -274,6 +274,23 @@ impl WorkbookXml {
         self.set_calc_pr(element);
     }
 
+    /// Writes `calcPr calcMode="manual"` (the calculation runs when asked), or
+    /// takes the manual mode off (`auto`, the default). Nothing changes when
+    /// the workbook is as asked already.
+    pub fn set_manual_calculation(&mut self, manual: bool) {
+        if self.calc_pr().is_some_and(|calc| calc.calc_mode() == "manual") == manual {
+            return;
+        }
+        let mut element = match self.part.single("calcPr") {
+            Some(element) => element.clone(),
+            None => Element::new(&qualified(self.part.prefix(), "calcPr")),
+        };
+        element
+            .tag
+            .set("calcMode", if manual { Some("manual") } else { None });
+        self.set_calc_pr(element);
+    }
+
     /// Whether the workbook carries oxoffice's mark that every formula was
     /// calculated before the last save (an `ext` of `extLst` Excel ignores):
     /// its cached values are fresh although the file asks Excel to

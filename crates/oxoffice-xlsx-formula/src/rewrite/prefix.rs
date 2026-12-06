@@ -180,3 +180,27 @@ pub fn sheet_spans(formula: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+/// The sheets of this workbook a formula names, with their prefix as written
+/// (`Sheet1!A1`, `'Q1 data'!B2`, `Jan:Dec!B2`, `Budget!Totals`): each name
+/// once per use, a 3D span giving both ends. A sheet of another workbook
+/// (`[1]Sheet1!A1`) and a removed one (`#REF!A1`) are not named. A formula
+/// that cannot be read names none.
+pub fn sheet_names(formula: &str) -> Vec<String> {
+    let Ok(tokens) = tokenize(formula) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for token in tokens
+        .iter()
+        .filter(|token| matches!(token.kind, TokenKind::Reference | TokenKind::Name))
+    {
+        if let Some(Prefix::Sheets { first, last, .. }) =
+            parse_prefix(&formula[token.span.clone()])
+        {
+            names.push(first);
+            names.extend(last);
+        }
+    }
+    names
+}

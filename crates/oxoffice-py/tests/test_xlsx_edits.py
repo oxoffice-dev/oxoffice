@@ -232,3 +232,42 @@ def test_an_edit_calculates_what_reads_it_and_recalculate_tells_what_it_could_no
     assert ws.cell("B1").value == 21.0
     with pytest.raises(ValueError, match="automatic"):
         wb.calculation = "sometimes"
+
+
+def test_import_csv_refuses_a_one_line_str_that_names_a_file(tmp_path):
+    path = tmp_path / "data.csv"
+    path.write_text("a,1\n")
+    ws = oxlsx.Workbook().sheets[0]
+    with pytest.raises(ValueError, match="pathlib.Path"):
+        ws.import_csv(str(path))
+    ws.import_csv("data.csv,1")
+    assert ws.cell("A1").value == "data.csv"
+    ws.import_csv(path)
+    assert ws.cell("A1").value == "a"
+
+
+def test_a_formula_naming_a_missing_or_unquoted_sheet_is_refused_where_it_is_set():
+    wb = oxlsx.Workbook()
+    wb.add_sheet("Q1 data")
+    ws = wb.sheets[0]
+    with pytest.raises(ValueError, match="Nope"):
+        ws.set_formula("A1", "SUM(Nope!B2)")
+    with pytest.raises(ValueError, match="'Q1 data'"):
+        ws.set_formula("A1", "Q1 data!A1")
+    ws.set_formula("A1", "'Q1 data'!A1+#REF!")
+    wb.add_sheet("Later")
+    ws.set_formula("A2", "Later!A1")
+
+
+def test_a_new_workbook_is_current_after_a_calculated_edit_and_keeps_manual_mode(tmp_path):
+    wb = oxlsx.Workbook()
+    ws = wb.sheets[0]
+    ws.set_value("A1", 3)
+    ws.set_formula("B1", "A1*2")
+    ws.set_value("A1", 4)
+    assert ws.cell("B1").value == 8.0
+    assert not wb.recalculation_needed and not ws.cell("B1").stale
+    wb.calculation = "manual"
+    path = tmp_path / "manual.xlsx"
+    wb.save(path)
+    assert oxlsx.Workbook(path).calculation == "manual"

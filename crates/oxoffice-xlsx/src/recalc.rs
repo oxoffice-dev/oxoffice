@@ -483,7 +483,9 @@ impl Workbook {
         self.calc.trusts = trust;
     }
 
-    /// How the formulas are calculated: after each edit, or when asked.
+    /// How the formulas are calculated: after each edit, or when asked. The
+    /// mode is saved (`calcPr calcMode`): a new workbook set to manual, like an
+    /// opened one, reopens manual.
     pub fn calculation(&self) -> Calculation {
         self.calc.mode
     }
@@ -491,6 +493,24 @@ impl Workbook {
     /// Sets when the formulas are calculated. Going back to
     /// [`Calculation::Automatic`] calculates what manual edits dirtied.
     pub fn set_calculation(&mut self, mode: Calculation) -> Result<()> {
+        let manual = mode == Calculation::Manual;
+        if self
+            .workbook
+            .calc_pr()
+            .is_some_and(|calc| calc.calc_mode() == "manual")
+            != manual
+        {
+            // The mode goes into the file: it reopens as it was set.
+            self.workbook.set_manual_calculation(manual);
+            self.edited = true;
+        }
+        self.set_session_calculation(mode)
+    }
+
+    /// As [`Workbook::set_calculation`] for this session only: the saved file
+    /// keeps the mode it has. For a command that holds the calculation back
+    /// while it edits, or that was asked not to calculate.
+    pub fn set_session_calculation(&mut self, mode: Calculation) -> Result<()> {
         self.calc.mode = mode;
         if mode == Calculation::Automatic && self.calc.pending {
             self.calculate(false, CalcOptions::default())?;

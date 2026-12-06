@@ -1401,6 +1401,9 @@ impl WorksheetMut<'_> {
         let mut unsized_spills = Vec::new();
         for (at, input) in inputs {
             let (mut content, date_code) = Content::of(at, input, system)?;
+            if let Content::Formula { stored, .. } = &content {
+                self.workbook.check_formula_sheets(stored)?;
+            }
             if date_code.is_some() {
                 dates.push(at);
             }

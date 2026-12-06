@@ -604,8 +604,8 @@ fn values_computed_before_a_save_are_fresh_after_reopening() {
             true,
             false,
         ),
-        // Reopened it is automatic: the sort calculates first.
-        ("manual, not calculated", write("A#*2", true), true, true),
+        // Reopened it is manual: the sort does not calculate, and is refused.
+        ("manual, not calculated", write("A#*2", true), true, false),
     ] {
         assert_eq!(sorted_by_formula(&saved).1, sorts, "{case}");
         let reread = Workbook::from_bytes(&saved).unwrap();
@@ -750,4 +750,66 @@ fn a_save_that_changes_no_value_keeps_the_values_fresh() {
         let reread = Workbook::from_bytes(&saved).unwrap();
         assert_eq!(reread.recalculation_needed(), needed, "{case}");
     }
+}
+
+#[test]
+fn a_new_workbook_is_not_left_asking_for_a_calculation_after_a_calculated_edit() {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    sheet.set_value("A1", 3.0).unwrap();
+    sheet
+        .set_formula("B1", "=A1*2", Default::default())
+        .unwrap();
+    sheet.set_value("A1", 4.0).unwrap();
+    let cell = workbook.sheet("Sheet1").unwrap().cell("B1").unwrap();
+    assert_eq!((cell.value, cell.stale), (Value::Number(8.0), false));
+    assert!(!workbook.recalculation_needed());
+}
+
+#[test]
+fn a_new_workbook_set_to_manual_reopens_manual() {
+    let mut workbook = Workbook::new();
+    workbook.set_calculation(Calculation::Manual).unwrap();
+    let reopened = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.calculation(), Calculation::Manual);
+    let mut back = reopened;
+    back.set_calculation(Calculation::Automatic).unwrap();
+    let again = Workbook::from_bytes(&back.to_bytes().unwrap()).unwrap();
+    assert_eq!(again.calculation(), Calculation::Automatic);
+}
+
+#[test]
+fn a_formula_naming_a_sheet_the_workbook_lacks_is_refused_where_it_is_set() {
+    let mut workbook = Workbook::with_sheet_names(&["Sheet1", "Q1 data"]).unwrap();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    let missing = sheet
+        .set_formula("A1", "=SUM(Nope!B2)", Default::default())
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("Nope"), "{missing}");
+    let unquoted = sheet
+        .set_formula("A1", "=Q1 data!A1", Default::default())
+        .unwrap_err()
+        .to_string();
+    assert!(unquoted.contains("'Q1 data'"), "{unquoted}");
+    assert!(
+        workbook
+            .define_name(
+                "Gone",
+                "Nope!$A$1",
+                oxoffice_xlsx::NameScope::Workbook,
+                Default::default()
+            )
+            .is_err()
+    );
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    sheet
+        .set_formula("A1", "='Q1 data'!A1+#REF!", Default::default())
+        .unwrap();
+    workbook.add_sheet("Later").unwrap();
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_formula("A2", "=Later!A1", Default::default())
+        .unwrap();
 }
