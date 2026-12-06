@@ -115,7 +115,7 @@ impl<'a> XmlTree<'a> {
             );
         }
         let mut selected_moves = SelectedMoves::default();
-        for (group_parts, group_marks, group_held) in groups.into_values() {
+        for (group, (group_parts, group_marks, group_held)) in groups.into_values().enumerate() {
             let mut selected = group_parts.iter().any(|&part| {
                 self.elements[part]
                     .revision
@@ -128,7 +128,11 @@ impl<'a> XmlTree<'a> {
             if selected {
                 selected_moves.parts.extend(group_parts);
                 selected_moves.marks.extend(group_marks);
-                selected_moves.held_ends.extend(group_held);
+                selected_moves.held_ends.extend(
+                    group_held
+                        .into_iter()
+                        .map(|(paragraph, kind)| (paragraph, (kind, group))),
+                );
             }
         }
         Ok(selected_moves)

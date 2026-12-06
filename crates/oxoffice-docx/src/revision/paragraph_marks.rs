@@ -60,9 +60,7 @@ impl<'a> XmlTree<'a> {
     /// its mark goes with a move this resolution removes: a range of the
     /// move holds that mark, and Word removes it with the move's content
     /// (the trailing-moves oracle, "move to 'Bravo¶'"). When the paragraph
-    /// keeps nothing, it goes, and the paragraph before ends the body; a
-    /// last mark carrying an insertion or deletion of its own stays (rule A
-    /// of the 2026-11-26 spec).
+    /// keeps nothing, it goes, and the paragraph before ends the body.
     pub(super) fn last_mark_goes_with_move(
         &self,
         parent: &XmlElement,
@@ -77,7 +75,24 @@ impl<'a> XmlTree<'a> {
             && state
                 .move_held_ends
                 .get(&parent.children[position])
-                .is_some_and(|kind| removes_content(state.resolution, *kind))
+                .is_some_and(|(kind, _)| removes_content(state.resolution, *kind))
+    }
+
+    /// Whether every paragraph of `chain` lies, its mark included, in a
+    /// range of the move whose range holds the last one's mark. A chain
+    /// that starts at a mark another change removes (an empty paragraph
+    /// inserted before the moves) merges into the body's last paragraph,
+    /// which keeps its mark: rejecting every change then gives back an
+    /// original that ended with an empty paragraph.
+    pub(super) fn chain_within_move(&self, chain: &[usize], state: &RenderState<'_>) -> bool {
+        let group = chain
+            .last()
+            .and_then(|last| state.move_held_ends.get(last))
+            .map(|(_, group)| *group);
+        group.is_some()
+            && chain.iter().all(|paragraph| {
+                state.move_held_ends.get(paragraph).map(|(_, other)| *other) == group
+            })
     }
 
     /// Whether the paragraphs from child `position` of `parent` to the end

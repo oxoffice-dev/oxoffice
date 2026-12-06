@@ -273,10 +273,10 @@ struct SelectedMoves {
     /// Their range marks, which go.
     marks: HashSet<usize>,
     /// The paragraphs whose end, their mark, one of their ranges holds,
-    /// with that range's kind: a mark with no marker of its own, such as
-    /// the body's last one, goes with the move as Word removes it (see
-    /// `last_mark_goes_with_move`).
-    held_ends: HashMap<usize, RevisionKind>,
+    /// with that range's kind and the move's index among them: the body's
+    /// last mark, which carries no marker, goes with the move as Word
+    /// removes it (see `last_mark_goes_with_move`).
+    held_ends: HashMap<usize, (RevisionKind, usize)>,
 }
 
 struct RenderState<'a> {
@@ -304,7 +304,7 @@ struct RenderState<'a> {
     move_marks: HashSet<usize>,
     /// The paragraphs whose mark a selected move's range holds, with that
     /// range's kind (see [`SelectedMoves`]).
-    move_held_ends: HashMap<usize, RevisionKind>,
+    move_held_ends: HashMap<usize, (RevisionKind, usize)>,
     /// The comments whose every reference the resolution removes: they go,
     /// their range marks with them, wherever those stand (W9).
     going_comments: HashSet<String>,
