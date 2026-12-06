@@ -38,8 +38,9 @@ fn undecodable_png() -> Vec<u8> {
     bytes
 }
 
-/// A real 8200 x 8200 colour JPEG (67 Mpx, over the 64 Mpx full-decode
-/// limit), flat black so that it encodes quickly.
+/// A real 8200 x 8200 grayscale JPEG (67 Mpx, over the 64 Mpx full-decode
+/// limit), flat black, one channel, so that it encodes quickly
+/// (colour and sampling are covered by the oxoffice-pdf unit tests).
 fn large_jpeg() -> Vec<u8> {
     let mut bytes = Vec::new();
     jpeg_encoder::Encoder::new(&mut bytes, 90)
@@ -52,7 +53,7 @@ struct FlatBlack(u16);
 
 impl jpeg_encoder::ImageBuffer for FlatBlack {
     fn get_jpeg_color_type(&self) -> jpeg_encoder::JpegColorType {
-        jpeg_encoder::JpegColorType::Ycbcr
+        jpeg_encoder::JpegColorType::Luma
     }
     fn width(&self) -> u16 {
         self.0
@@ -63,23 +64,23 @@ impl jpeg_encoder::ImageBuffer for FlatBlack {
     fn fill_buffers(&self, _y: u16, buffers: &mut [Vec<u8>; 4]) {
         let width = usize::from(self.0);
         buffers[0].extend(std::iter::repeat_n(0, width));
-        buffers[1].extend(std::iter::repeat_n(128, width));
-        buffers[2].extend(std::iter::repeat_n(128, width));
     }
 }
 
-/// A real 8 x 8 JPEG whose frame header claims 65535 x 65535: even at 1/8
-/// scale the decode would hold more than the ceiling.
+/// A real 8 x 8 progressive JPEG whose frame header claims 30000 x 30000: its
+/// DCT coefficients alone would take 5 GB, over the strip decode's ceiling.
 fn beyond_the_ceiling_jpeg() -> Vec<u8> {
     let mut bytes = Vec::new();
-    jpeg_encoder::Encoder::new(&mut bytes, 80)
+    let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, 80);
+    encoder.set_progressive(true);
+    encoder
         .encode(&[128; 8 * 8 * 3], 8, 8, jpeg_encoder::ColorType::Rgb)
         .unwrap();
     let sof = bytes
         .windows(2)
-        .position(|pair| pair == [0xFF, 0xC0])
+        .position(|pair| pair == [0xFF, 0xC2])
         .unwrap();
-    bytes[sof + 5..sof + 9].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    bytes[sof + 5..sof + 9].copy_from_slice(&[0x75, 0x30, 0x75, 0x30]);
     bytes
 }
 
@@ -263,28 +264,16 @@ fn a_jpeg_over_64_megapixels_is_drawn_and_one_too_large_to_decode_is_left_out() 
         command.arg(&out).args(extra);
         (command.output().unwrap(), out)
     };
-    // 8200 x 8200 (67 Mpx) is drawn in a docx, a pptx and an xlsx: no note,
-    // strict passes, the black shows.
-    let jpeg = large_jpeg();
-    std::thread::scope(|scope| {
-        for (family, input) in [
-            ("docx", docx_with("large.docx", &jpeg)),
-            ("pptx", pptx_with("large.pptx", &jpeg)),
-            ("xlsx", xlsx_with("large.xlsx", &jpeg)),
-        ] {
-            let (png, left_out) = (&png, &left_out);
-            scope.spawn(move || {
-                let name = format!("large-{family}.png");
-                let (strict, out) = png(family, &input, &name, &["--strict"]);
-                assert_eq!(strict.status.code(), Some(0), "{family}: {strict:?}");
-                assert!(left_out(&strict).is_empty(), "{family}: {strict:?}");
-                let dark = image_bytes(&out).dark_pixels;
-                assert!(dark > 1000, "{family}: not drawn: {dark} dark pixels");
-            });
-        }
-    });
-    // A JPEG claiming 65535 x 65535 cannot be held even at 1/8 scale: a note,
-    // and --strict exits 3 after writing. A PDF carries it as it is.
+    // 8200 x 8200 (67 Mpx) is drawn: no note, strict passes, the black shows.
+    // The same render path serves pptx and xlsx (unit-tested in oxoffice-pdf).
+    let input = docx_with("large.docx", &large_jpeg());
+    let (strict, out) = png("docx", &input, "large.png", &["--strict"]);
+    assert_eq!(strict.status.code(), Some(0), "{strict:?}");
+    assert!(left_out(&strict).is_empty(), "{strict:?}");
+    let dark = image_bytes(&out).dark_pixels;
+    assert!(dark > 1000, "not drawn: {dark} dark pixels");
+    // A progressive JPEG whose coefficients pass the ceiling: a note, and
+    // --strict exits 3 after writing. A PDF carries it as it is.
     let input = docx_with("huge.docx", &beyond_the_ceiling_jpeg());
     let (plain, _) = png("docx", &input, "huge.png", &[]);
     assert_eq!(plain.status.code(), Some(0), "{plain:?}");

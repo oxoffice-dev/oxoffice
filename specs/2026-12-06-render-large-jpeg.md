@@ -8,39 +8,52 @@ scope: render, docx, pptx, xlsx
 
 ## Context
 
-Issue #918. The raster render decodes a JPEG with zune-jpeg, which has no
-scaled or strip decode: it holds the whole image at three bytes a pixel. Since
-#914 a JPEG over 64 Mpx (192 MiB) was left out of a PNG, JPEG or TIFF render
-with a note and three limitations (docx, pptx, xlsx); a PDF carries the JPEG
-untouched. zune-jpeg 0.5.15 offers no reduced decode (checked in its source:
-`decode`, `decode_into`, headers, no scale, no row callback).
+Issue #918. The raster render decoded a JPEG whole (three bytes a pixel), so
+since #914 a JPEG over 64 Mpx (192 MiB) was left out of a PNG, JPEG or TIFF
+render with a note and three limitations (docx, pptx, xlsx); a PDF carries the
+JPEG untouched. zune-jpeg 0.5.15 offers no row or strip decode. zune-jpeg
+0.5.16-rc3 adds raw output one iMCU row at a time
+(`JpegDecoder::raw_output()`, `RawDecodeSession::decode_next_imcu_row`).
 
 ## Decision
 
-- Above 64 Mpx only, decode with `jpeg-decoder` (`=0.3.2`, MIT OR Apache-2.0,
-  no dependencies with `default-features = false`, so no rayon and nothing to
-  change for wasm), which scales the IDCT to 1/2, 1/4 or 1/8 while decoding.
-  The main decoder is unchanged: renders of a JPEG up to 64 Mpx are identical
-  to before.
-- Scale: the most reduced one that still gives at least the displayed pixels
-  (render dpi x displayed size) on both axes, then the existing averaging
-  (`downsample_rgb`) brings it to the displayed size.
-- Hard ceilings, all in `image.rs`: the scaled image's RGB bytes at most
-  64 MiB (`MAX_JPEG_SCALED_BYTES`; the scale is made more reduced to fit,
-  1/8 of a 65535 x 65535 JPEG is the first that does not); a progressive JPEG
-  keeps every DCT coefficient while decoding, so its estimated coefficients
-  (2 bytes a sample, no chroma subsampling assumed) at most 512 MiB
-  (`MAX_JPEG_PROGRESSIVE_BYTES`, about 89 Mpx in colour).
-- Above a ceiling, or for a four-channel (CMYK) JPEG, the picture is left out
-  with the existing note; the three limitations are removed. A PDF still
-  carries it.
+- One decoder: zune-jpeg, moved to 0.5.16-rc3 (the user's decision; a second
+  decoder, `jpeg-decoder` with scaled IDCT, was tried and dropped). The main
+  decoder moves with it: every JPEG render stays pixel-identical (checked by
+  the render baselines and the picture tests).
+- Up to 64 Mpx nothing changes. Above it (`MAX_JPEG_PIXELS`) the JPEG is read
+  strip by strip: each iMCU row is upsampled (nearest), converted to RGB as
+  zune-jpeg's own full decode does (YCbCr per JFIF in its fixed-point
+  constants, grayscale, RGB, CMYK and YCCK per the Adobe APP14 transform, as
+  `blinn(c, k)`), and added to the box average of the output grid
+  (`RgbAverager`, shared with the PNG path). Memory is the output grid plus one
+  strip, with no scale ceiling: CMYK and YCCK are drawn too.
+- A progressive or multi-scan JPEG keeps every DCT coefficient (two bytes a
+  sample, the exact plane sizes from the decoder's layout) before its first
+  row. Ceiling `MAX_JPEG_COEFFICIENT_BYTES` = 512 MiB (about 170 Mpx in 4:2:0
+  colour); above it the picture is left out with the existing note. A DNL
+  image (height set after the scan) is refused by the raw output and also
+  left out. A PDF still carries all of these.
+- Fidelity: against zune-jpeg's full decode averaged the same way the strip
+  path is exact without chroma subsampling and within 1 level on smooth
+  4:2:0 and 4:2:2 content. Chroma is replicated, not triangle-filtered as the
+  full decode does, so a hard colour edge that falls inside an averaging cell
+  can differ by about 10 levels in that cell.
+- Version pin: resvg asks for `zune-jpeg ^0.5.9`, which a pre-release never
+  satisfies, and two zune-jpeg versions cannot share the 0.5 range. The
+  workspace therefore patches `zune-jpeg` to `vendor/zune-jpeg`, the rc3
+  source unchanged but for its version, written 0.5.16, and pins `=0.5.16`.
+  Drop the patch and the folder when 0.5.16 is published. Until then the
+  published oxoffice-pdf and oxoffice-pptx cannot depend on it from the
+  registry: publishing waits for the release (or a resvg that accepts it).
 
 ## Plan
 
-One PR: `plan_scaled_jpeg` and `decode_scaled_jpeg`, the raster path, the
-note, tests (scale choice and ceilings as unit tests, a drawn pixel through a
-lowered limit, an 8200 x 8200 JPEG drawn by docx, pptx and xlsx, one beyond the
-ceiling left out), ARCHITECTURE.md, the limitations removed.
+One PR: `jpeg_strip.rs`, the raster path, the note, tests (strip against full
+decode in 4:2:0, 4:2:2, 4:4:4, grayscale, CMYK, YCCK, baseline and
+progressive; a drawn pixel through a lowered limit; the coefficient ceiling;
+one real 8200 x 8200 JPEG through the docx CLI; one over the ceiling left out),
+ARCHITECTURE.md, the limitations removed.
 
 ## Links
 

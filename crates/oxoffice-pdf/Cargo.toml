@@ -26,7 +26,6 @@ miniz_oxide = { workspace = true }
 tiny-skia = { workspace = true }
 png = { workspace = true }
 zune-jpeg = { workspace = true }
-jpeg-decoder = { workspace = true }
 jpeg-encoder = { workspace = true }
 tiff = { workspace = true }
 

@@ -240,11 +240,10 @@ a pixel) is decoded row by row and averaged down to the size it is shown at
 (300 dpi in a PDF, the render resolution in a PNG), so memory stays bounded.
 Interlaced and 16-bit or low-depth PNGs are read the same way. A JPEG in a
 PDF is passed through undecoded; in a PNG render a JPEG over 64 megapixels is
-decoded at a reduced scale (the IDCT at 1/2, 1/4 or 1/8, by `jpeg-decoder`,
-the smallest scale that still covers the displayed size) so only the scaled
-image is held, 64 MiB at most; a JPEG that even 1/8 cannot fit, a four-channel
-one, or a progressive one whose coefficients would pass 512 MiB is left out
-with a note (see `specs/2026-12-06-render-large-jpeg.md`). Whatever the
+read strip by strip (zune-jpeg raw iMCU rows, converted to RGB and averaged
+into the displayed size as it goes), so only the output and one strip are held;
+a progressive JPEG whose coefficients would pass 512 MiB, or a DNL one, is left
+out with a note (see `specs/2026-12-06-render-large-jpeg.md`). Whatever the
 render cannot draw is a note carrying `Diagnostic::LEFT_OUT` with the slide or
 page and the picture (see [TESTING.md](TESTING.md)). An SVG picture is
 written as PowerPoint and Word write it: `a:blip r:embed` is a PNG drawn by

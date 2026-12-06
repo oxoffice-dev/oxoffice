@@ -1372,7 +1372,7 @@ fn decode_jpeg_pixmap(
         width,
         height,
         target,
-        crate::image::JpegLimits::DEFAULT,
+        crate::jpeg_strip::JpegLimits::DEFAULT,
     )
 }
 
@@ -1381,7 +1381,7 @@ fn decode_jpeg_pixmap_with(
     width: u32,
     height: u32,
     target: crate::image::ImageTarget,
-    limits: crate::image::JpegLimits,
+    limits: crate::jpeg_strip::JpegLimits,
 ) -> Option<Pixmap> {
     let (source_width, source_height) = (width as usize, height as usize);
     if source_width * source_height * 4 <= crate::image::MAX_DECODED_BYTES
@@ -1397,25 +1397,31 @@ fn decode_jpeg_pixmap_with(
         let size = tiny_skia::IntSize::from_wh(width, height)?;
         return Pixmap::from_vec(rgba, size);
     }
-    // Too large for four bytes a pixel: decoded as RGB (three) and averaged
-    // down to the size it is shown at, or, over the full-decode limit, decoded
-    // at a reduced scale (the IDCT at 1/2, 1/4 or 1/8) so that only the
-    // scaled image is ever held.
-    let rgb_size = if (source_width as u64) * (source_height as u64) > limits.full_pixels {
-        let plan = crate::image::plan_scaled_jpeg_bytes(data, target, limits)?;
-        let rgb = crate::image::decode_scaled_jpeg(data, plan)?;
-        (rgb, plan.width as usize, plan.height as usize)
-    } else {
-        let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
-        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
-        let rgb = decoder.decode().ok()?;
-        let (decoded_width, decoded_height) = decoder.dimensions()?;
-        if decoded_width != source_width || decoded_height != source_height {
-            return None;
+    // Over the full-decode limit: decoded strip by strip and averaged down to
+    // the size it is shown at while it is read, so only the output grid and
+    // one strip are ever held.
+    if (source_width as u64) * (source_height as u64) > limits.full_pixels {
+        let (small, grid_width, grid_height) = crate::jpeg_strip::decode_to_grid(
+            data,
+            (target.width_px as usize, target.height_px as usize),
+            limits,
+        )?;
+        let mut rgba = Vec::with_capacity(small.len() / 3 * 4);
+        for pixel in small.chunks_exact(3) {
+            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
         }
-        (rgb, source_width, source_height)
-    };
-    let (rgb, source_width, source_height) = rgb_size;
+        let size = tiny_skia::IntSize::from_wh(grid_width as u32, grid_height as u32)?;
+        return Pixmap::from_vec(rgba, size);
+    }
+    // Too large for four bytes a pixel: decoded as RGB (three) and averaged
+    // down to the size it is shown at.
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    let rgb = decoder.decode().ok()?;
+    let (decoded_width, decoded_height) = decoder.dimensions()?;
+    if decoded_width != source_width || decoded_height != source_height {
+        return None;
+    }
     let target_width = (target.width_px as usize).clamp(1, source_width);
     let target_height = (target.height_px as usize).clamp(1, source_height);
     let small = crate::image::downsample_rgb(
@@ -1435,25 +1441,40 @@ fn decode_jpeg_pixmap_with(
 #[cfg(test)]
 mod image_budget_tests {
     use super::*;
-    use crate::image::{ImageTarget, JpegLimits, ScaledJpeg, plan_scaled_jpeg};
+    use crate::image::ImageTarget;
+    use crate::jpeg_strip::{JpegLimits, can_decode_in_strips, decode_to_grid};
+    use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
-    /// A flat-colour JPEG, left half red and right half blue.
-    fn two_colour_jpeg(side: usize, progressive: bool) -> Vec<u8> {
-        let mut rgb = Vec::with_capacity(side * side * 3);
-        for _ in 0..side {
+    /// Smooth gradients in every channel, so that luma and chroma both vary.
+    fn picture(side: usize, channels: usize) -> Vec<u8> {
+        let mut pixels = Vec::with_capacity(side * side * channels);
+        for y in 0..side {
             for x in 0..side {
-                rgb.extend(if x < side / 2 {
-                    [255, 0, 0]
-                } else {
-                    [0, 0, 255]
-                });
+                let v = (y * 255 / side) as u8;
+                let u = (x * 255 / side) as u8;
+                let rgb = [u, v, 255 - u];
+                match channels {
+                    1 => pixels.push(v / 2 + (x * 100 / side) as u8),
+                    3 => pixels.extend(rgb),
+                    _ => pixels.extend([rgb[0], rgb[1], rgb[2], (x * 255 / side) as u8 / 2]),
+                }
             }
         }
+        pixels
+    }
+
+    fn jpeg(side: usize, color: ColorType, sampling: SamplingFactor, progressive: bool) -> Vec<u8> {
+        let channels = match color {
+            ColorType::Luma => 1,
+            ColorType::Cmyk | ColorType::CmykAsYcck => 4,
+            _ => 3,
+        };
         let mut data = Vec::new();
-        let mut encoder = jpeg_encoder::Encoder::new(&mut data, 95);
+        let mut encoder = Encoder::new(&mut data, 95);
+        encoder.set_sampling_factor(sampling);
         encoder.set_progressive(progressive);
         encoder
-            .encode(&rgb, side as u16, side as u16, jpeg_encoder::ColorType::Rgb)
+            .encode(&picture(side, channels), side as u16, side as u16, color)
             .unwrap();
         data
     }
@@ -1465,73 +1486,89 @@ mod image_budget_tests {
         }
     }
 
+    /// The limit lowered so that a 64 x 64 JPEG takes the strip path.
+    const SMALL: JpegLimits = JpegLimits {
+        full_pixels: 1000,
+        coefficient_bytes: JpegLimits::DEFAULT.coefficient_bytes,
+    };
+
     #[test]
-    fn a_jpeg_over_the_full_decode_limit_is_drawn_from_a_reduced_decode() {
-        // The limit is lowered so that a 64 x 64 JPEG takes the large path.
-        let limits = JpegLimits {
-            full_pixels: 1000,
-            ..JpegLimits::DEFAULT
-        };
-        for progressive in [false, true] {
-            let data = two_colour_jpeg(64, progressive);
-            let pixmap = decode_jpeg_pixmap_with(&data, 64, 64, target(8), limits).unwrap();
-            assert_eq!((pixmap.width(), pixmap.height()), (8, 8));
-            let at = |x: u32, y: u32| {
-                let pixel = pixmap.pixel(x, y).unwrap();
-                [pixel.red(), pixel.green(), pixel.blue()]
-            };
-            let (left, right) = (at(1, 4), at(6, 4));
-            assert!(left[0] > 235 && left[1] < 20 && left[2] < 20, "{left:?}");
-            assert!(
-                right[2] > 235 && right[0] < 20 && right[1] < 20,
-                "{right:?}"
-            );
+    fn the_strip_decode_matches_the_full_decode_averaged_the_same_way() {
+        let cases = [
+            ("4:2:0", ColorType::Rgb, SamplingFactor::R_4_2_0),
+            ("4:4:4", ColorType::Rgb, SamplingFactor::R_4_4_4),
+            ("4:2:2", ColorType::Rgb, SamplingFactor::R_4_2_2),
+            ("gray", ColorType::Luma, SamplingFactor::R_4_4_4),
+            ("cmyk", ColorType::Cmyk, SamplingFactor::R_4_4_4),
+            ("ycck", ColorType::CmykAsYcck, SamplingFactor::R_4_2_0),
+        ];
+        for (name, color, sampling) in cases {
+            for progressive in [false, true] {
+                let data = jpeg(64, color, sampling, progressive);
+                let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+                let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&data), options);
+                let full = decoder.decode().unwrap();
+                let (side, to) = (64usize, 8usize);
+                let expected = crate::image::downsample_rgb(&full, (side, side), (to, to));
+                let (got, width, height) = decode_to_grid(&data, (to, to), SMALL).unwrap();
+                assert_eq!((width, height), (to, to), "{name}");
+                let worst = got
+                    .iter()
+                    .zip(&expected)
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap();
+                assert!(
+                    worst <= 2,
+                    "{name} progressive={progressive}: off by {worst}"
+                );
+            }
         }
     }
 
     #[test]
-    fn the_reduced_decode_picks_the_smallest_scale_that_covers_the_displayed_size() {
-        let plan = |size: (u32, u32), target_side: u32| {
-            plan_scaled_jpeg(size, 3, false, target(target_side), JpegLimits::DEFAULT)
+    fn a_jpeg_over_the_full_decode_limit_is_drawn_from_a_strip_decode() {
+        let data = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_2_0, false);
+        let pixmap = decode_jpeg_pixmap_with(&data, 64, 64, target(8), SMALL).unwrap();
+        assert_eq!((pixmap.width(), pixmap.height()), (8, 8));
+        let at = |x: u32, y: u32| {
+            let pixel = pixmap.pixel(x, y).unwrap();
+            [pixel.red(), pixel.green(), pixel.blue()]
         };
-        // 8200 x 8200 shown at 100 px or 1000 px: 1/8 (1025 px) is enough.
-        let eighth = ScaledJpeg {
-            eighths: 1,
-            width: 1025,
-            height: 1025,
-        };
-        assert_eq!(plan((8200, 8200), 100), Some(eighth));
-        assert_eq!(plan((8200, 8200), 1000), Some(eighth));
-        // Shown at 1100 px: 1/4 (2050 px).
-        assert_eq!(plan((8200, 8200), 1100).map(|p| p.eighths), Some(2));
-        // A full-size decode (201 MB) is over the ceiling: 1/2 is the most it holds.
-        assert_eq!(plan((8200, 8200), 8200).map(|p| p.eighths), Some(4));
-        // The decode buffer stays bounded: the chosen size always fits.
-        let chosen = plan((60_000, 20_000), 50_000).unwrap();
-        assert!(u64::from(chosen.width) * u64::from(chosen.height) * 3 <= 64 << 20);
-        assert_eq!(chosen.eighths, 1);
+        // Red grows left to right, blue shrinks, green grows top to bottom.
+        let (left, right, bottom) = (at(0, 0), at(7, 0), at(0, 7));
+        assert!(left[0] < 60 && left[2] > 190 && left[1] < 30, "{left:?}");
+        assert!(right[0] > 190 && right[2] < 60, "{right:?}");
+        assert!(bottom[1] > 190 && bottom[0] < 60, "{bottom:?}");
     }
 
     #[test]
-    fn a_jpeg_too_large_even_at_one_eighth_or_too_heavy_to_decode_is_not_planned() {
-        let limits = JpegLimits::DEFAULT;
-        // 65535 x 65535 at 1/8 is 8192 x 8192 x 3 bytes: over the 64 MiB ceiling.
-        assert_eq!(
-            plan_scaled_jpeg((65535, 65535), 3, false, target(10), limits),
-            None
-        );
-        // A four-channel JPEG is not read by the reduced decode.
-        assert_eq!(
-            plan_scaled_jpeg((9000, 9000), 4, false, target(10), limits),
-            None
-        );
-        // A progressive JPEG keeps every coefficient: 12000 x 12000 x 3 x 2 = 824 MB.
-        assert_eq!(
-            plan_scaled_jpeg((12000, 12000), 3, true, target(10), limits),
-            None
-        );
-        assert!(plan_scaled_jpeg((12000, 12000), 3, false, target(10), limits).is_some());
-        assert!(plan_scaled_jpeg((8200, 8200), 3, true, target(10), limits).is_some());
+    fn the_strip_decode_holds_the_output_grid_and_not_the_picture() {
+        // A picture shown at 3 x 5 pixels comes back as 3 x 5, from a 64 x 64
+        // source: the grid is the only thing sized by the target.
+        let data = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_4_4, false);
+        let (grid, width, height) = decode_to_grid(&data, (3, 5), SMALL).unwrap();
+        assert_eq!((width, height, grid.len()), (3, 5, 3 * 5 * 3));
+        // Asking for more than the stored size gives the stored size.
+        let (_, width, height) = decode_to_grid(&data, (900, 900), SMALL).unwrap();
+        assert_eq!((width, height), (64, 64));
+    }
+
+    #[test]
+    fn a_jpeg_that_keeps_coefficients_above_the_ceiling_is_not_decoded() {
+        let progressive = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_4_4, true);
+        let baseline = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_4_4, false);
+        // 64 x 64 x 3 samples x 2 bytes = 24576: a ceiling below it refuses the
+        // progressive one and not the baseline one, which keeps no coefficients.
+        let low = JpegLimits {
+            coefficient_bytes: 24_000,
+            ..SMALL
+        };
+        assert!(!can_decode_in_strips(&progressive, low));
+        assert!(decode_to_grid(&progressive, (8, 8), low).is_none());
+        assert!(can_decode_in_strips(&baseline, low));
+        assert!(decode_to_grid(&baseline, (8, 8), low).is_some());
+        assert!(can_decode_in_strips(&progressive, SMALL));
     }
 
     #[test]
