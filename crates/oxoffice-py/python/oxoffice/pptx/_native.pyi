@@ -915,7 +915,8 @@ class Presentation:
     ) -> int:
         """Alias for the checked literal replacement operation."""
     def validate(self) -> tuple[ValidationIssue, ...]:
-        """Returns every package and PresentationML invariant violation.
+        """Returns every package and PresentationML invariant violation of the package ``save`` would write, the check
+        ``oxoffice pptx validate`` runs on a file: the same issues for the same deck.
 
         The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to.
         """
@@ -1597,8 +1598,10 @@ class ShapeCollection:
         and returns its ``Shape``. Only on a slide's own shapes, not in a group; an unsupported chart type raises
         ``ValueError``.
 
-        The ``XL_CHART_TYPE`` members offered are ``AREA``, ``COLUMN_CLUSTERED``, ``DOUGHNUT``, ``LINE``, ``PIE``,
-        ``RADAR`` and ``XY_SCATTER``.
+        The ``XL_CHART_TYPE`` members are python-pptx's: ``AREA``, ``COLUMN_CLUSTERED``, ``DOUGHNUT``, ``PIE``,
+        ``RADAR``, the lines (``LINE`` draws no markers, ``LINE_MARKERS`` does, with their stacked forms) and the
+        scatters (``XY_SCATTER`` draws markers only, ``XY_SCATTER_LINES`` joins them, with the smooth and no-marker
+        forms).
         """
     def add_movie(self, movie_file: _ImageFile, left: int, top: int, width: int, height: int, poster_frame_image: _ImageFile | None = None, mime_type: str | None = None) -> Shape:
         """Adds a video, or an audio clip for an ``audio/`` type, played on click, with ``poster_frame_image`` shown

@@ -196,16 +196,6 @@ pub(crate) fn native_shape_mut_at<'a>(
     presentation.shape_mut_at(owner, &indices).ok()
 }
 
-const CHART_TYPES: [(i64, oxoffice_pptx::ChartKind); 7] = [
-    (1, oxoffice_pptx::ChartKind::Area),
-    (51, oxoffice_pptx::ChartKind::Bar),
-    (-4120, oxoffice_pptx::ChartKind::Doughnut),
-    (65, oxoffice_pptx::ChartKind::Line),
-    (5, oxoffice_pptx::ChartKind::Pie),
-    (81, oxoffice_pptx::ChartKind::Radar),
-    (74, oxoffice_pptx::ChartKind::Scatter),
-];
-
 fn checked_chart_inputs(
     chart_type: &Bound<'_, PyAny>,
     data: &Bound<'_, PyAny>,
@@ -216,9 +206,7 @@ fn checked_chart_inputs(
         ));
     }
     let value = chart_type.extract::<i64>()?;
-    let kind = CHART_TYPES
-        .iter()
-        .find_map(|(v, k)| (*v == value).then_some(*k))
+    let kind = oxoffice_pptx::ChartKind::from_xl_value(value)
         .ok_or_else(|| PyValueError::new_err(format!("unsupported XL_CHART_TYPE value {value}")))?;
     let (categories, series, number_format) =
         data.call_method0("_data")?
@@ -2428,8 +2416,10 @@ impl PyShapeCollection {
     /// and returns its ``Shape``. Only on a slide's own shapes, not in a group; an unsupported chart type raises
     /// ``ValueError``.
     ///
-    /// The ``XL_CHART_TYPE`` members offered are ``AREA``, ``COLUMN_CLUSTERED``, ``DOUGHNUT``, ``LINE``, ``PIE``,
-    /// ``RADAR`` and ``XY_SCATTER``.
+    /// The ``XL_CHART_TYPE`` members are python-pptx's: ``AREA``, ``COLUMN_CLUSTERED``, ``DOUGHNUT``, ``PIE``,
+    /// ``RADAR``, the lines (``LINE`` draws no markers, ``LINE_MARKERS`` does, with their stacked forms) and the
+    /// scatters (``XY_SCATTER`` draws markers only, ``XY_SCATTER_LINES`` joins them, with the smooth and no-marker
+    /// forms).
     #[allow(clippy::too_many_arguments)]
     fn add_chart(
         &self,
@@ -3357,10 +3347,7 @@ impl PyChart {
     fn replace_data(&self, py: Python<'_>, chart_data: &Bound<'_, PyAny>) -> PyResult<()> {
         let (slide, id) = self.owner(py)?;
         let kind = self.data(py)?.0;
-        let chart_type = CHART_TYPES
-            .iter()
-            .find_map(|(v, k)| (*k == kind).then_some(*v))
-            .expect("supported kind");
+        let chart_type = kind.xl_value();
         let chart_type = chart_type.into_pyobject(py)?;
         let (_, data) = checked_chart_inputs(chart_type.as_any(), chart_data)?;
         let mut presentation = self.presentation.borrow_mut(py);

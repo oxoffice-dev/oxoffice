@@ -4302,9 +4302,7 @@ impl PyDocument {
             .inner
             .chart_data(index)
             .map_err(|e| docx_to_pyerr(py, e))?;
-        let chart_type = crate::document::charts::CHART_TYPES
-            .iter()
-            .find_map(|(v, k)| (*k == kind).then_some(*v));
+        let chart_type = Some(kind.xl_value());
         Py::new(py, PyChart { chart_type, data })
     }
 
@@ -4338,10 +4336,7 @@ impl PyDocument {
             .inner
             .chart_kind(index)
             .map_err(|e| docx_to_pyerr(py, e))?;
-        let chart_type = crate::document::charts::CHART_TYPES
-            .iter()
-            .find_map(|(v, k)| (*k == kind).then_some(*v))
-            .expect("supported kind");
+        let chart_type = kind.xl_value();
         let chart_type = chart_type.into_pyobject(py)?;
         let (_, data) = checked_chart_inputs(chart_type.as_any(), chart_data)?;
         let mut document = slf.borrow_mut(py);
@@ -4372,7 +4367,8 @@ impl PyDocument {
 
     /// Adds an editable chart with its embedded workbook and returns the ``Paragraph`` that holds it (its ``text`` is
     /// ``""``). ``chart_type`` is an ``XL_CHART_TYPE`` member, ``chart_data`` a ``CategoryChartData`` or
-    /// ``XyChartData``, ``width`` and ``height`` are in EMU; the chart goes at the end of the body, or after the body
+    /// ``XyChartData`` (the members are python-pptx's: ``LINE`` draws no markers, ``LINE_MARKERS`` does, ``XY_SCATTER``
+    /// draws markers only, ``XY_SCATTER_LINES`` joins them), ``width`` and ``height`` are in EMU; the chart goes at the end of the body, or after the body
     /// ``Paragraph`` ``after``. Raises ``ValueError`` for an unsupported chart type, and ``DocxError`` under
     /// ``track_changes``, where it is not recorded yet.
     #[pyo3(signature = (chart_type, chart_data, width, height, *, after=None))]

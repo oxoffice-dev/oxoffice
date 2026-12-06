@@ -1,0 +1,116 @@
+"""XL_CHART_TYPE takes python-pptx's members and values for the line and scatter families, and
+Presentation.validate gives the verdict `oxoffice pptx validate` gives on the same file."""
+
+import io
+import tempfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import oxoffice.docx as oxdocx
+import oxoffice.pptx as oxpptx
+from oxoffice.pptx import XL_CHART_TYPE, CategoryChartData, XyChartData
+
+CORPUS = Path(__file__).resolve().parents[3] / "tests" / "corpus" / "files"
+
+PYTHON_PPTX_VALUES = {
+    "LINE": 4,
+    "LINE_MARKERS": 65,
+    "LINE_MARKERS_STACKED": 66,
+    "LINE_MARKERS_STACKED_100": 67,
+    "LINE_STACKED": 63,
+    "LINE_STACKED_100": 64,
+    "XY_SCATTER": -4169,
+    "XY_SCATTER_LINES": 74,
+    "XY_SCATTER_LINES_NO_MARKERS": 75,
+    "XY_SCATTER_SMOOTH": 72,
+    "XY_SCATTER_SMOOTH_NO_MARKERS": 73,
+}
+
+
+def category_data():
+    data = CategoryChartData()
+    data.categories = ["a", "b", "c"]
+    data.add_series("S", (1.0, 3.0, 2.0))
+    return data
+
+
+def xy_data():
+    data = XyChartData()
+    series = data.add_series("S")
+    for x, y in ((1, 2), (2, 4), (3, 3)):
+        series.add_data_point(x, y)
+    return data
+
+
+def test_the_enum_carries_python_pptx_members_and_values():
+    for name, value in PYTHON_PPTX_VALUES.items():
+        assert int(getattr(XL_CHART_TYPE, name)) == value, name
+        assert int(getattr(oxdocx.XL_CHART_TYPE, name)) == value, name
+
+
+@pytest.mark.parametrize("name", sorted(PYTHON_PPTX_VALUES))
+def test_a_chart_reads_back_as_the_member_it_was_added_as(name):
+    member = getattr(XL_CHART_TYPE, name)
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    data = xy_data() if name.startswith("XY") else category_data()
+    frame = slide.shapes.add_chart(member, 0, 0, 4_000_000, 3_000_000, data)
+    assert frame.chart.chart_type == member
+    reopened = oxpptx.Presentation.from_bytes(save_bytes(prs))
+    chart = next(shape for shape in reopened.slides[0].shapes if shape.has_chart).chart
+    assert chart.chart_type == member
+    xml = chart_xml(save_bytes(prs))
+    assert ('<c:marker><c:symbol val="none"/></c:marker>' in xml) == ("NO_MARKERS" in name or name in (
+        "LINE", "LINE_STACKED", "LINE_STACKED_100"))
+    assert ('<a:ln w="47625"><a:noFill/></a:ln>' in xml) == (name == "XY_SCATTER")
+
+
+def test_word_charts_follow_the_same_members():
+    doc = oxdocx.Document()
+    for member in (oxdocx.XL_CHART_TYPE.LINE, oxdocx.XL_CHART_TYPE.LINE_MARKERS, oxdocx.XL_CHART_TYPE.XY_SCATTER,
+                   oxdocx.XL_CHART_TYPE.XY_SCATTER_LINES):
+        data = oxdocx.XyChartData() if member >= 70 or member < 0 else oxdocx.CategoryChartData()
+        if isinstance(data, oxdocx.XyChartData):
+            data.add_series("S").add_data_point(1, 2)
+        else:
+            data.categories = ["a", "b"]
+            data.add_series("S", (1.0, 2.0))
+        doc.add_chart(member, data, 3_000_000, 2_000_000)
+    assert [chart.chart_type for chart in doc.charts] == [4, 65, -4169, 74]
+
+
+def save_bytes(prs):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "deck.pptx"
+        prs.save(path)
+        return path.read_bytes()
+
+
+def chart_xml(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        name = next(n for n in archive.namelist() if n.startswith("ppt/charts/chart"))
+        return archive.read(name).decode()
+
+
+def test_validate_reports_a_fault_of_the_stored_xml_as_the_command_line_does(tmp_path):
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_table(2, 2, 0, 0, 4_572_000, 914_400)
+    original = save_bytes(prs)
+    assert prs.validate() == ()
+    broken = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(original)) as source, zipfile.ZipFile(broken, "w") as target:
+        for item in source.infolist():
+            content = source.read(item.filename)
+            if item.filename == "ppt/slides/slide1.xml":
+                text = content.decode()
+                start = text.index("<a:gridCol")
+                end = text.index("/>", start) + 2
+                content = (text[:start] + text[end:]).encode()
+            target.writestr(item, content)
+    path = tmp_path / "broken.pptx"
+    path.write_bytes(broken.getvalue())
+    issues = oxpptx.Presentation(path).validate()
+    assert issues, "the stored check finds the table grid fault"

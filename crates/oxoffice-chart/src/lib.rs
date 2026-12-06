@@ -206,16 +206,110 @@ impl From<TextError> for ChartError {
 
 pub type Result<T> = std::result::Result<T, ChartError>;
 
-/// One supported two-dimensional chart family.
+/// One supported two-dimensional chart, named and numbered as python-pptx's `XL_CHART_TYPE` members.
+///
+/// `Line` draws no markers and `LineMarkers` draws them; `Scatter` draws markers only, `ScatterLines` markers joined
+/// by straight lines, `ScatterSmooth` by smooth lines, and the `NoMarkers` members the lines alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChartKind {
     Bar,
+    /// A line chart without markers (4).
     Line,
+    /// A line chart with markers (65).
+    LineMarkers,
+    /// A stacked line chart without markers (63).
+    LineStacked,
+    /// A stacked line chart with markers (66).
+    LineMarkersStacked,
+    /// A 100 % stacked line chart without markers (64).
+    LineStacked100,
+    /// A 100 % stacked line chart with markers (67).
+    LineMarkersStacked100,
     Pie,
     Doughnut,
     Area,
+    /// A scatter chart of markers only (-4169).
     Scatter,
+    /// A scatter chart of markers joined by straight lines (74).
+    ScatterLines,
+    /// A scatter chart of straight lines without markers (75).
+    ScatterLinesNoMarkers,
+    /// A scatter chart of markers joined by smooth lines (72).
+    ScatterSmooth,
+    /// A scatter chart of smooth lines without markers (73).
+    ScatterSmoothNoMarkers,
     Radar,
+}
+
+impl ChartKind {
+    /// The `XL_CHART_TYPE` value of this kind.
+    pub const fn xl_value(self) -> i64 {
+        match self {
+            Self::Area => 1,
+            Self::Bar => 51,
+            Self::Doughnut => -4120,
+            Self::Line => 4,
+            Self::LineMarkers => 65,
+            Self::LineStacked => 63,
+            Self::LineMarkersStacked => 66,
+            Self::LineStacked100 => 64,
+            Self::LineMarkersStacked100 => 67,
+            Self::Pie => 5,
+            Self::Radar => 81,
+            Self::Scatter => -4169,
+            Self::ScatterLines => 74,
+            Self::ScatterLinesNoMarkers => 75,
+            Self::ScatterSmooth => 72,
+            Self::ScatterSmoothNoMarkers => 73,
+        }
+    }
+
+    /// The kind that has this `XL_CHART_TYPE` value, if one is written here.
+    pub const fn from_xl_value(value: i64) -> Option<Self> {
+        Some(match value {
+            1 => Self::Area,
+            51 => Self::Bar,
+            -4120 => Self::Doughnut,
+            4 => Self::Line,
+            65 => Self::LineMarkers,
+            63 => Self::LineStacked,
+            66 => Self::LineMarkersStacked,
+            64 => Self::LineStacked100,
+            67 => Self::LineMarkersStacked100,
+            5 => Self::Pie,
+            81 => Self::Radar,
+            -4169 => Self::Scatter,
+            74 => Self::ScatterLines,
+            75 => Self::ScatterLinesNoMarkers,
+            72 => Self::ScatterSmooth,
+            73 => Self::ScatterSmoothNoMarkers,
+            _ => return None,
+        })
+    }
+
+    /// Whether the chart plots x and y values (a `c:scatterChart`).
+    pub const fn is_scatter(self) -> bool {
+        matches!(
+            self,
+            Self::Scatter
+                | Self::ScatterLines
+                | Self::ScatterLinesNoMarkers
+                | Self::ScatterSmooth
+                | Self::ScatterSmoothNoMarkers
+        )
+    }
+
+    const fn is_line(self) -> bool {
+        matches!(
+            self,
+            Self::Line
+                | Self::LineMarkers
+                | Self::LineStacked
+                | Self::LineMarkersStacked
+                | Self::LineStacked100
+                | Self::LineMarkersStacked100
+        )
+    }
 }
 
 /// Data used to author one chart and its editable workbook.

@@ -16,13 +16,22 @@ use quick_xml::events::Event;
 
 use crate::support::{corpus_deck, new_deck, reopen, slide_texts};
 
-const EVERY_KIND: [ChartKind; 7] = [
+const EVERY_KIND: [ChartKind; 16] = [
     ChartKind::Bar,
     ChartKind::Line,
+    ChartKind::LineMarkers,
+    ChartKind::LineStacked,
+    ChartKind::LineMarkersStacked,
+    ChartKind::LineStacked100,
+    ChartKind::LineMarkersStacked100,
     ChartKind::Pie,
     ChartKind::Doughnut,
     ChartKind::Area,
     ChartKind::Scatter,
+    ChartKind::ScatterLines,
+    ChartKind::ScatterLinesNoMarkers,
+    ChartKind::ScatterSmooth,
+    ChartKind::ScatterSmoothNoMarkers,
     ChartKind::Radar,
 ];
 
@@ -276,14 +285,23 @@ fn data_label_flags(xml: &str) -> BTreeMap<String, String> {
 #[test]
 fn every_chart_kind_reads_back_with_its_kind_data_and_chart_type() {
     // Chart types are python-pptx XL_CHART_TYPE numbers: Bar is drawn as
-    // clustered columns, Line and Scatter carry markers.
+    // clustered columns, Line has no markers and Scatter has markers only.
     let expected_type = |kind| match kind {
         ChartKind::Bar => 51,
-        ChartKind::Line => 65,
+        ChartKind::Line => 4,
+        ChartKind::LineMarkers => 65,
+        ChartKind::LineStacked => 63,
+        ChartKind::LineMarkersStacked => 66,
+        ChartKind::LineStacked100 => 64,
+        ChartKind::LineMarkersStacked100 => 67,
         ChartKind::Pie => 5,
         ChartKind::Doughnut => -4120,
         ChartKind::Area => 1,
-        ChartKind::Scatter => 74,
+        ChartKind::Scatter => -4169,
+        ChartKind::ScatterLines => 74,
+        ChartKind::ScatterLinesNoMarkers => 75,
+        ChartKind::ScatterSmooth => 72,
+        ChartKind::ScatterSmoothNoMarkers => 73,
         ChartKind::Radar => 81,
     };
     // Numeric categories, so the same data suits the X axis of a scatter.
@@ -299,6 +317,130 @@ fn every_chart_kind_reads_back_with_its_kind_data_and_chart_type() {
             "{kind:?}"
         );
         assert!(prs.validate().is_empty(), "{kind:?}: {:?}", prs.validate());
+    }
+}
+
+#[test]
+fn each_line_and_scatter_member_writes_the_chart_xml_python_pptx_writes() {
+    // (kind, plot element, grouping or scatter style, per-series no-marker symbol, hidden line)
+    let members = [
+        (ChartKind::Line, "lineChart", "standard", true, false),
+        (
+            ChartKind::LineMarkers,
+            "lineChart",
+            "standard",
+            false,
+            false,
+        ),
+        (ChartKind::LineStacked, "lineChart", "stacked", true, false),
+        (
+            ChartKind::LineMarkersStacked,
+            "lineChart",
+            "stacked",
+            false,
+            false,
+        ),
+        (
+            ChartKind::LineStacked100,
+            "lineChart",
+            "percentStacked",
+            true,
+            false,
+        ),
+        (
+            ChartKind::LineMarkersStacked100,
+            "lineChart",
+            "percentStacked",
+            false,
+            false,
+        ),
+        (
+            ChartKind::Scatter,
+            "scatterChart",
+            "lineMarker",
+            false,
+            true,
+        ),
+        (
+            ChartKind::ScatterLines,
+            "scatterChart",
+            "lineMarker",
+            false,
+            false,
+        ),
+        (
+            ChartKind::ScatterLinesNoMarkers,
+            "scatterChart",
+            "lineMarker",
+            true,
+            false,
+        ),
+        (
+            ChartKind::ScatterSmooth,
+            "scatterChart",
+            "smoothMarker",
+            false,
+            false,
+        ),
+        (
+            ChartKind::ScatterSmoothNoMarkers,
+            "scatterChart",
+            "smoothMarker",
+            true,
+            false,
+        ),
+    ];
+    let source = data(&["1", "2", "3"], &[("Sales", &[3.0, 7.0, 5.0])]);
+    for (kind, plot, style, no_markers, hidden_line) in members {
+        let mut prs = blank_deck(1);
+        chart_on(&mut prs, 0, kind, &source);
+        let xml = only_chart_xml(&prs);
+        assert!(xml.contains(&format!("<c:{plot}>")), "{kind:?}: {xml}");
+        let style_tag = if plot == "lineChart" {
+            format!(r#"<c:grouping val="{style}"/>"#)
+        } else {
+            format!(r#"<c:scatterStyle val="{style}"/>"#)
+        };
+        assert!(xml.contains(&style_tag), "{kind:?}: {xml}");
+        assert_eq!(
+            xml.contains(r#"<c:marker><c:symbol val="none"/></c:marker>"#),
+            no_markers,
+            "{kind:?}: {xml}"
+        );
+        assert_eq!(
+            xml.contains(r#"<a:ln w="47625"><a:noFill/></a:ln>"#),
+            hidden_line,
+            "{kind:?}: {xml}"
+        );
+        if plot == "lineChart" {
+            assert!(xml.contains(r#"<c:marker val="1"/>"#), "{kind:?}: {xml}");
+        }
+        let smooth = kind == ChartKind::ScatterSmooth || kind == ChartKind::ScatterSmoothNoMarkers;
+        assert!(
+            xml.contains(&format!(r#"<c:smooth val="{}"/>"#, u8::from(smooth))),
+            "{kind:?}: {xml}"
+        );
+    }
+}
+
+#[test]
+fn replacing_the_data_of_a_chart_keeps_its_line_and_scatter_member() {
+    let source = data(&["1", "2"], &[("A", &[1.0, 2.0])]);
+    let bigger = data(
+        &["1", "2", "3"],
+        &[("A", &[1.0, 2.0, 3.0]), ("B", &[4.0, 5.0, 6.0])],
+    );
+    for kind in [
+        ChartKind::Line,
+        ChartKind::LineMarkers,
+        ChartKind::Scatter,
+        ChartKind::ScatterSmoothNoMarkers,
+    ] {
+        let mut prs = blank_deck(1);
+        let id = chart_on(&mut prs, 0, kind, &source);
+        prs.replace_chart_data(0, id, &bigger).unwrap();
+        let prs = reopen(&prs);
+        assert_eq!(chart(&prs, 0, id), (kind, bigger.clone()), "{kind:?}");
     }
 }
 

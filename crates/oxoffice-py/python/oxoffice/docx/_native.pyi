@@ -2335,7 +2335,8 @@ class Document:
     def add_chart(self, chart_type: int, chart_data: object, width: int, height: int, *, after: Paragraph | None = None) -> Paragraph:
         """Adds an editable chart with its embedded workbook and returns the ``Paragraph`` that holds it (its ``text`` is
         ``""``). ``chart_type`` is an ``XL_CHART_TYPE`` member, ``chart_data`` a ``CategoryChartData`` or
-        ``XyChartData``, ``width`` and ``height`` are in EMU; the chart goes at the end of the body, or after the body
+        ``XyChartData`` (the members are python-pptx's: ``LINE`` draws no markers, ``LINE_MARKERS`` does, ``XY_SCATTER``
+        draws markers only, ``XY_SCATTER_LINES`` joins them), ``width`` and ``height`` are in EMU; the chart goes at the end of the body, or after the body
         ``Paragraph`` ``after``. Raises ``ValueError`` for an unsupported chart type, and ``DocxError`` under
         ``track_changes``, where it is not recorded yet.
         """
