@@ -41,9 +41,8 @@ fn a_date_widens_a_column_of_default_width_and_never_one_with_an_explicit_width(
     }
     let widened = width(&workbook, "A").expect("a width");
     assert!(widened > 15.0, "{widened}");
-    // The width is the static table's, not a font's: 14 digits, 4 separators
-    // and a space (18) with the padding, the same in every build.
-    assert_eq!(widened, 18.0);
+    // The width is the static table's, not a font's: the same in every build.
+    assert_eq!(widened, 18.57);
     assert_eq!(width(&workbook, "D"), Some(widened));
     // An explicit width is the caller's: narrower or wider, it stays.
     assert_eq!(width(&workbook, "B"), Some(3.0));
@@ -165,5 +164,70 @@ fn a_spill_without_a_range_is_noted_only_where_the_formula_stays_on_its_cell() {
     ];
     for (name, edit, calculation, expected) in cases {
         assert_eq!(notes_of(edit, calculation), expected, "{name}");
+    }
+}
+
+/// The width Excel needs for `text` in Calibri 11 (Carlito's advances at 96
+/// dpi: a digit 7.43 px) with its 5 px padding, in the column unit of 7 px.
+fn needed(text: &str) -> f64 {
+    let pixels: f64 = text
+        .chars()
+        .map(|c| match c {
+            '0'..='9' => 7.43,
+            '/' => 5.66,
+            '-' => 4.49,
+            ':' => 3.93,
+            ' ' => 3.3,
+            'D' => 8.5,
+            _ => 7.4,
+        })
+        .sum();
+    (pixels + 5.0) / 7.0
+}
+
+#[test]
+fn a_numeric_date_is_never_left_narrower_than_excel_needs() {
+    for (format, text) in [
+        ("mm/dd/yyyy", "12/30/2026"),
+        ("dd/mm/yyyy", "30/09/2026"),
+        ("yyyy-mm-dd", "2026-09-30"),
+        ("yyyy/mm/dd", "2026/09/30"),
+        ("m/d/yyyy h:mm", "12/30/2026 10:30"),
+        ("dd-mmm-yyyy", "30-Dec-2026"),
+    ] {
+        let month = if text.starts_with("12/") || text.contains("Dec") {
+            12
+        } else {
+            9
+        };
+        let day = 30;
+        let mut workbook = Workbook::new();
+        {
+            let mut sheet = workbook.sheet_at_mut(0).unwrap();
+            sheet.set_number_format("A1", format).unwrap();
+            sheet
+                .set_value(
+                    "A1",
+                    CellInput::Date(DateValue::DateTime(oxoffice_numfmt::DateTime {
+                        year: 2026,
+                        month,
+                        day,
+                        hour: 10,
+                        minute: 30,
+                        second: 0,
+                        millisecond: 0,
+                    })),
+                )
+                .unwrap();
+        }
+        let shown = workbook.sheet_at(0).unwrap().cell("A1").unwrap().text;
+        assert_eq!(shown, text, "{format}");
+        // The width the API reads leaves out the 5 px of padding.
+        let stored = width(&workbook, "A").expect("a width") + 5.0 / 7.0;
+        assert!(
+            stored >= needed(text),
+            "{format}: {stored} is narrower than the {} Excel needs",
+            needed(text)
+        );
     }
 }

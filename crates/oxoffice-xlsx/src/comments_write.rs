@@ -1571,16 +1571,6 @@ impl WorksheetMut<'_> {
         &mut self,
         change: impl FnOnce(&mut Operation<'_>) -> Result<T>,
     ) -> Result<T> {
-        self.sheet_comments_writing(true, change)
-    }
-
-    /// As [`Self::sheet_comments`]; with `write` false the change is made on
-    /// the parts read and dropped, so that it only says what it would do.
-    fn sheet_comments_writing<T>(
-        &mut self,
-        write: bool,
-        change: impl FnOnce(&mut Operation<'_>) -> Result<T>,
-    ) -> Result<T> {
         let workbook: &Workbook = self.workbook;
         let (sheet_part, parts) = comment_parts(&self.read())?;
         let mut operation = Operation {
@@ -1593,9 +1583,7 @@ impl WorksheetMut<'_> {
         let Operation {
             sheet_part, parts, ..
         } = operation;
-        if write {
-            self.write_comment_parts(&sheet_part, parts)?;
-        }
+        self.write_comment_parts(&sheet_part, parts)?;
         Ok(done)
     }
 

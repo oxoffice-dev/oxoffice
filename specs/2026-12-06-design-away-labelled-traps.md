@@ -29,11 +29,13 @@ facade first, then the CLI, then Python.
 2. **A date widens its column.** `set_value`, `write` and a CSV import that
    write a date or a datetime widen the column of the cell as Excel does when
    a date is typed. The width comes from the displayed text alone, never
-   from a font: a static table of advances in digits of the default font (a
-   digit 1, a space or punctuation 0.8, a lowercase letter 1.15, a capital
-   1.4, `M` `W` `m` `w` and any other character 1.8, a bold font 1.1 times,
-   the font size scaled to the default's) plus the cell padding of 0.75, which
-   never undershoots Calibri, Arial or Liberation. So the width is the same
+   from a font: a static table of advances in column units (a 7 px digit at 11 pt),
+   taken from Carlito, the metric twin of Calibri, rounded up (a digit 1.07, `/` 0.85,
+   `-` 0.7, a space 0.5, punctuation 0.6, a lowercase letter 1.05, a capital
+   1.35, `M` `W` `m` `w` and any other character 1.9; a bold font 1.1 times, the
+   font size scaled to the default's), plus Excel's 5 px padding and a flat half
+   unit, so it does not undershoot Calibri. The font family is not read: a
+   default font wider than Calibri can still show `#####` (the limit). So the width is the same
    on every machine and in every build, and the write cannot fail for want of
    fonts (wasm before `registerFonts`, a build without `bundled-fonts`). The
    cost is constant for each cell (`Worksheet::render_cell_at` reads one row),

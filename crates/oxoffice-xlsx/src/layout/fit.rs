@@ -363,6 +363,9 @@ impl WorksheetMut<'_> {
 
         use crate::grid::default_column_width;
 
+        if cells.is_empty() {
+            return Ok(());
+        }
         let normal = self.read().workbook.style_table()?.get(0).style.font.size;
         let normal = normal.filter(|size| *size > 0.0).unwrap_or(11.0);
         let mut needs: std::collections::BTreeMap<u32, f64> = std::collections::BTreeMap::new();
@@ -435,26 +438,31 @@ impl WorksheetMut<'_> {
     }
 }
 
-/// The padding Excel adds to a column for the cell's margins, in digits.
+/// Excel's padding of a column (5 px of a 7 px digit) and a flat margin of
+/// half a digit: a column a little too wide is harmless, `#####` is the trap.
 #[cfg(feature = "render")]
-const CELL_PADDING: f64 = 0.75;
+const CELL_PADDING: f64 = 5.0 / 7.0 + 0.5;
 
-/// The width of `text` in digits of the default font, from a static table
-/// that never undershoots a common font (Calibri, Arial, Liberation): a digit
-/// is 1, a space or a punctuation mark 0.8, a lowercase letter 1.15, a
-/// capital 1.4, a wide letter (`M`, `W`, `m`, `w`) or any other character
-/// 1.8. A date shows digits, separators and month or day names, which this
-/// covers with a margin, and it needs no font.
+/// The width of `text` in the column unit (a 7 px digit of the default font at
+/// 11 pt), from a static table taken from Carlito, the metric twin of Calibri,
+/// rounded up: a digit is 7.43 px, so 1.07 units, not 1. Other fonts are not
+/// measured: a table for a font family would need the font, so a default font
+/// wider than Calibri can still show `#####` (the limit, see the spec); the
+/// font size scales the width. A date shows digits, separators and month or
+/// day names, which this covers.
 #[cfg(feature = "render")]
 fn text_characters(text: &str) -> f64 {
     text.chars()
         .map(|c| match c {
-            '0'..='9' => 1.0,
-            'M' | 'W' | 'm' | 'w' => 1.8,
-            'A'..='Z' => 1.4,
-            'a'..='z' => 1.15,
-            ' ' | '.' | ',' | ':' | ';' | '/' | '-' | '\'' | '(' | ')' | '+' => 0.8,
-            _ => 1.8,
+            '0'..='9' => 1.07,
+            '/' => 0.85,
+            '-' => 0.7,
+            ' ' => 0.5,
+            '.' | ',' | ':' | ';' | '\'' | '(' | ')' => 0.6,
+            'M' | 'W' | 'm' | 'w' => 1.9,
+            'A'..='Z' => 1.35,
+            'a'..='z' => 1.05,
+            _ => 1.9,
         })
         .sum()
 }
