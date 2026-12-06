@@ -32,7 +32,9 @@ FOREIGN = {"load_workbook", "append", "iter_rows", "merge_cells", "Path", "froms
 
 
 def cli(*args):
-    run = subprocess.run([sys.executable, "-m", "oxoffice", *args], capture_output=True, text=True, check=True)
+    # The command prints UTF-8 everywhere; Windows would decode it with its ANSI code page.
+    run = subprocess.run([sys.executable, "-m", "oxoffice", *args], capture_output=True, text=True, encoding="utf-8",
+                         check=True)
     return run.stdout
 
 
@@ -69,7 +71,7 @@ def test_the_module_docstrings_point_to_the_guide():
 
 def test_the_guide_is_reached_after_a_plain_import_oxoffice():
     code = "import oxoffice; print(oxoffice.pptx.guide().page, oxoffice.xlsx.Workbook.__name__)"
-    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=True)
     assert run.stdout.split() == ["start", "Workbook"]
     with pytest.raises(AttributeError):
         oxoffice.nope
