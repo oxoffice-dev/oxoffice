@@ -20,6 +20,7 @@ mod encrypted_save;
 mod entities;
 mod equivalent_writings;
 mod error_messages;
+mod field_list;
 mod fields_and_toc;
 mod fonts;
 mod fragment_import;

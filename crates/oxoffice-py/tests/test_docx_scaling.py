@@ -982,6 +982,7 @@ def test_call_cost_does_not_grow_with_the_document(documents, name):
 WHOLE_DOCUMENT_READS = {
     "Document.story_paragraphs": lambda doc: lambda k: lambda: doc.story_paragraphs,
     "Document.count_text": lambda doc: lambda k: lambda: doc.count_text("alpha"),
+    "Document.fields": lambda doc: lambda k: lambda: doc.fields,
 }
 
 

@@ -2277,6 +2277,7 @@ pub(super) fn generated_simple_span(
         begin_paragraph: paragraph_index,
         end_paragraph: paragraph_index,
         begin_run_start: closed.start,
+        begin_run_position: Some(position),
         instruction_paragraph_start: parent.start,
         result_start: closed.start_tag_end,
         result_end: closing_start,

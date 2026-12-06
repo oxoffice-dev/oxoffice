@@ -45,7 +45,7 @@ mod templates;
 mod tracked;
 pub use tracked::PyTrackedChanges;
 
-pub use annotations::{PyComment, PyRevision};
+pub use annotations::{PyComment, PyField, PyRevision};
 use annotations::{revision_kind_name, story_link_layout};
 pub use bibliography::{
     PyBibliographyContributor, PyBibliographyPerson, PyBibliographySource,

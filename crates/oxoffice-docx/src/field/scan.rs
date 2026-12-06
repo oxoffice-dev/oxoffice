@@ -9,6 +9,7 @@ struct DynamicFieldScan {
     begin_paragraph: usize,
     begin_paragraph_start: usize,
     begin_run_start: usize,
+    begin_run_position: Option<TocRunPosition>,
     separator_paragraph: Option<usize>,
     separator_run_start: Option<usize>,
     result_start: Option<usize>,
@@ -1381,21 +1382,8 @@ fn update_dynamic_field_stack(
         resolved_element_attribute(element, resolver, b"fldCharType", AttributeNamespace::Word)?
             .map(|(_, value)| value);
     match kind.as_deref() {
-        Some("begin") => fields.push(DynamicFieldScan {
-            instruction: String::new(),
-            field_start: event_start,
-            begin_paragraph: paragraph,
-            begin_paragraph_start: elements
-                .iter()
-                .rev()
-                .find(|element| element.is_typed_paragraph && element.paragraph == Some(paragraph))
-                .map(|element| element.start)
-                .ok_or_else(|| {
-                    Error::Other(
-                        "table of contents begin marker is not contained by a paragraph".to_owned(),
-                    )
-                })?,
-            begin_run_start: elements
+        Some("begin") => {
+            let begin_run = elements
                 .iter()
                 .rev()
                 .find(|element| {
@@ -1403,21 +1391,40 @@ fn update_dynamic_field_stack(
                         && element.local_name == b"r"
                         && element.paragraph == Some(paragraph)
                 })
-                .map(|element| element.start)
                 .ok_or_else(|| {
                     Error::Other(
                         "table of contents begin marker is not contained by a run".to_owned(),
                     )
-                })?,
-            separator_paragraph: None,
-            separator_run_start: None,
-            result_start: None,
-            result_start_position: None,
-            start_paragraph_name: None,
-            start_paragraph_namespaces: BTreeMap::new(),
-            separator_wrapper_names: Vec::new(),
-            instruction_runs: Vec::new(),
-        }),
+                })?;
+            fields.push(DynamicFieldScan {
+                instruction: String::new(),
+                field_start: event_start,
+                begin_paragraph: paragraph,
+                begin_paragraph_start: elements
+                    .iter()
+                    .rev()
+                    .find(|element| {
+                        element.is_typed_paragraph && element.paragraph == Some(paragraph)
+                    })
+                    .map(|element| element.start)
+                    .ok_or_else(|| {
+                        Error::Other(
+                            "table of contents begin marker is not contained by a paragraph"
+                                .to_owned(),
+                        )
+                    })?,
+                begin_run_start: begin_run.start,
+                begin_run_position: begin_run.run_position,
+                separator_paragraph: None,
+                separator_run_start: None,
+                result_start: None,
+                result_start_position: None,
+                start_paragraph_name: None,
+                start_paragraph_namespaces: BTreeMap::new(),
+                separator_wrapper_names: Vec::new(),
+                instruction_runs: Vec::new(),
+            });
+        }
         Some("separate") => {
             let Some(field) = fields.last_mut() else {
                 return Ok(());
@@ -1564,6 +1571,7 @@ fn update_dynamic_field_stack(
                 begin_paragraph: field.begin_paragraph,
                 end_paragraph: paragraph,
                 begin_run_start: field.begin_run_start,
+                begin_run_position: field.begin_run_position,
                 instruction_paragraph_start: field.begin_paragraph_start,
                 result_start,
                 result_end: end_run.start,

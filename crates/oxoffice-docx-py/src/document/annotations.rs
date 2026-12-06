@@ -155,6 +155,55 @@ impl PyComment {
     }
 }
 
+/// A field of the document with its place, a read-only snapshot taken by ``Document.fields``. ``anchor`` runs from the
+/// field's begin to its end as a ``StoryRunRange``, so ``anchor.start.item`` is the paragraph that holds the field and
+/// ``anchor.start.item.story`` the story it lives in. Find a field's paragraph this way and edit through ``Document``;
+/// a snapshot changes nothing.
+#[pyclass(name = "Field", frozen, get_all, eq, skip_from_py_object)]
+#[derive(Clone)]
+pub struct PyField {
+    /// The position of the field in ``Document.fields``, from zero. For a body field it is the ``field_index`` that
+    /// ``Document.update_all_fields`` reports for it.
+    pub index: usize,
+    /// The field instruction, trimmed, as ``FieldEvaluation.instruction`` gives it (``"PAGE"``).
+    pub instruction: String,
+    /// The result text stored in the document. Empty for a field that spans paragraphs, a table of contents for one:
+    /// read the paragraphs of ``anchor`` instead.
+    pub result: String,
+    /// ``"simple"`` for a ``w:fldSimple`` element, ``"complex"`` for a ``w:fldChar`` begin, separate and end sequence.
+    pub kind: String,
+    /// The kind of story that holds the field's beginning: ``"body"``, ``"table_cell"``, ``"header"``, ``"footer"``,
+    /// ``"footnote"``, ``"endnote"``, ``"comment"`` or ``"text_box"``.
+    pub story_kind: String,
+    /// The field from its begin to its end as a ``StoryRunRange``: ``start.run_index`` and ``end.run_index`` bound the
+    /// run that holds a field inside one paragraph, and the two ends are in different paragraphs for a field that
+    /// spans paragraphs. ``anchor.start.item`` leads to the paragraph.
+    pub anchor: PyStoryRunRange,
+    /// ``True`` when the field begins and ends in different paragraphs, as a table of contents does.
+    pub spans_paragraphs: bool,
+    /// The producer's update marker (``w:dirty``) when the file writes one, else ``None``.
+    pub dirty: Option<bool>,
+    /// The field's own lock (``w:fldLock``) when the file writes one, else ``None``.
+    pub locked: Option<bool>,
+}
+
+// A snapshot compares by what the field is. Its anchor carries the document
+// revision it was read at, as a comment's does.
+impl PartialEq for PyField {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+            && self.instruction == other.instruction
+            && self.result == other.result
+            && self.kind == other.kind
+            && self.story_kind == other.story_kind
+            && self.spans_paragraphs == other.spans_paragraphs
+            && self.dirty == other.dirty
+            && self.locked == other.locked
+    }
+}
+
+impl Eq for PyField {}
+
 /// A tracked change of the document, a read-only snapshot taken by ``Document.revisions``. Accept or reject one with
 /// ``Document.accept_revision_id`` or ``Document.reject_revision_id``.
 #[pyclass(name = "Revision", frozen, get_all, eq, skip_from_py_object)]

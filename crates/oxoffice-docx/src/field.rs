@@ -97,6 +97,7 @@ pub(crate) use fragment::{
     import_document_fragment_content, patch_fragment_note_ids, patch_relationship_ids,
     patch_relationship_source, relationship_ids_in_xml,
 };
+pub use list::FieldSnapshot;
 pub use mail_merge::{
     MailMergeControl, MailMergeData, MailMergeFieldMapping, MailMergeFormatContext,
     MailMergeFormattedText, MailMergeImage, MailMergePackageDiagnostic,
@@ -118,6 +119,7 @@ use merge_package::{
 pub use merge_package::{MailMergeTableBudget, validate_mail_merge_external_uri};
 
 mod evaluate;
+mod list;
 mod ref_copy;
 mod scan;
 mod story_sources;
@@ -536,6 +538,7 @@ struct DynamicTocSpan {
     begin_paragraph: usize,
     end_paragraph: usize,
     begin_run_start: usize,
+    begin_run_position: Option<TocRunPosition>,
     instruction_paragraph_start: usize,
     result_start: usize,
     result_end: usize,
