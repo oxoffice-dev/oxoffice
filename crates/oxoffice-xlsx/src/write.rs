@@ -1391,8 +1391,22 @@ impl WorksheetMut<'_> {
         self.apply(writes, Region::Rectangle(rectangle), None)
     }
 
-    /// Writes each `(cell, input)`, checked first.
+    /// Writes each `(cell, input)`, checked first: a formula that names a
+    /// sheet the workbook lacks, or a spaced sheet name without its quotes,
+    /// is refused ([`Workbook::check_formula_sheets`]).
     pub(crate) fn write_inputs(&mut self, inputs: Vec<(CellRef, CellInput)>) -> Result<()> {
+        self.write_checked(inputs, true)
+    }
+
+    /// As [`WorksheetMut::write_inputs`] for formulas the file holds (a
+    /// table's calculated column written into the rows it gains): the sheets
+    /// they name are not checked, as the file may name a sheet that is gone
+    /// or another workbook's.
+    pub(crate) fn write_file_formulas(&mut self, inputs: Vec<(CellRef, CellInput)>) -> Result<()> {
+        self.write_checked(inputs, false)
+    }
+
+    fn write_checked(&mut self, inputs: Vec<(CellRef, CellInput)>, sheets: bool) -> Result<()> {
         let system = self.workbook.date_system();
         let mut writes = Vec::with_capacity(inputs.len());
         // The cells that took a date, and the spilling formulas whose text
@@ -1401,7 +1415,9 @@ impl WorksheetMut<'_> {
         let mut unsized_spills = Vec::new();
         for (at, input) in inputs {
             let (mut content, date_code) = Content::of(at, input, system)?;
-            if let Content::Formula { stored, .. } = &content {
+            if let Content::Formula { stored, .. } = &content
+                && sheets
+            {
                 self.workbook.check_formula_sheets(stored)?;
             }
             if date_code.is_some() {

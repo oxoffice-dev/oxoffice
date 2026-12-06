@@ -596,6 +596,78 @@ fn a_table_is_resized_keeping_its_header_and_its_calculated_columns() {
     assert_eq!(data.cell("C4").unwrap().text, "6.5");
 }
 
+#[test]
+fn a_table_resized_writes_its_calculated_column_as_the_file_has_it_whatever_sheet_it_names() {
+    // The file's formula names a sheet that is gone and another workbook's:
+    // written into the rows the table gains, it is not checked.
+    let calculated = "Expenses[[#This Row],[Quantity]]*Expenses[[#This Row],[Unit price]]";
+    let kept = "Gone!$A$1*'[1]Q1 data'!$B$2*Expenses[[#This Row],[Quantity]]";
+    let mut workbook = crate::support::edited(
+        "excel/budget.xlsx",
+        "xl/tables/table1.xml",
+        &[(calculated, kept)],
+    );
+    let mut ledger = workbook.sheet_mut("Ledger").unwrap();
+    ledger.set_totals_row("Expenses", false).unwrap();
+    ledger.resize_table("Expenses", "A4:F17").unwrap();
+    assert_eq!(formula_of(&workbook, "Ledger", "F17"), kept);
+}
+
+#[test]
+fn a_rule_or_a_threshold_naming_a_sheet_the_workbook_lacks_is_refused() {
+    let mut workbook = Workbook::new();
+    let bold = crate::support::patch(|style| style.bold = Some(true));
+    let scale = |first: &str, second: &str| Rule::ColorScale {
+        colors: vec!["F8696B".to_owned(), "63BE7B".to_owned()],
+        threshold_type: "formula".to_owned(),
+        thresholds: vec![first.to_owned(), second.to_owned()],
+    };
+    let bar = Rule::DataBar {
+        color: "638EC6".to_owned(),
+        threshold_type: "formula".to_owned(),
+        thresholds: vec!["=Sheet1!$A$1".to_owned(), "=Nope!$A$2".to_owned()],
+    };
+    let expression = Rule::Expression {
+        formula: "Nope!$A$1>0".to_owned(),
+    };
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    let error = sheet
+        .set_validation("B2:B5", rule(ValidationKind::List, "=Nope!$A$1:$A$3", None))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Nope"), "{error}");
+    for (rule, style) in [
+        (expression, bold.clone()),
+        (scale("=Nope!$A$1", "=Nope!$A$2"), StylePatch::default()),
+        (bar, StylePatch::default()),
+    ] {
+        let error = sheet
+            .add_conditional_format("F1:F5", rule.clone(), style)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Nope"), "{rule:?}: {error}");
+    }
+    // On sheets that are there, the same rules are written.
+    sheet
+        .set_validation(
+            "B2:B5",
+            rule(ValidationKind::List, "=Sheet1!$A$1:$A$3", None),
+        )
+        .unwrap();
+    sheet
+        .add_conditional_format(
+            "F1:F5",
+            scale("=Sheet1!$A$1", "=Sheet1!$A$2"),
+            StylePatch::default(),
+        )
+        .unwrap();
+    let sheet = workbook.sheet("Sheet1").unwrap();
+    assert_eq!(
+        (sheet.validations().len(), sheet.conditional_formats().len()),
+        (1, 1)
+    );
+}
+
 fn rule(kind: ValidationKind, value1: &str, value2: Option<&str>) -> Validation {
     Validation {
         kind,

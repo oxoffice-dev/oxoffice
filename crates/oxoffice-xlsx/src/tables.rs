@@ -973,7 +973,9 @@ impl WorksheetMut<'_> {
             }
         }
         if !writes.is_empty() {
-            self.write_inputs(writes)?;
+            // The formulas are the file's: written as they are, whatever
+            // sheet they name.
+            self.write_file_formulas(writes)?;
         }
         Ok(())
     }

@@ -299,6 +299,20 @@ impl TypedPart {
         single.replaced = Some(element);
     }
 
+    /// The single element `name` as the part was read, whatever replaced it.
+    pub(crate) fn read_single(&self, name: &str) -> Option<&Element> {
+        let single = self.singles.iter().find(|single| single.name == name)?;
+        single.read.as_ref().map(|read| &read.value)
+    }
+
+    /// Takes back the replacement of the single element `name`: the part
+    /// writes it as it was read, or not at all when it had none.
+    pub(crate) fn restore_single(&mut self, name: &str) {
+        if let Some(single) = self.singles.iter_mut().find(|single| single.name == name) {
+            single.replaced = None;
+        }
+    }
+
     /// The single elements read, with where they were read.
     pub fn located_singles(&self) -> impl Iterator<Item = &Located<Element>> {
         self.singles

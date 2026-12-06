@@ -1621,7 +1621,7 @@ fn edited_cell(original: &[u8], path: &str) -> Result<(), String> {
     // Calculated on edit, the rows that read the cell change too: this
     // checks what the edit itself costs.
     workbook
-        .set_calculation(oxoffice_xlsx::Calculation::Manual)
+        .set_session_calculation(oxoffice_xlsx::Calculation::Manual)
         .map_err(|e| e.to_string())?;
     workbook
         .sheet_at_mut(position)
@@ -1643,8 +1643,11 @@ fn edited_cell(original: &[u8], path: &str) -> Result<(), String> {
     let before = package_parts(original);
     let formula = holds_formula(&before);
     let had_chain = before.contains_key("xl/calcChain.xml");
-    // The manual mode is saved with the workbook part.
-    let mut expected = vec![sheet_part.clone(), "xl/workbook.xml".to_owned()];
+    let asks = part_text(original, "xl/workbook.xml").contains("fullCalcOnLoad=\"1\"");
+    let mut expected = vec![sheet_part.clone()];
+    if formula && !asks {
+        expected.push("xl/workbook.xml".to_owned());
+    }
     if formula && had_chain {
         expected.extend([
             "[Content_Types].xml".to_owned(),

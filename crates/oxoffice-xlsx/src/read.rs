@@ -91,8 +91,7 @@ impl Workbook {
     /// new workbook as in an opened one; a formula the evaluator cannot
     /// compute keeps it true.
     pub fn recalculation_needed(&self) -> bool {
-        self.calc.pending
-            || (asks_to_calculate(&self.workbook) && !self.every_formula_calculated())
+        self.calc.pending || (asks_to_calculate(&self.workbook) && !self.every_formula_calculated())
     }
 
     /// The part the first workbook relationship of `rel_type` names.
