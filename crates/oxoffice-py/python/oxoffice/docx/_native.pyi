@@ -223,6 +223,18 @@ class PictureOptions:
     ``description`` (alternative text) and ``title`` of the picture, ``decorative``, ``crop``, and for a floating
     picture the ``placement`` (``"inline"`` by default), its offsets, alignment, distances and ``relative_height``.
     Lengths are EMU.
+
+    ``decorative=True`` marks the picture as decorative. ``crop`` is ``(left, top, right, bottom)``, each a fraction
+    from 0 up to 1 of the picture, leaving a visible rectangle. ``placement`` is ``inline``, ``square``, ``tight``,
+    ``top_and_bottom``, ``behind`` or ``in_front``; anything but ``inline`` floats the picture, and an inline picture
+    takes no offset, alignment, distance, relative-from or ``relative_height`` operand (``ValueError``).
+    ``horizontal_relative_from`` is ``page`` (the default), ``margin``, ``column``, ``character``, ``left_margin``,
+    ``right_margin``, ``inside_margin`` or ``outside_margin``; ``vertical_relative_from`` is ``page`` (the default),
+    ``margin``, ``paragraph``, ``line``, ``top_margin``, ``bottom_margin``, ``inside_margin`` or ``outside_margin``;
+    another value raises ``ValueError``. ``horizontal_alignment`` is ``left``, ``center``, ``right``, ``inside`` or
+    ``outside``; ``vertical_alignment`` is ``top``, ``center``, ``bottom``, ``inside`` or ``outside``. An alignment
+    and an offset on the same axis conflict (``ValueError``). ``distances`` is the wrap distance ``(top, right,
+    bottom, left)``, none negative.
     """
 
     def __new__(cls, *, name: str | None = None, description: str | None = None,
@@ -393,7 +405,7 @@ class Comment:
     @property
     def id(self) -> int:
         """The comment ``w:id``, an ``int``. The ids ``Document.reply_to``, ``resolve_comment``, ``move_comment`` and
-        ``remove_comment`` take.
+        ``remove_comment`` take. A save and a reopen keep it.
         """
     @property
     def author(self) -> str | None:
@@ -415,7 +427,8 @@ class Comment:
     @property
     def resolved(self) -> bool | None:
         """``True`` when the comment is marked done, ``False`` when it is not, and ``None`` when the file holds no
-        resolution entry for it (no ``commentsExtended`` entry).
+        resolution entry for it (no ``commentsExtended`` entry). A comment written by oxoffice has an entry, so it
+        reads ``False`` until resolved.
         """
     @property
     def durable_id(self) -> str | None:
@@ -429,7 +442,10 @@ class Comment:
         """
     @property
     def anchor_text(self) -> str | None:
-        """The text the comment is anchored to, or ``None`` when the anchor could not be read."""
+        """The text the comment is anchored to, as a reader sees it in the accepted view, with the paragraphs it spans
+        joined by a newline; ``None`` when the anchor could not be read (``anchor_issue`` says why). A reply reads the
+        text of the range it was written on.
+        """
     @property
     def anchor(self) -> StoryRunRange | None:
         """The commented text as a ``StoryRunRange``, or ``None`` when the comment has no readable anchor;
@@ -437,7 +453,10 @@ class Comment:
         """
     @property
     def anchor_issue(self) -> str | None:
-        """``None`` when the anchor was read; otherwise the message that says why it could not be read or placed."""
+        """``None`` when the anchor was read; otherwise the message that says why it could not be read or placed, and
+        ``anchor_text`` and ``anchor`` are ``None``. One comment with an unreadable anchor does not stop
+        ``Document.comments`` from listing the others.
+        """
 
 
 @_final
@@ -708,7 +727,10 @@ class LayoutBackedFieldUpdateReport:
 
 @_final
 class BibliographyPerson:
-    """One person's name: last, first and middle parts, each in order."""
+    """One person's name: last, first and middle parts, each in order.
+
+    Each part takes one string or a sequence of strings (``last=["van", "Gogh"]`` keeps two last-name parts).
+    """
 
     def __new__(
         cls, last: str | _Sequence[str], first: str | _Sequence[str] = ..., middle: str | _Sequence[str] = ...
@@ -726,7 +748,11 @@ class BibliographyPerson:
 
 @_final
 class BibliographyContributor:
-    """One contributor in source order: a role and either people or a corporate name."""
+    """One contributor in source order: a role and either people or a corporate name.
+
+    Build it as ``BibliographyContributor(role, people=[BibliographyPerson(...)])`` or
+    ``BibliographyContributor(role, corporate="NASA")``; giving both or neither raises ``ValueError``.
+    """
 
     @_overload
     def __new__(
@@ -738,7 +764,11 @@ class BibliographyContributor:
     ) -> BibliographyContributor: ...
     @property
     def role(self) -> _BibliographyContributorRole:
-        """The role of this contributor in the source, for example ``"author"``, ``"editor"`` or ``"translator"``."""
+        """The role of this contributor in the source: ``"artist"``, ``"author"``, ``"book_author"``, ``"compiler"``,
+        ``"composer"``, ``"conductor"``, ``"counsel"``, ``"director"``, ``"editor"``, ``"interviewee"``,
+        ``"interviewer"``, ``"inventor"``, ``"performer"``, ``"producer_name"``, ``"translator"`` or ``"writer"``; the
+        constructor raises ``ValueError`` for another role.
+        """
     @property
     def people(self) -> tuple[BibliographyPerson, ...] | None:
         """The people of this contributor as a tuple of ``BibliographyPerson`` in source order, or ``None`` when the
@@ -753,7 +783,16 @@ class BibliographyContributor:
 
 @_final
 class BibliographySource:
-    """An editable source: tag, kind, GUID, locale, contributors and fields, each in order."""
+    """An editable source: tag, kind, GUID, locale, contributors and fields, each in order.
+
+    ``kind`` is one of ``"article_in_a_periodical"``, ``"book"``, ``"book_section"``, ``"journal_article"``,
+    ``"conference_proceedings"``, ``"report"``, ``"sound_recording"``, ``"performance"``, ``"art"``,
+    ``"document_from_internet_site"``, ``"internet_site"``, ``"film"``, ``"interview"``, ``"patent"``,
+    ``"electronic_source"``, ``"case"`` or ``"misc"``; another value raises ``ValueError``. ``fields`` are
+    ``(field, value)`` pairs of strings (a list of two strings is accepted too), for example ``("title", "...")``,
+    ``("year", "1903")``, ``("city", "...")``, ``("publisher", "...")``, ``("journal_name", "...")``,
+    ``("pages", "...")`` or ``("url", "...")``; the full list of field names is on ``fields``.
+    """
 
     def __new__(
         cls,
@@ -783,13 +822,26 @@ class BibliographySource:
     @property
     def fields(self) -> tuple[tuple[_BibliographySourceField, str], ...]:
         """The fields of the source as a tuple of ``(field, value)`` pairs in source order, where ``field`` is a field
-        name such as ``"journal_name"`` or ``"city"`` and ``value`` its text.
+        name such as ``"journal_name"`` or ``"city"`` and ``value`` its text. The names are ``abbreviated_case_number``,
+        ``album_title``, ``book_title``, ``broadcaster``, ``broadcast_title``, ``case_number``, ``chapter_number``,
+        ``city``, ``comments``, ``conference_name``, ``country_region``, ``court``, ``day``, ``day_accessed``,
+        ``department``, ``distributor``, ``edition``, ``institution``, ``internet_site_title``, ``issue``,
+        ``journal_name``, ``medium``, ``month``, ``month_accessed``, ``number_volumes``, ``pages``, ``patent_number``,
+        ``periodical_title``, ``production_company``, ``publication_title``, ``publisher``, ``recording_number``,
+        ``reference_order``, ``reporter``, ``short_title``, ``standard_number``, ``state_province``, ``station``,
+        ``theater``, ``thesis_type``, ``title``, ``patent_type``, ``url``, ``version``, ``volume``, ``year`` and
+        ``year_accessed``; the constructor raises ``ValueError`` for another name.
         """
 
 
 @_final
 class CitationSource:
-    """One cited source and its own switches."""
+    """One cited source and its own switches.
+
+    ``CitationSource(tag, *, pages=None, volume=None, prefix=None, suffix=None, suppress_author=False,
+    suppress_year=False, suppress_title=False)``: ``pages``, ``volume``, ``prefix`` and ``suffix`` are strings shown
+    in the citation.
+    """
 
     def __new__(
         cls,
@@ -856,7 +908,10 @@ class BibliographySourceInfo:
 
 @_final
 class BibliographyStyleInfo:
-    """The saved style metadata and the style it names, when it is one of the twelve."""
+    """The saved style metadata and the style it names, when it is one of the twelve: ``"apa6"``, ``"chicago"``,
+    ``"gb7714"``, ``"gost_name"``, ``"gost_title"``, ``"harvard_anglia"``, ``"ieee"``, ``"iso690_author_date"``,
+    ``"iso690_numeric"``, ``"mla7"``, ``"sist02"`` and ``"turabian"``.
+    """
 
     @property
     def style_key(self) -> str | None:
@@ -951,11 +1006,13 @@ class Revision:
         """
     @property
     def story(self) -> Story | None:
-        """The ``Story`` that holds the change, or ``None`` when it is not known."""
+        """The ``Story`` that holds the change, or ``None`` when it is not known. ``Document.revisions`` lists the
+        changes of every story, and ``story.kind`` says which (``"body"``, ``"header"``, ``"footnote"``...).
+        """
     @property
     def text(self) -> str:
         """The text the change covers: the inserted or deleted text, or the text of the runs a property change applies
-        to.
+        to. An empty string when the change covers no text, as for an inserted paragraph mark.
         """
 
 
@@ -988,6 +1045,9 @@ class TrackedChanges:
 class Story:
     """A story of the document: the body, a header, a footer, a footnote, an endnote, a comment, a table cell or a text
     box, named by its kind, its part and its owner. ``Document.stories`` lists them.
+
+    A header or a footer is one story per part, so each variant (default, first page, even pages) is its own story. A
+    text box that Word writes twice (a DrawingML copy and a VML fallback) is one story.
     """
 
     def __new__(cls, *, kind: str, part_name: str, owner_index: int) -> Story: ...
@@ -1008,6 +1068,12 @@ class Story:
 class StoryItem:
     """One top-level item of a story (a paragraph, a table, a content control and so on), a snapshot taken by
     ``Document.story_items`` with the XML of the item.
+
+    The ``text`` of a ``"field"`` item is the result the field shows, read across all its runs for a complex field. A
+    paragraph inside a block content control is not listed itself (its control is), but the item that
+    ``Comment.anchor`` or ``StoryRunPosition(paragraph=...)`` gives for it has its own ``text`` and a standalone
+    ``xml``. ``paragraph`` gives a handle for a paragraph item of any story, a text box included; a replacement or a
+    format edit through it reaches both copies of a text box that Word writes twice.
     """
 
     def __new__(
@@ -1152,6 +1218,8 @@ class Hyperlink:
     """A hyperlink of the document, a read-only snapshot taken by ``Document.hyperlinks``. An external link has a
     ``url``; an internal link has an ``anchor`` (a bookmark name). Change one with ``Document.set_hyperlink_url`` or
     ``Document.remove_hyperlink``.
+
+    The snapshot has no ``tooltip``: a tooltip is written by the calls that add a link, and not read back.
     """
 
     def __new__(
@@ -1243,10 +1311,15 @@ class SectionHandle:
         """The ``w:sectPr`` element of the section as an XML string."""
     def replace_xml(self, xml: str) -> None:
         """Replace the properties of the section with ``xml``, a ``w:sectPr`` element. The handle stays valid; the
-        section's header and footer handles are retired when what it shows changes.
+        section's header and footer handles are retired when what it shows changes. Start from ``xml``: the refusals
+        are those of ``Paragraph.replace_xml``.
         """
     def set_text_watermark(self, text: str, *, width: int, height: int, font_size: int, variant: str = "default", rotation: float = 315.0, color: str = "D9D9D9", font_family: str = "Calibri", opacity: float = 0.5) -> None:
-        """Author actual DrawingML text, with styled real text in both representations."""
+        """Author actual DrawingML text, with styled real text in both representations. ``width``, ``height`` and
+        ``font_size`` are required lengths; ``variant`` is ``"default"``, ``"first"`` or ``"even"`` (``ValueError``
+        otherwise); ``rotation`` is in degrees, ``color`` six hex digits without ``#``, ``font_family`` a font name and
+        ``opacity`` runs from 0 to 1. Google Docs drops it.
+        """
     def set_image_watermark(self, data: bytes, filename: str, *, width: int, height: int, variant: str = "default", rotation: float = 0.0, opacity: float = 0.5) -> None:
         """Add an image watermark to the section's header of ``variant`` (``"default"``, ``"first"`` or ``"even"``).
         ``data`` is the image bytes, ``width`` and ``height`` are required lengths in EMU, ``rotation`` is in degrees
@@ -1390,6 +1463,9 @@ class SectionHandle:
 class HeaderFooter:
     """The header or footer of one section for one variant (default, first-page or even-page), read from a
     ``Document.section(index)`` handle. A section without a story of its own is linked to the previous one.
+
+    A header or footer that has just been created holds no paragraph: add one with ``add_paragraph``. Word ignores
+    even-page headers while ``Document.settings.odd_and_even_pages_header_footer`` is off.
     """
 
     def __new__(cls, *, _private: _Never) -> HeaderFooter: ...
@@ -1429,7 +1505,9 @@ class FootnoteEndnote:
     def __new__(cls, *, _private: _Never) -> FootnoteEndnote: ...
     @property
     def id(self) -> int:
-        """The ``w:id`` of the note, an ``int``."""
+        """The ``w:id`` of the note, an ``int``. A structural edit retires the handle and no call fetches it again, but
+        the id keeps naming the note: remove it later with ``Document.remove_footnote`` or ``remove_endnote``.
+        """
     @property
     def paragraphs(self) -> tuple[Paragraph, ...]:
         """The paragraphs of the note as a tuple; tables are not included. The first paragraph of a note made by
@@ -1862,7 +1940,9 @@ class EmbeddedFont:
         """The face: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``."""
     @property
     def data(self) -> bytes:
-        """The font file bytes as given to ``Document.embed_font``, not the obfuscated form stored in the package."""
+        """The font file bytes as given to ``Document.embed_font``, not the obfuscated form stored in the package. A
+        face a file stores unobfuscated is read as is.
+        """
     @property
     def font_key(self) -> str:
         """The key (a GUID in braces) that identifies the embedded face. ``Document.embed_font`` derives it from the font
@@ -1873,7 +1953,9 @@ class EmbeddedFont:
         """``True`` when the embedded face is flagged as a subset of the font, as given to ``Document.embed_font``."""
     @property
     def license(self) -> FontEmbeddingLicense:
-        """The ``FontEmbeddingLicense`` the caller gave when the face was embedded."""
+        """The ``FontEmbeddingLicense`` the caller gave when the face was embedded. A face whose file records no licence
+        reads as ``authorized=False`` with an empty identity.
+        """
 
 @_final
 class FontDefinition:
@@ -1891,10 +1973,14 @@ class FontDefinition:
         """The alternate name of the font (``w:altName``), or ``None``."""
     @property
     def family(self) -> str | None:
-        """The font family hint (``w:family``, for example ``"swiss"``), or ``None``."""
+        """The font family hint (``w:family``), or ``None``: ``"roman"``, ``"swiss"``, ``"modern"``, ``"script"``,
+        ``"decorative"`` or ``"auto"``; ``Document.set_font`` raises ``DocxError`` for any other value.
+        """
     @property
     def pitch(self) -> str | None:
-        """The pitch hint (``w:pitch``), or ``None``."""
+        """The pitch hint (``w:pitch``), or ``None``: ``"default"``, ``"fixed"`` or ``"variable"``; ``Document.set_font``
+        raises ``DocxError`` for any other value.
+        """
     @property
     def embedded_fonts(self) -> tuple[EmbeddedFont, ...]:
         """A tuple of the ``EmbeddedFont`` faces embedded for this font, empty when none is."""
@@ -1909,7 +1995,8 @@ class MailMergePackageSource:
     @staticmethod
     def embedded(columns: _Sequence[str], records: _Sequence[_Sequence[str]]) -> MailMergePackageSource:
         """Build a source from rows held in the document: ``columns`` are the column names and ``records`` the rows, each
-        a sequence of strings.
+        a sequence of strings. The rows are stored offline as a custom XML table that oxoffice reads back; Word is not
+        known to read it as a data source.
         """
     @staticmethod
     def external(uri: str) -> MailMergePackageSource:
@@ -1997,7 +2084,8 @@ class MailMergeSettings:
 @_final
 class MailMergeFieldMapping:
     """Maps one column of a mail-merge data source to one of Word's address roles (``FirstName``, ``LastName``,
-    ``EmailAddress``, ...). Passed in ``MailMergePackageOptions.mappings`` and read back from it.
+    ``EmailAddress``, ...). Passed in ``MailMergePackageOptions.mappings`` and read back from it. A role that is not
+    one of Word's raises ``DocxError``.
     """
 
     def __new__(cls, column: int, source_name: str, mapped_name: str, *, language: str | None = None, dynamic_address: bool | None = None) -> MailMergeFieldMapping: ...
@@ -2099,10 +2187,22 @@ class Document:
     with ``paragraphs``, ``tables``, ``comments``, ``revisions``; edit it with the ``add_*``, ``insert_*``,
     ``replace_*`` and ``remove_*`` methods; write it with ``save`` or ``to_bytes``. Handles read from it
     (``Paragraph``, ``Run``, ``Table``) go stale after an edit that retires them.
+
+    A new document holds Word's usual styles: Normal, Heading 1 to 9, Title, Subtitle, No Spacing, Quote, List
+    Paragraph, Caption and Table Grid.
     """
 
     def sign(self, private_key: bytes, certificate: bytes) -> _SignatureReport:
-        """Sign current typed content with DER or one unencrypted PKCS#8/X.509 PEM block."""
+        """Sign current typed content with DER or one unencrypted PKCS#8/X.509 PEM block.
+
+        ``private_key`` is the bytes of an RSA key in PKCS#8, ``certificate`` the bytes of an X.509 certificate. The
+        signature covers every part and relationship and is in the document when the call returns; it returns the
+        report ``verify_signatures`` returns for it. A document that already holds a signature raises ``PackageError``.
+        A report is a dict: ``signature_part``, ``signer`` (``subject``, ``issuer``, ``serial_number``),
+        ``cryptographically_valid``, ``coverage_complete``, ``covered_parts``, ``covered_relationships`` and
+        ``issues``, a list of ``{"kind": ..., "details": {...}}`` such as ``changed_reference`` or
+        ``uncovered_relationship``.
+        """
     def set_mail_merge_package(self, options: MailMergePackageOptions) -> None:
         """Writes Word's mail-merge setup from a ``MailMergePackageOptions`` (data source, settings, field mappings,
         recipients) without merging anything, replacing any setup the file already had; read it back with
@@ -2120,22 +2220,28 @@ class Document:
         """Read the records of the stored mail-merge package without merging: returns a ``MailMergePreparedData`` whose
         ``records`` are dicts (column to text) and ``diagnostics`` explain what could not be read. With
         ``policy="offline"`` (default) only an embedded data source is read: an external one gives an
-        ``external_source_blocked`` diagnostic and no records, and an embedded one whose recipients carry a tag it
-        cannot match gives an ``unsupported_source`` diagnostic and no records. With ``policy="caller_supplied"`` the
+        ``external_source_blocked`` diagnostic and no records, and an embedded one with field mappings or recipients
+        gives an ``unsupported_source`` diagnostic and no records. With ``policy="caller_supplied"`` the
         rows you pass in ``external_records`` are returned instead. ``DocxError`` when the document has no mail-merge
         package or when ``external_records`` is given with the offline policy; ``ValueError`` for another ``policy``.
         """
     def verify_signatures(self) -> tuple[_SignatureReport, ...]:
-        """Verify serialized current content, without publishing state or asserting chain trust."""
+        """Verify serialized current content, without publishing state or asserting chain trust. It returns one report
+        (the dict ``sign`` describes) for each signature, an empty tuple when the document is unsigned. It checks the
+        document as it is now, so an edit made after signing shows in ``issues``.
+        """
     @property
     def fonts(self) -> tuple[FontDefinition, ...]:
         """The font table as a tuple of ``FontDefinition`` (``name``, ``alternate_name``, ``family``, ``pitch``,
         ``embedded_fonts``), a snapshot taken at each access; the index of a record is what ``embed_font_at`` takes.
+        A font table can hold two records of one name: the calls that take a name refuse it with ``DocxError``, so
+        use the ``_at`` calls with the index.
         """
     def set_font(self, font: FontDefinition) -> None:
         """Adds a font record to the font table, or replaces the record of the same name with the given
         ``FontDefinition`` (its embedded faces are kept, its other fields come from the new definition). Returns
-        ``None``.
+        ``None``. ``DocxError`` when ``family`` or ``pitch`` is not one of the values listed on ``FontDefinition``, or
+        when the name matches several records (``set_font_at`` then addresses one).
         """
     def set_font_at(self, index: int, font: FontDefinition) -> None:
         """Replaces the font record at ``index`` of the font table with ``font``. The name must stay the record's own,
@@ -2152,6 +2258,11 @@ class Document:
         ``font_key`` is the GUID the face is stored under, derived from the font data when omitted; one that is not a
         16-byte GUID raises ``DocxError``. ``subsetted`` only writes the flag that says the font is a subset: the
         whole font is stored. Every handle stays valid.
+
+        Embedding turns ``embed_true_type_fonts`` on. The renders of oxoffice (``to_pdf``, the page images) draw
+        the embedded face; a font of the same name given by ``fonts=`` or ``font_dir=`` wins over it, and a document
+        whose ``embed_true_type_fonts`` is ``False`` has its embedded faces ignored (an absent flag counts as on).
+        All four kinds are stored, and the renders of oxoffice use the faces supplied.
         """
     def embed_font_at(self, index: int, font: _FontInput, kind: _FontKind = "regular", *, license: FontEmbeddingLicense, font_key: str | None = None, subsetted: bool = False) -> None:
         """Like ``embed_font`` but addresses the font record by its 0-based index in ``Document.fonts`` instead of its
@@ -2208,22 +2319,33 @@ class Document:
         ``track_changes``, where it is not recorded yet.
         """
     def chart_legend(self, paragraph: Paragraph) -> dict[str, bool | str]:
-        """Effective legend properties of the live direct-body chart paragraph."""
+        """Effective legend properties of the live direct-body chart paragraph.
+
+        Returns ``{"visible", "position", "overlay"}``. A new chart has no legend, so ``visible`` is False.
+        ``position`` is one of ``r``, ``l``, ``t``, ``b``, ``tr``.
+        """
     def set_chart_legend(self, paragraph: Paragraph, *, visible: bool | None = None, position: _Literal["r", "l", "t", "b", "tr"] | None = None, overlay: bool | None = None) -> None:
-        """None leaves a property unchanged. Hidden legends discard their settings."""
+        """None leaves a property unchanged. Hidden legends discard their settings.
+
+        ``visible=True`` adds the legend to a chart that has none. ``position`` takes ``r``, ``l``, ``t``, ``b`` or
+        ``tr``; any other value raises ``ValueError``.
+        """
     def chart_data(self, paragraph: Paragraph) -> Chart:
         """The kind and cached data of the live direct-body chart paragraph."""
     def replace_chart_data(self, paragraph: Paragraph, chart_data: object) -> None:
         """Replaces the data of the chart in a direct body paragraph, in the chart and in its embedded workbook; the
         series formatting is kept and a chart another drawing shares is copied first.
+
+        The chart kind is kept. A chart linked to an outside workbook raises ``DocxError``, and so does a document
+        with track changes on.
         """
     def to_html(self) -> str:
         """The body as a complete HTML document: comments, notes, headers and footers are left out (``oxoffice docx
-        convert`` appends them); equations are written as MathML.
+        convert`` appends them); equations are written as MathML; a chart is written as a table of its cached data.
         """
     def to_markdown(self) -> str:
         """The body as Markdown: comments, notes, headers and footers are left out (``oxoffice docx convert`` appends
-        them); equations are written as LaTeX.
+        them); equations are written as LaTeX; a chart is written as a table of its cached data.
         """
     def text(self) -> str:
         """A method, not a property: returns the accepted-view text of the body as one string. A paragraph ends with a
@@ -2255,11 +2377,14 @@ class Document:
         """
     def to_odt(self) -> OdtExportResult:
         """Exports the document to OpenDocument Text and returns an ``OdtExportResult`` (``bytes``, ``diagnostics``);
-        each ``OdtDiagnostic`` (``path``, ``message``) names something that was dropped.
+        each ``OdtDiagnostic`` (``path``, ``message``) names something that was dropped. Equations are kept (LibreOffice
+        reads them back as equations).
         """
     def to_rtf(self) -> RtfExportResult:
         """Exports the document to RTF and returns an ``RtfExportResult`` (``bytes``, ``diagnostics``); each
-        ``RtfDiagnostic`` (``offset``, ``destination``, ``message``) names something that was dropped.
+        ``RtfDiagnostic`` (``offset``, ``destination``, ``message``) names something that was dropped. Equations are
+        kept (Word reads them back as equations), and so are the paragraph styles and each section's page size,
+        orientation, margins and columns.
         """
     def to_epub(self) -> EpubExportResult:
         """Exports the document to EPUB and returns an ``EpubExportResult`` (``bytes``, ``diagnostics``); each
@@ -2309,16 +2434,26 @@ class Document:
         ...
     def validate(self) -> ValidationReport:
         """Checks the package and the document against the rules oxoffice knows and returns a ``ValidationReport``:
-        ``findings`` (each with a ``severity`` such as ``"warning"`` and a ``message``) and ``is_valid``. A missing
+        ``findings`` (each with a ``severity`` of ``"error"`` or ``"warning"`` and a ``message``) and ``is_valid``. It
+        checks the document as a save would write it now, with the checks of ``oxoffice docx validate``. A missing
         title or author is only a warning.
         """
     def render_template(self, data: dict[str, _JsonValue], *, grammar_version: int | None = None) -> int:
-        """Render ``{{ path }}`` tags from data; comments are left as written."""
+        """Render ``{{ path }}`` tags from data; comments are left as written. It returns the number of tags rendered.
+
+        A tag may span runs; the text takes the format of its first run. ``{% for x in path %}`` and ``{% if path %}``
+        blocks are closed by ``{% endfor %}`` and ``{% endif %}``, and each marker sits alone in its paragraph or
+        table row. Values are written as JSON writes them (``3``, ``1.5``, ``true``): pass a string to control the
+        format. A missing path, a marker that is not alone or one that is not closed raises ``ValueError`` naming the
+        problem, and the document is left unchanged.
+        """
     def set_note_policy(self, family: str, *, format: str | None = None, start: int | None = None, restart: str = "continuous", placement: str | None = None) -> None:
         """Sets how the document numbers and places its footnotes or endnotes: ``family`` is ``"footnote"`` or
         ``"endnote"``, ``format`` one of ``"decimal"``, ``"upperRoman"``, ``"lowerRoman"``, ``"upperLetter"``,
-        ``"lowerLetter"``, ``"chicago"`` (``None`` keeps the family default), ``start`` the first number (a positive
-        ``int``), ``restart`` ``"continuous"``, ``"eachSect"`` or ``"eachPage"``, and ``placement`` ``"pageBottom"``,
+        ``"lowerLetter"``, ``"chicago"`` (the asterisk, dagger, double dagger and section sign, then doubled; ``None``
+        keeps the family default: footnotes 1, 2, 3 and endnotes i, ii, iii, as Word shows them and a PDF draws them
+        when the file sets no format), ``start`` the first number (a positive ``int``), ``restart`` ``"continuous"``,
+        ``"eachSect"`` or ``"eachPage"``, and ``placement`` ``"pageBottom"``,
         ``"beneathText"``, ``"sectEnd"`` or ``"docEnd"`` (default ``"pageBottom"`` for footnotes, ``"docEnd"`` for
         endnotes). An unknown value raises ``ValueError``, ``start`` of 0 raises ``DocxError``; for one section use
         ``section(i).set_note_policy``.
@@ -2329,9 +2464,14 @@ class Document:
         raises ``DocxError`` too. There is no getter.
         """
     def set_text_watermark(self, text: str) -> None:
-        """Author the existing native VML compatibility watermark."""
+        """Author the existing native VML compatibility watermark: a VML shape in every active header variant, creating
+        the headers where there are none. Google Docs drops it. For one section and variant, with the size, rotation,
+        colour and opacity, use ``section(i).set_text_watermark``.
+        """
     def set_image_watermark(self, data: bytes, filename: str, width: int, height: int) -> None:
-        """Author the existing native VML image watermark, with checked EMU dimensions."""
+        """Author the existing native VML image watermark, with checked EMU dimensions, in every active header variant.
+        Google Docs drops it. For one section and variant, use ``section(i).set_image_watermark``.
+        """
     def section(self, index: int) -> SectionHandle:
         """Returns the live ``SectionHandle`` of the section at ``index`` (zero-based), whose headers, footers,
         watermark, page border and note policy can be edited; ``IndexError`` when ``index`` is out of range. For a
@@ -2340,6 +2480,11 @@ class Document:
     def add_footnote(self, reference: Paragraph | Run, text: str = "") -> FootnoteEndnote:
         """Add a footnote whose reference goes at the end of ``reference``. Under a tracked changes session the reference
         and the note's content are written as inserted: rejecting removes the note.
+
+        ``reference`` is a body paragraph or its last run. The reference mark takes Word's ``FootnoteReference``
+        style, and a notes part that is new gets Word's separator notes. The returned handle is retired by a
+        structural edit and cannot be fetched again: keep its ``id`` to remove the note later with
+        ``remove_footnote``.
         """
     def add_endnote(self, reference: Paragraph | Run, text: str = "") -> FootnoteEndnote:
         """Add an endnote, as ``add_footnote`` adds a footnote, tracked the same way under a session."""
@@ -2351,13 +2496,15 @@ class Document:
     @property
     def default_font_name(self) -> str | None:
         """The document default font name written in ``w:docDefaults``, or ``None`` when it sets none. A new document has
-        ``"Calibri"``.
+        ``"Calibri"``. Assigning writes ``w:docDefaults``; a style that sets its own font keeps it.
         """
     @default_font_name.setter
     def default_font_name(self, value: str | None) -> None: ...
     @property
     def default_font_size(self) -> _shared.Length | None:
-        """The document default font size as a ``Length`` (EMU: 139700 for 11 pt), or ``None`` when unset."""
+        """The document default font size as a ``Length`` (EMU: 139700 for 11 pt), or ``None`` when unset. Assigning
+        writes ``w:docDefaults``; a style that sets its own size, such as a heading, keeps it.
+        """
     @default_font_size.setter
     def default_font_size(self, value: _shared.Length | int | None) -> None: ...
     def __new__(cls, path: _Path | _BinaryIO | None = None) -> Document: ...
@@ -2374,7 +2521,10 @@ class Document:
         """
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Document:
-        """Opens the password-protected document at ``path``."""
+        """Opens the password-protected document at ``path``. A wrong password raises ``PackageError``, as ``Document``,
+        ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is saved without a
+        password by ``save`` and ``to_bytes``: use ``save_encrypted`` to keep it protected.
+        """
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Document:
@@ -2383,8 +2533,13 @@ class Document:
     def from_html(html: str, *, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[Document, tuple[HtmlDiagnostic, ...]]:
         """Static method: builds a new document from an HTML string and returns ``(document, diagnostics)``, each
         ``HtmlDiagnostic`` (``location``, ``message``) naming what was dropped or approximated, such as a script or an
-        image not found. ``images`` is a list of ``(name, data, content_type)`` the HTML may refer to; nothing is read
-        from disk.
+        image not found. ``images`` is a list of ``(source, bytes, filename)`` the HTML may refer to, ``filename``
+        choosing the media extension; nothing is read from disk.
+
+        Links with a safe target and ``data:`` images are kept; a ``javascript:`` link loses its target and keeps
+        its text, with a diagnostic. A space before or after a bold, italic, underlined or struck span stays outside
+        the span, spaces on both sides of a span edge collapse into one (``a <s>b </s> c`` reads ``a b c``), and
+        ``&nbsp;`` is kept. ``HtmlDiagnostic.property`` names the CSS property a diagnostic is about.
         """
     @staticmethod
     def open_html(path: _Path, *, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[Document, tuple[HtmlDiagnostic, ...]]:
@@ -2397,8 +2552,12 @@ class Document:
     def from_markdown(markdown: str, *, template: Document | _Path | None = None, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[Document, tuple[HtmlDiagnostic, ...]]:
         """Static method: builds a new document from CommonMark text (with GitHub tables and strikethrough) and returns
         ``(document, diagnostics)``. ``template`` is a ``Document`` or a path whose styles, numbering, headers and
-        footers the new document takes, its own content is not kept; ``images`` is a list of ``(name, data,
-        content_type)`` the text may refer to, nothing is read from disk.
+        footers the new document takes, its own content is not kept; ``images`` is a list of ``(source, bytes,
+        filename)`` the text may refer to, ``filename`` choosing the media extension, nothing is read from disk.
+
+        Headings take ``Heading 1`` to ``Heading 6``, block quotes ``Quote``, code ``HTMLPreformatted``, lists
+        numbering, links hyperlinks, and a table gets a header row. In a diagnostic, ``location`` is a byte range of
+        the Markdown text such as ``"bytes 0..23"``.
         """
     @staticmethod
     def open_markdown(path: _Path, *, template: Document | _Path | None = None, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[Document, tuple[HtmlDiagnostic, ...]]:
@@ -2420,6 +2579,11 @@ class Document:
         from a file refuses to replace that file unless ``overwrite_source`` is true, unlike python-docx. Even then it
         raises ``PackageError``, writing nothing, if that file holds other bytes than the document was opened from
         (someone else saved it since): open it again and redo the edits.
+
+        The refusal holds however the path is spelled or linked. A path ending ``.docx``, ``.docm``, ``.dotx`` or
+        ``.dotm`` writes that package class (a template saved as ``.docx`` becomes a document); any other extension
+        keeps the class the document has. A document with a VBA project refuses a macro-free extension. A ``.pdf``
+        path raises ``ValueError``: use ``to_pdf``. The file is replaced atomically and keeps its mode.
         """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
@@ -2533,6 +2697,12 @@ class Document:
         headers and footers and the notes as fillable PDF form fields: text, check boxes, lists and dates with their
         values. A control tagged "signature" or "signature:<name>" becomes an empty signature field. It needs the
         accepted view, and raises ValueError with revision_view="tracked".
+
+        revision_view="tracked" draws deletions struck through, insertions underlined and a change bar. A link to a
+        bookmark (a table of contents entry, ``add_internal_hyperlink``) goes to the bookmark's paragraph, and links
+        are tagged for screen readers. Pictures in PNG (interlaced too) and JPEG are drawn. A chart number format
+        oxoffice cannot apply draws its labels as General, with a diagnostic, and Wingdings 2 bullets are mapped to
+        Unicode. Every render has a ``..._with_diagnostics`` twin that returns ``(result, diagnostics)``.
         """
     def to_pdfa_deterministic(
         self,
@@ -2628,7 +2798,9 @@ class Document:
         """Record how ``edited`` differs from this document as tracked changes.
 
         ``granularity`` selects the unit of a text change. The default ``"run"`` replaces a changed run whole, while
-        ``"word"`` and ``"character"`` mark only the changed words or characters. ``ignored_stories`` takes
+        ``"word"`` and ``"character"`` mark only the changed words or characters (``"word"`` writes one deletion then
+        one insertion for each changed stretch). A paragraph deleted and inserted whole carries its simple fields in
+        Word's complex form and its links as ``HYPERLINK`` fields. ``ignored_stories`` takes
         ``Story.kind`` names. The ignore options and ``ignored_stories`` are left-biased: an ignored difference or
         story keeps this document's content. With ``ignore_comments=True`` the result keeps this document's comments
         and anchors, and the comments of ``edited`` are not carried over. An unknown option value raises
@@ -2673,7 +2845,7 @@ class Document:
     def sections(self) -> tuple[Section, ...]:
         """The sections of the document as a tuple of ``Section`` snapshots, in order, the last one being the section
         that ends the body (``is_final``). Lengths in a snapshot are plain EMU ints, ``None`` when the section sets
-        none.
+        none. A snapshot is read only: edit a section through ``section(i)`` or ``update_section``.
         """
     def update_section(
         self,
@@ -2758,6 +2930,13 @@ class Document:
         line multiple with the auto rule. Raises ``KeyError`` when a base or next style names no style, ``TypeError``
         for a bool or another line_spacing type, and ``ValueError`` for a duplicate ID or name or any other invalid
         argument.
+
+        ``borders`` maps an edge (``top``, ``bottom``, ``left``, ``right``, ``between`` or ``bar``) to ``(style, size,
+        color)``: a border style name (``none``, ``single``, ``thick``, ``double``, ``dotted``, ``dashed``,
+        ``dotDash`` or ``wave``), the width in eighths of a point, and an ``RGBColor``. ``tab_stops`` is a list of
+        ``(position, alignment, leader)``: a length, a ``WD_TAB_ALIGNMENT`` member and a ``WD_TAB_LEADER`` member or
+        ``None``. The paragraph keywords (spacing, indents, alignment, line spacing, keep and page-break flags, borders, shading,
+        tab stops) raise ``ValueError`` on a character style.
         """
     def set_style(
         self,
@@ -2791,6 +2970,10 @@ class Document:
         Omitting line_spacing keeps both. Lengths and font size are EMU. A Length line_spacing writes an exact pitch,
         and an int or float writes a line multiple with the auto rule. Invalid style references, invalid values or
         graph changes leave the document unchanged.
+
+        ``borders`` and ``tab_stops`` take the forms of ``add_style``. ``borders`` sets the edges it names and leaves
+        the others; an empty mapping removes all of them. ``tab_stops`` replaces the whole set; an empty list removes
+        it. ``KeyError`` when the style does not exist.
         """
     def remove_style(self, style: str) -> bool:
         """Remove the style ``style`` (a name or an id) and return ``True``; ``False`` when no such style is defined.
@@ -2820,7 +3003,8 @@ class Document:
         writes that spacing; a bare integer that would round to zero twips is refused. A Length line_spacing writes an
         exact rule, and a float or int line_spacing writes a line multiple with the auto rule, as set_style does, so
         the value default_paragraph_format reads writes back unchanged. A float for space_before or space_after, a
-        bool, or any other type is refused and the document stays unchanged.
+        bool, or any other type is refused and the document stays unchanged. The ``DefaultParagraphFormat`` read
+        before is a snapshot: read it again after setting. No handle is retired.
         """
     def part_names(self) -> tuple[str, ...]:
         """A method, not a property: returns the names of every part the package would write now, as a sorted tuple of
@@ -2835,7 +3019,8 @@ class Document:
     def add_numbering_definition(self, levels: _Sequence[ListLevel]) -> int:
         """Adds a list definition made of 1 to 9 ``ListLevel`` objects and returns its definition id (otherwise
         ``DocxError``). It is not a list yet: make an instance with ``add_numbering_instance`` and assign
-        ``paragraph.numbering = (num_id, level)``.
+        ``paragraph.numbering = (num_id, level)``. The ids it and ``add_numbering_instance`` return keep naming the
+        same definition and instance after later edits and after a save.
         """
     def add_numbering_instance(self, definition_id: int, *, start: int | None = None, level: int = 0) -> int:
         """Makes a list instance of the definition ``definition_id`` and returns its ``num_id``, the first half of
@@ -2851,22 +3036,24 @@ class Document:
         """Appends a numbered list item with ``text`` at the end of the body at list level ``level`` (0 to 8, else
         ``ValueError``) and returns the new ``Paragraph``. Successive items continue the same list; ``restart=True``
         gives the item a numbering instance of its own, so it counts from 1 again, and every earlier handle is
-        retired. Under ``track_changes`` the item is written as an insertion.
+        retired; the items added after it continue that restarted list. Under ``track_changes`` the item is written
+        as an insertion.
         """
     def restart_numbering(self, paragraph: Paragraph, *, start: int = 1) -> int:
         """Moves ``paragraph`` and the rest of its list (the later items at its level or deeper, up to the next item
         above it) to a new numbering instance that counts from ``start`` (default 1), and returns the new ``num_id``.
-        ``paragraph`` must be a direct body paragraph that shows a number: a paragraph with none raises ``DocxError``,
-        a ``start`` that is not an ``int`` (or is a ``bool``) raises ``TypeError``, and under ``track_changes`` the
-        call raises ``DocxError``.
+        A paragraph numbered through its style (``List Number``, a numbered heading) gets its own numbering and keeps
+        its style. ``paragraph`` must be a direct body paragraph that shows a number: a paragraph with none raises
+        ``DocxError``, a ``start`` that is not an ``int`` (or is a ``bool``) raises ``TypeError``, and under
+        ``track_changes`` the call raises ``DocxError``.
         """
     def remove_footnote(self, id: int) -> None:
-        """Remove the footnote with id ``id`` (``FootnoteEndnote.id``) and its reference mark in the text. ``DocxError``
-        when no footnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+        """Remove the footnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
+        mark in the text. ``DocxError`` when no footnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
         """
     def remove_endnote(self, id: int) -> None:
-        """Remove the endnote with id ``id`` (``FootnoteEndnote.id``) and its reference mark in the text. ``DocxError``
-        when no endnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+        """Remove the endnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
+        mark in the text. ``DocxError`` when no endnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
         """
     @property
     def charts(self) -> tuple[Chart, ...]:
@@ -2902,6 +3089,8 @@ class Document:
         """Counts the occurrences of ``text`` without overlaps, matching case, and not across a paragraph end, and
         returns a dict keyed by story kind (``{"body": 3}``); a story kind with no match is absent. The text is
         searched in the text a reader sees, and an empty ``text`` raises ``ValueError``.
+
+        The comments' own text is counted under ``"comment"``, but ``try_replace_text`` does not change it.
         """
     @property
     def header_footer_variants(self) -> tuple[HeaderFooterVariant, ...]:
@@ -2961,6 +3150,14 @@ class Document:
         that clash with the destination are reused or renamed. ``IndexError`` when ``at`` is past the end,
         ``TypeError`` for a bool; under a tracked changes session the inserted blocks are written as tracked
         insertions. Handles into the document are retired.
+
+        Without ``policy`` the inserted text takes the target's formatting, as Word's Insert > Text from File does: a
+        style the target defines under the same id and type keeps the target's definition, the document defaults of
+        ``other`` are not written, and each inserted list is numbered on its own (it restarts at 1). With a ``policy``
+        the named styles of ``other`` are kept: identical ones are reused, a different one comes in under a new id,
+        and the default paragraph style and document defaults of ``other`` come in as ``NormalMerge1``. The headers,
+        footers and page setup of ``other`` are not copied. To insert only some blocks of ``other``, build a
+        ``DocumentFragment`` with ``DocumentFragment.from_range`` and use ``import_fragment``.
         """
     def import_fragment(self, destination: _Location, fragment: DocumentFragment, *, policy: FragmentConflictPolicy | None = None) -> None:
         """Inserts a ``DocumentFragment`` into the body: before the block at ``destination`` (a ``ContentLocation`` or a
@@ -2973,14 +3170,35 @@ class Document:
         """Report the issues of the form's fields. With the fallback, a date control in another language is read as
         fill_form writes it: its shown date must be the one the fallback's names give. For ``date_names_fallback`` see
         set_content_control_value_by_tag.
+
+        A form is the body content controls (by tag) and the legacy form fields of every story, checked against the
+        ``FormFieldRule`` list passed each call: the file stores no rules. Nothing changes. Each
+        ``FormValidationIssue`` (``target``, ``source_part``, ``ordinal``, ``message``) is an empty required field
+        (``"required value is empty"``) or a value its control does not accept (``"current form value is invalid"``).
+        The whole document is read on each call, so pass every rule in one call.
         """
     def fill_form(self, rules: _Sequence[FormFieldRule], assignments: _Sequence[FormFieldAssignment], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
-        """Write the assignments' values. For ``date_names_fallback`` see set_content_control_value_by_tag."""
+        """Write the assignments' values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+
+        Each ``FormFieldAssignment`` names a target that a rule names and a ``FormFieldValue``: ``text`` for a text
+        field, a date control or a combo box or drop-down control (one of its items, by value or display text),
+        ``checked`` for a check box, ``selected_index`` for a legacy drop-down. It returns, for each assignment, the
+        number of fields reached. It does not check ``required``: run ``validate_form`` after. It is all or nothing:
+        an unknown target, a target no rule names or a value of the wrong kind raises ``DocxError`` and changes
+        nothing.
+        """
     def reset_form(self, rules: _Sequence[FormFieldRule], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
-        """Write the rules' reset values. For ``date_names_fallback`` see set_content_control_value_by_tag."""
+        """Write the rules' reset values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+
+        Each rule's ``FormResetValue`` is a ``value`` or, for content controls only, a ``placeholder`` text. It
+        returns, for each rule, the number of fields reached, does not check ``required`` and is all or nothing.
+        """
     def protect_form(self, rules: _Sequence[FormFieldRule], protection: DocumentProtection, *, date_names_fallback: str | None = None) -> None:
         """Protect the document for forms when validate_form reports no issue, read with the same fallback. For
         ``date_names_fallback`` see set_content_control_value_by_tag.
+
+        ``protection`` must be a ``DocumentProtection`` of mode ``"forms"`` (``DocxError`` for another mode), and an
+        invalid form is refused with nothing changed.
         """
     @property
     def document_protection(self) -> DocumentProtection | None:
@@ -3039,7 +3257,11 @@ class Document:
         locale_filter: int | None = None,
         tags: _Sequence[str] = (),
     ) -> None:
-        """Set the style, and the selectors of every bibliography in the document."""
+        """Set the style, and the selectors of every bibliography in the document.
+
+        ``style`` is one of the twelve names listed on ``BibliographyStyleInfo`` (``ValueError`` otherwise, naming
+        them). ``locale`` and ``locale_filter`` are Windows locale ids (1033 is en-US).
+        """
     def insert_citation(
         self, position: StoryRunPosition, sources: _Sequence[str | CitationSource], *, locale: int | None = None
     ) -> None:
@@ -3068,10 +3290,18 @@ class Document:
         locale_filter: int | None = None,
         tags: _Sequence[str] = (),
     ) -> None:
-        """Insert a bibliography where ``insert_content`` would put content, and set the style."""
+        """Insert a bibliography where ``insert_content`` would put content (a body index, a ``StoryItem`` or a
+        ``Story``), and set the style, a name listed on ``BibliographyStyleInfo``.
+        """
     def update_bibliography(self, *, default_locale: int | None = None) -> BibliographyUpdateReport:
         """Rebuild every citation and bibliography result. A field not covered yet fails the whole update and changes
         nothing.
+
+        A citation or bibliography field that names no locale takes ``default_locale`` (a Windows locale id such as
+        1033); without it, such a field raises ``DocxError``. Every source kind is covered in the ``"apa6"`` style;
+        in the 11 other styles only some kinds are (a one-author book is), and a source kind a style does not cover
+        yet raises ``DocxError`` ("has no bibliography entry yet"). Only ``"apa6"`` in en-US is checked against
+        Word's own results.
         """
     def set_legacy_form_field_value(self, name: str | None, value: str | bool | int, *, source_part: str | None = None, ordinal: int | None = None) -> LegacyFormField:
         """Set the value of the legacy form field (``FORMTEXT``, ``FORMCHECKBOX``, ``FORMDROPDOWN``) called ``name`` and
@@ -3093,6 +3323,13 @@ class Document:
         control takes instead; a language that is not one of them raises ValueError. Short names (MMM, ddd) need "en",
         the day period (AM/PM) "en-US" ("en" reads as "en-US"). A control in a shipped language is never changed by
         it.
+
+        ``KeyError`` for a tag that no control carries. The value is written as Word does: the placeholder flag goes;
+        a check box takes ``"true"`` or ``"false"``; a date control takes ``YYYY-MM-DD``, or ``YYYY-MM-DDTHH:MM[:SS]``
+        when its format shows a time (``ValueError`` for a time the format cannot show), gets ``w:fullDate`` and shows
+        the date in its format; a drop-down takes one of its items by value or display text and shows the display
+        text (``ValueError`` naming the items for another value). The keyword ``date_names_fallback`` is also on
+        ``bind_content_controls``, ``fill_form``, ``reset_form``, ``validate_form`` and ``protect_form``.
         """
     def set_content_control_value_by_alias(self, alias: str, value: str, *, date_names_fallback: str | None = None) -> int:
         """Set the value of the controls with ``alias``. For ``date_names_fallback`` see
@@ -3101,7 +3338,7 @@ class Document:
     @property
     def custom_properties(self) -> CustomProperties:
         """The custom file properties (``docProps/custom.xml``) as a ``CustomProperties`` accessor bound to this
-        document.
+        document. Google Docs drops custom properties.
         """
     @property
     def app_properties(self) -> AppProperties:
@@ -3132,7 +3369,9 @@ class Document:
         returns its id. The date is the current UTC time unless ``date`` gives an RFC 3339 string or ``undated=True``
         writes none (both together raise ``ValueError``; a malformed date raises ``DocxError``); ``initials`` stays
         unset when not given. A comment is not a revision, so ``track_changes`` writes none for it, and the call
-        retires the handles taken before it.
+        retires the handles taken before it. A comment oxoffice writes opens with Word's annotation mark run
+        (``w:annotationRef``, style ``CommentReference``) in a ``CommentText`` paragraph, both styles added when
+        missing: the first run of the comment's paragraph is that empty run.
         """
     def add_comment_on_text(
         self,
@@ -3155,7 +3394,8 @@ class Document:
         reference move with the root and cross its new range as ``reply_to`` writes them. Replies with no marker at
         all follow through the thread. Any other reply anchor, such as a reference without a range, refuses the move.
         A reply id is refused: move its thread root. Moving a root onto its own range reattaches replies an earlier
-        move left behind.
+        move left behind. The comment keeps its id, author, date, text and resolved flag; a ``Comment.anchor`` read
+        back is a valid ``range``. An unknown id or a range that cannot be placed raises ``DocxError``.
         """
         ...
     def move_comment_to_text(self, id: int, anchor: str, *, occurrence: int = 0) -> None:
@@ -3178,7 +3418,7 @@ class Document:
         (the current time when absent) and ``undated=True`` writes none (together with ``date`` it raises
         ``ValueError``). A reply to a reply is attached to the root of the thread. ``DocxError`` for an unknown
         ``parent_id`` or an invalid date; comments are not tracked changes, so it runs as a plain edit under a tracked
-        changes session.
+        changes session. The reply has its own reference mark, as Word gives it.
         """
     def resolve_comment(self, id: int, *, resolved: bool = True) -> bool:
         """Sets (``resolved=True``, the default) or clears the resolved flag of the comment with this ``id`` and returns
@@ -3227,11 +3467,21 @@ class Document:
         oxoffice's layout) and the ``TOC1``... styles. Returns a ``TocRebuildReport`` (``entry_count``,
         ``bookmark_count``, ``diagnostics``); a document without a TOC gives a report and no change. ``DocxError``
         under a tracked changes session.
+
+        The entry of a numbered heading gets a left tab stop after its number, as Word writes it. The field's ``\\o
+        "1-N"`` switch bounds the levels listed and ``\\u`` adds the paragraphs whose outline level lies within it.
+        The entry paragraphs are replaced, so a comment or bookmark marker placed on one is dropped with it.
         """
     def replace_text_at(
         self, item: StoryItem, old: str, new: str, *, expect: int | None = None
     ) -> int:
-        """Replace literal text only inside a checked paragraph, table or control item."""
+        """Replace literal text only inside a checked paragraph, table or control item.
+
+        ``item`` is a ``StoryItem`` from ``story_items``, of any story: a body paragraph or table, a table cell's
+        paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph or wrapper
+        boundary, and a count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. For
+        one paragraph or cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
+        """
     def try_replace_text(
         self, placeholder: str, replacement: str, *, expect: int | None = None
     ) -> int:
@@ -3239,6 +3489,13 @@ class Document:
         ``replacement`` and returns the number of replacements, 0 when there is no match. With ``expect=n`` it raises
         ``ReplacementCountError`` and changes nothing when the count is not ``n``; a replacement holding a character
         XML cannot carry raises ``DocxError``. Under ``track_changes`` each match becomes a deletion and an insertion.
+
+        It searches the body, its tables (nested too) and content controls at every level, the text boxes of the body,
+        headers and footers (a Word text box, written twice, counts once), headers and footers with their tables
+        (once per variant part), and footnotes and endnotes. Matching runs across run
+        boundaries on the text ``Paragraph.text`` reads: a tracked insertion is replaced inside its revision and
+        deleted text is not searched. A ``\\t`` in ``replacement`` becomes a tab, a ``\\n`` a line break. Chart labels
+        are not text of the document: rename a category in the chart data with ``replace_chart_data``.
         """
     def replace_all(
         self,
@@ -3248,8 +3505,10 @@ class Document:
     ) -> tuple[int, ...]:
         """Apply (old, new) or (old, new, expected) pairs in order, one after another, all or nothing: a later pair sees
         what an earlier one wrote, unlike the Rust ``Document::replace_all`` over a map, whose pairs apply together.
-        Returns the count of each pair. Raises UnreachedTextError when a pair's text is still in a paragraph after its
-        replacement, unless allow_unreached is true.
+        Returns the count of each pair as a tuple, ``(2, 1)`` for two pairs. Raises UnreachedTextError when a pair's text
+        is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one pass that reads and writes the
+        document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
+        searches.
         """
     def replace_all_regex_expected(self, pairs: _Sequence[tuple[str, str] | tuple[str, str, int | None]]) -> tuple[int, ...]:
         """Like ``replace_all_regex`` but with a check on the counts: each item is ``(pattern, replacement)`` or
@@ -3446,18 +3705,22 @@ class Document:
     def set_header(self, text: str) -> None:
         """Replaces the content of the default header with the plain text ``text`` (fields included), adding the header
         part when there is none. It applies to the header the last section shows: when that header is inherited from
-        an earlier section the shared header changes. Under ``track_changes`` it raises ``DocxError``.
+        an earlier section the shared header changes. A comment anchored in the replaced header goes with it. Adding
+        the part retires the ``SectionHandle`` and header or footer handles taken before; replacing the text of an
+        existing part retires none. Under ``track_changes`` it raises ``DocxError``.
         """
     def set_footer(self, text: str) -> None:
         """Replaces the content of the default footer with the plain text ``text`` (fields included), adding the footer
         part when there is none. It applies to the footer the last section shows: when that footer is inherited from
-        an earlier section the shared footer changes. Under ``track_changes`` it raises ``DocxError``.
+        an earlier section the shared footer changes. A comment anchored in the replaced footer goes with it. Adding
+        the part retires the ``SectionHandle`` and header or footer handles taken before; replacing the text of an
+        existing part retires none. Under ``track_changes`` it raises ``DocxError``.
         """
     def set_story_text(self, item: StoryItem, text: str) -> None:
         """Replaces the text of the paragraph ``item`` (a ``StoryItem`` from ``story_items``, in any story: body, header,
-        footer, note, cell) with ``text``, keeping the formatting of its first run. Under ``track_changes`` it writes
-        a deletion and an insertion; the ``StoryItem`` handles taken before the edit go stale, so read ``story_items``
-        again.
+        footer, note, cell) with ``text``, keeping the formatting of its first run; a ``\\t`` or ``\\n`` in ``text`` is
+        written as a tab or a line break. Under ``track_changes`` it writes a deletion and an insertion; the
+        ``StoryItem`` handles taken before the edit go stale, so read ``story_items`` again.
         """
     def add_hyperlink_to_story(self, story: Story, text: str, url: str) -> None:
         """Appends a new paragraph holding a hyperlink with the display ``text`` and the target ``url`` at the end of
@@ -3516,7 +3779,9 @@ class Document:
     def insert_toc(self, index: int, max_level: int = 3) -> None:
         """Insert a table of contents field (``TOC \\o "1-N" \\h``) at body index ``index`` (``0`` to the number of body
         blocks), preceded by a "Table of Contents" title paragraph; it holds no entries until ``rebuild_toc()`` is
-        called. ``max_level`` (1 to 9, default 3) is the deepest heading level listed. ``IndexError`` for an index
+        called, which lists the headings the document holds then, so the table may be inserted before them; with no
+        headings yet, an empty paragraph after the title ends the field. ``max_level`` (1 to 9,
+        default 3) is the deepest heading level listed. ``IndexError`` for an index
         past the end, ``ValueError`` for a ``max_level`` outside 1..9, ``DocxError`` under a tracked changes session.
         """
     @property
@@ -3545,6 +3810,10 @@ class Document:
         it, go too, with those ends and the ends just after it that close a bookmark started inside it; each start
         that goes moves the later items back by one more index.
 
+        A comment the item covers whole goes with its replies. A removal that would cut a comment in part raises
+        ``DocxError`` and changes nothing: move the thread first. Removing a picture also removes its image part once
+        nothing else uses it.
+
         Under a tracked changes session the item stays, written as removed (Word's deletion): it keeps its index and
         reads as its accepted text, ``""`` for a paragraph, until the revisions are resolved. Bookmark markers written
         between blocks stay. A block holding a revision, its own session's included, a section break or a content
@@ -3558,6 +3827,11 @@ class Document:
         just after it, go too, with those ends and the ends just after it that close a bookmark started inside it; all
         count in the result.
 
+        A comment the range covers whole goes with its replies; one it would cut in part raises ``DocxError`` and
+        changes nothing. A reversed range or one outside the body raises ``DocxError``; an empty range removes
+        nothing and returns 0. Removing a picture also removes its image part once nothing else uses it. One call
+        takes the whole range in one edit, so prefer it to a loop of ``remove_content`` calls.
+
         Under a tracked changes session the item stays, written as removed (Word's deletion): it keeps its index and
         reads as its accepted text, ``""`` for a paragraph, until the revisions are resolved. Bookmark markers written
         between blocks stay. A block holding a revision, its own session's included, a section break or a content
@@ -3566,7 +3840,10 @@ class Document:
     @_overload
     def find_content_index(self, content: Paragraph | Table) -> int:
         """The direct body index of a direct body block. Any other block (in a block content control, a cell, another
-        story) has none: pass the handle itself to the location calls.
+        story) has none, so ``ValueError``: pass the handle itself to the location calls.
+
+        A ``str`` is taken as text: the index of the first top-level block that ``find_content_indices`` finds for it,
+        ``ValueError`` when there is none.
         """
     @_overload
     def find_content_index(self, content: str) -> int: ...
@@ -3595,6 +3872,9 @@ class Document:
         it (a bookmark around a whole table), go too, with those ends, in the fragment. ``insert_content`` writes them
         back around the item.
 
+        Content that carries a comment raises ``DocxError`` and changes nothing: fragments do not own comment
+        threads. The fragment keeps the bytes of a picture it holds, so ``insert_content`` writes the image part back.
+
         Under a tracked changes session, ``index`` must be a direct body index: the block stays, written as removed,
         as for ``remove_content``, and the fragment holds it as it was.
         """
@@ -3612,10 +3892,16 @@ class Document:
     def clone_content(self, source: _Location, destination: _Location) -> None:
         """Copy the block at ``source`` before the block at ``destination``, or at an end. A block holding only part of a
         complex field is refused.
+
+        The copy keeps the formatting, fields and bookmarks; a copied bookmark is renamed ``MailMerge1``,
+        ``MailMerge2`` and so on. Comments are not copied.
         """
     def move_content(self, source: _Location, destination: _Location) -> None:
         """Move the block at ``source`` within its story, into or out of a block content control too. A block holding
         only part of a complex field is refused, and so is the only block of a control, header, note or text box.
+
+        ``destination`` is counted before the move: moving the second of ``A B C D E`` to index 3 gives ``A C B D E``.
+        The bookmark starts written between blocks whose bookmark ends inside the block move with it.
 
         Under a tracked changes session, a body paragraph is moved as Word tracks a move: the source stays as moved
         from, the copy goes in as moved to, each side in a range named alike, and one revision id resolves both.
@@ -3680,6 +3966,13 @@ class Paragraph:
     def replace_xml(self, xml: str) -> None:
         """Replace this paragraph's XML with ``xml``, a ``w:p`` element. The ``Paragraph`` stays valid; its runs and the
         story items are retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed.
+
+        Start from ``xml`` and change it: ``xml`` declares the namespace prefixes on its root, and every prefix the
+        replacement uses must be declared in it (a bare ``<w:p>`` raises ``XmlError``). A DOCTYPE, a second element or
+        an element of another kind raises ``XmlError`` too. The document is left unchanged and ``DocxError`` is raised
+        for a ``w:`` element oxoffice does not model, a foreign element whose namespace the root's ``mc:Ignorable``
+        does not list, a relationship id the part holding the paragraph lacks (a header's ids are those of its own
+        part), or a section break added or changed (``SectionHandle.replace_xml`` edits those).
         """
     def equations(self) -> tuple[Equation, ...]:
         """Call it: ``equations()`` returns a tuple of the paragraph's ``Equation`` objects, in order."""
@@ -3687,6 +3980,11 @@ class Paragraph:
         """Add the equation ``source`` to the paragraph. ``format`` is ``"latex"`` or ``"mathml"``, else ``ValueError``;
         ``display=True`` makes a display equation on its own line, the default an inline one. Returns an
         ``EquationInsertResult``: the ``equation`` and the ``diagnostics`` for what did not convert.
+
+        ``DocxError`` when ``source`` does not parse. The LaTeX
+        subset that is kept covers fractions, radicals, scripts on their own base, ``\\pi``, ``\\infty``, ``\\to``, an
+        upright ``\\lim`` and ``\\,`` thin spaces; anything else is dropped and reported in ``diagnostics``. The
+        equation reads back normalized: ``E = mc^2`` becomes ``E=m{c}^{2}``.
         """
     def find_text(self, text: str, occurrence: int = 0) -> TextSpan | None:
         """The ``occurrence``-th match of ``text``, counted from zero, in the paragraph's literal run text, or ``None``.
@@ -3699,12 +3997,19 @@ class Paragraph:
     def replace_text(
         self, old: str, new: str, *, expect: int | None = None
     ) -> int:
-        """Replace literal text within this paragraph, retaining run formatting."""
+        """Replace literal text within this paragraph, retaining run formatting. Returns the number of replacements.
+
+        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
+        """
     @property
     def text(self) -> str:
         """The text of the paragraph as it reads with tracked changes accepted: a tab is ``"\\t"``, a line break ``"\\n"``,
         and the result of a field is included. Assigning sets the text (``XmlError`` for a character XML cannot carry)
         and retires the paragraph's runs and the story items.
+
+        Assigning leaves one run without direct formatting, and keeps the paragraph style and format and the comment
+        ranges. It raises ``DocxError`` for a paragraph that holds one end of a field spanning several paragraphs, a
+        table of contents for instance.
         """
     @text.setter
     def text(self, value: str | None) -> None: ...
@@ -3727,6 +4032,11 @@ class Paragraph:
     def add_hyperlink(self, text: str, url: str | None = None, *, tooltip: str | None = None, anchor: object | None = None) -> Run:
         """Append a link run. Under a tracked changes session an external link is written as an inserted ``HYPERLINK``
         field (``\\o`` for the tooltip), as a tracked insertion holds it.
+
+        A ``url`` that starts with ``#`` names a bookmark of the document (``DocxError`` when there is none). The run
+        takes the ``Hyperlink`` character style, so ``run.style_id`` reads ``"Hyperlink"``; a document without that
+        style gets it, defined as Word does (blue ``0563C1``, underlined). The ``tooltip`` is written but a
+        ``Hyperlink`` snapshot has no field to read it back.
         """
     def add_internal_hyperlink(self, text: str, bookmark: str, *, tooltip: str | None = None) -> Run:
         """Append a link that jumps to the bookmark ``bookmark`` of this document, showing ``text``, and return its
@@ -3740,6 +4050,9 @@ class Paragraph:
     def style(self) -> str | None:
         """The paragraph style's ID (``"Heading1"``), the string ``style`` accepts back, not python-docx's style object;
         ``style_name`` is its display name.
+
+        Assign a style id or name that the document defines; ``None`` removes the style. ``KeyError`` when the document
+        has no style of that id or name, ``ValueError`` when it is a character or table style.
         """
     @property
     def style_name(self) -> str | None:
@@ -3759,6 +4072,8 @@ class Paragraph:
     def numbering(self) -> tuple[int, int] | None:
         """The list the paragraph belongs to as ``(num_id, level)``, the level from 0 to 8, or ``None`` when it is not
         numbered. Assign a pair or ``None``; a level above 8 raises ``ValueError``.
+
+        The ``num_id`` is written as given and not checked against the document's numbering definitions.
         """
     @numbering.setter
     def numbering(self, value: tuple[int, int] | None) -> None: ...
@@ -3814,7 +4129,8 @@ class Run:
         """The ``w:r`` element of the run as an XML string, with the namespace declarations it needs."""
     def replace_xml(self, xml: str) -> None:
         """Replace this run's XML with ``xml``, a ``w:r`` element. The ``Run`` stays valid; handles inside it are
-        retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed.
+        retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed; the other refusals are
+        those of ``Paragraph.replace_xml``.
         """
     def __new__(cls, *, _private: _Never) -> Run: ...
     @property
@@ -3851,7 +4167,11 @@ class Run:
         related from that part.
         """
     def add_field(self, instruction: str, cached_result: str = "") -> None:
-        """Append a field. Under a tracked changes session it is written as inserted ``w:fldChar`` runs."""
+        """Append a field. Under a tracked changes session it is written as inserted ``w:fldChar`` runs.
+
+        A ``PAGE`` or ``NUMPAGES`` field in a header or footer is filled on every page when the document is laid out
+        and drawn, whatever ``cached_result`` holds.
+        """
     def add_legacy_form_field(self, definition: LegacyFormFieldDefinition) -> None:
         """Add the legacy form field described by ``definition`` (a ``LegacyFormFieldDefinition``: text, check box or
         drop-down) at the end of the run.
@@ -4028,6 +4348,8 @@ class Font:
     def underline(self) -> bool | _text.WD_UNDERLINE | None:
         """The underline: ``True`` for a single line, ``False`` for none, a ``WD_UNDERLINE`` member for any other kind,
         or ``None`` when inherited. Assign a ``bool``, a member or ``None``.
+
+        Every Word underline style is kept as written in the file.
         """
     @underline.setter
     def underline(self, value: bool | _text.WD_UNDERLINE | None) -> None: ...
@@ -4245,7 +4567,7 @@ class Table:
     def replace_xml(self, xml: str) -> None:
         """Replace this table's XML with ``xml``, a ``w:tbl`` element. The ``Table`` stays valid; the rows, cells and
         paragraphs read before the call are retired. Raises ``XmlError`` (also a ``ValueError``) when the XML is not
-        well formed or holds a character XML cannot carry.
+        well formed or holds a character XML cannot carry. The other refusals are those of ``Paragraph.replace_xml``.
         """
     def __new__(cls, *, _private: _Never) -> Table: ...
     @property
@@ -4327,22 +4649,27 @@ class Table:
         """
     def set_cell_grid_span(self, row: int, col: int, span: int | None) -> None:
         """Set how many grid columns the cell at (``row``, ``col``) spans, as ``Cell.merge`` does: widening takes the
-        empty cells to its right (a cell that cannot be taken raises) and narrowing gives cells back. ``None`` or
-        ``1`` removes the span. Retires the table's rows and cells.
+        empty cells to its right, a formatted empty cell included (a cell that cannot be taken raises), and narrowing
+        gives cells back. ``None`` or ``1`` removes the span. Retires the table's rows and cells.
         """
     def set_cell_vertical_merge(
         self, row: int, col: int, merge: _Literal["restart", "continue"] | None
     ) -> None:
         """Set the vertical merge of the cell at (``row``, ``col``): ``"restart"`` starts a merged run, ``"continue"``
         continues the one above, ``None`` clears it. The whole merge topology is checked first, and a column left
-        inconsistent raises.
+        inconsistent raises. The table, its rows and its cells stay valid.
         """
     def add_row(self) -> Row:
-        """Append a row. Under a tracked changes session it is written as inserted (body tables only)."""
+        """Append a row. Under a tracked changes session it is written as inserted (body tables only).
+
+        Each new cell takes the paragraph formatting and the paragraph-mark formatting of the cell it copies, and not
+        its list numbering.
+        """
     def insert_column(self, index: int, *, before: bool = True) -> None:
         """Insert a column before (default) or after grid column ``index``, copying the width and the cell formatting of
-        that column. A merged cell that spans the boundary grows by one column. ``IndexError`` when ``index`` is not a
-        grid column; the table is unchanged on error. Retires the table's rows and cells.
+        that column. The new cells take the paragraph formatting and the paragraph-mark formatting of the cells they
+        copy, and not their list numbering. A merged cell that spans the boundary grows by one column. ``IndexError``
+        when ``index`` is not a grid column; the table is unchanged on error. Retires the table's rows and cells.
         """
     def delete_column(self, index: int) -> None:
         """Delete grid column ``index`` from every row, narrowing the merged cells that span it; ``DocxError`` when
@@ -4390,8 +4717,9 @@ class Table:
         inserted (body tables only).
         """
     def remove_row(self, index: int) -> None:
-        """Remove row ``index``. Under a tracked changes session the row stays, written as removed, and still counts in
-        ``rows`` until the revisions are resolved (body tables only; a row holding a revision is refused).
+        """Remove row ``index``; a comment inside the row goes with it. Under a tracked changes session the row stays,
+        written as removed, and still counts in ``rows`` until the revisions are resolved (body tables only; a row
+        holding a revision is refused).
         """
 
 
@@ -4485,7 +4813,8 @@ class Cell:
     def replace_xml(self, xml: str) -> None:
         """Replace this cell's XML with ``xml``, a ``w:tc`` element. The ``Cell`` stays valid; the paragraphs and tables
         read from it before the call are retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well
-        formed.
+        formed. A cell left without a paragraph gets an empty one; the other refusals are those of
+        ``Paragraph.replace_xml``.
         """
     def add_picture(self, data: bytes | _Path | _BinaryIO, filename: str | None = None, width: int | None = None, height: int | None = None, *, options: PictureOptions | None = None) -> Picture:
         """Add an inline picture at the end of the cell, in a new paragraph, and return it as a ``Picture``. ``data`` is
@@ -4496,7 +4825,10 @@ class Cell:
     def replace_text(
         self, old: str, new: str, *, expect: int | None = None
     ) -> int:
-        """Replace literal text in this cell and its supported nested descendants."""
+        """Replace literal text in this cell and its supported nested descendants. Returns the number of replacements.
+
+        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
+        """
     @property
     def text(self) -> str:
         """The text of the cell's paragraphs, joined with ``"\\n"``, as the paragraphs read it with tracked changes
@@ -4520,7 +4852,9 @@ class Cell:
         """
     def merge(self, other: Cell) -> Cell:
         """Merge this cell with ``other`` (the rectangle between the two cells) and return the merged ``Cell``, which
-        keeps the paragraphs of every cell it took, an empty cell adding no blank paragraph. Raises ``ValueError`` for
+        keeps the paragraphs of every cell it took. A cell that holds one empty paragraph adds no blank paragraph, also
+        when the paragraph carries formatting such as an alignment; a paragraph with a tracked mark or a tracked
+        property change counts as content and is kept. Raises ``ValueError`` for
         a cell of another document, ``DocxError`` when a merged paragraph holds section properties. Retires the
         table's rows and cells.
         """
