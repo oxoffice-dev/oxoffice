@@ -65,9 +65,11 @@ pub enum Spill {
     /// hold nothing but the formula; the most a result can fill is written
     /// only where it meets nothing, else the formula goes on its cell
     /// alone. When neither tells it (`SEQUENCE(B1)`, `GROUPBY`, a bound over
-    /// whole columns), the formula is written on its cell alone, as
-    /// XlsxWriter writes it: Excel spills it on open, Google Sheets shows
-    /// the first value alone.
+    /// whole columns), the calculation of the edit sizes it; one that is not
+    /// calculated (a function the evaluator lacks, manual calculation) is
+    /// written on its cell alone, as XlsxWriter writes it, where Excel
+    /// spills it on open and Google Sheets shows the first value alone:
+    /// [`EditNote::SpillWithoutRange`] reports it.
     Anchor,
     /// Over this range, which starts at the formula's cell and whose other
     /// cells hold nothing: written as its `ref`, so Google Sheets spills it
@@ -493,6 +495,9 @@ pub(crate) struct EditParts {
     pub(crate) rich_strings: Option<crate::rich_text::RichStrings>,
     pub(crate) styles: Option<StyleIndex>,
     pub(crate) metadata: Option<MetadataXml>,
+    /// What edits did that the caller may not expect, until
+    /// [`Workbook::take_notes`].
+    pub(crate) notes: Vec<crate::EditNote>,
 }
 
 impl Content {
@@ -597,6 +602,17 @@ impl Content {
 /// stored without its `@`, as Excel stores it (the implicit intersection of
 /// a formula without arrays); `@` before anything else stays
 /// `_xlfn.SINGLE`.
+/// The text of a plain text input that starts with `=` and reads as a
+/// formula: it is stored as text, which is what a caller who meant a
+/// formula needs to be told.
+fn text_reading_as_formula(input: &CellInput) -> Option<String> {
+    let CellInput::Value(Value::Text(text)) = input else {
+        return None;
+    };
+    (text.starts_with('=') && stored_formula(text, FormulaOptions::default()).is_ok())
+        .then(|| text.clone())
+}
+
 fn stored_formula(text: &str, options: FormulaOptions) -> Result<String> {
     let refused = |error: oxoffice_xlsx_formula::SyntaxError| {
         Error::InvalidArgument(format!(
@@ -1190,7 +1206,13 @@ impl WorksheetMut<'_> {
     /// table.
     pub fn set_value(&mut self, cell: &str, input: impl Into<CellInput>) -> Result<()> {
         let at = checked_cell(cell)?;
-        self.write_inputs(vec![(at, input.into())])
+        let input = input.into();
+        let text = text_reading_as_formula(&input);
+        self.write_inputs(vec![(at, input)])?;
+        if let Some(text) = text {
+            self.note_text(at, text);
+        }
+        Ok(())
     }
 
     /// Writes a formula into `cell`, in the form Excel displays it after its
@@ -1224,12 +1246,27 @@ impl WorksheetMut<'_> {
             )));
         }
         let mut inputs = Vec::new();
+        let mut texts = Vec::new();
         for (row, values) in (at.row..).zip(rows) {
             for (column, input) in (at.column..).zip(values) {
-                inputs.push((CellRef::new(row, column), input));
+                let cell = CellRef::new(row, column);
+                if let Some(text) = text_reading_as_formula(&input) {
+                    texts.push((cell, text));
+                }
+                inputs.push((cell, input));
             }
         }
-        self.write_inputs(inputs)
+        self.write_inputs(inputs)?;
+        for (cell, text) in texts {
+            self.note_text(cell, text);
+        }
+        Ok(())
+    }
+
+    fn note_text(&mut self, cell: CellRef, text: String) {
+        let sheet = self.name().to_owned();
+        self.workbook
+            .note(crate::EditNote::TextReadsAsFormula { sheet, cell, text });
     }
 
     /// Clears `range` (`A1:C10`, `B3`, whole columns `A:C` or rows `2:5`):
@@ -1358,15 +1395,26 @@ impl WorksheetMut<'_> {
     pub(crate) fn write_inputs(&mut self, inputs: Vec<(CellRef, CellInput)>) -> Result<()> {
         let system = self.workbook.date_system();
         let mut writes = Vec::with_capacity(inputs.len());
+        // The cells that took a date, and the spilling formulas whose text
+        // gives no size.
+        let mut dates = Vec::new();
+        let mut unsized_spills = Vec::new();
         for (at, input) in inputs {
             let (mut content, date_code) = Content::of(at, input, system)?;
+            if date_code.is_some() {
+                dates.push(at);
+            }
             if let Content::Formula {
                 stored,
                 spill: Some(spill),
             } = &mut content
                 && spill.origin == SpillOrigin::Result
             {
-                *spill = self.result_range(at, stored)?;
+                let (range, sized) = self.result_range(at, stored)?;
+                *spill = range;
+                if !sized {
+                    unsized_spills.push(at);
+                }
             }
             writes.push(CellWrite {
                 at,
@@ -1375,8 +1423,46 @@ impl WorksheetMut<'_> {
                 style: StyleChange::Keep,
             });
         }
+        // A bound that met something is written on its cell alone too.
+        let before: Vec<CellRef> = writes
+            .iter()
+            .filter(|write| matches!(&write.content, Some(Content::Formula { spill: Some(spill), .. }) if spill.origin == SpillOrigin::Bound))
+            .map(|write| write.at)
+            .collect();
         self.narrow_blocked_bounds(&mut writes)?;
-        self.apply(writes, Region::Cells, None)
+        for at in before {
+            let narrowed = writes.iter().any(|write| {
+                write.at == at
+                    && matches!(&write.content, Some(Content::Formula { spill: Some(spill), .. }) if spill.origin == SpillOrigin::Result)
+            });
+            if narrowed {
+                unsized_spills.push(at);
+            }
+        }
+        self.apply(writes, Region::Cells, None)?;
+        self.widen_for_dates(&dates)?;
+        self.note_unsized_spills(&unsized_spills);
+        Ok(())
+    }
+
+    /// Notes the spilling formulas of `cells`, whose text gave no size, that
+    /// the calculation did not size either: they stay on their cell alone.
+    fn note_unsized_spills(&mut self, cells: &[CellRef]) {
+        for &at in cells {
+            let uncalculated = self.workbook.calculation() == crate::Calculation::Manual
+                || self.workbook.is_skipped(self.position, at);
+            let alone = self
+                .read()
+                .range_lookup()
+                .ok()
+                .and_then(|lookup| lookup.find(at))
+                .is_none_or(|range| range.range.first == range.range.last);
+            if uncalculated && alone {
+                let sheet = self.name().to_owned();
+                self.workbook
+                    .note(crate::EditNote::SpillWithoutRange { sheet, cell: at });
+            }
+        }
     }
 
     /// Writes on its cell alone a formula whose bound meets a value,
@@ -1441,14 +1527,17 @@ impl WorksheetMut<'_> {
     /// decide how much, cut at the edge of the sheet (Excel shows #SPILL!
     /// for a result that does not fit), else its cell alone. A result known
     /// to reach past the edge of the sheet is refused.
-    fn result_range(&self, at: CellRef, stored: &str) -> Result<SpillRange> {
+    fn result_range(&self, at: CellRef, stored: &str) -> Result<(SpillRange, bool)> {
         let names = |scope: NameScope<'_>, name: &str| self.defined_name(scope, name);
         let extent = result_extent(stored, &names);
         let Some(extent) = extent else {
-            return Ok(SpillRange {
-                range: CellRange::new(at, at),
-                origin: SpillOrigin::Result,
-            });
+            return Ok((
+                SpillRange {
+                    range: CellRange::new(at, at),
+                    origin: SpillOrigin::Result,
+                },
+                false,
+            ));
         };
         let last_row = at.row + (extent.shape.rows - 1);
         let last_column = at.column + (extent.shape.columns - 1);
@@ -1460,14 +1549,17 @@ impl WorksheetMut<'_> {
             )));
         }
         let last = CellRef::new(last_row.min(MAX_ROWS - 1), last_column.min(MAX_COLUMNS - 1));
-        Ok(SpillRange {
-            range: CellRange::new(at, last),
-            origin: if extent.exact {
-                SpillOrigin::Result
-            } else {
-                SpillOrigin::Bound
+        Ok((
+            SpillRange {
+                range: CellRange::new(at, last),
+                origin: if extent.exact {
+                    SpillOrigin::Result
+                } else {
+                    SpillOrigin::Bound
+                },
             },
-        })
+            true,
+        ))
     }
 
     /// The defined name `name` in `scope`, names compared in any case: a

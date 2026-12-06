@@ -373,6 +373,57 @@ impl Worksheet<'_> {
         )))
     }
 
+    /// The layout input of the one cell `at`, read from its row alone: the
+    /// cost does not depend on the size of the sheet. `None` when the sheet
+    /// writes nothing there.
+    pub(crate) fn render_cell_at(&self, at: CellRef) -> Result<Option<CellInput>> {
+        let reader = self.reader()?.for_render();
+        let Some((_, row)) = reader.rows(at.row, at.row)?.into_iter().next() else {
+            return Ok(None);
+        };
+        let Some((_, cell)) = columns(&row)
+            .into_iter()
+            .find(|(column, _)| *column == at.column)
+        else {
+            return Ok(None);
+        };
+        let lookup = reader.ranges.in_row(at.row);
+        self.render_cell_input(&reader, at, &row, cell, lookup.find(at.column))
+            .map(Some)
+    }
+
+    /// The layout input of a cell the sheet writes.
+    fn render_cell_input(
+        &self,
+        reader: &crate::read::SheetReader<'_>,
+        address: CellRef,
+        row: &oxoffice_xlsx_oxml::worksheet::CT_Row,
+        cell: &oxoffice_xlsx_oxml::worksheet::CT_Cell,
+        range: Option<crate::ranges::RangeEntry>,
+    ) -> Result<CellInput> {
+        let read = reader.cell(address, Some(row), Some(cell), range)?;
+        let runs = self.render_runs(cell, &read.style)?;
+        Ok(CellInput {
+            row: address.row,
+            column: address.column,
+            number: match read.value {
+                Value::Number(number) => Some(number),
+                _ => None,
+            },
+            runs,
+            kind: match read.value {
+                Value::Empty => ValueKind::Empty,
+                Value::Number(_) => ValueKind::Number,
+                Value::Text(_) => ValueKind::Text,
+                Value::Boolean(_) => ValueKind::Boolean,
+                Value::Error(_) => ValueKind::Error,
+            },
+            text: read.text,
+            style: read.style,
+            stale: read.stale,
+        })
+    }
+
     /// The cells the sheet writes inside `ranges` (every cell when there are
     /// none), with their displayed text and style, row by row; a cell that
     /// holds nothing and has the default style is left out. `budget` is the
@@ -405,33 +456,19 @@ impl Worksheet<'_> {
                     if cell.s() == 0 && !crate::read::holds_content(cell) {
                         continue;
                     }
-                    let read = reader.cell(address, Some(&row), Some(cell), lookup.find(column))?;
                     *budget = budget.checked_sub(1).ok_or_else(|| {
                         Error::Refused(format!(
                             "the printed ranges hold more than {MAX_BULK_CELLS} cells (sheet {} went over): render fewer sheets (CLI --sheet) or set a print area",
                             self.name()
                         ))
                     })?;
-                    let runs = self.render_runs(cell, &read.style)?;
-                    cells.push(CellInput {
-                        row: number,
-                        column,
-                        number: match read.value {
-                            Value::Number(number) => Some(number),
-                            _ => None,
-                        },
-                        runs,
-                        kind: match read.value {
-                            Value::Empty => ValueKind::Empty,
-                            Value::Number(_) => ValueKind::Number,
-                            Value::Text(_) => ValueKind::Text,
-                            Value::Boolean(_) => ValueKind::Boolean,
-                            Value::Error(_) => ValueKind::Error,
-                        },
-                        text: read.text,
-                        style: read.style,
-                        stale: read.stale,
-                    });
+                    cells.push(self.render_cell_input(
+                        &reader,
+                        address,
+                        &row,
+                        cell,
+                        lookup.find(column),
+                    )?);
                 }
             }
         }

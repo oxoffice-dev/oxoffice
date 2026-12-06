@@ -57,6 +57,7 @@ def test_a_note_box_takes_a_width_and_a_height():
     assert (boxes(), [c.text for c in ws.comments]) == before
 
 
+@pytest.mark.filterwarnings("ignore::oxoffice.xlsx.XlsxWarning")  # the notes are Google's form on purpose
 def test_a_thread_google_sheets_saved_as_a_note_is_read_and_answered():
     # The text Google writes; the second one is a thread typed in Excel, whose authors it lost.
     notice = "[Threaded comment]\n\nA notice: https://go.microsoft.com/fwlink/?linkid=870924\n\n"

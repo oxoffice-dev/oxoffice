@@ -11,6 +11,7 @@ mod corpus;
 mod diff;
 mod dimensions;
 mod edit_cells;
+mod edit_reports;
 mod equivalent_writings;
 mod filter;
 mod grid;

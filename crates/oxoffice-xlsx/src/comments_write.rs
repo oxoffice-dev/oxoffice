@@ -1470,6 +1470,45 @@ impl Workbook {
     }
 }
 
+impl Workbook {
+    /// How many comment threads [`Workbook::repair_threads`] would change,
+    /// changing nothing: the same detection, run on the comment parts it
+    /// reads. Only a sheet with a comments or threaded comments part is
+    /// looked at, so the cost is that of those parts. Excel and Google
+    /// Sheets each write only their own form of a thread when they save; a
+    /// count above 0 says a thread shows in the other as a note full of
+    /// `======`, or without its authors.
+    pub fn threads_needing_repair(&mut self) -> Result<usize> {
+        let mut count = 0;
+        let sheets = self.sheets().len();
+        for position in 0..sheets {
+            let Some(mut sheet) = self.sheet_at_mut(position) else {
+                continue;
+            };
+            if sheet.read().kind() != SheetKind::Worksheet {
+                continue;
+            }
+            let part = sheet.read().entry().part.clone();
+            let holds_comments = sheet
+                .workbook
+                .package
+                .get_part_rels(&part)
+                .is_some_and(|rels| {
+                    rels.items.iter().any(|rel| {
+                        rel.rel_type == rel_types::THREADED_COMMENT
+                            || rel.rel_type == rel_types::COMMENTS
+                            || rel.rel_type == strict(rel_types::COMMENTS)
+                    })
+                });
+            if holds_comments {
+                count +=
+                    sheet.sheet_comments_writing(false, |operation| operation.repair_threads())?;
+            }
+        }
+        Ok(count)
+    }
+}
+
 impl WorksheetMut<'_> {
     fn comments_operation(
         &mut self,
@@ -1487,6 +1526,16 @@ impl WorksheetMut<'_> {
     /// that differ.
     fn sheet_comments<T>(
         &mut self,
+        change: impl FnOnce(&mut Operation<'_>) -> Result<T>,
+    ) -> Result<T> {
+        self.sheet_comments_writing(true, change)
+    }
+
+    /// As [`Self::sheet_comments`]; with `write` false the change is made on
+    /// the parts read and dropped, so that it only says what it would do.
+    fn sheet_comments_writing<T>(
+        &mut self,
+        write: bool,
         change: impl FnOnce(&mut Operation<'_>) -> Result<T>,
     ) -> Result<T> {
         let sheet_part = self.read().entry().part.clone();
@@ -1537,7 +1586,9 @@ impl WorksheetMut<'_> {
         let Operation {
             sheet_part, parts, ..
         } = operation;
-        self.write_comment_parts(&sheet_part, parts)?;
+        if write {
+            self.write_comment_parts(&sheet_part, parts)?;
+        }
         Ok(done)
     }
 

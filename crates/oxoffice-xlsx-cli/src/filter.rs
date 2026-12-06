@@ -232,7 +232,7 @@ fn edit(
         .expect("a position just found");
     let mut detail = change(&mut sheet)?;
     detail["sheet"] = json!(position + 1);
-    output.save(&workbook, "filter", detail)
+    output.save(&mut workbook, "filter", detail)
 }
 
 fn outcome(action: &str, outcome: oxoffice_xlsx::FilterOutcome) -> serde_json::Value {

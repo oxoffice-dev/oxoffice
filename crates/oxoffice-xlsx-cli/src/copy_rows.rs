@@ -51,7 +51,7 @@ pub(crate) fn run(args: CopyRowsArgs) -> Result<()> {
     sheet.copy_rows(&args.rows, &args.to, options)?;
     let name = sheet.name().to_owned();
     output.save(
-        &workbook,
+        &mut workbook,
         "copy-rows",
         json!({
             "sheet": position + 1,

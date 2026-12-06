@@ -343,3 +343,135 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "render")]
+impl WorksheetMut<'_> {
+    /// Widens the column of each of `cells`, which just took a date, so that
+    /// the date shows: Excel does it when a date is typed, and a file cannot
+    /// say it, so a date in a column of the default width would show `#####`.
+    ///
+    /// A column with an explicit width (`customWidth` without `bestFit`) is
+    /// never touched; one that fits is left as it is; one widened here or by
+    /// `autofit_columns` (`bestFit`) widens again when a later date needs
+    /// more. The measure is the autofit's, taken on the one cell, so the cost
+    /// of a write does not depend on the size of the sheet. A cell that shows
+    /// no text, or a font the metrics do not hold, widens nothing.
+    pub(crate) fn widen_for_dates(&mut self, cells: &[crate::CellRef]) -> Result<()> {
+        use oxoffice_xlsx_layout::{FitRequest, WorkbookInput, fit_columns};
+        use oxoffice_xlsx_oxml::worksheet::patch_columns;
+
+        use crate::DateSystem;
+        use crate::grid::default_column_width;
+
+        for at in cells {
+            let column = at.column;
+            let current = self.child("cols")?;
+            let mut stored_now = None;
+            if let Some(cols) = &current {
+                for col in cols.elements_named("col") {
+                    let covers = match (col.tag.u32("min"), col.tag.u32("max")) {
+                        (Some(min), Some(max)) => min - 1 <= column && column < max,
+                        _ => false,
+                    };
+                    if !covers {
+                        continue;
+                    }
+                    let custom = col.tag.bool("customWidth").unwrap_or(false);
+                    if custom && !col.tag.bool("bestFit").unwrap_or(false) {
+                        stored_now = Some(f64::INFINITY);
+                    } else if custom {
+                        stored_now = col.tag.f64("width");
+                    }
+                }
+            }
+            if stored_now == Some(f64::INFINITY) {
+                continue;
+            }
+            let Some(cell) = self.read().render_cell_at(*at)? else {
+                continue;
+            };
+            let workbook = self.read().workbook;
+            let input = WorkbookInput {
+                normal: std::sync::Arc::clone(&workbook.style_table()?.get(0).style),
+                date_1904: workbook.date_system() == DateSystem::Date1904,
+                indexed_colors: workbook.style_table()?.indexed_colors(),
+                ..WorkbookInput::default()
+            };
+            let sheet = oxoffice_xlsx_layout::SheetInput {
+                cells: vec![cell],
+                ..Default::default()
+            };
+            let request = FitRequest {
+                columns: (column, column),
+                ..FitRequest::default()
+            };
+            let fit = with_bundled_fonts(|fonts| fit_columns(&input, &sheet, &request, fonts))?;
+            let Some((_, points)) = fit.widths.first().copied() else {
+                continue;
+            };
+            let digit = fit.digit_width.max(1.0);
+            let pixels = points
+                .ceil()
+                .min(pixels_of(MAX_CHARACTERS, digit).min((MAX_STORED_WIDTH * digit).trunc()));
+            let stored = (pixels / digit * 256.0).trunc() / 256.0;
+            let default_width = default_column_width(
+                self.format_element()?.as_ref(),
+                self.workbook.digit_pixels(),
+            );
+            if stored <= stored_now.unwrap_or(default_width) {
+                continue;
+            }
+            let prefix = self.prefix()?;
+            let write = |tag: &mut oxoffice_xlsx_oxml::Tag| {
+                tag.set_f64("width", Some(stored));
+                tag.set("customWidth", Some("1"));
+                tag.set("bestFit", Some("1"));
+            };
+            let after = patch_columns(
+                current.clone(),
+                &prefix,
+                column,
+                column,
+                default_width,
+                &mut |tag| write(tag),
+                &mut |tag| {
+                    write(tag);
+                    true
+                },
+            );
+            self.stage_child("cols", &current, after);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(feature = "render"))]
+impl WorksheetMut<'_> {
+    /// Without the render feature there is no measure: a date widens nothing.
+    pub(crate) fn widen_for_dates(&mut self, _cells: &[crate::CellRef]) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Runs `measure` with the bundled fonts, loaded once for each thread: a
+/// write of a date measures one cell, and loading the fonts costs more.
+#[cfg(feature = "render")]
+fn with_bundled_fonts<T>(
+    measure: impl FnOnce(&mut oxoffice_layout::FontManager) -> T,
+) -> Result<T> {
+    use crate::render::{RenderOptions, font_manager};
+    thread_local! {
+        static FONTS: std::cell::RefCell<Option<oxoffice_layout::FontManager>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    FONTS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(font_manager(
+                &[],
+                &RenderOptions::default().with_bundled_fonts_only(true),
+            )?);
+        }
+        Ok(measure(slot.as_mut().expect("fonts were just loaded")))
+    })
+}

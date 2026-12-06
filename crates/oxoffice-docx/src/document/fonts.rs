@@ -107,6 +107,7 @@ impl Document {
                             license: FontEmbeddingLicense {
                                 authorized: reference.authorized.unwrap_or(false),
                                 identity: reference.license_identity.clone().unwrap_or_default(),
+                                overrides_font_restriction: false,
                             },
                         })
                     })
@@ -509,7 +510,13 @@ impl Document {
             &embedded.license.identity,
         )
         .map_err(Error::Other)?;
-        oxoffice_layout::font_embedding::SfntTables::parse(&embedded.data).map_err(Error::Other)?;
+        let sfnt = oxoffice_layout::font_embedding::SfntTables::parse(&embedded.data)
+            .map_err(Error::Other)?;
+        oxoffice_layout::font_embedding::check_embedding_permitted(
+            &sfnt,
+            embedded.license.overrides_font_restriction,
+        )
+        .map_err(Error::Other)?;
         let guid = font_key_bytes(&embedded.font_key).ok_or_else(|| {
             Error::Other("embedded font key must be a 16-byte OOXML GUID".to_owned())
         })?;
@@ -717,6 +724,7 @@ impl Document {
             license: FontEmbeddingLicense {
                 authorized: reference.authorized.unwrap_or(false),
                 identity: reference.license_identity.clone().unwrap_or_default(),
+                overrides_font_restriction: false,
             },
         };
         self.edit_font_table(|document| {

@@ -3,7 +3,7 @@
 use super::*;
 
 use oxoffice_layout::font_embedding::{
-    MAX_EMBEDDED_FACE_BYTES, SfntTables, check_embedding_license,
+    MAX_EMBEDDED_FACE_BYTES, SfntTables, check_embedding_license, check_embedding_permitted,
 };
 
 pub(super) const EMBEDDED_FONT_CONTENT_TYPE: &str = "application/x-fontdata";
@@ -16,10 +16,16 @@ const EOT_FIXED_HEADER_LEN: usize = 80;
 ///
 /// PresentationML has no place for the license, so it is checked when a face
 /// is embedded and is not written to the package.
+///
+/// The authorization is the caller's claim; the font's own `OS/2` `fsType` is
+/// checked too: a face whose licence forbids embedding (Restricted License,
+/// or bitmap embedding only) is refused unless `overrides_font_restriction`
+/// says the caller holds a separate licence that allows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontEmbeddingLicense {
     pub authorized: bool,
     pub identity: String,
+    pub overrides_font_restriction: bool,
 }
 
 impl FontEmbeddingLicense {
@@ -27,7 +33,16 @@ impl FontEmbeddingLicense {
         Self {
             authorized,
             identity: identity.into(),
+            overrides_font_restriction: false,
         }
+    }
+
+    /// States that a separate licence allows embedding the face although its
+    /// own `fsType` forbids it.
+    #[must_use]
+    pub fn overriding_font_restriction(mut self) -> Self {
+        self.overrides_font_restriction = true;
+        self
     }
 }
 
@@ -98,6 +113,8 @@ impl Presentation {
         validate_font_embedding_license(&font.license).map_err(Error::InvalidFontEmbedding)?;
         let mut entry = CT_EmbeddedFontListEntry::new(typeface).map_err(font_model_error)?;
         let sfnt = SfntTables::parse(&font.data).map_err(Error::InvalidFontEmbedding)?;
+        check_embedding_permitted(&sfnt, font.license.overrides_font_restriction)
+            .map_err(Error::InvalidFontEmbedding)?;
         let eot = sfnt
             .embedded_open_type()
             .map_err(Error::InvalidFontEmbedding)?;

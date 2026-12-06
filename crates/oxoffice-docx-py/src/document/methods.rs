@@ -7248,7 +7248,10 @@ impl PyDocument {
     /// Embed the TrueType or OpenType face ``font`` (a path, bytes or a binary file) in the font record called
     /// ``name``, creating the record when there is none, as the face ``kind`` (``"regular"``, ``"bold"``,
     /// ``"italic"`` or ``"bold_italic"``). ``license`` is required, with ``authorized=True`` and a non-empty identity
-    /// (``ValueError`` otherwise); a face of the same kind is replaced, and an unsupported font raises ``DocxError``.
+    /// (``ValueError`` otherwise); a face whose own licence forbids embedding (the ``fsType`` of its ``OS/2`` table is
+    /// Restricted License or bitmap embedding only, as Word reads it) raises ``DocxError`` unless the licence has
+    /// ``overrides_font_restriction=True``, for a caller who holds a separate licence. A face of the same kind is
+    /// replaced, and an unsupported font raises ``DocxError``.
     /// ``font_key`` is the GUID the face is stored under, derived from the font data when omitted; one that is not a
     /// 16-byte GUID raises ``DocxError``. ``subsetted`` only writes the flag that says the font is a subset: the
     /// whole font is stored. Every handle stays valid.

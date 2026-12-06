@@ -13,7 +13,8 @@ pub(super) fn collect_caller_fonts<'py>(
     })
 }
 
-/// Caller authorization is required independently of the font's own fsType bits.
+/// Caller authorization is required, and the font's own ``fsType`` is read too: a face whose licence forbids
+/// embedding (Restricted License, or bitmap embedding only) is refused unless ``overrides_font_restriction`` is true.
 #[pyclass(
     name = "FontEmbeddingLicense",
     frozen,
@@ -29,15 +30,19 @@ pub struct PyFontEmbeddingLicense {
     /// Free text naming the licence or the grant the caller relies on. ``Document.embed_font`` raises ``ValueError``
     /// when it is empty.
     pub identity: String,
+    /// Whether the caller states that a separate licence allows embedding a face whose own ``fsType`` forbids it
+    /// (Restricted License, or bitmap embedding only), which ``embed_font`` refuses otherwise.
+    pub overrides_font_restriction: bool,
 }
 #[pymethods]
 impl PyFontEmbeddingLicense {
     #[new]
-    #[pyo3(signature = (*, authorized, identity))]
-    fn new(authorized: bool, identity: String) -> Self {
+    #[pyo3(signature = (*, authorized, identity, overrides_font_restriction = false))]
+    fn new(authorized: bool, identity: String, overrides_font_restriction: bool) -> Self {
         Self {
             authorized,
             identity,
+            overrides_font_restriction,
         }
     }
 }
@@ -71,10 +76,13 @@ pub(super) fn checked_font_license(
             "font embedding requires explicit authorization and nonempty license identity",
         ));
     }
-    Ok(oxoffice_docx::FontEmbeddingLicense::new(
-        license.authorized,
-        license.identity.clone(),
-    ))
+    let checked =
+        oxoffice_docx::FontEmbeddingLicense::new(license.authorized, license.identity.clone());
+    Ok(if license.overrides_font_restriction {
+        checked.overriding_font_restriction()
+    } else {
+        checked
+    })
 }
 
 /// The native definition of a descriptive record: `method` takes no faces.
@@ -146,6 +154,7 @@ impl PyEmbeddedFont {
             PyFontEmbeddingLicense {
                 authorized: font.license.authorized,
                 identity: font.license.identity,
+                overrides_font_restriction: false,
             },
         )?;
         Py::new(

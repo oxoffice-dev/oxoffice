@@ -53,6 +53,66 @@ pub struct Skipped {
     pub reason: SkipReason,
 }
 
+impl Skipped {
+    /// The cell with its sheet, quoted as a formula writes it
+    /// (`Sheet1!B2`, `'Q1 data'!B2`).
+    pub fn address(&self) -> String {
+        if self
+            .sheet
+            .chars()
+            .all(|character| character.is_alphanumeric() || character == '_')
+        {
+            format!("{}!{}", self.sheet, self.cell)
+        } else {
+            format!("'{}'!{}", self.sheet.replace('\'', "''"), self.cell)
+        }
+    }
+
+    /// What to tell a caller whose edit left `skipped` formulas with their
+    /// old cached values (so a figure read now may be stale): their count,
+    /// the first reasons and the first `shown` cells. `None` when nothing
+    /// was skipped.
+    pub fn summary(skipped: &[Skipped], shown: usize) -> Option<String> {
+        if skipped.is_empty() {
+            return None;
+        }
+        let mut reasons: Vec<String> = Vec::new();
+        for item in skipped {
+            if item.reason != SkipReason::DependsOnSkipped {
+                let reason = item.reason.to_string();
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
+        }
+        let why = reasons
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let why = if reasons.len() > 3 {
+            format!("{why}, ...")
+        } else {
+            why
+        };
+        let cells = skipped
+            .iter()
+            .take(shown)
+            .map(Skipped::address)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = match skipped.len().saturating_sub(shown) {
+            0 => String::new(),
+            rest => format!(" and {rest} more"),
+        };
+        Some(format!(
+            "{} formulas keep their old values ({why}): {cells}{more}",
+            skipped.len()
+        ))
+    }
+}
+
 /// A cell and its sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellLocation {

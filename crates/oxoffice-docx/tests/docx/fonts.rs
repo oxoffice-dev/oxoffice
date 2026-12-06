@@ -76,6 +76,43 @@ fn sfnt(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     font
 }
 
+/// `tiny_font` with the `fsType` of its `OS/2` table set to `fs_type`.
+fn font_with_fs_type(fs_type: u16) -> Vec<u8> {
+    let mut os2 = vec![0; 78];
+    os2[8..10].copy_from_slice(&fs_type.to_be_bytes());
+    let mut name = vec![0, 0, 0, 0, 0, 6];
+    name.extend_from_slice(b"fsType face");
+    sfnt(&[(*b"OS/2", os2), (*b"head", vec![0; 54]), (*b"name", name)])
+}
+
+#[test]
+fn a_font_whose_licence_forbids_embedding_is_refused_unless_a_separate_licence_is_stated() {
+    for (fs_type, refused) in [
+        (0x0000, false),
+        (0x0002, true),
+        (0x0200, true),
+        (0x0006, false),
+    ] {
+        let mut doc = Document::new();
+        let names = font_names(&doc);
+        let outcome = doc.embed_font("Gelasio", face(Regular, font_with_fs_type(fs_type)));
+        assert_eq!(outcome.is_err(), refused, "fsType {fs_type:#06x}");
+        if refused {
+            let message = outcome.unwrap_err().to_string();
+            assert!(message.contains("fsType"), "{message}");
+            assert_eq!(font_names(&doc), names, "a refusal changes nothing");
+            let overriding = EmbeddedFont::new(
+                Regular,
+                font_with_fs_type(fs_type),
+                KEY,
+                license().overriding_font_restriction(),
+            );
+            doc.embed_font("Gelasio", overriding)
+                .expect("a separate licence is accepted");
+        }
+    }
+}
+
 /// The caller's go-ahead to embed a face, under the OFL.
 fn license() -> FontEmbeddingLicense {
     FontEmbeddingLicense::new(true, OFL)

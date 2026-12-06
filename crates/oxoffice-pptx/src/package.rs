@@ -383,6 +383,9 @@ impl Presentation {
         // a media file). The package thumbnail pictures the first slide and
         // may then be stale, so it goes. A notes-only or docProps-only edit
         // keeps it.
+        // Whether a master, a layout or a theme changed: app.xml's title lists name
+        // them too (the fonts and themes), and go stale.
+        let mut design_changed = self.design_parts_edited_in_place();
         let mut appearance_changed =
             presentation_changed || slide_list_changed || self.package_edited_in_place();
         if !preserve_unchanged_modelled_parts || presentation_changed {
@@ -456,6 +459,7 @@ impl Presentation {
                 .and_then(|xml| CT_SlideMaster::from_xml(xml).ok());
             if original.as_ref() != Some(master) {
                 appearance_changed = true;
+                design_changed = true;
                 package.set_part(
                     &record.part_name,
                     master.to_xml().map_err(|error| Error::MalformedPart {
@@ -472,6 +476,7 @@ impl Presentation {
                 .and_then(|xml| CT_SlideLayout::from_xml(xml).ok());
             if original.as_ref() != Some(&record.layout) {
                 appearance_changed = true;
+                design_changed = true;
                 package.set_part(
                     &record.part_name,
                     record
@@ -491,6 +496,7 @@ impl Presentation {
                 .and_then(|xml| CT_OfficeStyleSheet::from_xml(xml).ok());
             if original.as_ref() != Some(&record.theme) {
                 appearance_changed = true;
+                design_changed = true;
                 package.set_part(
                     &record.part_name,
                     record
@@ -600,9 +606,9 @@ impl Presentation {
         }
         // PowerPoint rewrites app.xml on every save; a save after a slide edit
         // refreshes the counts and drops what oxoffice does not recount.
-        if (counts_changed || visibility_changed)
-            && let Some((part, xml, _)) =
-                self.refreshed_application_properties(counts_changed, text_changed)?
+        if (counts_changed || visibility_changed || design_changed)
+            && let Some((part, xml, _)) = self
+                .refreshed_application_properties(counts_changed, text_changed || design_changed)?
         {
             package.set_part(&part, xml);
         }
@@ -817,6 +823,30 @@ impl Presentation {
 }
 
 impl Presentation {
+    /// Whether a master, a layout or a theme part differs from the baseline: an edit that
+    /// writes it directly (a theme's name or colours) changes what app.xml's title lists name.
+    fn design_parts_edited_in_place(&self) -> bool {
+        let Some(base) = self.baseline.as_deref() else {
+            return false;
+        };
+        let themes = self.masters.iter().filter_map(|record| {
+            crate::related_internal_part(&self.package, &record.part_name, rel_types::THEME)
+                .ok()
+                .flatten()
+        });
+        let names = (self.masters.iter().map(|record| record.part_name.clone()))
+            .chain(self.layouts.iter().map(|record| record.part_name.clone()))
+            .chain(self.themes.iter().map(|record| record.part_name.clone()))
+            .chain(themes);
+        names.into_iter().any(
+            |name| match (base.parts.get(&name), self.package.parts.get(&name)) {
+                (Some(then), Some(now)) => !(Arc::ptr_eq(now, then) || now == then),
+                (None, None) => false,
+                _ => true,
+            },
+        )
+    }
+
     /// Whether any part outside `docProps/` and the signature parts, or any relationship of one, was
     /// added, removed or changed since the package was opened or last
     /// committed, by an edit that writes the package directly (a chart's data,

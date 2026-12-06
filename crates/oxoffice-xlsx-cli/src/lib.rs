@@ -29,8 +29,8 @@ use oxoffice_cli_support::{
 use oxoffice_xlsx::DateTime;
 use oxoffice_xlsx::{
     CalcOptions, Calculation, CellChangeKind, CellInput, CellRange, CsvImport, CsvOptions,
-    DateSystem, DiffOptions, FormulaOptions, SaveOptions, SheetKind, SheetState, SkipReason, Spill,
-    Value, Workbook, WorkbookClass, Worksheet,
+    DateSystem, DiffOptions, FormulaOptions, SaveOptions, SheetKind, SheetState, Spill, Value,
+    Workbook, WorkbookClass, Worksheet,
 };
 use serde_json::json;
 
@@ -767,7 +767,9 @@ enum Command {
     /// VALUE is read as a CSV import reads a field: a number (no leading
     /// zero, at most 15 significant digits), TRUE or FALSE, a date
     /// YYYY-MM-DD with a time or not, an empty text clearing the cell, any
-    /// other text as it is. --text keeps it text, --formula makes it a formula.
+    /// other text as it is; a text that starts with `=` and reads as a formula
+    /// is stored as text, with a note on stderr. --text keeps it text without
+    /// the note, --formula makes it a formula.
     /// Options go before or after CELL and VALUE; a VALUE that starts with `-`
     /// and is not a number goes last, after `--`.
     Set {
@@ -793,8 +795,10 @@ enum Command {
         stored: bool,
         /// A dynamic array formula that spills from the cell (Excel 365), over
         /// its result's range, or the most the data can fill, when the formula
-        /// gives it, else from the cell alone (Google Sheets then shows its
-        /// first value alone)
+        /// gives it or the calculation sizes it; one that is not calculated
+        /// and gives no size is stored on its cell alone (Google Sheets then
+        /// shows its first value alone) and a note on stderr says so: give the
+        /// range with --spill-range
         #[arg(long, requires = "formula")]
         spill: bool,
         /// A dynamic array formula that spills over this range, from the cell
@@ -1119,6 +1123,7 @@ pub fn run(cli: Cli) {
                 &cell,
                 sheet.as_deref(),
                 input,
+                text,
                 &Output {
                     path: output,
                     force,
@@ -1378,8 +1383,15 @@ struct Output {
 
 impl Output {
     /// Saves `workbook` with the options asked, and reports it.
-    fn save(&self, workbook: &Workbook, operation: &str, detail: serde_json::Value) -> Result<()> {
+    fn save(
+        &self,
+        workbook: &mut Workbook,
+        operation: &str,
+        detail: serde_json::Value,
+    ) -> Result<()> {
+        report_notes(workbook);
         report_skipped(workbook);
+        report_threads(workbook);
         let options = SaveOptions {
             drop_cached_values: self.drop_cached_values,
             ..SaveOptions::default()
@@ -1474,7 +1486,7 @@ fn grid_change(
     }
     let name = sheet.name().to_owned();
     output.save(
-        &workbook,
+        &mut workbook,
         action,
         json!({"sheet": position + 1, "name": name, "span": span}),
     )
@@ -1489,7 +1501,7 @@ fn sheet_edit(
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
     let mut workbook = crate::open_workbook(file)?;
     let detail = edit(&mut workbook)?;
-    output.save(&workbook, "sheet", detail)
+    output.save(&mut workbook, "sheet", detail)
 }
 
 fn edit_workbook(file: &Path, map: &Path, output: &Output) -> Result<()> {
@@ -1503,7 +1515,7 @@ fn edit_workbook(file: &Path, map: &Path, output: &Output) -> Result<()> {
     if !output.no_calc {
         workbook.set_calculation(Calculation::Automatic)?;
     }
-    output.save(&workbook, "edit", json!({"edits": edits.len()}))
+    output.save(&mut workbook, "edit", json!({"edits": edits.len()}))
 }
 
 /// The position of the sheet a cell's prefix or `--sheet` names, or of the
@@ -1532,6 +1544,7 @@ fn set(
     cell: &str,
     spec: Option<&str>,
     input: CellInput,
+    forced_text: bool,
     output: &Output,
 ) -> Result<()> {
     ensure_output_paths_allowed(std::slice::from_ref(&output.path), file, output.force)?;
@@ -1545,8 +1558,12 @@ fn set(
         .expect("a position just found");
     sheet.set_value(reference, input)?;
     let name = sheet.name().to_owned();
+    if forced_text {
+        // `--text` is the caller's word that the text is meant.
+        workbook.take_notes();
+    }
     output.save(
-        &workbook,
+        &mut workbook,
         "set",
         json!({"sheet": position + 1, "name": name, "cell": reference}),
     )
@@ -1573,7 +1590,7 @@ fn import_csv(
     sheet.import_csv(reference, &text, CsvImport { infer })?;
     let name = sheet.name().to_owned();
     output.save(
-        &workbook,
+        &mut workbook,
         "import-csv",
         json!({"sheet": position + 1, "name": name, "at": reference}),
     )
@@ -1581,30 +1598,35 @@ fn import_csv(
 
 /// Tells on stderr the formulas that keep their old value.
 fn report_skipped(workbook: &Workbook) {
-    let skipped = workbook.skipped_formulas();
-    if skipped.is_empty() {
-        return;
+    if let Some(summary) = oxoffice_xlsx::Skipped::summary(&workbook.skipped_formulas(), 5) {
+        eprintln!("{summary}; Excel recalculates them on open");
     }
-    let mut reasons: Vec<String> = Vec::new();
-    for item in &skipped {
-        if item.reason != SkipReason::DependsOnSkipped {
-            let reason = item.reason.to_string();
-            if !reasons.contains(&reason) {
-                reasons.push(reason);
-            }
+}
+
+/// Tells on stderr the comment threads that only one of Excel and Google
+/// Sheets shows well.
+fn report_threads(workbook: &mut Workbook) {
+    if let Ok(count) = workbook.threads_needing_repair()
+        && count > 0
+    {
+        eprintln!(
+            "note: {count} comment threads are in the form of only one of Excel and Google Sheets, so the other shows them spoilt; `oxoffice xlsx repair-threads` makes them show in both"
+        );
+    }
+}
+
+/// Tells on stderr what the edits did that a caller may not have meant.
+fn report_notes(workbook: &mut Workbook) {
+    for note in workbook.take_notes() {
+        match note {
+            oxoffice_xlsx::EditNote::TextReadsAsFormula { sheet, cell, text } => eprintln!(
+                "note: {sheet}!{cell} holds the text {text:?}, stored as text, not a formula; write a formula with set --formula or an edit entry \"formula\" (set --text keeps text without this note)"
+            ),
+            oxoffice_xlsx::EditNote::SpillWithoutRange { sheet, cell } => eprintln!(
+                "note: {sheet}!{cell} spills, but its text gives no range and it is not calculated: it is stored on its cell alone and Google Sheets shows one value; give the range with --spill-range (\"spill\": \"J2:J5\" in an edit entry)"
+            ),
         }
     }
-    let shown = reasons
-        .iter()
-        .take(3)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = if reasons.len() > 3 { ", ..." } else { "" };
-    eprintln!(
-        "{} formulas keep their old values ({shown}{more}); Excel recalculates them on open",
-        skipped.len()
-    );
 }
 
 /// `2026-11-28T10:00:00` as a time.
