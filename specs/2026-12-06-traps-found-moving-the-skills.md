@@ -25,33 +25,42 @@ help says the new behaviour. Grouped by cause into six pull requests:
 
 1. **Files that carry a protection** (all formats).
    - A file opened with a password is saved with the same password unless the
-     caller asks for a plain file explicitly (as Office does). Today `save`
-     writes it plain with no word.
-   - A signed document (Word, PowerPoint) whose content changed is not saved
-     with a signature that no longer matches: the save is refused with a plain
-     error naming the explicit way to drop the signatures. Saving an unchanged
-     signed file keeps them.
+     caller asks for a plain file explicitly (as Office does): Python
+     `remove_password()` on the document, presentation or workbook, then
+     `save`; on the command line `--decrypt`. Today `save` writes it plain
+     with no word. `save_encrypted` is unchanged. A caller who used `save` to
+     decrypt calls `remove_password()` first (breaking).
    - The "output already exists" error names `--force` only on a command that
      has it.
 2. **Word, text and replacement** (CLI and Python).
    - `text` with one unreadable story part keeps every other story and names
      the part it left out; today it drops them all.
    - `replace` on the command line refuses a pair that matches nothing unless
-     the caller says zero is expected; today it exits 0 having replaced
-     nothing. The same rule holds for PowerPoint and Excel `replace`.
-   - `try_replace_text` and `replace_all_regex` refuse a match that straddles a
-     boundary they cannot edit, as `replace_all` does, instead of skipping it.
-   - The pair numbers of a `replace` error count from 1, as every other number
-     the CLI prints.
+     the caller says zero is expected; today the Word and Excel commands exit
+     0 having replaced nothing. PowerPoint's `replace` already refuses it:
+     Word and Excel take its rule and its spelling of "zero is expected".
+   - A match that straddles a boundary the replacement cannot edit is refused
+     with an error naming it, as `add_comment_on_text` refuses such a range,
+     instead of being skipped and left out of the count: `replace_all`,
+     `try_replace_text` and `replace_all_regex` alike (breaking for a caller
+     that relied on the skip).
+   - The pair numbers of a `replace` error count from 1 in the three formats,
+     as every other number the CLI prints.
 3. **Word, structure** (Python and CLI where a command exists).
    - `find_content_index(text)` and `find_content_indices` skip the blocks of
      a table of contents, so a heading never matches its TOC entry.
-   - `bind_content_controls` refuses a key that names no control.
+   - `bind_content_controls` refuses a key that names no control, unless the
+     caller passes `ignore_unknown=True` (one dictionary for several
+     templates).
    - `Paragraph.numbering` refuses a `num_id` the document does not define.
    - A bare `int` given as a page geometry length (margins, page size, gutter,
-     header and footer distance) below one point is refused: it is EMU, and
-     `1440` meant as twips was stored as 2 twips. A `Length` (`Twips(1440)`,
-     `Inches(1)`) and zero are accepted as before.
+     header and footer distance) below 0.05 inch (45720 EMU) is refused: it is
+     EMU, and `1440` meant as twips was stored as 2 twips; the threshold
+     catches every page size and margin in twips too (Letter is 15840). A
+     `Length` (`Twips(1440)`, `Inches(1)`) and zero are accepted as before.
+     This amends [one rule for Python length
+     arguments](2026-11-21-one-rule-for-python-length-arguments.md) for page
+     geometry only.
 4. **Word, conversions and copies**.
    - Markdown and HTML pictures wider than the text column are scaled down to
      it, keeping their aspect ratio, never up.
@@ -66,9 +75,15 @@ help says the new behaviour. Grouped by cause into six pull requests:
      after an edit that was calculated; a workbook set to manual stays manual
      once saved and opened again.
 6. **PowerPoint**.
-   - `XL_CHART_TYPE.LINE` draws lines without markers and `XY_SCATTER` markers
-     without lines, as python-pptx (`LINE_MARKERS`, `XY_SCATTER_LINES` draw
-     both).
+   - `XL_CHART_TYPE` takes python-pptx's members and values for lines and
+     scatters: today `LINE` carries the value of python-pptx's `LINE_MARKERS`
+     (65) and draws markers, and `XY_SCATTER` the value of `XY_SCATTER_LINES`
+     (74). `LINE` becomes 4 (no markers) and `XY_SCATTER` -4169 (markers
+     only); `LINE_MARKERS`, `XY_SCATTER_LINES` and the other members of the
+     two families that python-pptx has are added. A chart read from a file
+     reports the member that matches it. A caller who wanted markers with
+     `LINE` writes `LINE_MARKERS` (breaking). Word's charts follow the same
+     enum.
    - `from_odp` reports a placeholder it turns into a text box.
    - `validate` gives the same verdict in Python and on the command line.
    - The footer command and `set_header_footer` share their defaults.
@@ -82,15 +97,24 @@ Not traps, left as they are:
   the text keeps its look, which is what a caller replacing a title wants.
 - `fill.type` reads `None` for a shape drawn from its theme style, as in
   python-pptx: the fill is inherited, not set.
-- Core property dates are stored to the second: the file format holds
-  seconds, as python-pptx writes them.
+- Core property dates are stored to the second: Office writes whole seconds
+  and python-pptx too; the value reads back at the precision the file keeps,
+  and the docstring says so.
+- Saving an edited signed document (Word, PowerPoint, Excel) keeps the
+  signature parts as evidence and marks them invalidated; `verify` reports
+  them invalid. That is not silent; the `save` docstrings and the help of the
+  signing commands say it.
 - `update_bibliography` raising for a style other than APA 6th is not silent:
   it is a feature not written yet.
 
 ## Plan
 
 Six pull requests, in parallel, each with its tests and an independent review
-(rule 9). Release 0.18.0 once they and pull requests 4-6 are merged.
+(rule 9). A change that alters what an existing caller gets (the password
+kept, the straddling refusal, the bare-int threshold, `ignore_unknown`, the
+formula and `import_csv` refusals, the chart members) carries a
+`BREAKING CHANGE:` footer and a line in the 0.18.0 release notes, with what
+to write instead. Release 0.18.0 once they and pull requests 4-6 are merged.
 
 ## Links
 
