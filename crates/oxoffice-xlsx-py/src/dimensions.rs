@@ -18,6 +18,8 @@ pub struct PySheetFormat {
     /// In characters, read as ``ColumnDimension.width`` is (a Mac default of 8.83203125 reads 8.14).
     default_column_width: f64,
     /// ``defaultColWidth`` as the file writes it, in 256ths of a digit; ``None`` when the sheet writes none.
+    /// Compare or copy this one between sheets: ``default_column_width`` is read through the digit of the Normal
+    /// font, so the same file gives another number.
     stored_default_column_width: Option<f64>,
     /// In points.
     default_row_height: f64,

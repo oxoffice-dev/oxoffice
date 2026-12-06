@@ -113,6 +113,9 @@ impl PyCell {
 
     /// Whether the cached value of the formula, or of the array formula whose range holds the cell, may be out
     /// of date.
+    ///
+    /// It is true for a formula that is not computed yet (``Workbook.recalculate().skipped`` lists them) and while
+    /// an edit awaits a calculation (``calculation`` ``"manual"``).
     #[getter]
     fn stale(&self) -> bool {
         self.inner.stale

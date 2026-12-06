@@ -149,7 +149,8 @@ pub struct PyValidation {
     /// The kind of rule: ``"any"``, ``"whole"``, ``"decimal"``, ``"list"``, ``"date"``, ``"time"``, ``"textLength"`` or ``"custom"``.
     #[pyo3(name = "type")]
     kind: &'static str,
-    /// The comparison (``"between"``, ``"greaterThan"``...) for the kinds that compare.
+    /// The comparison (``"between"``, ``"greaterThan"``...) for the kinds that compare; ``"between"`` when the file
+    /// names none, as Excel reads it.
     operator: &'static str,
     /// The first bound, the list (``"a,b,c"``) or a formula after ``=``.
     value: String,
