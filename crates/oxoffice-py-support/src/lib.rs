@@ -1027,8 +1027,8 @@ pub fn public_exception_type<'py>(
 }
 
 /// The `OSError` of an I/O error on the file `path`, as given: Python picks
-/// `FileNotFoundError`, `PermissionError`... from the errno and `filename`
-/// is the path, so the message names it.
+/// `FileNotFoundError`, `PermissionError`... from the errno (from the Win32
+/// error code on Windows) and `filename` is the path, so the message names it.
 pub fn os_error_at(path: &std::path::Path, error: &std::io::Error) -> PyErr {
     let errno = error.raw_os_error().unwrap_or(0);
     let reason = error.to_string();
@@ -1041,6 +1041,12 @@ pub fn os_error_at(path: &std::path::Path, error: &std::io::Error) -> PyErr {
     let filename = path.to_string_lossy().into_owned();
     match errno {
         0 => pyo3::exceptions::PyOSError::new_err(format!("{filename}: {reason}")),
+        // On Windows the code is a Win32 error, not an errno (3 is "path not
+        // found", errno 3 is ESRCH): passed as `winerror`, Python maps it to
+        // the errno and the subclass.
+        #[cfg(windows)]
+        code => pyo3::exceptions::PyOSError::new_err((code, reason, filename, code)),
+        #[cfg(not(windows))]
         errno => pyo3::exceptions::PyOSError::new_err((errno, reason, filename)),
     }
 }
