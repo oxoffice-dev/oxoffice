@@ -470,3 +470,29 @@ fn a_slideshow_saved_over_the_source_is_what_the_next_save_checks() {
     )
     .unwrap();
 }
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn save_keeps_the_password_the_presentation_was_opened_with_until_it_is_removed() {
+    let scratch = Scratch::new("encrypted-kept");
+    let path = scratch.deck("deck.pptx");
+    let locked = path.with_file_name("locked.pptx");
+    Presentation::open(&path)
+        .unwrap()
+        .save_encrypted(&locked, "secret")
+        .unwrap();
+    let mut prs = Presentation::open_encrypted(&locked, "secret").unwrap();
+    assert!(prs.is_password_protected());
+    let kept = path.with_file_name("kept.pptx");
+    prs.save(&kept).unwrap();
+    assert!(
+        fs::read(&kept)
+            .unwrap()
+            .starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+    );
+    assert!(Presentation::open_encrypted(&kept, "secret").is_ok());
+    prs.remove_password();
+    let plain = path.with_file_name("plain.pptx");
+    prs.save(&plain).unwrap();
+    assert!(fs::read(&plain).unwrap().starts_with(b"PK"));
+}

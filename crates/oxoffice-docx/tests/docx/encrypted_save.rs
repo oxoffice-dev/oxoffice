@@ -48,3 +48,48 @@ fn save_encrypted_refuses_the_file_the_document_was_opened_from_unless_asked() {
     ));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn save_keeps_the_password_the_document_was_opened_with_until_it_is_removed() {
+    use std::fs;
+    use std::path::Path;
+
+    use oxoffice_docx::{Document, SaveOptions};
+
+    let dir = std::env::temp_dir().join(format!("oxoffice-docx-keep-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let locked = dir.join("locked.docx");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/word/report.docx");
+    Document::open(source)
+        .unwrap()
+        .save_encrypted(&locked, "secret")
+        .unwrap();
+    let mut document = Document::open_encrypted(&locked, "secret").unwrap();
+    assert!(document.is_password_protected());
+    let kept = dir.join("kept.docx");
+    document.save(&kept).unwrap();
+    assert!(
+        fs::read(&kept)
+            .unwrap()
+            .starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+    );
+    assert!(Document::open_encrypted(&kept, "secret").is_ok());
+    // Over the source too.
+    document
+        .save_with_options(
+            &locked,
+            SaveOptions {
+                overwrite_source: true,
+            },
+        )
+        .unwrap();
+    assert!(Document::open_encrypted(&locked, "secret").is_ok());
+    document.remove_password();
+    assert!(!document.is_password_protected());
+    let plain = dir.join("plain.docx");
+    document.save(&plain).unwrap();
+    assert!(fs::read(&plain).unwrap().starts_with(b"PK"));
+    let _ = fs::remove_dir_all(&dir);
+}

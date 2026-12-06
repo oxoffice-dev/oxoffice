@@ -202,6 +202,100 @@ fn encrypted_files_round_trip_through_a_read_and_a_write_command() {
 }
 
 #[test]
+fn a_protected_input_is_written_with_the_same_password_unless_decrypt_is_given() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-keep-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let dir_text = dir.to_str().unwrap().to_owned();
+    let edits = format!("{dir_text}/edits.json");
+    fs::write(&edits, r#"[{"add_sheet": "Beta"}]"#).unwrap();
+    let corpus_dir = corpus("");
+    let env = [("OXOFFICE_PASSWORD", "secret")];
+    for case in CASES {
+        let family = case.family;
+        let locked = format!("{dir_text}/{family}-locked.{}", case.extension);
+        let mut args = command_line(
+            family,
+            case.first_write,
+            &[("{corpus}", &corpus_dir), ("{edits}", &edits)],
+        );
+        args.extend(["--encrypt".into(), "-o".into(), locked.clone()]);
+        assert!(run_owned(&args, &env).status.success(), "{family}");
+
+        let kept = format!("{dir_text}/{family}-kept.{}", case.extension);
+        let mut args = command_line(
+            family,
+            case.second_write,
+            &[("{in}", &locked), ("{edits}", &edits)],
+        );
+        args.extend(["-o".into(), kept.clone()]);
+        let made = run_owned(&args, &env);
+        assert!(made.status.success(), "{family}: {}", stderr(&made));
+        assert!(
+            fs::read(&kept)
+                .unwrap()
+                .starts_with(&[0xD0, 0xCF, 0x11, 0xE0]),
+            "{family}: the output of a protected input is plain"
+        );
+        let shown = run(&[family, case.read, kept.as_str()], &env);
+        assert!(shown.status.success(), "{family}: {}", stderr(&shown));
+        assert!(stdout(&shown).contains(case.second_shows), "{family}");
+
+        let plain = format!("{dir_text}/{family}-plain.{}", case.extension);
+        let mut args = command_line(
+            family,
+            case.second_write,
+            &[("{in}", &locked), ("{edits}", &edits)],
+        );
+        args.extend(["--decrypt".into(), "-o".into(), plain.clone()]);
+        let made = run_owned(&args, &env);
+        assert!(made.status.success(), "{family}: {}", stderr(&made));
+        assert!(
+            fs::read(&plain).unwrap().starts_with(b"PK"),
+            "{family}: --decrypt wrote a protected file"
+        );
+        let shown = run(&[family, case.read, plain.as_str()], &[]);
+        assert!(shown.status.success(), "{family}: {}", stderr(&shown));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_existing_output_names_force_only_on_a_command_that_has_it() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-exists-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let existing = dir.join("exists.docx");
+    fs::write(&existing, b"x").unwrap();
+    let existing = existing.to_str().unwrap();
+    let source = format!("{}word/report.docx", corpus(""));
+    // `replace` has no --force.
+    let refused = run(
+        &[
+            "docx", "replace", &source, "-p", "Summary", "-v", "x", "-o", existing,
+        ],
+        &[],
+    );
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("output already exists"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        !stderr(&refused).contains("--force"),
+        "{}",
+        stderr(&refused)
+    );
+    // `convert` has it.
+    let refused = run(
+        &["docx", "convert", &source, "-t", "md", "-o", existing],
+        &[],
+    );
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("--force"), "{}", stderr(&refused));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn encrypt_is_refused_for_an_output_that_is_not_a_document() {
     let dir =
         std::env::temp_dir().join(format!("oxoffice-cli-encrypt-text-{}", std::process::id()));

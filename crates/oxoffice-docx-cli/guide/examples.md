@@ -704,7 +704,8 @@ series formatting; a chart linked to a workbook outside the file raises.
 
 The password comes from the user, in the environment of the command: never an argument (it would stay in the shell
 history), never written into a file that is kept. `--encrypt` protects the file the command writes, with
-`OXOFFICE_NEW_PASSWORD` when it is set, else `OXOFFICE_PASSWORD`.
+`OXOFFICE_NEW_PASSWORD` when it is set, else `OXOFFICE_PASSWORD`. A file opened with a password is written with the same one;
+`--decrypt` writes it plain.
 
 ```bash
 OXOFFICE_PASSWORD="correct horse" oxoffice docx replace report.docx -p "Issue B" -v "Issue C" --expect 2 --encrypt -o locked.docx
@@ -716,7 +717,7 @@ OXOFFICE_PASSWORD="correct horse" OXOFFICE_NEW_PASSWORD="battery staple" oxoffic
 import oxoffice.docx
 doc = oxoffice.docx.Document.open_encrypted("locked.docx", "correct horse")
 doc.replace_all([("Issue C", "Issue E", 2)])
-doc.save_encrypted("locked-py.docx", "correct horse")           # `save` writes a plain file; the source is refused
+doc.save_encrypted("locked-py.docx", "correct horse")           # `save` writes the same password too; `remove_password()` first for a plain file
 data = doc.to_encrypted_bytes("correct horse")                  # or the bytes; `Document.from_encrypted_bytes(data, pw)` reads them
 ```
 

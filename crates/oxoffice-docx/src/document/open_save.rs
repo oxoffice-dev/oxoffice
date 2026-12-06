@@ -23,6 +23,22 @@ impl Document {
         Ok(document)
     }
 
+    /// Whether this document was opened with a password that
+    /// [`Document::save`] writes back, until [`Document::remove_password`].
+    pub fn is_password_protected(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.password().is_some())
+    }
+
+    /// Forget the password the document was opened with: the next
+    /// [`Document::save`] writes a plain, unprotected file.
+    pub fn remove_password(&mut self) {
+        if let Some(source) = &mut self.source {
+            source.remove_password();
+        }
+    }
+
     /// Open a document from bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         Self::from_bytes_with_limits(bytes, PackageReadLimits::UNBOUNDED)
@@ -133,6 +149,8 @@ impl Document {
     }
 
     /// Verify package signatures without asserting certificate-chain trust.
+    /// The signatures of a document edited since it was signed are reported
+    /// invalid.
     #[cfg(feature = "digital-signatures")]
     pub fn verify_signatures(
         &self,
@@ -594,6 +612,14 @@ impl Document {
     /// hard link), with [`Error::OverwritesSource`]. This differs from
     /// python-docx. [`Document::save_with_options`] with
     /// [`SaveOptions::overwrite_source`] replaces it.
+    ///
+    /// A document opened with a password ([`Document::open_encrypted`]) is
+    /// saved protected with the same password; [`Document::remove_password`]
+    /// makes the next save write a plain file.
+    ///
+    /// A signed document that was edited keeps its signatures as evidence,
+    /// marked invalid: the save does not refuse, and
+    /// [`Document::verify_signatures`] reports them invalid.
     pub fn save<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
         self.save_with_options(path, SaveOptions::default())
     }
@@ -608,6 +634,27 @@ impl Document {
         let path = path.as_ref();
         self.check_source(path, options)?;
         self.validate_model_resource_limits()?;
+        #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
+        if let Some(password) = self
+            .source
+            .as_ref()
+            .and_then(|source| source.password())
+            .map(str::to_owned)
+        {
+            let plain = self.to_bytes_for_path(path)?;
+            let bytes = OpcPackage::encrypt_bytes(&plain, &password)?;
+            write_atomic_file(
+                path,
+                &bytes,
+                "oxoffice",
+                "invalid file name",
+                "could not allocate encrypted-save staging file",
+            )?;
+            if let Some(source) = &self.source {
+                source.record_save(path, &bytes);
+            }
+            return Ok(());
+        }
         let written = if let Some(class) = self.package_class_for_path(path)? {
             let bytes = self.to_bytes_as(class)?;
             self.publish_package_class(path, &bytes)?;
@@ -1007,7 +1054,9 @@ impl Document {
         Ok(bytes)
     }
 
-    /// Serialize the bytes that [`Document::save`] writes to `path`.
+    /// Serialize the package bytes that [`Document::save`] writes to `path`,
+    /// plain: a password the document was opened with is not applied (use
+    /// [`Document::to_encrypted_bytes`]).
     pub fn to_bytes_for_path<P: AsRef<Path>>(&mut self, path: P) -> Result<Vec<u8>> {
         match self.package_class_for_path(path.as_ref())? {
             Some(class) => self.to_bytes_as(class),

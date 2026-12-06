@@ -140,6 +140,13 @@ impl Workbook {
     /// [`SaveOptions::overwrite_source`] replaces it, unless the file holds
     /// other bytes than the workbook was opened from (someone else saved it
     /// since), which is [`Error::SourceChanged`] with nothing written.
+    ///
+    /// A workbook opened with a password ([`Workbook::open_encrypted`]) is
+    /// saved protected with the same password; [`Workbook::remove_password`]
+    /// makes the next save write a plain file.
+    ///
+    /// A signed workbook that was edited keeps its signatures as evidence,
+    /// marked invalid: the save does not refuse.
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         self.save_with_options(path, SaveOptions::default())
     }
@@ -150,6 +157,10 @@ impl Workbook {
     /// wrote.
     pub fn save_with_options<P: AsRef<Path>>(&self, path: P, options: SaveOptions) -> Result<()> {
         let path = path.as_ref();
+        #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
+        if let Some(password) = self.source.as_ref().and_then(|source| source.password()) {
+            return self.save_encrypted_with_options(path, password, options);
+        }
         self.check_source(path, options)?;
         let mut bytes = Cursor::new(Vec::new());
         self.saved_package(options, self.class_for_path(path)?)?

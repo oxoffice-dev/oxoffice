@@ -32,6 +32,23 @@ impl Presentation {
         Ok(presentation)
     }
 
+    /// Whether this presentation was opened with a password that
+    /// [`Presentation::save`] writes back, until
+    /// [`Presentation::remove_password`].
+    pub fn is_password_protected(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.password().is_some())
+    }
+
+    /// Forgets the password the presentation was opened with: the next
+    /// [`Presentation::save`] writes a plain, unprotected file.
+    pub fn remove_password(&mut self) {
+        if let Some(source) = &mut self.source {
+            source.remove_password();
+        }
+    }
+
     /// Opens a presentation from in-memory `.pptx` bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         Self::from_read_package(OpcPackage::from_reader(Cursor::new(bytes))?)

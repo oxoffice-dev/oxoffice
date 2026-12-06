@@ -815,11 +815,15 @@ class Presentation:
     def save(self, path: _Path, *, overwrite_source: bool = False) -> None:
         """Saves to ``path``, which refuses the file the presentation was opened from unless ``overwrite_source`` is
         true. Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the
-        presentation was opened from (someone else saved it since): open it again and redo the edits.
+        presentation was opened from (someone else saved it since): open it again and redo the edits. A
+        presentation opened with a password (``open_encrypted``) is saved with the same password;
+        ``remove_password()`` first writes a plain file. A signed presentation that was edited keeps its signatures
+        marked invalid, and ``verify_signatures`` reports them invalid.
+        """
 
-        The file is written through a temporary file and renamed, so a failed save leaves an existing file as it was,
-        and an existing file keeps its permissions. The package kind comes from the extension: a ``.potx`` saved as
-        ``.pptx`` becomes a presentation, and a ``.pdf`` raises ``ValueError`` (use ``to_pdf``).
+    def remove_password(self) -> None:
+        """Makes the next ``save`` write a plain file: a presentation opened with a password is otherwise saved with the same
+        password. ``save_encrypted`` is unchanged.
         """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:

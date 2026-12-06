@@ -1188,8 +1188,8 @@ impl PyWorkbook {
     /// on open by default, computes them (a function it lacks then shows an
     /// error); Excel and Google Sheets calculate an edited workbook anyway.
     ///
-    /// The file is never protected, even for a workbook opened with a password: ``save_encrypted`` writes a
-    /// protected one.
+    /// A workbook opened with a password (``open_encrypted``) is saved with the same password;
+    /// ``remove_password()`` first writes a plain file. ``save_encrypted`` writes one with a new password.
     #[pyo3(signature = (path, *, overwrite_source = false, drop_cached_values = false))]
     fn save(
         &self,
@@ -1223,6 +1223,12 @@ impl PyWorkbook {
             .map_err(|error| xlsx_to_pyerr(py, error))?;
         warn_at_save(py, &self.inner)?;
         Ok(PyBytes::new(py, &bytes))
+    }
+
+    /// Makes the next ``save`` write a plain file: a workbook opened with a password is otherwise saved with the same
+    /// password. ``save_encrypted`` is unchanged.
+    fn remove_password(&mut self) {
+        self.inner.remove_password();
     }
 
     /// Saves to ``path`` protected by ``password``, as ``save`` does.

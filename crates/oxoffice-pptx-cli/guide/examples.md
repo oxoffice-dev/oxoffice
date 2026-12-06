@@ -360,7 +360,8 @@ oxoffice pptx convert deck.pptx --to html -o deck.html                      # pi
 
 The password comes from the user, in the environment of the command: never an argument (it would stay in the shell
 history), never written into a file that is kept. `--encrypt` protects the file the command writes, with
-`OXOFFICE_NEW_PASSWORD` when it is set, else `OXOFFICE_PASSWORD`.
+`OXOFFICE_NEW_PASSWORD` when it is set, else `OXOFFICE_PASSWORD`. A file opened with a password is written with the same one;
+`--decrypt` writes it plain.
 
 ```bash
 OXOFFICE_PASSWORD="correct horse" oxoffice pptx replace deck.pptx -p "2 April 2025" -v "9 April 2025" --expect 1 --encrypt -o locked.pptx
@@ -372,7 +373,7 @@ OXOFFICE_PASSWORD="correct horse" OXOFFICE_NEW_PASSWORD="battery staple" oxoffic
 import oxoffice.pptx
 prs = oxoffice.pptx.Presentation.open_encrypted("locked.pptx", "correct horse")
 prs.replace_all([("9 April 2025", "23 April 2025", 1)])
-prs.save_encrypted("locked-py.pptx", "correct horse")           # `save` writes a plain file; the source is refused
+prs.save_encrypted("locked-py.pptx", "correct horse")           # `save` writes the same password too; `remove_password()` first for a plain file
 data = prs.to_encrypted_bytes("correct horse")                  # or the bytes; `Presentation.from_encrypted_bytes(data, pw)` reads them
 ```
 

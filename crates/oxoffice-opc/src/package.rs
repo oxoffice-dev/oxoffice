@@ -460,7 +460,10 @@ impl OpcPackage {
         refuse_directory(path.as_ref())?;
         let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let package = Self::from_encrypted_reader(std::io::Cursor::new(&bytes), password)?;
-        Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
+        Ok((
+            package,
+            OpenedSource::new(path.as_ref(), &bytes).map(|source| source.with_password(password)),
+        ))
     }
 
     /// Open an OPC package from any reader that implements Read + Seek.
@@ -907,6 +910,15 @@ impl OpcPackage {
         let mut plaintext = std::io::Cursor::new(Vec::new());
         self.write_to(&mut plaintext)?;
         crate::encryption::write_encrypted_package(output, &plaintext.into_inner(), password)
+    }
+
+    /// The bytes of a plain package file (`plain`, as written by `write_to`)
+    /// as a password-protected file.
+    #[cfg(feature = "agile-encryption")]
+    pub fn encrypt_bytes(plain: &[u8], password: &str) -> Result<Vec<u8>> {
+        let mut output = Vec::new();
+        crate::encryption::write_encrypted_package(&mut output, plain, password)?;
+        Ok(output)
     }
 
     /// Get raw bytes of a part by its URI.
@@ -1698,10 +1710,21 @@ pub struct SaveOptions {
 /// A clone carries a copy of the digest, not a shared one: once the clone has
 /// saved over the source, the file holds bytes the original did not write,
 /// and the original's next save over it is refused.
-#[derive(Debug)]
 pub struct OpenedSource {
     path: PathBuf,
     digest: Mutex<[u8; 32]>,
+    /// The password the file was opened with, which a save writes it back
+    /// with unless the caller removes it.
+    password: Option<String>,
+}
+
+impl std::fmt::Debug for OpenedSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedSource")
+            .field("path", &self.path)
+            .field("password", &self.password.as_ref().map(|_| "<set>"))
+            .finish_non_exhaustive()
+    }
 }
 
 impl Clone for OpenedSource {
@@ -1709,6 +1732,7 @@ impl Clone for OpenedSource {
         Self {
             path: self.path.clone(),
             digest: Mutex::new(self.digest()),
+            password: self.password.clone(),
         }
     }
 }
@@ -1720,7 +1744,25 @@ impl OpenedSource {
         Some(Self {
             path: std::fs::canonicalize(path).ok()?,
             digest: Mutex::new(Sha256::digest(bytes).into()),
+            password: None,
         })
+    }
+
+    /// This source, for a file opened with `password`.
+    #[must_use]
+    pub fn with_password(mut self, password: &str) -> Self {
+        self.password = Some(password.to_owned());
+        self
+    }
+
+    /// The password the file was opened with, until [`Self::remove_password`].
+    pub fn password(&self) -> Option<&str> {
+        self.password.as_deref()
+    }
+
+    /// Forgets the password: a save then writes a plain file.
+    pub fn remove_password(&mut self) {
+        self.password = None;
     }
 
     /// The resolved path the document was opened from.

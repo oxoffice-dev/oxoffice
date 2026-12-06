@@ -2579,12 +2579,15 @@ class Document:
         """Save to ``path``, a filesystem path or a binary stream (a ``BytesIO``, ``open(f, "wb")``). A document opened
         from a file refuses to replace that file unless ``overwrite_source`` is true, unlike python-docx. Even then it
         raises ``PackageError``, writing nothing, if that file holds other bytes than the document was opened from
-        (someone else saved it since): open it again and redo the edits.
+        (someone else saved it since): open it again and redo the edits. A document opened with a password
+        (``open_encrypted``) is saved with the same password; ``remove_password()`` first writes a plain file, and a
+        stream cannot take a protected file (use ``to_encrypted_bytes``). A signed document that was edited keeps
+        its signatures marked invalid, and ``verify_signatures`` reports them invalid.
+        """
 
-        The refusal holds however the path is spelled or linked. A path ending ``.docx``, ``.docm``, ``.dotx`` or
-        ``.dotm`` writes that package class (a template saved as ``.docx`` becomes a document); any other extension
-        keeps the class the document has. A document with a VBA project refuses a macro-free extension. A ``.pdf``
-        path raises ``ValueError``: use ``to_pdf``. The file is replaced atomically and keeps its mode.
+    def remove_password(self) -> None:
+        """Makes the next ``save`` write a plain file: a document opened with a password is otherwise saved with the same
+        password. ``save_encrypted`` is unchanged.
         """
 
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:

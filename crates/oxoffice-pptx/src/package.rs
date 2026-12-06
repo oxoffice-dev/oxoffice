@@ -194,7 +194,9 @@ impl Presentation {
         Ok(output.into_inner())
     }
 
-    /// Serialises the bytes that [`Presentation::save`] writes to `path`.
+    /// Serialises the package bytes that [`Presentation::save`] writes to
+    /// `path`, plain: a password the presentation was opened with is not
+    /// applied (use [`Presentation::to_encrypted_bytes`]).
     pub fn to_bytes_for_path<P: AsRef<Path>>(&self, path: P) -> Result<Vec<u8>> {
         let Some(target) = PresentationPackageClass::from_path(path.as_ref()) else {
             return self.to_bytes();
@@ -237,6 +239,8 @@ impl Presentation {
     }
 
     /// Verifies signatures against the current staged presentation package.
+    /// The signatures of a presentation edited since it was signed are
+    /// reported invalid.
     ///
     /// Cryptographic validity authenticates the embedded certificate's key. It
     /// does not establish certificate-chain trust, which remains caller policy.
@@ -637,6 +641,15 @@ impl Presentation {
     /// hard link), with [`Error::OverwritesSource`]. This differs from
     /// python-pptx. [`Presentation::save_with_options`] with
     /// [`SaveOptions::overwrite_source`] replaces it.
+    ///
+    /// A presentation opened with a password
+    /// ([`Presentation::open_encrypted`]) is saved protected with the same
+    /// password; [`Presentation::remove_password`] makes the next save write
+    /// a plain file.
+    ///
+    /// A signed presentation that was edited keeps its signatures as
+    /// evidence, marked invalid: the save does not refuse, and
+    /// [`Presentation::verify_signatures`] reports them invalid.
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         self.save_with_options(path, SaveOptions::default())
     }
@@ -650,6 +663,11 @@ impl Presentation {
             self.validate()
         );
         let bytes = self.to_bytes_for_path(path.as_ref())?;
+        #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
+        let bytes = match self.source.as_ref().and_then(|source| source.password()) {
+            Some(password) => OpcPackage::encrypt_bytes(&bytes, password)?,
+            None => bytes,
+        };
         write_atomic_file(
             path.as_ref(),
             &bytes,

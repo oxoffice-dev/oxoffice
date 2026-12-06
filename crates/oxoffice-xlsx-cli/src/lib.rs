@@ -48,9 +48,17 @@ pub(crate) fn open_workbook<P: AsRef<Path>>(path: P) -> Result<Workbook> {
     Ok(workbook)
 }
 
-/// Saves `workbook` to `path`, password-protected when `--encrypt` is given.
-pub(crate) fn save_workbook(workbook: &Workbook, path: &Path, options: SaveOptions) -> Result<()> {
-    match oxoffice_cli_support::output_password()? {
+/// Saves `workbook` to `path`, password-protected when `--encrypt` is given
+/// or it was opened with a password, plain with `--decrypt`.
+pub(crate) fn save_workbook(
+    workbook: &mut Workbook,
+    path: &Path,
+    options: SaveOptions,
+) -> Result<()> {
+    if oxoffice_cli_support::decrypt_output() {
+        workbook.remove_password();
+    }
+    match oxoffice_cli_support::output_password(workbook.is_password_protected())? {
         Some(password) => workbook.save_encrypted_with_options(path, &password, options)?,
         None => workbook.save_with_options(path, options)?,
     }
@@ -1562,12 +1570,12 @@ fn inspect(file: &Path, as_json: bool) -> Result<()> {
 
 fn new(sheets: &[String], output: &Path, force: bool, as_json: bool) -> Result<()> {
     ensure_new_output_allowed(output, force)?;
-    let workbook = if sheets.is_empty() {
+    let mut workbook = if sheets.is_empty() {
         Workbook::new()
     } else {
         Workbook::with_sheet_names(sheets)?
     };
-    save_workbook(&workbook, output, SaveOptions::default())?;
+    save_workbook(&mut workbook, output, SaveOptions::default())?;
     written(
         "new",
         json!({"sheets": workbook.sheets().map(|sheet| sheet.name().to_owned()).collect::<Vec<_>>()}),
@@ -1969,7 +1977,7 @@ fn calc(
     };
     if let Some(output) = output {
         report_skipped(&workbook);
-        save_workbook(&workbook, output, SaveOptions::default())?;
+        save_workbook(&mut workbook, output, SaveOptions::default())?;
     }
     let mut out = io::stdout().lock();
     if as_json {
