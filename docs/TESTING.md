@@ -156,3 +156,40 @@ for `</name>`, and where a tag or its attributes end with
 through `oxoffice_core::xml_reader`, which reads `<x></x>` as `<x/>`; the
 same file refuses a quick-xml reader in the crates that read them.
 `--nocapture` prints every finding.
+
+## The guide's examples
+
+`crates/oxoffice-py/tests/test_guide_examples.py` runs the code of the agent
+guide (`oxoffice <fmt> guide`, see
+[DEVELOPMENT.md](DEVELOPMENT.md#the-agent-guide)). Per format, two tests, each
+in a fresh folder under `tmp_path` that starts with the six files of
+`tests/guide/`: every block of the `examples` page, in order; then every
+block of `start` followed by `recipes`, in order. The `examples` blocks run several at once (a block starts
+once the earlier blocks that name one of its files are done); when any block
+fails, or one changes a fixture, the whole page runs again in order in a
+fresh folder and only that verdict counts. `start` and `recipes` always run
+in order: a recipe replaces its input by design.
+The blocks are read from the build (`oxoffice.<fmt>.guide("examples")`), never
+from the Markdown. A block is a `python` or a `bash` fence; any other fence,
+or a page with no block, fails the test. A Python block runs as
+`python -c`, a bash block as `bash -euo pipefail -c` with this Python's
+folder first on `PATH`, so that `oxoffice` is the build under test (on
+Windows, Git Bash; the test is skipped without it). A failure names the page,
+the section, the block's number and code, and the tail of its output. After
+the blocks, the test reads what they wrote with python-docx, python-pptx and
+openpyxl as second readers and checks the content each example promises.
+
+The fixtures (`report.docx`, `deck.pptx`, `budget.xlsx`, `ledger.xlsx`,
+`Aileron-Regular.ttf`, `photo.png`) are committed in `tests/guide/` with the
+scripts that make them; `tests/guide/README.md` says how to remake them. A
+new example that needs another input extends the scripts and the fixtures,
+never builds an input at test time.
+
+```bash
+maturin develop --profile scaling -m crates/oxoffice-py/Cargo.toml
+python -m pytest crates/oxoffice-py/tests/test_guide.py \
+  crates/oxoffice-py/tests/test_guide_examples.py -q -n 4
+```
+
+A debug build (`maturin develop` without the profile) runs the same tests,
+slower: every edit then checks the whole document.

@@ -90,13 +90,9 @@ wb.save("core.xlsx")                                      # never the input (rul
 
 ## Recipes
 
-- **Append a row like the last one**: `ws.copy_rows("11", to="12")` (`oxoffice xlsx copy-rows F 11 --to 12 -o OUT`)
-  copies formats, heights and formulas and extends the validations and conditional formats; a sum that ended on
-  row 11 is not widened: write it again. Never copy a row above itself.
-- **Read styles compactly**: `oxoffice xlsx cells F A3:H4 --sheet S --json --compact`; widths and heights:
-  `oxoffice xlsx grid F --sheet S`.
-- **Update the user's own workbook in place**, only when they ask for that file: save to `NAME.new.xlsx` (the
-  input's extension), `oxoffice xlsx diff`, `oxoffice xlsx render --pages 1`, look, then `mv`.
+`oxoffice xlsx guide recipes` has the code, tested, for: appending a row like the last one, copying a block of rows
+and totalling it, reading styles compactly (`oxoffice xlsx cells F A3:H4 --sheet S --json --compact`) and updating
+the user's own workbook in place (only when they ask for that file).
 
 ## When a step is blocked
 

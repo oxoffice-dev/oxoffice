@@ -31,6 +31,14 @@ pub const GUIDE: &[oxoffice_cli_support::guide::Page<'static>] = &[
         name: "interop",
         text: include_str!("../guide/interop.md"),
     },
+    oxoffice_cli_support::guide::Page {
+        name: "recipes",
+        text: include_str!("../guide/recipes.md"),
+    },
+    oxoffice_cli_support::guide::Page {
+        name: "examples",
+        text: include_str!("../guide/examples.md"),
+    },
 ];
 
 #[derive(Parser)]

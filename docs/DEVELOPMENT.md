@@ -282,7 +282,13 @@ installed ([spec](../specs/2026-12-06-agent-guide-in-the-tool.md)).
   command's flags stay in its `--help`, one call's arguments in its
   docstring (`oxoffice <fmt> api`).
 - **Budget**: `start` with its shared sections at most 10 KiB, a section
-  at most 4,500 bytes, `python` 20,000 and `interop` 10,000 bytes.
+  at most 4,500 bytes, `python` 20,000, `interop` 10,000, `recipes` 8,000
+  and `examples` 50,000 bytes.
+- **`recipes` and `examples`** are code that runs: tasks that take more than
+  one call, and tested code one section per subject. Write a block as a
+  `python` or `bash` fence and nothing else; a block may read what an
+  earlier one of its page wrote, so keep the order when a long section is
+  split. A new input goes into `tests/guide/` (its README says how).
 - **Kept right by tests**: `crates/oxoffice-cli/tests/guide.rs` checks the
   budgets, that every `oxoffice ...` command and flag a page cites exists,
   that every `oxoffice <fmt> guide WORDS` it cites finds a section, and that
@@ -293,6 +299,10 @@ installed ([spec](../specs/2026-12-06-agent-guide-in-the-tool.md)).
   class), and that each trap of its `TRAPS` table, a call a `start` page says
   fails, still fails as the page says: a trap designed away is dropped from
   the page and from `TRAPS`, a new trap a page states is added to both.
+  `crates/oxoffice-py/tests/test_guide_examples.py` runs every block of
+  `examples`, `recipes` and the core calls of `start` on the fixtures of
+  `tests/guide/` and checks what they wrote
+  ([TESTING.md](TESTING.md#the-guides-examples)).
 - **A new Python call or docstring** changes the index `oxoffice <fmt> api`
   searches: `python3 scripts/gen_api_index.py` (a test fails until it is
   run).

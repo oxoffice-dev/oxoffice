@@ -23,12 +23,20 @@ CRATES = Path(__file__).resolve().parents[2]
 RECEIVERS = {"docx": {"doc": "Document", "p": "Paragraph"}, "pptx": {"prs": "Presentation"},
              "xlsx": {"wb": "Workbook", "ws": "Worksheet"}}
 # Names the pages cite on purpose that are not oxoffice's: python-docx, python-pptx, openpyxl and the standard
-# library, worksheet functions in formulas.
+# library, worksheet functions in formulas. A name here skips only the check that the format has it: when the
+# format's API has the name too (`write` is a file's and `Worksheet.write`), its keywords are still checked.
 FOREIGN = {"load_workbook", "append", "iter_rows", "merge_cells", "Path", "fromstring", "tostring", "xpath",
            "next", "getattr", "SUM", "SUMIFS", "IF", "STDEV", "RANK", "XMATCH", "_element", "_sldIdLst", "_p", "_r",
-           "_tc", "_spTree", "_txBody", "get", "unpack", "build_freeform", "add_ole_object", "notes_master",
-           "add_column", "add_section", "sections", "to_excel", "add_paragraph", "insert_paragraph_before", "x",
-           "Presentation", "Document", "Workbook"}
+           "_tc", "_spTree", "_txBody", "unpack", "build_freeform", "add_ole_object", "notes_master",
+           "add_column", "add_section", "sections", "to_excel", "add_paragraph", "insert_paragraph_before",
+           "Presentation", "Document", "Workbook",
+           # the standard library the examples use: json, zipfile, os.path, and str, bytes and file methods
+           "load", "loads", "read", "startswith", "endswith", "strip", "rstrip", "splitlines", "encode", "replace",
+           "writelines", "writestr", "infolist", "namelist", "ZipFile", "basename",
+           # helpers an example block defines for itself
+           "at", "tagged", "pred", "by_ref",
+           # zipfile.ZipInfo.filename and a file's write
+           "filename", "write"}
 
 
 def cli(*args):
@@ -148,45 +156,58 @@ def calls(span):
         yield m.group(1), [a for a in args if a]
 
 
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_every_python_name_a_page_cites_exists_in_its_format(fmt):
+def name_problems(fmt, texts):
+    """(problems, number of names checked) in the Python the pages `texts` ({page: text}) cite for a format."""
     api = python_api(fmt)
-    module = FORMATS[fmt]
     members = {}
     for entry in json.loads((CRATES / f"oxoffice-{fmt}-cli" / "api-index.json").read_text(encoding="utf-8")):
         members.setdefault(entry["c"], set()).add(entry["n"])
     problems, checked = [], 0
-    if True:
-        for page in page_names(fmt):
-            for span in spans(module.guide(page).text(all=True)):
-                if re.match(r"(oxoffice|python3?|pip|uv|mv|cat) |\$|\"\$", span) or "://" in span:
+    for page, text in texts.items():
+        for span in spans(text):
+            if re.match(r"(oxoffice|python3?|pip|uv|mv|cat) |\$|\"\$", span) or "://" in span:
+                continue
+            code = re.sub(r"\"[^\"]*\"|'[^']*'", "''", span)
+            code = re.sub(r"[\w.-]+\.(?:docx|pptx|xlsx|xlsm|xltx|pdf|png|json|md|csv|ttf|py)\b", "''", code)
+            for name, args in calls(code):
+                if hasattr(builtins, name) or (name in FOREIGN and name not in api):
                     continue
-                code = re.sub(r"\"[^\"]*\"|'[^']*'", "''", span)
-                code = re.sub(r"[\w.-]+\.(?:docx|pptx|xlsx|xlsm|xltx|pdf|png|json|md|csv|ttf|py)\b", "''", code)
-                for name, args in calls(code):
-                    if hasattr(builtins, name) or name in FOREIGN:
-                        continue
-                    checked += 1
-                    if name not in api:
-                        problems.append(f"{fmt} {page}: no {name}(): `{span}`")
-                        continue
-                    signatures = [s for s in api[name] if s is not None]
-                    for arg in args:
-                        keyword = re.match(r"([a-z_]\w*)=(?!=)", arg)
-                        if signatures and keyword and not any(keyword.group(1) in s or "**" in s for s in signatures):
-                            problems.append(f"{fmt} {page}: {name}() takes no {keyword.group(1)}=: `{span}`")
-                for attr in re.findall(r"(?<=[\w)\]])\.([A-Za-z_]\w*)", code):
-                    if attr in FOREIGN or attr.startswith("_") or re.fullmatch(r"[A-Z]|docx|pptx|xlsx|xlsm|xltx|pdf|png|json|md|csv|ttf|py", attr):
-                        continue
-                    checked += 1
-                    if attr not in api:
-                        problems.append(f"{fmt} {page}: no attribute {attr}: `{span}`")
-                for receiver, attr in re.findall(r"(?<![\w.])([a-z]+)\.([A-Za-z_]\w*)", code):
-                    cls = RECEIVERS[fmt].get(receiver)
-                    if cls and attr not in members[cls]:
-                        problems.append(f"{fmt} {page}: {cls} has no {attr}: `{span}`")
+                checked += 1
+                if name not in api:
+                    problems.append(f"{fmt} {page}: no {name}(): `{span}`")
+                    continue
+                signatures = [s for s in api[name] if s is not None]
+                for arg in args:
+                    keyword = re.match(r"([a-z_]\w*)=(?!=)", arg)
+                    if signatures and keyword and not any(keyword.group(1) in s or "**" in s for s in signatures):
+                        problems.append(f"{fmt} {page}: {name}() takes no {keyword.group(1)}=: `{span}`")
+            for attr in re.findall(r"(?<=[\w)\]])\.([A-Za-z_]\w*)", code):
+                if attr in FOREIGN or attr.startswith("_") or re.fullmatch(r"[A-Z]|docx|pptx|xlsx|xlsm|xltx|pdf|png|json|md|csv|ttf|py", attr):
+                    continue
+                checked += 1
+                if attr not in api:
+                    problems.append(f"{fmt} {page}: no attribute {attr}: `{span}`")
+            for receiver, attr in re.findall(r"(?<![\w.])([a-z]+)\.([A-Za-z_]\w*)", code):
+                cls = RECEIVERS[fmt].get(receiver)
+                if cls and attr not in members[cls]:
+                    problems.append(f"{fmt} {page}: {cls} has no {attr}: `{span}`")
+    return problems, checked
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_every_python_name_a_page_cites_exists_in_its_format(fmt):
+    texts = {page: FORMATS[fmt].guide(page).text(all=True) for page in page_names(fmt)}
+    problems, checked = name_problems(fmt, texts)
     assert checked > 100, f"only {checked} names found: is the scan broken?"
     assert not problems, "\n".join(problems)
+
+
+def test_a_foreign_name_the_format_has_keeps_its_keyword_check():
+    # `write` is a file's in the examples and `Worksheet.write` in Excel: Excel's takes no `values=`, a file's is not checked
+    planted = {"examples": "```python\nws.write(\"A1\", [[1]], values=1)\n```"}
+    problems, _ = name_problems("xlsx", planted)
+    assert any("write() takes no values=" in p for p in problems), problems
+    assert not name_problems("docx", {"examples": "```python\nopen(\"a.txt\", \"w\").write(\"x\", values=1)\n```"})[0]
 
 
 def _png():
