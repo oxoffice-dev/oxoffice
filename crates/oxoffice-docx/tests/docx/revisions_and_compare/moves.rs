@@ -772,6 +772,34 @@ fn a_move_ending_a_table_cell_rejected_leaves_the_cell_its_paragraph() {
 }
 
 #[test]
+fn a_final_block_control_after_a_table_and_paragraphs_one_side_holds_resolves_to_either_version() {
+    // The paragraphs between the table and the control carry their own
+    // change, and so does the control: resolving them all leaves the table
+    // ending the body.
+    let shapes: [(&[&str], &[&str]); 9] = [
+        // Two moves, the final table removed, the control added.
+        (&["G", "C", "F", "[T1]"], &["F", "C", "<G>"]),
+        (&["A", "B", "[T]"], &["B", "A", "<Y>"]),
+        // The control itself moved.
+        (&["<A>", "B", "C", "[T]"], &["C", "B", "<A>"]),
+        // No move: the table removed, or kept.
+        (&["A", "[T]"], &["A", "X", "<Y>"]),
+        (&["A", "[T]"], &["A", "[T]", "X", "<Y>"]),
+        // The control removed.
+        (&["A", "[T]", "X", "<Y>"], &["A", "[T]"]),
+        (&["A", "B", "[T]", "C", "<D>"], &["C", "A", "B", "[T]"]),
+        // The table added at the end, or in the middle.
+        (&["F", "C", "<G>"], &["G", "C", "F", "[T1]"]),
+        (&["G", "C", "[T1]", "F"], &["F", "C", "<G>"]),
+    ];
+    for (original, edited) in shapes {
+        let mut doc = redline(doc_with_owners(original), &doc_with_owners(edited));
+        assert_eq!(owners(&accepted(&mut doc)), edited, "{original:?}");
+        assert_eq!(owners(&rejected(&mut doc)), original, "{original:?}");
+    }
+}
+
+#[test]
 fn a_paragraph_deleted_before_a_final_table_deleted_by_an_earlier_redline_is_compared() {
     let mut redlined = earlier_redline(&["intro", "[cell]"], &["intro"]);
     let mut original = reopen(&mut redlined);

@@ -375,7 +375,14 @@ fn compare_body_impl(
                         paragraph, kind, move_id, whole, merged, metadata,
                     )?);
                 } else if let BodyContent::ContentControl(control) = content
-                    && final_control_takes_previous_mark(control, position, &aligned, &output, kind)
+                    && final_control_takes_previous_mark(
+                        control,
+                        position,
+                        &aligned,
+                        &output,
+                        kind,
+                        trailing.after_table,
+                    )
                 {
                     refuse_held_mark(previous_mark_position(&output, kind))?;
                     let merged = mark_before_final_paragraph(
@@ -450,7 +457,14 @@ fn compare_body_impl(
                         paragraph, kind, move_id, whole, merged, metadata,
                     )?);
                 } else if let BodyContent::ContentControl(control) = content
-                    && final_control_takes_previous_mark(control, position, &aligned, &output, kind)
+                    && final_control_takes_previous_mark(
+                        control,
+                        position,
+                        &aligned,
+                        &output,
+                        kind,
+                        trailing.after_table,
+                    )
                 {
                     refuse_held_mark(previous_mark_position(&output, kind))?;
                     let merged = mark_before_final_paragraph(
@@ -844,14 +858,21 @@ fn direct_word_child_start(
 /// paragraph after that control). Its own last mark is then the story's, which Word cannot
 /// resolve, so the paragraph before it carries the change instead, as for
 /// a final paragraph (see [`marked_control`]).
+///
+/// Not when the paragraphs before it end a run that a kept table precedes
+/// (`after_table`, see [`trailing_paragraph`]): each of them carries its own
+/// change, so the control carries its own too, and the resolution removing
+/// them all leaves that table ending the body.
 fn final_control_takes_previous_mark(
     control: &CT_Sdt,
     position: usize,
     aligned: &[(Option<usize>, Option<usize>)],
     output: &[(EmittedOwner<'_>, String)],
     kind: &str,
+    after_table: bool,
 ) -> bool {
-    position + 1 == aligned.len()
+    !after_table
+        && position + 1 == aligned.len()
         && matches!(control.content.last(), Some(SdtContent::Paragraph(_)))
         && matches!(
             previous_mark_position(output, kind).map(|position| &output[position].0),
