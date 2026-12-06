@@ -80,6 +80,11 @@ or wants to merge it runs that review or asks for one.
   issue is opened only for a real defect that the pull request cannot carry
   (a risky change included), and at most one per pull request: it groups
   those findings. Otherwise say why it is not a defect.
+- **A new warning gets one question.** For each new warning in a
+  docstring, a doc, a skill or a limitation file, the review asks whether
+  the code could remove the trap instead
+  ([Design before labels](#design-before-labels)). A trap the pull request
+  could remove cheaply is a minor.
 - **A rebase or merge that only resolves a conflict in data**
   (a limitations file, a generated page, the `GROWING` or test-module lists,
   a moved context line) needs no review: `git range-diff` and the tests, and
@@ -228,6 +233,34 @@ itself is `oxoffice_cli_support::api`.
 - The test switches (`OXOFFICE_*`), the scaling, render and writings tests and
   their baselines: [TESTING.md](TESTING.md). Read it before a change to the
   render, to the cost of an edit or to the corpus walks.
+
+## Design before labels
+
+Documenting a trap is mitigation by labelling: it helps only the reader who
+finds the note in time. Mitigation by design helps every caller, so it comes
+first (maintainer decision, 2026-12-06). When a change, a review or a report
+from the field meets a trap, try these in order:
+
+1. **Make the wrong call impossible**: a required argument, a type that
+   cannot hold the bad value, one entry point instead of two that must be
+   called in order.
+2. **Make the right thing the default**, and the surprising behaviour an
+   opt-in with a name that says what it does.
+3. **Refuse loudly**: a plain error that says what to do instead, rather
+   than a value accepted and ignored or a silently wrong result.
+4. **Report what was left out** when doing less is the useful answer: for
+   example a list of what was skipped or a warning, with a strict mode that
+   turns it into an error.
+5. **Only then label it**: a docstring note, a docs line or a skill trap.
+   The pull request says why the design cannot change now: a breaking
+   change not worth it yet, a cost out of proportion, or behaviour that
+   belongs to Word, PowerPoint, Excel or the file format itself. A
+   limitation file follows its own rules (see
+   [Known limitations](#known-limitations)).
+
+Some traps only a breaking change removes. The pull request makes that
+change (a `!` commit) when it is worth it. Otherwise it labels the trap and
+links the issue that asks for the redesign, or opens one if none exists.
 
 ## Known limitations
 
