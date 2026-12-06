@@ -159,10 +159,12 @@ fn hide_encrypt(command: clap::Command) -> clap::Command {
 
 /// The whole command tree of `oxoffice`, as it parses: what `--help` shows,
 /// for tests that check the commands and flags a text cites. `--encrypt` is
-/// global, so every command lists it; `api`, `guide` and `python` write
-/// nothing, so their help hides it, and they refuse it.
+/// global, so every command lists it; `api`, `guide`, `limitations` and
+/// `python` write nothing, so their help hides it, and they refuse it.
 pub fn command() -> clap::Command {
-    let mut command = Cli::command().mut_subcommand("python", hide_encrypt);
+    let mut command = Cli::command()
+        .mut_subcommand("python", hide_encrypt)
+        .mut_subcommand("limitations", hide_encrypt);
     for family in ["docx", "pptx", "xlsx"] {
         command = command.mut_subcommand(family, |family| {
             family
@@ -204,7 +206,7 @@ fn writes_nothing(family: &Family) -> bool {
         Family::Docx(cli) => cli.writes_nothing(),
         Family::Pptx(cli) => cli.writes_nothing(),
         Family::Xlsx(cli) => cli.writes_nothing(),
-        Family::Limitations(_) => false,
+        Family::Limitations(_) => true,
         Family::Python => true,
     }
 }

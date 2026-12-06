@@ -170,16 +170,16 @@ def api(*words: str) -> "_ApiResult":
     return _search_api("xlsx", words)
 
 
-def guide(*args: str) -> "_GuideResult":
+def guide(*args: str, all: bool = False) -> "_GuideResult":
     """How to do a task with this version of ``oxoffice.xlsx``: the guide of ``oxoffice xlsx guide``.
 
     No argument is the ``start`` page (the rules, the core calls, the list of pages); a page name alone is that page
-    (``guide("examples")``); a page name and words, the sections of the page that match every word
-    (``guide("examples", "comment")``); words alone, those of every page. The result is a list of ``GuideUnit``
+    (``guide("python")``); a page name and words, the sections of the page that match every word
+    (``guide("python", "errors")``); words alone, those of every page. The result is a list of ``GuideUnit``
     (``page``, ``title``, ``text``) that holds every section; ``print(guide(...))`` prints what the command prints,
-    ``all=True`` standing for ``--all``, and ``.text(all=True)`` what ``--all`` prints.
+    and ``print(guide(..., all=True))`` what it prints with ``--all``.
     """
-    return _guide("xlsx", args)
+    return _guide("xlsx", args, all)
 
 
 __all__ = [

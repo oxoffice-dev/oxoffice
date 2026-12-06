@@ -362,20 +362,26 @@ fn the_record_holds_the_sections_and_the_titles_of_the_others() {
 
 #[test]
 fn encrypt_is_refused_by_a_command_that_writes_nothing() {
-    for args in [
-        &["--encrypt", "docx", "guide"][..],
-        &["--encrypt", "xlsx", "api", "comment"],
-        &["--encrypt", "python"],
-    ] {
-        let output = oxoffice(args);
-        assert_eq!(output.status.code(), Some(2), "oxoffice {}", args.join(" "));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("writes none"));
+    let mut commands = vec![vec!["python"], vec!["limitations"]];
+    for format in FORMATS {
+        commands.push(vec![format, "guide"]);
+        commands.push(vec![format, "api", "comment"]);
     }
-    for args in [&["docx", "guide", "--help"][..], &["python", "--help"]] {
-        assert!(
-            !stdout(args).contains("--encrypt"),
+    for command in commands {
+        let refused = [&["--encrypt"][..], &command].concat();
+        let output = oxoffice(&refused);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
             "oxoffice {}",
-            args.join(" ")
+            refused.join(" ")
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("writes none"));
+        let help = [&command[..command.len().min(2)], &["--help"][..]].concat();
+        assert!(
+            !stdout(&help).contains("--encrypt"),
+            "oxoffice {}",
+            help.join(" ")
         );
     }
 }

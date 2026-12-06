@@ -289,8 +289,10 @@ installed ([spec](../specs/2026-12-06-agent-guide-in-the-tool.md)).
   `oxoffice --help` leads to the guide.
   `crates/oxoffice-py/tests/test_guide.py` checks that Python and the
   command give the same text, that every Python name and keyword a page
-  cites exists, and that every trap a `start` page states still fails as it
-  says: a trap designed away is dropped from the page and from `TRAPS`.
+  cites exists (an attribute of `doc`, `p`, `prs`, `wb` or `ws` in its
+  class), and that each trap of its `TRAPS` table, a call a `start` page says
+  fails, still fails as the page says: a trap designed away is dropped from
+  the page and from `TRAPS`, a new trap a page states is added to both.
 - **A new Python call or docstring** changes the index `oxoffice <fmt> api`
   searches: `python3 scripts/gen_api_index.py` (a test fails until it is
   run).

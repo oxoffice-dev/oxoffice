@@ -98,17 +98,18 @@ class GuideUnit:
 class GuideResult(list):
     """The sections of ``guide(...)``, a list of ``GuideUnit``: a page in its order, or the matches, best first.
 
-    It holds every section; ``print(result)`` shows what ``oxoffice <format> guide`` prints, with its budget, and
-    ``result.text(all=True)`` what ``--all`` prints.
+    It holds every section; ``print(result)`` shows what ``oxoffice <format> guide`` prints, with its budget (with
+    ``--all`` for ``guide(..., all=True)``), and ``result.text(all=True)`` what ``--all`` prints.
     """
 
     format: str
     page: str | None
     words: tuple[str, ...]
 
-    def __init__(self, format: str, args: tuple[str, ...]):
+    def __init__(self, format: str, args: tuple[str, ...], all: bool = False):
         self.format = format
         self._args = [str(a) for a in args]
+        self._all = bool(all)
         record = _json.loads(_oxoffice.guide_json(format, self._args, True))
         super().__init__(GuideUnit(page=u["page"], title=u["title"], text=u["text"]) for u in record["units"])
         self.page = record["page"]
@@ -119,10 +120,10 @@ class GuideResult(list):
         return _oxoffice.guide_text(self.format, self._args, all)
 
     def __str__(self) -> str:
-        return self.text()
+        return self.text(self._all)
 
     __repr__ = __str__
 
 
-def guide(format: str, args: tuple[str, ...]) -> GuideResult:
-    return GuideResult(format, args)
+def guide(format: str, args: tuple[str, ...], all: bool = False) -> GuideResult:
+    return GuideResult(format, args, all)

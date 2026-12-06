@@ -18,6 +18,10 @@ from oxoffice import docx, pptx, xlsx
 
 FORMATS = {"docx": docx, "pptx": pptx, "xlsx": xlsx}
 PACKAGE = Path(oxoffice.__file__).parent
+CRATES = Path(__file__).resolve().parents[2]
+# The names the pages give the objects they use most: an attribute of one is checked against its class.
+RECEIVERS = {"docx": {"doc": "Document", "p": "Paragraph"}, "pptx": {"prs": "Presentation"},
+             "xlsx": {"wb": "Workbook", "ws": "Worksheet"}}
 # Names the pages cite on purpose that are not oxoffice's: python-docx, python-pptx, openpyxl and the standard
 # library, worksheet functions in formulas.
 FOREIGN = {"load_workbook", "append", "iter_rows", "merge_cells", "Path", "fromstring", "tostring", "xpath",
@@ -46,6 +50,7 @@ def test_python_and_the_command_line_give_the_same_guide(fmt, args):
     assert [(u.page, u.title, u.text) for u in found] == [(u["page"], u["title"], u["text"]) for u in record["units"]]
     # The default output differs only in how it says to ask for all of it.
     assert str(found).replace("all=True", "--all") == cli(fmt, "guide", *args)
+    assert str(FORMATS[fmt].guide(*args, all=True)) == cli(fmt, "guide", *args, "--all")
 
 
 def test_a_result_holds_every_section_of_a_long_page():
@@ -60,6 +65,14 @@ def test_the_module_docstrings_point_to_the_guide():
     for fmt, module in FORMATS.items():
         assert f"oxoffice.{fmt}.guide()" in module.__doc__
         assert f"oxoffice {fmt} guide" in module.__doc__
+
+
+def test_the_guide_is_reached_after_a_plain_import_oxoffice():
+    code = "import oxoffice; print(oxoffice.pptx.guide().page, oxoffice.xlsx.Workbook.__name__)"
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert run.stdout.split() == ["start", "Workbook"]
+    with pytest.raises(AttributeError):
+        oxoffice.nope
 
 
 def test_oxoffice_python_prints_the_interpreter_that_runs_it():
@@ -79,10 +92,18 @@ def spans(text):
             yield from re.findall(r"`([^`]+)`", line)
 
 
-def python_api():
-    """Every function, method, class and attribute of the package, with the keywords each accepts."""
-    api = {}
-    for path in [*PACKAGE.rglob("*.py"), *PACKAGE.rglob("*.pyi")]:
+def sources(fmt):
+    """The Python files of one format's module, with the package's own top-level ones."""
+    return [*(PACKAGE / fmt).rglob("*.py"), *(PACKAGE / fmt).rglob("*.pyi"), *PACKAGE.glob("*.py"),
+            *PACKAGE.glob("*.pyi")]
+
+
+def python_api(fmt):
+    """Every function, method, class and attribute of one format's module, with the keywords each accepts."""
+    # The module path itself: ``oxoffice.pptx.enum.text``.
+    api = {part: [None] for path in (PACKAGE / fmt).rglob("*.py*")
+           for part in path.relative_to(PACKAGE).with_suffix("").parts}
+    for path in sources(fmt):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 a = node.args
@@ -125,17 +146,21 @@ def calls(span):
         yield m.group(1), [a for a in args if a]
 
 
-def test_every_python_name_a_page_cites_exists():
-    api = python_api()
-    words = set().union(*(set(re.findall(r"\w+", p.read_text(encoding="utf-8")))
-                          for p in [*PACKAGE.rglob("*.py"), *PACKAGE.rglob("*.pyi")]))
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_every_python_name_a_page_cites_exists_in_its_format(fmt):
+    api = python_api(fmt)
+    module = FORMATS[fmt]
+    members = {}
+    for entry in json.loads((CRATES / f"oxoffice-{fmt}-cli" / "api-index.json").read_text(encoding="utf-8")):
+        members.setdefault(entry["c"], set()).add(entry["n"])
     problems, checked = [], 0
-    for fmt, module in FORMATS.items():
+    if True:
         for page in page_names(fmt):
             for span in spans(module.guide(page).text(all=True)):
                 if re.match(r"(oxoffice|python3?|pip|uv|mv|cat) |\$|\"\$", span) or "://" in span:
                     continue
                 code = re.sub(r"\"[^\"]*\"|'[^']*'", "''", span)
+                code = re.sub(r"[\w.-]+\.(?:docx|pptx|xlsx|xlsm|xltx|pdf|png|json|md|csv|ttf|py)\b", "''", code)
                 for name, args in calls(code):
                     if hasattr(builtins, name) or name in FOREIGN:
                         continue
@@ -152,9 +177,13 @@ def test_every_python_name_a_page_cites_exists():
                     if attr in FOREIGN or attr.startswith("_") or re.fullmatch(r"[A-Z]|docx|pptx|xlsx|xlsm|xltx|pdf|png|json|md|csv|ttf|py", attr):
                         continue
                     checked += 1
-                    if attr not in words:
+                    if attr not in api:
                         problems.append(f"{fmt} {page}: no attribute {attr}: `{span}`")
-    assert checked > 300, f"only {checked} names found: is the scan broken?"
+                for receiver, attr in re.findall(r"(?<![\w.])([a-z]+)\.([A-Za-z_]\w*)", code):
+                    cls = RECEIVERS[fmt].get(receiver)
+                    if cls and attr not in members[cls]:
+                        problems.append(f"{fmt} {page}: {cls} has no {attr}: `{span}`")
+    assert checked > 100, f"only {checked} names found: is the scan broken?"
     assert not problems, "\n".join(problems)
 
 
