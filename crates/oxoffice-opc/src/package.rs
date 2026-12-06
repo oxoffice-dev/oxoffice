@@ -1748,14 +1748,20 @@ impl OpenedSource {
         })
     }
 
-    /// The source of a document opened from bytes with `password`: it names
-    /// no file, so no save is a save over it.
-    pub fn from_password(password: &str) -> Self {
+    /// The source of a document that was not read from a file: it names no
+    /// file, so no save is a save over it, and it holds no password until
+    /// [`Self::set_password`].
+    pub fn detached() -> Self {
         Self {
             path: PathBuf::new(),
             digest: Mutex::new([0; 32]),
-            password: Mutex::new(Some(password.to_owned())),
+            password: Mutex::new(None),
         }
+    }
+
+    /// A detached source for a document opened from bytes with `password`.
+    pub fn from_password(password: &str) -> Self {
+        Self::detached().with_password(password)
     }
 
     /// This source, for a file opened with `password`.

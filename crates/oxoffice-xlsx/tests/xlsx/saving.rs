@@ -317,3 +317,26 @@ fn a_workbook_opened_from_encrypted_bytes_is_saved_protected_and_a_new_password_
     assert!(Workbook::open_encrypted(&later, "fresh").is_ok());
     assert!(Workbook::open_encrypted(&later, "secret").is_err());
 }
+
+#[test]
+fn a_new_workbook_and_one_from_plain_bytes_keep_the_password_of_save_encrypted() {
+    let dir = scratch("encrypted-new");
+    let bytes = corpus_bytes("excel/budget.xlsx");
+    for (name, mut workbook) in [
+        ("new", Workbook::new()),
+        ("bytes", Workbook::from_bytes(&bytes).unwrap()),
+    ] {
+        assert!(!workbook.is_password_protected(), "{name}");
+        workbook
+            .save_encrypted(dir.join(format!("{name}-first.xlsx")), "pw")
+            .unwrap();
+        assert!(workbook.is_password_protected(), "{name}");
+        let later = dir.join(format!("{name}-later.xlsx"));
+        workbook.save(&later).unwrap();
+        assert!(Workbook::open_encrypted(&later, "pw").is_ok(), "{name}");
+        workbook.remove_password();
+        let plain = dir.join(format!("{name}-plain.xlsx"));
+        workbook.save(&plain).unwrap();
+        assert!(Workbook::open(&plain).is_ok(), "{name}");
+    }
+}

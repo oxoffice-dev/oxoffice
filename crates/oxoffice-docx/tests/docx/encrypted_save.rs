@@ -136,3 +136,33 @@ fn a_document_opened_from_encrypted_bytes_is_saved_protected_and_a_new_password_
     assert!(Document::open_encrypted(&later, "secret").is_err());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn a_new_document_and_one_from_plain_bytes_keep_the_password_of_save_encrypted() {
+    use std::fs;
+
+    use oxoffice_docx::Document;
+
+    let dir = std::env::temp_dir().join(format!("oxoffice-docx-new-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let from_bytes = Document::new().to_bytes().unwrap();
+    for (name, mut document) in [
+        ("new", Document::new()),
+        ("bytes", Document::from_bytes(&from_bytes).unwrap()),
+    ] {
+        assert!(!document.is_password_protected(), "{name}");
+        document
+            .save_encrypted(dir.join(format!("{name}-first.docx")), "pw")
+            .unwrap();
+        assert!(document.is_password_protected(), "{name}");
+        let later = dir.join(format!("{name}-later.docx"));
+        document.save(&later).unwrap();
+        assert!(Document::open_encrypted(&later, "pw").is_ok(), "{name}");
+        document.remove_password();
+        let plain = dir.join(format!("{name}-plain.docx"));
+        document.save(&plain).unwrap();
+        assert!(Document::open(&plain).is_ok(), "{name}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

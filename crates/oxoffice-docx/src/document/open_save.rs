@@ -10,7 +10,7 @@ impl Document {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let (package, source) = OpcPackage::open_tracked(path.as_ref())?;
         let mut document = Self::from_opened_package(package, true, None)?;
-        document.source = source;
+        document.source = source.or(document.source.take());
         Ok(document)
     }
 
@@ -19,7 +19,8 @@ impl Document {
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
         let (package, source) = OpcPackage::open_encrypted_tracked(path.as_ref(), password)?;
         let mut document = Self::from_package(package)?;
-        document.source = source;
+        document.source =
+            Some(source.unwrap_or_else(|| oxoffice_opc::OpenedSource::from_password(password)));
         Ok(document)
     }
 
@@ -598,7 +599,7 @@ impl Document {
             embedded_invalidated_signatures: HashSet::new(),
             freed_relationships: Vec::new(),
             package_signatures_invalidated,
-            source: None,
+            source: Some(oxoffice_opc::OpenedSource::detached()),
             glossary,
             glossary_part_name,
             glossary_dirty: false,

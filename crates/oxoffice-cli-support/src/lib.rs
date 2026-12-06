@@ -480,6 +480,19 @@ impl StagedOutputSet {
                 ),
             ));
         }
+        // `--decrypt` is as meaningless for such an output as `--encrypt`.
+        if DECRYPT_OUTPUT.load(std::sync::atomic::Ordering::Relaxed)
+            && !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+            && !bytes.starts_with(b"PK")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "--decrypt only applies to a document or workbook, and {} is not one",
+                    final_path.display()
+                ),
+            ));
+        }
         let (temp_path, mut file) =
             create_temp_file(final_path).map_err(|error| named_output(final_path, error))?;
         if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {

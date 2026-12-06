@@ -118,3 +118,18 @@ def test_a_protected_document_is_not_saved_plain_to_a_stream(tmp_path):
     opened.remove_password()
     opened.save(stream)
     assert stream.getvalue().startswith(b"PK")
+
+
+@pytest.mark.parametrize(("module", "cls", "name", "extension"), KINDS)
+def test_a_new_file_and_one_from_plain_bytes_keep_the_password_of_save_encrypted(
+    tmp_path, module, cls, name, extension
+):
+    kind = getattr(module, cls)
+    data = kind(CORPUS / name).to_bytes()
+    for label, document in (("new", kind()), ("bytes", kind.from_bytes(data))):
+        assert not document.is_password_protected, label
+        document.save_encrypted(tmp_path / f"{label}-first.{extension}", "pw")
+        assert document.is_password_protected, label
+        later = tmp_path / f"{label}-later.{extension}"
+        document.save(later)
+        kind.open_encrypted(later, "pw")

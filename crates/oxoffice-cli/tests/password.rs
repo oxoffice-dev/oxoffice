@@ -512,3 +512,34 @@ fn encrypt_and_decrypt_are_refused_on_a_command_that_writes_no_document() {
         assert!(stdout(&refused).is_empty(), "{flag} ran the command");
     }
 }
+
+#[test]
+fn encrypt_and_decrypt_are_both_refused_for_an_output_that_is_not_a_document() {
+    let dir = std::env::temp_dir().join(format!("oxoffice-cli-decrypt-md-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = format!("{}word/report.docx", corpus(""));
+    for flag in ["--encrypt", "--decrypt"] {
+        let output = dir.join(format!("report{flag}.md"));
+        let refused = run(
+            &[
+                "docx",
+                "convert",
+                &source,
+                "-t",
+                "md",
+                flag,
+                "-o",
+                output.to_str().unwrap(),
+            ],
+            &[("OXOFFICE_PASSWORD", "secret")],
+        );
+        assert!(!refused.status.success(), "{flag}");
+        assert!(
+            stderr(&refused).contains(&format!("{flag} only")),
+            "{flag}: {}",
+            stderr(&refused)
+        );
+        assert!(!output.exists(), "{flag} wrote a file");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
