@@ -28,7 +28,14 @@ FOREIGN = {"load_workbook", "append", "iter_rows", "merge_cells", "Path", "froms
            "next", "getattr", "SUM", "SUMIFS", "IF", "STDEV", "RANK", "XMATCH", "_element", "_sldIdLst", "_p", "_r",
            "_tc", "_spTree", "_txBody", "get", "unpack", "build_freeform", "add_ole_object", "notes_master",
            "add_column", "add_section", "sections", "to_excel", "add_paragraph", "insert_paragraph_before", "x",
-           "Presentation", "Document", "Workbook"}
+           "Presentation", "Document", "Workbook",
+           # the standard library the examples use: json, zipfile, os.path, and str, bytes and file methods
+           "load", "loads", "read", "startswith", "endswith", "strip", "rstrip", "splitlines", "encode", "replace",
+           "writelines", "writestr", "infolist", "namelist", "ZipFile", "basename",
+           # helpers an example block defines for itself
+           "at", "tagged", "pred", "by_ref",
+           # zipfile.ZipInfo.filename and a file's write
+           "filename", "write"}
 
 
 def cli(*args):

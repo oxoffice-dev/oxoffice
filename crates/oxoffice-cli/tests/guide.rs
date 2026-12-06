@@ -14,7 +14,12 @@ const START_BUDGET: usize = 10 * 1024;
 /// default output.
 const UNIT_BUDGET: usize = 4500;
 /// The size cap of each written page, `start` measured as printed above.
-const PAGE_BUDGETS: [(&str, usize); 2] = [("python", 20_000), ("interop", 10_000)];
+const PAGE_BUDGETS: [(&str, usize); 4] = [
+    ("python", 20_000),
+    ("interop", 10_000),
+    ("recipes", 8_000),
+    ("examples", 50_000),
+];
 /// What a page of the skills says that has no meaning here: their shell
 /// functions, their files and the release they were checked with.
 const PLUMBING: [&str; 8] = [

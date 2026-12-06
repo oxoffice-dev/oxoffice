@@ -6,3 +6,4 @@ python-pptx
 pillow
 pypdf
 pypdfium2
+openpyxl
