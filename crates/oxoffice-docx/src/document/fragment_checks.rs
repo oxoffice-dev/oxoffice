@@ -1423,6 +1423,13 @@ pub(super) fn freshen_taken_content_fragment_identities(
     replace_wrapped_content_fragment(fragment, &updated)
 }
 
+/// Whether the fragment holds a comment anchor, which
+/// [`copy_fragment_comments`] copies the comment of into other parts.
+pub(super) fn fragment_holds_comment_anchors(fragment: &ContentFragment) -> Result<bool> {
+    let wrapped = wrapped_content_fragment(fragment)?;
+    Ok(!crate::comments::comment_source_markers(&wrapped)?.is_empty())
+}
+
 /// Whether the fragment holds a note reference, which
 /// [`copy_shown_notes`] reads the main part for.
 pub(super) fn fragment_holds_note_references(fragment: &ContentFragment) -> Result<bool> {

@@ -8,7 +8,7 @@
 //! verifies against the staged route in debug builds.
 
 use super::fragment_checks::{
-    content_fragment_for_insertion, fragment_holds_note_references,
+    content_fragment_for_insertion, fragment_holds_comment_anchors, fragment_holds_note_references,
     freshen_content_fragment_identities, freshen_taken_content_fragment_identities,
     referenced_relationships, reject_section_owning_content_fragment, without_w14_identities,
 };
@@ -475,7 +475,10 @@ impl Document {
         };
         reject_section_owning_content_fragment(&fragment)?;
         fragment.relationships = referenced_relationships(self, &story, &fragment)?;
-        if fragment_holds_note_references(&fragment)? {
+        if fragment_holds_note_references(&fragment)? || fragment_holds_comment_anchors(&fragment)?
+        {
+            // The staged route copies the notes and the comments, which are
+            // other parts than the body.
             return Ok(None);
         }
         let closed = close_content_fragment_namespaces(&fragment.xml, &fragment.namespace_scope)?;

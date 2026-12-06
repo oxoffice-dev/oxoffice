@@ -2319,3 +2319,37 @@ fn removing_or_moving_a_comment_removes_the_google_control_it_left_empty() {
         );
     }
 }
+
+/// An opened document saves the copied comments: the copy is not an edit of
+/// the body part alone.
+#[test]
+fn clone_content_of_an_opened_document_saves_the_copied_comments_and_replies() {
+    let mut doc = doc_with(&["Hello brave world", "other"]);
+    let root = doc
+        .add_comment_on_text(
+            "brave",
+            "Ada",
+            "root",
+            TextCommentOptions {
+                date: CommentDate::Undated,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    doc.reply_to(root, "Ben", "a reply").unwrap();
+    let bytes = doc.to_bytes().unwrap();
+    let mut doc = Document::from_bytes(&bytes).unwrap();
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let (source, destination) = (items[0].location().clone(), items[1].location().clone());
+    // The in-place route the Python binding takes for body indexes declines a
+    // block with comment anchors, and the staged route copies them.
+    if doc.clone_body_block_in_place(0, 1).unwrap().is_none() {
+        doc.clone_content(&source, &destination).unwrap();
+    }
+    let saved = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+    let mut listed: Vec<String> = saved.comments().iter().map(|c| c.text()).collect();
+    listed.sort();
+    assert_eq!(listed, ["a reply", "a reply", "root", "root"]);
+    let ids: std::collections::HashSet<i32> = saved.comments().iter().map(|c| c.id()).collect();
+    assert_eq!(ids.len(), 4);
+}
