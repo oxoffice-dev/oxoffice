@@ -94,7 +94,23 @@ fn apply_fragment_xml_edits(
 
 /// Materialize only document-default font components on the imported body,
 /// and on the header and footer parts it may bring, which are copied whole.
-fn prepare_fragment_body_effective_defaults(fragment: &mut Document) -> Result<()> {
+///
+/// Nothing is written when the destination's default run properties are the
+/// source's: the text already looks the same there.
+fn prepare_fragment_body_effective_defaults(
+    fragment: &mut Document,
+    destination: &CT_Styles,
+) -> Result<()> {
+    let default_run = |styles: &CT_Styles| {
+        styles
+            .doc_defaults
+            .as_ref()
+            .and_then(|defaults| defaults.rpr.clone())
+            .unwrap_or_default()
+    };
+    if default_run(&fragment.styles) == default_run(destination) {
+        return Ok(());
+    }
     let styles = Arc::clone(&fragment.styles);
     prepare_effective_defaults(&mut fragment.document.body.content, &styles);
     let header_footer_parts = fragment
@@ -446,7 +462,7 @@ pub(super) fn import_fragment_content_with_state(
     let from_model =
         policy.preserves_source_effective_defaults() || policy.keeps_destination_formatting();
     if policy.preserves_source_effective_defaults() {
-        prepare_fragment_body_effective_defaults(&mut fragment)?;
+        prepare_fragment_body_effective_defaults(&mut fragment, &document.styles)?;
     }
     if from_model {
         fragment_xml = fragment.document.to_xml()?;

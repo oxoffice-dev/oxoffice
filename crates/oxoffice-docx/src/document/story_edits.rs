@@ -1226,7 +1226,8 @@ impl Document {
     /// The bookmark markers the child owns (see [`Self::remove_content_at`])
     /// are copied with it. Document-wide identities of the copy are made
     /// unique, a note it references is copied for it, and its paragraphs and
-    /// table rows drop `w14:paraId` and `w14:textId`.
+    /// table rows drop `w14:paraId` and `w14:textId`. The comments anchored
+    /// in the block are copied with it, replies included, under new ids.
     pub fn clone_content(
         &mut self,
         source_location: &ContentLocation,
@@ -1275,7 +1276,14 @@ impl Document {
         let content = close_content_fragment_namespaces(&fragment.xml, &fragment.namespace_scope)?;
         let (boundary, _) = destination_slot.insertion(&destination_xml, &content)?;
         copy_shown_notes(&mut candidate, &mut fragment)?;
-        freshen_content_fragment_identities(&mut candidate, &mut fragment)?;
+        if copy_fragment_comments(&mut candidate, &mut fragment)? {
+            freshen_content_fragment_identities_keeping_comment_anchors(
+                &mut candidate,
+                &mut fragment,
+            )?;
+        } else {
+            freshen_content_fragment_identities(&mut candidate, &mut fragment)?;
+        }
         let fragment_xml =
             content_fragment_for_insertion(&candidate, &destination.story, &fragment)?;
         let mut updated = destination_xml;

@@ -46,13 +46,14 @@ impl FragmentConflictPolicy {
     /// id, no longer a default, as a different default under the
     /// destination's id is renamed. The styles based on it and the text that
     /// names it keep its look; text that names no style takes the
-    /// destination's default paragraph style.
+    /// destination's default paragraph style and keeps the source's default
+    /// font and size, written on its runs when the destination's differ.
     pub const fn reuse_equivalent() -> Self {
         Self {
             reuse_equivalent_styles: true,
             reuse_equivalent_numbering: true,
             reuse_equivalent_related_parts: true,
-            preserve_source_effective_defaults: false,
+            preserve_source_effective_defaults: true,
             keep_destination_formatting: false,
         }
     }
@@ -65,7 +66,7 @@ impl FragmentConflictPolicy {
             reuse_equivalent_styles: false,
             reuse_equivalent_numbering: false,
             reuse_equivalent_related_parts: false,
-            preserve_source_effective_defaults: false,
+            preserve_source_effective_defaults: true,
             keep_destination_formatting: false,
         }
     }

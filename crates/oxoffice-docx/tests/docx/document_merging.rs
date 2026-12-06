@@ -996,6 +996,64 @@ fn source_stories_with(doc: &mut Document, text: &str) -> Vec<String> {
 // ---- import_fragment ----
 
 #[test]
+fn an_import_keeps_the_source_default_font_on_text_that_relies_on_it() {
+    let mut source = doc_with(&["plain text"]);
+    source
+        .set_default_font_name_value(Some("Source Serif"))
+        .unwrap();
+    let source = reopen(&mut source);
+    let mut doc = doc_with(&["dest"]);
+    doc.set_default_font_name_value(Some("Dest Sans")).unwrap();
+    let mut doc = reopen(&mut doc);
+    let start = item_at(&source, 0);
+    let end = ContentLocation::end(body(&source));
+    let fragment = DocumentFragment::from_range(&source, &start, &end, false).unwrap();
+    for policy in [
+        FragmentConflictPolicy::default(),
+        FragmentConflictPolicy::rename_all(),
+    ] {
+        doc.import_fragment(&ContentLocation::end(body(&doc)), &fragment, policy)
+            .unwrap();
+    }
+    let mut doc = reopen(&mut doc);
+    let fonts: Vec<_> = saved_values(&mut doc, "w:rFonts", "w:ascii")
+        .into_iter()
+        .filter(|(part, _)| part.contains("document.xml"))
+        .map(|(_, font)| font)
+        .collect();
+    assert_eq!(fonts, ["Source Serif", "Source Serif"], "{fonts:?}");
+}
+
+#[test]
+fn an_import_between_documents_with_the_same_default_font_writes_no_font() {
+    let mut source = doc_with(&["plain text"]);
+    source.set_default_font_name_value(Some("Same")).unwrap();
+    let source = reopen(&mut source);
+    let mut doc = doc_with(&["dest"]);
+    doc.set_default_font_name_value(Some("Same")).unwrap();
+    let mut doc = reopen(&mut doc);
+    let fragment = DocumentFragment::from_range(
+        &source,
+        &item_at(&source, 0),
+        &ContentLocation::end(body(&source)),
+        false,
+    )
+    .unwrap();
+    doc.import_fragment(
+        &ContentLocation::end(body(&doc)),
+        &fragment,
+        FragmentConflictPolicy::default(),
+    )
+    .unwrap();
+    let mut doc = reopen(&mut doc);
+    let fonts: Vec<_> = saved_values(&mut doc, "w:rFonts", "w:ascii")
+        .into_iter()
+        .filter(|(part, _)| part.contains("document.xml"))
+        .collect();
+    assert!(fonts.is_empty(), "{fonts:?}");
+}
+
+#[test]
 fn an_import_leaves_out_the_half_bookmarks_it_would_copy() {
     // LibreOffice writes a bookmark start that never ends for each legacy
     // form field it copies (PaymentTerms starts twice, once for good).

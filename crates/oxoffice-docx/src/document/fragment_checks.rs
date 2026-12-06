@@ -1328,6 +1328,89 @@ pub(super) fn freshen_content_fragment_identities(
     replace_wrapped_content_fragment(fragment, &updated)
 }
 
+/// [`freshen_content_fragment_identities`] for a fragment whose comment
+/// anchors [`copy_fragment_comments`] already gave their copies' ids: the
+/// anchors stay.
+pub(super) fn freshen_content_fragment_identities_keeping_comment_anchors(
+    document: &mut Document,
+    fragment: &mut ContentFragment,
+) -> Result<()> {
+    let wrapped = wrapped_content_fragment(fragment)?;
+    let updated = crate::field::freshen_content_fragment_identities(document, &wrapped)?;
+    replace_wrapped_content_fragment(fragment, &updated)
+}
+
+/// Copy the comments the fragment is anchored to, replies included, with new
+/// ids, and point the fragment's anchors at the copies. An anchor whose
+/// comment the document does not define is dropped. Returns whether the
+/// fragment keeps any anchor.
+pub(super) fn copy_fragment_comments(
+    document: &mut Document,
+    fragment: &mut ContentFragment,
+) -> Result<bool> {
+    let wrapped = wrapped_content_fragment(fragment)?;
+    let markers = crate::comments::comment_source_markers(&wrapped)?;
+    if markers.is_empty() {
+        return Ok(false);
+    }
+    let defined = |id: i32| {
+        document
+            .comments
+            .as_ref()
+            .is_some_and(|comments| comments.comments.iter().any(|comment| comment.id == id))
+    };
+    let mut ids = Vec::<String>::new();
+    for marker in &markers {
+        let id = marker.id.to_string();
+        if defined(marker.id) && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let remap = if ids.is_empty() {
+        BTreeMap::new()
+    } else {
+        let source = document.comments.clone();
+        let extended = document.comments_extended.clone();
+        document.import_fragment_comments_staged(source.as_ref(), extended.as_ref(), &ids)?
+    };
+    let mut updated = wrapped.clone();
+    for marker in markers.iter().rev() {
+        let replacement = remap
+            .get(&marker.id.to_string())
+            .map(|new_id| -> Result<Vec<u8>> {
+                let tag = &wrapped[marker.span.clone()];
+                let tag_end = tag
+                    .iter()
+                    .position(|byte| *byte == b'>')
+                    .unwrap_or(tag.len());
+                let head = &tag[..tag_end];
+                let old = marker.id.to_string();
+                let found = [b'"', b'\'']
+                    .into_iter()
+                    .find_map(|quote| {
+                        let mut needle = b":id=".to_vec();
+                        needle.push(quote);
+                        needle.extend_from_slice(old.as_bytes());
+                        needle.push(quote);
+                        head.windows(needle.len())
+                            .position(|window| window == needle.as_slice())
+                            .map(|at| (at + 5, old.len()))
+                    })
+                    .ok_or_else(|| {
+                        Error::Other("comment marker id is not plain text".to_owned())
+                    })?;
+                let mut rewritten = tag.to_vec();
+                rewritten.splice(found.0..found.0 + found.1, new_id.bytes());
+                Ok(rewritten)
+            })
+            .transpose()?
+            .unwrap_or_default();
+        updated.splice(marker.span.clone(), replacement);
+    }
+    replace_wrapped_content_fragment(fragment, &updated)?;
+    Ok(!remap.is_empty())
+}
+
 /// Give a fresh value to each identity of the fragment, its bookmark markers
 /// included, that `document` already holds, as an insertion needs: what is
 /// free keeps its value, so a cut and paste changes nothing.

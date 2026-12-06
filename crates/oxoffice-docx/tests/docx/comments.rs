@@ -14,6 +14,15 @@ use oxoffice_opc::OpcPackage;
 
 use crate::support::{doc_with, doc_with_body, reopen, texts, with_body};
 
+/// The body story of `doc`.
+fn body_story(doc: &Document) -> oxoffice_docx::StoryId {
+    doc.stories()
+        .unwrap()
+        .into_iter()
+        .find(|story| story.kind() == StoryKind::Body)
+        .unwrap()
+}
+
 /// Runs `start_run..end_run`, from body paragraph `start` to body paragraph `end`.
 fn run_range(start: usize, start_run: usize, end: usize, end_run: usize) -> RunRange {
     RunRange {
@@ -268,6 +277,57 @@ fn a_date_is_kept_as_written_and_a_date_that_is_not_rfc_3339_is_refused() {
     assert_eq!(
         comment(&doc, reply).date(),
         Some("2026-09-16T12:30:15.250Z")
+    );
+}
+
+/// A copied block takes its comments with it, under new ids, replies included.
+#[test]
+fn clone_content_copies_the_comments_anchored_in_the_block_with_their_replies() {
+    let mut doc = doc_with(&["Hello brave world", "other"]);
+    let root = doc
+        .add_comment_on_text(
+            "brave",
+            "Ada",
+            "root",
+            TextCommentOptions {
+                date: CommentDate::Undated,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let reply = doc.reply_to(root, "Ben", "a reply").unwrap();
+    let mut doc = reopen(&mut doc);
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let source = items[0].location().clone();
+    let destination = items[1].location().clone();
+    doc.clone_content(&source, &destination).unwrap();
+
+    let doc = reopen(&mut doc);
+    let listed: Vec<(i32, Option<i32>, String)> = doc
+        .comments()
+        .iter()
+        .map(|comment| (comment.id(), comment.parent_id(), comment.text()))
+        .collect();
+    assert_eq!(listed.len(), 4, "{listed:?}");
+    let copy = listed
+        .iter()
+        .find(|(id, _, text)| *id != root && text.contains("root"))
+        .expect("the root comment is copied");
+    assert!(copy.0 != reply);
+    let copied_reply = listed
+        .iter()
+        .find(|(id, parent, text)| {
+            *id != reply && text.contains("a reply") && *parent == Some(copy.0)
+        })
+        .expect("the reply is copied under the copied root");
+    assert!(copied_reply.0 != copy.0);
+    assert_eq!(
+        doc.comment_anchor_text(copy.0).unwrap().as_deref(),
+        Some("brave")
+    );
+    assert_eq!(
+        doc.comment_anchor_text(root).unwrap().as_deref(),
+        Some("brave")
     );
 }
 

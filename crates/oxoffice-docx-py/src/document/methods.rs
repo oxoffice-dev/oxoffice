@@ -134,7 +134,9 @@ impl PyDocument {
     /// Static method: builds a new document from an HTML string and returns ``(document, diagnostics)``, each
     /// ``HtmlDiagnostic`` (``location``, ``message``) naming what was dropped or approximated, such as a script or an
     /// image not found. ``images`` is a list of ``(source, bytes, filename)`` the HTML may refer to, ``filename``
-    /// choosing the media extension; nothing is read from disk.
+    /// choosing the media extension; nothing is read from disk. A picture takes the ``width`` and ``height`` of its
+    /// attributes or inline ``style``, else its own size; one wider than the text column of the section is scaled
+    /// down to it, keeping its aspect ratio, and none is scaled up.
     ///
     /// Links with a safe target and ``data:`` images are kept; a ``javascript:`` link loses its target and keeps
     /// its text, with a diagnostic. A space before or after a bold, italic, underlined or struck span stays outside
@@ -167,7 +169,9 @@ impl PyDocument {
     /// Static method: builds a new document from CommonMark text (with GitHub tables and strikethrough) and returns
     /// ``(document, diagnostics)``. ``template`` is a ``Document`` or a path whose styles, numbering, headers and
     /// footers the new document takes, its own content is not kept; ``images`` is a list of ``(source, bytes,
-    /// filename)`` the text may refer to, ``filename`` choosing the media extension, nothing is read from disk.
+    /// filename)`` the text may refer to, ``filename`` choosing the media extension, nothing is read from disk. A
+    /// picture wider than the text column of the section is scaled down to it, keeping its aspect ratio; none is
+    /// scaled up.
     ///
     /// Headings take ``Heading 1`` to ``Heading 6``, block quotes ``Quote``, code ``HTMLPreformatted``, lists
     /// numbering, links hyperlinks, and a table gets a header row. In a diagnostic, ``location`` is a byte range of
@@ -1846,8 +1850,9 @@ impl PyDocument {
     /// Inserts a ``DocumentFragment`` into the body: before the block at ``destination`` (a ``ContentLocation`` or a
     /// body paragraph or table), or at the end with ``ContentLocation.end(story)``. ``policy`` is a
     /// ``FragmentConflictPolicy``; by default identical styles are reused and a different one comes in under a new id
-    /// such as ``Heading1Merge1``, and lists reuse an equivalent numbering. Under ``track_changes`` the content is
-    /// written as insertions.
+    /// such as ``Heading1Merge1``, and lists reuse an equivalent numbering. Text that names no style keeps the
+    /// default font and size of the source document when the destination's differ. Under ``track_changes`` the
+    /// content is written as insertions.
     #[pyo3(signature = (destination, fragment, *, policy=None))]
     fn import_fragment(
         slf: Py<Self>,
@@ -7267,7 +7272,8 @@ impl PyDocument {
     /// complex field is refused.
     ///
     /// The copy keeps the formatting, fields and bookmarks; a copied bookmark is renamed ``MailMerge1``,
-    /// ``MailMerge2`` and so on. Comments are not copied.
+    /// ``MailMerge2`` and so on. The comments anchored in the block are copied with it, replies included, under new
+    /// ids.
     fn clone_content(
         slf: Py<Self>,
         py: Python<'_>,

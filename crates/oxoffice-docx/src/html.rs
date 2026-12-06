@@ -924,6 +924,10 @@ impl Document {
     }
 
     /// Import bounded CommonMark with tables and strikethrough into native Word content.
+    ///
+    /// A picture wider than the text column of the document's section is
+    /// scaled down to it, keeping its aspect ratio; a picture that fits keeps
+    /// its size and none is scaled up.
     pub fn from_markdown(markdown: &str) -> Result<HtmlReadResult> {
         Self::from_markdown_with_options(markdown, None, &[])
     }
@@ -1027,6 +1031,12 @@ impl Document {
         from_html_in_document(html, limits, Some(&projection), document)
     }
 
+    /// Import HTML into native Word content.
+    ///
+    /// A picture takes its `width` and `height` from the attributes or the
+    /// inline `style` (`px` or `pt`), else its own size. One wider than the
+    /// text column of the document's section is scaled down to it, keeping
+    /// its aspect ratio; one that fits keeps its size and none is scaled up.
     pub fn from_html(html: &str) -> Result<HtmlReadResult> {
         from_html_with_limits(html, Limits::default())
     }
@@ -2560,6 +2570,27 @@ fn safe_hyperlink(value: &str, base: Option<&str>) -> Option<String> {
         return Some(value.to_owned());
     }
     normalized_absolute_location(value).or_else(|| resolve_location(base, value))
+}
+
+/// A `width` or `height` given in the inline `style` of an image, in `px` or `pt`.
+fn image_style_dimension(element: ElementRef<'_>, name: &str) -> Option<Length> {
+    let style = element.attr("style")?;
+    let value = style.split(';').find_map(|declaration| {
+        let (key, value) = declaration.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then_some(value)
+    })?;
+    parse_points(value).ok().map(Length::pt)
+}
+
+/// Scale a picture down to the text column, keeping its aspect ratio; a
+/// picture that fits is left as it is.
+fn fit_to_text_column(width: Length, height: Length, column_emu: i64) -> (Length, Length) {
+    let width_emu = width.to_emu();
+    if column_emu <= 0 || width_emu <= column_emu {
+        return (width, height);
+    }
+    let scaled = (height.to_emu() as f64 * column_emu as f64 / width_emu as f64).round() as i64;
+    (Length::emu(column_emu), Length::emu(scaled.max(1)))
 }
 
 fn image_dimension(element: ElementRef<'_>, name: &str) -> Result<Option<Length>> {
@@ -4161,8 +4192,10 @@ impl Importer<'_> {
                         }
                         return Ok(());
                     };
-                    let declared_width = image_dimension(element, "width")?;
-                    let declared_height = image_dimension(element, "height")?;
+                    let declared_width = image_dimension(element, "width")?
+                        .or_else(|| image_style_dimension(element, "width"));
+                    let declared_height = image_dimension(element, "height")?
+                        .or_else(|| image_style_dimension(element, "height"));
                     let (width, height) = match (declared_width, declared_height) {
                         (Some(width), Some(height)) => (width, height),
                         dimensions => {
@@ -4199,6 +4232,11 @@ impl Importer<'_> {
                             }
                         }
                     };
+                    let (width, height) = fit_to_text_column(
+                        width,
+                        height,
+                        i64::from(self.document.text_width_twips()) * 635,
+                    );
                     let shown = Some((width.to_emu(), height.to_emu()));
                     let rel_id = if let Some(rel_id) = self.embedded_images.get(source) {
                         rel_id.clone()
