@@ -379,7 +379,7 @@ fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
     // Shapes the oracle did not check, on the same rule: the source side of
     // a move, and a table before the destination. A plain removed mark
     // before still joins its paragraph with the next, as Word does.
-    let rows: [(&[&str], &[&str], &str, bool, bool, &[&str]); 4] = [
+    let rows: [(&[&str], &[&str], &str, bool, bool, &[&str]); 5] = [
         // Bravo moved away from the end: accepting it alone removes its
         // source, and the paragraph before ends the body.
         (
@@ -416,6 +416,17 @@ fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
             false,
             &["X", "B", "YA"],
         ),
+        // A chain from a mark another change removes (the empty paragraph
+        // inserted before the moves) keeps the last mark: rejecting every
+        // change gives the original back.
+        (
+            &["A", "X", "Y", ""],
+            &["X", "", "Y", "A"],
+            "A",
+            false,
+            false,
+            &["A", "X", "Y", ""],
+        ),
     ];
     for (original, edited, moved, accept, rest_accepted, expected) in rows {
         let mut doc = redline(doc_with_owners(original), &doc_with_owners(edited));
@@ -432,6 +443,22 @@ fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
             "{original:?} -> {edited:?}, {moved} accepted {accept}, rest accepted {rest_accepted}"
         );
     }
+}
+
+#[test]
+fn a_move_of_two_paragraphs_to_the_end_rejected_alone_takes_both() {
+    // Word names every move: one range holding both destinations, the
+    // second the body's last paragraph.
+    const A: &str = r#"w:author="Oracle" w:date="2026-12-06T09:00:00Z""#;
+    let mut doc = doc_with_body(&format!(
+        r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="1" {A} w:name="move1"/><w:moveFrom w:id="2" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="3" {A}/></w:rPr></w:pPr><w:moveFrom w:id="4" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="1"/><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:ins w:id="5" {A}/></w:rPr></w:pPr><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="6" {A}/></w:rPr></w:pPr><w:moveToRangeStart w:id="7" {A} w:name="move1"/><w:moveTo w:id="8" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:p><w:moveTo w:id="9" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="7"/>"#
+    ));
+    assert_eq!(
+        alone_then_rest(&mut doc, 8, false, true),
+        Ok(["Alpha", "Bravo", "Xray", "Yankee"]
+            .map(String::from)
+            .to_vec())
+    );
 }
 
 #[test]

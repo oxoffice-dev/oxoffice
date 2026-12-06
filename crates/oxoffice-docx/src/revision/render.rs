@@ -378,13 +378,15 @@ impl<'a> XmlTree<'a> {
                             before_table = true;
                             break;
                         }
-                        // The body's last mark going with a move: as after a
-                        // table, the paragraphs go when they keep nothing,
-                        // and the owner before them ends the body.
+                        // The body's last mark going with a move, the chain
+                        // all its paragraphs: as after a table, they go when
+                        // they keep nothing, and the owner before them ends
+                        // the body.
                         if element.children[..child_index]
                             .iter()
                             .any(|&before| self.story_owner(before))
                             && self.last_mark_goes_with_move(element, next_index - 1, state)
+                            && self.chain_within_move(&paragraphs, state)
                         {
                             before_table = true;
                             break;
