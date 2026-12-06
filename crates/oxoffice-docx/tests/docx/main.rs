@@ -46,6 +46,7 @@ mod revisions_in_place;
 mod save_over_source;
 mod sections_and_headers;
 mod settings_strings;
+mod stack_size;
 mod story_paragraphs;
 mod support;
 mod tables;

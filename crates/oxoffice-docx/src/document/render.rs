@@ -71,7 +71,7 @@ impl Document {
     /// The reusable engine of a tier that may use system fonts, replacing
     /// the retained engine when it serves the other tier.
     fn engine_for_policy(
-        slot: &mut Option<oxoffice_docx_layout::engine::Engine>,
+        slot: &mut Option<Box<oxoffice_docx_layout::engine::Engine>>,
         policy: FontPolicy,
     ) -> Result<&mut oxoffice_docx_layout::engine::Engine> {
         let system_first = matches!(policy, FontPolicy::SystemWithBundledFallback);
@@ -79,11 +79,11 @@ impl Document {
             (engine.system_fonts() == oxoffice_layout::SystemFonts::First) == system_first
         });
         if !reusable {
-            *slot = Some(if system_first {
+            *slot = Some(Box::new(if system_first {
                 oxoffice_docx_layout::engine::Engine::new()
             } else {
                 oxoffice_docx_layout::engine::Engine::new_with_system_fallback()?
-            });
+            }));
         }
         Ok(slot.as_mut().expect("the engine slot was just filled"))
     }
@@ -466,7 +466,9 @@ impl Document {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let engine = match engine.as_mut() {
             Some(engine) => engine,
-            None => engine.insert(oxoffice_docx_layout::engine::Engine::new_deterministic()?),
+            None => engine.insert(Box::new(
+                oxoffice_docx_layout::engine::Engine::new_deterministic()?,
+            )),
         };
         engine.set_caller_font_aliases(&[]);
         let mut layout =
@@ -539,7 +541,9 @@ impl Document {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let engine = match engine.as_mut() {
             Some(engine) => engine,
-            None => engine.insert(oxoffice_docx_layout::engine::Engine::new_deterministic()?),
+            None => engine.insert(Box::new(
+                oxoffice_docx_layout::engine::Engine::new_deterministic()?,
+            )),
         };
         engine.set_caller_font_aliases(&font_aliases);
         let mut layout =
@@ -1439,7 +1443,7 @@ impl Document {
         }
 
         let chart_theme = if self.theme_dirty {
-            self.theme.clone()
+            self.theme.as_deref().cloned()
         } else {
             self.package
                 .get_part_rels(&self.doc_part_name)
@@ -1455,7 +1459,7 @@ impl Document {
                 .as_deref()
                 .and_then(|part_name| self.package.get_part(part_name))
                 .and_then(|xml| oxoffice_drawing::theme::CT_OfficeStyleSheet::from_xml(xml).ok())
-                .or_else(|| self.theme.clone())
+                .or_else(|| self.theme.as_deref().cloned())
         }
         .unwrap_or_else(oxoffice_drawing::theme::CT_OfficeStyleSheet::office_default);
         let theme = Some(oxoffice_docx_oxml::theme::Theme::from(&chart_theme));

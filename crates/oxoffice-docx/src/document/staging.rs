@@ -135,7 +135,7 @@ impl Document {
             normal_layout_engine: Mutex::new(None),
             deterministic_layout_cache: Mutex::new(None),
             bundled_fallback_layout_engine: Mutex::new(None),
-            in_place: InPlaceState::default(),
+            in_place: Box::default(),
         }
     }
 
@@ -168,8 +168,8 @@ impl Document {
     pub(super) fn finish_staged_candidate(
         source_package: &OpcPackage,
         source_invalidated: bool,
-        normal_engine: &mut Mutex<Option<oxoffice_docx_layout::engine::Engine>>,
-        bundled_engine: &mut Mutex<Option<oxoffice_docx_layout::engine::Engine>>,
+        normal_engine: &mut Mutex<Option<Box<oxoffice_docx_layout::engine::Engine>>>,
+        bundled_engine: &mut Mutex<Option<Box<oxoffice_docx_layout::engine::Engine>>>,
         mut candidate: Self,
     ) -> Self {
         candidate.package_signatures_invalidated |= candidate

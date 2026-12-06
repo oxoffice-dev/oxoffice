@@ -2348,7 +2348,7 @@ pub(super) mod tests {
     pub(in crate::document) fn state(document: &Document) -> (Vec<u8>, DocumentIdentifiers) {
         (
             document.clone_for_staging().to_bytes().unwrap(),
-            document.identifiers.clone(),
+            (*document.identifiers).clone(),
         )
     }
 

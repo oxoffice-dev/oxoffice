@@ -992,7 +992,7 @@ pub struct Document {
     /// Whether this facade instance created an optional web settings graph.
     web_settings_owned: bool,
     /// Typed shared DrawingML theme loaded through the main-document relationship.
-    theme: Option<oxoffice_drawing::theme::CT_OfficeStyleSheet>,
+    theme: Option<Box<oxoffice_drawing::theme::CT_OfficeStyleSheet>>,
     /// Existing theme relationship target.
     theme_part_name: Option<String>,
     /// Whether the theme model must be serialized into the package.
@@ -1004,7 +1004,7 @@ pub struct Document {
     /// Whether the font-table model must be serialized into the package.
     font_table_dirty: bool,
     /// Shared package and WordprocessingML identifier allocation state.
-    pub(crate) identifiers: DocumentIdentifiers,
+    pub(crate) identifiers: Box<DocumentIdentifiers>,
     /// Typed footnotes loaded through the main document relationship.
     pub(crate) footnotes: oxoffice_docx_oxml::footnotes::CT_Footnotes,
     /// Existing footnotes relationship target. No conventional target is assumed on read.
@@ -1054,21 +1054,21 @@ pub struct Document {
         )>,
     >,
     /// Reusable engine of `layout_cache`'s tier, retained across edits.
-    normal_layout_engine: Mutex<Option<oxoffice_docx_layout::engine::Engine>>,
+    normal_layout_engine: Mutex<Option<Box<oxoffice_docx_layout::engine::Engine>>>,
     /// Bundled-font-only layout used by deterministic rendering.
     deterministic_layout_cache: Mutex<Option<Arc<oxoffice_docx_layout::WordLayoutResult>>>,
     /// Reusable bundled-font engine with caller faces at highest priority.
-    bundled_fallback_layout_engine: Mutex<Option<oxoffice_docx_layout::engine::Engine>>,
+    bundled_fallback_layout_engine: Mutex<Option<Box<oxoffice_docx_layout::engine::Engine>>>,
     /// The in-place edit open on this document, and the undo a caller holds.
-    in_place: InPlaceState,
+    in_place: Box<InPlaceState>,
 }
 
 /// The actual source authority of a consumed staged document. No model copy.
 struct StagedCommitOrigin {
     package: OpcPackage,
     signature_invalidated: bool,
-    normal_engine: Mutex<Option<oxoffice_docx_layout::engine::Engine>>,
-    bundled_engine: Mutex<Option<oxoffice_docx_layout::engine::Engine>>,
+    normal_engine: Mutex<Option<Box<oxoffice_docx_layout::engine::Engine>>>,
+    bundled_engine: Mutex<Option<Box<oxoffice_docx_layout::engine::Engine>>>,
 }
 
 /// Package and main-part reads kept for the document opened from them.
@@ -1740,7 +1740,9 @@ impl Document {
             web_settings: None,
             web_settings_part_name: None,
             web_settings_owned: false,
-            theme: compatible.then(oxoffice_drawing::theme::CT_OfficeStyleSheet::office_default),
+            theme: compatible
+                .then(oxoffice_drawing::theme::CT_OfficeStyleSheet::office_default)
+                .map(Box::new),
             theme_part_name: compatible.then(|| DEFAULT_THEME_PART.to_owned()),
             theme_dirty: false,
             font_table: compatible.then(|| {
@@ -1749,7 +1751,7 @@ impl Document {
             }),
             font_table_part_name: compatible.then(|| DEFAULT_FONT_TABLE_PART.to_owned()),
             font_table_dirty: false,
-            identifiers,
+            identifiers: Box::new(identifiers),
             footnotes: oxoffice_docx_oxml::footnotes::CT_Footnotes::new(),
             footnotes_part_name: None,
             footnotes_root_namespace_declarations: Vec::new(),
@@ -1772,7 +1774,7 @@ impl Document {
             normal_layout_engine: Mutex::new(None),
             deterministic_layout_cache: Mutex::new(None),
             bundled_fallback_layout_engine: Mutex::new(None),
-            in_place: InPlaceState::default(),
+            in_place: Box::default(),
             parsed: None,
             main_body_scans: Arc::new(Mutex::new(MainBodyScans::default())),
             main_part_blocks: None,

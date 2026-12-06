@@ -926,7 +926,7 @@ impl Document {
 
     /// Return the relationship-resolved DrawingML theme.
     pub fn theme(&self) -> Option<&oxoffice_drawing::theme::CT_OfficeStyleSheet> {
-        self.theme.as_ref()
+        self.theme.as_deref()
     }
 
     /// Replace or create the relationship-resolved DrawingML theme atomically.
@@ -949,7 +949,7 @@ impl Document {
             .map_err(|error| {
                 Error::Other(format!("theme relationship allocation failed: {error}"))
             })?;
-        candidate.theme = Some(theme);
+        candidate.theme = Some(Box::new(theme));
         candidate.theme_part_name = Some(part_name);
         candidate.theme_dirty = true;
         candidate.invalidate_layout();
