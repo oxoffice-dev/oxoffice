@@ -18,6 +18,8 @@ pub(crate) enum LayoutCommand {
     /// that cuts another, touches an array formula, a table, a pivot table or
     /// more than one row of a filter, or would drop a note or a hyperlink with
     /// a cell's content is refused.
+    ///
+    /// Python: `Worksheet.merge`.
     Merge {
         file: PathBuf,
         /// The cells, such as A1:C2
@@ -32,6 +34,8 @@ pub(crate) enum LayoutCommand {
         output: OutputArgs,
     },
     /// Remove every merge the range touches
+    ///
+    /// Python: `Worksheet.unmerge`.
     Unmerge {
         file: PathBuf,
         range: String,
@@ -45,6 +49,9 @@ pub(crate) enum LayoutCommand {
     /// ACTION is hide, show, group, ungroup, collapse, expand, reset (the
     /// height back to automatic), `level N` (0 to 7), `height H` (points) or
     /// autofit (the height the cells need, from the render's measures).
+    ///
+    /// Python: `Worksheet.hide_rows`, `Worksheet.show_rows`, `Worksheet.group_rows`,
+    /// `Worksheet.collapse_rows`, `Worksheet.expand_rows`, `Worksheet.set_row_height`.
     Rows {
         file: PathBuf,
         /// The rows, such as 3 or 3:5
@@ -68,6 +75,9 @@ pub(crate) enum LayoutCommand {
     /// Calibri, Cambria, Arial, Times New Roman and Courier New, whose
     /// metrics are bundled; any other Normal font takes the digit of the
     /// fallback face, an estimate.
+    ///
+    /// Python: `Worksheet.hide_columns`, `Worksheet.show_columns`, `Worksheet.group_columns`,
+    /// `Worksheet.collapse_columns`, `Worksheet.expand_columns`, `Worksheet.set_column_width`.
     Columns {
         file: PathBuf,
         /// The columns, such as B or B:D
@@ -90,6 +100,8 @@ pub(crate) enum LayoutCommand {
         output: OutputArgs,
     },
     /// Say which side of a group its summary row and column are on
+    ///
+    /// Python: `Worksheet.set_outline_summary`.
     Outline {
         file: PathBuf,
         /// The summary row is below its group (the default of a sheet)
@@ -104,6 +116,8 @@ pub(crate) enum LayoutCommand {
         output: OutputArgs,
     },
     /// Freeze or split the view, or remove its panes: `freeze B2`, `split X Y` (points), `remove`
+    ///
+    /// Python: `Worksheet.freeze_panes`, `Worksheet.split_panes`, `Worksheet.remove_panes`.
     Panes {
         file: PathBuf,
         action: String,

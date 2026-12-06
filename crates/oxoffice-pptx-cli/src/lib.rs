@@ -37,7 +37,24 @@ pub const GUIDE: &[oxoffice_cli_support::guide::Page<'static>] = &[
         name: "examples",
         text: include_str!("../guide/examples.md"),
     },
+    oxoffice_cli_support::guide::Page {
+        name: "output",
+        text: include_str!("../guide/output.md"),
+    },
 ];
+
+/// [`GUIDE`] with the `tasks` page, built once from the command tree.
+pub fn guide_pages() -> &'static [oxoffice_cli_support::guide::Page<'static>] {
+    static PAGES: std::sync::OnceLock<Vec<oxoffice_cli_support::guide::Page<'static>>> =
+        std::sync::OnceLock::new();
+    PAGES.get_or_init(|| {
+        oxoffice_cli_support::guide::with_tasks(
+            "pptx",
+            &<Cli as clap::CommandFactory>::command(),
+            GUIDE,
+        )
+    })
+}
 
 #[derive(Parser)]
 #[command(version, about = "CLI tool for PPTX files")]
@@ -49,12 +66,16 @@ pub struct Cli {
 #[derive(Subcommand)]
 enum FontCommand {
     /// List native font records and faces
+    ///
+    /// Python: `Presentation.embedded_fonts`.
     List {
         file: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Embed one caller-owned font face with explicit license authorization
+    ///
+    /// Python: `Presentation.embed_font`.
     Embed {
         file: PathBuf,
         /// Exact font record/typeface name
@@ -79,6 +100,8 @@ enum FontCommand {
         json: bool,
     },
     /// Remove a named font record, or only the selected embedded face
+    ///
+    /// Python: `Presentation.remove_embedded_font`, `Presentation.remove_font`.
     Remove {
         file: PathBuf,
         #[arg(long)]
@@ -91,6 +114,8 @@ enum FontCommand {
         json: bool,
     },
     /// Read flags, or set explicitly named tri-state flags into a new output
+    ///
+    /// Python: `Presentation.embed_true_type_fonts`, `Presentation.save_subset_fonts`.
     Settings {
         file: PathBuf,
         #[arg(long, value_parser = ["true", "false", "none"])]
@@ -134,6 +159,8 @@ enum Command {
         json: bool,
     },
     /// Sign current package content with a local PKCS#8 key and X.509 certificate
+    ///
+    /// Python: `Presentation.sign`.
     Sign {
         file: PathBuf,
         #[arg(long)]
@@ -146,6 +173,8 @@ enum Command {
         json: bool,
     },
     /// Verify signatures and complete coverage, without asserting chain trust
+    ///
+    /// Python: `Presentation.verify_signatures`.
     VerifySignatures {
         file: PathBuf,
         #[arg(long)]
@@ -157,12 +186,17 @@ enum Command {
         command: FontCommand,
     },
     /// Print presentation structure and metadata
+    ///
+    /// Python: `Presentation.slides`, `Presentation.core_properties`,
+    /// `Presentation.app_properties`, `Presentation.slide_width`, `Presentation.slide_height`.
     Inspect {
         file: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Extract slide text in presentation order
+    ///
+    /// Python: `Shape.text`, `Slide.shapes`.
     Text {
         file: PathBuf,
         /// Output paragraphs, runs, and speaker notes as schema-1 JSON
@@ -173,6 +207,9 @@ enum Command {
         notes: bool,
     },
     /// Convert a presentation to PDF, images, semantic HTML, or Markdown
+    ///
+    /// Python: `Presentation.to_pdf`, `Presentation.to_markdown`, `Presentation.to_html`,
+    /// `Presentation.render_slides`.
     Convert {
         file: PathBuf,
         /// Directory containing caller font files (.ttf/.otf/.ttc)
@@ -221,6 +258,8 @@ enum Command {
         json: bool,
     },
     /// Compare slide text using a longest-common-subsequence diff
+    ///
+    /// Python: none, no call compares two decks.
     Diff {
         file_a: PathBuf,
         file_b: PathBuf,
@@ -229,6 +268,8 @@ enum Command {
         json: bool,
     },
     /// Replace literal presentation text while retaining run formatting
+    ///
+    /// Python: `Presentation.replace_all`, `Presentation.try_replace_text`.
     Replace {
         file: PathBuf,
         #[arg(
@@ -263,6 +304,8 @@ enum Command {
     /// table row against grid column equality, PowerPoint role content-type
     /// overrides, and the existing parsed-model issues. This is not a full
     /// schema validator.
+    ///
+    /// Python: `Presentation.validate`.
     Validate {
         file: PathBuf,
         /// Output the verdict and the issues as schema-1 JSON
@@ -270,6 +313,8 @@ enum Command {
         json: bool,
     },
     /// Render selected slides to image files
+    ///
+    /// Python: `Presentation.render_slides`, `Presentation.render_all_slides`.
     Render {
         file: PathBuf,
         /// Directory containing caller font files (.ttf/.otf/.ttc)
@@ -327,6 +372,8 @@ enum Command {
         json: bool,
     },
     /// Render slide one as a proportional 320-pixel-wide PNG
+    ///
+    /// Python: none, a call renders a slide at a dpi, not at a width.
     Thumbnail {
         file: PathBuf,
         /// Directory containing caller font files (.ttf/.otf/.ttc)
@@ -347,6 +394,8 @@ enum Command {
         json: bool,
     },
     /// List the shapes of each slide, those inside groups included, in z-order
+    ///
+    /// Python: `Slide.shapes`, `ShapeCollection.walk`.
     Shapes {
         file: PathBuf,
         /// One-based slide number, every slide when absent
@@ -357,6 +406,8 @@ enum Command {
         json: bool,
     },
     /// Print each slide title and recursive paragraph outline
+    ///
+    /// Python: `ShapeCollection.title`.
     Outline {
         file: PathBuf,
         /// Output titles, outline items, and speaker notes as schema-1 JSON
@@ -367,6 +418,8 @@ enum Command {
         notes: bool,
     },
     /// Apply slide-owned footer fields to the presentation
+    ///
+    /// Python: `Presentation.set_header_footer`.
     Footer {
         file: PathBuf,
         #[arg(long)]
@@ -395,6 +448,8 @@ enum Command {
     /// Only what was checked in that application is listed: for Google
     /// Slides, modern comments, equations, soft edges, glow and artistic
     /// effects.
+    ///
+    /// Python: `Presentation.compatibility_report`.
     Check {
         file: PathBuf,
         /// The application the deck is for
@@ -420,6 +475,8 @@ enum Command {
         command: NotesCommand,
     },
     /// Report every admitted text owner through the shared native fit solver
+    ///
+    /// Python: `Presentation.fit_report`, `Presentation.text_layout`.
     Fit {
         file: PathBuf,
         #[arg(long)]
@@ -438,6 +495,8 @@ enum Command {
 #[derive(Subcommand)]
 enum SlideCommand {
     /// Import selected slides from another deck into a new output file
+    ///
+    /// Python: `SlideCollection.import_slides`.
     Import {
         destination: PathBuf,
         source: PathBuf,
@@ -457,6 +516,8 @@ enum SlideCommand {
         json: bool,
     },
     /// Add a slide from a layout, at the end or at a one-based position
+    ///
+    /// Python: `SlideCollection.add_slide`, `SlideCollection.add_slide_at`.
     Add {
         file: PathBuf,
         /// Layout name, or its one-based number in master order
@@ -472,6 +533,8 @@ enum SlideCommand {
         json: bool,
     },
     /// Duplicate one slide, inserting the copy right after it
+    ///
+    /// Python: `SlideCollection.duplicate`.
     Duplicate {
         file: PathBuf,
         /// One-based slide number
@@ -483,6 +546,8 @@ enum SlideCommand {
         json: bool,
     },
     /// Remove one slide with its notes and comments
+    ///
+    /// Python: `SlideCollection.remove`.
     Remove {
         file: PathBuf,
         /// One-based slide number
@@ -494,6 +559,8 @@ enum SlideCommand {
         json: bool,
     },
     /// Move one slide to another one-based position
+    ///
+    /// Python: `SlideCollection.move`.
     Move {
         file: PathBuf,
         /// One-based slide number
@@ -508,6 +575,8 @@ enum SlideCommand {
         json: bool,
     },
     /// Hide one slide from the slide show
+    ///
+    /// Python: `Slide.hidden`.
     Hide {
         file: PathBuf,
         /// One-based slide number
@@ -519,6 +588,8 @@ enum SlideCommand {
         json: bool,
     },
     /// Show one hidden slide in the slide show again
+    ///
+    /// Python: `Slide.hidden`.
     Show {
         file: PathBuf,
         /// One-based slide number
@@ -534,6 +605,8 @@ enum SlideCommand {
 #[derive(Subcommand)]
 enum NotesCommand {
     /// Replace the speaker notes of one slide, creating them when absent
+    ///
+    /// Python: `Slide.notes_text`.
     Set {
         file: PathBuf,
         /// One-based slide number
@@ -559,6 +632,8 @@ enum NotesCommand {
 #[derive(Subcommand)]
 enum MetaCommand {
     /// Print the core properties
+    ///
+    /// Python: `Presentation.core_properties`.
     Get {
         file: PathBuf,
         /// Output as JSON
@@ -566,6 +641,8 @@ enum MetaCommand {
         json: bool,
     },
     /// Set core properties
+    ///
+    /// Python: `Presentation.core_properties`.
     Set {
         file: PathBuf,
         #[arg(long)]
@@ -593,12 +670,16 @@ enum MetaCommand {
 #[derive(Subcommand)]
 enum CommentCommand {
     /// List comments and their replies in slide order, modern then classic
+    ///
+    /// Python: `Slide.comments`, `Slide.classic_comments`.
     List {
         file: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Add a comment to one slide
+    ///
+    /// Python: `Slide.add_comment`, `Presentation.add_comment_author`.
     Add {
         file: PathBuf,
         /// One-based slide number
@@ -622,6 +703,8 @@ enum CommentCommand {
         json: bool,
     },
     /// Reply to an existing comment thread
+    ///
+    /// Python: `Slide.reply_to_comment`.
     Reply {
         file: PathBuf,
         /// Comment id of the thread
@@ -642,6 +725,8 @@ enum CommentCommand {
         json: bool,
     },
     /// Mark one comment thread resolved
+    ///
+    /// Python: `Slide.resolve_comment`.
     Resolve {
         file: PathBuf,
         /// Comment id of the thread
@@ -659,6 +744,8 @@ enum CommentCommand {
     /// Replies become classic comments that name their thread. A resolved
     /// thread becomes open, and an anchor on a shape or on text becomes a
     /// position: each loss is listed.
+    ///
+    /// Python: `Presentation.convert_comments`.
     Convert {
         file: PathBuf,
         /// Convert to classic comments (the one conversion there is)
@@ -671,6 +758,8 @@ enum CommentCommand {
         json: bool,
     },
     /// Remove one comment with its replies, or one reply
+    ///
+    /// Python: `Slide.remove_comment`.
     Remove {
         file: PathBuf,
         /// Comment or reply id
@@ -696,7 +785,7 @@ impl Cli {
 /// the process with the documented exit status.
 pub fn run(cli: Cli) {
     if let Command::Guide { args, all, json } = &cli.command {
-        oxoffice_cli_support::guide::run("pptx", GUIDE, args, *all, *json);
+        oxoffice_cli_support::guide::run("pptx", guide_pages(), args, *all, *json);
         return;
     }
     if let Command::Api { words, all, json } = &cli.command {

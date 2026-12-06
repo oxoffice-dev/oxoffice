@@ -196,7 +196,8 @@ def name_problems(fmt, texts):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_every_python_name_a_page_cites_exists_in_its_format(fmt):
-    texts = {page: FORMATS[fmt].guide(page).text(all=True) for page in page_names(fmt)}
+    # `output` holds the keys of JSON records, which are not Python names.
+    texts = {page: FORMATS[fmt].guide(page).text(all=True) for page in page_names(fmt) if page != "output"}
     problems, checked = name_problems(fmt, texts)
     assert checked > 100, f"only {checked} names found: is the scan broken?"
     assert not problems, "\n".join(problems)

@@ -32,6 +32,8 @@ pub enum BibliographyCommand {
     /// `--json` prints each source whole: locale, contributors and fields
     /// too. The kind is the source's name (`journal_article`), or its saved
     /// XML type in parentheses when the source cannot be edited as a whole.
+    ///
+    /// Python: `Document.bibliography_sources`.
     Sources {
         /// Path to the DOCX file
         file: PathBuf,
@@ -44,6 +46,8 @@ pub enum BibliographyCommand {
     /// The JSON is the `source` object that `sources --json` prints. A
     /// source with no `guid`, or an empty one, gets one derived from its
     /// content.
+    ///
+    /// Python: `Document.add_bibliography_source`.
     AddSource {
         /// Path to the DOCX file
         file: PathBuf,
@@ -58,6 +62,8 @@ pub enum BibliographyCommand {
         json: bool,
     },
     /// Replace sources by tag, each keeping its GUID
+    ///
+    /// Python: `Document.replace_bibliography_source`.
     ReplaceSource {
         /// Path to the DOCX file
         file: PathBuf,
@@ -73,6 +79,8 @@ pub enum BibliographyCommand {
         json: bool,
     },
     /// Remove a source that no citation names
+    ///
+    /// Python: `Document.remove_bibliography_source`.
     RemoveSource {
         /// Path to the DOCX file
         file: PathBuf,
@@ -86,6 +94,8 @@ pub enum BibliographyCommand {
         json: bool,
     },
     /// Print the saved bibliography style
+    ///
+    /// Python: `Document.bibliography_style`.
     Style {
         /// Path to the DOCX file
         file: PathBuf,
@@ -94,6 +104,8 @@ pub enum BibliographyCommand {
         json: bool,
     },
     /// Set the style, and the selectors of every bibliography in the document
+    ///
+    /// Python: `Document.set_bibliography_options`.
     SetStyle {
         /// Path to the DOCX file
         file: PathBuf,
@@ -108,6 +120,8 @@ pub enum BibliographyCommand {
     },
     /// Insert a citation after a piece of text, or at a run boundary of a
     /// body paragraph
+    ///
+    /// Python: `Document.insert_citation_after_text`, `Document.insert_citation`.
     Cite {
         /// Path to the DOCX file
         file: PathBuf,
@@ -152,6 +166,8 @@ pub enum BibliographyCommand {
         json: bool,
     },
     /// Insert a bibliography before a body item, and set the style
+    ///
+    /// Python: `Document.insert_bibliography`.
     Insert {
         /// Path to the DOCX file
         file: PathBuf,
@@ -172,6 +188,8 @@ pub enum BibliographyCommand {
     ///
     /// A field the formatter does not cover yet fails the whole update, and
     /// nothing is written.
+    ///
+    /// Python: `Document.update_bibliography`.
     Update {
         /// Path to the DOCX file
         file: PathBuf,

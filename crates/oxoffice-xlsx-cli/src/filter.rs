@@ -72,6 +72,8 @@ pub(crate) struct CriterionArgs {
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum FilterCommand {
     /// Put an autofilter on a range: its first row is the header, no row is hidden
+    ///
+    /// Python: `Worksheet.set_autofilter`.
     Set {
         /// The range with its header row, such as A1:F20
         range: String,
@@ -81,6 +83,8 @@ pub(crate) enum FilterCommand {
         output: OutputArgs,
     },
     /// List the filter: its range, the criterion of each column, the rows it hides
+    ///
+    /// Python: `Worksheet.autofilter`.
     Show {
         #[command(flatten)]
         at: At,
@@ -88,6 +92,8 @@ pub(crate) enum FilterCommand {
         json: bool,
     },
     /// Remove the filter and show its rows (a collapsed group stays collapsed)
+    ///
+    /// Python: `Worksheet.remove_autofilter`.
     Remove {
         #[command(flatten)]
         at: At,
@@ -100,6 +106,8 @@ pub(crate) enum FilterCommand {
     /// Two comparisons (--gt, --lt...) take --and or --or; a filter of another
     /// kind (top 10, average, colour, icon, date) is listed, kept, and never
     /// written.
+    ///
+    /// Python: `Worksheet.set_filter`.
     Where {
         /// The column letter, such as C
         column: Option<String>,
@@ -114,6 +122,8 @@ pub(crate) enum FilterCommand {
         output: OutputArgs,
     },
     /// Take the criterion off a column, or off every column
+    ///
+    /// Python: `Worksheet.clear_filter`.
     Clear {
         column: Option<String>,
         #[arg(long)]
@@ -124,6 +134,8 @@ pub(crate) enum FilterCommand {
         output: OutputArgs,
     },
     /// Apply the filter again: the rows that pass show, the others hide
+    ///
+    /// Python: `Worksheet.reapply_filter`.
     Reapply {
         #[command(flatten)]
         at: At,

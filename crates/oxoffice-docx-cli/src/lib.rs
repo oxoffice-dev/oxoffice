@@ -39,7 +39,24 @@ pub const GUIDE: &[oxoffice_cli_support::guide::Page<'static>] = &[
         name: "examples",
         text: include_str!("../guide/examples.md"),
     },
+    oxoffice_cli_support::guide::Page {
+        name: "output",
+        text: include_str!("../guide/output.md"),
+    },
 ];
+
+/// [`GUIDE`] with the `tasks` page, built once from the command tree.
+pub fn guide_pages() -> &'static [oxoffice_cli_support::guide::Page<'static>] {
+    static PAGES: std::sync::OnceLock<Vec<oxoffice_cli_support::guide::Page<'static>>> =
+        std::sync::OnceLock::new();
+    PAGES.get_or_init(|| {
+        oxoffice_cli_support::guide::with_tasks(
+            "docx",
+            &<Cli as clap::CommandFactory>::command(),
+            GUIDE,
+        )
+    })
+}
 
 #[derive(Parser)]
 #[command(version, about = "CLI tool for DOCX files")]
@@ -51,12 +68,16 @@ pub struct Cli {
 #[derive(Subcommand)]
 enum FontCommand {
     /// List native font records and faces
+    ///
+    /// Python: `Document.fonts`.
     List {
         file: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Embed one caller-owned font face with explicit license authorization
+    ///
+    /// Python: `Document.embed_font`.
     Embed {
         file: PathBuf,
         /// Exact font record/typeface name
@@ -91,6 +112,8 @@ enum FontCommand {
         json: bool,
     },
     /// Remove a font record, by name or by index, or only the selected embedded face
+    ///
+    /// Python: `Document.remove_embedded_font`, `Document.remove_font`.
     Remove {
         file: PathBuf,
         #[arg(long, required_unless_present = "index", conflicts_with = "index")]
@@ -107,6 +130,9 @@ enum FontCommand {
         json: bool,
     },
     /// Read flags, or set explicitly named tri-state flags into a new output
+    ///
+    /// Python: `Document.embed_true_type_fonts`, `Document.embed_system_fonts`,
+    /// `Document.save_subset_fonts`.
     Settings {
         file: PathBuf,
         #[arg(long, value_parser = ["true", "false", "none"])]
@@ -153,6 +179,8 @@ enum Command {
         json: bool,
     },
     /// Sign current package content with a local PKCS#8 key and X.509 certificate
+    ///
+    /// Python: `Document.sign`.
     Sign {
         file: PathBuf,
         #[arg(long)]
@@ -165,6 +193,8 @@ enum Command {
         json: bool,
     },
     /// Verify signatures and complete coverage, without asserting chain trust
+    ///
+    /// Python: `Document.verify_signatures`.
     VerifySignatures {
         file: PathBuf,
         #[arg(long)]
@@ -176,6 +206,9 @@ enum Command {
         command: FontCommand,
     },
     /// Print document structure: paragraph/table count, styles, images, metadata
+    ///
+    /// Python: `Document.paragraphs`, `Document.tables`, `Document.styles`, `Document.pictures`,
+    /// `Document.core_properties`, `Document.word_count`, `Document.page_count`.
     Inspect {
         /// Path to the DOCX file
         file: PathBuf,
@@ -191,6 +224,8 @@ enum Command {
     /// inside a section inside a range. They count body indexes as the rest
     /// of the CLI does, a table or a block content control being one index.
     /// `--outline` lists the headings alone, with their page.
+    ///
+    /// Python: `Document.paragraphs`, `Document.story_paragraphs`, `Document.select_text`.
     Text {
         /// Path to the DOCX file
         file: PathBuf,
@@ -234,6 +269,8 @@ enum Command {
     /// paragraph, so a count above what `replace` replaces names text that
     /// replacement cannot reach, such as a match across the edge of a
     /// content control.
+    ///
+    /// Python: `Document.count_text`.
     Count {
         /// Path to the DOCX file
         file: PathBuf,
@@ -244,6 +281,8 @@ enum Command {
         json: bool,
     },
     /// Inspect top-level body layout geometry
+    ///
+    /// Python: `Document.layout`, `Document.page_of`.
     Layout {
         /// Path to the DOCX file
         file: PathBuf,
@@ -284,6 +323,9 @@ enum Command {
         path: Vec<usize>,
     },
     /// Convert DOCX to another format (pdf, html, md, png, jpeg, tiff)
+    ///
+    /// Python: `Document.to_pdf`, `Document.to_markdown`, `Document.to_html`,
+    /// `Document.render_pages`, `Document.from_markdown`, `Document.from_html`.
     Convert {
         /// Path to the DOCX file
         file: PathBuf,
@@ -363,6 +405,8 @@ enum Command {
     /// paragraph text (`[12] chars 4-10  bold false -> true`, from zero, end
     /// excluded); `--json` adds a `form` list and `form_changes`, and
     /// `--exit-code` counts them.
+    ///
+    /// Python: `diff`.
     Diff {
         /// First DOCX file
         file_a: PathBuf,
@@ -398,6 +442,8 @@ enum Command {
     /// searches an earlier value finds fewer. A match in a text box, or an
     /// edit the tracked changes cannot record, is refused and nothing is
     /// written.
+    ///
+    /// Python: `Document.replace_all`, `Document.replace_all_regex_expected`.
     Replace {
         /// Path to the DOCX file
         file: PathBuf,
@@ -454,6 +500,8 @@ enum Command {
     /// end, or an end with no start, is a warning too (a start that shares its
     /// name with a bookmark that has an end, as LibreOffice writes for a form
     /// field, is not). This is not a full schema validator.
+    ///
+    /// Python: `Document.validate`.
     Validate {
         /// Path to the DOCX file
         file: PathBuf,
@@ -462,6 +510,8 @@ enum Command {
         json: bool,
     },
     /// Render pages to image files
+    ///
+    /// Python: `Document.render_pages`.
     Render {
         /// Path to the DOCX file
         file: PathBuf,
@@ -593,6 +643,8 @@ enum Command {
     /// bookmark both files hold starts or ends inside its text, or sits under
     /// another id or inside a hyperlink or control, or when it holds a complex
     /// field or a comment range both files hold.
+    ///
+    /// Python: `Document.compare`.
     Compare {
         /// Original DOCX file
         original: PathBuf,
@@ -669,6 +721,8 @@ enum Command {
     /// Every --tag must name at least one control, in the body, a header, a
     /// footer, a note, a comment or a text box, or nothing is written. A
     /// control bound to custom XML gets the value in its bound part too.
+    ///
+    /// Python: `Document.bind_content_controls`, `Document.fill_content_control_tags`.
     Fill {
         /// Path to the DOCX file
         file: PathBuf,
@@ -704,6 +758,8 @@ enum FieldsCommand {
     /// paragraphs, where it ends, its instruction and its stored result.
     /// Nested fields come after the field that holds them. `--json` adds the
     /// anchor in the shape of `comments list`.
+    ///
+    /// Python: `Document.fields`.
     List {
         /// Path to the DOCX file
         file: PathBuf,
@@ -717,6 +773,8 @@ enum FieldsCommand {
     /// Field results that need a value the document does not hold, such as a
     /// mail-merge field, keep their cached result. Page numbers come from
     /// oxoffice's own pagination.
+    ///
+    /// Python: `Document.update_fields`, `Document.update_page_fields`.
     Update {
         /// Path to the DOCX file
         file: PathBuf,
@@ -738,6 +796,8 @@ enum ImagesCommand {
     /// Write each internal media part of supported physical pictures into a directory and list them
     ///
     /// Story ownership is reported. External links are listed without fetching.
+    ///
+    /// Python: `Document.pictures`, `Document.image_data`.
     Extract {
         /// Path to the DOCX file
         file: PathBuf,
@@ -754,6 +814,8 @@ enum ImagesCommand {
 #[derive(Subcommand)]
 enum MetaCommand {
     /// Print the core and custom properties
+    ///
+    /// Python: `Document.core_properties`, `Document.custom_properties`.
     Get {
         /// Path to the DOCX file
         file: PathBuf,
@@ -762,6 +824,8 @@ enum MetaCommand {
         json: bool,
     },
     /// Set core properties and add, replace or remove custom properties
+    ///
+    /// Python: `Document.core_properties`, `Document.custom_properties`.
     Set {
         /// Path to the DOCX file
         file: PathBuf,
@@ -808,6 +872,8 @@ struct CoreArgs {
 #[derive(Subcommand)]
 enum CommentCommand {
     /// List comments in package order
+    ///
+    /// Python: `Document.comments`.
     List {
         /// Path to the DOCX file
         file: PathBuf,
@@ -817,6 +883,8 @@ enum CommentCommand {
     },
     /// Add a comment over a zero-based half-open body run range, or on a
     /// piece of text with --anchor
+    ///
+    /// Python: `Document.add_comment_on_text`, `Document.add_comment`.
     Add {
         /// Path to the DOCX file
         file: PathBuf,
@@ -868,6 +936,8 @@ enum CommentCommand {
         json: bool,
     },
     /// Move an existing root comment and its replies onto literal main-story text
+    ///
+    /// Python: `Document.move_comment_to_text`, `Document.move_comment`.
     Move {
         /// Path to the DOCX file
         file: PathBuf,
@@ -887,6 +957,8 @@ enum CommentCommand {
         json: bool,
     },
     /// Reply to an existing comment
+    ///
+    /// Python: `Document.reply_to`.
     Reply {
         /// Path to the DOCX file
         file: PathBuf,
@@ -916,6 +988,8 @@ enum CommentCommand {
         json: bool,
     },
     /// Mark one comment thread resolved
+    ///
+    /// Python: `Document.resolve_comment`.
     Resolve {
         /// Path to the DOCX file
         file: PathBuf,
@@ -930,6 +1004,8 @@ enum CommentCommand {
         json: bool,
     },
     /// Remove one comment and its replies
+    ///
+    /// Python: `Document.remove_comment`.
     Remove {
         /// Path to the DOCX file
         file: PathBuf,
@@ -966,6 +1042,8 @@ struct CommentRangeArgs {
 #[derive(Subcommand)]
 enum RevisionCommand {
     /// List modeled revisions from every supported story
+    ///
+    /// Python: `Document.revisions`.
     List {
         /// Path to the DOCX file
         file: PathBuf,
@@ -974,6 +1052,9 @@ enum RevisionCommand {
         json: bool,
     },
     /// Accept revisions from every supported story
+    ///
+    /// Python: `Document.accept_all`, `Document.accept_revision_id`,
+    /// `Document.accept_revisions_by_author`, `Document.accept_revisions_in_date_range`.
     Accept {
         /// Path to the DOCX file
         file: PathBuf,
@@ -987,6 +1068,9 @@ enum RevisionCommand {
         json: bool,
     },
     /// Reject revisions from every supported story
+    ///
+    /// Python: `Document.reject_all`, `Document.reject_revision_id`,
+    /// `Document.reject_revisions_by_author`, `Document.reject_revisions_in_date_range`.
     Reject {
         /// Path to the DOCX file
         file: PathBuf,
@@ -1020,6 +1104,8 @@ struct RevisionSelectorArgs {
 #[derive(Subcommand)]
 enum TocCommand {
     /// Rebuild supported existing table-of-contents fields
+    ///
+    /// Python: `Document.rebuild_toc`.
     Rebuild {
         /// Path to the DOCX file
         file: PathBuf,
@@ -1044,7 +1130,7 @@ impl Cli {
 /// the process with the documented exit status.
 pub fn run(cli: Cli) {
     if let Command::Guide { args, all, json } = &cli.command {
-        oxoffice_cli_support::guide::run("docx", GUIDE, args, *all, *json);
+        oxoffice_cli_support::guide::run("docx", guide_pages(), args, *all, *json);
         return;
     }
     if let Command::Api { words, all, json } = &cli.command {

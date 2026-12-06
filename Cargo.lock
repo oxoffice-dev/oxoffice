@@ -1144,6 +1144,7 @@ dependencies = [
 name = "oxoffice-cli-support"
 version = "0.17.0"
 dependencies = [
+ "clap",
  "oxoffice-opc",
  "serde_json",
  "thiserror",
