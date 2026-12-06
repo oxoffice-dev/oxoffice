@@ -481,7 +481,8 @@ impl WorksheetMut<'_> {
     /// set the ones you want.
     ///
     /// Refused, with nothing changed: a formula Excel would not read, a
-    /// value of the wrong kind (a decimal for a whole number), a missing
+    /// formula naming a sheet the workbook lacks or an unquoted sheet name
+    /// that needs quotes, a value of the wrong kind (a decimal for a whole number), a missing
     /// bound, a title over 32 characters, a message over 255, a list
     /// written in the rule of more than 255 characters.
     pub fn set_validation(&mut self, range: &str, rule: Validation) -> Result<()> {

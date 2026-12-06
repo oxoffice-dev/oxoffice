@@ -1218,9 +1218,11 @@ impl WorksheetMut<'_> {
     /// Writes a formula into `cell`, in the form Excel displays it after its
     /// `=` (an `=` is accepted), or the form the file stores it with
     /// [`FormulaOptions::stored`]. It must pass the syntax check: a formula
-    /// Excel would repair (`IF(B2>0;1;0)`, `B2*`, `IF(1,2,3,4)`) is refused.
-    /// Written without a cached value, the workbook asks Excel to calculate
-    /// it on open.
+    /// Excel would repair (`IF(B2>0;1;0)`, `B2*`, `IF(1,2,3,4)`) is refused,
+    /// and so is one naming a sheet the workbook lacks or a sheet name that
+    /// needs quotes written without them (`'Q1 data'!A1`); another
+    /// workbook's sheets are not checked. Written without a cached value,
+    /// the workbook asks Excel to calculate it on open.
     pub fn set_formula(
         &mut self,
         cell: &str,

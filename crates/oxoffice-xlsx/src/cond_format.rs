@@ -1192,6 +1192,8 @@ impl WorksheetMut<'_> {
     /// data bar take no style.
     ///
     /// Refused, with nothing changed: a formula Excel would not read, a
+    /// formula or threshold naming a sheet the workbook lacks or an unquoted
+    /// sheet name that needs quotes, a
     /// style with a font name, size or alignment, a style for a colour
     /// scale or a data bar, a rule of kind `Other`. See
     /// [`WorksheetMut::add_conditional_format_with`] for the rule's options.
