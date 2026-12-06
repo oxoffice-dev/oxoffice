@@ -29,6 +29,111 @@ pub struct Page<'a> {
     pub text: &'a str,
 }
 
+/// The page of the commands of `format`, built from its clap tree and the
+/// titles of the other pages: each command with its one line and the Python
+/// call that does the same, as the command declares it in its help (the last
+/// paragraph of the doc comment, `Python: ...`). `guide`, `api` and `help`
+/// describe themselves and are left out.
+pub fn tasks_text(format: &str, root: &clap::Command, pages: &[Page<'_>]) -> String {
+    let mut text = format!(
+        "# Tasks with oxoffice {format}\n\n\
+         Each command with what it does and the Python call that does the same; the tasks that \
+         take code are under Examples and Recipes, by the title of their section in \
+         `oxoffice {format} guide examples` and `guide recipes`. A command's options: \
+         `oxoffice {format} CMD --help`; a call's arguments: `oxoffice {format} api NAME`.\n"
+    );
+    for command in root.get_subcommands() {
+        let name = command.get_name();
+        if matches!(name, "guide" | "api" | "help") {
+            continue;
+        }
+        let _ = writeln!(text, "\n## {name}: {}\n", about(command));
+        let path = format!("oxoffice {format} {name}");
+        if command.has_subcommands() {
+            leaves(&mut text, command, &path);
+        } else {
+            let _ = writeln!(text, "`{path}`. {}", python_of(command));
+        }
+    }
+    for (name, heading) in [("examples", "Examples"), ("recipes", "Recipes")] {
+        if let Some(page) = pages.iter().find(|p| p.name == name) {
+            let _ = writeln!(text, "\n## {heading}\n");
+            for unit in parse(name, page.text).units {
+                let _ = writeln!(text, "- {}", unit.title);
+            }
+        }
+    }
+    text
+}
+
+fn about(command: &clap::Command) -> String {
+    command
+        .get_about()
+        .map(ToString::to_string)
+        .unwrap_or_default()
+}
+
+fn leaves(text: &mut String, group: &clap::Command, path: &str) {
+    for command in group.get_subcommands() {
+        if command.get_name() == "help" {
+            continue;
+        }
+        let path = format!("{path} {}", command.get_name());
+        if command.has_subcommands() {
+            leaves(text, command, &path);
+        } else {
+            let _ = writeln!(
+                text,
+                "- `{path}`: {}. {}",
+                about(command).trim_end_matches('.'),
+                python_of(command)
+            );
+        }
+    }
+}
+
+/// The `Python: ...` paragraphs of a command's help, each on one line.
+pub fn python_paragraphs(command: &clap::Command) -> Vec<String> {
+    command
+        .get_long_about()
+        .map(ToString::to_string)
+        .unwrap_or_default()
+        .split("\n\n")
+        .filter(|p| p.starts_with("Python:"))
+        .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+fn python_of(command: &clap::Command) -> String {
+    python_paragraphs(command)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+}
+
+/// The pages of `format` with `tasks`, built from its command tree, inserted
+/// after `start`.
+pub fn with_tasks(
+    format: &str,
+    root: &clap::Command,
+    pages: &[Page<'static>],
+) -> Vec<Page<'static>> {
+    let text: &'static str = Box::leak(tasks_text(format, root, pages).into_boxed_str());
+    let mut all = pages.to_vec();
+    let at = all
+        .iter()
+        .position(|p| p.name == START)
+        .map_or(0, |i| i + 1);
+    all.insert(
+        at,
+        Page {
+            name: "tasks",
+            text,
+        },
+    );
+    all
+}
+
 /// One `## ` section of a page, with its heading line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unit {

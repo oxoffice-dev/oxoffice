@@ -82,7 +82,24 @@ pub const GUIDE: &[oxoffice_cli_support::guide::Page<'static>] = &[
         name: "examples",
         text: include_str!("../guide/examples.md"),
     },
+    oxoffice_cli_support::guide::Page {
+        name: "output",
+        text: include_str!("../guide/output.md"),
+    },
 ];
+
+/// [`GUIDE`] with the `tasks` page, built once from the command tree.
+pub fn guide_pages() -> &'static [oxoffice_cli_support::guide::Page<'static>] {
+    static PAGES: std::sync::OnceLock<Vec<oxoffice_cli_support::guide::Page<'static>>> =
+        std::sync::OnceLock::new();
+    PAGES.get_or_init(|| {
+        oxoffice_cli_support::guide::with_tasks(
+            "xlsx",
+            &<Cli as clap::CommandFactory>::command(),
+            GUIDE,
+        )
+    })
+}
 
 #[derive(Parser)]
 #[command(version, about = "CLI tool for XLSX files")]
@@ -126,6 +143,8 @@ impl From<OutputArgs> for Output {
 #[derive(Subcommand)]
 enum SheetCommand {
     /// Add an empty sheet, after the others or at a position
+    ///
+    /// Python: `Workbook.add_sheet`.
     Add {
         name: String,
         /// The position the sheet takes, from 1 (after the others by default)
@@ -135,6 +154,8 @@ enum SheetCommand {
         output: OutputArgs,
     },
     /// Rename a sheet; formulas, names, charts and links that read it follow
+    ///
+    /// Python: `Workbook.rename_sheet`.
     Rename {
         old: String,
         new: String,
@@ -142,12 +163,16 @@ enum SheetCommand {
         output: OutputArgs,
     },
     /// Remove a sheet and the parts only it used; references to it become #REF!
+    ///
+    /// Python: `Workbook.remove_sheet`.
     Remove {
         name: String,
         #[command(flatten)]
         output: OutputArgs,
     },
     /// Move a sheet to a position, from 1
+    ///
+    /// Python: `Workbook.move_sheet`.
     Move {
         name: String,
         /// The position the sheet has once moved, from 1
@@ -157,6 +182,8 @@ enum SheetCommand {
         output: OutputArgs,
     },
     /// Hide a sheet (--very: not even listed by Excel's Unhide)
+    ///
+    /// Python: `Workbook.set_sheet_state`.
     Hide {
         name: String,
         #[arg(long)]
@@ -165,6 +192,8 @@ enum SheetCommand {
         output: OutputArgs,
     },
     /// Show a hidden sheet
+    ///
+    /// Python: `Workbook.set_sheet_state`.
     Show {
         name: String,
         #[command(flatten)]
@@ -209,6 +238,8 @@ enum Command {
         json: bool,
     },
     /// Print the sheets of a workbook, their used ranges, the date system and class
+    ///
+    /// Python: `Workbook.sheets`, `Workbook.date1904`, `Worksheet.used_range`.
     Inspect {
         file: PathBuf,
         /// Output the workbook as schema-1 JSON, each sheet's page setup included
@@ -216,6 +247,8 @@ enum Command {
         json: bool,
     },
     /// Print the defined names of a workbook, with the sheet each belongs to
+    ///
+    /// Python: `Workbook.names`.
     Names {
         file: PathBuf,
         /// Output schema-1 JSON
@@ -223,6 +256,8 @@ enum Command {
         json: bool,
     },
     /// Print the tables of a workbook: name, range and columns
+    ///
+    /// Python: `Worksheet.tables`.
     Tables {
         file: PathBuf,
         /// Output schema-1 JSON
@@ -230,6 +265,8 @@ enum Command {
         json: bool,
     },
     /// Print the cells of each sheet as Excel displays them
+    ///
+    /// Python: `Workbook.to_markdown`, `Worksheet.values`.
     Text {
         file: PathBuf,
         /// Output schema-1 JSON: values, formulas, merges and comments
@@ -244,6 +281,8 @@ enum Command {
         sheet: Vec<String>,
     },
     /// Write one sheet as CSV: displayed texts from A1 to the end of the used range
+    ///
+    /// Python: `Worksheet.to_csv`.
     Csv {
         file: PathBuf,
         /// The sheet, by name or number from 1 (the first visible worksheet by default)
@@ -266,6 +305,8 @@ enum Command {
         force: bool,
     },
     /// Print the cells of a range: values, formulas, number formats and styles
+    ///
+    /// Python: `Worksheet.cells`, `Worksheet.cell`, `Worksheet.values`.
     Cells {
         file: PathBuf,
         /// A1 reference: B3, A1:C10, A:C or 2:5, with a sheet prefix or not ('Q1 data'!B3)
@@ -290,6 +331,8 @@ enum Command {
     ///
     /// A note in the text form Google Sheets saves a thread in (an .xlsx it
     /// did not convert) is printed as that thread.
+    ///
+    /// Python: `Worksheet.comments`.
     Comments {
         file: PathBuf,
         /// A sheet, by name or number from 1 (repeatable; every sheet by default)
@@ -312,6 +355,10 @@ enum Command {
     /// thread of Excel again when it is answered, edited or resolved
     /// (repair-threads does it for every thread). See `oxoffice limitations
     /// xlsx` for what each of them loses when it saves.
+    ///
+    /// Python: `Worksheet.add_note`, `Worksheet.add_thread`, `Worksheet.edit_comment`,
+    /// `Worksheet.reply`, `Worksheet.resolve`, `Worksheet.remove_comment`,
+    /// `Worksheet.remove_reply`.
     Comment {
         file: PathBuf,
         action: String,
@@ -347,6 +394,8 @@ enum Command {
     /// resolved states stay, as do the notes and the threads that need
     /// nothing. What was lost in the file (see `oxoffice limitations xlsx`)
     /// does not come back.
+    ///
+    /// Python: `Workbook.repair_threads`.
     RepairThreads {
         file: PathBuf,
         #[command(flatten)]
@@ -366,6 +415,8 @@ enum Command {
     /// Courier New (whose metrics are bundled) is the fallback face's, an
     /// estimate. Nothing is measured: the rendered size
     /// is not computed.
+    ///
+    /// Python: `Worksheet.column_dimensions`, `Worksheet.row_dimensions`.
     Grid {
         file: PathBuf,
         /// A sheet, by name or number from 1 (repeatable; every worksheet by default)
@@ -390,6 +441,8 @@ enum Command {
     /// change: `B2:D6  style changed  bold false -> true`. Columns are compared
     /// at their address: a column inserted or deleted shows the columns after
     /// it as changed.
+    ///
+    /// Python: `diff`.
     Diff {
         old: PathBuf,
         new: PathBuf,
@@ -422,6 +475,8 @@ enum Command {
     /// its own paper and margins, at its scale or fit to pages, with its
     /// print titles and the manual page breaks Excel keeps (those on an axis
     /// whose fit is automatic).
+    ///
+    /// Python: `Workbook.to_pdf`, `Workbook.render_pages`.
     Convert {
         file: PathBuf,
         /// The format: pdf, png, jpeg or tiff
@@ -477,6 +532,8 @@ enum Command {
         json: bool,
     },
     /// Render selected pages to image files in a folder
+    ///
+    /// Python: `Workbook.render_pages`.
     Render {
         file: PathBuf,
         /// The folder of the images, the current one by default
@@ -530,6 +587,8 @@ enum Command {
     /// Calibri 11 under the Office 2013-2022 theme. The same command gives
     /// the same bytes. A .xltx, .xlsm or .xltm extension makes a template or
     /// a macro-enabled workbook.
+    ///
+    /// Python: `Workbook`.
     New {
         /// The name of a sheet, once for each sheet; `Sheet1` when none
         #[arg(long = "sheet", value_name = "NAME")]
@@ -681,6 +740,8 @@ enum Command {
     /// An entry names its sheet with "sheet" (a name, or a number
     /// from 1); without it, it takes the sheet of the entry before it, and
     /// the first entry the first visible worksheet.
+    ///
+    /// Python: none, each kind of edit has its own call.
     Edit {
         file: PathBuf,
         /// The JSON file of the edits
@@ -722,6 +783,8 @@ enum Command {
     /// range is sorted exactly as given, never widened. Rows a filter hides
     /// do not move. A sort that cannot be made whole (a merge, an array
     /// formula, a range that cuts a table) is refused and writes nothing.
+    ///
+    /// Python: `Worksheet.sort`.
     Sort(sort::SortArgs),
     /// Add, rename, remove, move, hide or show a sheet
     ///
@@ -742,6 +805,8 @@ enum Command {
     /// breaks. The new rows take the formats of the row above. A change that
     /// cannot be made whole (rows through an array formula, a table's header
     /// cut, content pushed off the sheet) is refused and writes nothing.
+    ///
+    /// Python: `Worksheet.insert_rows`.
     InsertRows {
         file: PathBuf,
         /// The rows, as Excel's selection reads: `5`, `5:6`
@@ -768,8 +833,12 @@ enum Command {
     /// cannot be made whole (a merge or an array formula cut, a data table or
     /// a pivot table in the rows, the header of a table overwritten) is
     /// refused and writes nothing.
+    ///
+    /// Python: `Worksheet.copy_rows`.
     CopyRows(copy_rows::CopyRowsArgs),
     /// Delete the rows ROWS names (`5:6`); references to them become #REF!
+    ///
+    /// Python: `Worksheet.delete_rows`.
     DeleteRows {
         file: PathBuf,
         /// The rows, as Excel's selection reads: `5`, `5:6`
@@ -781,6 +850,8 @@ enum Command {
         output: OutputArgs,
     },
     /// Insert columns before the columns COLUMNS names (`C:D` inserts two)
+    ///
+    /// Python: `Worksheet.insert_columns`.
     InsertColumns {
         file: PathBuf,
         /// The columns, as Excel's selection reads: `C`, `C:D`
@@ -792,6 +863,8 @@ enum Command {
         output: OutputArgs,
     },
     /// Delete the columns COLUMNS names (`C:D`); references to them become #REF!
+    ///
+    /// Python: `Worksheet.delete_columns`.
     DeleteColumns {
         file: PathBuf,
         /// The columns, as Excel's selection reads: `C`, `C:D`
@@ -812,6 +885,8 @@ enum Command {
     /// the note, --formula makes it a formula.
     /// Options go before or after CELL and VALUE; a VALUE that starts with `-`
     /// and is not a number goes last, after `--`.
+    ///
+    /// Python: `Worksheet.set_value`, `Worksheet.set_formula`.
     Set {
         file: PathBuf,
         /// A1 reference of the cell, with a sheet prefix or not ('Q1 data'!B3)
@@ -875,6 +950,8 @@ enum Command {
     /// with (10 at least), is the cache. With -o, the workbook is
     /// written with the computed values. A formula the evaluator does not
     /// compute yet keeps its old value and is listed as skipped.
+    ///
+    /// Python: `Workbook.recalculate`.
     Calc {
         file: PathBuf,
         /// List the volatile formulas (TODAY, RAND...) among the differences
@@ -903,6 +980,8 @@ enum Command {
     /// number (no leading zero, at most 15 significant digits), TRUE or
     /// FALSE, a date YYYY-MM-DD with a time or not, the rest text (a leading
     /// = included: a CSV holds no formula).
+    ///
+    /// Python: `Worksheet.import_csv`.
     ImportCsv {
         file: PathBuf,
         /// The CSV file
@@ -946,7 +1025,7 @@ impl Cli {
 /// ends the process with status 1.
 pub fn run(cli: Cli) {
     if let Command::Guide { args, all, json } = &cli.command {
-        oxoffice_cli_support::guide::run("xlsx", GUIDE, args, *all, *json);
+        oxoffice_cli_support::guide::run("xlsx", guide_pages(), args, *all, *json);
         return;
     }
     if let Command::Api { words, all, json } = &cli.command {

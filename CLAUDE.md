@@ -29,8 +29,9 @@ read the section.
 2. **Conventional commits**, lowercase subject. Never commit or push unless
    asked. No `Co-Authored-By` or other attribution lines.
 3. **Rust facade first**, then the CLI where it makes sense, then Python. A
-   feature is done when it reaches all three and the agent guide
-   (`oxoffice <fmt> guide`) says how to use it. See
+   feature is done when it reaches all three, a new command declares its
+   `Python:` line in its help, and the agent guide (`oxoffice <fmt> guide`)
+   says how to use it (a task of more than one call gets an example). See
    [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-agent-guide).
 4. **Tests come with the change.** Name a test after the behaviour, never
    after a ticket. Run what you touched locally; CI runs the unit,

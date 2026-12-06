@@ -14,11 +14,12 @@ const START_BUDGET: usize = 10 * 1024;
 /// default output.
 const UNIT_BUDGET: usize = 4500;
 /// The size cap of each written page, `start` measured as printed above.
-const PAGE_BUDGETS: [(&str, usize); 4] = [
+const PAGE_BUDGETS: [(&str, usize); 5] = [
     ("python", 20_000),
     ("interop", 10_000),
     ("recipes", 8_000),
     ("examples", 50_000),
+    ("output", 21_000),
 ];
 /// What a page of the skills says that has no meaning here: their shell
 /// functions, their files and the release they were checked with.
@@ -35,9 +36,9 @@ const PLUMBING: [&str; 8] = [
 
 fn pages(format: &str) -> &'static [Page<'static>] {
     match format {
-        "docx" => oxoffice_docx_cli::GUIDE,
-        "pptx" => oxoffice_pptx_cli::GUIDE,
-        "xlsx" => oxoffice_xlsx_cli::GUIDE,
+        "docx" => oxoffice_docx_cli::guide_pages(),
+        "pptx" => oxoffice_pptx_cli::guide_pages(),
+        "xlsx" => oxoffice_xlsx_cli::guide_pages(),
         _ => unreachable!(),
     }
 }
@@ -389,6 +390,138 @@ fn encrypt_is_refused_by_a_command_that_writes_nothing() {
             help.join(" ")
         );
     }
+}
+
+/// Every command of a format that has no subcommand of its own, with its
+/// path, except the ones that describe themselves.
+fn leaves<'a>(
+    command: &'a clap::Command,
+    path: &str,
+    found: &mut Vec<(String, &'a clap::Command)>,
+) {
+    for sub in command.get_subcommands() {
+        let name = sub.get_name();
+        if matches!(name, "guide" | "api" | "help") {
+            continue;
+        }
+        let path = format!("{path} {name}");
+        if sub.has_subcommands() {
+            leaves(sub, &path, found);
+        } else {
+            found.push((path, sub));
+        }
+    }
+}
+
+#[test]
+fn every_leaf_command_declares_its_python_call_and_the_call_exists() {
+    let root = oxoffice_cli::command();
+    for format in FORMATS {
+        let command = subcommand(&root, format).expect("the format");
+        let mut found = Vec::new();
+        leaves(command, format, &mut found);
+        assert!(found.len() > 30, "{format}: only {} leaves", found.len());
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../oxoffice-{format}-cli/api-index.json"));
+        let index: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(folder).expect("the API index"))
+                .expect("JSON");
+        let names: std::collections::HashSet<String> = index
+            .iter()
+            .map(|entry| match entry["c"].as_str().unwrap_or("") {
+                "" => entry["n"].as_str().unwrap_or("").to_owned(),
+                class => format!("{class}.{}", entry["n"].as_str().unwrap_or("")),
+            })
+            .collect();
+        for (path, leaf) in found {
+            let declared = oxoffice_cli_support::guide::python_paragraphs(leaf);
+            assert_eq!(
+                declared.len(),
+                1,
+                "oxoffice {path}: needs one `Python: ...` paragraph at the end of its doc \
+                 comment (calls in backticks, or `Python: none.`), has {declared:?}"
+            );
+            let line = &declared[0];
+            let calls: Vec<&str> = line.split('`').skip(1).step_by(2).collect();
+            if calls.is_empty() {
+                assert!(line.starts_with("Python: none"), "oxoffice {path}: {line}");
+            }
+            for call in calls {
+                assert!(
+                    names.contains(call),
+                    "oxoffice {path}: `{call}` is not in the {format} API index"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_tasks_page_lists_every_command_and_a_search_finds_its_section() {
+    for format in FORMATS {
+        let page = pages(format)
+            .iter()
+            .find(|p| p.name == "tasks")
+            .expect("a tasks page");
+        assert_eq!(pages(format)[1].name, "tasks", "{format}: after start");
+        assert!(
+            page.text
+                .starts_with(&format!("# Tasks with oxoffice {format}\n"))
+        );
+        // Every command is there, with the calls it declares.
+        let root = oxoffice_cli::command();
+        let mut found = Vec::new();
+        leaves(
+            subcommand(&root, format).expect("the format"),
+            format,
+            &mut found,
+        );
+        for (path, leaf) in found {
+            let line = page
+                .text
+                .lines()
+                .find(|l| l.contains(&format!("`oxoffice {path}`")))
+                .unwrap_or_else(|| panic!("{format}: no row for `oxoffice {path}` in tasks"));
+            for declared in oxoffice_cli_support::guide::python_paragraphs(leaf) {
+                assert!(
+                    line.contains(&declared),
+                    "{format} {path}: {line:?} lacks {declared:?}"
+                );
+            }
+        }
+        // Every section title of examples and recipes is listed under its heading.
+        for (page_name, heading) in [("examples", "Examples"), ("recipes", "Recipes")] {
+            let listed = page
+                .text
+                .split("\n## ")
+                .find_map(|s| s.strip_prefix(&format!("{heading}\n")))
+                .unwrap_or_else(|| panic!("{format}: no {heading} section in tasks"));
+            let source = pages(format)
+                .iter()
+                .find(|p| p.name == page_name)
+                .expect("the page");
+            let titles = guide::look_up(format, pages(format), &strings(&[source.name]));
+            assert!(!titles.units.is_empty());
+            for unit in &titles.units {
+                assert!(
+                    listed.contains(&format!("\n- {}\n", unit.title)),
+                    "{format}: tasks does not list the {page_name} section {:?}",
+                    unit.title
+                );
+            }
+        }
+    }
+    let text = stdout(&["docx", "guide", "tasks", "replace"]);
+    assert!(text.starts_with("## replace: "), "{text}");
+    assert!(
+        text.contains("`oxoffice docx replace`. Python: `Document.replace_all`"),
+        "{text}"
+    );
+    let text = stdout(&["xlsx", "guide", "tasks", "filter"]);
+    assert!(text.contains("`oxoffice xlsx filter where`"), "{text}");
+    // Over the output budget, the titles of the sections are the index.
+    let text = stdout(&["docx", "guide", "tasks"]);
+    assert!(text.contains("- comment: "), "{text}");
 }
 
 #[test]

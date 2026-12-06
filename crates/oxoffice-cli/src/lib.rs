@@ -37,9 +37,9 @@ pub fn set_python(path: PathBuf) {
 /// `docx`, `pptx` or `xlsx`.
 fn guide_pages(format: &str) -> Option<&'static [oxoffice_cli_support::guide::Page<'static>]> {
     match format {
-        "docx" => Some(oxoffice_docx_cli::GUIDE),
-        "pptx" => Some(oxoffice_pptx_cli::GUIDE),
-        "xlsx" => Some(oxoffice_xlsx_cli::GUIDE),
+        "docx" => Some(oxoffice_docx_cli::guide_pages()),
+        "pptx" => Some(oxoffice_pptx_cli::guide_pages()),
+        "xlsx" => Some(oxoffice_xlsx_cli::guide_pages()),
         _ => None,
     }
 }

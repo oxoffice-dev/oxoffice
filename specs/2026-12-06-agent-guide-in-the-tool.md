@@ -88,7 +88,9 @@ do I do this task".
 - `--all` lifts the budget. `--json` prints a schema-1 record: `format`,
   `page`, `words`, `total`, `shown`, `units[]` (`page`, `title`, `text`).
 
-A unit is a `##` section of a page, or a row of the `tasks` table. Matching
+A unit is a `##` section of a page; in `tasks` it is one top-level command
+with its leaves, titled by the command and its one line, so that the titles
+are the index when the page is over the budget. Matching
 is the one of `api` (every word, case ignored, singular and plural, a hit in
 the title before a hit in the text), from shared code.
 
