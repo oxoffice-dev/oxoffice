@@ -7,6 +7,7 @@ mod conformance;
 mod font;
 mod forms;
 mod image;
+mod jpeg_strip;
 pub mod raster;
 mod sheet;
 mod structure;
@@ -16,8 +17,9 @@ use oxoffice_layout::LayoutResult;
 
 pub use forms::untypable_form_text;
 pub use image::{
-    ImageDrawClass, MAX_DECODED_BYTES, MAX_JPEG_PIXELS, classify_image_draw, not_drawn_reason,
-    raster_left_out_diagnostics, undrawn_image_diagnostics, undrawn_image_diagnostics_named,
+    ImageDrawClass, MAX_DECODED_BYTES, MAX_JPEG_COEFFICIENT_BYTES, MAX_JPEG_PIXELS,
+    classify_image_draw, not_drawn_reason, raster_left_out_diagnostics, undrawn_image_diagnostics,
+    undrawn_image_diagnostics_named,
 };
 
 pub use sheet::{

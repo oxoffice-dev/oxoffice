@@ -41,6 +41,10 @@ members = [
     "crates/oxoffice-xlsx-wasm",
 ]
 
+# vendored third-party code: a path dependency inside the workspace folder is a
+# member unless excluded, and `--all-features`, fmt and clippy would then run on it
+exclude = ["vendor/zune-jpeg"] # (its rustfmt.toml keeps `cargo fmt --all` off it too)
+
 [workspace.package]
 version = "0.16.0"
 edition = "2024"
@@ -148,7 +152,7 @@ miniz_oxide = "0.9"
 tiny-skia = "0.12"
 png = { version = "0.18", default-features = false }
 gif = "0.14.2"
-zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
+zune-jpeg = { path = "vendor/zune-jpeg", version = "=0.5.16", default-features = false, features = ["std"] }
 jpeg-encoder = { version = "=0.6.0", default-features = false }
 tiff = { version = "0.11.3", default-features = false }
 wasm-bindgen = "0.2.126"
@@ -199,3 +203,14 @@ overflow-checks = false
 
 [profile.scaling.package."*"]
 opt-level = 1
+
+# zune-jpeg 0.5.16-rc3 (raw iMCU-row decoding, used to decode a JPEG over 64
+# megapixels strip by strip), vendored unchanged except that its version reads
+# 0.5.16: resvg asks for `^0.5.9`, which a pre-release never satisfies, and two
+# zune-jpeg versions cannot share the 0.5 range. The workspace dependency above
+# names the path too (maturin packs path dependencies into the sdist, not
+# `[patch]` paths); this patch makes resvg's zune-jpeg the same copy.
+# Checked at each release (docs/RELEASE.md, "Cutting a release"): when 0.5.16 is
+# published, drop vendor/ and this patch and pin the published version.
+[patch.crates-io]
+zune-jpeg = { path = "vendor/zune-jpeg" }

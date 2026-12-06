@@ -50,5 +50,7 @@ oxoffice-docx.workspace = true
 oxoffice-docx-oxml.workspace = true
 oxoffice-opc.workspace = true
 oxoffice-pptx.workspace = true
+jpeg-encoder.workspace = true
+png.workspace = true
 serde_json.workspace = true
 zip.workspace = true

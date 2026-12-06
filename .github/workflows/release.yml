@@ -243,6 +243,18 @@ jobs:
           maturin-version: v1.16.0
           command: sdist
           args: -m crates/oxoffice-py/Cargo.toml --out dist
+      # maturin packs path dependencies, not `[patch]` paths: a path missing
+      # from the sdist would publish a source package nobody can build. Cargo
+      # reads every path manifest, so resolving the unpacked tree fails here,
+      # before anything is published (`--locked` cannot be used: the sdist
+      # workspace drops members the lock file still lists).
+      - name: The sdist resolves on its own
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist"
+          cd "$RUNNER_TEMP"/sdist/*/
+          cargo metadata --format-version 1 > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdist

@@ -1126,6 +1126,7 @@ name = "oxoffice-cli"
 version = "0.16.0"
 dependencies = [
  "clap",
+ "jpeg-encoder",
  "oxoffice-cli-support",
  "oxoffice-docx",
  "oxoffice-docx-cli",
@@ -1134,6 +1135,7 @@ dependencies = [
  "oxoffice-pptx",
  "oxoffice-pptx-cli",
  "oxoffice-xlsx-cli",
+ "png",
  "serde_json",
  "zip",
 ]
@@ -3055,9 +3057,7 @@ checksum = "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+version = "0.5.16"
 dependencies = [
  "zune-core",
 ]
