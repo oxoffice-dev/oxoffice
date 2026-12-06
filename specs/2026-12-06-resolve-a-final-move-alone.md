@@ -44,9 +44,11 @@ content (rejecting the destination, accepting the source), the mark is resolved 
 
 - the paragraph, keeping nothing, goes whole, and the owner before it ends the body, as after a table that stays
   (`body_end_goes`); a table or block control before it may end the body, as it already may;
-- a removed mark before it chains into it, as removed marks merge forward;
+- the move's paragraphs before it whose marks go with the move (a named move of several paragraphs) go with it;
+- a chain from a mark another change removes (an empty paragraph inserted before the moves, a paragraph of
+  another move) merges into the last paragraph, which keeps its mark, as before: rejecting every change must give
+  back an original that ended with an empty paragraph, and the comparison checks that it does;
 - when the paragraph keeps content, the last mark stays, untracked (rule A);
-- a last mark that carries an insertion or deletion of its own is unchanged (rule A);
 - only in the body, and only when an owner comes before the paragraph.
 
 With it, main's two redlines give Word's 16 results, rows 1 and 5 joined as Word joins them, and Word's own redline
@@ -68,13 +70,19 @@ Accepted limits, as Word has them:
 - An inserted or deleted paragraph is listed as one revision per element (its text, its mark), as everywhere in a
   story. Moves resolve whole, by any of their ids.
 
+Not covered: a block of paragraphs moved to the end beside a separate move is written unnamed, its marker on the
+mark before (`[A, W, X, B, C, Y, Z]` to `[W, X, Y, Z, A, B, C]`, where Alpha's mark carries two moveTo markers).
+Rejecting that block alone and accepting the rest leaves an empty last paragraph, on main too. Its fix is in the
+comparison (name the block, one marker per mark), left for a follow-up.
+
 ## Plan
 
 One PR: `selected_moves` (`revision/selection.rs`) records, for each selected move, the paragraphs whose mark one of
-its ranges holds; `last_mark_goes_with_move` (`revision/paragraph_marks.rs`) and the chain in `render.rs` resolve
-the body's last one with the move. Tests in `revisions_and_compare/moves.rs`: one table of Word's 24 results (main's
-two redlines and Word's own), and one of the shapes the oracles did not check. The oracle script and its results are
-kept under `tools/word-oracle/trailing-moves/`.
+its ranges holds and which move; `last_mark_goes_with_move` and `chain_within_move` (`revision/paragraph_marks.rs`)
+and the chain in `render.rs` resolve the body's last one with the move. Tests in `revisions_and_compare/moves.rs`:
+one table of Word's 24 results (main's two redlines and Word's own), one of the shapes the oracles did not check,
+and a named move of two paragraphs. The oracle script and its results are kept under
+`tools/word-oracle/trailing-moves/`.
 
 ## Links
 
