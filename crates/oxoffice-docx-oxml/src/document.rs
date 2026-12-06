@@ -346,13 +346,7 @@ impl CT_Body {
             };
             control = nested;
         }
-        matches!(
-            control.content.get(*last),
-            Some(SdtContent::Paragraph(paragraph)) if accepted_mark_joins(paragraph)
-        ) && matches!(
-            control.content.get(last + 1),
-            Some(SdtContent::Paragraph(_))
-        )
+        control.accepted_paragraph_joins_next(*last)
     }
 
     /// Get a mutable iterator over only the paragraphs.
@@ -808,7 +802,7 @@ impl Default for CT_Body {
 /// Whether accepting every tracked change removes the mark of `paragraph`
 /// so that it joins a next paragraph: the mark is deleted or moved away and
 /// ends no section (see [`CT_Body::accepted_paragraph_joins_next`]).
-fn accepted_mark_joins(paragraph: &CT_P) -> bool {
+pub(crate) fn accepted_mark_joins(paragraph: &CT_P) -> bool {
     let Some(properties) = paragraph.properties.as_ref() else {
         return false;
     };

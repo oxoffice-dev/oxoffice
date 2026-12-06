@@ -139,3 +139,54 @@ fn the_outline_is_the_headings_with_index_level_style_and_page() {
     assert_eq!(headings[1]["page"], 2);
     assert_eq!(record["page_source"], "deterministic-layout");
 }
+
+#[test]
+fn json_gives_one_entry_for_paragraphs_a_deleted_mark_joins_inside_a_block_control() {
+    use std::io::Cursor;
+    let pair = concat!(
+        r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="A" w:date="2026-11-21T00:00:00Z"/></w:rPr></w:pPr><w:r><w:t>end</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>start</w:t></w:r></w:p>"#,
+    );
+    let control = format!("<w:sdt><w:sdtContent>{pair}</w:sdtContent></w:sdt>");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files/word/report.docx");
+    let mut package =
+        oxoffice_opc::OpcPackage::from_reader(Cursor::new(std::fs::read(source).unwrap())).unwrap();
+    let main = String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec()).unwrap();
+    let at = main.rfind("<w:sectPr").unwrap();
+    package.set_part(
+        "/word/document.xml",
+        format!("{}{control}{}", &main[..at], &main[at..]).into_bytes(),
+    );
+    let path = std::env::temp_dir().join(format!(
+        "oxoffice-cli-joined-control-{}.docx",
+        std::process::id()
+    ));
+    package.save(&path).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+        .args(["docx", "text", "--json"])
+        .arg(&path)
+        .output()
+        .expect("oxoffice runs");
+    let _ = std::fs::remove_file(&path);
+    let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let entries: Vec<&Value> = record["paragraphs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["text"].as_str().is_some_and(|t| t.ends_with("start")))
+        .collect();
+    assert_eq!(entries.len(), 1, "{record}");
+    assert_eq!(entries[0]["text"], "endstart");
+    assert_eq!(
+        entries[0]["path"][0]["index"], 1,
+        "the last paragraph's path"
+    );
+    let ends = record["paragraphs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["text"] == "end")
+        .count();
+    assert_eq!(ends, 0, "no entry of its own for the joined paragraph");
+}

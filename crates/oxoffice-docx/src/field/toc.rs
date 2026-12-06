@@ -1028,6 +1028,20 @@ struct TocEntryStyle {
     has_right_tab: bool,
 }
 
+fn collect_joining_control_paragraphs(control: &CT_Sdt, joining: &mut HashSet<usize>) {
+    for (index, item) in control.content.iter().enumerate() {
+        match item {
+            SdtContent::Paragraph(paragraph) if control.accepted_paragraph_joins_next(index) => {
+                joining.insert(std::ptr::from_ref(paragraph).addr());
+            }
+            SdtContent::ContentControl(nested) => {
+                collect_joining_control_paragraphs(nested, joining)
+            }
+            _ => {}
+        }
+    }
+}
+
 fn discover_toc_sources(
     document: &Document,
     spans: &[DynamicTocSpan],
@@ -1037,17 +1051,21 @@ fn discover_toc_sources(
 ) -> Result<Vec<Vec<TocSource>>> {
     let mut paragraphs = Vec::new();
     collect_body_paragraphs(&document.document.body, &mut paragraphs, None);
-    // Direct body paragraphs whose deleted mark joins them to the next one.
+    // Paragraphs, of the body or of a block content control, whose deleted
+    // mark joins them to the next one.
     let body = &document.document.body;
-    let joining = (0..body.content.len())
-        .filter(|index| body.accepted_paragraph_joins_next(*index))
-        .filter_map(|index| match &body.content[index] {
-            BodyContent::Paragraph(paragraph) => {
-                Some(std::ptr::from_ref(paragraph.as_ref()).addr())
+    let mut joining = HashSet::new();
+    for (index, content) in body.content.iter().enumerate() {
+        match content {
+            BodyContent::Paragraph(paragraph) if body.accepted_paragraph_joins_next(index) => {
+                joining.insert(std::ptr::from_ref(paragraph.as_ref()).addr());
             }
-            _ => None,
-        })
-        .collect::<HashSet<_>>();
+            BodyContent::ContentControl(control) => {
+                collect_joining_control_paragraphs(control, &mut joining)
+            }
+            _ => {}
+        }
+    }
     let context = FieldEvaluationContext::default();
     let sequence_snapshot = Arc::new(
         oxoffice_docx_layout::engine::evaluate_sequence_fields(&document.build_layout_input()?)
