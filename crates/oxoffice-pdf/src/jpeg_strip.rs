@@ -80,6 +80,8 @@ struct Opened<'a> {
     height: usize,
     coefficient_bytes: u64,
     holds_coefficients: bool,
+    /// Whether the file is long enough for the blocks its header declares.
+    plausible: bool,
 }
 
 fn open(data: &[u8]) -> Option<Opened<'_>> {
@@ -97,6 +99,12 @@ fn open(data: &[u8]) -> Option<Opened<'_>> {
     let layout = decoder.raw_output().layout()?;
     let count = decoder.raw_output().num_components()?;
     let samples: usize = layout[..count].iter().map(|plane| plane.byte_size).sum();
+    // Every 8 x 8 block costs at least one bit of entropy-coded data (a
+    // progressive DC scan; a baseline block takes two or more), so a file
+    // shorter than blocks / 8 bytes cannot hold the picture it declares: a
+    // header that lies would only make the decode spin over missing data.
+    let blocks = samples as u64 / 64;
+    let plausible = data.len() as u64 >= blocks / 8;
     Some(Opened {
         decoder,
         model,
@@ -104,6 +112,7 @@ fn open(data: &[u8]) -> Option<Opened<'_>> {
         height,
         coefficient_bytes: samples as u64 * 2,
         holds_coefficients: holds_coefficients(data),
+        plausible,
     })
 }
 
@@ -149,10 +158,12 @@ fn holds_coefficients(data: &[u8]) -> bool {
 }
 
 /// Whether [`decode_to_grid`] can read the JPEG within `limits`: a colour
-/// model it converts and, if the decode keeps coefficients, within the ceiling.
+/// model it converts, a file as long as its declared blocks need and, if the
+/// decode keeps coefficients, within the ceiling.
 pub(crate) fn can_decode_in_strips(data: &[u8], limits: JpegLimits) -> bool {
     open(data).is_some_and(|opened| {
-        !opened.holds_coefficients || opened.coefficient_bytes <= limits.coefficient_bytes
+        opened.plausible
+            && (!opened.holds_coefficients || opened.coefficient_bytes <= limits.coefficient_bytes)
     })
 }
 
@@ -164,7 +175,9 @@ pub(crate) fn decode_to_grid(
     limits: JpegLimits,
 ) -> Option<(Vec<u8>, usize, usize)> {
     let mut opened = open(data)?;
-    if opened.holds_coefficients && opened.coefficient_bytes > limits.coefficient_bytes {
+    if !opened.plausible
+        || (opened.holds_coefficients && opened.coefficient_bytes > limits.coefficient_bytes)
+    {
         return None;
     }
     let (width, height, model) = (opened.width, opened.height, opened.model);

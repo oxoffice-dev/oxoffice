@@ -26,7 +26,14 @@ One manual workflow, no manual tags, no hand-edited changelog.
    release is on PyPI; raise the skills' `oxoffice>=` floor when they now
    cite something new. Agents then do not guess at a new name. A habit, like
    the full checks.
-3. Write the highlights: three to six Markdown bullets on the big changes of
+3. Check the vendored third-party crates: `vendor/zune-jpeg` is the
+   0.5.16-rc3 source of zune-jpeg (see the comment above `[patch.crates-io]`
+   in `Cargo.toml`). Look on crates.io whether zune-jpeg 0.5.16 is published
+   (`cargo info zune-jpeg@0.5.16`, or the crate's versions page); if it is,
+   drop `vendor/` and the patch, pin the published version in
+   `[workspace.dependencies]` and run `cargo update --workspace`. If another
+   third-party crate is ever vendored, list it here too.
+4. Write the highlights: three to six Markdown bullets on the big changes of
    the release, for a reader in a hurry (what a user can now do, what got
    faster, what breaks), each with its pull request. Then Actions,
    **Release**, **Run workflow** from `main`, with the version and the
@@ -48,7 +55,7 @@ One manual workflow, no manual tags, no hand-edited changelog.
    (`scripts/js_package_smoke.py --reference-cli`), and the demo page with the
    package inside is used in a browser (`scripts/js_demo_check.py`). The stack
    a script needs is measured by the full checks, not here.
-4. Only once all of that is green, the last job sets the version again on
+5. Only once all of that is green, the last job sets the version again on
    the dispatched commit, prepends the release's section to `CHANGELOG.md`
    with git-cliff, commits
    `chore(release): vX.Y.Z` on top of that commit and tags it: the tag holds

@@ -67,18 +67,19 @@ impl jpeg_encoder::ImageBuffer for FlatBlack {
     }
 }
 
-/// A real 8 x 8 progressive JPEG whose frame header claims 30000 x 30000: its
+/// A real 8 x 8 JPEG whose frame header claims 30000 x 30000. Progressive: its
 /// DCT coefficients alone would take 5 GB, over the strip decode's ceiling.
-fn beyond_the_ceiling_jpeg() -> Vec<u8> {
+/// Baseline: the 20 bytes of scan cannot hold the blocks it declares.
+fn beyond_the_ceiling_jpeg(progressive: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, 80);
-    encoder.set_progressive(true);
+    encoder.set_progressive(progressive);
     encoder
         .encode(&[128; 8 * 8 * 3], 8, 8, jpeg_encoder::ColorType::Rgb)
         .unwrap();
     let sof = bytes
         .windows(2)
-        .position(|pair| pair == [0xFF, 0xC2])
+        .position(|pair| pair == [0xFF, if progressive { 0xC2 } else { 0xC0 }])
         .unwrap();
     bytes[sof + 5..sof + 9].copy_from_slice(&[0x75, 0x30, 0x75, 0x30]);
     bytes
@@ -248,7 +249,8 @@ fn a_left_out_picture_is_named_in_the_json_and_strict_exits_3_after_writing() {
 }
 
 #[test]
-fn a_jpeg_over_64_megapixels_is_drawn_and_one_too_large_to_decode_is_left_out() {
+fn a_jpeg_over_64_megapixels_is_drawn_and_one_over_the_ceiling_or_with_a_lying_header_is_left_out()
+{
     let left_out = |output: &Output| {
         notes(output)
             .into_iter()
@@ -272,21 +274,27 @@ fn a_jpeg_over_64_megapixels_is_drawn_and_one_too_large_to_decode_is_left_out() 
     assert!(left_out(&strict).is_empty(), "{strict:?}");
     let dark = image_bytes(&out).dark_pixels;
     assert!(dark > 1000, "not drawn: {dark} dark pixels");
-    // A progressive JPEG whose coefficients pass the ceiling: a note, and
-    // --strict exits 3 after writing. A PDF carries it as it is.
-    let input = docx_with("huge.docx", &beyond_the_ceiling_jpeg());
-    let (plain, _) = png("docx", &input, "huge.png", &[]);
-    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
-    let found = left_out(&plain);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("page 1: picture "), "{}", found[0]);
-    assert!(found[0].contains("64 megapixels"), "{}", found[0]);
-    let (strict, out) = png("docx", &input, "huge-strict.png", &["--strict"]);
-    assert_eq!(strict.status.code(), Some(3), "{strict:?}");
-    assert!(out.exists());
-    let (pdf, _) = run(&["docx", "convert", "--strict"], &input, "huge.pdf");
-    assert_eq!(pdf.status.code(), Some(0), "{pdf:?}");
-    assert!(left_out(&pdf).is_empty(), "{:?}", left_out(&pdf));
+    // A progressive JPEG whose coefficients pass the ceiling, and a baseline
+    // header that declares more blocks than its file holds: a note each, and
+    // --strict exits 3 after writing. A PDF carries them as they are.
+    for (name, progressive) in [("progressive", true), ("baseline", false)] {
+        let input = docx_with(
+            &format!("huge-{name}.docx"),
+            &beyond_the_ceiling_jpeg(progressive),
+        );
+        let (plain, _) = png("docx", &input, "huge.png", &[]);
+        assert_eq!(plain.status.code(), Some(0), "{name}: {plain:?}");
+        let found = left_out(&plain);
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert!(found[0].starts_with("page 1: picture "), "{}", found[0]);
+        assert!(found[0].contains("64 megapixels"), "{}", found[0]);
+        let (strict, out) = png("docx", &input, "huge-strict.png", &["--strict"]);
+        assert_eq!(strict.status.code(), Some(3), "{name}: {strict:?}");
+        assert!(out.exists());
+        let (pdf, _) = run(&["docx", "convert", "--strict"], &input, "huge.pdf");
+        assert_eq!(pdf.status.code(), Some(0), "{name}: {pdf:?}");
+        assert!(left_out(&pdf).is_empty(), "{:?}", left_out(&pdf));
+    }
 }
 
 /// `render --contact-sheet` and `render --changed-from`, with `--json --strict`,

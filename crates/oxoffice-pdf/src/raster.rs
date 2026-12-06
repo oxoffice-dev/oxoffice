@@ -1446,24 +1446,32 @@ mod image_budget_tests {
     use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
     /// Smooth gradients in every channel, so that luma and chroma both vary.
-    fn picture(side: usize, channels: usize) -> Vec<u8> {
-        let mut pixels = Vec::with_capacity(side * side * channels);
-        for y in 0..side {
-            for x in 0..side {
-                let v = (y * 255 / side) as u8;
-                let u = (x * 255 / side) as u8;
+    fn picture(width: usize, height: usize, channels: usize) -> Vec<u8> {
+        let mut pixels = Vec::with_capacity(width * height * channels);
+        for y in 0..height {
+            for x in 0..width {
+                let v = (y * 255 / height) as u8;
+                let u = (x * 255 / width) as u8;
                 let rgb = [u, v, 255 - u];
                 match channels {
-                    1 => pixels.push(v / 2 + (x * 100 / side) as u8),
+                    1 => pixels.push(v / 2 + (x * 100 / width) as u8),
                     3 => pixels.extend(rgb),
-                    _ => pixels.extend([rgb[0], rgb[1], rgb[2], (x * 255 / side) as u8 / 2]),
+                    _ => pixels.extend([rgb[0], rgb[1], rgb[2], u / 2]),
                 }
             }
         }
         pixels
     }
 
-    fn jpeg(side: usize, color: ColorType, sampling: SamplingFactor, progressive: bool) -> Vec<u8> {
+    /// A JPEG of `size` with the encoder's options; `restart` is the restart
+    /// interval in MCUs (0: none).
+    fn jpeg(
+        size: (usize, usize),
+        color: ColorType,
+        sampling: SamplingFactor,
+        progressive: bool,
+        restart: u16,
+    ) -> Vec<u8> {
         let channels = match color {
             ColorType::Luma => 1,
             ColorType::Cmyk | ColorType::CmykAsYcck => 4,
@@ -1473,8 +1481,14 @@ mod image_budget_tests {
         let mut encoder = Encoder::new(&mut data, 95);
         encoder.set_sampling_factor(sampling);
         encoder.set_progressive(progressive);
+        encoder.set_restart_interval(restart);
         encoder
-            .encode(&picture(side, channels), side as u16, side as u16, color)
+            .encode(
+                &picture(size.0, size.1, channels),
+                size.0 as u16,
+                size.1 as u16,
+                color,
+            )
             .unwrap();
         data
     }
@@ -1494,24 +1508,59 @@ mod image_budget_tests {
 
     #[test]
     fn the_strip_decode_matches_the_full_decode_averaged_the_same_way() {
+        const SQUARE: (usize, usize) = (64, 64);
+        // Not a multiple of the iMCU either way: a partial last strip and
+        // partial last blocks.
+        const ODD: (usize, usize) = (203, 97);
+        // (name, size, colour, sampling, restart interval); the CMYK and YCCK
+        // encodings carry the Adobe APP14 transform flag (0 and 2).
         let cases = [
-            ("4:2:0", ColorType::Rgb, SamplingFactor::R_4_2_0),
-            ("4:4:4", ColorType::Rgb, SamplingFactor::R_4_4_4),
-            ("4:2:2", ColorType::Rgb, SamplingFactor::R_4_2_2),
-            ("gray", ColorType::Luma, SamplingFactor::R_4_4_4),
-            ("cmyk", ColorType::Cmyk, SamplingFactor::R_4_4_4),
-            ("ycck", ColorType::CmykAsYcck, SamplingFactor::R_4_2_0),
+            ("4:2:0", SQUARE, ColorType::Rgb, SamplingFactor::R_4_2_0, 0),
+            ("4:4:4", SQUARE, ColorType::Rgb, SamplingFactor::R_4_4_4, 0),
+            ("4:2:2", SQUARE, ColorType::Rgb, SamplingFactor::R_4_2_2, 0),
+            ("gray", SQUARE, ColorType::Luma, SamplingFactor::R_4_4_4, 0),
+            (
+                "cmyk adobe 0",
+                SQUARE,
+                ColorType::Cmyk,
+                SamplingFactor::R_4_4_4,
+                0,
+            ),
+            (
+                "ycck adobe 2",
+                SQUARE,
+                ColorType::CmykAsYcck,
+                SamplingFactor::R_4_2_0,
+                0,
+            ),
+            (
+                "restart 4:2:0",
+                SQUARE,
+                ColorType::Rgb,
+                SamplingFactor::R_4_2_0,
+                3,
+            ),
+            ("odd 4:2:0", ODD, ColorType::Rgb, SamplingFactor::R_4_2_0, 0),
+            (
+                "odd 4:2:2 restart",
+                ODD,
+                ColorType::Rgb,
+                SamplingFactor::R_4_2_2,
+                5,
+            ),
+            ("odd gray", ODD, ColorType::Luma, SamplingFactor::R_4_4_4, 0),
+            ("odd cmyk", ODD, ColorType::Cmyk, SamplingFactor::R_4_4_4, 0),
         ];
-        for (name, color, sampling) in cases {
+        for (name, size, color, sampling, restart) in cases {
             for progressive in [false, true] {
-                let data = jpeg(64, color, sampling, progressive);
+                let data = jpeg(size, color, sampling, progressive, restart);
                 let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
                 let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&data), options);
                 let full = decoder.decode().unwrap();
-                let (side, to) = (64usize, 8usize);
-                let expected = crate::image::downsample_rgb(&full, (side, side), (to, to));
-                let (got, width, height) = decode_to_grid(&data, (to, to), SMALL).unwrap();
-                assert_eq!((width, height), (to, to), "{name}");
+                let to = (8usize, 5usize);
+                let expected = crate::image::downsample_rgb(&full, size, to);
+                let (got, width, height) = decode_to_grid(&data, to, SMALL).unwrap();
+                assert_eq!((width, height), to, "{name}");
                 let worst = got
                     .iter()
                     .zip(&expected)
@@ -1528,7 +1577,7 @@ mod image_budget_tests {
 
     #[test]
     fn a_jpeg_over_the_full_decode_limit_is_drawn_from_a_strip_decode() {
-        let data = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_2_0, false);
+        let data = jpeg((64, 64), ColorType::Rgb, SamplingFactor::R_4_2_0, false, 0);
         let pixmap = decode_jpeg_pixmap_with(&data, 64, 64, target(8), SMALL).unwrap();
         assert_eq!((pixmap.width(), pixmap.height()), (8, 8));
         let at = |x: u32, y: u32| {
@@ -1546,7 +1595,7 @@ mod image_budget_tests {
     fn the_strip_decode_holds_the_output_grid_and_not_the_picture() {
         // A picture shown at 3 x 5 pixels comes back as 3 x 5, from a 64 x 64
         // source: the grid is the only thing sized by the target.
-        let data = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_4_4, false);
+        let data = jpeg((64, 64), ColorType::Rgb, SamplingFactor::R_4_4_4, false, 0);
         let (grid, width, height) = decode_to_grid(&data, (3, 5), SMALL).unwrap();
         assert_eq!((width, height, grid.len()), (3, 5, 3 * 5 * 3));
         // Asking for more than the stored size gives the stored size.
@@ -1555,9 +1604,26 @@ mod image_budget_tests {
     }
 
     #[test]
+    fn a_header_that_declares_more_blocks_than_the_file_can_hold_is_not_decoded() {
+        // A real 8 x 8 baseline JPEG whose frame header claims 65535 x 65535:
+        // 20 bytes of scan cannot hold 100 million blocks, so it is refused at
+        // once instead of being "decoded" for seconds.
+        let mut data = jpeg((8, 8), ColorType::Rgb, SamplingFactor::R_4_2_0, false, 0);
+        let sof = data
+            .windows(2)
+            .position(|pair| pair == [0xFF, 0xC0])
+            .unwrap();
+        data[sof + 5..sof + 9].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        let started = std::time::Instant::now();
+        assert!(!can_decode_in_strips(&data, JpegLimits::DEFAULT));
+        assert!(decode_to_grid(&data, (8, 8), JpegLimits::DEFAULT).is_none());
+        assert!(started.elapsed().as_secs() < 2);
+    }
+
+    #[test]
     fn a_jpeg_that_keeps_coefficients_above_the_ceiling_is_not_decoded() {
-        let progressive = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_4_4, true);
-        let baseline = jpeg(64, ColorType::Rgb, SamplingFactor::R_4_4_4, false);
+        let progressive = jpeg((64, 64), ColorType::Rgb, SamplingFactor::R_4_4_4, true, 0);
+        let baseline = jpeg((64, 64), ColorType::Rgb, SamplingFactor::R_4_4_4, false, 0);
         // 64 x 64 x 3 samples x 2 bytes = 24576: a ceiling below it refuses the
         // progressive one and not the baseline one, which keeps no coefficients.
         let low = JpegLimits {

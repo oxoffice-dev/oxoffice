@@ -30,7 +30,9 @@ pub const MAX_JPEG_PIXELS: u64 = 64 * 1024 * 1024;
 
 /// The most bytes of DCT coefficients a progressive (or multi-scan) JPEG may
 /// hold while it is decoded: the decoder keeps every coefficient, two bytes a
-/// sample, before it can emit the first row.
+/// sample, before it can emit the first row. Measured process peak: about
+/// twice the ceiling (a 13000 x 13000 progressive 4:2:0 JPEG, 1.08 GB; a
+/// 10000 x 10000 one, 669 MB; measured in the review of #926). A baseline JPEG peaks at 94 MB for 8200 x 8200.
 pub const MAX_JPEG_COEFFICIENT_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Why image bytes no decoder here draws are left out: the format named when
