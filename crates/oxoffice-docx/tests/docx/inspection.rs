@@ -8,8 +8,9 @@ use std::io::Cursor;
 
 use oxoffice_docx::{
     AccessibilityIssue, Document, HdrFtrType, HeaderFooterKind, IssueSeverity, Length,
-    NumberedOutlineNode, OutlineNode, PictureOptions, StoryId, StoryKind, ValidationFinding,
-    ValidationReport, ValidationSeverity, validate_document_bytes, validate_document_file,
+    NumberedOutlineNode, OutlineNode, PictureOptions, StoryId, StoryKind, TextSelect,
+    ValidationFinding, ValidationReport, ValidationSeverity, validate_document_bytes,
+    validate_document_file,
 };
 use oxoffice_opc::OpcPackage;
 
@@ -502,7 +503,7 @@ fn a_deleted_paragraph_mark_joins_two_words_into_one_as_accepting_does() {
 fn a_deleted_paragraph_mark_joins_in_a_block_control_as_it_does_in_the_body() {
     let pair = concat!(
         r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ana" w:date="2026-11-21T00:00:00Z"/></w:rPr></w:pPr>"#,
-        r#"<w:r><w:t>end</w:t></w:r></w:p><w:p><w:r><w:t>start</w:t></w:r></w:p>"#,
+        r#"<w:r><w:t>end</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>start</w:t></w:r></w:p>"#,
     );
     let control = format!(
         r#"<w:sdt><w:sdtPr><w:tag w:val="c"/></w:sdtPr><w:sdtContent>{pair}</w:sdtContent></w:sdt>"#
@@ -512,6 +513,13 @@ fn a_deleted_paragraph_mark_joins_in_a_block_control_as_it_does_in_the_body() {
         assert_eq!(doc.text(), "endstart\n", "{place}: text");
         let lines: Vec<_> = doc.body_lines().into_iter().map(|l| l.text).collect();
         assert_eq!(lines, ["endstart"], "{place}: body_lines");
+        let outline: Vec<_> = doc
+            .outline(&TextSelect::default(), false)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect();
+        assert_eq!(outline, ["endstart"], "{place}: outline");
         for (format, output) in [
             ("html", doc.to_html_fragment()),
             ("markdown", doc.to_markdown()),

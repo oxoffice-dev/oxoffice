@@ -198,14 +198,29 @@ impl Document {
     /// control, the address of its paragraph.
     fn heading_entries(&self) -> Vec<(OutlineEntry, Option<*const u8>)> {
         let mut entries = Vec::new();
+        let mut joined = String::new();
         for (index, content) in self.document.body.content.iter().enumerate() {
             let paragraphs = match content {
-                BodyContent::Paragraph(paragraph) => vec![paragraph.as_ref()],
-                BodyContent::ContentControl(_) => block_paragraphs(std::slice::from_ref(content)),
+                BodyContent::Paragraph(paragraph) => vec![(
+                    paragraph.as_ref(),
+                    self.document.body.accepted_paragraph_joins_next(index),
+                )],
+                BodyContent::ContentControl(control) => {
+                    let mut found = Vec::new();
+                    joining_control_paragraphs(control, &mut found);
+                    found
+                }
                 BodyContent::Table(_) | BodyContent::RawXml(_) => continue,
             };
             let in_control = matches!(content, BodyContent::ContentControl(_));
-            for paragraph in paragraphs {
+            for (paragraph, joins_next) in paragraphs {
+                // Accepting a deleted mark joins the paragraph to the next
+                // one, whose entry its text opens, as in the TOC.
+                if joins_next {
+                    joined.push_str(&paragraph.accepted_text());
+                    continue;
+                }
+                let prefix = std::mem::take(&mut joined);
                 let in_control =
                     in_control.then(|| super::nested_element_routes::address(paragraph));
                 if let Some(level) = self.detect_heading_level_for_toc(paragraph) {
@@ -217,7 +232,7 @@ impl Document {
                                 .properties
                                 .as_ref()
                                 .and_then(|properties| properties.style_id.clone()),
-                            text: paragraph.accepted_text(),
+                            text: prefix + &paragraph.accepted_text(),
                             page: None,
                             displayed_page: None,
                         },
@@ -447,5 +462,19 @@ impl Document {
             }
         }
         Ok(entries.into_iter().map(|(entry, _)| entry).collect())
+    }
+}
+
+/// The paragraphs a block content control wraps, nested controls included,
+/// each with whether accepting joins it to the next one.
+fn joining_control_paragraphs<'a>(control: &'a CT_Sdt, found: &mut Vec<(&'a CT_P, bool)>) {
+    for (index, item) in control.content.iter().enumerate() {
+        match item {
+            SdtContent::Paragraph(paragraph) => {
+                found.push((paragraph, control.accepted_paragraph_joins_next(index)));
+            }
+            SdtContent::ContentControl(nested) => joining_control_paragraphs(nested, found),
+            _ => {}
+        }
     }
 }
