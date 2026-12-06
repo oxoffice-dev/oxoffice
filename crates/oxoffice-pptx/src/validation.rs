@@ -209,7 +209,13 @@ const STORED_TABLE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006
 /// existing live-model issues are appended after the stored ones.
 pub fn validate_presentation_file<P: AsRef<Path>>(path: P) -> Result<Vec<ValidationIssue>> {
     let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
-    let package = match OpcPackage::from_reader(Cursor::new(&bytes)) {
+    validate_presentation_bytes(&bytes)
+}
+
+/// The check of [`validate_presentation_file`] on the bytes of a package: one
+/// code path behind `oxoffice pptx validate` and [`Presentation::validate_saved`].
+fn validate_presentation_bytes(bytes: &[u8]) -> Result<Vec<ValidationIssue>> {
+    let package = match OpcPackage::from_reader(Cursor::new(bytes)) {
         Ok(package) => package,
         Err(OpcError::InvalidXmlCharacter {
             part,
@@ -228,7 +234,7 @@ pub fn validate_presentation_file<P: AsRef<Path>>(path: P) -> Result<Vec<Validat
         }
         Err(error) => return Err(error.into()),
     };
-    let mut issues = stored_package_issues(&bytes, &package);
+    let mut issues = stored_package_issues(bytes, &package);
     match Presentation::from_read_package(package) {
         Ok(presentation) => {
             for issue in presentation.validate() {
@@ -1076,7 +1082,24 @@ fn stored_content_type_issues(package: &OpcPackage) -> Vec<ValidationIssue> {
 }
 
 impl Presentation {
-    /// Returns every detected package and PresentationML invariant violation.
+    /// Validates the package this presentation saves as, the check
+    /// `oxoffice pptx validate` runs on a file: the stored XML of every part
+    /// first, then the invariants of [`Presentation::validate`]. A
+    /// presentation that cannot be saved reports the invariants alone.
+    pub fn validate_saved(&self) -> Vec<ValidationIssue> {
+        match self
+            .to_bytes()
+            .map_err(|_| ())
+            .and_then(|bytes| validate_presentation_bytes(&bytes).map_err(|_| ()))
+        {
+            Ok(issues) => issues,
+            Err(()) => self.validate(),
+        }
+    }
+
+    /// Returns every detected package and PresentationML invariant violation
+    /// of the model as held in memory; it does not read the stored XML (see
+    /// [`Presentation::validate_saved`]).
     pub fn validate(&self) -> Vec<ValidationIssue> {
         let mut duplicate_shape_ids = Vec::new();
         let mut out_of_range_slide_ids = Vec::new();

@@ -455,26 +455,32 @@ enum Command {
     },
     /// Apply slide-owned footer fields to the presentation
     ///
-    /// Nothing is shown unless a flag asks for it.
+    /// The defaults are those of the Python call: the slide number is shown
+    /// and the slides on a title layout are left without any field; with
+    /// no `--footer` there is no footer and with no `--date` no date.
+    /// `--slide-number=false` and `--skip-title=false` turn the first two off.
     ///
     /// Python: `Presentation.set_header_footer`.
     Footer {
         file: PathBuf,
-        /// Show the slide number
-        #[arg(long)]
+        /// Show the slide number (default true; `--slide-number=false` for none)
+        #[arg(long, num_args = 0..=1, require_equals = true, default_value_t = true, default_missing_value = "true")]
         slide_number: bool,
-        /// Footer text
+        /// The footer text (default: no footer)
         #[arg(long)]
         footer: Option<String>,
-        /// off, auto for an uncached automatic field, or fixed text
+        /// off (default), auto for an uncached automatic field, or fixed text
         #[arg(long, default_value = "off")]
         date: String,
+        /// The field type of an automatic date
         #[arg(long, default_value = "datetime1")]
         date_format: String,
         /// Explicit automatic date cache, without consulting the clock
         #[arg(long)]
         date_cache: Option<String>,
-        #[arg(long)]
+        /// Leave the slides on a title layout without any field (default true;
+        /// `--skip-title=false` gives them the fields too)
+        #[arg(long, num_args = 0..=1, require_equals = true, default_value_t = true, default_missing_value = "true")]
         skip_title: bool,
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
@@ -554,6 +560,11 @@ enum SlideCommand {
         /// One-based insertion position, append when absent
         #[arg(long)]
         at: Option<usize>,
+        /// Destination layout for every imported slide: its name, or its
+        /// one-based number in master order; default the layout of the
+        /// destination named like the slide's source layout
+        #[arg(long, conflicts_with = "keep_source_formatting")]
+        layout: Option<String>,
         /// Keep each slide's source layout, master and theme; speaker notes
         /// keep their look, except script fonts left automatic by the source
         #[arg(long)]
@@ -1196,6 +1207,7 @@ pub fn run(cli: Cli) {
                 source,
                 slides,
                 at,
+                layout,
                 keep_source_formatting,
                 output,
                 json,
@@ -1204,6 +1216,7 @@ pub fn run(cli: Cli) {
                 &source,
                 slides.as_deref(),
                 at,
+                layout.as_deref(),
                 keep_source_formatting,
                 &output,
                 json,

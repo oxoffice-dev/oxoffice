@@ -1382,11 +1382,12 @@ impl PyPresentation {
         PyTuple::new(py, items.iter().map(PyCompatibilityItem::from))
     }
 
-    /// Returns every package and PresentationML invariant violation.
+    /// Returns every package and PresentationML invariant violation of the package ``save`` would write, the check
+    /// ``oxoffice pptx validate`` runs on a file: the same issues for the same deck.
     ///
     /// The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to.
     fn validate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let issues = py.detach(|| self.inner.validate());
+        let issues = py.detach(|| self.inner.validate_saved());
         PyTuple::new(py, issues.iter().map(PyValidationIssue::from))
     }
 

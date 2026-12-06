@@ -2174,6 +2174,7 @@ pub fn slide_import(
     source: &Path,
     slides: Option<&str>,
     at: Option<usize>,
+    layout: Option<&str>,
     keep_source_formatting: bool,
     output: &Path,
     as_json: bool,
@@ -2210,7 +2211,11 @@ pub fn slide_import(
     let insert_index = at
         .map(|at| at.checked_sub(1).ok_or("insertion position is one-based"))
         .transpose()?;
+    let layout_index = layout
+        .map(|layout| resolve_layout(&presentation, layout))
+        .transpose()?;
     let options = oxoffice_pptx::ImportSlideOptions {
+        layout_index,
         insert_index,
         keep_source_formatting,
         ..Default::default()
