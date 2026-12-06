@@ -84,7 +84,10 @@ class Workbook:
 
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Workbook:
-        """Opens the password-protected workbook at ``path``."""
+        """Opens the password-protected workbook at ``path``.
+
+        A wrong password raises ``PackageError`` (``invalid password``).
+        """
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Workbook:
@@ -197,14 +200,18 @@ class Workbook:
     @property
     def recalculation_needed(self) -> bool:
         """Whether the cached values of formulas may be out of date: the file asks for a recalculation on open,
-        or an edit since the workbook was opened changed a workbook that holds a formula.
+        or an edit is waiting for one because ``calculation`` is ``"manual"``.
+
+        After an edit in ``"automatic"`` mode it is false again. A saved file that holds a formula whose function
+        is not computed (see ``recalculate().skipped``) asks for a calculation when it is opened again.
         """
 
     @property
     def calculation(self) -> Literal["automatic", "manual"]:
         """When the formulas are calculated: after each edit call (``"automatic"``) or when ``recalculate()`` is called.
 
-        Setting ``"automatic"`` calculates what manual edits changed.
+        A new workbook is ``"automatic"``, an opened one keeps the mode its file has. Setting ``"automatic"``
+        calculates what manual edits changed.
         """
 
     @calculation.setter
@@ -229,6 +236,10 @@ class Workbook:
         that follow the system, and the month and day names of a date code that names no language. Format codes keep
         their en-US form; ``cell.text``, ``to_csv`` and ``to_markdown`` stay en-US. Any other tag raises ``ValueError``
         naming the supported ones. Every render method takes it.
+
+        A workbook that asks for a calculation, or whose formulas hold no cached value, is calculated on a copy
+        first: the workbook itself is not changed. ``date`` is also what ``TODAY`` and ``NOW`` read in that
+        calculation. The sheets' page setup applies: its scale or fit to pages decides how many pages there are.
         """
 
     def to_pdf_with_diagnostics(self, *, sheets: Sequence[str | int] | None = None, fonts: Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: Sequence[_Path] | None = None, bundled_fonts_only: bool = False, system_fonts: bool = False, date: str | None = None, locale: str | None = None) -> tuple[bytes, tuple[str, ...]]:
@@ -273,6 +284,9 @@ class Workbook:
         value of every formula, so that LibreOffice, which does not calculate
         on open by default, computes them (a function it lacks then shows an
         error); Excel and Google Sheets calculate an edited workbook anyway.
+
+        The file is never protected, even for a workbook opened with a password: ``save_encrypted`` writes a
+        protected one.
         """
 
     def to_bytes(self, *, drop_cached_values: bool = False) -> bytes:
@@ -419,8 +433,9 @@ class Worksheet:
         self, column: str | tuple[str, str], criterion: Criterion, *, table: str | None = None
     ) -> FilterOutcome:
         """Filters ``column`` (``"C"``, or ``("header", "Amount")``) and hides the body rows that do not pass every
-        criterion; a row a collapsed group keeps hidden stays hidden. A formula in the column whose value is not
-        current, or a column that holds a filter of another kind, raises ``XlsxError``, naming it.
+        criterion; a row a collapsed group keeps hidden stays hidden. Values not known to be current are calculated
+        first; a formula in the column that cannot be (a function not computed yet, ``calculation`` ``"manual"``), or
+        a column that holds a filter of another kind, raises ``XlsxError``, naming it.
         """
 
     def clear_filter(self, column: str | tuple[str, str] | None = None, *, table: str | None = None) -> FilterOutcome:
@@ -450,7 +465,9 @@ class Worksheet:
         puts lower case first at equal letters. The cells of a row move with their formulas written as if copied,
         their styles, notes and links; a row keeps its height and visibility; rows a filter hides do not move. A key
         outside the block or twice, a merge, an array formula or a pivot table in the block, a range that cuts a table
-        and a key formula whose value is not current raise ``XlsxError``, and nothing changes.
+        and a key formula whose value is not current raise ``XlsxError``, and nothing changes. Values not known to
+        be current are calculated first; only a formula that cannot be (a function not computed yet, ``calculation``
+        ``"manual"``) is refused.
         """
 
     def merge(self, range: str, *, across: bool = False) -> list[str]:
@@ -514,6 +531,11 @@ class Worksheet:
 
         `min` and `max` clamp, `rows` (such as "2:100") limits the cells read. A font that is
         not measured gives a UserWarning: its widths are an estimate.
+
+        The text is measured with the fonts of the render: the displayed text of each cached value (number format,
+        rich runs, bold, italic, indent, rotation, the room of a filter button), the longest line of a wrapped one.
+        Empty cells, hidden rows and cells of a merge across columns are not measured; a column with nothing to
+        measure, or hidden, stays as it is.
         """
 
     def autofit_rows(self, rows: str) -> dict[int, float]:
@@ -591,7 +613,7 @@ class Worksheet:
         """Sets the paper, orientation, scale, pages the sheet is fitted to, or headers and footers; ``None`` leaves a part as it is.
 
         ``paper_size`` is the paper's id, 1 to 118 (``1`` Letter, ``5`` Legal, ``8`` A3, ``9`` A4, ``11`` A5).
-        ``scale`` is a percent from 10 to 400 and turns off fit to pages. ``fit_to_width`` and ``fit_to_height``
+        ``orientation`` is ``"portrait"``, ``"landscape"`` or ``"default"`` (the printer's). ``scale`` is a percent from 10 to 400 and turns off fit to pages. ``fit_to_width`` and ``fit_to_height``
         are the pages across and down (0 for as many as it takes) and turn fit to pages on; a side not given stays
         as the sheet has it, 1 when it says nothing, so ``fit_to_width=1, fit_to_height=0`` is one page wide and as
         many tall as it takes. A sheet is scaled or fitted, not both (``ValueError``).
@@ -601,7 +623,9 @@ class Worksheet:
         ``&T`` the time, ``&F`` the file, ``&A`` the sheet, ``&&`` an ampersand. ``""`` removes one; more than
         255 characters (the codes counted) raises ``ValueError``. The even and the first strings print only with
         ``different_odd_even`` and ``different_first``; ``scale_with_doc`` and ``align_with_margins`` are on by
-        default. Margins, breaks and the printer settings are not changed; read it all back with ``page_setup``.
+        default. Margins, breaks, centring on the page, printed headings and printed grid lines (``page_setup.grid_lines``;
+        ``show_gridlines`` is the screen) and the printer settings are not changed; read it all back with
+        ``page_setup``.
         """
 
     def set_print_area(self, ranges: str | Sequence[str] | None) -> None:
@@ -666,8 +690,11 @@ class Worksheet:
         ``spill=True`` on a formula that gives no size and is not calculated is stored on its cell alone, which
         Google Sheets shows as one value: it raises an ``XlsxWarning`` naming the cell, to be written with
         ``spill="J2:J5"``. A formula Excel would repair
-        (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Written without a cached value, the workbook
-        is calculated on open.
+        (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Only the syntax and the number of arguments are
+        checked, not the names of functions or sheets. Written
+        without a cached value, the workbook is calculated on open. A formula whose function is not computed leaves
+        the cell ``None``, or at the value it held, until Excel calculates (``Workbook.recalculate().skipped`` lists
+        it).
         """
 
     def write(self, cell: _CellAddress, rows: Sequence[Sequence[_Input]]) -> None:
@@ -780,7 +807,8 @@ class Worksheet:
     def import_csv(
         self, source: str | bytes | os.PathLike[str], *, at: _CellAddress = "A1", infer: bool = True
     ) -> None:
-        """Writes a CSV from the cell ``at``: ``source`` is its text, its UTF-8 bytes or the path of its file.
+        """Writes a CSV from the cell ``at``: ``source`` is a ``str`` (the CSV text itself), ``bytes`` (its UTF-8) or a
+        ``pathlib.Path`` (the file that holds it).
 
         The rectangle it covers is written, an empty field clearing its cell. With ``infer``, a field is a number
         (no leading zero, at most 15 significant digits), ``TRUE`` / ``FALSE``, a date ``YYYY-MM-DD`` with a time
@@ -831,7 +859,10 @@ class Worksheet:
 
     @property
     def tables(self) -> list[Table]:
-        """The tables of the sheet."""
+        """The tables of the sheet.
+
+        The list is read at each access: read it again after an edit.
+        """
 
     def add_table(
         self,
@@ -955,7 +986,10 @@ class Worksheet:
 
     @property
     def validations(self) -> list[Validation]:
-        """The data validation rules of the sheet."""
+        """The data validation rules of the sheet.
+
+        The list is read at each access: read it again after an edit.
+        """
 
     def set_validation(
         self,
@@ -1023,6 +1057,8 @@ class Worksheet:
     def conditional_formats(self) -> list[ConditionalFormat]:
         """The conditional formats of the sheet, one per rule; a kind this library does not write reads as
         ``other:<type>``.
+
+        The list is read at each access: read it again after an edit.
         """
 
     def add_conditional_format(
@@ -1204,6 +1240,9 @@ class Cell:
     def stale(self) -> bool:
         """Whether the cached value of the formula, or of the array formula whose range holds the cell, may be out
         of date.
+
+        It is true for a formula that is not computed yet (``Workbook.recalculate().skipped`` lists them) and while
+        an edit awaits a calculation (``calculation`` ``"manual"``).
         """
 
     @property
@@ -1731,7 +1770,10 @@ class SheetFormat:
         """In characters, read as ``ColumnDimension.width`` is (a Mac default of 8.83203125 reads 8.14)."""
     @property
     def stored_default_column_width(self) -> float | None:
-        """``defaultColWidth`` as the file writes it, in 256ths of a digit; ``None`` when the sheet writes none."""
+        """``defaultColWidth`` as the file writes it, in 256ths of a digit; ``None`` when the sheet writes none.
+        Compare or copy this one between sheets: ``default_column_width`` is read through the digit of the Normal
+        font, so the same file gives another number.
+        """
     @property
     def default_row_height(self) -> float:
         """In points."""
@@ -2036,7 +2078,9 @@ class Validation:
         """The kind of rule: ``"any"``, ``"whole"``, ``"decimal"``, ``"list"``, ``"date"``, ``"time"``, ``"textLength"`` or ``"custom"``."""
     @property
     def operator(self) -> str:
-        """The comparison (``"between"``, ``"greaterThan"``...) for the kinds that compare."""
+        """The comparison (``"between"``, ``"greaterThan"``...) for the kinds that compare; ``"between"`` when the file
+        names none, as Excel reads it.
+        """
     @property
     def value(self) -> str:
         """The first bound, the list (``"a,b,c"``) or a formula after ``=``."""
