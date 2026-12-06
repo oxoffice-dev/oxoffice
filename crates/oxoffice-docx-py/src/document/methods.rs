@@ -206,7 +206,9 @@ impl PyDocument {
     /// Parse ``html`` and insert the resulting blocks right after the body paragraph ``after``
     /// (``doc.paragraphs[-1]`` for the end); it returns a tuple of ``HtmlDiagnostic`` for what the importer dropped
     /// or did not understand (empty when nothing was). ``images`` is a list of ``(source, bytes, filename)`` that
-    /// ``<img src>`` values are matched against. ``ValueError`` when ``after`` is not a live paragraph of this
+    /// ``<img src>`` values are matched against; a picture wider than the room it is in (the text column of the
+    /// section, or the table cell, less the paragraph's indents) is scaled down to it, keeping its aspect ratio, and
+    /// one taller than the text height too; none is scaled up. ``ValueError`` when ``after`` is not a live paragraph of this
     /// document; under a tracked changes session the inserted content is a tracked insertion.
     #[pyo3(signature = (html, *, after, images=Vec::new()))]
     fn insert_html<'py>(

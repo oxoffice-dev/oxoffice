@@ -2599,7 +2599,9 @@ class Document:
         """Parse ``html`` and insert the resulting blocks right after the body paragraph ``after``
         (``doc.paragraphs[-1]`` for the end); it returns a tuple of ``HtmlDiagnostic`` for what the importer dropped
         or did not understand (empty when nothing was). ``images`` is a list of ``(source, bytes, filename)`` that
-        ``<img src>`` values are matched against. ``ValueError`` when ``after`` is not a live paragraph of this
+        ``<img src>`` values are matched against; a picture wider than the room it is in (the text column of the
+        section, or the table cell, less the paragraph's indents) is scaled down to it, keeping its aspect ratio, and
+        one taller than the text height too; none is scaled up. ``ValueError`` when ``after`` is not a live paragraph of this
         document; under a tracked changes session the inserted content is a tracked insertion.
         """
     def save(self, path: _Path | _BinaryIO, *, overwrite_source: bool = False) -> None:
@@ -5413,7 +5415,9 @@ class FragmentConflictPolicy:
         an id the destination lacks (Word's localized Policepardfaut) takes the destination's default. A default
         paragraph style does when it is that default under another id; a different one is imported under its own id,
         no longer a default: the styles based on it and the text that names it keep its look, text that names no style
-        takes the destination's default paragraph style.
+        takes the destination's default paragraph style and keeps the source's default font (every script) and size,
+        written on its runs where the destination's differ; a theme font is written as the font the source's theme
+        names.
         """
     @staticmethod
     def rename_all() -> FragmentConflictPolicy:
