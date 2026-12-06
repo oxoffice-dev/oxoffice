@@ -140,8 +140,7 @@ impl PySectionHandle {
 
 #[pymethods]
 impl PySectionHandle {
-    /// This section itself, for python-docx code that reads ``.element``. It is not an XML element: read and write
-    /// the XML with ``xml`` and ``replace_xml``.
+    /// This section itself, for python-docx code that reads ``.element``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()

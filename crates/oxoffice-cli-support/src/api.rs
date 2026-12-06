@@ -231,12 +231,14 @@ pub(crate) fn has(hay: &str, word: &str) -> bool {
 
 /// The rank of an entry for the words, `None` when a word matches nowhere.
 /// The name counts most, then the class, the summary, the rest of the
-/// docstring, and the types of the signature.
+/// docstring, and the types of the signature; the whole docstring counts
+/// last, so a word that only sits past the indexed text still finds its entry.
 fn score(entry: &Entry, words: &[String]) -> Option<(bool, u32)> {
     let name = entry.name.to_lowercase();
     let class = entry.class.to_lowercase();
     let summary = entry.summary.to_lowercase();
     let text = entry.text.to_lowercase();
+    let whole = entry.whole.to_lowercase();
     let types = format!("{} {}", entry.args.as_deref().unwrap_or(""), entry.ret).to_lowercase();
     let mut total = 0;
     let mut all_in_name = true;
@@ -258,6 +260,8 @@ fn score(entry: &Entry, words: &[String]) -> Option<(bool, u32)> {
             10
         } else if has(&types, word) {
             5
+        } else if has(&whole, word) {
+            2
         } else {
             return None;
         };
@@ -399,7 +403,11 @@ impl Search {
     /// hit, or when the query is its qualified name as typed.
     fn is_full(&self, index: usize, doc: bool) -> bool {
         doc || self.entries.len() == 1
-            || self.exact.as_deref() == Some(self.entries[index].qualified().as_str())
+            || self.exact.as_deref().is_some_and(|word| {
+                let qualified = self.entries[index].qualified();
+                // A word with a dot cannot be a plain search word: any case.
+                word == qualified || (word.contains('.') && word.eq_ignore_ascii_case(&qualified))
+            })
     }
 
     /// The text of the default output, or of every hit with `all`.
@@ -477,7 +485,8 @@ mod tests {
         {"k":"property","c":"HeaderFooter","n":"tables","r":"int","d":"The tables of the header."},
         {"k":"method","c":"Document","n":"save","a":"path: str","r":"None","d":"Save it.","e":"doc.save('a.docx')"},
         {"k":"method","c":"Document","n":"save_as","a":"path: str","d":"Save it under a name."},
-        {"k":"method","c":"Document","n":"remove","a":"id: int","d":"Remove a bookmark.","t":"More words.","f":"Remove a bookmark.\n\nMore words.\n\n>>> doc.remove(1)"},
+        {"k":"method","c":"Document","n":"remove","a":"id: int","d":"Remove a bookmark.","t":"More words.","f":"Remove a bookmark.\n\nMore words.\n\nA zebra at the end.\n\n>>> doc.remove(1)"},
+        {"k":"method","c":"Document","n":"rebuild_toc","d":"Table des mati\u00e8res","f":"Table des mati\u00e8res \u2014 \u65e5\u672c\u8a9e\n\nSecond \u00e9l\u00e9ment."},
         {"k":"method","c":"Document","n":"add_bookmark","a":"name: str"}
     ]"#;
 
@@ -538,15 +547,76 @@ mod tests {
 
     #[test]
     fn an_exact_qualified_name_prints_its_whole_docstring_and_the_other_hits_as_lines() {
-        let found = search(INDEX, "docx", &words(&["Document.remove"]));
+        // `save_as` is a second hit: only the exact name prints in full.
+        let found = search(INDEX, "docx", &words(&["Document.save"]));
+        assert!(found.entries.len() > 1);
         let text = found.text(true, false, "--all");
         assert!(
-            text.starts_with(
-                "Document.remove(id: int)\n    Remove a bookmark.\n\n    More words.\n\n    >>> doc.remove(1)\n"
-            ),
+            text.starts_with("Document.save(path: str) -> None\n    Save it.\n"),
             "{text}"
         );
-        assert!(!text.contains(" -- Remove a bookmark."), "{text}");
+        assert!(
+            text.contains("Document.save_as(path: str) -- Save it under a name.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_qualified_name_typed_in_another_case_is_an_exact_name() {
+        let found = search(INDEX, "docx", &words(&["document.SAVE"]));
+        assert!(found.entries.len() > 1);
+        let text = found.text(true, false, "--all");
+        assert!(
+            text.starts_with("Document.save(path: str) -> None\n    Save it.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_word_only_past_the_indexed_text_finds_its_entry_after_the_others() {
+        let found = search(INDEX, "docx", &words(&["zebra"]));
+        let order: Vec<String> = found.entries.iter().map(Entry::qualified).collect();
+        assert_eq!(order, ["Document.remove"]);
+        // A word the indexed text holds still ranks above a whole-docstring match.
+        let found = search(INDEX, "docx", &words(&["words"]));
+        assert_eq!(found.entries[0].qualified(), "Document.remove");
+    }
+
+    #[test]
+    fn a_name_with_no_docstring_prints_its_signature_alone() {
+        let found = search(INDEX, "docx", &words(&["Document.add_bookmark"]));
+        assert_eq!(
+            found.text(true, false, "--all"),
+            "Document.add_bookmark(name: str)\n"
+        );
+    }
+
+    #[test]
+    fn a_multi_byte_docstring_prints_whole_in_the_full_form() {
+        let found = search(INDEX, "docx", &words(&["Document.rebuild_toc"]));
+        let text = found.text(true, false, "--all");
+        assert!(
+            text.contains("    Table des mati\u{e8}res \u{2014} \u{65e5}\u{672c}\u{8a9e}\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n\n    Second \u{e9}l\u{e9}ment.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn doc_prints_every_hit_past_the_budget() {
+        let long = "x".repeat(900);
+        let items: Vec<String> = (0..6)
+            .map(|i| format!(r#"{{"k":"method","c":"Document","n":"item{i}","d":"Item {i}.","f":"Item {i}.\n\n{long}"}}"#))
+            .collect();
+        let index = format!("[{}]", items.join(","));
+        let found = search(&index, "docx", &words(&["item"]));
+        let full = found.text(true, true, "--all");
+        assert_eq!(found.entries.len(), 6);
+        assert_eq!(full.matches(&long).count(), 6);
+        assert!(found.text(false, true, "--all").matches(&long).count() == found.shown);
     }
 
     #[test]

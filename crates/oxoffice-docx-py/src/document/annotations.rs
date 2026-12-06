@@ -185,7 +185,8 @@ pub struct PyField {
     /// a comment moved onto the anchor wraps the owner), and the two ends are in different paragraphs for a field that
     /// spans paragraphs. ``anchor.start.item`` leads to the paragraph.
     pub anchor: PyStoryRunRange,
-    /// ``True`` when the field begins and ends in different paragraphs, as a table of contents or an ``IF`` over two paragraphs does.
+    /// ``True`` when the field begins and ends in different paragraphs, as a table of contents or an ``IF`` over two
+    /// paragraphs does.
     pub spans_paragraphs: bool,
     /// The producer's update marker (``w:dirty``) when the file writes one, else ``None``.
     pub dirty: Option<bool>,

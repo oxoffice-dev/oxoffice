@@ -789,8 +789,7 @@ impl PyTable {
 
 #[pymethods]
 impl PyTable {
-    /// This table itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
-    /// XML with ``xml`` and ``replace_xml``.
+    /// This table itself, for python-docx code that reads ``.element``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()
@@ -2640,8 +2639,7 @@ impl PyCell {
 
 #[pymethods]
 impl PyCell {
-    /// This cell itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
-    /// XML with ``xml`` and ``replace_xml``.
+    /// This cell itself, for python-docx code that reads ``.element``.
     #[getter]
     fn element<'py>(slf: &Bound<'py, Self>) -> Bound<'py, Self> {
         slf.clone()

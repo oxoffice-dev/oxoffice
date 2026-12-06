@@ -750,8 +750,7 @@ impl PyDocument {
     }
 
     /// Report the issues of the form's fields. With the fallback, a date control in another language is read as
-    /// fill_form writes it: its shown date must be the one the fallback's names give. For ``date_names_fallback`` see
-    /// set_content_control_value_by_tag.
+    /// fill_form writes it: its shown date must be the one the fallback's names give.
     ///
     /// A form is the body content controls (by tag) and the legacy form fields of every story, checked against the
     /// ``FormFieldRule`` list passed each call: the file stores no rules. Nothing changes. Each
@@ -778,7 +777,7 @@ impl PyDocument {
         PyTuple::new(py, issues)
     }
 
-    /// Write the assignments' values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+    /// Write the assignments' values.
     ///
     /// Each ``FormFieldAssignment`` names a target that a rule names and a ``FormFieldValue``: ``text`` for a text
     /// field, a date control or a combo box or drop-down control (one of its items, by value or display text),
@@ -821,7 +820,7 @@ impl PyDocument {
         Ok(result)
     }
 
-    /// Write the rules' reset values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+    /// Write the rules' reset values.
     ///
     /// Each rule's ``FormResetValue`` is a ``value`` or, for content controls only, a ``placeholder`` text. It
     /// returns, for each rule, the number of fields reached, does not check ``required`` and is all or nothing.
@@ -858,8 +857,7 @@ impl PyDocument {
         Ok(result)
     }
 
-    /// Protect the document for forms when validate_form reports no issue, read with the same fallback. For
-    /// ``date_names_fallback`` see set_content_control_value_by_tag.
+    /// Protect the document for forms when validate_form reports no issue, read with the same fallback.
     ///
     /// ``protection`` must be a ``DocumentProtection`` of mode ``"forms"`` (``DocxError`` for another mode), and an
     /// invalid form is refused with nothing changed.
@@ -997,7 +995,7 @@ impl PyDocument {
         Ok(id)
     }
 
-    /// Set values by tag, then by alias. For ``date_names_fallback`` see set_content_control_value_by_tag.
+    /// Set values by tag, then by alias.
     #[pyo3(signature = (values, *, date_names_fallback=None))]
     fn bind_content_controls(
         &mut self,
@@ -1365,8 +1363,7 @@ impl PyDocument {
             .map_err(|error| docx_to_pyerr(py, error))?;
         self.set_control_value(py, tag, value, true, &value_options(date_names_fallback))
     }
-    /// Set the values of distinct tags, all or none. For ``date_names_fallback`` see
-    /// set_content_control_value_by_tag.
+    /// Set the values of distinct tags, all or none.
     #[pyo3(signature = (pairs, *, date_names_fallback=None))]
     fn fill_content_control_tags<'py>(
         &mut self,
@@ -1795,8 +1792,7 @@ impl PyDocument {
         )
     }
 
-    /// Set the value of the controls with ``alias``. For ``date_names_fallback`` see
-    /// set_content_control_value_by_tag.
+    /// Set the value of the controls with ``alias``.
     #[pyo3(signature = (alias, value, *, date_names_fallback=None))]
     fn set_content_control_value_by_alias(
         &mut self,
@@ -3525,8 +3521,8 @@ impl PyDocument {
     /// color)``: a border style name (``none``, ``single``, ``thick``, ``double``, ``dotted``, ``dashed``,
     /// ``dotDash`` or ``wave``), the width in eighths of a point, and an ``RGBColor``. ``tab_stops`` is a list of
     /// ``(position, alignment, leader)``: a length, a ``WD_TAB_ALIGNMENT`` member and a ``WD_TAB_LEADER`` member or
-    /// ``None``. The paragraph keywords (spacing, indents, alignment, line spacing, keep and page-break flags, borders, shading,
-    /// tab stops) raise ``ValueError`` on a character style.
+    /// ``None``. The paragraph keywords (spacing, indents, alignment, line spacing, keep and page-break flags, borders,
+    /// shading, tab stops) raise ``ValueError`` on a character style.
     #[pyo3(signature = (
         name,
         style_type = "paragraph",
@@ -3724,7 +3720,8 @@ impl PyDocument {
     ///
     /// ``borders`` and ``tab_stops`` take the forms of ``add_style``. ``borders`` sets the edges it names and leaves
     /// the others; an empty mapping removes all of them. ``tab_stops`` replaces the whole set; an empty list removes
-    /// it. ``KeyError`` when the style does not exist.
+    /// it. ``KeyError`` when the style does not exist. ``font_name`` clears the theme font attributes it replaces,
+    /// and ``color`` the theme colour attributes.
     #[pyo3(signature = (
         style,
         *,
@@ -4118,13 +4115,15 @@ impl PyDocument {
     }
 
     /// Remove the footnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
-    /// mark in the text. ``DocxError`` when no footnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+    /// mark in the text. ``DocxError`` when no footnote has that id or under a tracked changes session, ``TypeError`` when
+    /// ``id`` is not an int.
     fn remove_footnote(&mut self, py: Python<'_>, id: &Bound<'_, PyAny>) -> PyResult<()> {
         self.remove_note_by_id(py, id, false)
     }
 
     /// Remove the endnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
-    /// mark in the text. ``DocxError`` when no endnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+    /// mark in the text. ``DocxError`` when no endnote has that id or under a tracked changes session, ``TypeError`` when
+    /// ``id`` is not an int.
     fn remove_endnote(&mut self, py: Python<'_>, id: &Bound<'_, PyAny>) -> PyResult<()> {
         self.remove_note_by_id(py, id, true)
     }
@@ -6049,7 +6048,8 @@ impl PyDocument {
     /// Apply (old, new) or (old, new, expected) pairs in order, one after another, all or nothing: a later pair sees
     /// what an earlier one wrote, unlike the Rust ``Document::replace_all`` over a map, whose pairs apply together.
     /// Returns the count of each pair as a tuple, ``(2, 1)`` for two pairs. Raises UnreachedTextError when a pair's text
-    /// is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one pass that reads and writes the
+    /// is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one
+    /// pass that reads and writes the
     /// document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
     /// searches.
     #[pyo3(signature = (pairs, *, allow_unreached = false))]

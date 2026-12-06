@@ -477,7 +477,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.paragraphs)
     }
-    /// Stored count of slides, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word file.
+    /// Stored count of slides, or ``None``. Read-only; it belongs to presentations.
     #[getter]
     fn slides(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -486,7 +486,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.slides)
     }
-    /// Stored count of notes, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word file.
+    /// Stored count of notes, or ``None``. Read-only.
     #[getter]
     fn notes(&self, py: Python<'_>) -> Option<i32> {
         self.document
@@ -504,8 +504,7 @@ impl PyAppProperties {
             .application_properties()
             .and_then(|p| p.total_time)
     }
-    /// Stored count of hidden slides, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word
-    /// file.
+    /// Stored count of hidden slides, or ``None``. Read-only.
     #[getter]
     fn hidden_slides(&self, py: Python<'_>) -> Option<i32> {
         self.document

@@ -147,3 +147,15 @@ def test_an_exact_name_prints_its_whole_docstring_and_a_search_prints_lines():
     lines = docx.api("pop content")
     assert not lines[0].full and "Under a tracked changes session" not in str(lines)
     assert lines[0].doc.startswith("Remove the block")
+
+
+@pytest.mark.parametrize("name", ["Document.pop_content", "Document.add_bookmark", "Paragraph"])
+def test_full_and_doc_of_an_entry_are_what_the_command_prints_in_json(name):
+    entry = docx.api(name)[0]
+    record = json.loads(cli("docx", "api", name, "--json"))["entries"][0]
+    assert entry.full is True and record["full"] is True
+    assert entry.doc == record["doc"]
+    if name == "Document.add_bookmark":
+        assert entry.doc == ""
+    else:
+        assert entry.doc

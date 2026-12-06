@@ -621,7 +621,9 @@ class Field:
         """
     @property
     def spans_paragraphs(self) -> bool:
-        """``True`` when the field begins and ends in different paragraphs, as a table of contents or an ``IF`` over two paragraphs does."""
+        """``True`` when the field begins and ends in different paragraphs, as a table of contents or an ``IF`` over two
+        paragraphs does.
+        """
     @property
     def dirty(self) -> bool | None:
         """The producer's update marker (``w:dirty``) when the file writes one, else ``None``."""
@@ -1303,8 +1305,7 @@ class SectionHandle:
 
     @property
     def element(self) -> SectionHandle:
-        """This section itself, for python-docx code that reads ``.element``. It is not an XML element: read and write
-        the XML with ``xml`` and ``replace_xml``.
+        """This section itself, for python-docx code that reads ``.element``.
         """
     @property
     def xml(self) -> str:
@@ -2935,8 +2936,8 @@ class Document:
         color)``: a border style name (``none``, ``single``, ``thick``, ``double``, ``dotted``, ``dashed``,
         ``dotDash`` or ``wave``), the width in eighths of a point, and an ``RGBColor``. ``tab_stops`` is a list of
         ``(position, alignment, leader)``: a length, a ``WD_TAB_ALIGNMENT`` member and a ``WD_TAB_LEADER`` member or
-        ``None``. The paragraph keywords (spacing, indents, alignment, line spacing, keep and page-break flags, borders, shading,
-        tab stops) raise ``ValueError`` on a character style.
+        ``None``. The paragraph keywords (spacing, indents, alignment, line spacing, keep and page-break flags, borders,
+        shading, tab stops) raise ``ValueError`` on a character style.
         """
     def set_style(
         self,
@@ -2973,7 +2974,8 @@ class Document:
 
         ``borders`` and ``tab_stops`` take the forms of ``add_style``. ``borders`` sets the edges it names and leaves
         the others; an empty mapping removes all of them. ``tab_stops`` replaces the whole set; an empty list removes
-        it. ``KeyError`` when the style does not exist.
+        it. ``KeyError`` when the style does not exist. ``font_name`` clears the theme font attributes it replaces,
+        and ``color`` the theme colour attributes.
         """
     def remove_style(self, style: str) -> bool:
         """Remove the style ``style`` (a name or an id) and return ``True``; ``False`` when no such style is defined.
@@ -3049,11 +3051,13 @@ class Document:
         """
     def remove_footnote(self, id: int) -> None:
         """Remove the footnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
-        mark in the text. ``DocxError`` when no footnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+        mark in the text. ``DocxError`` when no footnote has that id or under a tracked changes session, ``TypeError`` when
+        ``id`` is not an int.
         """
     def remove_endnote(self, id: int) -> None:
         """Remove the endnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
-        mark in the text. ``DocxError`` when no endnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+        mark in the text. ``DocxError`` when no endnote has that id or under a tracked changes session, ``TypeError`` when
+        ``id`` is not an int.
         """
     @property
     def charts(self) -> tuple[Chart, ...]:
@@ -3168,8 +3172,7 @@ class Document:
         """
     def validate_form(self, rules: _Sequence[FormFieldRule], *, date_names_fallback: str | None = None) -> tuple[FormValidationIssue, ...]:
         """Report the issues of the form's fields. With the fallback, a date control in another language is read as
-        fill_form writes it: its shown date must be the one the fallback's names give. For ``date_names_fallback`` see
-        set_content_control_value_by_tag.
+        fill_form writes it: its shown date must be the one the fallback's names give.
 
         A form is the body content controls (by tag) and the legacy form fields of every story, checked against the
         ``FormFieldRule`` list passed each call: the file stores no rules. Nothing changes. Each
@@ -3178,7 +3181,7 @@ class Document:
         The whole document is read on each call, so pass every rule in one call.
         """
     def fill_form(self, rules: _Sequence[FormFieldRule], assignments: _Sequence[FormFieldAssignment], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
-        """Write the assignments' values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+        """Write the assignments' values.
 
         Each ``FormFieldAssignment`` names a target that a rule names and a ``FormFieldValue``: ``text`` for a text
         field, a date control or a combo box or drop-down control (one of its items, by value or display text),
@@ -3188,14 +3191,13 @@ class Document:
         nothing.
         """
     def reset_form(self, rules: _Sequence[FormFieldRule], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
-        """Write the rules' reset values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+        """Write the rules' reset values.
 
         Each rule's ``FormResetValue`` is a ``value`` or, for content controls only, a ``placeholder`` text. It
         returns, for each rule, the number of fields reached, does not check ``required`` and is all or nothing.
         """
     def protect_form(self, rules: _Sequence[FormFieldRule], protection: DocumentProtection, *, date_names_fallback: str | None = None) -> None:
-        """Protect the document for forms when validate_form reports no issue, read with the same fallback. For
-        ``date_names_fallback`` see set_content_control_value_by_tag.
+        """Protect the document for forms when validate_form reports no issue, read with the same fallback.
 
         ``protection`` must be a ``DocumentProtection`` of mode ``"forms"`` (``DocxError`` for another mode), and an
         invalid form is refused with nothing changed.
@@ -3218,7 +3220,7 @@ class Document:
         ``group`` is required (``DocxError`` otherwise), and the call retires the story item handles.
         """
     def bind_content_controls(self, values: dict[str, str], *, date_names_fallback: str | None = None) -> int:
-        """Set values by tag, then by alias. For ``date_names_fallback`` see set_content_control_value_by_tag."""
+        """Set values by tag, then by alias."""
     def legacy_form_fields(self) -> tuple[LegacyFormField, ...]:
         """A method, not a property: returns a tuple of the document's legacy form fields (Word's ``FORMTEXT``,
         ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in every story) as ``LegacyFormField`` (``name``, ``type``,
@@ -3332,8 +3334,7 @@ class Document:
         ``bind_content_controls``, ``fill_form``, ``reset_form``, ``validate_form`` and ``protect_form``.
         """
     def set_content_control_value_by_alias(self, alias: str, value: str, *, date_names_fallback: str | None = None) -> int:
-        """Set the value of the controls with ``alias``. For ``date_names_fallback`` see
-        set_content_control_value_by_tag.
+        """Set the value of the controls with ``alias``.
         """
     @property
     def custom_properties(self) -> CustomProperties:
@@ -3506,7 +3507,8 @@ class Document:
         """Apply (old, new) or (old, new, expected) pairs in order, one after another, all or nothing: a later pair sees
         what an earlier one wrote, unlike the Rust ``Document::replace_all`` over a map, whose pairs apply together.
         Returns the count of each pair as a tuple, ``(2, 1)`` for two pairs. Raises UnreachedTextError when a pair's text
-        is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one pass that reads and writes the
+        is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one
+        pass that reads and writes the
         document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
         searches.
         """
@@ -3518,8 +3520,7 @@ class Document:
         for a pattern that does not parse.
         """
     def fill_content_control_tags(self, pairs: list[tuple[str, str]], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
-        """Set the values of distinct tags, all or none. For ``date_names_fallback`` see
-        set_content_control_value_by_tag.
+        """Set the values of distinct tags, all or none.
         """
     def insert_content_control(
         self,
@@ -4121,8 +4122,7 @@ class Run:
     def underline(self, value: bool | _text.WD_UNDERLINE | None) -> None: ...
     @property
     def element(self) -> Run:
-        """This run itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
-        XML with ``xml`` and ``replace_xml``.
+        """This run itself, for python-docx code that reads ``.element``.
         """
     @property
     def xml(self) -> str:
@@ -4556,8 +4556,7 @@ class Table:
         """
     @property
     def element(self) -> Table:
-        """This table itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
-        XML with ``xml`` and ``replace_xml``.
+        """This table itself, for python-docx code that reads ``.element``.
         """
     @property
     def xml(self) -> str:
@@ -4804,8 +4803,7 @@ class Cell:
 
     @property
     def element(self) -> Cell:
-        """This cell itself, for python-docx code that reads ``.element``. It is not an XML element: read and write the
-        XML with ``xml`` and ``replace_xml``.
+        """This cell itself, for python-docx code that reads ``.element``.
         """
     @property
     def xml(self) -> str:
@@ -5327,18 +5325,16 @@ class AppProperties:
         """Paragraph count the writing application stored, or ``None``. Read-only, and not recomputed from the content."""
     @property
     def slides(self) -> int | None:
-        """Stored count of slides, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word file."""
+        """Stored count of slides, or ``None``. Read-only; it belongs to presentations."""
     @property
     def notes(self) -> int | None:
-        """Stored count of notes, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word file."""
+        """Stored count of notes, or ``None``. Read-only."""
     @property
     def total_time(self) -> int | None:
         """Total editing time the writing application stored, or ``None``. Read-only, and not recomputed."""
     @property
     def hidden_slides(self) -> int | None:
-        """Stored count of hidden slides, or ``None``. Read-only; it belongs to presentations and is rarely set in a Word
-        file.
-        """
+        """Stored count of hidden slides, or ``None``. Read-only."""
     @property
     def multimedia_clips(self) -> int | None:
         """Stored count of multimedia clips, or ``None``. Read-only; it belongs to presentations and is rarely set in a
