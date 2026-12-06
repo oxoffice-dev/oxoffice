@@ -320,6 +320,26 @@ impl PyTextFrame {
             .ok_or_else(|| PyValueError::new_err("shape has no text frame"))
     }
 
+    // Writes the font scale (and line spacing reduction) this frame's text needs to fit its shape, measured with the
+    // layout engine; nothing else in the deck changes. A frame in a part other than a slide, layout or master keeps
+    // the flag alone.
+    fn write_fit_scale(&self, py: Python<'_>) -> PyResult<()> {
+        let mut presentation = self.presentation.borrow_mut(py);
+        let current = presentation
+            .current_path(&self.path)
+            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))?;
+        let Ok(owner) = crate::shape::shape_owner(&current) else {
+            return Ok(());
+        };
+        let indices = crate::shape::shape_indices(&current).collect::<Vec<_>>();
+        let cell = cell_coordinates(&current);
+        presentation
+            .inner
+            .refresh_autofit_owner(owner, &indices, cell, &[])
+            .map_err(|error| pptx_to_pyerr(py, error))?;
+        Ok(())
+    }
+
     fn update<T>(
         &self,
         py: Python<'_>,
@@ -663,6 +683,11 @@ impl PyTextFrame {
 
     /// The autofit mode as an ``MSO_AUTO_SIZE`` member (``NONE``, ``SHAPE_TO_FIT_TEXT``, ``TEXT_TO_FIT_SHAPE``), or
     /// ``None`` when the frame sets none. Assign a member or ``None``; another value raises ``ValueError``.
+    /// Assigning ``TEXT_TO_FIT_SHAPE`` also writes the font scale (``a:normAutofit fontScale``, and
+    /// ``lnSpcReduction``) the text needs to fit the shape, measured with the layout engine, and no other frame
+    /// changes. Text that does not fit even at the smallest scale gets that scale, as in PowerPoint, and overflows:
+    /// ``Presentation.fit_report`` shows such a frame. Edit the text afterwards and call
+    /// ``Presentation.refresh_autofit`` to measure again.
     #[getter]
     fn auto_size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let mode = self.read(py, |frame| frame.autofit_mode())?;
@@ -689,7 +714,11 @@ impl PyTextFrame {
                 )),
             })
             .transpose()?;
-        self.update(py, |frame| frame.set_autofit_mode(mode))
+        self.update(py, |frame| frame.set_autofit_mode(mode))?;
+        if mode == Some(AutofitMode::Normal) {
+            self.write_fit_scale(py)?;
+        }
+        Ok(())
     }
 
     /// The left inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,

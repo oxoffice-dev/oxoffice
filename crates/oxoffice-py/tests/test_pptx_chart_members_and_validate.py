@@ -114,3 +114,29 @@ def test_validate_reports_a_fault_of_the_stored_xml_as_the_command_line_does(tmp
     path.write_bytes(broken.getvalue())
     issues = oxpptx.Presentation(path).validate()
     assert issues, "the stored check finds the table grid fault"
+
+
+LONG = ("This sentence is long enough to run well past the edges of a small text box when it is set at the "
+        "default size, so that the text must shrink to fit inside it. ") * 2
+
+
+def test_text_to_fit_shape_writes_the_font_scale_of_that_frame_only():
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    frames = []
+    for _ in range(2):
+        box = slide.shapes.add_textbox(500_000, 500_000, 3_000_000, 900_000)
+        box.text_frame.text = LONG
+        frames.append(box.text_frame)
+    frames[0].auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    frames[1].auto_size = MSO_AUTO_SIZE.NONE
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "deck.pptx"
+        prs.save(path)
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read("ppt/slides/slide1.xml").decode()
+    assert xml.count("fontScale=") == 1
+    scale = int(xml.split('fontScale="')[1].split('"')[0])
+    assert 25_000 <= scale < 100_000

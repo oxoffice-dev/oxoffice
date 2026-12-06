@@ -734,6 +734,33 @@ impl Presentation {
         &mut self,
         font_files: &[(&str, &[u8])],
     ) -> Result<AutofitRefreshResult> {
+        self.refresh_autofit_scoped(font_files, None)
+    }
+
+    /// Recomputes the autofit of the one text frame at `child_path` (the shape
+    /// indices from the owner's shape tree, through groups) of `owner`, and
+    /// leaves every other frame as it is. A frame whose text does not fit even
+    /// at the smallest scale takes that smallest scale, as PowerPoint does:
+    /// the text then overflows, and `fit_report` shows it. A frame that does
+    /// not ask for autofit, or is empty, is left as it is.
+    #[cfg(feature = "render")]
+    pub fn refresh_autofit_owner(
+        &mut self,
+        owner: ShapeOwner,
+        child_path: &[usize],
+        cell: Option<(usize, usize)>,
+        font_files: &[(&str, &[u8])],
+    ) -> Result<AutofitRefreshResult> {
+        let part = self.owner_part_name(owner)?.to_owned();
+        self.refresh_autofit_scoped(font_files, Some((part, child_path.to_vec(), cell)))
+    }
+
+    #[cfg(feature = "render")]
+    fn refresh_autofit_scoped(
+        &mut self,
+        font_files: &[(&str, &[u8])],
+        scope: Option<(String, Vec<usize>, Option<(usize, usize)>)>,
+    ) -> Result<AutofitRefreshResult> {
         let mut package = self.staged_package(true)?;
         for (part, xml) in &package.parts {
             if matches!(
@@ -750,6 +777,13 @@ impl Presentation {
             }
         }
         let (mut owners, _) = autofit_inventory(self, &package, None, false)?;
+        if let Some((part, path, cell)) = &scope {
+            owners.retain(|owner| {
+                owner.update.location.owner_part == *part
+                    && owner.update.location.child_path == *path
+                    && owner.update.location.cell == *cell
+            });
+        }
         let mut fonts = authoring_fonts(self, font_files)?;
         let mut plans = Vec::new();
         for owner in &mut owners {
@@ -770,12 +804,19 @@ impl Presentation {
             }
             match owner.update.mode {
                 AutofitMode::Normal => {
-                    let pair = select_autofit_pair(owner, &mut fonts)?.ok_or_else(|| {
-                        autofit_failure(
-                            &owner.update.location,
-                            "text does not fit at the admitted floor",
-                        )
-                    })?;
+                    let pair = match select_autofit_pair(owner, &mut fonts)? {
+                        Some(pair) => pair,
+                        // One frame asked for: the smallest scale, as PowerPoint writes.
+                        None if scope.is_some() => *oxoffice_pptx_render::AUTOFIT_CANDIDATES
+                            .last()
+                            .expect("candidates are not empty"),
+                        None => {
+                            return Err(autofit_failure(
+                                &owner.update.location,
+                                "text does not fit at the admitted floor",
+                            ));
+                        }
+                    };
                     owner.update.font_scale = Some(pair.0);
                     owner.update.line_spacing_reduction = Some(pair.1);
                     plans.push((owner.update.location.clone(), AuthoringChange::Normal(pair)));

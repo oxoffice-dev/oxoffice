@@ -2095,6 +2095,11 @@ class TextFrame:
     def auto_size(self) -> _MSO_AUTO_SIZE | None:
         """The autofit mode as an ``MSO_AUTO_SIZE`` member (``NONE``, ``SHAPE_TO_FIT_TEXT``, ``TEXT_TO_FIT_SHAPE``), or
         ``None`` when the frame sets none. Assign a member or ``None``; another value raises ``ValueError``.
+        Assigning ``TEXT_TO_FIT_SHAPE`` also writes the font scale (``a:normAutofit fontScale``, and
+        ``lnSpcReduction``) the text needs to fit the shape, measured with the layout engine, and no other frame
+        changes. Text that does not fit even at the smallest scale gets that scale, as in PowerPoint, and overflows:
+        ``Presentation.fit_report`` shows such a frame. Edit the text afterwards and call
+        ``Presentation.refresh_autofit`` to measure again.
         """
     @auto_size.setter
     def auto_size(self, value: _MSO_AUTO_SIZE | None) -> None: ...

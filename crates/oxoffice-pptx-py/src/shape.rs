@@ -155,7 +155,7 @@ pub(crate) fn shape_owner(path: &ContentPath) -> PyResult<oxoffice_pptx::ShapeOw
         .ok_or_else(|| PyIndexError::new_err("shape part owner is missing"))
 }
 
-fn shape_indices(path: &ContentPath) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn shape_indices(path: &ContentPath) -> impl Iterator<Item = usize> + '_ {
     path.segs.iter().filter_map(|segment| match segment {
         PathSeg::Shape(index) => Some(*index),
         _ => None,
