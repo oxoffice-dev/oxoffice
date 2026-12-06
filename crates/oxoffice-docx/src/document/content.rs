@@ -644,6 +644,8 @@ impl Document {
     }
 
     /// Find the body content index of the first paragraph containing the given text.
+    ///
+    /// A table of contents never matches: see [`Self::find_content_indices`].
     pub fn find_content_index(&self, text: &str) -> Option<usize> {
         self.find_content_indices(text).into_iter().next()
     }
@@ -652,6 +654,10 @@ impl Document {
     ///
     /// Direct paragraphs precede enclosing content controls so a heading wins
     /// over a table-of-contents control that happens to repeat its text.
+    /// The paragraphs of a table of contents (a `TOC` field from its begin to
+    /// its end, the styles `TOC 1` to `TOC 9`, a block content control that
+    /// holds them) are skipped, so a heading's text matches the heading and
+    /// not its entry in the table.
     pub fn find_content_indices(&self, text: &str) -> Vec<usize> {
         self.document.body.find_paragraph_indices(text)
     }

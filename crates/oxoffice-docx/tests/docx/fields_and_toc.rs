@@ -2534,3 +2534,28 @@ fn a_ref_reads_a_header_bookmark_by_where_its_markers_sit() {
         "",
     );
 }
+
+#[test]
+fn finding_a_heading_never_finds_its_entry_in_the_table_of_contents() {
+    let mut doc = Document::new();
+    doc.add_paragraph("Scope").style("Heading1");
+    doc.add_paragraph("Body text");
+    doc.insert_toc(0, 1).unwrap();
+    let doc = reopen(&mut doc);
+    let heading = texts(&doc)
+        .iter()
+        .rposition(|text| text == "Scope")
+        .unwrap();
+    assert_eq!(doc.find_content_indices("Scope"), vec![heading]);
+    assert_eq!(doc.find_content_index("Scope"), Some(heading));
+    assert!(heading > 1, "the entry sits before the heading");
+}
+
+#[test]
+fn finding_content_skips_toc_entry_styles_and_a_toc_block_control() {
+    let toc_control = r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p><w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr><w:r><w:t>Scope</w:t></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:sdtContent></w:sdt>"#;
+    let styled = r#"<w:p><w:pPr><w:pStyle w:val="TOC2"/></w:pPr><w:r><w:t>Scope detail</w:t></w:r></w:p>"#;
+    let heading = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Scope</w:t></w:r></w:p>"#;
+    let doc = doc_with_body(&format!("{toc_control}{styled}{heading}"));
+    assert_eq!(doc.find_content_indices("Scope"), vec![2]);
+}
