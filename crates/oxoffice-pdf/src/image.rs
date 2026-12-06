@@ -22,11 +22,18 @@ pub(crate) struct DecodedImage {
 /// above it is drawn averaged down to the size it is shown at.
 pub const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
 
-/// The most pixels of a JPEG decoded for a raster page (RGB, three bytes
-/// each, 192 MiB): above it the raster render leaves the JPEG out (a listed
-/// limitation). A PDF carries a JPEG as it is, decodes nothing and has no
-/// such limit.
+/// The most pixels of a JPEG a raster page decodes whole (RGB, three bytes
+/// each, 192 MiB). Above it the JPEG is decoded strip by strip and averaged
+/// down while it is read (see [`crate::jpeg_strip`]). A PDF carries a JPEG as
+/// it is and decodes nothing.
 pub const MAX_JPEG_PIXELS: u64 = 64 * 1024 * 1024;
+
+/// The most bytes of DCT coefficients a progressive (or multi-scan) JPEG may
+/// hold while it is decoded: the decoder keeps every coefficient, two bytes a
+/// sample, before it can emit the first row. Measured process peak: about
+/// twice the ceiling (a 13000 x 13000 progressive 4:2:0 JPEG, 1.08 GB; a
+/// 10000 x 10000 one, 669 MB; measured in the review of #926). A baseline JPEG peaks at 94 MB for 8200 x 8200.
+pub const MAX_JPEG_COEFFICIENT_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Why image bytes no decoder here draws are left out: the format named when
 /// it is one that is known.
@@ -1845,45 +1852,88 @@ fn decode_png_expanded(data: &[u8], target: Option<ImageTarget>) -> Option<Decod
     })
 }
 
-/// Averages packed 8-bit RGB down to `target_width` by `target_height`.
-pub(crate) fn downsample_rgb(
-    rgb: &[u8],
-    (width, height): (usize, usize),
-    (target_width, target_height): (usize, usize),
-) -> Vec<u8> {
-    let mut output = Vec::with_capacity(target_width * target_height * 3);
-    let mut sums = vec![[0u64; 3]; target_width];
-    let mut counts = vec![0u64; target_width];
-    let mut current_row = 0usize;
-    let mut flush = |sums: &mut [[u64; 3]], counts: &mut [u64]| {
-        for (sum, count) in sums.iter_mut().zip(counts.iter_mut()) {
+/// Averages packed 8-bit RGB rows down to `target_width` by `target_height`,
+/// one source row at a time: only one output row of sums is held.
+pub(crate) struct RgbAverager {
+    source: (usize, usize),
+    target: (usize, usize),
+    output: Vec<u8>,
+    sums: Vec<[u64; 3]>,
+    counts: Vec<u64>,
+    /// The output column of each source column.
+    cells: Vec<u32>,
+    current_row: usize,
+    next_source_row: usize,
+}
+
+impl RgbAverager {
+    pub(crate) fn new(source: (usize, usize), target: (usize, usize)) -> Self {
+        Self {
+            source,
+            target,
+            output: Vec::with_capacity(target.0 * target.1 * 3),
+            sums: vec![[0; 3]; target.0],
+            counts: vec![0; target.0],
+            cells: (0..source.0)
+                .map(|x| ((x as u64 * target.0 as u64) / source.0 as u64) as u32)
+                .collect(),
+            current_row: 0,
+            next_source_row: 0,
+        }
+    }
+
+    fn flush(&mut self) {
+        for (sum, count) in self.sums.iter_mut().zip(self.counts.iter_mut()) {
             let pixels = (*count).max(1);
             for total in *sum {
-                output.push(((total * 2 + pixels) / (pixels * 2)).min(255) as u8);
+                self.output
+                    .push(((total * 2 + pixels) / (pixels * 2)).min(255) as u8);
             }
             *sum = [0; 3];
             *count = 0;
         }
-    };
-    for (y, source_row) in rgb.chunks_exact(width * 3).take(height).enumerate() {
-        let output_row = ((y as u64 * target_height as u64) / height as u64) as usize;
-        while current_row < output_row {
-            flush(&mut sums, &mut counts);
-            current_row += 1;
+    }
+
+    /// The next source row, `source.0` packed RGB pixels.
+    pub(crate) fn push_row(&mut self, row: &[u8]) {
+        let height = self.source.1;
+        let target_height = self.target.1;
+        let output_row =
+            ((self.next_source_row as u64 * target_height as u64) / height as u64) as usize;
+        self.next_source_row += 1;
+        while self.current_row < output_row {
+            self.flush();
+            self.current_row += 1;
         }
-        for (x, pixel) in source_row.chunks_exact(3).enumerate() {
-            let cell = ((x as u64 * target_width as u64) / width as u64) as usize;
-            for channel in 0..3 {
-                sums[cell][channel] += u64::from(pixel[channel]);
-            }
-            counts[cell] += 1;
+        for (pixel, &cell) in row.chunks_exact(3).zip(&self.cells) {
+            let sum = &mut self.sums[cell as usize];
+            sum[0] += u64::from(pixel[0]);
+            sum[1] += u64::from(pixel[1]);
+            sum[2] += u64::from(pixel[2]);
+            self.counts[cell as usize] += 1;
         }
     }
-    while current_row < target_height {
-        flush(&mut sums, &mut counts);
-        current_row += 1;
+
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+        while self.current_row < self.target.1 {
+            self.flush();
+            self.current_row += 1;
+        }
+        self.output
     }
-    output
+}
+
+/// Averages packed 8-bit RGB down to `target_width` by `target_height`.
+pub(crate) fn downsample_rgb(
+    rgb: &[u8],
+    (width, height): (usize, usize),
+    target: (usize, usize),
+) -> Vec<u8> {
+    let mut averager = RgbAverager::new((width, height), target);
+    for row in rgb.chunks_exact(width * 3).take(height) {
+        averager.push_row(row);
+    }
+    averager.finish()
 }
 
 /// The pixel size an image shown `width_pt` by `height_pt` points needs at
@@ -1960,8 +2010,8 @@ pub fn undrawn_image_diagnostics_named(
 }
 
 /// The notes for what a raster render (PNG, JPEG, TIFF) of `pages` leaves out
-/// that a PDF draws: a JPEG over [`MAX_JPEG_PIXELS`], which the raster decoder
-/// cannot read. Each picture is named once a page, as
+/// that a PDF draws: a JPEG over [`MAX_JPEG_PIXELS`] that the strip decode
+/// cannot read (see [`crate::jpeg_strip::can_decode_in_strips`]). Each picture is named once a page, as
 /// `page 2: picture left out of the render: ...`.
 pub fn raster_left_out_diagnostics(
     layout: &oxoffice_layout::LayoutResult,
@@ -1977,15 +2027,16 @@ pub fn raster_left_out_diagnostics(
             if named.contains(media_id) || ImageFormat::sniff(data) != Some(ImageFormat::Jpeg) {
                 return;
             }
+            let limits = crate::jpeg_strip::JpegLimits::DEFAULT;
             let over = oxoffice_media::probe(data).is_some_and(|info| {
-                u64::from(info.width_px) * u64::from(info.height_px) > MAX_JPEG_PIXELS
-            });
+                u64::from(info.width_px) * u64::from(info.height_px) > limits.full_pixels
+            }) && !crate::jpeg_strip::can_decode_in_strips(data, limits);
             if over {
                 named.push(*media_id);
                 diagnostics.push(
                     oxoffice_layout::Diagnostic::left_out(
                         "picture",
-                        "is a JPEG over 64 megapixels, which an image render does not draw (a PDF does)",
+                        "is a JPEG over 64 megapixels that an image render cannot read strip by strip (a PDF draws it)",
                     )
                     .at(&format!("page {}", page.page_number)),
                 );
