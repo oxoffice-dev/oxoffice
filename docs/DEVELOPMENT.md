@@ -229,6 +229,34 @@ itself is `oxoffice_cli_support::api`.
   their baselines: [TESTING.md](TESTING.md). Read it before a change to the
   render, to the cost of an edit or to the corpus walks.
 
+## Design before labels
+
+Documenting a trap is mitigation by labelling: it helps only the reader who
+finds the note in time. Mitigation by design helps every caller, so it comes
+first (maintainer decision, 2026-12-06). When a change, a review or a report
+from the field meets a trap, try these in order:
+
+1. **Make the wrong call impossible**: a required argument, a type that
+   cannot hold the bad value, one entry point instead of two that must be
+   called in order.
+2. **Make the right thing the default**, and the surprising behaviour an
+   opt-in with a name that says what it does.
+3. **Refuse loudly**: a plain error that says what to do instead, rather
+   than a value accepted and ignored or a silently wrong result.
+4. **Report what was left out** when doing less is the useful answer (a
+   `left_out` list, a warning, `--strict` to make it an error).
+5. **Only then label it**: a docstring note, a docs line, a skill trap or a
+   limitation file (see [Known limitations](#known-limitations)). The pull
+   request says why the design cannot change now: a breaking change, a
+   cost out of proportion, or behaviour that belongs to Word, PowerPoint,
+   Excel or the file format itself.
+
+A trap that only a breaking change removes: the pull request makes the
+change (a `!` commit) when it is worth it; otherwise it labels the trap and
+opens one issue for the redesign. The independent review asks the question
+for every new warning in a docstring, a doc or a skill: could the code
+remove this trap instead?
+
 ## Known limitations
 
 Avoid them (maintainer decision, 2026-11-27):

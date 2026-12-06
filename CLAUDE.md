@@ -68,6 +68,15 @@ read the section.
     (`S1`-`S4`), an area, a size (`size: XS`-`XL`) and a "Seen with"
     line. See
     [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#issues-and-fixes).
+11. **Design the trap away before labelling it.** A surprise in the API (a
+    value accepted and ignored, an order that matters, a misleading
+    default, a result that looks complete and is not) is removed in the
+    code first: make the wrong call impossible, make the right thing the
+    default, refuse it with a plain error, or report what was left out. A
+    note in a docstring, the docs, a skill or a limitation file is the
+    fallback when the design cannot change now, and the pull request says
+    why. See
+    [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#design-before-labels).
 
 ## Spend few tokens
 
