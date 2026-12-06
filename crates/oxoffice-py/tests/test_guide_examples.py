@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
@@ -38,6 +39,7 @@ import oxoffice.xlsx
 FIXTURES = Path(__file__).resolve().parents[3] / "tests" / "guide"
 FIXTURE_FILES = ("report.docx", "deck.pptx", "budget.xlsx", "ledger.xlsx", "Aileron-Regular.ttf", "photo.png")
 TIMEOUT = 600  # seconds a block may take
+STDOUT = "_stdout"  # the folder, in each block's folder, of what each block printed
 FORMATS = ("docx", "pptx", "xlsx")
 MODULES = {"docx": oxoffice.docx, "pptx": oxoffice.pptx, "xlsx": oxoffice.xlsx}
 # The pages whose blocks run together in the second folder.
@@ -114,6 +116,28 @@ def links(blocks):
     return [[j for j in range(i) if any(related(a, b) for a in names[i] for b in names[j])] for i in range(len(blocks))]
 
 
+def run_process(argv, folder, env):
+    """Run `argv` in `folder`; (return code, stdout, stderr), the return code None on a timeout. A timeout kills the
+    whole tree the block started (its children too), so that nothing is left running and `communicate` does not wait
+    for an orphan."""
+    if os.name == "nt":
+        flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        flags = {"start_new_session": True}
+    proc = subprocess.Popen(argv, cwd=folder, env=env, text=True, encoding="utf-8", stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, **flags)
+    try:
+        stdout, stderr = proc.communicate(timeout=TIMEOUT)
+        return proc.returncode, stdout, stderr
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+        stdout, stderr = proc.communicate()
+        return None, stdout, stderr
+
+
 def run_block(fmt, block, folder, env, bash):
     """Run one block `(page, title, k, lang, code)` in `folder`; None when it passed, else what to show of it."""
     page, title, k, lang, code = block
@@ -123,13 +147,12 @@ def run_block(fmt, block, folder, env, bash):
         argv = [bash, "-euo", "pipefail", "-c", code]
     else:
         argv = [sys.executable, "-c", code]
-    try:
-        done = subprocess.run(argv, cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8",
-                              timeout=TIMEOUT)
-        status = None if done.returncode == 0 else f"exit {done.returncode}"
-        tail = (done.stdout[-1500:] + "\n--- stderr\n" + done.stderr[-2500:]) if status else ""
-    except subprocess.TimeoutExpired as expired:
-        status, tail = f"timeout after {TIMEOUT} s", str(expired.stdout or "")[-1500:]
+    code_, stdout, stderr = run_process(argv, folder, env)
+    # what the block printed, for the checks that read it
+    (folder / STDOUT).mkdir(exist_ok=True)
+    (folder / STDOUT / f"{page}-{k:02d}.txt").write_text(stdout, encoding="utf-8")
+    status = f"timeout after {TIMEOUT} s" if code_ is None else (None if code_ == 0 else f"exit {code_}")
+    tail = (stdout[-1500:] + "\n--- stderr\n" + stderr[-2500:]) if status else ""
     if status:
         return f'{fmt} {page} "{title}", block {k} ({lang}): {status}\n{code}\n--- output\n{tail}'
     return None
@@ -193,6 +216,12 @@ def run_blocks(fmt, pages, folder, parallel=False):
     assert not failures, "\n\n".join(failures)
 
 
+def printed(folder, fmt, page, title, lang):
+    """What the first `lang` block of the section `title` of `page` printed."""
+    k = next(k for t, k, lang_, _ in page_blocks(fmt, page) if t == title and lang_ == lang)
+    return (folder / STDOUT / f"{page}-{k:02d}.txt").read_text(encoding="utf-8")
+
+
 # ---- what the blocks wrote, read back with the other readers: python-docx, python-pptx and openpyxl
 
 
@@ -207,7 +236,7 @@ def check_docx_examples(folder):
         the table cells', each with `text`, `style`, `runs` (text and formatting), `path` and `body_index`. The body's
         are those of Document.paragraphs in a document without tracked paragraph-mark deletions or tables inside
         content controls, as every output here."""
-        res = subprocess.run(["oxoffice", "docx", "text", "--json", str(d / name)], capture_output=True,
+        res = subprocess.run([sys.executable, "-m", "oxoffice", "docx", "text", "--json", str(d / name)], capture_output=True,
                              text=True, encoding="utf-8")
         assert res.returncode == 0, f"oxoffice docx text --json {name}: {res.stderr.strip()}"
         return json.loads(res.stdout)["paragraphs"]
@@ -632,10 +661,9 @@ def check_xlsx_core_and_recipes(folder):
     assert [c["ref"] for c in compact][:3] == ["A3", "B3", "C3"] and compact[0]["style"] == {
         "bold": True, "border": "thin", "fill": "D9E1F2", "font_name": "Calibri", "font_size": 11.0}  # one cell per line, the style flat
     assert all(None not in c.values() and None not in c["style"].values() for c in compact)  # no null keys
-    # the Python block of the same recipe prints these; the same calls on the same cells give them
-    styles = {c.ref: (c.number_format, c.style.to_dict(compact=True)) for c in open_ledger("ledger.xlsx").cells("A3:H4")}
-    assert styles["A3"] == ("General", {"bold": True, "border": "thin", "fill": "D9E1F2", "font_name": "Calibri", "font_size": 11.0})
-    assert styles["D4"] == ("#,##0.00", {"font_name": "Calibri", "font_size": 11.0, "number_format": "#,##0.00"})
+    log = printed(r, "xlsx", "recipes", "Read styles compactly", "python")  # what the Python block of the recipe printed
+    assert "A3 General {'bold': True, 'border': 'thin', 'fill': 'D9E1F2', 'font_name': 'Calibri', 'font_size': 11.0}" in log
+    assert "D4 #,##0.00 {'font_name': 'Calibri', 'font_size': 11.0, 'number_format': '#,##0.00'}" in log
     assert open_ledger("ledger.xlsx").cell("C4").value == 3.0 and not (r / "ledger.new.xlsx").exists()  # replaced in place
     assert (r / "look" / "ledger.new_page1.png").read_bytes()[:4] == b"\x89PNG"
 
