@@ -9,10 +9,7 @@ impl<'a> XmlTree<'a> {
     /// wrappers and marks between each range start and its end (by id), and
     /// the range marks. A move any part of which `scope` selects (one of its
     /// ids, its author, its date, or every change) is selected whole (F2).
-    pub(super) fn selected_moves(
-        &self,
-        scope: &RevisionScope<'_>,
-    ) -> Result<(HashSet<usize>, HashSet<usize>)> {
+    pub(super) fn selected_moves(&self, scope: &RevisionScope<'_>) -> Result<SelectedMoves> {
         let mut starts: Vec<(usize, Option<String>, Option<String>)> = Vec::new();
         let mut ends: HashMap<String, usize> = HashMap::new();
         for (index, element) in self.elements.iter().enumerate() {
@@ -63,7 +60,8 @@ impl<'a> XmlTree<'a> {
                     .is_some_and(|instant| *start <= instant && instant <= *end),
             })
         };
-        let mut groups: HashMap<String, (Vec<usize>, Vec<usize>)> = HashMap::new();
+        let mut groups: HashMap<String, (Vec<usize>, Vec<usize>, Vec<(usize, RevisionKind)>)> =
+            HashMap::new();
         for (start, id, name) in starts {
             let local = &self.elements[start].local;
             let end = id
@@ -72,16 +70,16 @@ impl<'a> XmlTree<'a> {
                 .copied();
             // An unnamed range stands alone.
             let key = name.unwrap_or_else(|| format!("\u{0}{start}"));
-            let (parts, marks) = groups.entry(key).or_default();
+            let (parts, marks, held) = groups.entry(key).or_default();
             marks.push(start);
             let Some(end) = end else {
                 continue;
             };
             marks.push(end);
-            let wrapper = if local.starts_with("moveFrom") {
-                "moveFrom"
+            let (wrapper, kind) = if local.starts_with("moveFrom") {
+                ("moveFrom", RevisionKind::MoveFrom)
             } else {
-                "moveTo"
+                ("moveTo", RevisionKind::MoveTo)
             };
             // The wrappers inside the range, and the marks of the paragraphs
             // whose end it holds: a mark stands at its paragraph's end, so the
@@ -102,9 +100,22 @@ impl<'a> XmlTree<'a> {
                     .map_or(element.start, |paragraph| self.elements[paragraph].end);
                 opens < at && at <= closes
             }));
+            // The paragraphs whose end, their mark, the range holds, its
+            // first one's included.
+            held.extend(
+                (from..end)
+                    .filter(|&at| {
+                        let element = &self.elements[at];
+                        element.word
+                            && element.local == "p"
+                            && opens < element.end
+                            && element.end <= closes
+                    })
+                    .map(|paragraph| (paragraph, kind)),
+            );
         }
-        let (mut parts, mut marks) = (HashSet::new(), HashSet::new());
-        for (group_parts, group_marks) in groups.into_values() {
+        let mut selected_moves = SelectedMoves::default();
+        for (group_parts, group_marks, group_held) in groups.into_values() {
             let mut selected = group_parts.iter().any(|&part| {
                 self.elements[part]
                     .revision
@@ -115,11 +126,12 @@ impl<'a> XmlTree<'a> {
                 selected = selected || mark_matches(mark)?;
             }
             if selected {
-                parts.extend(group_parts);
-                marks.extend(group_marks);
+                selected_moves.parts.extend(group_parts);
+                selected_moves.marks.extend(group_marks);
+                selected_moves.held_ends.extend(group_held);
             }
         }
-        Ok((parts, marks))
+        Ok(selected_moves)
     }
 
     /// Whether the element at `index` lies in a revision wrapper whose content

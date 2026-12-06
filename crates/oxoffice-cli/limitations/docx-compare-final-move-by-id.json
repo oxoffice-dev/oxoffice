@@ -2,8 +2,8 @@
   "id": "docx-compare-final-move-by-id",
   "format": "docx",
   "area": "compare",
-  "title": "Resolving one move alone at the end of a redline leaves an empty paragraph",
-  "symptom": "after compare moved two paragraphs to the end of the body, accepting or rejecting only the last move by its id leaves an empty paragraph",
-  "workaround": "accept or reject every revision, or one author's, instead of a single move",
+  "title": "Accepting one move to the end alone and rejecting the rest joins two paragraphs",
+  "symptom": "after compare moved paragraphs to the end of the body from separate places, accepting one move alone and then rejecting the other revisions joins the paragraph before the moves with the accepted one, as Word does with the same redline and with its own",
+  "workaround": "accept the inserted paragraph mark before the moves together with the move, then reject the rest",
   "issue": 368
 }

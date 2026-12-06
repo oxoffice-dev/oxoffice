@@ -265,6 +265,20 @@ pub(crate) struct XmlTree<'a> {
     note_admission: Option<Vec<bool>>,
 }
 
+/// The named moves a resolution selects (see [`XmlTree::selected_moves`]).
+#[derive(Default)]
+struct SelectedMoves {
+    /// Their wrappers and marks, which resolve with any of them.
+    parts: HashSet<usize>,
+    /// Their range marks, which go.
+    marks: HashSet<usize>,
+    /// The paragraphs whose end, their mark, one of their ranges holds,
+    /// with that range's kind: a mark with no marker of its own, such as
+    /// the body's last one, goes with the move as Word removes it (see
+    /// `last_mark_goes_with_move`).
+    held_ends: HashMap<usize, RevisionKind>,
+}
+
 struct RenderState<'a> {
     resolution: Resolution,
     scope: RevisionScope<'a>,
@@ -288,6 +302,9 @@ struct RenderState<'a> {
     /// with any of them, and their range marks, which go.
     move_parts: HashSet<usize>,
     move_marks: HashSet<usize>,
+    /// The paragraphs whose mark a selected move's range holds, with that
+    /// range's kind (see [`SelectedMoves`]).
+    move_held_ends: HashMap<usize, RevisionKind>,
     /// The comments whose every reference the resolution removes: they go,
     /// their range marks with them, wherever those stand (W9).
     going_comments: HashSet<String>,
@@ -459,10 +476,13 @@ impl Document {
             absorbed: HashSet::new(),
             move_parts: HashSet::new(),
             move_marks: HashSet::new(),
+            move_held_ends: HashMap::new(),
             going_comments: HashSet::new(),
             going_with_groups: Default::default(),
         };
-        (state.move_parts, state.move_marks) = tree.selected_moves(&state.scope)?;
+        let moves = tree.selected_moves(&state.scope)?;
+        (state.move_parts, state.move_marks, state.move_held_ends) =
+            (moves.parts, moves.marks, moves.held_ends);
         state.going_comments = tree.going_comments(&state, &[]);
         state.retiring_simple_fields = tree.carried_simple_field_retirements(&state)?;
         let mut output = Vec::with_capacity(source.len());

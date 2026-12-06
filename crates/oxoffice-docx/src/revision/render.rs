@@ -331,7 +331,8 @@ impl<'a> XmlTree<'a> {
                 && child_element.word
                 && child_element.local == "p"
                 && !state.discarded
-                && self.paragraph_mark_removes(child, state)
+                && (self.paragraph_mark_removes(child, state)
+                    || self.last_mark_goes_with_move(element, child_index, state))
             {
                 let mut paragraphs = vec![child];
                 // A table whose every row is removed is crossed, so the
@@ -373,6 +374,17 @@ impl<'a> XmlTree<'a> {
                                 }),
                                 state,
                             )
+                        {
+                            before_table = true;
+                            break;
+                        }
+                        // The body's last mark going with a move: as after a
+                        // table, the paragraphs go when they keep nothing,
+                        // and the owner before them ends the body.
+                        if element.children[..child_index]
+                            .iter()
+                            .any(|&before| self.story_owner(before))
+                            && self.last_mark_goes_with_move(element, next_index - 1, state)
                         {
                             before_table = true;
                             break;
@@ -456,7 +468,9 @@ impl<'a> XmlTree<'a> {
                     siblings.push(next);
                     next_index += 1;
                     paragraphs.push(next);
-                    if !self.paragraph_mark_removes(next, state) {
+                    if !self.paragraph_mark_removes(next, state)
+                        && !self.last_mark_goes_with_move(element, next_index - 1, state)
+                    {
                         break;
                     }
                 }

@@ -238,6 +238,202 @@ fn paragraphs_moved_to_the_end_from_separate_places_keep_their_own_moves() {
     assert_eq!(owners(&rejected(&mut doc)), original);
 }
 
+/// The body owners of `doc` after resolving move `id` alone, accepting it or
+/// rejecting it, then every other revision the same way as `rest_accepted`,
+/// saved and reopened between the two.
+fn alone_then_rest(
+    doc: &mut Document,
+    id: i32,
+    accept: bool,
+    rest_accepted: bool,
+) -> Result<Vec<String>, String> {
+    let mut copy = reopen(doc);
+    let alone = if accept {
+        copy.accept_revision_id(id)
+    } else {
+        copy.reject_revision_id(id)
+    };
+    let mut copy = reopen(&mut copy);
+    let rest = if rest_accepted {
+        copy.accept_all()
+    } else {
+        copy.reject_all()
+    };
+    alone
+        .and(rest)
+        .map(|_| owners(&reopen(&mut copy)))
+        .map_err(|error| error.to_string())
+}
+
+/// A redline of two paragraphs moved to the end from separate places, Alpha
+/// and Bravo, and what Word gives for it.
+struct TrailingMoves<'a> {
+    name: &'a str,
+    body: String,
+    /// The destination ids of Alpha's move and Bravo's.
+    moves: [i32; 2],
+    /// Word's body owners for each row of `TRAILING_MOVE_ROWS`.
+    word: [&'a [&'a str]; 8],
+}
+
+/// The rows of the trailing-moves oracle, in order: Alpha's move (0) or
+/// Bravo's (1) accepted or rejected alone, then the rest accepted or
+/// rejected.
+const TRAILING_MOVE_ROWS: [(usize, bool, bool); 8] = [
+    (0, true, false),
+    (0, true, true),
+    (0, false, true),
+    (0, false, false),
+    (1, true, false),
+    (1, true, true),
+    (1, false, true),
+    (1, false, false),
+];
+
+#[test]
+fn two_moves_to_the_end_resolved_alone_then_the_rest_give_what_word_gives() {
+    // tools/word-oracle/trailing-moves: Word for Mac resolving each file.
+    const A: &str = r#"w:author="Oracle" w:date="2026-12-06T09:00:00Z""#;
+    let redlines = [
+        // The comparison of Alpha, Xray, Bravo, Yankee with Xray, Yankee,
+        // Alpha, Bravo: Yankee's mark inserted, and Bravo's destination the
+        // body's last paragraph, its mark held by the move's range. Word
+        // joins Yankee with the move accepted when it rejects the rest.
+        TrailingMoves {
+            name: "compared",
+            body: format!(
+                r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="3" {A} w:name="move3"/><w:moveFrom w:id="5" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="3"/><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="1" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="8" {A} w:name="move8"/><w:moveFrom w:id="10" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="8"/><w:p><w:pPr><w:rPr><w:ins w:id="2" {A}/></w:rPr></w:pPr><w:r><w:t>Yankee</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="6" {A}/></w:rPr></w:pPr><w:moveToRangeStart w:id="4" {A} w:name="move3"/><w:moveTo w:id="7" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="4"/><w:p><w:moveToRangeStart w:id="9" {A} w:name="move8"/><w:moveTo w:id="11" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="9"/>"#
+            ),
+            moves: [7, 11],
+            word: [
+                &["Xray", "Bravo", "YankeeAlpha"],
+                &["Xray", "Yankee", "Alpha", "Bravo"],
+                &["Alpha", "Xray", "Yankee", "Bravo"],
+                &["Alpha", "Xray", "Bravo", "Yankee"],
+                &["Alpha", "Xray", "YankeeBravo"],
+                &["Xray", "Yankee", "Alpha", "Bravo"],
+                &["Xray", "Bravo", "Yankee", "Alpha"],
+                &["Alpha", "Xray", "Bravo", "Yankee"],
+            ],
+        },
+        // The same with a table added after Yankee.
+        TrailingMoves {
+            name: "compared with a table",
+            body: format!(
+                r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="6" {A} w:name="move6"/><w:moveFrom w:id="8" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="6"/><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="1" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="11" {A} w:name="move11"/><w:moveFrom w:id="13" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="11"/><w:p><w:pPr><w:rPr><w:ins w:id="5" {A}/></w:rPr></w:pPr><w:r><w:t>Yankee</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:ins w:id="2" {A}/></w:trPr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:rPr><w:ins w:id="3" {A}/></w:rPr></w:pPr><w:ins w:id="4" {A}><w:r><w:t>Table</w:t></w:r></w:ins></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:rPr><w:moveTo w:id="9" {A}/></w:rPr></w:pPr><w:moveToRangeStart w:id="7" {A} w:name="move6"/><w:moveTo w:id="10" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="7"/><w:p><w:moveToRangeStart w:id="12" {A} w:name="move11"/><w:moveTo w:id="14" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="12"/>"#
+            ),
+            moves: [10, 14],
+            word: [
+                &["Xray", "Bravo", "YankeeAlpha"],
+                &["Xray", "Yankee", "[Table]", "Alpha", "Bravo"],
+                &["Alpha", "Xray", "Yankee", "[Table]", "Bravo"],
+                &["Alpha", "Xray", "Bravo", "Yankee"],
+                &["Alpha", "Xray", "YankeeBravo"],
+                &["Xray", "Yankee", "[Table]", "Alpha", "Bravo"],
+                &["Xray", "Bravo", "Yankee", "[Table]", "Alpha"],
+                &["Alpha", "Xray", "Bravo", "Yankee"],
+            ],
+        },
+        // Word's own redline of the first edit (Compare), which ends with
+        // an empty paragraph.
+        TrailingMoves {
+            name: "Word's own",
+            body: format!(
+                r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="0" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="1" {A} w:name="move247448087"/><w:moveFrom w:id="2" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="1"/><w:p><w:r><w:t>Xray</w:t></w:r></w:p><w:p><w:pPr><w:rPr><w:moveFrom w:id="3" {A}/></w:rPr></w:pPr><w:moveFromRangeStart w:id="4" {A} w:name="move247448089"/><w:moveFrom w:id="5" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveFrom></w:p><w:moveFromRangeEnd w:id="4"/><w:p><w:pPr><w:rPr><w:moveTo w:id="6" {A}/></w:rPr></w:pPr><w:r><w:t>Yankee</w:t></w:r><w:ins w:id="7" {A}><w:r><w:t xml:space="preserve"> </w:t></w:r></w:ins><w:moveToRangeStart w:id="8" {A} w:name="move247448087"/><w:moveTo w:id="9" {A}><w:r><w:t>Alpha</w:t></w:r></w:moveTo></w:p><w:p><w:pPr><w:rPr><w:moveTo w:id="10" {A}/></w:rPr></w:pPr><w:moveToRangeStart w:id="11" {A} w:name="move247448089"/><w:moveToRangeEnd w:id="8"/><w:moveTo w:id="12" {A}><w:r><w:t>Bravo</w:t></w:r></w:moveTo></w:p><w:moveToRangeEnd w:id="11"/><w:p/>"#
+            ),
+            moves: [9, 12],
+            word: [
+                &["Xray", "Bravo", "YankeeAlpha", ""],
+                &["Xray", "Yankee Alpha", "Bravo", ""],
+                &["Alpha", "Xray", "Yankee Bravo", ""],
+                &["Alpha", "Xray", "Bravo", "Yankee"],
+                &["Alpha", "Xray", "YankeeBravo", ""],
+                &["Xray", "Yankee Alpha", "Bravo", ""],
+                &["Xray", "Bravo", "Yankee Alpha", ""],
+                &["Alpha", "Xray", "Bravo", "Yankee"],
+            ],
+        },
+    ];
+    let mut failed = Vec::new();
+    for redline in &redlines {
+        let mut doc = doc_with_body(&redline.body);
+        for (row, ((alpha_or_bravo, accept, rest_accepted), word)) in
+            TRAILING_MOVE_ROWS.iter().zip(redline.word).enumerate()
+        {
+            let got = alone_then_rest(
+                &mut doc,
+                redline.moves[*alpha_or_bravo],
+                *accept,
+                *rest_accepted,
+            );
+            if got != Ok(word.iter().map(|owner| owner.to_string()).collect()) {
+                failed.push(format!("{} row {}: {got:?}", redline.name, row + 1));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
+    // Shapes the oracle did not check, on the same rule: the source side of
+    // a move, and a table before the destination. A plain removed mark
+    // before still joins its paragraph with the next, as Word does.
+    let rows: [(&[&str], &[&str], &str, bool, bool, &[&str]); 4] = [
+        // Bravo moved away from the end: accepting it alone removes its
+        // source, and the paragraph before ends the body.
+        (
+            &["P", "Q", "R", "S", "A", "B"],
+            &["B", "P", "Q", "A", "R", "S"],
+            "B",
+            true,
+            false,
+            &["B", "P", "Q", "R", "S", "A"],
+        ),
+        (
+            &["P", "Q", "R", "S", "A", "B"],
+            &["B", "P", "Q", "A", "R", "S"],
+            "A",
+            false,
+            true,
+            &["B", "P", "Q", "R", "SA"],
+        ),
+        // A table that stays before the destination ends the body.
+        (
+            &["A", "X", "B", "Y"],
+            &["X", "Y", "A", "[T]", "B"],
+            "B",
+            false,
+            true,
+            &["X", "B", "Y", "A", "[T]"],
+        ),
+        // A table that goes is crossed.
+        (
+            &["A", "X", "B", "Y"],
+            &["X", "Y", "A", "[T]", "B"],
+            "A",
+            true,
+            false,
+            &["X", "B", "YA"],
+        ),
+    ];
+    for (original, edited, moved, accept, rest_accepted, expected) in rows {
+        let mut doc = redline(doc_with_owners(original), &doc_with_owners(edited));
+        let id = doc
+            .story_revisions()
+            .unwrap()
+            .iter()
+            .find(|revision| revision.kind() == RevisionKind::MoveTo && revision.text() == moved)
+            .map(|revision| revision.id())
+            .expect("the paragraph is moved");
+        assert_eq!(
+            alone_then_rest(&mut doc, id, accept, rest_accepted),
+            Ok(expected.iter().map(|owner| owner.to_string()).collect()),
+            "{original:?} -> {edited:?}, {moved} accepted {accept}, rest accepted {rest_accepted}"
+        );
+    }
+}
+
 #[test]
 fn a_paragraph_deleted_before_a_final_table_deleted_by_an_earlier_redline_is_compared() {
     let mut redlined = earlier_redline(&["intro", "[cell]"], &["intro"]);
