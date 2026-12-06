@@ -58,6 +58,8 @@ fn strings(value: &Bound<'_, PyAny>, label: &str) -> PyResult<Vec<String>> {
 }
 
 /// One person's name: last, first and middle parts, each in order.
+///
+/// Each part takes one string or a sequence of strings (``last=["van", "Gogh"]`` keeps two last-name parts).
 #[pyclass(name = "BibliographyPerson", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographyPerson {
@@ -105,6 +107,9 @@ impl PyBibliographyPerson {
 }
 
 /// One contributor in source order: a role and either people or a corporate name.
+///
+/// Build it as ``BibliographyContributor(role, people=[BibliographyPerson(...)])`` or
+/// ``BibliographyContributor(role, corporate="NASA")``; giving both or neither raises ``ValueError``.
 #[pyclass(name = "BibliographyContributor", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographyContributor {
@@ -148,7 +153,10 @@ impl PyBibliographyContributor {
         })
     }
 
-    /// The role of this contributor in the source, for example ``"author"``, ``"editor"`` or ``"translator"``.
+    /// The role of this contributor in the source: ``"artist"``, ``"author"``, ``"book_author"``, ``"compiler"``,
+    /// ``"composer"``, ``"conductor"``, ``"counsel"``, ``"director"``, ``"editor"``, ``"interviewee"``,
+    /// ``"interviewer"``, ``"inventor"``, ``"performer"``, ``"producer_name"``, ``"translator"`` or ``"writer"``; the
+    /// constructor raises ``ValueError`` for another role.
     #[getter]
     fn role(&self) -> &'static str {
         self.inner.role.name()
@@ -187,6 +195,14 @@ impl PyBibliographyContributor {
 }
 
 /// An editable source: tag, kind, GUID, locale, contributors and fields, each in order.
+///
+/// ``kind`` is one of ``"article_in_a_periodical"``, ``"book"``, ``"book_section"``, ``"journal_article"``,
+/// ``"conference_proceedings"``, ``"report"``, ``"sound_recording"``, ``"performance"``, ``"art"``,
+/// ``"document_from_internet_site"``, ``"internet_site"``, ``"film"``, ``"interview"``, ``"patent"``,
+/// ``"electronic_source"``, ``"case"`` or ``"misc"``; another value raises ``ValueError``. ``fields`` are
+/// ``(field, value)`` pairs of strings (a list of two strings is accepted too), for example ``("title", "...")``,
+/// ``("year", "1903")``, ``("city", "...")``, ``("publisher", "...")``, ``("journal_name", "...")``,
+/// ``("pages", "...")`` or ``("url", "...")``; the full list of field names is on ``fields``.
 #[pyclass(name = "BibliographySource", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographySource {
@@ -302,7 +318,15 @@ impl PyBibliographySource {
     }
 
     /// The fields of the source as a tuple of ``(field, value)`` pairs in source order, where ``field`` is a field
-    /// name such as ``"journal_name"`` or ``"city"`` and ``value`` its text.
+    /// name such as ``"journal_name"`` or ``"city"`` and ``value`` its text. The names are ``abbreviated_case_number``,
+    /// ``album_title``, ``book_title``, ``broadcaster``, ``broadcast_title``, ``case_number``, ``chapter_number``,
+    /// ``city``, ``comments``, ``conference_name``, ``country_region``, ``court``, ``day``, ``day_accessed``,
+    /// ``department``, ``distributor``, ``edition``, ``institution``, ``internet_site_title``, ``issue``,
+    /// ``journal_name``, ``medium``, ``month``, ``month_accessed``, ``number_volumes``, ``pages``, ``patent_number``,
+    /// ``periodical_title``, ``production_company``, ``publication_title``, ``publisher``, ``recording_number``,
+    /// ``reference_order``, ``reporter``, ``short_title``, ``standard_number``, ``state_province``, ``station``,
+    /// ``theater``, ``thesis_type``, ``title``, ``patent_type``, ``url``, ``version``, ``volume``, ``year`` and
+    /// ``year_accessed``; the constructor raises ``ValueError`` for another name.
     #[getter]
     fn fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
@@ -316,6 +340,10 @@ impl PyBibliographySource {
 }
 
 /// One cited source and its own switches.
+///
+/// ``CitationSource(tag, *, pages=None, volume=None, prefix=None, suffix=None, suppress_author=False,
+/// suppress_year=False, suppress_title=False)``: ``pages``, ``volume``, ``prefix`` and ``suffix`` are strings shown
+/// in the citation.
 #[pyclass(name = "CitationSource", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyCitationSource {
@@ -445,7 +473,9 @@ impl PyBibliographySourceInfo {
     }
 }
 
-/// The saved style metadata and the style it names, when it is one of the twelve.
+/// The saved style metadata and the style it names, when it is one of the twelve: ``"apa6"``, ``"chicago"``,
+/// ``"gb7714"``, ``"gost_name"``, ``"gost_title"``, ``"harvard_anglia"``, ``"ieee"``, ``"iso690_author_date"``,
+/// ``"iso690_numeric"``, ``"mla7"``, ``"sist02"`` and ``"turabian"``.
 #[pyclass(name = "BibliographyStyleInfo", frozen, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyBibliographyStyleInfo {

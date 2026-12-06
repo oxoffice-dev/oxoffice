@@ -14,7 +14,12 @@ from .shared import Cm, Emu, Inches, Length, Mm, Pt, RGBColor, Twips
 
 
 class DocxError(Exception):
-    """Base class for errors raised by oxoffice.docx."""
+    """Base class for errors raised by oxoffice.docx.
+
+    Its subclasses are ``PackageError`` (file and package), ``XmlError``, ``LayoutError``, ``StaleElementError``,
+    ``ReplacementCountError`` and ``UnreachedTextError``; one ``except DocxError`` catches them all. A bad argument
+    value is usually a plain ``ValueError`` and a missing style or tag a ``KeyError``, not a ``DocxError``.
+    """
 
 
 class PackageError(DocxError):
@@ -26,12 +31,18 @@ class XmlError(DocxError, ValueError):
 
     Also a ``ValueError``: a value holding a character XML 1.0 cannot carry is
     refused with this error, where python-docx and python-pptx raise
-    ``ValueError``.
+    ``ValueError``. Those characters are U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, U+FFFE and U+FFFF
+    (tab, line feed and carriage return are fine). The error is raised where the text is set, and when a file
+    holding one of them is opened.
     """
 
 
 class StaleElementError(DocxError):
-    """A held content handle was invalidated by structural mutation."""
+    """A held content handle was invalidated by structural mutation.
+
+    The message names the call that retired the handle, as in "First invalidated by Document.<call> at
+    committed revision <n>"; fetch the element again from its document.
+    """
 
 
 class LayoutError(DocxError):
@@ -195,16 +206,17 @@ from ._native import (
     TocRebuildReport,
 )
 
-def api(*words: str) -> "_ApiResult":
+def api(*words: str, doc: bool = False) -> "_ApiResult":
     """Search the public API of ``oxoffice.docx``: the names that match all the words.
 
     A word matches in the name of a class, method, property or function first, then in its docstring, in any
     order (``api("comment")``, ``api("bookmark", "range")``). A class name written as it is lists the class and its
     members (``api("Paragraph")``). Each match is an ``ApiEntry`` that prints as a line with its signature and the
-    first sentence of its docstring; ``print(api(...))`` is what ``oxoffice docx api`` prints, ``.text(all=True)``
-    every match.
+    first sentence of its docstring; a name given exactly (``api("Paragraph.text")``) and a single match print the
+    whole docstring instead, and ``doc=True`` does so for every match shown. ``print(api(...))`` is what
+    ``oxoffice docx api`` prints (with ``--doc`` for ``doc=True``), ``.text(all=True)`` every match.
     """
-    return _search_api("docx", words)
+    return _search_api("docx", words, doc)
 
 
 def guide(*args: str, all: bool = False) -> "_GuideResult":

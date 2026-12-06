@@ -45,7 +45,12 @@ pub enum BibliographyCommand {
     ///
     /// The JSON is the `source` object that `sources --json` prints. A
     /// source with no `guid`, or an empty one, gets one derived from its
-    /// content.
+    /// content. A source holds `tag`, `kind` (`book`, `journal_article`,
+    /// `internet_site`...: 17 kinds), `guid`, `locale`, `contributors`
+    /// (`[{"role": "author", "people": [{"last": "Curie", "first":
+    /// "Marie"}]}]`, or `"corporate": "NASA"` in place of `people`) and
+    /// `fields` (`[["title", "..."], ["year", "1903"]]`). Any other key is
+    /// refused, and the error names the expected ones.
     ///
     /// Python: `Document.add_bibliography_source`.
     AddSource {
@@ -54,7 +59,7 @@ pub enum BibliographyCommand {
         /// JSON file holding a source object or an array of them
         #[arg(long, value_name = "SRC.json")]
         source: PathBuf,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -71,7 +76,7 @@ pub enum BibliographyCommand {
         /// left out or empty is the one the source has
         #[arg(long, value_name = "SRC.json")]
         source: PathBuf,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -86,7 +91,7 @@ pub enum BibliographyCommand {
         file: PathBuf,
         /// Tag of the source
         tag: String,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -111,7 +116,7 @@ pub enum BibliographyCommand {
         file: PathBuf,
         #[command(flatten)]
         options: BibliographyArgs,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -141,7 +146,8 @@ pub enum BibliographyCommand {
         run: Option<usize>,
         /// A cited source, repeatable, in order: its tag, then switches
         /// after commas (pages=, volume=, prefix=, suffix=, no-author,
-        /// no-year, no-title)
+        /// no-year, no-title). A tag holding a comma is refused here: use
+        /// `--sources`
         #[arg(
             long = "source",
             value_name = "SPEC",
@@ -158,7 +164,7 @@ pub enum BibliographyCommand {
         /// Formatting locale of the citation (a Windows LCID, such as 1033)
         #[arg(long)]
         locale: Option<u32>,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -176,7 +182,7 @@ pub enum BibliographyCommand {
         index: usize,
         #[command(flatten)]
         options: BibliographyArgs,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -187,7 +193,11 @@ pub enum BibliographyCommand {
     /// what was done
     ///
     /// A field the formatter does not cover yet fails the whole update, and
-    /// nothing is written.
+    /// nothing is written; the error names the style, the source kind and the
+    /// locale. APA 6th covers every source kind, the 11 other styles a book
+    /// by one author with its title, year, city and publisher. A field or a
+    /// source that names no locale is refused unless `--default-locale` is
+    /// given.
     ///
     /// Python: `Document.update_bibliography`.
     Update {
@@ -196,7 +206,7 @@ pub enum BibliographyCommand {
         /// Locale for the fields and sources that name none (a Windows LCID)
         #[arg(long)]
         default_locale: Option<u32>,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -207,7 +217,9 @@ pub enum BibliographyCommand {
 
 #[derive(Args)]
 pub struct BibliographyArgs {
-    /// Style name, such as apa6, chicago or harvard-anglia
+    /// Style name: apa6, chicago, gb7714, gost-name, gost-title,
+    /// harvard-anglia, ieee, iso690-author-date, iso690-numeric, mla7,
+    /// sist02 or turabian
     #[arg(long, value_parser = parse_style)]
     style: BibliographyStyle,
     /// Formatting locale of the bibliography (a Windows LCID)

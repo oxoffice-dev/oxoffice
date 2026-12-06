@@ -6,6 +6,18 @@ use super::*;
 /// ``description`` (alternative text) and ``title`` of the picture, ``decorative``, ``crop``, and for a floating
 /// picture the ``placement`` (``"inline"`` by default), its offsets, alignment, distances and ``relative_height``.
 /// Lengths are EMU.
+///
+/// ``decorative=True`` marks the picture as decorative. ``crop`` is ``(left, top, right, bottom)``, each a fraction
+/// from 0 up to 1 of the picture, leaving a visible rectangle. ``placement`` is ``inline``, ``square``, ``tight``,
+/// ``top_and_bottom``, ``behind`` or ``in_front``; anything but ``inline`` floats the picture, and an inline picture
+/// takes no offset, alignment, distance, relative-from or ``relative_height`` operand (``ValueError``).
+/// ``horizontal_relative_from`` is ``page`` (the default), ``margin``, ``column``, ``character``, ``left_margin``,
+/// ``right_margin``, ``inside_margin`` or ``outside_margin``; ``vertical_relative_from`` is ``page`` (the default),
+/// ``margin``, ``paragraph``, ``line``, ``top_margin``, ``bottom_margin``, ``inside_margin`` or ``outside_margin``;
+/// another value raises ``ValueError``. ``horizontal_alignment`` is ``left``, ``center``, ``right``, ``inside`` or
+/// ``outside``; ``vertical_alignment`` is ``top``, ``center``, ``bottom``, ``inside`` or ``outside``. An alignment
+/// and an offset on the same axis conflict (``ValueError``). ``distances`` is the wrap distance ``(top, right,
+/// bottom, left)``, none negative.
 #[pyclass(name = "PictureOptions", frozen, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyPictureOptions {

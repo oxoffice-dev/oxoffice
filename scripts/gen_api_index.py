@@ -17,7 +17,10 @@ Each entry is one public class, method, property, function or attribute:
     o  number of further overloads
     d  summary: the first sentence of the docstring
     e  example: the first `>>>` line, or the first line of a block after a paragraph ending in `::`
-    t  the rest of the first paragraph, searched but never printed
+    t  the rest of the docstring, up to a limit: searched, never printed
+    f  the whole docstring after `inspect.cleandoc`, paragraphs and indentation as written; absent when there is
+       no docstring or when it is only the summary. `api` prints it for a name given exactly, for a single hit
+       and with `--doc`
 """
 
 import ast
@@ -45,10 +48,10 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def split_doc(doc: str | None) -> tuple[str, str, str]:
-    """(summary, rest of the first paragraph, example) of a docstring."""
+def split_doc(doc: str | None) -> tuple[str, str, str, str]:
+    """(summary, rest of the docstring, example, whole docstring) of a docstring."""
     if not doc or not doc.strip():
-        return "", "", ""
+        return "", "", "", ""
     doc = inspect_cleandoc(doc)
     paragraphs = re.split(r"\n\s*\n", doc)
     first = flat(paragraphs[0])
@@ -60,7 +63,7 @@ def split_doc(doc: str | None) -> tuple[str, str, str]:
     example = extract_example(doc)
     # The rest of the docstring is searched too, up to a limit.
     others = " ".join(flat(p) for p in paragraphs[1:])
-    return summary, (rest + " " + others).strip()[:TEXT_LIMIT], example
+    return summary, (rest + " " + others).strip()[:TEXT_LIMIT], example, doc
 
 
 def extract_example(doc: str) -> str:
@@ -123,7 +126,7 @@ def decorators(node: ast.FunctionDef) -> set[str]:
 
 
 def entry(kind: str, cls: str, name: str, doc: str | None, a: str | None, r: str | None) -> dict:
-    summary, text, example = split_doc(doc)
+    summary, text, example, whole = split_doc(doc)
     out: dict = {"k": kind, "c": cls, "n": name}
     if a is not None:
         out["a"] = a
@@ -135,6 +138,8 @@ def entry(kind: str, cls: str, name: str, doc: str | None, a: str | None, r: str
         out["e"] = example
     if text:
         out["t"] = text
+    if whole and flat(whole) != summary:
+        out["f"] = whole
     return out
 
 
@@ -164,9 +169,12 @@ def merge(entries: list[dict]) -> list[dict]:
         if key in merged:
             first = merged[key]
             first["o"] = first.get("o", 0) + 1
+            borrows_summary = "d" not in first
             for field in ("d", "e", "t"):
                 if field not in first and field in item:
                     first[field] = item[field]
+            if borrows_summary and "f" in item:  # the whole text goes with the summary it explains
+                first["f"] = item["f"]
         else:
             merged[key] = item
     return list(merged.values())

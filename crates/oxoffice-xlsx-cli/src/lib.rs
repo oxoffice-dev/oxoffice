@@ -230,7 +230,8 @@ enum Command {
         json: bool,
     },
     /// Search the Python API: the public names that match all the words, in the name first, then the
-    /// docstring. A class name alone lists its members
+    /// docstring. A class name alone lists its members; a name typed exactly, or a single match, prints
+    /// its whole docstring
     Api {
         /// Words to match, in any order (`comment`, `bookmark range`, `Paragraph`)
         #[arg(required = true)]
@@ -238,6 +239,9 @@ enum Command {
         /// Print every match, not the first few
         #[arg(long)]
         all: bool,
+        /// Print the whole docstring of every hit shown
+        #[arg(long)]
+        doc: bool,
         /// Output the matches as schema-1 JSON
         #[arg(long)]
         json: bool,
@@ -1093,8 +1097,14 @@ pub fn run(cli: Cli) {
         oxoffice_cli_support::guide::run("xlsx", guide_pages(), args, *all, *json);
         return;
     }
-    if let Command::Api { words, all, json } = &cli.command {
-        oxoffice_cli_support::api::run(API_INDEX, "xlsx", words, *all, *json);
+    if let Command::Api {
+        words,
+        all,
+        doc,
+        json,
+    } = &cli.command
+    {
+        oxoffice_cli_support::api::run(API_INDEX, "xlsx", words, *all, *doc, *json);
         return;
     }
     let mut differs = false;

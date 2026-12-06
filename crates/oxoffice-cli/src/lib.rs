@@ -61,9 +61,9 @@ pub fn guide_text(format: &str, args: &[String], all: bool, all_hint: &str) -> O
 }
 
 /// The schema-1 JSON of an API search (`oxoffice <format> api WORD... --all
-/// --json`), for `oxoffice.<format>.api()`. `format` is `docx`, `pptx` or
-/// `xlsx`; any other value is `None`.
-pub fn api_search_json(format: &str, words: &[String]) -> Option<String> {
+/// --json`, plus `--doc` when `doc`), for `oxoffice.<format>.api()`. `format`
+/// is `docx`, `pptx` or `xlsx`; any other value is `None`.
+pub fn api_search_json(format: &str, words: &[String], doc: bool) -> Option<String> {
     let index = match format {
         "docx" => oxoffice_docx_cli::API_INDEX,
         "pptx" => oxoffice_pptx_cli::API_INDEX,
@@ -71,7 +71,7 @@ pub fn api_search_json(format: &str, words: &[String]) -> Option<String> {
         _ => return None,
     };
     let found = oxoffice_cli_support::api::search(index, format, words);
-    Some(found.to_json(true).to_string())
+    Some(found.to_json(true, doc).to_string())
 }
 
 #[derive(Parser)]

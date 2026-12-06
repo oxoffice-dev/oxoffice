@@ -41,6 +41,7 @@ pub struct Entry {
     summary: String,
     example: String,
     text: String,
+    whole: String,
 }
 
 impl Entry {
@@ -57,6 +58,7 @@ impl Entry {
             summary: text("d"),
             example: text("e"),
             text: text("t"),
+            whole: text("f"),
         }
     }
 
@@ -112,8 +114,8 @@ impl Entry {
         }
     }
 
-    /// The one-line form: signature, markers, then the summary.
-    fn line(&self) -> String {
+    /// The signature with its markers, without the summary.
+    fn head(&self) -> String {
         let mut line = self.signature(ARGS_LIMIT);
         if self.settable {
             line.push_str(" [rw]");
@@ -121,6 +123,12 @@ impl Entry {
         if self.overloads > 0 {
             let _ = write!(line, " (+{} overloads)", self.overloads);
         }
+        line
+    }
+
+    /// The one-line form: signature, markers, then the summary.
+    fn line(&self) -> String {
+        let mut line = self.head();
         if !self.summary.is_empty() {
             let _ = write!(line, " -- {}", self.summary);
         }
@@ -136,7 +144,38 @@ impl Entry {
         text
     }
 
-    fn to_json(&self) -> Value {
+    /// The whole docstring: the indexed text, else the summary, else nothing.
+    fn doc(&self) -> &str {
+        if self.whole.is_empty() {
+            &self.summary
+        } else {
+            &self.whole
+        }
+    }
+
+    /// The full form: the signature with its markers, then the whole
+    /// docstring indented four spaces (the example is inside it).
+    fn full_text(&self) -> String {
+        let mut text = self.head();
+        for line in self.doc().lines() {
+            text.push('\n');
+            if !line.trim().is_empty() {
+                text.push_str("    ");
+                text.push_str(line.trim_end());
+            }
+        }
+        text
+    }
+
+    fn printed(&self, full: bool) -> String {
+        if full {
+            self.full_text()
+        } else {
+            self.rendered()
+        }
+    }
+
+    fn to_json(&self, full: bool) -> Value {
         let mut record = json!({
             "kind": self.kind,
             "class": if self.class.is_empty() { Value::Null } else { Value::from(self.class.clone()) },
@@ -146,7 +185,9 @@ impl Entry {
             "summary": self.summary,
             "settable": self.settable,
             "overloads": self.overloads,
-            "text": self.rendered(),
+            "doc": self.doc(),
+            "full": full,
+            "text": self.printed(full),
         });
         if !self.example.is_empty() {
             record["example"] = Value::from(self.example.clone());
@@ -164,6 +205,8 @@ pub struct Search {
     pub entries: Vec<Entry>,
     pub shown: usize,
     pub suggestions: Vec<String>,
+    /// The qualified name typed as it is, when the query is that one word.
+    exact: Option<String>,
 }
 
 fn words_of(args: &[String]) -> Vec<String> {
@@ -188,12 +231,14 @@ pub(crate) fn has(hay: &str, word: &str) -> bool {
 
 /// The rank of an entry for the words, `None` when a word matches nowhere.
 /// The name counts most, then the class, the summary, the rest of the
-/// docstring, and the types of the signature.
+/// docstring, and the types of the signature; the whole docstring counts
+/// last, so a word that only sits past the indexed text still finds its entry.
 fn score(entry: &Entry, words: &[String]) -> Option<(bool, u32)> {
     let name = entry.name.to_lowercase();
     let class = entry.class.to_lowercase();
     let summary = entry.summary.to_lowercase();
     let text = entry.text.to_lowercase();
+    let whole = entry.whole.to_lowercase();
     let types = format!("{} {}", entry.args.as_deref().unwrap_or(""), entry.ret).to_lowercase();
     let mut total = 0;
     let mut all_in_name = true;
@@ -215,6 +260,8 @@ fn score(entry: &Entry, words: &[String]) -> Option<(bool, u32)> {
             10
         } else if has(&types, word) {
             5
+        } else if has(&whole, word) {
+            2
         } else {
             return None;
         };
@@ -283,7 +330,8 @@ fn suggest(entries: &[Entry], words: &[String]) -> Vec<String> {
 
 /// Search `index` (the JSON array of one format) for the words: every word
 /// must match, in the name first, then the docstring. A single word that is a
-/// class name lists the class and its members.
+/// class name lists the class and its members. A name typed exactly, or a
+/// single hit, prints its whole docstring (see [`Search::is_full`]).
 pub fn search(index: &str, format: &str, args: &[String]) -> Search {
     let value: Value = serde_json::from_str(index).expect("the API index is a JSON array");
     let entries: Vec<Entry> = value
@@ -343,14 +391,29 @@ pub fn search(index: &str, format: &str, args: &[String]) -> Search {
         entries: hits,
         shown,
         suggestions,
+        exact: match raw.as_slice() {
+            [word] => Some((*word).to_owned()),
+            _ => None,
+        },
     }
 }
 
 impl Search {
+    /// Whether hit `index` prints in full: with `doc`, when it is the only
+    /// hit, or when the query is its qualified name as typed.
+    fn is_full(&self, index: usize, doc: bool) -> bool {
+        doc || self.entries.len() == 1
+            || self.exact.as_deref().is_some_and(|word| {
+                let qualified = self.entries[index].qualified();
+                // A word with a dot cannot be a plain search word: any case.
+                word == qualified || (word.contains('.') && word.eq_ignore_ascii_case(&qualified))
+            })
+    }
+
     /// The text of the default output, or of every hit with `all`.
     /// `all_hint` names the way to ask for all of them (`--all` on the
     /// command line).
-    pub fn text(&self, all: bool, all_hint: &str) -> String {
+    pub fn text(&self, all: bool, doc: bool, all_hint: &str) -> String {
         let query = self.words.join(" ");
         if self.entries.is_empty() {
             let mut text = format!("No {} API name matches \"{query}\".", self.format);
@@ -364,8 +427,8 @@ impl Search {
         }
         let count = if all { self.entries.len() } else { self.shown };
         let mut text = String::new();
-        for entry in &self.entries[..count] {
-            text.push_str(&entry.rendered());
+        for (i, entry) in self.entries[..count].iter().enumerate() {
+            text.push_str(&entry.printed(self.is_full(i, doc)));
             text.push('\n');
         }
         if count < self.entries.len() {
@@ -375,7 +438,7 @@ impl Search {
     }
 
     /// The schema-1 record of `--json`: every hit, or the default ones.
-    pub fn to_json(&self, all: bool) -> Value {
+    pub fn to_json(&self, all: bool, doc: bool) -> Value {
         let count = if all { self.entries.len() } else { self.shown };
         json!({
             "schema": 1,
@@ -383,26 +446,26 @@ impl Search {
             "words": self.words,
             "total": self.entries.len(),
             "shown": self.shown,
-            "entries": self.entries[..count].iter().map(Entry::to_json).collect::<Vec<_>>(),
+            "entries": self.entries[..count].iter().enumerate().map(|(i, e)| e.to_json(self.is_full(i, doc))).collect::<Vec<_>>(),
             "suggestions": self.suggestions,
             // The sentence printed when nothing matches, for callers that print it as is.
-            "message": if self.entries.is_empty() { Value::from(self.text(true, "").trim_end()) } else { Value::Null },
+            "message": if self.entries.is_empty() { Value::from(self.text(true, false, "").trim_end()) } else { Value::Null },
         })
     }
 }
 
 /// Run `oxoffice <format> api`: print the search on stdout. A closed pipe
 /// ends the output quietly.
-pub fn run(index: &str, format: &str, words: &[String], all: bool, json: bool) {
+pub fn run(index: &str, format: &str, words: &[String], all: bool, doc: bool, json: bool) {
     let found = search(index, format, words);
     let mut out = io::stdout().lock();
     let text = if json {
         let mut text =
-            serde_json::to_string_pretty(&found.to_json(all)).expect("the record serialises");
+            serde_json::to_string_pretty(&found.to_json(all, doc)).expect("the record serialises");
         text.push('\n');
         text
     } else {
-        found.text(all, "--all")
+        found.text(all, doc, "--all")
     };
     let _ = out.write_all(text.as_bytes());
 }
@@ -414,14 +477,16 @@ mod tests {
     /// A small index: namesakes in a minor class before the main class, one
     /// documented and one not, and an example.
     const INDEX: &str = r#"[
-        {"k":"class","c":"","n":"Document","d":"A document."},
+        {"k":"class","c":"","n":"Document","d":"A document.","f":"A document.\n\nIt holds paragraphs.\n\n>>> Document()"},
         {"k":"class","c":"","n":"Bookmark"},
         {"k":"property","c":"Bookmark","n":"tables","r":"int"},
         {"k":"property","c":"Bookmark","n":"bookmarks","r":"int"},
         {"k":"property","c":"Document","n":"tables","r":"int"},
         {"k":"property","c":"HeaderFooter","n":"tables","r":"int","d":"The tables of the header."},
         {"k":"method","c":"Document","n":"save","a":"path: str","r":"None","d":"Save it.","e":"doc.save('a.docx')"},
-        {"k":"method","c":"Document","n":"remove","a":"id: int","d":"Remove a bookmark.","t":"More words."},
+        {"k":"method","c":"Document","n":"save_as","a":"path: str","d":"Save it under a name."},
+        {"k":"method","c":"Document","n":"remove","a":"id: int","d":"Remove a bookmark.","t":"More words.","f":"Remove a bookmark.\n\nMore words.\n\nA zebra at the end.\n\n>>> doc.remove(1)"},
+        {"k":"method","c":"Document","n":"rebuild_toc","d":"Table des mati\u00e8res","f":"Table des mati\u00e8res \u2014 \u65e5\u672c\u8a9e\n\nSecond \u00e9l\u00e9ment."},
         {"k":"method","c":"Document","n":"add_bookmark","a":"name: str"}
     ]"#;
 
@@ -463,7 +528,7 @@ mod tests {
     #[test]
     fn an_example_prints_on_its_own_line_and_is_in_the_json() {
         let found = search(INDEX, "docx", &["save".to_owned()]);
-        let text = found.text(true, "--all");
+        let text = found.text(true, false, "--all");
         assert!(
             text.contains(
                 "Document.save(path: str) -> None -- Save it.\n    e.g. doc.save('a.docx')\n"
@@ -471,8 +536,150 @@ mod tests {
             "{text}"
         );
         assert_eq!(
-            found.to_json(true)["entries"][0]["example"],
+            found.to_json(true, false)["entries"][0]["example"],
             "doc.save('a.docx')"
         );
+    }
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_exact_qualified_name_prints_its_whole_docstring_and_the_other_hits_as_lines() {
+        // `save_as` is a second hit: only the exact name prints in full.
+        let found = search(INDEX, "docx", &words(&["Document.save"]));
+        assert!(found.entries.len() > 1);
+        let text = found.text(true, false, "--all");
+        assert!(
+            text.starts_with("Document.save(path: str) -> None\n    Save it.\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Document.save_as(path: str) -- Save it under a name.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_qualified_name_typed_in_another_case_is_an_exact_name() {
+        let found = search(INDEX, "docx", &words(&["document.SAVE"]));
+        assert!(found.entries.len() > 1);
+        let text = found.text(true, false, "--all");
+        assert!(
+            text.starts_with("Document.save(path: str) -> None\n    Save it.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_word_only_past_the_indexed_text_finds_its_entry_after_the_others() {
+        let found = search(INDEX, "docx", &words(&["zebra"]));
+        let order: Vec<String> = found.entries.iter().map(Entry::qualified).collect();
+        assert_eq!(order, ["Document.remove"]);
+        // A word the indexed text holds still ranks above a whole-docstring match.
+        let found = search(INDEX, "docx", &words(&["words"]));
+        assert_eq!(found.entries[0].qualified(), "Document.remove");
+    }
+
+    #[test]
+    fn a_name_with_no_docstring_prints_its_signature_alone() {
+        let found = search(INDEX, "docx", &words(&["Document.add_bookmark"]));
+        assert_eq!(
+            found.text(true, false, "--all"),
+            "Document.add_bookmark(name: str)\n"
+        );
+    }
+
+    #[test]
+    fn a_multi_byte_docstring_prints_whole_in_the_full_form() {
+        let found = search(INDEX, "docx", &words(&["Document.rebuild_toc"]));
+        let text = found.text(true, false, "--all");
+        assert!(
+            text.contains("    Table des mati\u{e8}res \u{2014} \u{65e5}\u{672c}\u{8a9e}\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n\n    Second \u{e9}l\u{e9}ment.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn doc_prints_every_hit_past_the_budget() {
+        let long = "x".repeat(900);
+        let items: Vec<String> = (0..6)
+            .map(|i| format!(r#"{{"k":"method","c":"Document","n":"item{i}","d":"Item {i}.","f":"Item {i}.\n\n{long}"}}"#))
+            .collect();
+        let index = format!("[{}]", items.join(","));
+        let found = search(&index, "docx", &words(&["item"]));
+        let full = found.text(true, true, "--all");
+        assert_eq!(found.entries.len(), 6);
+        assert_eq!(full.matches(&long).count(), 6);
+        assert!(found.text(false, true, "--all").matches(&long).count() == found.shown);
+    }
+
+    #[test]
+    fn a_single_hit_prints_in_full_and_a_summary_stands_for_a_missing_docstring() {
+        let found = search(INDEX, "docx", &words(&["save_as"]));
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(
+            found.text(false, false, "--all"),
+            "Document.save_as(path: str)\n    Save it under a name.\n"
+        );
+    }
+
+    #[test]
+    fn doc_prints_every_hit_shown_in_full_and_shows_as_many_as_without_it() {
+        let found = search(INDEX, "docx", &words(&["bookmark"]));
+        assert!(found.entries.len() > 1);
+        let plain = found.text(false, false, "--all");
+        let full = found.text(false, true, "--all");
+        assert!(full.contains("\n    More words.\n"), "{full}");
+        assert!(!plain.contains("\n    More words.\n"), "{plain}");
+        let shown = |t: &str| {
+            t.lines()
+                .filter(|l| !l.starts_with(' ') && !l.is_empty() && !l.contains(" more, use "))
+                .count()
+        };
+        assert_eq!(shown(&plain), found.shown.min(found.entries.len()));
+        assert_eq!(shown(&full), shown(&plain));
+        assert!(!full.contains("  \n"), "no trailing spaces");
+    }
+
+    #[test]
+    fn a_class_name_typed_as_is_prints_the_class_docstring_in_full_then_its_members_as_lines() {
+        let found = search(INDEX, "docx", &words(&["Document"]));
+        let text = found.text(true, false, "--all");
+        assert!(
+            text.starts_with(
+                "class Document\n    A document.\n\n    It holds paragraphs.\n\n    >>> Document()\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("Document.save(path: str) -> None -- Save it.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn json_carries_the_whole_docstring_and_whether_it_printed_in_full() {
+        let found = search(INDEX, "docx", &words(&["Document"]));
+        let record = found.to_json(true, false);
+        let entries = record["entries"].as_array().unwrap();
+        assert_eq!(entries[0]["full"], true);
+        assert_eq!(
+            entries[0]["doc"],
+            "A document.\n\nIt holds paragraphs.\n\n>>> Document()"
+        );
+        assert_eq!(entries[1]["full"], false);
+        assert_eq!(entries[1]["doc"], entries[1]["summary"]);
+        assert_eq!(entries[1]["text"], found.entries[1].rendered());
+        let bare = entries
+            .iter()
+            .find(|e| e["name"] == "add_bookmark")
+            .unwrap();
+        assert_eq!(bare["doc"], "");
     }
 }

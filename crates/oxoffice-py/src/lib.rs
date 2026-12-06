@@ -39,8 +39,8 @@ fn limitations_json() -> &'static str {
 
 /// The matches of an API search as schema-1 JSON, see `oxoffice.docx.api()`.
 #[pyfunction]
-fn api_search_json(format: &str, words: Vec<String>) -> PyResult<String> {
-    oxoffice_cli::api_search_json(format, &words).ok_or_else(|| {
+fn api_search_json(format: &str, words: Vec<String>, doc: bool) -> PyResult<String> {
+    oxoffice_cli::api_search_json(format, &words, doc).ok_or_else(|| {
         pyo3::exceptions::PyValueError::new_err(format!("unknown format {format:?}"))
     })
 }
