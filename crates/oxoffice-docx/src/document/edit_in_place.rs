@@ -167,7 +167,7 @@ struct FontTableCopy {
 
 #[derive(Clone, Debug)]
 struct ThemeCopy {
-    theme: Option<oxoffice_drawing::theme::CT_OfficeStyleSheet>,
+    theme: Option<Box<oxoffice_drawing::theme::CT_OfficeStyleSheet>>,
     part_name: Option<String>,
     dirty: bool,
 }

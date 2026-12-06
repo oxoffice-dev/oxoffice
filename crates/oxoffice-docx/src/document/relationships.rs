@@ -424,7 +424,7 @@ impl Document {
             if self.theme_dirty && self.theme_part_name.as_deref() == Some(part_name.as_str()) {
                 self.package.set_part(&part_name, bytes);
             }
-            self.theme = Some(theme);
+            self.theme = Some(Box::new(theme));
             self.theme_part_name = Some(part_name);
             return Ok(());
         }
@@ -458,7 +458,7 @@ impl Document {
                 .reserve_relationship_id_checked(&document_part)?;
             relationships.add_with_id(&id, rel_types::THEME, &target);
         }
-        self.theme = Some(theme);
+        self.theme = Some(Box::new(theme));
         self.theme_part_name = Some(theme_part);
         self.theme_dirty = false;
         Ok(())
@@ -536,7 +536,7 @@ impl Document {
             if self.theme_dirty && self.theme_part_name.as_deref() == Some(part_name.as_str()) {
                 self.package.set_part(&part_name, bytes);
             }
-            self.theme = Some(theme);
+            self.theme = Some(Box::new(theme));
             self.theme_part_name = Some(part_name);
             return Ok(());
         }
@@ -557,7 +557,7 @@ impl Document {
             .identifiers
             .reserve_relationship_id_checked(&document_part)?;
         self.add_relationship_journaled(Some(&document_part), &id, rel_types::THEME, &target);
-        self.theme = Some(theme);
+        self.theme = Some(Box::new(theme));
         self.theme_part_name = Some(theme_part);
         self.theme_dirty = false;
         Ok(())

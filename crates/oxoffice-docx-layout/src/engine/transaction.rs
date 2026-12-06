@@ -85,7 +85,10 @@ impl Engine {
     /// Take a reusable engine only when its complete retained-work context
     /// matches the proposed receiver input.
     #[doc(hidden)]
-    pub fn take_if_compatible(source: &mut Option<Self>, input: &LayoutInput) -> Option<Self> {
+    pub fn take_if_compatible(
+        source: &mut Option<Box<Self>>,
+        input: &LayoutInput,
+    ) -> Option<Box<Self>> {
         Self::take_if_compatible_with_caller_aliases(source, input, &[])
     }
 
@@ -93,10 +96,10 @@ impl Engine {
     /// context matches the proposed receiver input.
     #[doc(hidden)]
     pub fn take_if_compatible_with_caller_aliases(
-        source: &mut Option<Self>,
+        source: &mut Option<Box<Self>>,
         input: &LayoutInput,
         caller_font_aliases: &[(String, String)],
-    ) -> Option<Self> {
+    ) -> Option<Box<Self>> {
         let caller_font_aliases = bounded_caller_aliases(caller_font_aliases);
         let has_wrapping_drawing = document_has_wrapping_drawing(input);
         let compatible = source.as_ref().is_some_and(|engine| {

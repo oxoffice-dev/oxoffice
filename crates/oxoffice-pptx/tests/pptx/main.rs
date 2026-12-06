@@ -6,6 +6,7 @@ mod compatibility;
 mod corpus;
 mod duplicate;
 mod embedded;
+mod stack_size;
 // Lint runs this binary without `render` too: the writings run once.
 #[cfg(feature = "render")]
 mod equivalent_writings;
