@@ -252,7 +252,7 @@ impl Document {
     ///
     /// Falls back to the US Letter default (6.5") when the section does not
     /// specify a size, and never returns a non-positive width.
-    pub(crate) fn text_width_twips(&self) -> i32 {
+    fn text_width_twips(&self) -> i32 {
         const DEFAULT_TEXT_WIDTH: i32 = 9360;
 
         let Some(sect) = self.document.body.sect_pr.as_ref() else {

@@ -962,7 +962,10 @@ impl Document {
     /// Insert one bounded HTML fragment at a checked block location.
     ///
     /// Images are resolved only from data URIs or the explicit resource slice.
-    /// The document remains unchanged if parsing, projection, package
+    /// A picture wider than the room it is in (the text column of the section
+    /// that holds the location, or the table cell, less the paragraph's
+    /// indents) is scaled down to it, aspect ratio kept, and one taller than
+    /// the text height too; none is scaled up. The document remains unchanged if parsing, projection, package
     /// reconciliation, insertion, or reopen validation fails.
     pub fn insert_html_fragment(
         &mut self,
@@ -997,8 +1000,59 @@ impl Document {
             && !in_control)
             .then(|| modeled_main_cell_route(&source_xml, &owner))
             .transpose()?;
-        let projected =
-            crate::html::project_html_fragment(&mut candidate, &destination.story, html, images)?;
+        let place = match (&modeled_cell_route, destination.story.kind) {
+            (Some((content_index, cell_index)), StoryKind::TableCell) => {
+                let mut cell_index = *cell_index;
+                let table_width = |table: &CT_Tbl| {
+                    let columns = table.grid.as_ref().map_or(0, |grid| grid.columns.len());
+                    let total: i32 = table.grid.as_ref().map_or(0, |grid| {
+                        grid.columns.iter().map(|column| column.width.0).sum()
+                    });
+                    (columns > 0).then(|| total / columns as i32)
+                };
+                let (own, share) = match candidate.document.body.content.get_mut(*content_index) {
+                    Some(BodyContent::Table(table)) => {
+                        let share = table_width(table);
+                        let cell = nth_cell_in_table(table, &mut cell_index);
+                        (
+                            cell.map(|cell| {
+                                let span = cell
+                                    .properties
+                                    .as_ref()
+                                    .and_then(|properties| properties.grid_span)
+                                    .unwrap_or(1);
+                                let width = cell
+                                    .properties
+                                    .as_ref()
+                                    .and_then(|properties| properties.width.as_ref())
+                                    .filter(|width| width.width_type == "dxa" && width.w > 0)
+                                    .map(|width| width.w);
+                                (width, span)
+                            }),
+                            share,
+                        )
+                    }
+                    _ => (None, None),
+                };
+                // The cell's own width, else its share of the table grid,
+                // less the cell margins.
+                own.and_then(|(width, span)| width.or(share.map(|share| share * span as i32)))
+                    .map_or(crate::html::FragmentPlace::Body(None), |width| {
+                        crate::html::FragmentPlace::Cell((width - 216).max(360))
+                    })
+            }
+            (_, StoryKind::Body) if part_name == candidate.doc_part_name && !in_control => {
+                crate::html::FragmentPlace::Body(Some(direct_index))
+            }
+            _ => crate::html::FragmentPlace::Body(None),
+        };
+        let projected = crate::html::project_html_fragment(
+            &mut candidate,
+            &destination.story,
+            html,
+            images,
+            place,
+        )?;
         let inserted_count = projected.content.len();
         if destination.story.kind == StoryKind::Body
             && part_name == candidate.doc_part_name

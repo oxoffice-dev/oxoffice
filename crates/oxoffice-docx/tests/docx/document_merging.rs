@@ -995,6 +995,182 @@ fn source_stories_with(doc: &mut Document, text: &str) -> Vec<String> {
 
 // ---- import_fragment ----
 
+/// A saved document of these paragraphs whose theme names these minor fonts
+/// (Latin, East Asian) and whose styles part holds these `w:docDefaults`.
+fn doc_with_defaults(defaults: &str, minor: (&str, &str), paragraphs: &[&str]) -> Document {
+    let mut doc = doc_with(paragraphs);
+    let mut theme = oxoffice_drawing::theme::CT_OfficeStyleSheet::office_default();
+    theme.theme_elements.font_scheme.minor_font.latin.typeface = minor.0.to_owned();
+    theme
+        .theme_elements
+        .font_scheme
+        .minor_font
+        .east_asian
+        .typeface = minor.1.to_owned();
+    doc.set_theme(theme).unwrap();
+    let bytes = doc.to_bytes().expect("document saves");
+    let mut package = OpcPackage::from_reader(Cursor::new(bytes)).expect("package opens");
+    let xml = String::from_utf8(package.get_part("/word/styles.xml").unwrap().to_vec())
+        .expect("styles are UTF-8");
+    let block = format!("<w:docDefaults>{defaults}</w:docDefaults>");
+    let xml = match (xml.find("<w:docDefaults"), xml.find("</w:docDefaults>")) {
+        (Some(start), Some(end)) => {
+            format!(
+                "{}{block}{}",
+                &xml[..start],
+                &xml[end + "</w:docDefaults>".len()..]
+            )
+        }
+        _ => {
+            let open_end = xml
+                .find("<w:styles")
+                .and_then(|at| xml[at..].find('>').map(|n| at + n + 1));
+            let at = open_end.expect("a styles root");
+            format!("{}{block}{}", &xml[..at], &xml[at..])
+        }
+    };
+    package.set_part("/word/styles.xml", xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).expect("package writes");
+    Document::from_bytes(&out.into_inner()).expect("document opens")
+}
+
+fn run_defaults(fonts: &str, size: &str, language: &str) -> String {
+    format!("<w:rPrDefault><w:rPr>{fonts}{size}{language}</w:rPr></w:rPrDefault>")
+}
+
+/// Import every paragraph of `source` at the end of `doc` with the default
+/// policy, and give the saved main part.
+fn import_all(source: &Document, doc: &mut Document) -> String {
+    let fragment = DocumentFragment::from_range(
+        source,
+        &item_at(source, 0),
+        &ContentLocation::end(body(source)),
+        false,
+    )
+    .unwrap();
+    doc.import_fragment(
+        &ContentLocation::end(body(doc)),
+        &fragment,
+        FragmentConflictPolicy::default(),
+    )
+    .unwrap();
+    let bytes = saved(doc);
+    let parts = crate::support::package_parts(&bytes);
+    assert!(
+        !String::from_utf8_lossy(&parts["word/styles.xml"]).contains("NormalMerge"),
+        "an import brings no copy of the source Normal"
+    );
+    String::from_utf8(parts["word/document.xml"].clone()).unwrap()
+}
+
+#[test]
+fn an_import_writes_a_source_theme_font_as_the_font_its_theme_names() {
+    let theme_fonts = r#"<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi" w:eastAsiaTheme="minorEastAsia" w:cstheme="minorBidi"/>"#;
+    let source = doc_with_defaults(
+        &run_defaults(theme_fonts, r#"<w:sz w:val="22"/>"#, ""),
+        ("Source Face", "Source Mincho"),
+        &["plain"],
+    );
+    let named = r#"<w:rFonts w:ascii="Dest Sans" w:hAnsi="Dest Sans"/>"#;
+    let mut doc = reopen(&mut doc_with_defaults(
+        &run_defaults(named, r#"<w:sz w:val="22"/>"#, ""),
+        ("Dest Face", "Dest Mincho"),
+        &["dest"],
+    ));
+    let main = import_all(&source, &mut doc);
+    assert!(main.contains(r#"w:ascii="Source Face""#), "{main}");
+    assert!(main.contains(r#"w:hAnsi="Source Face""#), "{main}");
+    assert!(main.contains(r#"w:eastAsia="Source Mincho""#), "{main}");
+}
+
+#[test]
+fn an_import_keeps_a_theme_font_that_the_destination_theme_names_otherwise() {
+    let theme_fonts = r#"<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/>"#;
+    let defaults = run_defaults(theme_fonts, r#"<w:sz w:val="22"/>"#, "");
+    let source = doc_with_defaults(&defaults, ("Calibri", ""), &["plain"]);
+    let mut doc = reopen(&mut doc_with_defaults(&defaults, ("Arial", ""), &["dest"]));
+    let main = import_all(&source, &mut doc);
+    assert!(main.contains(r#"w:ascii="Calibri""#), "{main}");
+}
+
+#[test]
+fn an_import_keeps_the_east_asian_and_complex_script_fonts_and_sizes_of_the_source() {
+    let source = doc_with_defaults(
+        &run_defaults(
+            r#"<w:rFonts w:ascii="Source Serif" w:hAnsi="Source Serif" w:eastAsia="Source Mincho" w:cs="Source Arabic"/>"#,
+            r#"<w:sz w:val="26"/><w:szCs w:val="30"/>"#,
+            "",
+        ),
+        ("Minor", "Minor EA"),
+        &["abc"],
+    );
+    let mut doc = reopen(&mut doc_with_defaults(
+        &run_defaults(
+            r#"<w:rFonts w:ascii="Dest Sans" w:hAnsi="Dest Sans" w:eastAsia="Dest Mincho" w:cs="Dest Arabic"/>"#,
+            r#"<w:sz w:val="22"/><w:szCs w:val="22"/>"#,
+            "",
+        ),
+        ("Minor", "Minor EA"),
+        &["dest"],
+    ));
+    let main = import_all(&source, &mut doc);
+    for expected in [
+        r#"w:eastAsia="Source Mincho""#,
+        r#"w:cs="Source Arabic""#,
+        r#"<w:sz w:val="26"/>"#,
+        r#"<w:szCs w:val="30"/>"#,
+    ] {
+        assert!(main.contains(expected), "{expected}: {main}");
+    }
+}
+
+#[test]
+fn an_import_whose_defaults_differ_only_in_language_writes_nothing() {
+    let fonts = r#"<w:rFonts w:ascii="Same" w:hAnsi="Same"/>"#;
+    let source = doc_with_defaults(
+        &run_defaults(fonts, r#"<w:sz w:val="22"/>"#, r#"<w:lang w:val="fr-FR"/>"#),
+        ("Minor", ""),
+        &["plain"],
+    );
+    let mut doc = reopen(&mut doc_with_defaults(
+        &run_defaults(fonts, r#"<w:sz w:val="22"/>"#, r#"<w:lang w:val="en-US"/>"#),
+        ("Minor", ""),
+        &["dest"],
+    ));
+    let main = import_all(&source, &mut doc);
+    assert!(
+        !main.contains("<w:rFonts") && !main.contains("<w:sz "),
+        "{main}"
+    );
+    assert_eq!(main.matches("w:pStyle").count(), 0, "{main}");
+}
+
+#[test]
+fn an_import_with_another_default_font_keeps_the_destination_paragraph_style() {
+    let source = doc_with_defaults(
+        &run_defaults(
+            r#"<w:rFonts w:ascii="Source Serif" w:hAnsi="Source Serif"/>"#,
+            "",
+            "",
+        ),
+        ("Minor", ""),
+        &["plain"],
+    );
+    let mut doc = reopen(&mut doc_with_defaults(
+        &run_defaults(
+            r#"<w:rFonts w:ascii="Dest Sans" w:hAnsi="Dest Sans"/>"#,
+            "",
+            "",
+        ),
+        ("Minor", ""),
+        &["dest"],
+    ));
+    let main = import_all(&source, &mut doc);
+    assert!(main.contains(r#"w:ascii="Source Serif""#), "{main}");
+    assert_eq!(main.matches("w:pStyle").count(), 0, "{main}");
+}
+
 #[test]
 fn an_import_keeps_the_source_default_font_on_text_that_relies_on_it() {
     let mut source = doc_with(&["plain text"]);

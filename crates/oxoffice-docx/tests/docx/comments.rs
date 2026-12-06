@@ -331,6 +331,71 @@ fn clone_content_copies_the_comments_anchored_in_the_block_with_their_replies() 
     );
 }
 
+/// A comment whose range is only partly in the copied block is copied with
+/// its range cut to the block, and the document stays valid.
+#[test]
+fn clone_content_cuts_a_comment_range_that_runs_past_the_block_to_the_block() {
+    let mut doc = doc_with(&["one", "two", "three"]);
+    let root = doc
+        .add_comment(run_range(0, 0, 1, 1), "Ada", None, "root")
+        .unwrap();
+    doc.reply_to(root, "Ben", "a reply").unwrap();
+    let mut doc = reopen(&mut doc);
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let source = items[0].location().clone();
+    let end = ContentLocation::end(body_story(&doc));
+    doc.clone_content(&source, &end).unwrap();
+    // And the block the range ends in.
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let second = items[1].location().clone();
+    doc.clone_content(&second, &ContentLocation::end(body_story(&doc)))
+        .unwrap();
+    let doc = reopen(&mut doc);
+    let report = doc.validate().unwrap();
+    assert!(report.is_valid(), "{:?}", report.findings);
+    assert_eq!(doc.comments().len(), 6);
+    for comment in doc.comments() {
+        assert!(
+            doc.comment_anchor(comment.id()).unwrap().is_some(),
+            "comment {} has a range",
+            comment.id()
+        );
+    }
+}
+
+/// A copy of a comment has its own durable id and the original's instant.
+#[test]
+fn clone_content_gives_copied_comments_their_own_durable_ids_and_the_original_date() {
+    let mut doc = doc_with(&["Hello brave world", "other"]);
+    let root = doc
+        .add_comment_with_date(
+            run_range(0, 0, 0, 1),
+            "Ada",
+            None,
+            "root",
+            CommentDate::At("2026-09-16T11:00:00Z"),
+        )
+        .unwrap();
+    let mut doc = reopen(&mut doc);
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let (source, destination) = (items[0].location().clone(), items[1].location().clone());
+    doc.clone_content(&source, &destination).unwrap();
+    let doc = reopen(&mut doc);
+    let metadata = doc.comment_metadata();
+    let original = metadata.get(&root).expect("the original has metadata");
+    assert!(original.durable_id.is_some() && original.date_utc.is_some());
+    let copy = doc
+        .comments()
+        .iter()
+        .map(|comment| comment.id())
+        .find(|id| *id != root)
+        .unwrap();
+    let copied = metadata.get(&copy).expect("the copy has metadata");
+    assert!(copied.durable_id.is_some());
+    assert_ne!(copied.durable_id, original.durable_id);
+    assert_eq!(copied.date_utc, original.date_utc);
+}
+
 /// Threads are flat, as Word rewrites them (W11): a reply to a reply names
 /// the thread's root.
 #[test]

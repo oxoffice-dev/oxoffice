@@ -754,7 +754,13 @@ impl Document {
                 EditUnit::Numbering,
             ],
             |document| {
-                let projected = crate::html::project_html_fragment(document, &story, html, images)?;
+                let projected = crate::html::project_html_fragment(
+                    document,
+                    &story,
+                    html,
+                    images,
+                    crate::html::FragmentPlace::Body(Some(insert_slot)),
+                )?;
                 for block in &projected.content {
                     if document.block_holds_custom_nested_namespace_owner(block)? {
                         declined = true;

@@ -272,8 +272,8 @@ pub use written_references::SlotHit;
 use block_locations::{BlockSlot, refuse_partial_complex_field, resolve_block_location};
 use edited_paragraph::{admit_edited_paragraph, edited_paragraph_ancestor_context};
 use fragment_checks::{
-    WordXmlOwner, content_fragment_for_insertion, copy_shown_notes, fragment_holds_note_references,
-    copy_fragment_comments, fragment_uses_w14, freshen_content_fragment_identities,
+    WordXmlOwner, content_fragment_for_insertion, copy_fragment_comments, copy_shown_notes,
+    fragment_holds_note_references, fragment_uses_w14, freshen_content_fragment_identities,
     freshen_content_fragment_identities_keeping_comment_anchors,
     freshen_taken_content_fragment_identities, insert_story_fragment, physical_table_cell_owner,
     referenced_relationships, reject_section_owning_content_fragment, serialize_content_fragment,

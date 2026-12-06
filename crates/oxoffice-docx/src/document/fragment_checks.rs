@@ -1369,9 +1369,7 @@ pub(super) fn copy_fragment_comments(
     let remap = if ids.is_empty() {
         BTreeMap::new()
     } else {
-        let source = document.comments.clone();
-        let extended = document.comments_extended.clone();
-        document.import_fragment_comments_staged(source.as_ref(), extended.as_ref(), &ids)?
+        document.copy_comments_with_companions(&ids)?
     };
     let mut updated = wrapped.clone();
     for marker in markers.iter().rev() {
@@ -1385,8 +1383,9 @@ pub(super) fn copy_fragment_comments(
                     .unwrap_or(tag.len());
                 let head = &tag[..tag_end];
                 let old = marker.id.to_string();
-                let found = [b'"', b'\'']
-                    .into_iter()
+                let found = b"\"'"
+                    .iter()
+                    .copied()
                     .find_map(|quote| {
                         let mut needle = b":id=".to_vec();
                         needle.push(quote);
@@ -1408,7 +1407,137 @@ pub(super) fn copy_fragment_comments(
         updated.splice(marker.span.clone(), replacement);
     }
     replace_wrapped_content_fragment(fragment, &updated)?;
+    // A comment whose range is only partly in the block is copied with its
+    // range cut to the block, as Word does: the missing start goes at the
+    // block's start, the missing end and reference at its end.
+    let mut missing_start = Vec::new();
+    let mut missing_end = Vec::new();
+    let mut missing_reference = Vec::new();
+    for (old, new) in &remap {
+        let Ok(old) = old.parse::<i32>() else {
+            continue;
+        };
+        let has = |family: usize| {
+            markers
+                .iter()
+                .any(|marker| marker.id == old && marker.family == family)
+        };
+        if !has(0) {
+            missing_start.push(new.clone());
+        }
+        if !has(1) {
+            missing_end.push(new.clone());
+        }
+        if !has(2) {
+            missing_reference.push(new.clone());
+        }
+    }
+    if !(missing_start.is_empty() && missing_end.is_empty() && missing_reference.is_empty()) {
+        let prefix = fragment
+            .namespace_scope
+            .iter()
+            .find(|(_, uri)| uri.as_str() == WORD_NAMESPACE)
+            .map_or("w", |(prefix, _)| prefix.as_str())
+            .to_owned();
+        clip_comment_range(
+            &mut fragment.xml,
+            &prefix,
+            &missing_start,
+            &missing_end,
+            &missing_reference,
+        )?;
+    }
     Ok(!remap.is_empty())
+}
+
+/// Add the comment range marks `copy_fragment_comments` found missing to the
+/// first and last paragraph of `xml`.
+fn clip_comment_range(
+    xml: &mut Vec<u8>,
+    prefix: &str,
+    starts: &[String],
+    ends: &[String],
+    references: &[String],
+) -> Result<()> {
+    let open = format!("<{prefix}:p");
+    let close = format!("</{prefix}:p>");
+    let is_paragraph_open = |xml: &[u8], at: usize| {
+        xml[at..].starts_with(open.as_bytes())
+            && matches!(xml.get(at + open.len()), Some(b' ' | b'>' | b'/'))
+    };
+    // An empty paragraph written `<w:p/>` takes marks as `<w:p></w:p>`.
+    let mut at = 0;
+    while let Some(found) = xml[at..]
+        .windows(open.len())
+        .position(|w| w == open.as_bytes())
+    {
+        let start = at + found;
+        at = start + open.len();
+        if !is_paragraph_open(xml, start) {
+            continue;
+        }
+        let Some(end) = xml[start..].iter().position(|byte| *byte == b'>') else {
+            break;
+        };
+        let end = start + end;
+        if xml[end - 1] == b'/' {
+            xml.splice(end - 1..=end, format!("></{prefix}:p>").bytes());
+        }
+    }
+    let first = (0..xml.len())
+        .find(|at| is_paragraph_open(xml, *at))
+        .ok_or_else(|| Error::Other("copied comment has no paragraph to anchor".to_owned()))?;
+    let end_ids = ends
+        .iter()
+        .map(|id| format!(r#"<{prefix}:commentRangeEnd {prefix}:id="{id}"/>"#));
+    let reference_runs = references.iter().map(|id| {
+        format!(r#"<{prefix}:r><{prefix}:commentReference {prefix}:id="{id}"/></{prefix}:r>"#)
+    });
+    let tail: String = end_ids.chain(reference_runs).collect();
+    if !tail.is_empty() {
+        let last = rfind_bytes(xml, close.as_bytes())
+            .ok_or_else(|| Error::Other("copied comment has no paragraph to anchor".to_owned()))?;
+        xml.splice(last..last, tail.bytes());
+    }
+    if !starts.is_empty() {
+        let head: String = starts
+            .iter()
+            .map(|id| format!(r#"<{prefix}:commentRangeStart {prefix}:id="{id}"/>"#))
+            .collect();
+        let tag_end = first
+            + xml[first..]
+                .iter()
+                .position(|byte| *byte == b'>')
+                .ok_or_else(|| Error::Other("copied paragraph is not closed".to_owned()))?
+            + 1;
+        let mut insert = tag_end;
+        let properties = format!("<{prefix}:pPr");
+        if xml[tag_end..].starts_with(properties.as_bytes()) {
+            let property_end = if xml[tag_end..].starts_with(format!("<{prefix}:pPr/>").as_bytes())
+            {
+                tag_end + properties.len() + 2
+            } else {
+                let close_properties = format!("</{prefix}:pPr>");
+                tag_end
+                    + xml[tag_end..]
+                        .windows(close_properties.len())
+                        .position(|w| w == close_properties.as_bytes())
+                        .ok_or_else(|| {
+                            Error::Other("copied paragraph properties are not closed".to_owned())
+                        })?
+                    + close_properties.len()
+            };
+            insert = property_end;
+        }
+        xml.splice(insert..insert, head.bytes());
+    }
+    Ok(())
+}
+
+fn rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .rposition(|window| window == needle)
 }
 
 /// Give a fresh value to each identity of the fragment, its bookmark markers

@@ -73,3 +73,28 @@ def test_an_imported_fragment_keeps_the_source_default_font():
     saved = ox.Document.from_bytes(doc.to_bytes())
     imported = next(p for p in saved.paragraphs if p.text == "plain text")
     assert [run.font.name for run in imported.runs] == ["Source Serif"]
+
+
+def test_html_picture_sizes_in_percent_and_other_units_and_in_a_table_cell():
+    wide = uri(png(2000, 1000))
+    html = (
+        f'<p><img src="{wide}" width="50%"></p><p><img src="{wide}" style="width: 2.54cm"></p>'
+        f'<table><tr><td><img src="{wide}"></td><td>x</td></tr></table>'
+    )
+    doc, diagnostics = ox.Document.from_html(html)
+    assert not diagnostics
+    cell = (4680 - 216) * 635
+    assert sizes(doc) == [(COLUMN // 2, COLUMN // 4), (914_400, 457_200), (cell, cell // 2)]
+
+
+def test_a_partly_copied_comment_range_keeps_the_document_valid():
+    doc = ox.Document()
+    for text in ("one", "two", "three"):
+        doc.add_paragraph(text)
+    doc.add_comment(ox.RunRange(start=ox.RunPosition(body_index=0, run_index=0),
+                                end=ox.RunPosition(body_index=1, run_index=1)), author="Ada", text="root")
+    doc = ox.Document.from_bytes(doc.to_bytes())
+    doc.clone_content(0, 3)
+    saved = ox.Document.from_bytes(doc.to_bytes())
+    assert len(saved.comments) == 2
+    assert saved.validate().is_valid
