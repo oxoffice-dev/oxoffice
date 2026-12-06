@@ -415,60 +415,51 @@ impl CT_Body {
     }
 
     /// Find every matching body-content index, preferring direct paragraphs.
-    ///
-    /// The blocks of a table of contents (its field result, its entry
-    /// paragraphs, a block content control that holds it) never match, so a
-    /// heading is not found at its own entry.
     pub fn find_paragraph_indices(&self, text: &str) -> Vec<usize> {
-        let toc = self.toc_blocks();
+        self.find_paragraph_indices_outside(text, |paragraphs| vec![false; paragraphs.len()])
+    }
+
+    /// [`Self::find_paragraph_indices`] leaving out the paragraphs `excluded`
+    /// flags. `excluded` gets every paragraph of the body in document order
+    /// (the direct ones and those of block content controls) and returns one
+    /// flag per paragraph. A direct paragraph matches when it is not flagged;
+    /// a block content control matches when one of its unflagged paragraphs
+    /// holds the text.
+    pub fn find_paragraph_indices_outside(
+        &self,
+        text: &str,
+        excluded: impl FnOnce(&[&CT_P]) -> Vec<bool>,
+    ) -> Vec<usize> {
+        let mut paragraphs: Vec<&CT_P> = Vec::new();
+        let mut ranges = Vec::with_capacity(self.content.len());
+        for content in &self.content {
+            let start = paragraphs.len();
+            match content {
+                BodyContent::Paragraph(paragraph) => paragraphs.push(paragraph),
+                BodyContent::ContentControl(sdt) => {
+                    sdt.collect_paragraphs(SdtOwner::Body, &mut paragraphs);
+                }
+                _ => {}
+            }
+            ranges.push(start..paragraphs.len());
+        }
+        let flags = excluded(&paragraphs);
         let mut direct = Vec::new();
         let mut enclosing = Vec::new();
         for (index, content) in self.content.iter().enumerate() {
-            if toc[index] {
-                continue;
-            }
+            let range = ranges[index].clone();
+            let found = range.into_iter().any(|at| {
+                !flags.get(at).copied().unwrap_or(false)
+                    && paragraphs[at].accepted_text().contains(text)
+            });
             match content {
-                BodyContent::Paragraph(paragraph) if paragraph.accepted_text().contains(text) => {
-                    direct.push(index);
-                }
-                BodyContent::ContentControl(sdt) => {
-                    let mut paragraphs = Vec::new();
-                    sdt.collect_paragraphs(SdtOwner::Body, &mut paragraphs);
-                    if paragraphs
-                        .iter()
-                        .any(|paragraph| paragraph.accepted_text().contains(text))
-                    {
-                        enclosing.push(index);
-                    }
-                }
+                BodyContent::Paragraph(_) if found => direct.push(index),
+                BodyContent::ContentControl(_) if found => enclosing.push(index),
                 _ => {}
             }
         }
         direct.extend(enclosing);
         direct
-    }
-
-    /// For each body-content index, whether it belongs to a table of
-    /// contents: a paragraph in a `TOC` field (from its begin to its end, in
-    /// any paragraph), a paragraph of the style `TOC 1` to `TOC 9`, or a
-    /// block content control holding one.
-    fn toc_blocks(&self) -> Vec<bool> {
-        // One entry per open field: whether it is a TOC field.
-        let mut open: Vec<bool> = Vec::new();
-        self.content
-            .iter()
-            .map(|content| match content {
-                BodyContent::Paragraph(paragraph) => toc_paragraph(paragraph, &mut open),
-                BodyContent::ContentControl(sdt) => {
-                    let mut paragraphs = Vec::new();
-                    sdt.collect_paragraphs(SdtOwner::Body, &mut paragraphs);
-                    paragraphs
-                        .into_iter()
-                        .fold(false, |toc, paragraph| toc_paragraph(paragraph, &mut open) || toc)
-                }
-                _ => open.iter().any(|toc| *toc),
-            })
-            .collect()
     }
 
     /// Return every content control in document order, including nested controls.
@@ -1587,102 +1578,4 @@ pub(crate) fn source_value_is_modeled(
         };
     }
     true
-}
-
-/// Whether the paragraph is part of a table of contents, given the fields
-/// open before it; the fields it opens and closes update `open`.
-fn toc_paragraph(paragraph: &CT_P, open: &mut Vec<bool>) -> bool {
-    let mut toc = open.iter().any(|toc| *toc)
-        || paragraph
-            .properties
-            .as_ref()
-            .and_then(|properties| properties.style_id.as_deref())
-            .is_some_and(is_toc_entry_style);
-    for run in &paragraph.runs {
-        for content in &run.content {
-            if let crate::text::RunContent::Field(field) = content
-                && is_toc_instruction(&field.instruction.raw)
-            {
-                toc = true;
-            }
-        }
-        for xml in &run.extra_xml {
-            for event in field_events(xml) {
-                match event {
-                    FieldEvent::Begin => open.push(false),
-                    FieldEvent::Instruction(text) => {
-                        if is_toc_instruction(&text)
-                            && let Some(last) = open.last_mut()
-                        {
-                            *last = true;
-                            toc = true;
-                        }
-                    }
-                    FieldEvent::End => {
-                        open.pop();
-                    }
-                    FieldEvent::Separate => {}
-                }
-            }
-        }
-    }
-    toc
-}
-
-/// `TOC1` to `TOC9`, or `toc 1` to `toc 9`, the styles of the entries.
-fn is_toc_entry_style(id: &str) -> bool {
-    let id = id.to_ascii_lowercase();
-    id.strip_prefix("toc")
-        .map(str::trim)
-        .is_some_and(|level| level.len() == 1 && matches!(level.as_bytes()[0], b'1'..=b'9'))
-}
-
-fn is_toc_instruction(instruction: &str) -> bool {
-    let instruction = instruction.trim_start();
-    instruction
-        .get(..3)
-        .is_some_and(|name| name.eq_ignore_ascii_case("toc"))
-        && instruction[3..]
-            .chars()
-            .next()
-            .is_none_or(|next| next.is_whitespace())
-}
-
-enum FieldEvent {
-    Begin,
-    Instruction(String),
-    Separate,
-    End,
-}
-
-/// The field characters and instruction texts of a raw run child, in order.
-fn field_events(xml: &[u8]) -> Vec<FieldEvent> {
-    let xml = String::from_utf8_lossy(xml);
-    let mut events = Vec::new();
-    let mut rest: &str = &xml;
-    while let Some(open) = rest.find('<') {
-        rest = &rest[open + 1..];
-        let Some(close) = rest.find('>') else { break };
-        let tag = &rest[..close];
-        let name = tag
-            .split(|c: char| c.is_whitespace() || c == '/')
-            .next()
-            .unwrap_or("");
-        let local = name.rsplit(':').next().unwrap_or("");
-        if local == "fldChar" {
-            if tag.contains("\"begin\"") {
-                events.push(FieldEvent::Begin);
-            } else if tag.contains("\"separate\"") {
-                events.push(FieldEvent::Separate);
-            } else if tag.contains("\"end\"") {
-                events.push(FieldEvent::End);
-            }
-        } else if local == "instrText" && !tag.ends_with('/') {
-            let body = &rest[close + 1..];
-            let end = body.find('<').unwrap_or(body.len());
-            events.push(FieldEvent::Instruction(body[..end].to_owned()));
-        }
-        rest = &rest[close + 1..];
-    }
-    events
 }

@@ -2554,8 +2554,94 @@ fn finding_a_heading_never_finds_its_entry_in_the_table_of_contents() {
 #[test]
 fn finding_content_skips_toc_entry_styles_and_a_toc_block_control() {
     let toc_control = r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p><w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr><w:r><w:t>Scope</w:t></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:sdtContent></w:sdt>"#;
-    let styled = r#"<w:p><w:pPr><w:pStyle w:val="TOC2"/></w:pPr><w:r><w:t>Scope detail</w:t></w:r></w:p>"#;
-    let heading = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Scope</w:t></w:r></w:p>"#;
+    let styled =
+        r#"<w:p><w:pPr><w:pStyle w:val="TOC2"/></w:pPr><w:r><w:t>Scope detail</w:t></w:r></w:p>"#;
+    let heading =
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Scope</w:t></w:r></w:p>"#;
     let doc = doc_with_body(&format!("{toc_control}{styled}{heading}"));
     assert_eq!(doc.find_content_indices("Scope"), vec![2]);
+}
+
+const TOC_BEGIN: &str = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p>"#;
+const TOC_END: &str = r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+
+fn plain_paragraph(style: &str, text: &str) -> String {
+    let style = if style.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<w:pPr><w:pStyle w:val="{style}"/></w:pPr>"#)
+    };
+    format!(r#"<w:p>{style}<w:r><w:t>{text}</w:t></w:r></w:p>"#)
+}
+
+#[test]
+fn a_built_in_toc_control_is_found_by_its_title_but_not_by_its_entries() {
+    let control = format!(
+        r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent>{}{TOC_BEGIN}{}{TOC_END}</w:sdtContent></w:sdt>"#,
+        plain_paragraph("TOCHeading", "Contents"),
+        plain_paragraph("TOC1", "Scope"),
+    );
+    let heading = plain_paragraph("Heading1", "Scope");
+    let doc = doc_with_body(&format!("{control}{heading}"));
+    assert_eq!(doc.find_content_indices("Contents"), vec![0]);
+    assert_eq!(doc.find_content_indices("Scope"), vec![1]);
+}
+
+#[test]
+fn a_group_control_around_a_template_with_a_toc_is_found_by_its_other_paragraphs() {
+    let group = format!(
+        r#"<w:sdt><w:sdtPr><w:group/></w:sdtPr><w:sdtContent>{TOC_BEGIN}{}{TOC_END}{}{}</w:sdtContent></w:sdt>"#,
+        plain_paragraph("TOC1", "Scope"),
+        plain_paragraph("Heading1", "Scope"),
+        plain_paragraph("", "Body text"),
+    );
+    let doc = doc_with_body(&group);
+    assert_eq!(doc.find_content_indices("Scope"), vec![0]);
+    assert_eq!(doc.find_content_indices("Body text"), vec![0]);
+}
+
+#[test]
+fn a_toc_whose_end_sits_in_a_tracked_insertion_stops_there() {
+    let end = r#"<w:p><w:ins w:id="9" w:author="A" w:date="2026-01-01T00:00:00Z"><w:r><w:fldChar w:fldCharType="end"/></w:r></w:ins></w:p>"#;
+    let doc = doc_with_body(&format!(
+        "{TOC_BEGIN}{}{end}{}{}",
+        plain_paragraph("", "Scope entry"),
+        plain_paragraph("Heading1", "Intro"),
+        plain_paragraph("Heading1", "Scope"),
+    ));
+    assert_eq!(doc.find_content_indices("Scope"), vec![4]);
+}
+
+#[test]
+fn a_toc_field_without_an_end_never_takes_the_rest_of_the_body() {
+    let doc = doc_with_body(&format!(
+        "{TOC_BEGIN}{}{}{}",
+        plain_paragraph("TOC1", "Scope"),
+        plain_paragraph("Heading1", "Intro"),
+        plain_paragraph("Heading1", "Scope"),
+    ));
+    assert_eq!(doc.find_content_indices("Scope"), vec![3]);
+}
+
+#[test]
+fn a_toc_instruction_split_across_runs_is_still_a_toc() {
+    let begin = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TO</w:instrText></w:r><w:r><w:instrText xml:space="preserve">C \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p>"#;
+    let doc = doc_with_body(&format!(
+        "{begin}{}{TOC_END}{}",
+        plain_paragraph("", "Scope"),
+        plain_paragraph("Heading1", "Scope"),
+    ));
+    assert_eq!(doc.find_content_indices("Scope"), vec![3]);
+}
+
+#[test]
+fn toc_entries_in_a_localized_style_are_skipped_by_the_style_name() {
+    let mut doc = doc_with_body(&format!(
+        "{}{}",
+        plain_paragraph("TM1", "Scope"),
+        plain_paragraph("Heading1", "Scope"),
+    ));
+    doc.add_style(oxoffice_docx::StyleBuilder::paragraph("TM1", "toc 1"))
+        .unwrap();
+    assert_eq!(doc.find_content_indices("Scope"), vec![1]);
 }

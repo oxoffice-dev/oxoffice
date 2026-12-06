@@ -835,7 +835,7 @@ fn checked_length(
     {
         if unit == LengthUnit::PageGeometry {
             return Err(PyValueError::new_err(format!(
-                "{name}: bare integer {emu} is read as EMU, under 0.05 inch; for twips pass Twips({emu}), for inches Inches(1)"
+                "{name}: bare integer {emu} is read as EMU, under 0.05 inch; pass a Length: Twips({emu}) if it is twips (Twips(1440) is one inch), Inches(1) for inches, Emu({emu}) if it is EMU"
             )));
         }
         return Err(PyValueError::new_err(format!(

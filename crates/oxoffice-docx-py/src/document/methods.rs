@@ -1037,10 +1037,9 @@ impl PyDocument {
             .iter()
             .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<String>()?)))
             .collect::<PyResult<HashMap<_, _>>>()?;
-        let mut options = value_options(date_names_fallback);
-        if ignore_unknown {
-            options = options.with_ignore_unknown();
-        } else {
+        // The unknown keys are checked here, so the Rust call skips its own scan.
+        let options = value_options(date_names_fallback).with_ignore_unknown();
+        if !ignore_unknown {
             let unknown = self.inner.unknown_content_control_keys(&values);
             if !unknown.is_empty() {
                 return Err(pyo3::exceptions::PyKeyError::new_err(format!(
@@ -6844,8 +6843,9 @@ impl PyDocument {
     }
 
     /// Returns the body indices (tables count as blocks) of every top-level paragraph whose text contains ``text``,
-    /// matching case, as a tuple, empty when none. It does not search inside tables, and a table of contents block
-    /// matches for any heading.
+    /// matching case, as a tuple, empty when none. It does not search inside tables. The entries of a table of contents
+    /// (a ``TOC`` field's paragraphs, the ``TOC 1``... styles) are left out, so a heading's text finds the heading and
+    /// not its entry; a block content control that holds a table of contents is found by its other paragraphs.
     fn find_content_indices<'py>(
         &self,
         py: Python<'py>,

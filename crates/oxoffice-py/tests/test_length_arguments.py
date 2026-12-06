@@ -716,3 +716,15 @@ def test_a_document_is_unchanged_by_a_refused_length():
         with pytest.raises((TypeError, ValueError)):
             paragraph.paragraph_format.space_before = value
     assert doc.to_bytes() == before
+
+
+def test_a_page_length_read_from_a_section_is_taken_back_by_its_setter():
+    """A margin under 0.05 inch, as a real file may hold, is read as an Emu and assigned back without a refusal."""
+    section = oxdocx.Document().section(0)
+    section.margin_top = Twips(20)
+    value = section.margin_top
+    assert isinstance(value, Emu) and value == int(Twips(20))
+    section.margin_top = value
+    section.gutter = Twips(10)
+    section.left_margin = section.gutter
+    assert section.margin_left == int(Twips(10))

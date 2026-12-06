@@ -1347,19 +1347,22 @@ class SectionHandle:
     def page_width(self) -> int | None:
         """The page width in EMU, read and written; ``None`` when the section sets none. Assign a ``Length`` or an
         integer EMU; a bare int below 0.05 inch (45720) other than 0 raises ``ValueError``, use ``Twips(1440)`` or
-        ``Inches(1)``.
+        ``Inches(1)``. Reads an ``Emu``.
         """
     @page_width.setter
     def page_width(self, value: int) -> None: ...
     @property
     def page_height(self) -> int | None:
-        """The page height in EMU, read and written; ``None`` when the section sets none."""
+        """The page height in EMU, read and written; ``None`` when the section sets none.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @page_height.setter
     def page_height(self, value: int) -> None: ...
     @property
     def margin_top(self) -> int | None:
         """The top margin in EMU, read and written; ``None`` when the section sets none. ``top_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_top.setter
     def margin_top(self, value: int) -> None: ...
@@ -1367,6 +1370,7 @@ class SectionHandle:
     def margin_right(self) -> int | None:
         """The right margin in EMU, read and written; ``None`` when the section sets none. ``right_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_right.setter
     def margin_right(self, value: int) -> None: ...
@@ -1374,6 +1378,7 @@ class SectionHandle:
     def margin_bottom(self) -> int | None:
         """The bottom margin in EMU, read and written; ``None`` when the section sets none. ``bottom_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_bottom.setter
     def margin_bottom(self, value: int) -> None: ...
@@ -1381,42 +1386,57 @@ class SectionHandle:
     def margin_left(self) -> int | None:
         """The left margin in EMU, read and written; ``None`` when the section sets none. ``left_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_left.setter
     def margin_left(self, value: int) -> None: ...
     @property
     def top_margin(self) -> int | None:
-        """The top margin in EMU: the python-docx name of ``margin_top``."""
+        """The top margin in EMU: the python-docx name of ``margin_top``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @top_margin.setter
     def top_margin(self, value: int) -> None: ...
     @property
     def right_margin(self) -> int | None:
-        """The right margin in EMU: the python-docx name of ``margin_right``."""
+        """The right margin in EMU: the python-docx name of ``margin_right``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @right_margin.setter
     def right_margin(self, value: int) -> None: ...
     @property
     def bottom_margin(self) -> int | None:
-        """The bottom margin in EMU: the python-docx name of ``margin_bottom``."""
+        """The bottom margin in EMU: the python-docx name of ``margin_bottom``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @bottom_margin.setter
     def bottom_margin(self, value: int) -> None: ...
     @property
     def left_margin(self) -> int | None:
-        """The left margin in EMU: the python-docx name of ``margin_left``."""
+        """The left margin in EMU: the python-docx name of ``margin_left``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @left_margin.setter
     def left_margin(self, value: int) -> None: ...
     @property
     def gutter(self) -> int | None:
-        """The gutter margin in EMU, read and written; ``None`` when the section sets none."""
+        """The gutter margin in EMU, read and written; ``None`` when the section sets none.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @gutter.setter
     def gutter(self, value: int) -> None: ...
     @property
     def header_distance(self) -> int | None:
-        """The distance from the top edge of the page to the header in EMU, read and written."""
+        """The distance from the top edge of the page to the header in EMU, read and written.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @header_distance.setter
     def header_distance(self, value: int) -> None: ...
     @property
     def footer_distance(self) -> int | None:
-        """The distance from the bottom edge of the page to the footer in EMU, read and written."""
+        """The distance from the bottom edge of the page to the footer in EMU, read and written.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @footer_distance.setter
     def footer_distance(self, value: int) -> None: ...
     @property
@@ -3872,8 +3892,9 @@ class Document:
     def find_content_index(self, content: str) -> int: ...
     def find_content_indices(self, text: str) -> tuple[int, ...]:
         """Returns the body indices (tables count as blocks) of every top-level paragraph whose text contains ``text``,
-        matching case, as a tuple, empty when none. It does not search inside tables, and a table of contents block
-        matches for any heading.
+        matching case, as a tuple, empty when none. It does not search inside tables. The entries of a table of contents
+        (a ``TOC`` field's paragraphs, the ``TOC 1``... styles) are left out, so a heading's text finds the heading and
+        not its entry; a block content control that holds a table of contents is found by its other paragraphs.
         """
     def insert_paragraph(self, index: int, text: str, style: str | None = None) -> Paragraph:
         """Insert a paragraph before the direct body item at ``index``.

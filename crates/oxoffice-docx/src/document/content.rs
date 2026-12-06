@@ -659,7 +659,12 @@ impl Document {
     /// holds them) are skipped, so a heading's text matches the heading and
     /// not its entry in the table.
     pub fn find_content_indices(&self, text: &str) -> Vec<usize> {
-        self.document.body.find_paragraph_indices(text)
+        let entry_styles = crate::field::toc_entry_style_id_set(&self.styles);
+        self.document
+            .body
+            .find_paragraph_indices_outside(text, |paragraphs| {
+                crate::field::toc_paragraph_flags(paragraphs, &entry_styles)
+            })
     }
 
     /// Return the paragraph index of the direct body child at `content_index`.

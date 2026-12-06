@@ -141,8 +141,9 @@ def test_a_restart_and_a_link_read_only_their_own_list_not_other_content():
     # list they change, not every reference of the content; the new instance does not take the dangling id.
     doc = oxdocx.Document()
     items = [doc.add_numbered_list_item(f"item {k}") for k in range(3)]
-    dangling = doc.add_paragraph("dangling")
-    dangling.numbering = (77, 0)
+    doc.add_paragraph("dangling").replace_xml(
+        '<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pPr><w:numPr>'
+        '<w:ilvl w:val="0"/><w:numId w:val="77"/></w:numPr></w:pPr><w:r><w:t>dangling</w:t></w:r></w:p>')
     new = doc.restart_numbering(items[1], start=4)
     assert new != 77
     style, instance = linked(doc)

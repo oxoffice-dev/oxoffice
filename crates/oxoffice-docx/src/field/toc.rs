@@ -3276,3 +3276,130 @@ fn deterministic_toc_page_values(document: &Document) -> Result<HashMap<String, 
     }
     Ok(output)
 }
+
+/// One field marker of a run: the begin, a piece of the instruction, the
+/// separator, the end.
+enum TocMarker {
+    Begin,
+    Instruction(String),
+    Separate,
+    End,
+}
+
+/// The field markers of the raw children of a run, in order.
+fn toc_markers(xml: &[u8]) -> Vec<TocMarker> {
+    let xml = String::from_utf8_lossy(xml);
+    let mut markers = Vec::new();
+    let mut rest: &str = &xml;
+    while let Some(open) = rest.find('<') {
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find('>') else { break };
+        let tag = &rest[..close];
+        let name = tag
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        match name.rsplit(':').next().unwrap_or("") {
+            "fldChar" if tag.contains("\"begin\"") => markers.push(TocMarker::Begin),
+            "fldChar" if tag.contains("\"separate\"") => markers.push(TocMarker::Separate),
+            "fldChar" if tag.contains("\"end\"") => markers.push(TocMarker::End),
+            "instrText" if !tag.ends_with('/') => {
+                let body = &rest[close + 1..];
+                let end = body.find('<').unwrap_or(body.len());
+                markers.push(TocMarker::Instruction(body[..end].to_owned()));
+            }
+            _ => {}
+        }
+        rest = &rest[close + 1..];
+    }
+    markers
+}
+
+fn is_toc_instruction(instruction: &str) -> bool {
+    let instruction = instruction.trim_start();
+    instruction
+        .get(..3)
+        .is_some_and(|name| name.eq_ignore_ascii_case("toc"))
+        && instruction[3..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace)
+}
+
+/// For each paragraph of `paragraphs` (in document order), whether it is
+/// part of a table of contents: from the begin to the end of a `TOC` field
+/// (its instruction joined across runs, its markers read in revision
+/// wrappers and hyperlinks too), or styled as an entry (`entry_styles`).
+/// A `TOC` field whose end is not read stops at the first paragraph after
+/// its begin that is not styled as an entry, so it never takes the rest of
+/// the body.
+pub(crate) fn toc_paragraph_flags(
+    paragraphs: &[&CT_P],
+    entry_styles: &BTreeSet<String>,
+) -> Vec<bool> {
+    let styled = paragraphs
+        .iter()
+        .map(|paragraph| {
+            paragraph
+                .properties
+                .as_ref()
+                .and_then(|properties| properties.style_id.as_deref())
+                .is_some_and(|id| entry_styles.contains(id))
+        })
+        .collect::<Vec<_>>();
+    let mut flags = styled.clone();
+    // One entry per open field: the paragraph of its begin and its
+    // instruction so far.
+    let mut open: Vec<(usize, String)> = Vec::new();
+    let mut closed: Vec<(usize, usize, String)> = Vec::new();
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        for accepted in accepted_toc_runs(paragraph) {
+            for content in &accepted.run.content {
+                if let oxoffice_docx_oxml::text::RunContent::Field(field) = content
+                    && is_toc_instruction(&field.instruction.raw)
+                {
+                    flags[index] = true;
+                }
+            }
+            for xml in &accepted.run.extra_xml {
+                for marker in toc_markers(xml) {
+                    match marker {
+                        TocMarker::Begin => open.push((index, String::new())),
+                        TocMarker::Instruction(text) => {
+                            if let Some((_, instruction)) = open.last_mut() {
+                                instruction.push_str(&text);
+                            }
+                        }
+                        TocMarker::Separate => {}
+                        TocMarker::End => {
+                            if let Some((begin, instruction)) = open.pop() {
+                                closed.push((begin, index, instruction));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (begin, end, instruction) in closed {
+        if is_toc_instruction(&instruction) {
+            flags[begin..=end].iter_mut().for_each(|flag| *flag = true);
+        }
+    }
+    for (begin, instruction) in open {
+        if is_toc_instruction(&instruction) {
+            flags[begin] = true;
+            let mut next = begin + 1;
+            while styled.get(next).copied().unwrap_or(false) {
+                flags[next] = true;
+                next += 1;
+            }
+        }
+    }
+    flags
+}
+
+/// Every style identifier a TOC entry may carry in `styles`, by name.
+pub(crate) fn toc_entry_style_id_set(styles: &CT_Styles) -> BTreeSet<String> {
+    toc_entry_style_ids(styles, &BTreeMap::new())
+}
