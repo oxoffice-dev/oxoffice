@@ -25,9 +25,12 @@ other changes, give? Results: RESULTS.md beside this script. The run also
 had PR #930's redliner shapes (branch.docx, branch-table.docx), dropped
 with that PR; RESULTS.md keeps what Word gave for them.
 
-v3 shows Word the shapes PR #932's compare writes and v2 did not cover,
-each file's word/document.xml byte for byte what that branch's compare
-writes with the same author and timestamp (the tests check it):
+v3 showed Word the shapes PR #932's compare wrote at ca21fe3d and v2 did
+not cover, each file's word/document.xml byte for byte that compare's
+output with the same author and timestamp. Word left a revision it cannot
+resolve in the first two (RESULTS.md), so compare now writes a lone move
+at the end as main does; block-and-move.docx is still its output, byte
+for byte (the tests check it):
 
 - single.docx: Alpha, Xray, Yankee -> Xray, Yankee, Alpha. One named move,
   Yankee's mark a plain insertion, Alpha's destination the body's last
