@@ -706,8 +706,8 @@ class Presentation:
     def open_encrypted(path: _Path, password: str) -> Presentation:
         """Opens the password-protected presentation at ``path``.
 
-        A wrong password raises ``PackageError``. ``save`` of the opened deck writes a plain file, not a protected
-        one.
+        A wrong password raises ``PackageError``. ``save`` of the opened deck keeps the password;
+        ``remove_password()`` first writes a plain file.
         """
 
     @staticmethod
@@ -819,6 +819,10 @@ class Presentation:
         presentation opened with a password (``open_encrypted``) is saved with the same password;
         ``remove_password()`` first writes a plain file. A signed presentation that was edited keeps its signatures
         marked invalid, and ``verify_signatures`` reports them invalid.
+
+        The file is written through a temporary file and renamed, so a failed save leaves an existing file as it was,
+        and an existing file keeps its permissions. The package kind comes from the extension: a ``.potx`` saved as
+        ``.pptx`` becomes a presentation, and a ``.pdf`` raises ``ValueError`` (use ``to_pdf``).
         """
 
     def remove_password(self) -> None:

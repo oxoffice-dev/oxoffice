@@ -296,8 +296,10 @@ class Workbook:
         saved it since). ``drop_cached_values`` drops the cached
         value of every formula, so that LibreOffice, which does not calculate
         on open by default, computes them (a function it lacks then shows an
-        error); Excel and Google Sheets calculate an edited workbook anyway. A workbook opened with a password
-        (``open_encrypted``) is saved with the same password; ``remove_password()`` first writes a plain file.
+        error); Excel and Google Sheets calculate an edited workbook anyway.
+
+        A workbook opened with a password (``open_encrypted``) is saved with the same password;
+        ``remove_password()`` first writes a plain file. ``save_encrypted`` writes one with a new password.
         """
 
     def to_bytes(self, *, drop_cached_values: bool = False) -> bytes:

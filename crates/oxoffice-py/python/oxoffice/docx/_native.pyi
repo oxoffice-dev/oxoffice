@@ -1305,8 +1305,7 @@ class SectionHandle:
 
     @property
     def element(self) -> SectionHandle:
-        """This section itself, for python-docx code that reads ``.element``.
-        """
+        """This section itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:sectPr`` element of the section as an XML string."""
@@ -2583,6 +2582,11 @@ class Document:
         (``open_encrypted``) is saved with the same password; ``remove_password()`` first writes a plain file, and a
         stream cannot take a protected file (use ``to_encrypted_bytes``). A signed document that was edited keeps
         its signatures marked invalid, and ``verify_signatures`` reports them invalid.
+
+        The refusal holds however the path is spelled or linked. A path ending ``.docx``, ``.docm``, ``.dotx`` or
+        ``.dotm`` writes that package class (a template saved as ``.docx`` becomes a document); any other extension
+        keeps the class the document has. A document with a VBA project refuses a macro-free extension. A ``.pdf``
+        path raises ``ValueError``: use ``to_pdf``. The file is replaced atomically and keeps its mode.
         """
 
     def remove_password(self) -> None:
@@ -3337,8 +3341,7 @@ class Document:
         ``bind_content_controls``, ``fill_form``, ``reset_form``, ``validate_form`` and ``protect_form``.
         """
     def set_content_control_value_by_alias(self, alias: str, value: str, *, date_names_fallback: str | None = None) -> int:
-        """Set the value of the controls with ``alias``.
-        """
+        """Set the value of the controls with ``alias``."""
     @property
     def custom_properties(self) -> CustomProperties:
         """The custom file properties (``docProps/custom.xml``) as a ``CustomProperties`` accessor bound to this
@@ -3523,8 +3526,7 @@ class Document:
         for a pattern that does not parse.
         """
     def fill_content_control_tags(self, pairs: list[tuple[str, str]], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
-        """Set the values of distinct tags, all or none.
-        """
+        """Set the values of distinct tags, all or none."""
     def insert_content_control(
         self,
         destination: ContentLocation,
@@ -4125,8 +4127,7 @@ class Run:
     def underline(self, value: bool | _text.WD_UNDERLINE | None) -> None: ...
     @property
     def element(self) -> Run:
-        """This run itself, for python-docx code that reads ``.element``.
-        """
+        """This run itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:r`` element of the run as an XML string, with the namespace declarations it needs."""
@@ -4559,8 +4560,7 @@ class Table:
         """
     @property
     def element(self) -> Table:
-        """This table itself, for python-docx code that reads ``.element``.
-        """
+        """This table itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:tbl`` element as an XML string, with the namespace declarations it needs. A table in the body
@@ -4806,8 +4806,7 @@ class Cell:
 
     @property
     def element(self) -> Cell:
-        """This cell itself, for python-docx code that reads ``.element``.
-        """
+        """This cell itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:tc`` element of the cell as an XML string, with the namespace declarations it needs."""
