@@ -379,7 +379,17 @@ fn a_move_resolved_alone_takes_the_last_paragraph_it_empties() {
     // Shapes the oracle did not check, on the same rule: the source side of
     // a move, and a table before the destination. A plain removed mark
     // before still joins its paragraph with the next, as Word does.
-    let rows: [(&[&str], &[&str], &str, bool, bool, &[&str]); 5] = [
+    // The original, the edited version, the moved paragraph, whether it is
+    // accepted alone, whether the rest is, and the owners that gives.
+    type Row<'a> = (
+        &'a [&'a str],
+        &'a [&'a str],
+        &'a str,
+        bool,
+        bool,
+        &'a [&'a str],
+    );
+    let rows: [Row<'_>; 5] = [
         // Bravo moved away from the end: accepting it alone removes its
         // source, and the paragraph before ends the body.
         (

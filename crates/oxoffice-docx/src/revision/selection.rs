@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// A named move's parts, range marks, and the paragraphs whose mark one of
+/// its ranges holds, with that range's kind.
+type MoveGroup = (Vec<usize>, Vec<usize>, Vec<(usize, RevisionKind)>);
+
 impl<'a> XmlTree<'a> {
     /// Read a selected custody attribute in this tree's actual ancestor scope.
     /// The named moves `scope` selects, as Word links a move's two sides by
@@ -60,8 +64,7 @@ impl<'a> XmlTree<'a> {
                     .is_some_and(|instant| *start <= instant && instant <= *end),
             })
         };
-        let mut groups: HashMap<String, (Vec<usize>, Vec<usize>, Vec<(usize, RevisionKind)>)> =
-            HashMap::new();
+        let mut groups: HashMap<String, MoveGroup> = HashMap::new();
         for (start, id, name) in starts {
             let local = &self.elements[start].local;
             let end = id
