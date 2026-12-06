@@ -9,7 +9,8 @@ making charts, pivot tables, images, sparklines or slicers (those the file holds
 ## Traps at first use
 
 Each one fails at the first call. Look a call up with `oxoffice xlsx api WORD` (`api comment`, `api used_range`:
-signature, one line, an example).
+signature and one line; the whole docstring, example
+included, for an exact name (`api Paragraph.text`), for one match or with `--doc`).
 
 - `ws.comments`, `ws.used_range`, `ws.validations`, `wb.sheets` are properties: `ws.used_range()` raises
   `TypeError`. `wb.sheet("Budget")` is a call, by name (`wb.sheet(0)` raises); `wb["Budget"]` and iterating a

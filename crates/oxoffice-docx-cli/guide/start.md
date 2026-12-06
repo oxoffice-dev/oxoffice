@@ -8,7 +8,8 @@ anything finer. Names follow python-docx where they can (`oxoffice docx guide py
 ## Traps at first use
 
 Each one fails at the first call. Look a call up with `oxoffice docx api WORD` (`api comment`, `api bookmark range`:
-signature, one line, an example).
+signature and one line; the whole docstring, example
+included, for an exact name (`api Paragraph.text`), for one match or with `--doc`).
 
 - `doc.comments`, `.bookmarks`, `.revisions`, `.hyperlinks`, `.styles`, `.tables`, `.sections` are properties:
   `doc.comments()` raises `TypeError`.

@@ -79,9 +79,7 @@ def test_python_and_command_line_agree(fmt, words):
     record = json.loads(cli(fmt, "api", *words, "--json"))
     assert record["schema"] == 1 and record["total"] == len(hits)
     assert [e["qualified_name"] for e in record["entries"]] == [h.qualified_name for h in hits[: hits.shown]]
-    assert cli(fmt, "api", *words).splitlines()[: hits.shown] == [
-        line for e in hits[: hits.shown] for line in str(e).splitlines()
-    ]
+    assert cli(fmt, "api", *words) == str(hits).replace(", use all=True", ", use --all")
 
 
 def test_example_is_the_call_line_of_the_first_example_block():
@@ -121,3 +119,31 @@ def test_api_help_lists_no_flag_that_does_nothing_there():
     help_text = cli("docx", "api", "--help")
     assert "--all" in help_text and "--json" in help_text and "--encrypt" not in help_text
     assert docx.api("AppProperties")[0].signature == "class AppProperties"  # not constructible: no constructor
+
+
+@pytest.mark.parametrize(
+    ("fmt", "words"),
+    [
+        ("docx", ("Document.pop_content",)),
+        ("docx", ("comment",)),
+        ("docx", ("Paragraph",)),
+        ("pptx", ("Slide",)),
+        ("pptx", ("slides",)),
+        ("xlsx", ("used_range",)),
+        ("xlsx", ("Worksheet.used_range",)),
+    ],
+)
+def test_doc_prints_what_the_command_prints_with_doc(fmt, words):
+    hits = FORMATS[fmt].api(*words, doc=True)
+    expected = cli(fmt, "api", *words, "--doc").replace(", use --all", ", use all=True")
+    assert str(hits) == expected
+    assert all(h.full for h in hits[: hits.shown])
+
+
+def test_an_exact_name_prints_its_whole_docstring_and_a_search_prints_lines():
+    exact = docx.api("Document.pop_content")
+    assert exact[0].full and "Under a tracked changes session" in str(exact)
+    assert exact[0].doc.splitlines()[-1] in str(exact)
+    lines = docx.api("pop content")
+    assert not lines[0].full and "Under a tracked changes session" not in str(lines)
+    assert lines[0].doc.startswith("Remove the block")

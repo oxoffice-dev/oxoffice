@@ -14,7 +14,8 @@ from . import _oxoffice
 
 @_dataclass(frozen=True)
 class ApiEntry:
-    """One public name of the API. ``str(entry)`` is the line ``oxoffice <format> api`` prints for it."""
+    """One public name of the API. ``str(entry)`` is what ``oxoffice <format> api`` prints for it: a line, or the
+    signature and the whole docstring when ``full``. ``doc`` is the whole docstring in any case."""
 
     kind: str
     owner: str | None
@@ -26,6 +27,8 @@ class ApiEntry:
     settable: bool
     overloads: int
     text: str
+    doc: str = ""
+    full: bool = False
 
     def __str__(self) -> str:
         return self.text
@@ -34,7 +37,8 @@ class ApiEntry:
 class ApiResult(list):
     """The matches of ``api(...)``, best first, a list of ``ApiEntry``.
 
-    ``print(result)`` shows what the command line shows: the first few matches and a "N more" line.
+    ``print(result)`` shows what the command line shows: the first few matches and a "N more" line; a name given
+    exactly, a single match and ``doc=True`` print the whole docstring (``entry.full``).
     ``result.text(all=True)`` shows every match. ``suggestions`` holds the closest names when nothing matched.
     """
 
@@ -59,8 +63,8 @@ class ApiResult(list):
     __repr__ = __str__
 
 
-def search(format: str, words: tuple[str, ...]) -> ApiResult:
-    record = _json.loads(_oxoffice.api_search_json(format, list(words)))
+def search(format: str, words: tuple[str, ...], doc: bool = False) -> ApiResult:
+    record = _json.loads(_oxoffice.api_search_json(format, list(words), bool(doc)))
     result = ApiResult(
         ApiEntry(
             kind=e["kind"],
@@ -73,6 +77,8 @@ def search(format: str, words: tuple[str, ...]) -> ApiResult:
             settable=e["settable"],
             overloads=e["overloads"],
             text=e["text"],
+            doc=e["doc"],
+            full=e["full"],
         )
         for e in record["entries"]
     )

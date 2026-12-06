@@ -60,16 +60,17 @@ from ._native import NotesSlide, NotesTextFrame, SlideTransition, HeaderFooter, 
 from ._native import FitReport, FitFrameReport, FitTrial, AutofitRefreshResult, AutofitUpdate, BoundingBox, TextFrameLayout, TextLineLayout, ValidationIssue
 from ._native import ClassicComment, CompatibilityItem, ConvertedComment
 
-def api(*words: str) -> "_ApiResult":
+def api(*words: str, doc: bool = False) -> "_ApiResult":
     """Search the public API of ``oxoffice.pptx``: the names that match all the words.
 
     A word matches in the name of a class, method, property or function first, then in its docstring, in any
     order (``api("comment")``, ``api("bookmark", "range")``). A class name written as it is lists the class and its
     members (``api("Paragraph")``). Each match is an ``ApiEntry`` that prints as a line with its signature and the
-    first sentence of its docstring; ``print(api(...))`` is what ``oxoffice pptx api`` prints, ``.text(all=True)``
-    every match.
+    first sentence of its docstring; a name given exactly (``api("Paragraph.text")``) and a single match print the
+    whole docstring instead, and ``doc=True`` does so for every match shown. ``print(api(...))`` is what
+    ``oxoffice pptx api`` prints (with ``--doc`` for ``doc=True``), ``.text(all=True)`` every match.
     """
-    return _search_api("pptx", words)
+    return _search_api("pptx", words, doc)
 
 
 def guide(*args: str, all: bool = False) -> "_GuideResult":

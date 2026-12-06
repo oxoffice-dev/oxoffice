@@ -197,7 +197,10 @@ docstrings) and the Python modules next to them, committed inside each CLI
 crate so that `cargo package` carries it, and checked by
 `crates/oxoffice-py/tests/test_api_search.py`, which fails with the command
 above when it is stale. The first sentence of a docstring is what the search
-prints, so a member with a docstring ranks above one without, and a member
+prints on a line, and the whole docstring (the `f` field, as cleaned by
+`inspect.cleandoc`) for a name typed exactly, for a single hit and with
+`--doc`; the search itself ranks on the summary and the first 300 characters of
+the rest (`t`). A member with a docstring ranks above one without, and a member
 of `Document`, `Presentation`, `Workbook`, `Worksheet`, `Slide`, `Paragraph` or
 `Table` above a namesake on another class. An example is the last `>>>` line of
 the first `>>>` block (the call, not a setup line), or the last line of the

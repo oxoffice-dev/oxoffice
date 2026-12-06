@@ -8,7 +8,8 @@ anything finer. Names follow python-pptx where they can (`oxoffice pptx guide py
 ## Traps at first use
 
 Each one fails at the first call. Look a call up with `oxoffice pptx api WORD` (`api shape picture`, `api Slide`:
-signature, one line, an example).
+signature and one line; the whole docstring, example
+included, for an exact name (`api Paragraph.text`), for one match or with `--doc`).
 
 - `Presentation(path)` or `Presentation.open(path)`; the module has no `open`. A seekable binary stream works too.
 - `prs.slides`, `slide.shapes`, `slide.comments` are properties: `prs.slides()` raises `TypeError`.
