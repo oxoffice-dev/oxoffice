@@ -65,8 +65,9 @@ wb.save("core.xlsx")                                      # never the input (rul
    Never quote a skipped cell. `oxoffice xlsx calc F` lists cached values that differ or are skipped (`-o OUT`
    writes the computed ones): run it on a workbook another program saved before quoting figures.
 3. **A formula is written as Excel displays it after `=`**: English names, commas (`IF(B2>0,1,0)`; a `;` or a wrong
-   argument count raises `ValueError`). An unknown function is accepted (skipped) and `SUM(Nope!B2:B3)` gives
-   `#REF!`: check names yourself. Quote a sheet name with a space, a digit start or a symbol: `'Q1 notes'!B2`. A
+   argument count raises `ValueError`). An unknown function is accepted (skipped); a sheet the workbook lacks
+   (`SUM(Nope!B2:B3)`) raises `ValueError`, as does a sheet name with a space written without its quotes. Quote a
+   sheet name with a space, a digit start or a symbol: `'Q1 notes'!B2`. A
    `str` is text, even `"=A1"` (a warning says so): a formula is `ws.set_formula(cell, text)`, `Formula(text)`,
    `--formula`, `{"formula": ...}`. A spilling one takes `spill=True` / `--spill`; give its range
    (`spill="J2:J5"`) when it is not calculated, the write warns without one.

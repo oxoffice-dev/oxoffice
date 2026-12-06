@@ -1192,6 +1192,8 @@ impl WorksheetMut<'_> {
     /// data bar take no style.
     ///
     /// Refused, with nothing changed: a formula Excel would not read, a
+    /// formula or threshold naming a sheet the workbook lacks or an unquoted
+    /// sheet name that needs quotes, a
     /// style with a font name, size or alignment, a style for a colour
     /// scale or a data bar, a rule of kind `Other`. See
     /// [`WorksheetMut::add_conditional_format_with`] for the rule's options.
@@ -1252,7 +1254,7 @@ impl WorksheetMut<'_> {
         let priority = priority + 1;
         // Everything that can refuse is built before the styles part changes.
         let anchor = areas.anchor().to_string();
-        rule_element(
+        let probe = rule_element(
             &prefix,
             &rule,
             &anchor,
@@ -1260,6 +1262,7 @@ impl WorksheetMut<'_> {
             priority,
             options.stop_if_true,
         )?;
+        self.workbook.check_element_sheets(&probe)?;
         let dxf = if colours || style == StylePatch::default() {
             None
         } else {

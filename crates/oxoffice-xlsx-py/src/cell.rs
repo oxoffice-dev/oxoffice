@@ -113,6 +113,9 @@ impl PyCell {
 
     /// Whether the cached value of the formula, or of the array formula whose range holds the cell, may be out
     /// of date.
+    ///
+    /// A formula computed by an edit in automatic mode is not stale, in a new workbook as in an opened one; a formula
+    /// not computed yet, one the evaluator cannot compute, a volatile one and any in manual mode after an edit are.
     #[getter]
     fn stale(&self) -> bool {
         self.inner.stale

@@ -145,11 +145,14 @@ assert notes.values("A6:C8") == [["item", "qty", "due"], ["north", 12.0, 46054.0
 assert notes.cell("C7").text == "2026-02-01"      # the CSV date is a date, shown yyyy-mm-dd
 from pathlib import Path
 from_file = Workbook("budget.xlsx")
-from_file.sheet("Q1 notes").import_csv(Path("extra.csv"), at="D6")     # a Path is a file
+from_file.sheet("Q1 notes").import_csv(Path("extra.csv"), at="D6")     # a file is a Path
 assert from_file.sheet("Q1 notes").values("D6:E7") == [["item", "qty"], ["north", 12.0]]
-not_a_file = Workbook("budget.xlsx").sheet("Q1 notes")
-not_a_file.import_csv("extra.csv", at="D1")                                # a str is the CSV text itself
-assert not_a_file.cell("D1").value == "extra.csv" and not_a_file.cell("E1").value is None
+try:
+    from_file.sheet("Q1 notes").import_csv("extra.csv", at="D1")           # a str is CSV text: a file name raises
+except ValueError as error:
+    print("refused:", error)
+else:
+    raise SystemExit("a str naming a file was read as CSV text")
 text_only = Workbook("budget.xlsx")
 text_only.sheet("Q1 notes").import_csv("a,b\n1,2\n", at="D1", infer=False)   # every field a str
 assert text_only.sheet("Q1 notes").values("D1:E2") == [["a", "b"], ["1", "2"]]
@@ -285,12 +288,12 @@ assert ws.cell("J7").value == "=C4*D4"
 result = wb.recalculate()                           # computed, changed, skipped, cycles
 assert [ref for ref, reason in result.skipped] == ["Budget!J4", "Budget!J5"] and not result.cycles
 assert ws.cell("J4").value is None                  # never quote a skipped cell
-wb.calculation = "manual"                           # edits keep their cached values until recalculate()
+wb.set_session_calculation("manual")                # edits keep their cached values until recalculate()
 ws.set_value("C5", 1)
 assert ws.cell("E5").value == 3726.0                # the old value
 wb.recalculate()
 assert ws.cell("E5").value == 310.5
-wb.calculation = "automatic"
+wb.set_session_calculation("automatic")             # the file keeps its mode; wb.calculation = "manual" saves it
 assert Workbook("computed.xlsx").sheet("Budget").cell("E4").value == 12600.0
 ```
 

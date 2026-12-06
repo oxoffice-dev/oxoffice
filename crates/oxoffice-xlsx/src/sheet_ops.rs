@@ -292,6 +292,54 @@ impl Workbook {
         self.sheets.iter().map(|sheet| sheet.name.clone()).collect()
     }
 
+    /// Refuses a rule (a validation, a conditional format) whose formulas
+    /// name a sheet the workbook lacks, or one with a space written without
+    /// its quotes, as [`Workbook::check_formula_sheets`] does: its
+    /// `formula`, `formula1` and `formula2`, and the `val` of each `cfvo` (a
+    /// threshold of a colour scale, a data bar or an icon set), at any depth.
+    pub(crate) fn check_element_sheets(&self, element: &oxoffice_xlsx_oxml::Element) -> Result<()> {
+        for child in element.elements() {
+            if child.tag.is("formula") || child.tag.is("formula1") || child.tag.is("formula2") {
+                self.check_formula_sheets(&child.text())?;
+            } else if child.tag.is("cfvo")
+                && let Some(value) = child.tag.get("val")
+            {
+                self.check_formula_sheets(&value)?;
+            } else {
+                self.check_element_sheets(child)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses a formula the caller writes (in its stored form) that names a
+    /// sheet the workbook lacks, or that writes a sheet name with a space or
+    /// another character that asks for quotes without them (`Q1 data!A1`
+    /// reads as the intersection of `Q1` and `data!A1`): the refusal says to
+    /// quote it. A `#REF!` written as such is not a name, and a sheet of
+    /// another workbook is not looked for: both pass. A formula the file
+    /// holds is never checked.
+    pub(crate) fn check_formula_sheets(&self, stored: &str) -> Result<()> {
+        let names = self.sheets.iter().map(|sheet| sheet.name.as_str());
+        if let Some(sheet) = oxoffice_xlsx_formula::unquoted_sheet(stored, names) {
+            return Err(Error::InvalidArgument(format!(
+                "`{stored}` writes the sheet name {sheet:?} without its quotes: a sheet name with a \
+                 space or a symbol is written between quotes, {}",
+                oxoffice_xlsx_formula::quote_sheet_name(sheet)
+            )));
+        }
+        for name in oxoffice_xlsx_formula::sheet_names(stored) {
+            if self.sheet(&name).is_none() {
+                return Err(Error::InvalidArgument(format!(
+                    "`{stored}` names the sheet {name:?}, which the workbook lacks: the sheets are \
+                     {}; add the sheet first, or write #REF! for a broken reference",
+                    self.sheet_names().join(", ")
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// The bytes of a part as a plan leaves them: as the plan wrote them, as a
     /// sheet's staged edits make them, or as the package holds them.
     pub(crate) fn current_bytes<'a>(&'a self, plan: &'a Plan, part: &str) -> Result<Cow<'a, [u8]>> {

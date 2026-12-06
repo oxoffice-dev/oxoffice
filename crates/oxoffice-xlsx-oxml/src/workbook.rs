@@ -274,6 +274,50 @@ impl WorkbookXml {
         self.set_calc_pr(element);
     }
 
+    /// Writes `calcPr calcMode="manual"` (the calculation runs when asked), or
+    /// takes the manual mode off (`auto`, the default). Nothing changes when
+    /// the workbook is as asked already. Back to the mode the part was read
+    /// with, `calcMode` takes its first value again (`autoNoTable` stays),
+    /// and a `calcPr` nothing else changed is the one read, or none when the
+    /// part had none: the part reads as unchanged.
+    pub fn set_manual_calculation(&mut self, manual: bool) {
+        if self
+            .calc_pr()
+            .is_some_and(|calc| calc.calc_mode() == "manual")
+            == manual
+        {
+            return;
+        }
+        let read = self.part.read_single("calcPr");
+        let read_mode = read.and_then(|calc| calc.tag.get("calcMode"));
+        let back = (read_mode.as_deref() == Some("manual")) == manual;
+        let mut element = match self.part.single("calcPr") {
+            Some(element) => element.clone(),
+            None => Element::new(&qualified(self.part.prefix(), "calcPr")),
+        };
+        let mode = match (back, manual) {
+            (true, _) => read_mode,
+            (false, true) => Some("manual".to_owned()),
+            (false, false) => None,
+        };
+        element.tag.set("calcMode", mode.as_deref());
+        let others = |calc: &Element| {
+            let mut attributes = calc.tag.attributes_except(&["calcMode"]);
+            attributes.sort();
+            attributes
+        };
+        let as_read = back
+            && match read {
+                Some(read) => others(&element) == others(read) && element.children == read.children,
+                None => others(&element).is_empty() && element.children.is_empty(),
+            };
+        if as_read {
+            self.part.restore_single("calcPr");
+        } else {
+            self.set_calc_pr(element);
+        }
+    }
+
     /// Whether the workbook carries oxoffice's mark that every formula was
     /// calculated before the last save (an `ext` of `extLst` Excel ignores):
     /// its cached values are fresh although the file asks Excel to

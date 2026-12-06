@@ -177,7 +177,8 @@ class Workbook:
         ``refers_to`` is a formula as Excel displays it (``"Budget!$B$15"``, ``"0.2"``, ``"SUM(Data!A:A)"``);
         ``scope`` is the name of the sheet the name belongs to, none for the workbook. Raises ``ValueError``
         for a name Excel refuses (empty, over 255 characters, shaped like a cell such as ``A1`` or ``R1C1``, a
-        character other than letters, digits, ``_``, ``.`` and ``\\``) or a formula it would not read, and
+        character other than letters, digits, ``_``, ``.`` and ``\\``), a formula it would not read, or one that names
+        a sheet the workbook lacks or a spaced sheet name without its quotes (``'Q1 data'!$B$2``), and
         ``XlsxError`` for a built-in ``_xlnm.`` name or a table's name. A formula that used the name before it
         existed shows ``#NAME?`` until Excel calculates the workbook, which the save asks for.
         """
@@ -202,20 +203,31 @@ class Workbook:
         """Whether the cached values of formulas may be out of date: the file asks for a recalculation on open,
         or an edit since the workbook was opened changed a workbook that holds a formula.
 
-        A saved file that holds a formula whose function is not computed (see ``recalculate().skipped``) asks for a
-        calculation when it is opened again.
+        In automatic mode an edit that was calculated leaves it false again, for a new workbook as for an opened one;
+        a formula the evaluator cannot compute keeps it true. A saved file that holds a formula whose function is not
+        computed (see ``recalculate().skipped``) asks for a calculation when it is opened again.
         """
 
     @property
     def calculation(self) -> Literal["automatic", "manual"]:
         """When the formulas are calculated: after each edit call (``"automatic"``) or when ``recalculate()`` is called.
 
-        A new workbook is ``"automatic"``, an opened one keeps the mode its file has. Setting ``"automatic"``
-        calculates what manual edits changed.
+        A new workbook is ``"automatic"``, an opened one keeps the mode its file has. The mode set is saved with the
+        workbook, a new one as an opened one: a workbook set to ``"manual"`` reopens manual, in Excel too. To hold the
+        calculation back during a batch of edits without changing the file, use ``set_session_calculation``.
+        Setting ``"automatic"`` calculates what manual edits changed, and the whole workbook when its file was saved
+        manual without a calculation; a formula the evaluator cannot compute keeps ``recalculation_needed`` true.
         """
 
     @calculation.setter
     def calculation(self, mode: Literal["automatic", "manual"]) -> None: ...
+    def set_session_calculation(self, mode: Literal["automatic", "manual"]) -> None:
+        """Sets when the formulas are calculated for this session only: the saved file keeps the mode it has.
+
+        ``mode`` is ``"manual"`` (the edits wait for ``recalculate()``) or ``"automatic"`` (what manual edits changed
+        is calculated now): ``"manual"`` before a batch of edits and ``"automatic"`` after it calculate them once.
+        ``calculation`` reads the mode in force; setting it instead saves the mode with the file.
+        """
     def recalculate(self, *, everything: bool = False, now: datetime.datetime | None = None) -> Recalculation:
         """Calculates what edits changed and the volatile formulas, and writes the values as cached values.
 
@@ -692,8 +704,10 @@ class Worksheet:
         ``spill=True`` on a formula that gives no size and is not calculated is stored on its cell alone, which
         Google Sheets shows as one value: it raises an ``XlsxWarning`` naming the cell, to be written with
         ``spill="J2:J5"``. A formula Excel would repair
-        (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``. Only the syntax and the number of
-        arguments are checked, not the names of functions or sheets. Written without a cached value, the workbook is
+        (``IF(B2>0;1;0)``, ``B2*``, ``IF(1,2,3,4)``) raises ``ValueError``, and so does one that names a sheet the
+        workbook lacks (``Nope!B2``; ``#REF!`` stays accepted) or writes a sheet name with a space without its quotes
+        (``Q1 data!B2`` for ``'Q1 data'!B2``); another workbook's sheet (``[1]Sheet1!A1``) is not checked. The names
+        of functions are not checked. Written without a cached value, the workbook is
         calculated on open. A formula whose function is not computed leaves the cell ``None``, or at the value it
         held, until Excel calculates (``Workbook.recalculate().skipped`` lists it).
         """
@@ -810,6 +824,10 @@ class Worksheet:
     ) -> None:
         """Writes a CSV from the cell ``at``: ``source`` is a ``str`` (the CSV text itself), ``bytes`` (its UTF-8) or a
         ``pathlib.Path`` (the file that holds it).
+
+        A file is a ``pathlib.Path``: a one-line ``str`` that names an existing file or folder, or that ends in
+        ``.csv``, ``.tsv`` or ``.txt`` and holds no ``,`` (a file name, maybe mistyped), raises ``ValueError`` asking
+        for the ``Path``, so that a path is never written as a cell. One line of CSV text (``"a,b"``) is read.
 
         The rectangle it covers is written, an empty field clearing its cell. With ``infer``, a field is a number
         (digits with an optional ``-``, fraction and exponent: no ``+``, no bare ``.5``, no leading zero, at most 15
@@ -1019,7 +1037,8 @@ class Worksheet:
         (``value2``). A value is a number, a date (``"2026-01-01"``), a time, or a formula after ``=``
         (``"=TODAY()"``); a list is ``"a,b,c"`` (at most 255 characters) or ``"=$D$1:$D$5"``; a custom rule is a
         formula. A rule over exactly the cells of an existing one replaces it; one that only shares some of them
-        raises ``XlsxError`` (remove the old one first). Titles are at most 32 characters, messages 255.
+        raises ``XlsxError`` (remove the old one first). Titles are at most 32 characters, messages 255. A formula
+        that names a sheet the workbook lacks, or a spaced sheet name without its quotes, raises ``ValueError``.
         """
 
     def remove_validation(self, range: str) -> None:
@@ -1128,7 +1147,8 @@ class Worksheet:
         icon set (``icons``: ``3Arrows``, ``3TrafficLights1``, ``4Rating``, ``5Quarters``...
         the 17 sets of ECMA-376) takes one threshold fewer than its icons (``thresholds``, of ``threshold_type``;
         even percents when left out), ``reverse`` and ``show_value``, no style. Another rule raises ``ValueError``
-        for ``thresholds``. A border style takes one side alone
+        for ``thresholds``. A formula (``formula``, a value or a threshold after ``=``) that names a sheet the workbook
+        lacks, or a spaced sheet name without its quotes, raises ``ValueError``. A border style takes one side alone
         (``border_bottom`` with ``border_bottom_color``, as ``set_style`` does), not the diagonal. Raises ``XlsxError`` for a style with a font name, size or alignment.
 
         ``stop_if_true`` writes Excel's "Stop If True": where this rule holds, the rules after it (a higher priority
@@ -1242,6 +1262,9 @@ class Cell:
     def stale(self) -> bool:
         """Whether the cached value of the formula, or of the array formula whose range holds the cell, may be out
         of date.
+
+        A formula computed by an edit in automatic mode is not stale, in a new workbook as in an opened one; a formula
+        not computed yet, one the evaluator cannot compute, a volatile one and any in manual mode after an edit are.
         """
 
     @property

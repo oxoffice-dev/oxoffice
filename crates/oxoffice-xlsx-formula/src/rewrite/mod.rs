@@ -44,7 +44,7 @@ use crate::SyntaxError;
 use crate::lexer::{TokenKind, tokenize};
 
 pub use grid::{AreaRule, Axis, GridChange, ReadGroup, formula_follows, read_groups};
-pub use prefix::{needs_quotes, quote_sheet_name, sheet_spans};
+pub use prefix::{needs_quotes, quote_sheet_name, sheet_names, sheet_spans, unquoted_sheet};
 pub use tables::{TableShape, column_reference};
 
 /// What changed.

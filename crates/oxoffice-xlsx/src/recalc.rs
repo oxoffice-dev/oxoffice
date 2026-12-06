@@ -483,14 +483,54 @@ impl Workbook {
         self.calc.trusts = trust;
     }
 
-    /// How the formulas are calculated: after each edit, or when asked.
+    /// How the formulas are calculated: after each edit, or when asked. The
+    /// mode is saved (`calcPr calcMode`): a new workbook set to manual, like an
+    /// opened one, reopens manual.
     pub fn calculation(&self) -> Calculation {
         self.calc.mode
     }
 
-    /// Sets when the formulas are calculated. Going back to
-    /// [`Calculation::Automatic`] calculates what manual edits dirtied.
+    /// Sets when the formulas are calculated, and saves it (`calcPr
+    /// calcMode`): the file reopens in this mode, in oxoffice and in Excel.
+    /// Going back to [`Calculation::Automatic`] calculates what manual edits
+    /// dirtied, and, as Excel does, the whole workbook when its file was
+    /// saved manual without a calculation (`calcOnSave="0"`) and nothing
+    /// calculated it since: a formula the evaluator cannot compute then
+    /// keeps [`Workbook::recalculation_needed`] true. Set back to the mode
+    /// the file has, the workbook part is as it was read.
     pub fn set_calculation(&mut self, mode: Calculation) -> Result<()> {
+        let manual = mode == Calculation::Manual;
+        let was_manual = self
+            .workbook
+            .calc_pr()
+            .is_some_and(|calc| calc.calc_mode() == "manual");
+        // Without `calcMode="manual"` the part no longer says the values
+        // may be stale: they are calculated instead.
+        let whole = !manual && was_manual && self.calc.first_complete;
+        if was_manual != manual {
+            self.workbook.set_manual_calculation(manual);
+            self.edited |= self.workbook.part().is_changed();
+        }
+        let calculated = self.set_session_calculation(mode).and_then(|()| {
+            if whole && self.calc.first_complete {
+                self.calculate(false, CalcOptions::default()).map(drop)
+            } else {
+                Ok(())
+            }
+        });
+        if calculated.is_err() {
+            // The file still asks Excel to calculate what was not.
+            self.require_calculation();
+        }
+        calculated
+    }
+
+    /// As [`Workbook::set_calculation`] for this session only: the saved file
+    /// keeps the mode it has, and going back to automatic calculates only
+    /// what manual edits dirtied (a file that asks for a calculation keeps
+    /// asking, and its first calculation is whole). For a batch of edits
+    /// calculated once, or a command asked not to calculate.
+    pub fn set_session_calculation(&mut self, mode: Calculation) -> Result<()> {
         self.calc.mode = mode;
         if mode == Calculation::Automatic && self.calc.pending {
             self.calculate(false, CalcOptions::default())?;

@@ -11,7 +11,9 @@ and saves, in a browser or in Node.js.
 - List and add sheets; read and write the value or the formula of a cell; read
   a cell as Excel displays it; find the used range; write a sheet as CSV.
 - Calculate the formulas (`recalculate`); the page's clock feeds `TODAY`,
-  `NOW` and `RAND`.
+  `NOW` and `RAND`. Read and set when they are calculated (`calculation`,
+  `setCalculation`): a file saved manual opens manual, and the mode set is
+  saved.
 - Render a PDF and PNG images with the bundled fonts.
 
 ## Use it when

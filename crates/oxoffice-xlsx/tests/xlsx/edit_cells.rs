@@ -455,6 +455,7 @@ fn a_formula_is_written_in_its_stored_form_once_checked() {
     ];
     for (input, options, expected) in cases {
         let mut workbook = workbook_with_sheet(&sheet("<sheetData/>"));
+        workbook.add_sheet("Rates").unwrap();
         workbook
             .sheet_at_mut(0)
             .unwrap()
@@ -704,7 +705,7 @@ fn a_spilling_formula_without_its_range_spills_over_what_its_result_can_fill() {
     data.set_formula("G2", "UNIQUE(A:A)", SPILL).unwrap();
     data.set_formula("H1048570", "UNIQUE(A1:A20)", SPILL)
         .unwrap();
-    data.set_formula("I2", "UNIQUE(Nope!A:A)", SPILL).unwrap();
+    data.set_formula("I2", "UNIQUE(#REF!)", SPILL).unwrap();
     data.set_formula("A1", "UNIQUE(C1:C5)", SPILL).unwrap();
     data.write(
         "K1",
@@ -1519,8 +1520,8 @@ fn reads_after_edits_see_the_staged_rows() {
         Some("SUM(B4:B7)")
     );
     assert!(
-        sheet.cell("B4").unwrap().stale,
-        "a formula's cached value is stale after an edit"
+        !sheet.cell("B4").unwrap().stale,
+        "an edit in automatic mode calculates the formulas it dirtied"
     );
     assert_eq!(sheet.cell("F3").unwrap().array_range, None);
     assert_eq!(
@@ -1533,7 +1534,7 @@ fn reads_after_edits_see_the_staged_rows() {
         (used.first, used.last.row, used.last.column),
         (used_before.first, 39, 25)
     );
-    assert!(workbook.recalculation_needed());
+    assert!(!workbook.recalculation_needed());
 }
 
 #[test]
@@ -1620,7 +1621,7 @@ fn edited_cell(original: &[u8], path: &str) -> Result<(), String> {
     // Calculated on edit, the rows that read the cell change too: this
     // checks what the edit itself costs.
     workbook
-        .set_calculation(oxoffice_xlsx::Calculation::Manual)
+        .set_session_calculation(oxoffice_xlsx::Calculation::Manual)
         .map_err(|e| e.to_string())?;
     workbook
         .sheet_at_mut(position)

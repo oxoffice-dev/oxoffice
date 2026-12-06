@@ -59,6 +59,12 @@ pub(super) fn parse_prefix(token: &str) -> Option<Prefix> {
     if text.is_empty() {
         return None;
     }
+    // A sheet name holds none of `[ ] \ /`: a prefix that does names another
+    // workbook, as Excel displays a link (`'[1]Q1 data'!A1`,
+    // `'C:\dir\[Book.xlsx]Sheet1'!A1`, `'C:\dir\Book.xlsx'!Rate`).
+    if text.contains(['[', ']', '\\', '/']) {
+        return Some(Prefix::External);
+    }
     Some(match text.split_once(':') {
         Some((first, last)) => Prefix::Sheets {
             end,
@@ -179,4 +185,68 @@ pub fn sheet_spans(formula: &str) -> Vec<(String, String)> {
             _ => None,
         })
         .collect()
+}
+
+/// The sheets of this workbook a formula names, with their prefix as written
+/// (`Sheet1!A1`, `'Q1 data'!B2`, `Jan:Dec!B2`, `Budget!Totals`): each name
+/// once per use, a 3D span giving both ends. A sheet of another workbook
+/// (`[1]Sheet1!A1`, `'[1]Q1 data'!A1`, `'C:\dir\[Book.xlsx]Sheet1'!A1`) and
+/// a removed one (`#REF!A1`) are not named. A formula that cannot be read
+/// names none.
+pub fn sheet_names(formula: &str) -> Vec<String> {
+    let Ok(tokens) = tokenize(formula) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for token in tokens
+        .iter()
+        .filter(|token| matches!(token.kind, TokenKind::Reference | TokenKind::Name))
+    {
+        if let Some(Prefix::Sheets { first, last, .. }) = parse_prefix(&formula[token.span.clone()])
+        {
+            names.push(first);
+            names.extend(last);
+        }
+    }
+    names
+}
+
+/// The first of `sheets` that `formula` writes without the quotes its name
+/// needs, just before a `!` (`Q1 data!A1`, which reads as the intersection
+/// of `Q1` and `data!A1`, or `Q1-data!A1`, a subtraction), outside a text,
+/// a table reference and a quoted prefix, and not as the end of a longer
+/// name. Only a name that splits into several tokens unquoted (a space, a
+/// `-`, any character but letters, digits, `_` and `.`) is looked for. A
+/// formula that cannot be read gives none.
+pub fn unquoted_sheet<'a>(
+    formula: &str,
+    sheets: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+    let mut split = sheets
+        .into_iter()
+        .filter(|name| !name.chars().all(name_char))
+        .peekable();
+    split.peek()?;
+    let tokens = tokenize(formula).ok()?;
+    // What cannot hold the name unquoted is blanked with `[`, which no sheet
+    // name holds: texts, table references and quoted references.
+    let mut plain = String::with_capacity(formula.len());
+    for token in &tokens {
+        let text = &formula[token.span.clone()];
+        if matches!(token.kind, TokenKind::Text | TokenKind::StructuredReference)
+            || text.starts_with('\'')
+        {
+            plain.push('[');
+        } else {
+            plain.push_str(text);
+        }
+    }
+    let plain = plain.to_lowercase();
+    split.find(|name| {
+        let needle = format!("{}!", name.to_lowercase());
+        plain
+            .match_indices(&needle)
+            .any(|(at, _)| !plain[..at].chars().next_back().is_some_and(name_char))
+    })
 }

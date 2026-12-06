@@ -604,8 +604,8 @@ fn values_computed_before_a_save_are_fresh_after_reopening() {
             true,
             false,
         ),
-        // Reopened it is automatic: the sort calculates first.
-        ("manual, not calculated", write("A#*2", true), true, true),
+        // Reopened it is manual: the sort does not calculate, and is refused.
+        ("manual, not calculated", write("A#*2", true), true, false),
     ] {
         assert_eq!(sorted_by_formula(&saved).1, sorts, "{case}");
         let reread = Workbook::from_bytes(&saved).unwrap();
@@ -750,4 +750,186 @@ fn a_save_that_changes_no_value_keeps_the_values_fresh() {
         let reread = Workbook::from_bytes(&saved).unwrap();
         assert_eq!(reread.recalculation_needed(), needed, "{case}");
     }
+}
+
+#[test]
+fn a_new_workbook_is_not_left_asking_for_a_calculation_after_a_calculated_edit() {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    sheet.set_value("A1", 3.0).unwrap();
+    sheet
+        .set_formula("B1", "=A1*2", Default::default())
+        .unwrap();
+    sheet.set_value("A1", 4.0).unwrap();
+    let cell = workbook.sheet("Sheet1").unwrap().cell("B1").unwrap();
+    assert_eq!((cell.value, cell.stale), (Value::Number(8.0), false));
+    assert!(!workbook.recalculation_needed());
+}
+
+#[test]
+fn a_new_workbook_set_to_manual_reopens_manual() {
+    let mut workbook = Workbook::new();
+    workbook.set_calculation(Calculation::Manual).unwrap();
+    let reopened = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.calculation(), Calculation::Manual);
+    let mut back = reopened;
+    back.set_calculation(Calculation::Automatic).unwrap();
+    let again = Workbook::from_bytes(&back.to_bytes().unwrap()).unwrap();
+    assert_eq!(again.calculation(), Calculation::Automatic);
+}
+
+#[test]
+fn a_formula_naming_a_sheet_the_workbook_lacks_is_refused_where_it_is_set() {
+    let mut workbook = Workbook::with_sheet_names(&["Sheet1", "Q1 data", "data"]).unwrap();
+    let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+    let stored = FormulaOptions {
+        stored: true,
+        ..Default::default()
+    };
+    // A missing sheet, and a spaced name without its quotes, even where the
+    // text reads as the intersection of `Q1` and the sheet `data`.
+    for (formula, says) in [
+        ("=SUM(Nope!B2)", "Nope"),
+        ("=Q1 data!A1", "'Q1 data'"),
+        ("=SUM(q1 data!A1:A2)*2", "'Q1 data'"),
+    ] {
+        let error = sheet
+            .set_formula("A1", formula, Default::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(says), "{formula}: {error}");
+    }
+    // A real intersection, a text, a broken reference and another
+    // workbook's sheets, as Excel displays and stores them, are written.
+    for (formula, options) in [
+        ("='Q1 data'!A1+#REF!", FormulaOptions::default()),
+        ("=SUM(A1:B2 B1:C3)", FormulaOptions::default()),
+        ("=\"Q1 data!A1\"&data!A1", FormulaOptions::default()),
+        ("'[1]Q1 data'!A1", stored),
+        ("='[1]Q1 data'!A1", FormulaOptions::default()),
+        ("[1]Sheet1!A1+[1]Nope!A1", stored),
+        (r"'C:\dir\[Book.xlsx]Sheet1'!A1", stored),
+        (r"'C:\dir\Book.xlsx'!Rate*2", stored),
+        (r"='C:\dir\[Book.xlsx]Nope'!A1", FormulaOptions::default()),
+    ] {
+        sheet
+            .set_formula("A2", formula, options)
+            .unwrap_or_else(|error| panic!("{formula}: {error}"));
+    }
+    assert!(
+        workbook
+            .define_name(
+                "Gone",
+                "Nope!$A$1",
+                oxoffice_xlsx::NameScope::Workbook,
+                Default::default()
+            )
+            .is_err()
+    );
+    workbook.add_sheet("Later").unwrap();
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_formula("A2", "=Later!A1", Default::default())
+        .unwrap();
+}
+
+/// `workbook` saved with its `calcPr` written as `calc_pr`, none when empty.
+fn with_calc_pr(workbook: &Workbook, calc_pr: &str) -> Vec<u8> {
+    let mut parts = crate::support::package_parts(&workbook.to_bytes().unwrap());
+    let text = String::from_utf8(parts["xl/workbook.xml"].clone()).unwrap();
+    let start = text.find("<calcPr").expect("a calcPr");
+    let end = start + text[start..].find("/>").unwrap() + 2;
+    let text = format!("{}{calc_pr}{}", &text[..start], &text[end..]);
+    parts.insert("xl/workbook.xml".to_owned(), text.into_bytes());
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    crate::support::zip_of(&entries)
+}
+
+#[test]
+fn a_file_saved_manual_and_not_calculated_is_calculated_when_set_to_automatic() {
+    // Excel writes `calcOnSave="0"` when it saves a manual workbook without
+    // calculating it: B1 caches 2 for A1*2 with A1 at 5.
+    for (case, skipped, needed) in [
+        ("every formula computed", "", false),
+        (
+            "one formula skipped",
+            r#"<c r="C1"><f>STDEV(A1:B1)</f><v>0</v></c>"#,
+            true,
+        ),
+    ] {
+        let sheet = format!(
+            r#"<sheetData><row r="1"><c r="A1"><v>5</v></c><c r="B1"><f>A1*2</f><v>2</v></c>{skipped}</row></sheetData>"#
+        );
+        let saved = with_calc_pr(
+            &workbook_with_sheet(&sheet),
+            r#"<calcPr calcId="191029" calcMode="manual" calcOnSave="0"/>"#,
+        );
+        let mut workbook = Workbook::from_bytes(&saved).unwrap();
+        let cell = |workbook: &Workbook, at: &str| {
+            let cell = workbook.sheet("Sheet1").unwrap().cell(at).unwrap();
+            (cell.value, cell.stale)
+        };
+        assert_eq!(workbook.calculation(), Calculation::Manual, "{case}");
+        assert!(workbook.recalculation_needed(), "{case}");
+        assert_eq!(cell(&workbook, "B1"), (Value::Number(2.0), true), "{case}");
+        workbook.set_calculation(Calculation::Automatic).unwrap();
+        assert_eq!(workbook.recalculation_needed(), needed, "{case}");
+        assert_eq!(cell(&workbook, "B1").0, Value::Number(10.0), "{case}");
+        let stale_at = if needed { "C1" } else { "B1" };
+        assert_eq!(cell(&workbook, stale_at).1, needed, "{case}");
+        let reopened = Workbook::from_bytes(&workbook.to_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.calculation(), Calculation::Automatic, "{case}");
+        assert_eq!(reopened.recalculation_needed(), needed, "{case}");
+        assert_eq!(cell(&reopened, "B1").0, Value::Number(10.0), "{case}");
+    }
+}
+
+#[test]
+fn a_switch_to_manual_and_back_leaves_the_calculation_properties_as_the_file_has_them() {
+    let new = Workbook::new();
+    for (case, calc_pr) in [
+        ("no calcPr", ""),
+        (
+            "autoNoTable",
+            r#"<calcPr calcId="191029" calcMode="autoNoTable"/>"#,
+        ),
+        ("manual", r#"<calcPr calcId="191029" calcMode="manual"/>"#),
+    ] {
+        let original = with_calc_pr(&new, calc_pr);
+        let mut workbook = Workbook::from_bytes(&original).unwrap();
+        let first = workbook.calculation();
+        let other = match first {
+            Calculation::Manual => Calculation::Automatic,
+            Calculation::Automatic => Calculation::Manual,
+        };
+        workbook.set_calculation(other).unwrap();
+        workbook.set_calculation(first).unwrap();
+        let saved = workbook.to_bytes().unwrap();
+        let diff = crate::support::parts_diff(&original, &saved);
+        assert!(
+            diff.changed.is_empty() && diff.added.is_empty(),
+            "{case}: {:?}",
+            diff.changed
+        );
+    }
+    // The request for a calculation an edit wrote while manual stays.
+    let mut workbook = workbook_with_sheet(
+        r#"<sheetData><row r="1"><c r="A1"><v>5</v></c><c r="B1"><f>A1*2</f><v>10</v></c></row></sheetData>"#,
+    );
+    workbook.set_calculation(Calculation::Manual).unwrap();
+    workbook
+        .sheet_mut("Sheet1")
+        .unwrap()
+        .set_value("A1", 6.0)
+        .unwrap();
+    workbook.set_calculation(Calculation::Automatic).unwrap();
+    let part = crate::support::part_text(&workbook.to_bytes().unwrap(), "xl/workbook.xml");
+    assert!(
+        part.contains(r#"fullCalcOnLoad="1""#) && !part.contains("calcMode"),
+        "{part}"
+    );
 }

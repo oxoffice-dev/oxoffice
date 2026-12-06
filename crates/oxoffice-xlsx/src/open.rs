@@ -90,6 +90,13 @@ impl Workbook {
         let marked_current = workbook.values_marked_current();
         let signature_invalid = signature::known_invalid_on_open(&package);
         let signature_baseline = signature::baseline(&package);
+        let mut calc = crate::recalc::CalcState::opened(asks_to_calculate, marked_current);
+        if workbook
+            .calc_pr()
+            .is_some_and(|calc| calc.calc_mode() == "manual")
+        {
+            calc.mode = crate::Calculation::Manual;
+        }
         Ok(Workbook {
             package,
             source: None,
@@ -104,7 +111,7 @@ impl Workbook {
             signature_baseline,
             read: Default::default(),
             edit: Default::default(),
-            calc: crate::recalc::CalcState::opened(asks_to_calculate, marked_current),
+            calc,
             properties: Default::default(),
         })
     }
