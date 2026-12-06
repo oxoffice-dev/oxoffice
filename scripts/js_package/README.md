@@ -88,6 +88,8 @@ book.setFormula("Sheet1", "A3", "SUM(A1:A2)");
 book.recalculate();
 
 book.getValue("Sheet1", "A3"); // 42
+book.calculation(); // "automatic"; a file saved manual opens "manual": setValue then waits for recalculate()
+book.setCalculation("automatic"); // saved with the file; calculates what manual edits left
 const xlsx = book.toBytes();
 
 await loadFonts();

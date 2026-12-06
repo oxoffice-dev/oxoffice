@@ -7,7 +7,9 @@
 //! the same workbook gives the same PDF and images everywhere.
 
 use js_sys::{Array, Uint8Array};
-use oxoffice_xlsx::{CellInput, CsvOptions, FormulaOptions, RenderOptions, Value, Workbook};
+use oxoffice_xlsx::{
+    Calculation, CellInput, CsvOptions, FormulaOptions, RenderOptions, Value, Workbook,
+};
 use wasm_bindgen::prelude::*;
 
 /// A browser has no system clock for `SystemTime`: the calculation reads the
@@ -178,6 +180,36 @@ impl WasmWorkbook {
     pub fn recalculate(&mut self) -> Result<u32, JsValue> {
         let done = self.inner.recalculate().map_err(to_js_error)?;
         Ok(done.computed as u32)
+    }
+
+    /// When the formulas are calculated: `"automatic"` (after each edit) or
+    /// `"manual"` (when `recalculate` is called). A new workbook is
+    /// automatic, an opened one has the mode its file has.
+    #[wasm_bindgen]
+    pub fn calculation(&self) -> String {
+        match self.inner.calculation() {
+            Calculation::Automatic => "automatic",
+            Calculation::Manual => "manual",
+        }
+        .to_owned()
+    }
+
+    /// Set when the formulas are calculated, `"automatic"` or `"manual"`; the
+    /// mode is saved with the workbook. Setting `"automatic"` calculates what
+    /// manual edits changed, and the whole workbook when its file was saved
+    /// manual without a calculation.
+    #[wasm_bindgen(js_name = "setCalculation")]
+    pub fn set_calculation(&mut self, mode: &str) -> Result<(), JsValue> {
+        let mode = match mode {
+            "automatic" => Calculation::Automatic,
+            "manual" => Calculation::Manual,
+            other => {
+                return Err(js_error(format!(
+                    "calculation is \"automatic\" or \"manual\", not {other:?}"
+                )));
+            }
+        };
+        self.inner.set_calculation(mode).map_err(to_js_error)
     }
 
     /// The number of pages a render makes.

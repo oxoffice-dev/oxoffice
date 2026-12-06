@@ -75,6 +75,18 @@ check("a file is opened, edited, read and saved without fonts, and a render says
   book.recalculate();
   assert.equal(WasmWorkbook.fromBytes(book.toBytes()).getValue("Sheet1", "A2"), 2);
   assert.match(book.toCsv("Sheet1"), /^1/);
+  // The calculation mode is saved: a manual file reopens manual and can be switched back.
+  assert.equal(book.calculation(), "automatic");
+  book.setCalculation("manual");
+  const manual = WasmWorkbook.fromBytes(book.toBytes());
+  assert.equal(manual.calculation(), "manual");
+  manual.setValue("Sheet1", "A1", 5);
+  assert.equal(manual.getValue("Sheet1", "A2"), 2);
+  manual.setCalculation("automatic");
+  assert.equal(manual.getValue("Sheet1", "A2"), 6);
+  assert.equal(WasmWorkbook.fromBytes(manual.toBytes()).calculation(), "automatic");
+  assert.throws(() => manual.setCalculation("later"), Error);
+  book.setCalculation("automatic");
   assert.throws(() => book.toPdf(), needFonts);
   assert.throws(() => book.pageCount(), needFonts);
   assert.throws(() => book.renderPage(0, 72), needFonts);
