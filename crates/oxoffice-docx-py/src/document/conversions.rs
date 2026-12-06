@@ -356,12 +356,17 @@ impl PyValidationReport {
             .all(|finding| finding.severity != "error")
     }
 }
+/// Validate the bytes of a Word file, with the checks of ``Document.validate`` (and ``oxoffice docx validate``), and
+/// return a ``ValidationReport``. It also works on a file that does not open: a part that is not well-formed, a
+/// truncated one for instance, is an ``"error"`` finding that names it. Bytes that are not a package raise
+/// ``PackageError``.
 #[pyfunction]
 pub fn validate_bytes(data: &[u8], py: Python<'_>) -> PyResult<PyValidationReport> {
     py.detach(|| oxoffice_docx::validate_document_bytes(data))
         .map(Into::into)
         .map_err(|error| docx_to_pyerr(py, error))
 }
+/// Validate the Word file at ``path`` as ``validate_bytes`` validates bytes, and return a ``ValidationReport``.
 #[pyfunction]
 pub fn validate_file(path: PathBuf, py: Python<'_>) -> PyResult<PyValidationReport> {
     py.detach(|| oxoffice_docx::validate_document_file(path))

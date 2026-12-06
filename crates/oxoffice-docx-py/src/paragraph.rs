@@ -1076,6 +1076,13 @@ impl PyParagraph {
 
     /// Replace this paragraph's XML with ``xml``, a ``w:p`` element. The ``Paragraph`` stays valid; its runs and the
     /// story items are retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed.
+    ///
+    /// Start from ``xml`` and change it: ``xml`` declares the namespace prefixes on its root, and every prefix the
+    /// replacement uses must be declared in it (a bare ``<w:p>`` raises ``XmlError``). A DOCTYPE, a second element or
+    /// an element of another kind raises ``XmlError`` too. The document is left unchanged and ``DocxError`` is raised
+    /// for a ``w:`` element oxoffice does not model, a foreign element whose namespace the root's ``mc:Ignorable``
+    /// does not list, a relationship id the part holding the paragraph lacks (a header's ids are those of its own
+    /// part), or a section break added or changed (``SectionHandle.replace_xml`` edits those).
     pub(crate) fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         {
             let mut document = self.document.borrow_mut(py);
@@ -1159,6 +1166,11 @@ impl PyParagraph {
     /// Add the equation ``source`` to the paragraph. ``format`` is ``"latex"`` or ``"mathml"``, else ``ValueError``;
     /// ``display=True`` makes a display equation on its own line, the default an inline one. Returns an
     /// ``EquationInsertResult``: the ``equation`` and the ``diagnostics`` for what did not convert.
+    ///
+    /// ``DocxError`` when ``source`` does not parse. The LaTeX
+    /// subset that is kept covers fractions, radicals, scripts on their own base, ``\pi``, ``\infty``, ``\to``, an
+    /// upright ``\lim`` and ``\,`` thin spaces; anything else is dropped and reported in ``diagnostics``. The
+    /// equation reads back normalized: ``E = mc^2`` becomes ``E=m{c}^{2}``.
     #[pyo3(signature = (source, *, format, display=false))]
     fn add_equation(
         &self,
@@ -1221,7 +1233,9 @@ impl PyParagraph {
         Ok(result)
     }
 
-    /// Replace literal text within this paragraph, retaining run formatting.
+    /// Replace literal text within this paragraph, retaining run formatting. Returns the number of replacements.
+    ///
+    /// When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
     #[pyo3(signature = (old, new, *, expect = None))]
     fn replace_text(
         &self,
@@ -1283,6 +1297,10 @@ impl PyParagraph {
     /// The text of the paragraph as it reads with tracked changes accepted: a tab is ``"\t"``, a line break ``"\n"``,
     /// and the result of a field is included. Assigning sets the text (``XmlError`` for a character XML cannot carry)
     /// and retires the paragraph's runs and the story items.
+    ///
+    /// Assigning leaves one run without direct formatting, and keeps the paragraph style and format and the comment
+    /// ranges. It raises ``DocxError`` for a paragraph that holds one end of a field spanning several paragraphs, a
+    /// table of contents for instance.
     #[getter]
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         {
@@ -1422,6 +1440,11 @@ impl PyParagraph {
 
     /// Append a link run. Under a tracked changes session an external link is written as an inserted ``HYPERLINK``
     /// field (``\o`` for the tooltip), as a tracked insertion holds it.
+    ///
+    /// A ``url`` that starts with ``#`` names a bookmark of the document (``DocxError`` when there is none). The run
+    /// takes the ``Hyperlink`` character style, so ``run.style_id`` reads ``"Hyperlink"``; a document without that
+    /// style gets it, defined as Word does (blue ``0563C1``, underlined). The ``tooltip`` is written but a
+    /// ``Hyperlink`` snapshot has no field to read it back.
     #[pyo3(signature = (text, url=None, *, tooltip=None, anchor=None))]
     fn add_hyperlink(
         &self,
@@ -1499,6 +1522,9 @@ impl PyParagraph {
 
     /// The paragraph style's ID (``"Heading1"``), the string ``style`` accepts back, not python-docx's style object;
     /// ``style_name`` is its display name.
+    ///
+    /// Assign a style id or name that the document defines; ``None`` removes the style. ``KeyError`` when the document
+    /// has no style of that id or name, ``ValueError`` when it is a character or table style.
     #[getter]
     fn style(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let location = self.validate(py)?;
@@ -1538,6 +1564,8 @@ impl PyParagraph {
 
     /// The list the paragraph belongs to as ``(num_id, level)``, the level from 0 to 8, or ``None`` when it is not
     /// numbered. Assign a pair or ``None``; a level above 8 raises ``ValueError``.
+    ///
+    /// The ``num_id`` is written as given and not checked against the document's numbering definitions.
     #[getter]
     fn numbering(&self, py: Python<'_>) -> PyResult<Option<(u32, u32)>> {
         let location = self.validate(py)?;

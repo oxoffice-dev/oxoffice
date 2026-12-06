@@ -126,14 +126,16 @@ pub(super) fn embedded_face(
 pub struct PyEmbeddedFont {
     /// The face: ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``.
     pub kind: &'static str,
-    /// The font file bytes as given to ``Document.embed_font``, not the obfuscated form stored in the package.
+    /// The font file bytes as given to ``Document.embed_font``, not the obfuscated form stored in the package. A
+    /// face a file stores unobfuscated is read as is.
     pub data: Py<PyBytes>,
     /// The key (a GUID in braces) that identifies the embedded face. ``Document.embed_font`` derives it from the font
     /// bytes when none is given.
     pub font_key: String,
     /// ``True`` when the embedded face is flagged as a subset of the font, as given to ``Document.embed_font``.
     pub subsetted: bool,
-    /// The ``FontEmbeddingLicense`` the caller gave when the face was embedded.
+    /// The ``FontEmbeddingLicense`` the caller gave when the face was embedded. A face whose file records no licence
+    /// reads as ``authorized=False`` with an empty identity.
     pub license: Py<PyFontEmbeddingLicense>,
 }
 impl PyEmbeddedFont {
@@ -175,9 +177,11 @@ pub struct PyFontDefinition {
     pub name: String,
     /// The alternate name of the font (``w:altName``), or ``None``.
     pub alternate_name: Option<String>,
-    /// The font family hint (``w:family``, for example ``"swiss"``), or ``None``.
+    /// The font family hint (``w:family``), or ``None``: ``"roman"``, ``"swiss"``, ``"modern"``, ``"script"``,
+    /// ``"decorative"`` or ``"auto"``; ``Document.set_font`` raises ``DocxError`` for any other value.
     pub family: Option<String>,
-    /// The pitch hint (``w:pitch``), or ``None``.
+    /// The pitch hint (``w:pitch``), or ``None``: ``"default"``, ``"fixed"`` or ``"variable"``; ``Document.set_font``
+    /// raises ``DocxError`` for any other value.
     pub pitch: Option<String>,
     /// A tuple of the ``EmbeddedFont`` faces embedded for this font, empty when none is.
     pub embedded_fonts: Py<PyTuple>,

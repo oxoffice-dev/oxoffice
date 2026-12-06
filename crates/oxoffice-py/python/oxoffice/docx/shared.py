@@ -16,6 +16,10 @@ class Length(int):
     twips or half-points, is refused, and so are bool and float. line_spacing,
     where a bare number is a line multiple, and border sizes, in eighths of a
     point, are not EMU length arguments.
+
+    Build a length with ``Pt``, ``Inches``, ``Cm``, ``Mm``, ``Twips`` or ``Emu``; each also has the readings
+    ``.pt``, ``.inches``, ``.cm``, ``.mm``, ``.twips`` and ``.emu``. Widths, margins and sizes read back as a
+    ``Length``.
     """
 
     _EMUS_PER_INCH = 914400
@@ -104,7 +108,12 @@ class Emu(Length):
 
 
 class RGBColor(tuple[int, int, int]):
-    """An immutable red, green, blue color triple."""
+    """An immutable red, green, blue color triple.
+
+    Wherever a color is set, pass an ``RGBColor``, a six-digit hex string with or without ``#``, or an ``(r, g, b)``
+    triple. A color reads back as an ``RGBColor``, a tuple whose ``str()`` is the hex string (``"7B1E3A"``). A value
+    of the wrong type raises ``TypeError``, a malformed one ``ValueError``.
+    """
 
     def __new__(cls, r: int, g: int, b: int) -> "RGBColor":
         channels = (r, g, b)

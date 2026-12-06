@@ -35,7 +35,7 @@ impl PyDocument {
     }
 
     /// The document default font name written in ``w:docDefaults``, or ``None`` when it sets none. A new document has
-    /// ``"Calibri"``.
+    /// ``"Calibri"``. Assigning writes ``w:docDefaults``; a style that sets its own font keeps it.
     #[getter]
     fn default_font_name(&self) -> Option<String> {
         self.inner.default_font_name().map(str::to_owned)
@@ -48,7 +48,8 @@ impl PyDocument {
             .map_err(|error| docx_to_pyerr(py, error))
     }
 
-    /// The document default font size as a ``Length`` (EMU: 139700 for 11 pt), or ``None`` when unset.
+    /// The document default font size as a ``Length`` (EMU: 139700 for 11 pt), or ``None`` when unset. Assigning
+    /// writes ``w:docDefaults``; a style that sets its own size, such as a heading, keeps it.
     #[getter]
     fn default_font_size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.inner
@@ -108,7 +109,9 @@ impl PyDocument {
             .and_then(|inner| Self::from_document(inner, py))
     }
 
-    /// Opens the password-protected document at ``path``.
+    /// Opens the password-protected document at ``path``. A wrong password raises ``PackageError``, as ``Document``,
+    /// ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is saved without a
+    /// password by ``save`` and ``to_bytes``: use ``save_encrypted`` to keep it protected.
     #[staticmethod]
     fn open_encrypted(path: PathBuf, password: &str, py: Python<'_>) -> PyResult<Self> {
         let inner = py
@@ -128,8 +131,13 @@ impl PyDocument {
 
     /// Static method: builds a new document from an HTML string and returns ``(document, diagnostics)``, each
     /// ``HtmlDiagnostic`` (``location``, ``message``) naming what was dropped or approximated, such as a script or an
-    /// image not found. ``images`` is a list of ``(name, data, content_type)`` the HTML may refer to; nothing is read
-    /// from disk.
+    /// image not found. ``images`` is a list of ``(source, bytes, filename)`` the HTML may refer to, ``filename``
+    /// choosing the media extension; nothing is read from disk.
+    ///
+    /// Links with a safe target and ``data:`` images are kept; a ``javascript:`` link loses its target and keeps
+    /// its text, with a diagnostic. A space before or after a bold, italic, underlined or struck span stays outside
+    /// the span, spaces on both sides of a span edge collapse into one (``a <s>b </s> c`` reads ``a b c``), and
+    /// ``&nbsp;`` is kept. ``HtmlDiagnostic.property`` names the CSS property a diagnostic is about.
     #[staticmethod]
     #[pyo3(signature = (html, *, images=Vec::new()))]
     fn from_html<'py>(
@@ -156,8 +164,12 @@ impl PyDocument {
 
     /// Static method: builds a new document from CommonMark text (with GitHub tables and strikethrough) and returns
     /// ``(document, diagnostics)``. ``template`` is a ``Document`` or a path whose styles, numbering, headers and
-    /// footers the new document takes, its own content is not kept; ``images`` is a list of ``(name, data,
-    /// content_type)`` the text may refer to, nothing is read from disk.
+    /// footers the new document takes, its own content is not kept; ``images`` is a list of ``(source, bytes,
+    /// filename)`` the text may refer to, ``filename`` choosing the media extension, nothing is read from disk.
+    ///
+    /// Headings take ``Heading 1`` to ``Heading 6``, block quotes ``Quote``, code ``HTMLPreformatted``, lists
+    /// numbering, links hyperlinks, and a table gets a header row. In a diagnostic, ``location`` is a byte range of
+    /// the Markdown text such as ``"bytes 0..23"``.
     #[staticmethod]
     #[pyo3(signature = (markdown, *, template=None, images=Vec::new()))]
     fn from_markdown<'py>(
@@ -291,6 +303,14 @@ impl PyDocument {
     }
 
     /// Sign current typed content with DER or one unencrypted PKCS#8/X.509 PEM block.
+    ///
+    /// ``private_key`` is the bytes of an RSA key in PKCS#8, ``certificate`` the bytes of an X.509 certificate. The
+    /// signature covers every part and relationship and is in the document when the call returns; it returns the
+    /// report ``verify_signatures`` returns for it. A document that already holds a signature raises ``PackageError``.
+    /// A report is a dict: ``signature_part``, ``signer`` (``subject``, ``issuer``, ``serial_number``),
+    /// ``cryptographically_valid``, ``coverage_complete``, ``covered_parts``, ``covered_relationships`` and
+    /// ``issues``, a list of ``{"kind": ..., "details": {...}}`` such as ``changed_reference`` or
+    /// ``uncovered_relationship``.
     fn sign(
         &mut self,
         private_key: &[u8],
@@ -309,7 +329,9 @@ impl PyDocument {
         Ok(result)
     }
 
-    /// Verify serialized current content, without publishing state or asserting chain trust.
+    /// Verify serialized current content, without publishing state or asserting chain trust. It returns one report
+    /// (the dict ``sign`` describes) for each signature, an empty tuple when the document is unsigned. It checks the
+    /// document as it is now, so an edit made after signing shows in ``issues``.
     fn verify_signatures(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
         let reports = py
             .detach(|| {
@@ -331,6 +353,11 @@ impl PyDocument {
     /// from a file refuses to replace that file unless ``overwrite_source`` is true, unlike python-docx. Even then it
     /// raises ``PackageError``, writing nothing, if that file holds other bytes than the document was opened from
     /// (someone else saved it since): open it again and redo the edits.
+    ///
+    /// The refusal holds however the path is spelled or linked. A path ending ``.docx``, ``.docm``, ``.dotx`` or
+    /// ``.dotm`` writes that package class (a template saved as ``.docx`` becomes a document); any other extension
+    /// keeps the class the document has. A document with a VBA project refuses a macro-free extension. A ``.pdf``
+    /// path raises ``ValueError``: use ``to_pdf``. The file is replaced atomically and keeps its mode.
     #[pyo3(signature = (path, *, overwrite_source = false))]
     fn save(
         &mut self,
@@ -407,12 +434,12 @@ impl PyDocument {
     }
 
     /// The body as a complete HTML document: comments, notes, headers and footers are left out (``oxoffice docx
-    /// convert`` appends them); equations are written as MathML.
+    /// convert`` appends them); equations are written as MathML; a chart is written as a table of its cached data.
     fn to_html(&self, py: Python<'_>) -> String {
         py.detach(|| self.inner.to_html())
     }
     /// The body as Markdown: comments, notes, headers and footers are left out (``oxoffice docx convert`` appends
-    /// them); equations are written as LaTeX.
+    /// them); equations are written as LaTeX; a chart is written as a table of its cached data.
     fn to_markdown(&self, py: Python<'_>) -> String {
         py.detach(|| self.inner.to_markdown())
     }
@@ -506,7 +533,8 @@ impl PyDocument {
         self.inner.character_count(include_spaces)
     }
     /// Checks the package and the document against the rules oxoffice knows and returns a ``ValidationReport``:
-    /// ``findings`` (each with a ``severity`` such as ``"warning"`` and a ``message``) and ``is_valid``. A missing
+    /// ``findings`` (each with a ``severity`` of ``"error"`` or ``"warning"`` and a ``message``) and ``is_valid``. It
+    /// checks the document as a save would write it now, with the checks of ``oxoffice docx validate``. A missing
     /// title or author is only a warning.
     fn validate(&self, py: Python<'_>) -> PyResult<PyValidationReport> {
         py.detach(|| self.inner.validate())
@@ -514,7 +542,8 @@ impl PyDocument {
             .map_err(|error| docx_to_pyerr(py, error))
     }
     /// Exports the document to OpenDocument Text and returns an ``OdtExportResult`` (``bytes``, ``diagnostics``);
-    /// each ``OdtDiagnostic`` (``path``, ``message``) names something that was dropped.
+    /// each ``OdtDiagnostic`` (``path``, ``message``) names something that was dropped. Equations are kept (LibreOffice
+    /// reads them back as equations).
     fn to_odt(&self, py: Python<'_>) -> PyResult<PyOdtExportResult> {
         let result = py
             .detach(|| self.inner.to_odt_bytes())
@@ -532,7 +561,9 @@ impl PyDocument {
         })
     }
     /// Exports the document to RTF and returns an ``RtfExportResult`` (``bytes``, ``diagnostics``); each
-    /// ``RtfDiagnostic`` (``offset``, ``destination``, ``message``) names something that was dropped.
+    /// ``RtfDiagnostic`` (``offset``, ``destination``, ``message``) names something that was dropped. Equations are
+    /// kept (Word reads them back as equations), and so are the paragraph styles and each section's page size,
+    /// orientation, margins and columns.
     fn to_rtf(&self, py: Python<'_>) -> PyResult<PyRtfExportResult> {
         let result = py
             .detach(|| self.inner.to_rtf_bytes())
@@ -671,7 +702,13 @@ impl PyDocument {
             .map(|sheet| PyBytes::new(py, &sheet.png))
             .map_err(|error| docx_to_pyerr(py, error))
     }
-    /// Render ``{{ path }}`` tags from data; comments are left as written.
+    /// Render ``{{ path }}`` tags from data; comments are left as written. It returns the number of tags rendered.
+    ///
+    /// A tag may span runs; the text takes the format of its first run. ``{% for x in path %}`` and ``{% if path %}``
+    /// blocks are closed by ``{% endfor %}`` and ``{% endif %}``, and each marker sits alone in its paragraph or
+    /// table row. Values are written as JSON writes them (``3``, ``1.5``, ``true``): pass a string to control the
+    /// format. A missing path, a marker that is not alone or one that is not closed raises ``ValueError`` naming the
+    /// problem, and the document is left unchanged.
     #[pyo3(signature = (data, *, grammar_version=None))]
     fn render_template(
         &mut self,
@@ -715,6 +752,12 @@ impl PyDocument {
     /// Report the issues of the form's fields. With the fallback, a date control in another language is read as
     /// fill_form writes it: its shown date must be the one the fallback's names give. For ``date_names_fallback`` see
     /// set_content_control_value_by_tag.
+    ///
+    /// A form is the body content controls (by tag) and the legacy form fields of every story, checked against the
+    /// ``FormFieldRule`` list passed each call: the file stores no rules. Nothing changes. Each
+    /// ``FormValidationIssue`` (``target``, ``source_part``, ``ordinal``, ``message``) is an empty required field
+    /// (``"required value is empty"``) or a value its control does not accept (``"current form value is invalid"``).
+    /// The whole document is read on each call, so pass every rule in one call.
     #[pyo3(signature = (rules, *, date_names_fallback=None))]
     fn validate_form<'py>(
         &self,
@@ -736,6 +779,13 @@ impl PyDocument {
     }
 
     /// Write the assignments' values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+    ///
+    /// Each ``FormFieldAssignment`` names a target that a rule names and a ``FormFieldValue``: ``text`` for a text
+    /// field, a date control or a combo box or drop-down control (one of its items, by value or display text),
+    /// ``checked`` for a check box, ``selected_index`` for a legacy drop-down. It returns, for each assignment, the
+    /// number of fields reached. It does not check ``required``: run ``validate_form`` after. It is all or nothing:
+    /// an unknown target, a target no rule names or a value of the wrong kind raises ``DocxError`` and changes
+    /// nothing.
     #[pyo3(signature = (rules, assignments, *, date_names_fallback=None))]
     fn fill_form(
         &mut self,
@@ -772,6 +822,9 @@ impl PyDocument {
     }
 
     /// Write the rules' reset values. For ``date_names_fallback`` see set_content_control_value_by_tag.
+    ///
+    /// Each rule's ``FormResetValue`` is a ``value`` or, for content controls only, a ``placeholder`` text. It
+    /// returns, for each rule, the number of fields reached, does not check ``required`` and is all or nothing.
     #[pyo3(signature = (rules, *, date_names_fallback=None))]
     fn reset_form(
         &mut self,
@@ -807,6 +860,9 @@ impl PyDocument {
 
     /// Protect the document for forms when validate_form reports no issue, read with the same fallback. For
     /// ``date_names_fallback`` see set_content_control_value_by_tag.
+    ///
+    /// ``protection`` must be a ``DocumentProtection`` of mode ``"forms"`` (``DocxError`` for another mode), and an
+    /// invalid form is refused with nothing changed.
     #[pyo3(signature = (rules, protection, *, date_names_fallback=None))]
     fn protect_form(
         &mut self,
@@ -1033,6 +1089,9 @@ impl PyDocument {
     }
 
     /// Set the style, and the selectors of every bibliography in the document.
+    ///
+    /// ``style`` is one of the twelve names listed on ``BibliographyStyleInfo`` (``ValueError`` otherwise, naming
+    /// them). ``locale`` and ``locale_filter`` are Windows locale ids (1033 is en-US).
     #[pyo3(signature = (style, *, locale = None, locale_filter = None, tags = None))]
     fn set_bibliography_options(
         &mut self,
@@ -1080,7 +1139,8 @@ impl PyDocument {
         self.insert_citation_after_text_impl(py, text, sources, occurrence, locale)
     }
 
-    /// Insert a bibliography where ``insert_content`` would put content, and set the style.
+    /// Insert a bibliography where ``insert_content`` would put content (a body index, a ``StoryItem`` or a
+    /// ``Story``), and set the style, a name listed on ``BibliographyStyleInfo``.
     #[pyo3(signature = (destination, style, *, locale = None, locale_filter = None, tags = None))]
     #[allow(clippy::too_many_arguments)]
     fn insert_bibliography(
@@ -1097,6 +1157,12 @@ impl PyDocument {
 
     /// Rebuild every citation and bibliography result. A field not covered yet fails the whole update and changes
     /// nothing.
+    ///
+    /// A citation or bibliography field that names no locale takes ``default_locale`` (a Windows locale id such as
+    /// 1033); without it, such a field raises ``DocxError``. Every source kind is covered in the ``"apa6"`` style;
+    /// in the 11 other styles only some kinds are (a one-author book is), and a source kind a style does not cover
+    /// yet raises ``DocxError`` ("has no bibliography entry yet"). Only ``"apa6"`` in en-US is checked against
+    /// Word's own results.
     #[pyo3(signature = (*, default_locale = None))]
     fn update_bibliography(
         &mut self,
@@ -1279,6 +1345,13 @@ impl PyDocument {
     /// control takes instead; a language that is not one of them raises ValueError. Short names (MMM, ddd) need "en",
     /// the day period (AM/PM) "en-US" ("en" reads as "en-US"). A control in a shipped language is never changed by
     /// it.
+    ///
+    /// ``KeyError`` for a tag that no control carries. The value is written as Word does: the placeholder flag goes;
+    /// a check box takes ``"true"`` or ``"false"``; a date control takes ``YYYY-MM-DD``, or ``YYYY-MM-DDTHH:MM[:SS]``
+    /// when its format shows a time (``ValueError`` for a time the format cannot show), gets ``w:fullDate`` and shows
+    /// the date in its format; a drop-down takes one of its items by value or display text and shows the display
+    /// text (``ValueError`` naming the items for another value). The keyword ``date_names_fallback`` is also on
+    /// ``bind_content_controls``, ``fill_form``, ``reset_form``, ``validate_form`` and ``protect_form``.
     #[pyo3(signature = (tag, value, *, date_names_fallback=None))]
     fn set_content_control_value_by_tag(
         &mut self,
@@ -1787,6 +1860,14 @@ impl PyDocument {
     /// that clash with the destination are reused or renamed. ``IndexError`` when ``at`` is past the end,
     /// ``TypeError`` for a bool; under a tracked changes session the inserted blocks are written as tracked
     /// insertions. Handles into the document are retired.
+    ///
+    /// Without ``policy`` the inserted text takes the target's formatting, as Word's Insert > Text from File does: a
+    /// style the target defines under the same id and type keeps the target's definition, the document defaults of
+    /// ``other`` are not written, and each inserted list is numbered on its own (it restarts at 1). With a ``policy``
+    /// the named styles of ``other`` are kept: identical ones are reused, a different one comes in under a new id,
+    /// and the default paragraph style and document defaults of ``other`` come in as ``NormalMerge1``. The headers,
+    /// footers and page setup of ``other`` are not copied. To insert only some blocks of ``other``, build a
+    /// ``DocumentFragment`` with ``DocumentFragment.from_range`` and use ``import_fragment``.
     #[pyo3(signature = (other, *, at, policy=None))]
     fn insert_document(
         &mut self,
@@ -1838,7 +1919,7 @@ impl PyDocument {
         self.publish_api_candidate(py, candidate, "Document.insert_document")
     }
     /// The custom file properties (``docProps/custom.xml``) as a ``CustomProperties`` accessor bound to this
-    /// document.
+    /// document. Google Docs drops custom properties.
     #[getter]
     fn custom_properties(slf: Py<Self>) -> PyCustomProperties {
         PyCustomProperties { document: slf }
@@ -2327,6 +2408,12 @@ impl PyDocument {
     /// headers and footers and the notes as fillable PDF form fields: text, check boxes, lists and dates with their
     /// values. A control tagged "signature" or "signature:<name>" becomes an empty signature field. It needs the
     /// accepted view, and raises ValueError with revision_view="tracked".
+    ///
+    /// revision_view="tracked" draws deletions struck through, insertions underlined and a change bar. A link to a
+    /// bookmark (a table of contents entry, ``add_internal_hyperlink``) goes to the bookmark's paragraph, and links
+    /// are tagged for screen readers. Pictures in PNG (interlaced too) and JPEG are drawn. A chart number format
+    /// oxoffice cannot apply draws its labels as General, with a diagnostic, and Wingdings 2 bullets are mapped to
+    /// Unicode. Every render has a ``..._with_diagnostics`` twin that returns ``(result, diagnostics)``.
     #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", fillable_forms = false))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf<'py>(
@@ -2735,7 +2822,9 @@ impl PyDocument {
     /// Record how ``edited`` differs from this document as tracked changes.
     ///
     /// ``granularity`` selects the unit of a text change. The default ``"run"`` replaces a changed run whole, while
-    /// ``"word"`` and ``"character"`` mark only the changed words or characters. ``ignored_stories`` takes
+    /// ``"word"`` and ``"character"`` mark only the changed words or characters (``"word"`` writes one deletion then
+    /// one insertion for each changed stretch). A paragraph deleted and inserted whole carries its simple fields in
+    /// Word's complex form and its links as ``HYPERLINK`` fields. ``ignored_stories`` takes
     /// ``Story.kind`` names. The ignore options and ``ignored_stories`` are left-biased: an ignored difference or
     /// story keeps this document's content. With ``ignore_comments=True`` the result keeps this document's comments
     /// and anchors, and the comments of ``edited`` are not carried over. An unknown option value raises
@@ -2969,7 +3058,7 @@ impl PyDocument {
 
     /// The sections of the document as a tuple of ``Section`` snapshots, in order, the last one being the section
     /// that ends the body (``is_final``). Lengths in a snapshot are plain EMU ints, ``None`` when the section sets
-    /// none.
+    /// none. A snapshot is read only: edit a section through ``section(i)`` or ``update_section``.
     #[getter]
     fn sections<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let sections = self
@@ -3204,6 +3293,11 @@ impl PyDocument {
 
     /// Add a footnote whose reference goes at the end of ``reference``. Under a tracked changes session the reference
     /// and the note's content are written as inserted: rejecting removes the note.
+    ///
+    /// ``reference`` is a body paragraph or its last run. The reference mark takes Word's ``FootnoteReference``
+    /// style, and a notes part that is new gets Word's separator notes. The returned handle is retired by a
+    /// structural edit and cannot be fetched again: keep its ``id`` to remove the note later with
+    /// ``remove_footnote``.
     #[pyo3(signature = (reference, text = ""))]
     fn add_footnote(
         slf: &Bound<'_, Self>,
@@ -3226,8 +3320,10 @@ impl PyDocument {
 
     /// Sets how the document numbers and places its footnotes or endnotes: ``family`` is ``"footnote"`` or
     /// ``"endnote"``, ``format`` one of ``"decimal"``, ``"upperRoman"``, ``"lowerRoman"``, ``"upperLetter"``,
-    /// ``"lowerLetter"``, ``"chicago"`` (``None`` keeps the family default), ``start`` the first number (a positive
-    /// ``int``), ``restart`` ``"continuous"``, ``"eachSect"`` or ``"eachPage"``, and ``placement`` ``"pageBottom"``,
+    /// ``"lowerLetter"``, ``"chicago"`` (the asterisk, dagger, double dagger and section sign, then doubled; ``None``
+    /// keeps the family default: footnotes 1, 2, 3 and endnotes i, ii, iii, as Word shows them and a PDF draws them
+    /// when the file sets no format), ``start`` the first number (a positive ``int``), ``restart`` ``"continuous"``,
+    /// ``"eachSect"`` or ``"eachPage"``, and ``placement`` ``"pageBottom"``,
     /// ``"beneathText"``, ``"sectEnd"`` or ``"docEnd"`` (default ``"pageBottom"`` for footnotes, ``"docEnd"`` for
     /// endnotes). An unknown value raises ``ValueError``, ``start`` of 0 raises ``DocxError``; for one section use
     /// ``section(i).set_note_policy``.
@@ -3267,7 +3363,9 @@ impl PyDocument {
         Ok(())
     }
 
-    /// Author the existing native VML compatibility watermark.
+    /// Author the existing native VML compatibility watermark: a VML shape in every active header variant, creating
+    /// the headers where there are none. Google Docs drops it. For one section and variant, with the size, rotation,
+    /// colour and opacity, use ``section(i).set_text_watermark``.
     fn set_text_watermark(&mut self, py: Python<'_>, text: &str) -> PyResult<()> {
         self.edit_story_parts(py, "Document.set_text_watermark", |document| {
             document.set_text_watermark(text)
@@ -3275,7 +3373,8 @@ impl PyDocument {
         Ok(())
     }
 
-    /// Author the existing native VML image watermark, with checked EMU dimensions.
+    /// Author the existing native VML image watermark, with checked EMU dimensions, in every active header variant.
+    /// Google Docs drops it. For one section and variant, use ``section(i).set_image_watermark``.
     fn set_image_watermark(
         &mut self,
         py: Python<'_>,
@@ -3421,6 +3520,13 @@ impl PyDocument {
     /// line multiple with the auto rule. Raises ``KeyError`` when a base or next style names no style, ``TypeError``
     /// for a bool or another line_spacing type, and ``ValueError`` for a duplicate ID or name or any other invalid
     /// argument.
+    ///
+    /// ``borders`` maps an edge (``top``, ``bottom``, ``left``, ``right``, ``between`` or ``bar``) to ``(style, size,
+    /// color)``: a border style name (``none``, ``single``, ``thick``, ``double``, ``dotted``, ``dashed``,
+    /// ``dotDash`` or ``wave``), the width in eighths of a point, and an ``RGBColor``. ``tab_stops`` is a list of
+    /// ``(position, alignment, leader)``: a length, a ``WD_TAB_ALIGNMENT`` member and a ``WD_TAB_LEADER`` member or
+    /// ``None``. The paragraph keywords (spacing, indents, alignment, line spacing, keep and page-break flags, borders, shading,
+    /// tab stops) raise ``ValueError`` on a character style.
     #[pyo3(signature = (
         name,
         style_type = "paragraph",
@@ -3615,6 +3721,10 @@ impl PyDocument {
     /// Omitting line_spacing keeps both. Lengths and font size are EMU. A Length line_spacing writes an exact pitch,
     /// and an int or float writes a line multiple with the auto rule. Invalid style references, invalid values or
     /// graph changes leave the document unchanged.
+    ///
+    /// ``borders`` and ``tab_stops`` take the forms of ``add_style``. ``borders`` sets the edges it names and leaves
+    /// the others; an empty mapping removes all of them. ``tab_stops`` replaces the whole set; an empty list removes
+    /// it. ``KeyError`` when the style does not exist.
     #[pyo3(signature = (
         style,
         *,
@@ -3809,7 +3919,8 @@ impl PyDocument {
     /// writes that spacing; a bare integer that would round to zero twips is refused. A Length line_spacing writes an
     /// exact rule, and a float or int line_spacing writes a line multiple with the auto rule, as set_style does, so
     /// the value default_paragraph_format reads writes back unchanged. A float for space_before or space_after, a
-    /// bool, or any other type is refused and the document stays unchanged.
+    /// bool, or any other type is refused and the document stays unchanged. The ``DefaultParagraphFormat`` read
+    /// before is a snapshot: read it again after setting. No handle is retired.
     #[pyo3(signature = (**kwargs))]
     fn set_default_paragraph_format(
         &mut self,
@@ -3903,7 +4014,8 @@ impl PyDocument {
 
     /// Adds a list definition made of 1 to 9 ``ListLevel`` objects and returns its definition id (otherwise
     /// ``DocxError``). It is not a list yet: make an instance with ``add_numbering_instance`` and assign
-    /// ``paragraph.numbering = (num_id, level)``.
+    /// ``paragraph.numbering = (num_id, level)``. The ids it and ``add_numbering_instance`` return keep naming the
+    /// same definition and instance after later edits and after a save.
     fn add_numbering_definition(
         &mut self,
         py: Python<'_>,
@@ -3967,9 +4079,10 @@ impl PyDocument {
 
     /// Moves ``paragraph`` and the rest of its list (the later items at its level or deeper, up to the next item
     /// above it) to a new numbering instance that counts from ``start`` (default 1), and returns the new ``num_id``.
-    /// ``paragraph`` must be a direct body paragraph that shows a number: a paragraph with none raises ``DocxError``,
-    /// a ``start`` that is not an ``int`` (or is a ``bool``) raises ``TypeError``, and under ``track_changes`` the
-    /// call raises ``DocxError``.
+    /// A paragraph numbered through its style (``List Number``, a numbered heading) gets its own numbering and keeps
+    /// its style. ``paragraph`` must be a direct body paragraph that shows a number: a paragraph with none raises
+    /// ``DocxError``, a ``start`` that is not an ``int`` (or is a ``bool``) raises ``TypeError``, and under
+    /// ``track_changes`` the call raises ``DocxError``.
     #[pyo3(signature = (paragraph, *, start=Python::attach(|py| PyInt::new(py, 1).into_any().unbind())), text_signature = "($self, paragraph, *, start=1)")]
     fn restart_numbering(
         slf: Py<Self>,
@@ -4004,19 +4117,22 @@ impl PyDocument {
             .map_err(|e| docx_to_pyerr(py, e))
     }
 
-    /// Remove the footnote with id ``id`` (``FootnoteEndnote.id``) and its reference mark in the text. ``DocxError``
-    /// when no footnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+    /// Remove the footnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
+    /// mark in the text. ``DocxError`` when no footnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
     fn remove_footnote(&mut self, py: Python<'_>, id: &Bound<'_, PyAny>) -> PyResult<()> {
         self.remove_note_by_id(py, id, false)
     }
 
-    /// Remove the endnote with id ``id`` (``FootnoteEndnote.id``) and its reference mark in the text. ``DocxError``
-    /// when no endnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
+    /// Remove the endnote with id ``id`` (``FootnoteEndnote.id``, still valid after later edits) and its reference
+    /// mark in the text. ``DocxError`` when no endnote has that id or under a tracked changes session, ``TypeError`` when ``id`` is not an int.
     fn remove_endnote(&mut self, py: Python<'_>, id: &Bound<'_, PyAny>) -> PyResult<()> {
         self.remove_note_by_id(py, id, true)
     }
 
     /// Effective legend properties of the live direct-body chart paragraph.
+    ///
+    /// Returns ``{"visible", "position", "overlay"}``. A new chart has no legend, so ``visible`` is False.
+    /// ``position`` is one of ``r``, ``l``, ``t``, ``b``, ``tr``.
     fn chart_legend(
         slf: Py<Self>,
         py: Python<'_>,
@@ -4045,6 +4161,9 @@ impl PyDocument {
     }
 
     /// None leaves a property unchanged. Hidden legends discard their settings.
+    ///
+    /// ``visible=True`` adds the legend to a chart that has none. ``position`` takes ``r``, ``l``, ``t``, ``b`` or
+    /// ``tr``; any other value raises ``ValueError``.
     #[pyo3(signature=(paragraph, *, visible=None, position=None, overlay=None))]
     fn set_chart_legend(
         slf: Py<Self>,
@@ -4141,6 +4260,9 @@ impl PyDocument {
 
     /// Replaces the data of the chart in a direct body paragraph, in the chart and in its embedded workbook; the
     /// series formatting is kept and a chart another drawing shares is copied first.
+    ///
+    /// The chart kind is kept. A chart linked to an outside workbook raises ``DocxError``, and so does a document
+    /// with track changes on.
     fn replace_chart_data(
         slf: Py<Self>,
         py: Python<'_>,
@@ -4326,7 +4448,8 @@ impl PyDocument {
     /// Appends a numbered list item with ``text`` at the end of the body at list level ``level`` (0 to 8, else
     /// ``ValueError``) and returns the new ``Paragraph``. Successive items continue the same list; ``restart=True``
     /// gives the item a numbering instance of its own, so it counts from 1 again, and every earlier handle is
-    /// retired. Under ``track_changes`` the item is written as an insertion.
+    /// retired; the items added after it continue that restarted list. Under ``track_changes`` the item is written
+    /// as an insertion.
     #[pyo3(signature = (text, level = 0, *, restart = false))]
     fn add_numbered_list_item(
         slf: Py<Self>,
@@ -4484,6 +4607,8 @@ impl PyDocument {
     /// Counts the occurrences of ``text`` without overlaps, matching case, and not across a paragraph end, and
     /// returns a dict keyed by story kind (``{"body": 3}``); a story kind with no match is absent. The text is
     /// searched in the text a reader sees, and an empty ``text`` raises ``ValueError``.
+    ///
+    /// The comments' own text is counted under ``"comment"``, but ``try_replace_text`` does not change it.
     fn count_text<'py>(&self, py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
         if text.is_empty() {
             return Err(PyValueError::new_err("count_text needs a text to count"));
@@ -4756,7 +4881,9 @@ impl PyDocument {
 
     /// Replaces the content of the default header with the plain text ``text`` (fields included), adding the header
     /// part when there is none. It applies to the header the last section shows: when that header is inherited from
-    /// an earlier section the shared header changes. Under ``track_changes`` it raises ``DocxError``.
+    /// an earlier section the shared header changes. A comment anchored in the replaced header goes with it. Adding
+    /// the part retires the ``SectionHandle`` and header or footer handles taken before; replacing the text of an
+    /// existing part retires none. Under ``track_changes`` it raises ``DocxError``.
     fn set_header(&mut self, py: Python<'_>, text: &str) -> PyResult<()> {
         // In place: the header or footer part it writes or adds is spliced.
         self.edit_story_parts(py, "Document.set_header", |document| {
@@ -4767,7 +4894,9 @@ impl PyDocument {
 
     /// Replaces the content of the default footer with the plain text ``text`` (fields included), adding the footer
     /// part when there is none. It applies to the footer the last section shows: when that footer is inherited from
-    /// an earlier section the shared footer changes. Under ``track_changes`` it raises ``DocxError``.
+    /// an earlier section the shared footer changes. A comment anchored in the replaced footer goes with it. Adding
+    /// the part retires the ``SectionHandle`` and header or footer handles taken before; replacing the text of an
+    /// existing part retires none. Under ``track_changes`` it raises ``DocxError``.
     fn set_footer(&mut self, py: Python<'_>, text: &str) -> PyResult<()> {
         // In place: the header or footer part it writes or adds is spliced.
         self.edit_story_parts(py, "Document.set_footer", |document| {
@@ -4777,9 +4906,9 @@ impl PyDocument {
     }
 
     /// Replaces the text of the paragraph ``item`` (a ``StoryItem`` from ``story_items``, in any story: body, header,
-    /// footer, note, cell) with ``text``, keeping the formatting of its first run. Under ``track_changes`` it writes
-    /// a deletion and an insertion; the ``StoryItem`` handles taken before the edit go stale, so read ``story_items``
-    /// again.
+    /// footer, note, cell) with ``text``, keeping the formatting of its first run; a ``\t`` or ``\n`` in ``text`` is
+    /// written as a tab or a line break. Under ``track_changes`` it writes a deletion and an insertion; the
+    /// ``StoryItem`` handles taken before the edit go stale, so read ``story_items`` again.
     fn set_story_text(
         &mut self,
         py: Python<'_>,
@@ -5057,7 +5186,9 @@ impl PyDocument {
     /// returns its id. The date is the current UTC time unless ``date`` gives an RFC 3339 string or ``undated=True``
     /// writes none (both together raise ``ValueError``; a malformed date raises ``DocxError``); ``initials`` stays
     /// unset when not given. A comment is not a revision, so ``track_changes`` writes none for it, and the call
-    /// retires the handles taken before it.
+    /// retires the handles taken before it. A comment oxoffice writes opens with Word's annotation mark run
+    /// (``w:annotationRef``, style ``CommentReference``) in a ``CommentText`` paragraph, both styles added when
+    /// missing: the first run of the comment's paragraph is that empty run.
     #[pyo3(signature = (range, *, author, text, initials = None, date = None, undated = false))]
     #[allow(clippy::too_many_arguments)]
     fn add_comment(
@@ -5167,7 +5298,8 @@ impl PyDocument {
     /// reference move with the root and cross its new range as ``reply_to`` writes them. Replies with no marker at
     /// all follow through the thread. Any other reply anchor, such as a reference without a range, refuses the move.
     /// A reply id is refused: move its thread root. Moving a root onto its own range reattaches replies an earlier
-    /// move left behind.
+    /// move left behind. The comment keeps its id, author, date, text and resolved flag; a ``Comment.anchor`` read
+    /// back is a valid ``range``. An unknown id or a range that cannot be placed raises ``DocxError``.
     fn move_comment(
         &mut self,
         id: i32,
@@ -5228,7 +5360,7 @@ impl PyDocument {
     /// (the current time when absent) and ``undated=True`` writes none (together with ``date`` it raises
     /// ``ValueError``). A reply to a reply is attached to the root of the thread. ``DocxError`` for an unknown
     /// ``parent_id`` or an invalid date; comments are not tracked changes, so it runs as a plain edit under a tracked
-    /// changes session.
+    /// changes session. The reply has its own reference mark, as Word gives it.
     #[pyo3(signature = (parent_id, *, author, text, date = None, initials = None, undated = false), text_signature = "($self, parent_id, *, author, text, date=None, initials=None, undated=False)")]
     #[allow(clippy::too_many_arguments)]
     fn reply_to(
@@ -5623,6 +5755,10 @@ impl PyDocument {
     /// oxoffice's layout) and the ``TOC1``... styles. Returns a ``TocRebuildReport`` (``entry_count``,
     /// ``bookmark_count``, ``diagnostics``); a document without a TOC gives a report and no change. ``DocxError``
     /// under a tracked changes session.
+    ///
+    /// The entry of a numbered heading gets a left tab stop after its number, as Word writes it. The field's ``\o
+    /// "1-N"`` switch bounds the levels listed and ``\u`` adds the paragraphs whose outline level lies within it.
+    /// The entry paragraphs are replaced, so a comment or bookmark marker placed on one is dropped with it.
     fn rebuild_toc(&mut self, py: Python<'_>) -> PyResult<Py<PyTocRebuildReport>> {
         self.inner
             .refuse_under_tracked_changes("Document.rebuild_toc")
@@ -5778,6 +5914,11 @@ impl PyDocument {
     }
 
     /// Replace literal text only inside a checked paragraph, table or control item.
+    ///
+    /// ``item`` is a ``StoryItem`` from ``story_items``, of any story: a body paragraph or table, a table cell's
+    /// paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph or wrapper
+    /// boundary, and a count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. For
+    /// one paragraph or cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
     #[pyo3(signature = (item, old, new, *, expect = None))]
     fn replace_text_at(
         &mut self,
@@ -5851,6 +5992,13 @@ impl PyDocument {
     /// ``replacement`` and returns the number of replacements, 0 when there is no match. With ``expect=n`` it raises
     /// ``ReplacementCountError`` and changes nothing when the count is not ``n``; a replacement holding a character
     /// XML cannot carry raises ``DocxError``. Under ``track_changes`` each match becomes a deletion and an insertion.
+    ///
+    /// It searches the body, its tables (nested too) and content controls at every level, the text boxes of the body,
+    /// headers and footers (a Word text box, written twice, counts once), headers and footers with their tables
+    /// (once per variant part), and footnotes and endnotes. Matching runs across run
+    /// boundaries on the text ``Paragraph.text`` reads: a tracked insertion is replaced inside its revision and
+    /// deleted text is not searched. A ``\t`` in ``replacement`` becomes a tab, a ``\n`` a line break. Chart labels
+    /// are not text of the document: rename a category in the chart data with ``replace_chart_data``.
     #[pyo3(signature = (placeholder, replacement, *, expect = None))]
     fn try_replace_text<'py>(
         &mut self,
@@ -5900,8 +6048,10 @@ impl PyDocument {
 
     /// Apply (old, new) or (old, new, expected) pairs in order, one after another, all or nothing: a later pair sees
     /// what an earlier one wrote, unlike the Rust ``Document::replace_all`` over a map, whose pairs apply together.
-    /// Returns the count of each pair. Raises UnreachedTextError when a pair's text is still in a paragraph after its
-    /// replacement, unless allow_unreached is true.
+    /// Returns the count of each pair as a tuple, ``(2, 1)`` for two pairs. Raises UnreachedTextError when a pair's text
+    /// is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one pass that reads and writes the
+    /// document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
+    /// searches.
     #[pyo3(signature = (pairs, *, allow_unreached = false))]
     fn replace_all<'py>(
         &mut self,
@@ -6256,7 +6406,9 @@ impl PyDocument {
 
     /// Insert a table of contents field (``TOC \o "1-N" \h``) at body index ``index`` (``0`` to the number of body
     /// blocks), preceded by a "Table of Contents" title paragraph; it holds no entries until ``rebuild_toc()`` is
-    /// called. ``max_level`` (1 to 9, default 3) is the deepest heading level listed. ``IndexError`` for an index
+    /// called, which lists the headings the document holds then, so the table may be inserted before them; with no
+    /// headings yet, an empty paragraph after the title ends the field. ``max_level`` (1 to 9,
+    /// default 3) is the deepest heading level listed. ``IndexError`` for an index
     /// past the end, ``ValueError`` for a ``max_level`` outside 1..9, ``DocxError`` under a tracked changes session.
     #[pyo3(signature = (index, max_level = 3))]
     fn insert_toc(&mut self, py: Python<'_>, index: usize, max_level: u32) -> PyResult<()> {
@@ -6463,6 +6615,10 @@ impl PyDocument {
     /// it, go too, with those ends and the ends just after it that close a bookmark started inside it; each start
     /// that goes moves the later items back by one more index.
     ///
+    /// A comment the item covers whole goes with its replies. A removal that would cut a comment in part raises
+    /// ``DocxError`` and changes nothing: move the thread first. Removing a picture also removes its image part once
+    /// nothing else uses it.
+    ///
     /// Under a tracked changes session the item stays, written as removed (Word's deletion): it keeps its index and
     /// reads as its accepted text, ``""`` for a paragraph, until the revisions are resolved. Bookmark markers written
     /// between blocks stay. A block holding a revision, its own session's included, a section break or a content
@@ -6556,6 +6712,11 @@ impl PyDocument {
     /// just after it, go too, with those ends and the ends just after it that close a bookmark started inside it; all
     /// count in the result.
     ///
+    /// A comment the range covers whole goes with its replies; one it would cut in part raises ``DocxError`` and
+    /// changes nothing. A reversed range or one outside the body raises ``DocxError``; an empty range removes
+    /// nothing and returns 0. Removing a picture also removes its image part once nothing else uses it. One call
+    /// takes the whole range in one edit, so prefer it to a loop of ``remove_content`` calls.
+    ///
     /// Under a tracked changes session the item stays, written as removed (Word's deletion): it keeps its index and
     /// reads as its accepted text, ``""`` for a paragraph, until the revisions are resolved. Bookmark markers written
     /// between blocks stay. A block holding a revision, its own session's included, a section break or a content
@@ -6619,7 +6780,10 @@ impl PyDocument {
     }
 
     /// The direct body index of a direct body block. Any other block (in a block content control, a cell, another
-    /// story) has none: pass the handle itself to the location calls.
+    /// story) has none, so ``ValueError``: pass the handle itself to the location calls.
+    ///
+    /// A ``str`` is taken as text: the index of the first top-level block that ``find_content_indices`` finds for it,
+    /// ``ValueError`` when there is none.
     fn find_content_index(
         slf: Py<Self>,
         py: Python<'_>,
@@ -6907,6 +7071,9 @@ impl PyDocument {
     /// it (a bookmark around a whole table), go too, with those ends, in the fragment. ``insert_content`` writes them
     /// back around the item.
     ///
+    /// Content that carries a comment raises ``DocxError`` and changes nothing: fragments do not own comment
+    /// threads. The fragment keeps the bytes of a picture it holds, so ``insert_content`` writes the image part back.
+    ///
     /// Under a tracked changes session, ``index`` must be a direct body index: the block stays, written as removed,
     /// as for ``remove_content``, and the fragment holds it as it was.
     fn pop_content(
@@ -7054,6 +7221,9 @@ impl PyDocument {
 
     /// Copy the block at ``source`` before the block at ``destination``, or at an end. A block holding only part of a
     /// complex field is refused.
+    ///
+    /// The copy keeps the formatting, fields and bookmarks; a copied bookmark is renamed ``MailMerge1``,
+    /// ``MailMerge2`` and so on. Comments are not copied.
     fn clone_content(
         slf: Py<Self>,
         py: Python<'_>,
@@ -7099,6 +7269,9 @@ impl PyDocument {
     /// Move the block at ``source`` within its story, into or out of a block content control too. A block holding
     /// only part of a complex field is refused, and so is the only block of a control, header, note or text box.
     ///
+    /// ``destination`` is counted before the move: moving the second of ``A B C D E`` to index 3 gives ``A C B D E``.
+    /// The bookmark starts written between blocks whose bookmark ends inside the block move with it.
+    ///
     /// Under a tracked changes session, a body paragraph is moved as Word tracks a move: the source stays as moved
     /// from, the copy goes in as moved to, each side in a range named alike, and one revision id resolves both.
     /// Refused there: a block outside the body or inside another, a move to the body's end, a table, a content
@@ -7143,6 +7316,8 @@ impl PyDocument {
 
     /// The font table as a tuple of ``FontDefinition`` (``name``, ``alternate_name``, ``family``, ``pitch``,
     /// ``embedded_fonts``), a snapshot taken at each access; the index of a record is what ``embed_font_at`` takes.
+    /// A font table can hold two records of one name: the calls that take a name refuse it with ``DocxError``, so
+    /// use the ``_at`` calls with the index.
     #[getter]
     fn fonts(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
         let fonts = self.inner.try_fonts().map_err(|e| docx_to_pyerr(py, e))?;
@@ -7157,7 +7332,8 @@ impl PyDocument {
     }
     /// Adds a font record to the font table, or replaces the record of the same name with the given
     /// ``FontDefinition`` (its embedded faces are kept, its other fields come from the new definition). Returns
-    /// ``None``.
+    /// ``None``. ``DocxError`` when ``family`` or ``pitch`` is not one of the values listed on ``FontDefinition``, or
+    /// when the name matches several records (``set_font_at`` then addresses one).
     fn set_font(&mut self, py: Python<'_>, font: PyRef<'_, PyFontDefinition>) -> PyResult<()> {
         let native = descriptive_font(py, &font, "set_font")?;
         self.inner
@@ -7255,6 +7431,11 @@ impl PyDocument {
     /// ``font_key`` is the GUID the face is stored under, derived from the font data when omitted; one that is not a
     /// 16-byte GUID raises ``DocxError``. ``subsetted`` only writes the flag that says the font is a subset: the
     /// whole font is stored. Every handle stays valid.
+    ///
+    /// Embedding turns ``embed_true_type_fonts`` on. The renders of oxoffice (``to_pdf``, the page images) draw
+    /// the embedded face; a font of the same name given by ``fonts=`` or ``font_dir=`` wins over it, and a document
+    /// whose ``embed_true_type_fonts`` is ``False`` has its embedded faces ignored (an absent flag counts as on).
+    /// All four kinds are stored, and the renders of oxoffice use the faces supplied.
     #[pyo3(signature = (name, font, kind="regular", *, license, font_key=None, subsetted=false))]
     #[allow(clippy::too_many_arguments)] // Explicit operands match the native font authoring contract.
     fn embed_font(
@@ -7391,8 +7572,8 @@ impl PyDocument {
     /// Read the records of the stored mail-merge package without merging: returns a ``MailMergePreparedData`` whose
     /// ``records`` are dicts (column to text) and ``diagnostics`` explain what could not be read. With
     /// ``policy="offline"`` (default) only an embedded data source is read: an external one gives an
-    /// ``external_source_blocked`` diagnostic and no records, and an embedded one whose recipients carry a tag it
-    /// cannot match gives an ``unsupported_source`` diagnostic and no records. With ``policy="caller_supplied"`` the
+    /// ``external_source_blocked`` diagnostic and no records, and an embedded one with field mappings or recipients
+    /// gives an ``unsupported_source`` diagnostic and no records. With ``policy="caller_supplied"`` the
     /// rows you pass in ``external_records`` are returned instead. ``DocxError`` when the document has no mail-merge
     /// package or when ``external_records`` is given with the offline policy; ``ValueError`` for another ``policy``.
     #[pyo3(

@@ -838,7 +838,7 @@ impl PyTable {
 
     /// Replace this table's XML with ``xml``, a ``w:tbl`` element. The ``Table`` stays valid; the rows, cells and
     /// paragraphs read before the call are retired. Raises ``XmlError`` (also a ``ValueError``) when the XML is not
-    /// well formed or holds a character XML cannot carry.
+    /// well formed or holds a character XML cannot carry. The other refusals are those of ``Paragraph.replace_xml``.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         let table = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -1391,8 +1391,8 @@ impl PyTable {
     }
 
     /// Set how many grid columns the cell at (``row``, ``col``) spans, as ``Cell.merge`` does: widening takes the
-    /// empty cells to its right (a cell that cannot be taken raises) and narrowing gives cells back. ``None`` or
-    /// ``1`` removes the span. Retires the table's rows and cells.
+    /// empty cells to its right, a formatted empty cell included (a cell that cannot be taken raises), and narrowing
+    /// gives cells back. ``None`` or ``1`` removes the span. Retires the table's rows and cells.
     #[pyo3(signature = (row, col, span))]
     fn set_cell_grid_span(
         &self,
@@ -1457,7 +1457,7 @@ impl PyTable {
 
     /// Set the vertical merge of the cell at (``row``, ``col``): ``"restart"`` starts a merged run, ``"continue"``
     /// continues the one above, ``None`` clears it. The whole merge topology is checked first, and a column left
-    /// inconsistent raises.
+    /// inconsistent raises. The table, its rows and its cells stay valid.
     #[pyo3(signature = (row, col, merge))]
     fn set_cell_vertical_merge(
         &self,
@@ -1478,6 +1478,9 @@ impl PyTable {
     }
 
     /// Append a row. Under a tracked changes session it is written as inserted (body tables only).
+    ///
+    /// Each new cell takes the paragraph formatting and the paragraph-mark formatting of the cell it copies, and not
+    /// its list numbering.
     fn add_row(&self, py: Python<'_>) -> PyResult<Py<PyRow>> {
         let index = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -1552,8 +1555,9 @@ impl PyTable {
     }
 
     /// Insert a column before (default) or after grid column ``index``, copying the width and the cell formatting of
-    /// that column. A merged cell that spans the boundary grows by one column. ``IndexError`` when ``index`` is not a
-    /// grid column; the table is unchanged on error. Retires the table's rows and cells.
+    /// that column. The new cells take the paragraph formatting and the paragraph-mark formatting of the cells they
+    /// copy, and not their list numbering. A merged cell that spans the boundary grows by one column. ``IndexError``
+    /// when ``index`` is not a grid column; the table is unchanged on error. Retires the table's rows and cells.
     #[pyo3(signature = (index, *, before = true))]
     fn insert_column(&self, py: Python<'_>, index: usize, before: bool) -> PyResult<()> {
         let table_index = self.validate(py)?;
@@ -1720,8 +1724,9 @@ impl PyTable {
         Ok(result)
     }
 
-    /// Remove row ``index``. Under a tracked changes session the row stays, written as removed, and still counts in
-    /// ``rows`` until the revisions are resolved (body tables only; a row holding a revision is refused).
+    /// Remove row ``index``; a comment inside the row goes with it. Under a tracked changes session the row stays,
+    /// written as removed, and still counts in ``rows`` until the revisions are resolved (body tables only; a row
+    /// holding a revision is refused).
     fn remove_row(&self, py: Python<'_>, index: isize) -> PyResult<()> {
         let table_index = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -2696,7 +2701,8 @@ impl PyCell {
 
     /// Replace this cell's XML with ``xml``, a ``w:tc`` element. The ``Cell`` stays valid; the paragraphs and tables
     /// read from it before the call are retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well
-    /// formed.
+    /// formed. A cell left without a paragraph gets an empty one; the other refusals are those of
+    /// ``Paragraph.replace_xml``.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         let (table, row, cell) = self.validate(py)?;
         let current_related = self.current_related(py)?;
@@ -2850,7 +2856,9 @@ impl PyCell {
         Ok(result)
     }
 
-    /// Replace literal text in this cell and its supported nested descendants.
+    /// Replace literal text in this cell and its supported nested descendants. Returns the number of replacements.
+    ///
+    /// When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
     #[pyo3(signature = (old, new, *, expect = None))]
     fn replace_text(
         &self,
@@ -2903,7 +2911,9 @@ impl PyCell {
     }
 
     /// Merge this cell with ``other`` (the rectangle between the two cells) and return the merged ``Cell``, which
-    /// keeps the paragraphs of every cell it took, an empty cell adding no blank paragraph. Raises ``ValueError`` for
+    /// keeps the paragraphs of every cell it took. A cell that holds one empty paragraph adds no blank paragraph, also
+    /// when the paragraph carries formatting such as an alignment; a paragraph with a tracked mark or a tracked
+    /// property change counts as content and is kept. Raises ``ValueError`` for
     /// a cell of another document, ``DocxError`` when a merged paragraph holds section properties. Retires the
     /// table's rows and cells.
     fn merge(

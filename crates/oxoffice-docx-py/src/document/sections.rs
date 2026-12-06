@@ -165,7 +165,8 @@ impl PySectionHandle {
     // retires that section's header and footer handles, a change of its
     // properties alone retires nothing, and every other handle stays.
     /// Replace the properties of the section with ``xml``, a ``w:sectPr`` element. The handle stays valid; the
-    /// section's header and footer handles are retired when what it shows changes.
+    /// section's header and footer handles are retired when what it shows changes. Start from ``xml``: the refusals
+    /// are those of ``Paragraph.replace_xml``.
     fn replace_xml(&mut self, py: Python<'_>, xml: &str) -> PyResult<()> {
         self.validate(py)?;
         let mut document = self.document.borrow_mut(py);
@@ -445,7 +446,10 @@ impl PySectionHandle {
         Ok(())
     }
 
-    /// Author actual DrawingML text, with styled real text in both representations.
+    /// Author actual DrawingML text, with styled real text in both representations. ``width``, ``height`` and
+    /// ``font_size`` are required lengths; ``variant`` is ``"default"``, ``"first"`` or ``"even"`` (``ValueError``
+    /// otherwise); ``rotation`` is in degrees, ``color`` six hex digits without ``#``, ``font_family`` a font name and
+    /// ``opacity`` runs from 0 to 1. Google Docs drops it.
     #[allow(clippy::too_many_arguments)] // Keep explicit checked public watermark operands.
     #[pyo3(signature = (text, *, width, height, font_size, variant="default", rotation=315.0, color="D9D9D9", font_family="Calibri", opacity=0.5))]
     fn set_text_watermark(

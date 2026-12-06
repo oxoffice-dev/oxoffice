@@ -255,6 +255,9 @@ pub struct PyFieldsUpdateReport {
 
 /// A story of the document: the body, a header, a footer, a footnote, an endnote, a comment, a table cell or a text
 /// box, named by its kind, its part and its owner. ``Document.stories`` lists them.
+///
+/// A header or a footer is one story per part, so each variant (default, first page, even pages) is its own story. A
+/// text box that Word writes twice (a DrawingML copy and a VML fallback) is one story.
 #[pyclass(name = "Story", frozen, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyStory {
@@ -266,6 +269,12 @@ pub struct PyStory {
 
 /// One top-level item of a story (a paragraph, a table, a content control and so on), a snapshot taken by
 /// ``Document.story_items`` with the XML of the item.
+///
+/// The ``text`` of a ``"field"`` item is the result the field shows, read across all its runs for a complex field. A
+/// paragraph inside a block content control is not listed itself (its control is), but the item that
+/// ``Comment.anchor`` or ``StoryRunPosition(paragraph=...)`` gives for it has its own ``text`` and a standalone
+/// ``xml``. ``paragraph`` gives a handle for a paragraph item of any story, a text box included; a replacement or a
+/// format edit through it reaches both copies of a text box that Word writes twice.
 #[pyclass(name = "StoryItem", frozen, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyStoryItem {
@@ -321,6 +330,8 @@ pub struct PyContentFragment {
 /// A hyperlink of the document, a read-only snapshot taken by ``Document.hyperlinks``. An external link has a
 /// ``url``; an internal link has an ``anchor`` (a bookmark name). Change one with ``Document.set_hyperlink_url`` or
 /// ``Document.remove_hyperlink``.
+///
+/// The snapshot has no ``tooltip``: a tooltip is written by the calls that add a link, and not read back.
 #[pyclass(name = "Hyperlink", frozen, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyHyperlink {
@@ -400,6 +411,9 @@ fn related_table_fragment(rows: usize, cols: usize) -> PyResult<oxoffice_docx::C
 
 /// The header or footer of one section for one variant (default, first-page or even-page), read from a
 /// ``Document.section(index)`` handle. A section without a story of its own is linked to the previous one.
+///
+/// A header or footer that has just been created holds no paragraph: add one with ``add_paragraph``. Word ignores
+/// even-page headers while ``Document.settings.odd_and_even_pages_header_footer`` is off.
 #[pyclass(name = "HeaderFooter")]
 pub struct PyHeaderFooter {
     document: Py<PyDocument>,
@@ -769,6 +783,9 @@ fn assert_word_pieces_rebuild(
 /// with ``paragraphs``, ``tables``, ``comments``, ``revisions``; edit it with the ``add_*``, ``insert_*``,
 /// ``replace_*`` and ``remove_*`` methods; write it with ``save`` or ``to_bytes``. Handles read from it
 /// (``Paragraph``, ``Run``, ``Table``) go stale after an edit that retires them.
+///
+/// A new document holds Word's usual styles: Normal, Heading 1 to 9, Title, Subtitle, No Spacing, Quote, List
+/// Paragraph, Caption and Table Grid.
 #[pyclass(name = "Document")]
 pub struct PyDocument {
     pub(crate) inner: oxoffice_docx::Document,

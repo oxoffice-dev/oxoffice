@@ -275,7 +275,8 @@ pub(crate) struct PyMailMergePackageSource {
 #[pymethods]
 impl PyMailMergePackageSource {
     /// Build a source from rows held in the document: ``columns`` are the column names and ``records`` the rows, each
-    /// a sequence of strings.
+    /// a sequence of strings. The rows are stored offline as a custom XML table that oxoffice reads back; Word is not
+    /// known to read it as a data source.
     #[staticmethod]
     #[pyo3(signature = (columns, records), text_signature = "(columns, records)")]
     fn embedded(
@@ -487,7 +488,8 @@ impl PyMailMergeSettings {
 }
 
 /// Maps one column of a mail-merge data source to one of Word's address roles (``FirstName``, ``LastName``,
-/// ``EmailAddress``, ...). Passed in ``MailMergePackageOptions.mappings`` and read back from it.
+/// ``EmailAddress``, ...). Passed in ``MailMergePackageOptions.mappings`` and read back from it. A role that is not
+/// one of Word's raises ``DocxError``.
 #[pyclass(frozen, name = "MailMergeFieldMapping")]
 pub(crate) struct PyMailMergeFieldMapping {
     inner: oxoffice_docx::MailMergeFieldMapping,

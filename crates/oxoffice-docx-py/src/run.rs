@@ -305,7 +305,8 @@ impl PyRun {
     }
 
     /// Replace this run's XML with ``xml``, a ``w:r`` element. The ``Run`` stays valid; handles inside it are
-    /// retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed.
+    /// retired. Raises ``XmlError`` (also a ``ValueError``) for XML that is not well formed; the other refusals are
+    /// those of ``Paragraph.replace_xml``.
     fn replace_xml(&self, py: Python<'_>, xml: &str) -> PyResult<()> {
         self.validate(py)?;
         let mut document = self.document.borrow_mut(py);
@@ -562,6 +563,9 @@ impl PyRun {
     }
 
     /// Append a field. Under a tracked changes session it is written as inserted ``w:fldChar`` runs.
+    ///
+    /// A ``PAGE`` or ``NUMPAGES`` field in a header or footer is filled on every page when the document is laid out
+    /// and drawn, whatever ``cached_result`` holds.
     #[pyo3(signature = (instruction, cached_result = ""))]
     fn add_field(&self, py: Python<'_>, instruction: &str, cached_result: &str) -> PyResult<()> {
         let (location, _) = self.validate(py)?;

@@ -33,7 +33,8 @@ impl PyNote {
 }
 #[pymethods]
 impl PyNote {
-    /// The ``w:id`` of the note, an ``int``.
+    /// The ``w:id`` of the note, an ``int``. A structural edit retires the handle and no call fetches it again, but
+    /// the id keeps naming the note: remove it later with ``Document.remove_footnote`` or ``remove_endnote``.
     #[getter]
     fn id(&self) -> i32 {
         self.id

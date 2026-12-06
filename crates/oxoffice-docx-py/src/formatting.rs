@@ -778,6 +778,8 @@ impl PyFont {
 
     /// The underline: ``True`` for a single line, ``False`` for none, a ``WD_UNDERLINE`` member for any other kind,
     /// or ``None`` when inherited. Assign a ``bool``, a member or ``None``.
+    ///
+    /// Every Word underline style is kept as written in the file.
     #[getter]
     pub(crate) fn underline(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         match self.snapshot(py)?.underline {

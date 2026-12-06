@@ -70,7 +70,7 @@ impl PyBookmark {
 #[derive(Clone)]
 pub struct PyComment {
     /// The comment ``w:id``, an ``int``. The ids ``Document.reply_to``, ``resolve_comment``, ``move_comment`` and
-    /// ``remove_comment`` take.
+    /// ``remove_comment`` take. A save and a reopen keep it.
     pub id: i32,
     /// The author name, or ``None`` when the file holds none.
     pub author: Option<String>,
@@ -84,7 +84,8 @@ pub struct PyComment {
     /// The ``id`` of the comment this one replies to, or ``None`` for a top-level comment.
     pub parent_id: Option<i32>,
     /// ``True`` when the comment is marked done, ``False`` when it is not, and ``None`` when the file holds no
-    /// resolution entry for it (no ``commentsExtended`` entry).
+    /// resolution entry for it (no ``commentsExtended`` entry). A comment written by oxoffice has an entry, so it
+    /// reads ``False`` until resolved.
     pub resolved: Option<bool>,
     /// The durable id Word keeps for the comment in ``commentsIds.xml``, eight hexadecimal digits, or ``None`` when
     /// the file holds none.
@@ -92,12 +93,16 @@ pub struct PyComment {
     /// The instant of the comment in UTC as a string, as Word keeps it in ``commentsExtensible.xml``, or ``None``
     /// when the file holds none for the comment.
     pub date_utc: Option<String>,
-    /// The text the comment is anchored to, or ``None`` when the anchor could not be read.
+    /// The text the comment is anchored to, as a reader sees it in the accepted view, with the paragraphs it spans
+    /// joined by a newline; ``None`` when the anchor could not be read (``anchor_issue`` says why). A reply reads the
+    /// text of the range it was written on.
     pub anchor_text: Option<String>,
     /// The commented text as a ``StoryRunRange``, or ``None`` when the comment has no readable anchor;
     /// ``anchor_issue`` then says why.
     pub anchor: Option<PyStoryRunRange>,
-    /// ``None`` when the anchor was read; otherwise the message that says why it could not be read or placed.
+    /// ``None`` when the anchor was read; otherwise the message that says why it could not be read or placed, and
+    /// ``anchor_text`` and ``anchor`` are ``None``. One comment with an unreadable anchor does not stop
+    /// ``Document.comments`` from listing the others.
     pub anchor_issue: Option<String>,
 }
 
@@ -223,10 +228,11 @@ pub struct PyRevision {
     /// ``"table_property_exception_change"``, ``"table_grid_change"``, ``"numbering_change"``, ``"cell_insertion"``
     /// or ``"cell_deletion"``.
     pub kind: String,
-    /// The ``Story`` that holds the change, or ``None`` when it is not known.
+    /// The ``Story`` that holds the change, or ``None`` when it is not known. ``Document.revisions`` lists the
+    /// changes of every story, and ``story.kind`` says which (``"body"``, ``"header"``, ``"footnote"``...).
     pub story: Option<PyStory>,
     /// The text the change covers: the inserted or deleted text, or the text of the runs a property change applies
-    /// to.
+    /// to. An empty string when the change covers no text, as for an inserted paragraph mark.
     pub text: String,
 }
 

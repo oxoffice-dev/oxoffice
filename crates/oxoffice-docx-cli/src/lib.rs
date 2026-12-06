@@ -77,6 +77,14 @@ enum FontCommand {
     },
     /// Embed one caller-owned font face with explicit license authorization
     ///
+    /// Embedding needs `--license-authorized` and a nonempty
+    /// `--license-identity`, the exact licence the font is used under: check
+    /// its permission in the font's own source first. An invalid input or an
+    /// existing output is refused without changing the input or writing a
+    /// partial output. The renderer of oxoffice (`convert`, `render`, `layout`)
+    /// draws a supported, enabled embedded face before a bundled font; a
+    /// face of `--font-dir` comes before both.
+    ///
     /// Python: `Document.embed_font`.
     Embed {
         file: PathBuf,
@@ -87,9 +95,11 @@ enum FontCommand {
         /// with the same name
         #[arg(long)]
         index: Option<usize>,
-        /// Local TrueType or OpenType font file
+        /// Local TrueType or OpenType font file (required)
         #[arg(long)]
         font: PathBuf,
+        /// Which face of the record the file is (the Python spelling is
+        /// `bold_italic`)
         #[arg(long, default_value = "regular", value_parser = ["regular", "bold", "italic", "bold-italic"])]
         kind: String,
         /// Explicitly authorize embedding under the identified license
@@ -98,6 +108,8 @@ enum FontCommand {
         /// A separate licence allows embedding a face whose own fsType forbids it (Restricted License, or bitmap embedding only)
         #[arg(long)]
         license_overrides_font_restriction: bool,
+        /// The licence the font is embedded under, such as
+        /// `OFL-1.1: Example Sans`; it must not be empty
         #[arg(long)]
         license_identity: String,
         /// Explicit OOXML font key, otherwise derived from checked font bytes
@@ -106,12 +118,16 @@ enum FontCommand {
         /// Mark this Word face as subsetted
         #[arg(long)]
         subsetted: bool,
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Remove a font record, by name or by index, or only the selected embedded face
+    ///
+    /// Without `--kind` the whole record is removed, with all its faces; with
+    /// it, only that embedded face, and the record stays.
     ///
     /// Python: `Document.remove_embedded_font`, `Document.remove_font`.
     Remove {
@@ -122,14 +138,20 @@ enum FontCommand {
         /// with the same name
         #[arg(long)]
         index: Option<usize>,
+        /// Only this embedded face (the Python spelling is `bold_italic`)
         #[arg(long, value_parser = ["regular", "bold", "italic", "bold-italic"])]
         kind: Option<String>,
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Read flags, or set explicitly named tri-state flags into a new output
+    ///
+    /// Without a setting the flags are printed and no output is needed. To
+    /// change them, give `-o` and at least one setting. `none` removes a
+    /// setting from the file, which is not the same as `false`.
     ///
     /// Python: `Document.embed_true_type_fonts`, `Document.embed_system_fonts`,
     /// `Document.save_subset_fonts`.
@@ -142,6 +164,7 @@ enum FontCommand {
         embed_system_fonts: Option<String>,
         #[arg(long, value_parser = ["true", "false", "none"])]
         save_subset_fonts: Option<String>,
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
         #[arg(long)]
@@ -166,7 +189,8 @@ enum Command {
         json: bool,
     },
     /// Search the Python API: the public names that match all the words, in the name first, then the
-    /// docstring. A class name alone lists its members
+    /// docstring. A class name alone lists its members; a name typed exactly, or a single match, prints
+    /// its whole docstring
     Api {
         /// Words to match, in any order (`comment`, `bookmark range`, `Paragraph`)
         #[arg(required = true)]
@@ -174,25 +198,44 @@ enum Command {
         /// Print every match, not the first few
         #[arg(long)]
         all: bool,
+        /// Print the whole docstring of every hit shown
+        #[arg(long)]
+        doc: bool,
         /// Output the matches as schema-1 JSON
         #[arg(long)]
         json: bool,
     },
     /// Sign current package content with a local PKCS#8 key and X.509 certificate
     ///
+    /// The key is an RSA key in PKCS#8 form and the certificate an X.509
+    /// one, each DER or one unencrypted PEM block. The signature
+    /// (`_xmlsignatures/sig1.xml`) covers every part and relationship of the
+    /// package. A package that is already signed and one with an external
+    /// relationship (a hyperlink to a URL) are refused.
+    ///
     /// Python: `Document.sign`.
     Sign {
         file: PathBuf,
+        /// RSA private key, PKCS#8, DER or one unencrypted PEM block
         #[arg(long)]
         key: PathBuf,
+        /// X.509 certificate, DER or one PEM block
         #[arg(long)]
         cert: PathBuf,
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(short = 'o', long)]
         output: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Verify signatures and complete coverage, without asserting chain trust
+    ///
+    /// Prints a status (`valid`, `invalid`, `partial` or `unsigned`) and, for
+    /// each signature, its signer, `cryptographically_valid`,
+    /// `coverage_complete`, `covered_parts` and `issues`. Exits 0 only when at
+    /// least one signature is valid and complete and none is invalid or
+    /// partial; an unsigned file exits 1. The file is checked as it is on
+    /// disk, as opened, without being written back first.
     ///
     /// Python: `Document.verify_signatures`.
     VerifySignatures {
@@ -206,6 +249,9 @@ enum Command {
         command: FontCommand,
     },
     /// Print document structure: paragraph/table count, styles, images, metadata
+    ///
+    /// `page_count` comes from oxoffice's own pagination, which can differ
+    /// from Word's.
     ///
     /// Python: `Document.paragraphs`, `Document.tables`, `Document.styles`, `Document.pictures`,
     /// `Document.core_properties`, `Document.word_count`, `Document.page_count`.
@@ -223,7 +269,13 @@ enum Command {
     /// body instead (the other stories are left out) and combine: a search
     /// inside a section inside a range. They count body indexes as the rest
     /// of the CLI does, a table or a block content control being one index.
-    /// `--outline` lists the headings alone, with their page.
+    /// `--outline` lists the headings alone, with their page, and takes
+    /// `--range`, `--section` and `--grep` as well. The text is the accepted
+    /// view of the tracked changes: a paragraph or a table row that a tracked
+    /// deletion removes prints no line. A table row is one line. After the
+    /// body, each other story (text boxes, headers, footers, footnotes,
+    /// endnotes, comments) follows under a line such as
+    /// `--- header (/word/header1.xml) ---`; a Word text box prints once.
     ///
     /// Python: `Document.paragraphs`, `Document.story_paragraphs`, `Document.select_text`,
     /// `Document.text_report`, `Document.outline`.
@@ -283,6 +335,10 @@ enum Command {
     },
     /// Inspect top-level body layout geometry
     ///
+    /// The pages are those of oxoffice's own pagination, which can differ
+    /// from Word's. A paragraph that a tracked deletion removes has no
+    /// fragments.
+    ///
     /// Python: `Document.layout`, `Document.page_of`.
     Layout {
         /// Path to the DOCX file
@@ -325,6 +381,31 @@ enum Command {
     },
     /// Convert DOCX to another format (pdf, html, md, png, jpeg, tiff)
     ///
+    /// Without `-o` the output is the input with the new extension. Images:
+    /// one page goes to `OUT.png`, several to `OUT_001.png`, `OUT_002.png`...
+    /// (TIFF: one multi-page file). An existing output is refused unless
+    /// `--force` is given, which never replaces the input. Markdown and HTML
+    /// hold the body, then the text boxes, headers, footers, footnotes and
+    /// endnotes, one section per part, with a chart as a table of its cached
+    /// data; they leave the comments out, and refuse the rendering options
+    /// (`--font-dir`, `--revision-view`, `--fillable-forms`...).
+    ///
+    /// The other direction: a file named `.md` / `.markdown` is read as
+    /// Markdown (CommonMark with GitHub tables), one named `.html` / `.htm` as
+    /// HTML, and written as DOCX; `--to` is then optional, while a DOCX input
+    /// needs it. Headings get Heading N, lists numbering, tables a header row;
+    /// block quotes get Quote and code Preformatted. Links are kept, and so
+    /// are images (HTML: data URIs; Markdown: files next to the input).
+    /// `--template` gives the styles, numbering, headers and footers of a DOCX
+    /// or DOTX. What the import drops or approximates is a
+    /// `<location>: <message>` line on stderr (`bytes 0..23` for Markdown,
+    /// `html/body/p[1]/a[2]` for HTML) and the exit status stays 0: read them.
+    ///
+    /// Without `--font-dir`, a font is drawn with the bundled
+    /// metric-compatible families (Liberation for Arial, Times New Roman and
+    /// Courier New, Carlito for Calibri, Caladea for Cambria), the same in
+    /// `convert`, `render` and `layout`.
+    ///
     /// Python: `Document.to_pdf`, `Document.to_markdown`, `Document.to_html`,
     /// `Document.render_pages`, `Document.from_markdown`, `Document.from_html`.
     Convert {
@@ -333,7 +414,8 @@ enum Command {
         /// Output format: pdf, html, md, png, jpeg, tiff
         #[arg(long, short = 't')]
         to: Option<String>,
-        /// Output file path (defaults to input with new extension)
+        /// Output file path (defaults to input with new extension); an
+        /// existing file is refused without `--force`
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
         /// DOCX template for HTML or Markdown input
@@ -345,7 +427,12 @@ enum Command {
         /// DPI for image rendering (default: 150)
         #[arg(long)]
         dpi: Option<u32>,
-        /// Directory containing caller font files (.ttf/.otf/.ttc)
+        /// Directory containing caller font files (.ttf/.otf/.ttc), used
+        /// before every other font, an embedded face included (a file also
+        /// counts as the family its file name gives, `Aileron.ttf`); a
+        /// variable font is drawn at the weight a run asks for, and a bold
+        /// run without a bold face gets a synthetic bold. A missing folder is
+        /// an error; PDF and images only
         #[arg(long)]
         font_dir: Option<PathBuf>,
         /// Resolve font families in the system fonts first, the bundled
@@ -357,10 +444,16 @@ enum Command {
         /// bundled fonts cannot)
         #[arg(long, conflicts_with = "system_fonts")]
         bundled_fonts_only: bool,
-        /// Revision view for PDF and image output
+        /// Revision view for PDF and image output: `accepted` (the default:
+        /// insertions in, deletions out, no marks) or `tracked` (deletions
+        /// struck through, insertions underlined, a change bar: how to show a
+        /// redline)
         #[arg(long, value_parser = commands::parse_revision_view)]
         revision_view: Option<oxoffice_docx::RevisionView>,
-        /// Paint tracked changes using plain or legal styling
+        /// Paint tracked changes using plain or legal styling; only with
+        /// `--revision-view tracked`. `legal` draws insertions blue with a
+        /// double underline, deletions red and struck through, moved text
+        /// green, the change bar in the colour of the change
         #[arg(long, value_parser = commands::parse_revision_style)]
         revision_style: Option<oxoffice_docx::RevisionStyle>,
         /// One-based page range for image output, such as 1,3-5
@@ -379,7 +472,12 @@ enum Command {
         strict: bool,
         /// Export the content controls and legacy form fields of the body, its
         /// text boxes, the headers and footers and the notes as fillable PDF form fields (PDF only, accepted view). A control tagged `signature` or
-        /// `signature:<name>` becomes an empty signature field.
+        /// `signature:<name>` becomes an empty signature field. Empty controls
+        /// are exported too, and a control of a header or footer is one field
+        /// with a widget on each page. A control left as static page content
+        /// is named on stderr with the reason (`to_pdf_with_diagnostics` in
+        /// Python), as is a field holding text the typing font cannot type
+        /// (Chinese, Arabic...).
         #[arg(long)]
         fillable_forms: bool,
         /// Output the files written as schema-1 JSON
@@ -405,7 +503,8 @@ enum Command {
     /// indentation and spacing. A run change prints on character ranges of the
     /// paragraph text (`[12] chars 4-10  bold false -> true`, from zero, end
     /// excluded); `--json` adds a `form` list and `form_changes`, and
-    /// `--exit-code` counts them.
+    /// `--exit-code` counts them. Without a difference the `--json`
+    /// `differences` list is empty, and `--exit-code` exits 0.
     ///
     /// Python: `diff`.
     Diff {
@@ -444,6 +543,18 @@ enum Command {
     /// edit the tracked changes cannot record, is refused and nothing is
     /// written.
     ///
+    /// A match may cross runs, and the new text takes the formatting of the
+    /// first run matched. Reached: the body, its tables, content controls,
+    /// tracked insertions, simple fields, smart tags and text boxes, the
+    /// headers and footers with their tables, the footnotes and the endnotes,
+    /// not the comments. A header or footer text counts once per variant part
+    /// (default, first page, even) and a Word text box once. A match across
+    /// the edge of a content control, an insertion, a simple field or a smart
+    /// tag is not replaced. A count that differs from `--expect` exits 1 and
+    /// writes nothing, and so does a placeholder left in a paragraph: the
+    /// error names the pair, how many are left and where. `count` first says
+    /// how many to expect.
+    ///
     /// Python: `Document.replace_all`, `Document.replace_all_regex_expected`.
     Replace {
         /// Path to the DOCX file
@@ -460,17 +571,20 @@ enum Command {
         /// Replacement value, where $1 names a capture group with --regex
         #[arg(long, short = 'v', requires = "placeholder")]
         value: Option<String>,
-        /// JSON file holding an array of pairs, applied in order, such as
-        /// [{"placeholder": "{{name}}", "value": "Ada", "expect": 2}]
+        /// JSON file holding an array of pairs, applied in order, all or
+        /// nothing, such as [{"placeholder": "{{name}}", "value": "Ada",
+        /// "expect": 2}]; a pair whose `expect` is not met stops with an error
+        /// naming it ("pair 0: expected 3 replacement(s) of ..., found 2")
         #[arg(long, value_name = "PAIRS_JSON")]
         map: Option<PathBuf>,
         /// Read each placeholder as a regular expression
         #[arg(long)]
         regex: bool,
-        /// Output file path
+        /// Output file path, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
-        /// Require exactly this many replacements before publishing output
+        /// Require exactly this many replacements before publishing output;
+        /// another count exits 1 and writes nothing
         #[arg(long, conflicts_with = "map")]
         expect: Option<usize>,
         /// Publish even when a placeholder is still in the document after its
@@ -500,7 +614,16 @@ enum Command {
     /// not define, which Word shows without a number. A bookmark start with no
     /// end, or an end with no start, is a warning too (a start that shares its
     /// name with a bookmark that has an end, as LibreOffice writes for a form
-    /// field, is not). This is not a full schema validator.
+    /// field, is not). This is not a full schema validator: the elements of
+    /// other namespaces (`mc:`, `w14:`...) are not checked.
+    ///
+    /// Each error names the part and where it is: a control character that
+    /// XML 1.0 forbids (U+0001...) is named with its line and column, and the
+    /// other commands refuse to open such a file, naming it too. A ZIP
+    /// that stores one entry name twice is refused when it is opened
+    /// (`duplicate OPC part name`). A comment with no range and no reference
+    /// anywhere is an error (`orphan root`). The errors print on stdout and
+    /// the exit status is 1; warnings alone keep it 0.
     ///
     /// Python: `Document.validate`.
     Validate {
@@ -511,6 +634,12 @@ enum Command {
         json: bool,
     },
     /// Render pages to image files
+    ///
+    /// Each page goes to `<name>_page<N>.<ext>` in the output directory, N
+    /// one-based (`--pages` is one-based too, `--page` zero-based). An
+    /// existing page file is refused unless `--force` is given, which never
+    /// replaces the input: render into a new, empty folder. The pages are
+    /// those of oxoffice's own pagination.
     ///
     /// Python: `Document.render_pages`.
     Render {
@@ -528,7 +657,8 @@ enum Command {
         /// bundled fonts cannot)
         #[arg(long, conflicts_with = "system_fonts")]
         bundled_fonts_only: bool,
-        /// Output directory (defaults to current directory)
+        /// Output directory (defaults to current directory); an existing page
+        /// file in it is refused without `--force`
         #[arg(long, short = 'o')]
         output_dir: Option<PathBuf>,
         /// Replace existing page images, but never the input file
@@ -645,6 +775,19 @@ enum Command {
     /// another id or inside a hyperlink or control, or when it holds a complex
     /// field or a comment range both files hold.
     ///
+    /// `--granularity run` (the default) shows a changed word as its whole
+    /// run deleted and inserted again; `word` shows each changed stretch of
+    /// words as one deletion then one insertion, the redline a person reads;
+    /// `character` marks single characters. Paragraphs merged, split, added
+    /// or removed show as whole paragraphs deleted or inserted. A comment
+    /// added or removed on the edited side replaces the paragraph it anchors
+    /// on (deleted and inserted again), and a reply or a resolved state adds
+    /// one insertion: accepting gives the edited file's comments, rejecting
+    /// the original's. A table of contents rebuilt in the edited file
+    /// compares, its entries showing as revisions next to the edit. A picture
+    /// or a chart that changed shows as the old one deleted and the new one
+    /// inserted.
+    ///
     /// Python: `Document.compare`.
     Compare {
         /// Original DOCX file
@@ -657,7 +800,7 @@ enum Command {
         /// RFC 3339 revision timestamp
         #[arg(long)]
         timestamp: String,
-        /// Unit of a text change: run, word, or character
+        /// Unit of a text change: run (a whole run), word, or character
         #[arg(
             long,
             value_name = "UNIT",
@@ -685,7 +828,7 @@ enum Command {
             value_parser = commands::parse_comparison_story
         )]
         ignore_stories: Vec<oxoffice_docx::ComparisonStoryKind>,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -723,6 +866,20 @@ enum Command {
     /// footer, a note, a comment or a text box, or nothing is written. A
     /// control bound to custom XML gets the value in its bound part too.
     ///
+    /// `--values` takes a flat JSON object whose keys are content-control
+    /// tags or aliases and legacy form field names, such as `{"client":
+    /// "Acme", "Agree": true, "Tier": 1}`. A content control takes a string
+    /// (a check box `"true"` or `"false"`, or a JSON boolean), a legacy text
+    /// field a string, a legacy check box `true` or `false`, a legacy
+    /// drop-down the index of its entry. A key that names no field or
+    /// several, or a value of the wrong kind, exits 1 and writes nothing.
+    /// A control takes its value as Word does: its placeholder flag goes, a
+    /// drop-down list takes one of its items (value or display text), and a
+    /// date control takes `2026-10-31`, or `2026-10-31T14:30` when its
+    /// format shows a time (a time it does not show is refused), gets
+    /// `w:fullDate` and shows the date in its own format and language.
+    /// `--json` lists each key's `target_kind` and `count`.
+    ///
     /// Python: `Document.bind_content_controls`, `Document.fill_content_control_tags`.
     Fill {
         /// Path to the DOCX file
@@ -741,7 +898,7 @@ enum Command {
         /// control in a shipped language keeps its own names.
         #[arg(long, value_name = "LANG")]
         date_names_fallback: Option<String>,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the count of each assignment as JSON
@@ -773,7 +930,9 @@ enum FieldsCommand {
     ///
     /// Field results that need a value the document does not hold, such as a
     /// mail-merge field, keep their cached result. Page numbers come from
-    /// oxoffice's own pagination.
+    /// oxoffice's own pagination. A page field of a header or footer keeps its
+    /// cached text, as Word does on save, and a diagnostic says so. `--json`
+    /// lists each field's `evaluations`.
     ///
     /// Python: `Document.update_fields`, `Document.update_page_fields`.
     Update {
@@ -783,7 +942,7 @@ enum FieldsCommand {
         /// YYYY-MM-DDTHH:MM:SS, unresolved when absent
         #[arg(long, value_parser = commands::parse_field_date_time)]
         now: Option<oxoffice_docx::FieldDateTime>,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -797,6 +956,12 @@ enum ImagesCommand {
     /// Write each internal media part of supported physical pictures into a directory and list them
     ///
     /// Story ownership is reported. External links are listed without fetching.
+    ///
+    /// Each media part is written once into the directory, as
+    /// `image-000001.png`, `image-000002.png`... An existing file is refused
+    /// with exit 1: extract into a new folder. The listing (`pictures`) gives each
+    /// picture's `relationship_id`, `description`, `content_type`,
+    /// `width_emu`, `height_emu`, `story` and `file`.
     ///
     /// Python: `Document.pictures`, `Document.image_data`.
     Extract {
@@ -833,13 +998,15 @@ enum MetaCommand {
         #[command(flatten)]
         core: CoreArgs,
         /// Add or replace a custom property, repeatable. An existing number,
-        /// integer or Boolean property keeps its type
+        /// integer or Boolean property keeps its type. TYPE is `str`, `int`,
+        /// `float`, `bool`, `filetime` (`2026-10-31T00:00:00Z`) or `empty`:
+        /// `Client=str:Acme`, `Count=int:4`
         #[arg(long = "custom", value_name = "NAME=TYPE:VALUE", value_parser = commands::parse_assignment)]
         custom: Vec<(String, String)>,
         /// Remove a custom property, repeatable
         #[arg(long = "remove-custom", value_name = "NAME")]
         remove_custom: Vec<String>,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the properties written as JSON
@@ -885,6 +1052,14 @@ enum CommentCommand {
     /// Add a comment over a zero-based half-open body run range, or on a
     /// piece of text with --anchor
     ///
+    /// A run range is half-open: `--start-run 1 --end-run 2` covers run 1.
+    /// `--anchor TEXT` is easier: it splits the runs around the text and
+    /// refuses, writing nothing, a match that cannot be anchored exactly,
+    /// such as one that would also cover the result of a field between its
+    /// runs. A comment is dated now, in UTC, unless `--date` names another
+    /// time or `--undated` writes none. Comment ids stay stable across
+    /// saves.
+    ///
     /// Python: `Document.add_comment_on_text`, `Document.add_comment`.
     Add {
         /// Path to the DOCX file
@@ -929,7 +1104,7 @@ enum CommentCommand {
         /// Write the comment without a date, as Word's Document Inspector does
         #[arg(long, conflicts_with = "date")]
         undated: bool,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -937,6 +1112,11 @@ enum CommentCommand {
         json: bool,
     },
     /// Move an existing root comment and its replies onto literal main-story text
+    ///
+    /// The whole thread moves, keeping its ids and resolved states: each
+    /// reply with its own range moves with the root. A reply id (move its
+    /// root), a reply whose anchor is incomplete, an unknown id or a text not
+    /// found exits 1 and writes nothing.
     ///
     /// Python: `Document.move_comment_to_text`, `Document.move_comment`.
     Move {
@@ -950,7 +1130,7 @@ enum CommentCommand {
         /// Zero-based destination occurrence
         #[arg(long, default_value_t = 0)]
         occurrence: usize,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -981,7 +1161,7 @@ enum CommentCommand {
         /// Write the reply without a date, as Word's Document Inspector does
         #[arg(long, conflicts_with = "date")]
         undated: bool,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -997,7 +1177,7 @@ enum CommentCommand {
         /// Comment id
         #[arg(long)]
         id: i32,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -1013,7 +1193,7 @@ enum CommentCommand {
         /// Comment id
         #[arg(long)]
         id: i32,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -1024,14 +1204,16 @@ enum CommentCommand {
 
 #[derive(Args)]
 struct CommentRangeArgs {
-    /// Zero-based body paragraph index at the inclusive start
+    /// Body index of the paragraph at the inclusive start, from zero: the
+    /// `body_index` of `text --json`, a table counting as one
     #[arg(long, required_unless_present = "anchor")]
     start_paragraph: Option<usize>,
     /// Zero-based run boundary at the inclusive start, counting the runs that
     /// `text --json` lists
     #[arg(long, required_unless_present = "anchor")]
     start_run: Option<usize>,
-    /// Zero-based body paragraph index at the exclusive end
+    /// Body index of the paragraph at the exclusive end, from zero: the
+    /// `body_index` of `text --json`, a table counting as one
     #[arg(long, required_unless_present = "anchor")]
     end_paragraph: Option<usize>,
     /// Zero-based run boundary at the exclusive end, counting the runs that
@@ -1061,7 +1243,7 @@ enum RevisionCommand {
         file: PathBuf,
         #[command(flatten)]
         selector: RevisionSelectorArgs,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -1077,7 +1259,7 @@ enum RevisionCommand {
         file: PathBuf,
         #[command(flatten)]
         selector: RevisionSelectorArgs,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -1106,11 +1288,16 @@ struct RevisionSelectorArgs {
 enum TocCommand {
     /// Rebuild supported existing table-of-contents fields
     ///
+    /// Rebuilds the existing TOC fields from the headings and oxoffice's own
+    /// pagination, and prints `Entries: N`. The entry of a numbered heading
+    /// gets a left stop after its number, so its title stays on the left when
+    /// the TOC style has only the page-number stop.
+    ///
     /// Python: `Document.rebuild_toc`.
     Rebuild {
         /// Path to the DOCX file
         file: PathBuf,
-        /// Output DOCX file
+        /// Output DOCX file, new: an existing file is refused, the input included
         #[arg(long, short = 'o')]
         output: PathBuf,
         /// Output the operation record as JSON
@@ -1134,8 +1321,14 @@ pub fn run(cli: Cli) {
         oxoffice_cli_support::guide::run("docx", guide_pages(), args, *all, *json);
         return;
     }
-    if let Command::Api { words, all, json } = &cli.command {
-        oxoffice_cli_support::api::run(API_INDEX, "docx", words, *all, *json);
+    if let Command::Api {
+        words,
+        all,
+        doc,
+        json,
+    } = &cli.command
+    {
+        oxoffice_cli_support::api::run(API_INDEX, "docx", words, *all, *doc, *json);
         return;
     }
     let signing_command = matches!(&cli.command, Command::Sign { .. });
