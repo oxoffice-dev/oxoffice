@@ -19,8 +19,5 @@ def test_a_field_leads_to_the_paragraph_that_holds_it():
     assert {f.anchor.start.item.kind for f in fields} == {"paragraph"}
     assert all(f.anchor.start.run_index < f.anchor.end.run_index for f in fields)
     assert not any(f.spans_paragraphs for f in fields)
-    # The number is the one an update report gives the same field.
-    report = doc.update_all_fields()
-    assert [(f.index, f.instruction) for f in fields] == [
-        (e.field_index, e.instruction) for e in report.evaluations
-    ]
+    # The number is the position in this listing.
+    assert [f.index for f in fields] == [0, 1]

@@ -472,8 +472,10 @@ simple or complex, instruction, stored result, where it begins and, for a table
 of contents or another field that spans paragraphs, where it ends. `--json`
 gives the same facts with the anchor in the shape of `comment list` (story
 kind, part, owner, paragraph path, run index), so a field leads to its
-paragraph as a comment does. The number counts the fields of the listing; for
-the body it is the `field_index` of the `fields update` evaluations.
+paragraph as a comment does. The number is the position in the listing, in document order; it is not the
+`field_index` of the `fields update` evaluations, which number only the fields
+they evaluate. A field of any name that spans paragraphs is one entry, with its
+paragraphs joined by a newline in its result.
 
 `fields update` atomically combines ordinary and deterministic layout cache
 updates through the native facade. Omitted `--now` stays unresolved, preserving

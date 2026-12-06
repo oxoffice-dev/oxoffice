@@ -1245,22 +1245,6 @@ impl Document {
         Ok(())
     }
 
-    /// The paragraphs of the comments part with their checked locations and
-    /// standalone XML, in document order.
-    pub(crate) fn comment_story_paragraphs(&self) -> Result<Vec<(ContentLocation, Vec<u8>)>> {
-        let (_, paragraphs) = self.story_range_paragraph_sources()?;
-        let comment_parts = paragraphs
-            .iter()
-            .filter(|(_, _, _, location, _)| location.story.kind == StoryKind::Comment)
-            .map(|(_, _, _, location, _)| location.story.part_name.clone())
-            .collect::<HashSet<_>>();
-        Ok(paragraphs
-            .into_iter()
-            .filter(|(_, _, _, location, _)| comment_parts.contains(&location.story.part_name))
-            .map(|(_, _, _, location, xml)| (location, xml))
-            .collect())
-    }
-
     pub(crate) fn text_box_cache_paragraphs(&self) -> Result<Vec<TextBoxCacheParagraph>> {
         let (sources, paragraphs) = self.story_range_paragraph_sources()?;
         let text_boxes = sources

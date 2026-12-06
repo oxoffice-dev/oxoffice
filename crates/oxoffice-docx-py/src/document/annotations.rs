@@ -162,13 +162,13 @@ impl PyComment {
 #[pyclass(name = "Field", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyField {
-    /// The position of the field in ``Document.fields``, from zero. For a body field it is the ``field_index`` that
-    /// ``Document.update_all_fields`` reports for it.
+    /// The position of the field in ``Document.fields``, from zero, in document order. It is NOT the ``field_index``
+    /// of ``Document.update_all_fields``, which numbers the fields it evaluates and leaves some out.
     pub index: usize,
     /// The field instruction, trimmed, as ``FieldEvaluation.instruction`` gives it (``"PAGE"``).
     pub instruction: String,
-    /// The result text stored in the document. Empty for a field that spans paragraphs, a table of contents for one:
-    /// read the paragraphs of ``anchor`` instead.
+    /// The result text stored in the document. For a field that spans paragraphs, the paragraphs between its separator
+    /// and its end joined with ``"\n"``. Empty for a field with no result.
     pub result: String,
     /// ``"simple"`` for a ``w:fldSimple`` element, ``"complex"`` for a ``w:fldChar`` begin, separate and end sequence.
     pub kind: String,
@@ -176,10 +176,11 @@ pub struct PyField {
     /// ``"footnote"``, ``"endnote"``, ``"comment"`` or ``"text_box"``.
     pub story_kind: String,
     /// The field from its begin to its end as a ``StoryRunRange``: ``start.run_index`` and ``end.run_index`` bound the
-    /// run that holds a field inside one paragraph, and the two ends are in different paragraphs for a field that
+    /// run that holds a field inside one paragraph (the whole hyperlink, content control or revision that owns it, so
+    /// a comment moved onto the anchor wraps the owner), and the two ends are in different paragraphs for a field that
     /// spans paragraphs. ``anchor.start.item`` leads to the paragraph.
     pub anchor: PyStoryRunRange,
-    /// ``True`` when the field begins and ends in different paragraphs, as a table of contents does.
+    /// ``True`` when the field begins and ends in different paragraphs, as a table of contents or an ``IF`` over two paragraphs does.
     pub spans_paragraphs: bool,
     /// The producer's update marker (``w:dirty``) when the file writes one, else ``None``.
     pub dirty: Option<bool>,

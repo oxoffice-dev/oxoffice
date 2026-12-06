@@ -134,32 +134,145 @@ fn every_kind_of_field_in_every_story_is_listed_in_order() {
 }
 
 #[test]
-fn the_listing_numbers_the_body_fields_like_an_update_report() {
-    let doc = every_story();
+fn the_numbers_are_the_positions_in_the_listing_not_those_of_an_update_report() {
+    // A table of contents is a field of the listing and none of the report.
+    let doc = corpus_doc("word/toc.docx");
     let listed = doc.fields().unwrap();
+    assert!(listed[0].instruction().starts_with("TOC"));
+    assert!(listed.iter().enumerate().all(|(i, f)| f.index() == i));
     let report = doc
         .evaluate_fields(&FieldEvaluationContext::default())
         .unwrap();
-    // The report holds the fields of the body and the notes. A text box or a
-    // comment field is no part of it, unless it is a SEQ or a REF.
-    let body = listed
-        .iter()
-        .take_while(|field| field.story().kind() != StoryKind::TextBox)
-        .map(|field| (field.index(), field.instruction(), field.result()))
-        .collect::<Vec<_>>();
-    let reported = report
-        .iter()
-        .take(body.len())
-        .map(|item| {
-            (
-                item.field_index,
-                item.instruction.as_str(),
-                item.cached_result.as_str(),
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(body, reported);
-    assert!(body.len() >= 5);
+    assert_eq!(report[0].field_index, 0);
+    assert!(report[0].instruction.starts_with("PAGEREF"));
+}
+
+#[test]
+fn a_field_over_several_paragraphs_is_listed_with_its_result_and_its_span() {
+    let run = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let begin = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#;
+    let sep = r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+    let end = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let instr = |text: &str| format!("<w:r><w:instrText> {text} </w:instrText></w:r>");
+    // (body, expected lines: instruction, result, spans, anchor text)
+    let table = [
+        (
+            // The reviewer's IF file.
+            format!(
+                "<w:p>{}{begin}{}{sep}{}</w:p><w:p>{}{end}{}</w:p><w:p>{}</w:p>",
+                run("A "),
+                instr(r#"IF 1 = 1 "x" "y""#),
+                run("line one"),
+                run("line two"),
+                run(" after"),
+                simple("PAGE", "1")
+            ),
+            vec![
+                (r#"IF 1 = 1 "x" "y""#, "line one\nline two", true),
+                ("PAGE", "1", false),
+            ],
+        ),
+        (
+            // A bibliography over two paragraphs.
+            format!(
+                "<w:p>{begin}{}{sep}{}</w:p><w:p>{}{end}</w:p><w:p>{}</w:p>",
+                instr(r"BIBLIOGRAPHY \l 1036"),
+                run("Ref 1"),
+                run("Ref 2"),
+                run("end")
+            ),
+            vec![(r"BIBLIOGRAPHY \l 1036", "Ref 1\nRef 2", true)],
+        ),
+        (
+            // A REF and a field after it.
+            format!(
+                "<w:p>{}{begin}{}{sep}{}</w:p><w:p>{}{end}</w:p><w:p>{}</w:p>",
+                run("x"),
+                instr("REF a"),
+                run("r1"),
+                run("r2"),
+                simple("DATE", "today")
+            ),
+            vec![("REF a", "r1\nr2", true), ("DATE", "today", false)],
+        ),
+        (
+            // A field inside the result of another one that spans paragraphs.
+            format!(
+                "<w:p>{begin}{}{sep}{}</w:p><w:p>{}{end}</w:p>",
+                instr("IF 1 = 1 a b"),
+                complex("PAGE", "1"),
+                run("two")
+            ),
+            vec![("IF 1 = 1 a b", "1\ntwo", true), ("PAGE", "1", false)],
+        ),
+    ];
+    for (body, expected) in table {
+        let doc = doc_with_body(&body);
+        let fields = doc.fields().unwrap();
+        let got = fields
+            .iter()
+            .map(|f| (f.instruction(), f.result(), f.spans_paragraphs()))
+            .collect::<Vec<_>>();
+        assert_eq!(got, expected, "{body}");
+    }
+}
+
+#[test]
+fn a_field_in_a_wrapper_is_anchored_on_the_whole_wrapper() {
+    let page = complex("PAGE", "7");
+    // The inserted run, the content control and the hyperlink each own the field.
+    let table = [
+        format!(r#"<w:ins w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z">{page}</w:ins>"#),
+        format!("<w:sdt><w:sdtContent>{page}</w:sdtContent></w:sdt>"),
+        format!(r#"<w:hyperlink w:anchor="a">{page}</w:hyperlink>"#),
+        format!(
+            r#"<w:hyperlink w:anchor="a">{}</w:hyperlink>"#,
+            simple("PAGE", "7")
+        ),
+    ];
+    for owner in table {
+        let mut doc = doc_with_body(&format!("<w:p><w:r><w:t>here</w:t></w:r>{owner}</w:p>"));
+        let id = doc
+            .add_comment_on_text("here", "me", "noted", TextCommentOptions::default())
+            .unwrap();
+        let field = doc.fields().unwrap().remove(0);
+        doc.move_comment(id, field.anchor().clone()).unwrap();
+        assert_eq!(
+            doc.comment_anchor_text(id).unwrap().as_deref(),
+            Some("7"),
+            "{owner}"
+        );
+    }
+}
+
+#[test]
+fn two_fields_of_one_run_are_listed_in_the_order_they_are_written() {
+    // Both fields begin in the same run: PAGE first, then DATE.
+    let run = r#"<w:r><w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="begin"/><w:instrText> DATE </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>d</w:t><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let doc = doc_with_body(&format!("<w:p>{run}</w:p>"));
+    assert_eq!(
+        doc.fields()
+            .unwrap()
+            .iter()
+            .map(|f| f.instruction())
+            .collect::<Vec<_>>(),
+        ["PAGE", "DATE"]
+    );
+}
+
+#[test]
+fn the_anchor_of_a_field_fits_the_document_that_was_listed() {
+    // The listing reads a staged copy; its anchors must name the stories of
+    // the listed document, or a read through them refuses them as stale.
+    for file in ["google/thesis.docx"] {
+        let doc = corpus_doc(file);
+        for field in doc.fields().unwrap() {
+            let xml = doc
+                .paragraph_element_xml(&field.anchor().start.location)
+                .unwrap_or_else(|error| panic!("{file} {}: {error}", field.instruction()));
+            assert!(String::from_utf8(xml).unwrap().contains("<w:p"));
+        }
+    }
 }
 
 #[test]
@@ -208,11 +321,11 @@ fn producers_write_fields_in_their_own_way_and_all_are_listed() {
     // the thesis fields, Google Docs fewer of them, LibreOffice a header and
     // a footer part for each page style.
     let table = [
-        ("word/thesis.docx", "body 30, footer 2, header 2", 2),
-        ("google/thesis.docx", "body 5, footer 2", 2),
-        ("libreoffice/thesis.docx", "body 30, footer 8, header 6", 2),
+        ("word/thesis.docx", "body 32, footer 2, header 2", 2),
+        ("google/thesis.docx", "body 6, footer 2", 2),
+        ("libreoffice/thesis.docx", "body 32, footer 8, header 6", 2),
         ("libreoffice/form.docx", "body 1, cell 5", 0),
-        ("google-docs/toc.docx", "body 7", 1),
+        ("google-docs/toc.docx", "body 8", 1),
     ];
     for (file, stories, spanning) in table {
         let fields = corpus_doc(file).fields().unwrap();
@@ -233,12 +346,6 @@ fn producers_write_fields_in_their_own_way_and_all_are_listed() {
             .filter(|field| field.spans_paragraphs())
             .count();
         assert_eq!(spans, spanning, "{file}");
-        assert!(
-            fields
-                .iter()
-                .enumerate()
-                .all(|(index, field)| field.index() == index)
-        );
     }
 }
 

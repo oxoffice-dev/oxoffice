@@ -574,16 +574,16 @@ class Field:
     def __new__(cls, *, _private: _Never) -> Field: ...
     @property
     def index(self) -> int:
-        """The position of the field in ``Document.fields``, from zero. For a body field it is the ``field_index`` that
-        ``Document.update_all_fields`` reports for it.
+        """The position of the field in ``Document.fields``, from zero, in document order. It is NOT the ``field_index``
+        of ``Document.update_all_fields``, which numbers the fields it evaluates and leaves some out.
         """
     @property
     def instruction(self) -> str:
         """The field instruction, trimmed, as ``FieldEvaluation.instruction`` gives it (``"PAGE"``)."""
     @property
     def result(self) -> str:
-        """The result text stored in the document. Empty for a field that spans paragraphs, a table of contents for one:
-        read the paragraphs of ``anchor`` instead.
+        """The result text stored in the document. For a field that spans paragraphs, the paragraphs between its separator
+        and its end joined with ``"\\n"``. Empty for a field with no result.
         """
     @property
     def kind(self) -> str:
@@ -596,12 +596,13 @@ class Field:
     @property
     def anchor(self) -> StoryRunRange:
         """The field from its begin to its end as a ``StoryRunRange``: ``start.run_index`` and ``end.run_index`` bound the
-        run that holds a field inside one paragraph, and the two ends are in different paragraphs for a field that
+        run that holds a field inside one paragraph (the whole hyperlink, content control or revision that owns it, so
+        a comment moved onto the anchor wraps the owner), and the two ends are in different paragraphs for a field that
         spans paragraphs. ``anchor.start.item`` leads to the paragraph.
         """
     @property
     def spans_paragraphs(self) -> bool:
-        """``True`` when the field begins and ends in different paragraphs, as a table of contents does."""
+        """``True`` when the field begins and ends in different paragraphs, as a table of contents or an ``IF`` over two paragraphs does."""
     @property
     def dirty(self) -> bool | None:
         """The producer's update marker (``w:dirty``) when the file writes one, else ``None``."""

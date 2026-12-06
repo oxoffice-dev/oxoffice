@@ -85,6 +85,7 @@ impl Document {
     /// source instead of one per story, for a read of a large document.
     pub(crate) fn story_paragraph_positions(
         &self,
+        with_comments: bool,
     ) -> Result<Vec<(ContentLocation, std::ops::Range<usize>)>> {
         let mut result = Vec::new();
         let mut seen = HashSet::new();
@@ -98,7 +99,7 @@ impl Document {
             };
             let mut owners = Vec::new();
             for owner in scan_story_owners(xml, source.root_kind)? {
-                if owner.kind == StoryKind::Comment
+                if (owner.kind == StoryKind::Comment && !with_comments)
                     || !seen.insert((owner.kind, source.part_name.clone(), owner.owner_index))
                 {
                     continue;
@@ -122,7 +123,10 @@ impl Document {
     }
 
     /// Exact physical story-owner content, from the existing checked inventory.
-    pub(crate) fn generated_table_story_sources(&self) -> Result<Vec<GeneratedStoryOwner>> {
+    pub(crate) fn generated_table_story_sources(
+        &self,
+        with_comments: bool,
+    ) -> Result<Vec<GeneratedStoryOwner>> {
         let mut result = Vec::new();
         let mut seen = HashSet::new();
         for source in self.story_sources()? {
@@ -134,7 +138,8 @@ impl Document {
                 source.xml.as_ref()
             };
             for owner in scan_story_owners(xml, source.root_kind)? {
-                if matches!(owner.kind, StoryKind::Comment | StoryKind::TableCell)
+                if (owner.kind == StoryKind::Comment && !with_comments)
+                    || owner.kind == StoryKind::TableCell
                     || !seen.insert((owner.kind, source.part_name.clone(), owner.owner_index))
                 {
                     continue;

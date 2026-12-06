@@ -539,6 +539,11 @@ struct DynamicTocSpan {
     end_paragraph: usize,
     begin_run_start: usize,
     begin_run_position: Option<TocRunPosition>,
+    /// `w:dirty` and `w:fldLock` of the begin marker.
+    dirty: Option<bool>,
+    locked: Option<bool>,
+    /// The paragraph of the separator, none for a field without a result.
+    separator_paragraph: Option<usize>,
     instruction_paragraph_start: usize,
     result_start: usize,
     result_end: usize,

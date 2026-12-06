@@ -10,6 +10,8 @@ struct DynamicFieldScan {
     begin_paragraph_start: usize,
     begin_run_start: usize,
     begin_run_position: Option<TocRunPosition>,
+    dirty: Option<bool>,
+    locked: Option<bool>,
     separator_paragraph: Option<usize>,
     separator_run_start: Option<usize>,
     result_start: Option<usize>,
@@ -544,7 +546,11 @@ pub(super) fn scan_dynamic_table_spans(
                     typed_block_owner,
                     is_typed_inline_owner,
                 );
-                if generated != DynamicOwnerPolicy::Toc && modeled_simple_field {
+                if !matches!(
+                    generated,
+                    DynamicOwnerPolicy::Toc | DynamicOwnerPolicy::AllFields
+                ) && modeled_simple_field
+                {
                     let closed = DynamicXmlElement {
                         local_name: local.clone(),
                         qualified_name: String::from_utf8_lossy(element.name().as_ref())
@@ -600,7 +606,10 @@ pub(super) fn scan_dynamic_table_spans(
                 }
             }
             Event::GeneralRef(_)
-                if generated == DynamicOwnerPolicy::Bibliography && instruction_depth.is_some() =>
+                if matches!(
+                    generated,
+                    DynamicOwnerPolicy::Bibliography | DynamicOwnerPolicy::AllFields
+                ) && instruction_depth.is_some() =>
             {
                 if let Some(field) = fields.last_mut()
                     && field.separator_paragraph.is_none()
@@ -650,9 +659,11 @@ pub(super) fn scan_dynamic_table_spans(
                         "table of contents XML has an unmatched end element".to_owned(),
                     ));
                 };
-                if generated != DynamicOwnerPolicy::Toc
-                    && let Some(span) =
-                        generated_simple_span(xml, &closed, &elements, before, after, generated)?
+                if !matches!(
+                    generated,
+                    DynamicOwnerPolicy::Toc | DynamicOwnerPolicy::AllFields
+                ) && let Some(span) =
+                    generated_simple_span(xml, &closed, &elements, before, after, generated)?
                 {
                     spans.push(span);
                 }
@@ -713,9 +724,10 @@ pub(super) fn scan_dynamic_table_spans(
         ));
     }
     spans.sort_by_key(|span| span.field_start);
-    if spans
-        .windows(2)
-        .any(|pair| pair[1].field_start < pair[0].field_end)
+    if generated != DynamicOwnerPolicy::AllFields
+        && spans
+            .windows(2)
+            .any(|pair| pair[1].field_start < pair[0].field_end)
     {
         return Err(Error::Other(
             "nested table of contents fields have ambiguous ownership".to_owned(),
@@ -1415,6 +1427,8 @@ fn update_dynamic_field_stack(
                     })?,
                 begin_run_start: begin_run.start,
                 begin_run_position: begin_run.run_position,
+                dirty: on_off_attribute(element, resolver, b"dirty")?,
+                locked: on_off_attribute(element, resolver, b"fldLock")?,
                 separator_paragraph: None,
                 separator_run_start: None,
                 result_start: None,
@@ -1496,13 +1510,28 @@ fn update_dynamic_field_stack(
             ) {
                 return Ok(());
             }
-            let result_start = field.result_start.ok_or_else(|| {
-                Error::Other("table of contents field is missing its separator".to_owned())
-            })?;
-            let separator_paragraph = field.separator_paragraph.ok_or_else(|| {
-                Error::Other("table of contents field is missing its separator".to_owned())
-            })?;
-            if separator_paragraph != field.begin_paragraph {
+            // The listing reads every field: one with no result, or whose
+            // separator is in a later paragraph, is read as it stands.
+            let lenient = generated == DynamicOwnerPolicy::AllFields;
+            let result_start = match field.result_start {
+                Some(start) => start,
+                None if lenient => field.field_start,
+                None => {
+                    return Err(Error::Other(
+                        "table of contents field is missing its separator".to_owned(),
+                    ));
+                }
+            };
+            let separator_paragraph = match field.separator_paragraph {
+                Some(paragraph) => paragraph,
+                None if lenient => field.begin_paragraph,
+                None => {
+                    return Err(Error::Other(
+                        "table of contents field is missing its separator".to_owned(),
+                    ));
+                }
+            };
+            if separator_paragraph != field.begin_paragraph && !lenient {
                 return Err(Error::Other(
                     "table of contents instruction crosses a paragraph boundary".to_owned(),
                 ));
@@ -1529,6 +1558,11 @@ fn update_dynamic_field_stack(
                         "table of contents end marker is not contained by a paragraph".to_owned(),
                     )
                 })?;
+            let result_start = if lenient {
+                result_start.min(end_run.start).min(event_start)
+            } else {
+                result_start
+            };
             if event_start < result_start || end_run.start < result_start {
                 return Err(Error::Other(
                     "table of contents result boundaries are reversed".to_owned(),
@@ -1572,21 +1606,38 @@ fn update_dynamic_field_stack(
                 end_paragraph: paragraph,
                 begin_run_start: field.begin_run_start,
                 begin_run_position: field.begin_run_position,
+                dirty: field.dirty,
+                locked: field.locked,
+                separator_paragraph: field.separator_paragraph,
                 instruction_paragraph_start: field.begin_paragraph_start,
                 result_start,
                 result_end: end_run.start,
-                result_start_position: field.result_start_position.ok_or_else(|| {
-                    Error::Other(
-                        "table of contents separator run position was not retained".to_owned(),
-                    )
-                })?,
+                result_start_position: match (field.result_start_position, lenient) {
+                    (Some(position), _) => position,
+                    (None, true) => end_run.run_position.ok_or_else(|| {
+                        Error::Other(
+                            "table of contents end run position was not retained".to_owned(),
+                        )
+                    })?,
+                    (None, false) => {
+                        return Err(Error::Other(
+                            "table of contents separator run position was not retained".to_owned(),
+                        ));
+                    }
+                },
                 result_end_position: end_run.run_position.ok_or_else(|| {
                     Error::Other("table of contents end run position was not retained".to_owned())
                 })?,
                 end_run_end: 0,
-                start_paragraph_name: field.start_paragraph_name.ok_or_else(|| {
-                    Error::Other("table of contents field is missing its separator".to_owned())
-                })?,
+                start_paragraph_name: match field.start_paragraph_name {
+                    Some(name) => name,
+                    None if lenient => String::new(),
+                    None => {
+                        return Err(Error::Other(
+                            "table of contents field is missing its separator".to_owned(),
+                        ));
+                    }
+                },
                 start_paragraph_namespaces: field.start_paragraph_namespaces,
                 separator_wrapper_names: field.separator_wrapper_names,
                 instruction_runs: field.instruction_runs,
@@ -1768,4 +1819,21 @@ fn append_with_inherited_namespaces(
     }
     output.extend_from_slice(&raw[insertion..]);
     Ok(())
+}
+
+/// An `w:on`-or-`off` attribute of a field marker (`w:dirty`, `w:fldLock`).
+fn on_off_attribute(
+    element: &BytesStart<'_>,
+    resolver: &NamespaceResolver,
+    name: &[u8],
+) -> Result<Option<bool>> {
+    Ok(
+        resolved_element_attribute(element, resolver, name, AttributeNamespace::Word)?.and_then(
+            |(_, value)| match value.as_str() {
+                "1" | "true" | "on" => Some(true),
+                "0" | "false" | "off" => Some(false),
+                _ => None,
+            },
+        ),
+    )
 }

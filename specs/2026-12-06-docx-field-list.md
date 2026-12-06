@@ -28,38 +28,47 @@ instruction, cached result, no place). Agents read the XML.
   `spans_paragraphs`, `dirty`, `locked` (as written, else none).
 - **Anchor** is a `StoryRunRange`, the type of `Comment.anchor`, from the
   field's begin to its end, in the paragraph locations and run boundaries the
-  generated tables use: for a field inside one paragraph the run that holds it,
-  `start.run_index..end.run_index` (one run: a complex field split over runs
-  is one run of the model); a field inside a hyperlink, control or revision is
-  the point at its owner's boundary. A field that spans paragraphs (a table of
-  contents, an index) starts in its begin paragraph and ends in its end
-  paragraph, and its `result` is empty: the paragraphs between are read from
-  the anchor.
+  generated tables use. For a field inside one paragraph: the run that holds
+  it, `start.run_index..end.run_index` (a complex field split over runs is
+  one run of the model). A field inside a hyperlink, content control or
+  revision: the whole owner, from its start to just after it, so a comment
+  moved onto the anchor wraps the owner. A field that spans paragraphs starts
+  in its begin run and ends after the run that holds its end marker.
+- **Result.** The text between `separate` and `end`; for a field that spans
+  paragraphs, the paragraphs joined with `"\n"`. A field with no separator has
+  an empty result.
+- **Spanning fields of any name.** One walk of the `fldChar` begin, separate and
+  end markers across the paragraphs of each story (nested fields included,
+  comments and text boxes too) lists every complex field that spans
+  paragraphs (`IF`, `REF`, `BIBLIOGRAPHY`, `TOC`, `INDEX`, `TOA`, ...). The
+  fields inside one paragraph come from the typed walk; the walk adds only
+  those the typed walk cannot see (inside a field left open over paragraphs).
+  No field is listed twice.
 - **Stories**: body, table cells, headers, footers, footnotes, endnotes,
   comments and text boxes, the stories `update_fields` walks. Order: the
   stories of a part in document order, text boxes after the paragraphs of
   their part, then the other parts, then comments.
-- **Numbering.** `index` counts every field in that order. The update report
-  numbers the fields it evaluates in one walk: for the body (cells included)
-  the two agree, which a test checks. The report leaves out some fields of
-  other stories (a `PAGE` in a comment or text box is not evaluated in
-  context), so there the numbers differ; `index` is the position in the listing.
+- **Numbering.** `index` is the position of the field in this listing, in
+  document order. It is NOT the `field_index` of an update report: the report
+  numbers the fields it evaluates (a table of contents is none of them, and
+  some fields of notes, text boxes and comments are left out), so the two
+  differ, `word/toc.docx` for one. Match by place and instruction.
 - **Readers reused**: the typed paragraph fields the evaluator walks
   (`accepted_toc_runs`, `collect_preorder_fields`), and the generated tables'
-  story inventory with its dynamic spans for the fields that span paragraphs.
+  story inventory with its dynamic spans, read for every field name, for the
+  fields that span paragraphs.
   A positions pass was added that reads each source once, so the listing costs
   a whole-document read, not one per story.
 
 Out of scope: editing or removing a field through a snapshot; a handle that
-survives an edit (a snapshot is stale after one, as `comments` is); fields
-that span paragraphs and are not generated tables (`TOC`, `INDEX`, `TOA`
-only), and any field inside a comment that spans paragraphs.
+survives an edit (a snapshot is stale after one, as `comments` is); the
+cached result of a field that is no longer valid (it is read as stored).
 
 ## Plan
 
 One pull request: the Rust facade, the CLI, Python with its stub and docstrings,
 the scaling classification (a whole-document read), tests: field kinds across
-stories and producers, the numbering against an update report, the anchor
+stories and producers, the multi-paragraph fields of any name and the numbering, the anchor
 against `comment_anchor_text`, one CLI snapshot, one Python test. The skills
 recipe of #910 item 4 is a later text.
 
