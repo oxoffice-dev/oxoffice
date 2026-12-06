@@ -462,10 +462,13 @@ fn render_with_source_ranges(
         absorbed: HashSet::new(),
         move_parts: HashSet::new(),
         move_marks: HashSet::new(),
+        move_held_ends: HashMap::new(),
         going_comments: HashSet::new(),
         going_with_groups: Default::default(),
     };
-    (state.move_parts, state.move_marks) = tree.selected_moves(&state.scope)?;
+    let moves = tree.selected_moves(&state.scope)?;
+    (state.move_parts, state.move_marks, state.move_held_ends) =
+        (moves.parts, moves.marks, moves.held_ends);
     state.going_comments = tree.going_comments(&state, &[]);
     state.retiring_simple_fields = tree.carried_simple_field_retirements(&state)?;
     let mut output = Vec::with_capacity(tree.source.len());

@@ -1796,6 +1796,8 @@ struct TrailingRun<'a, 'l> {
     /// Whether it is the first paragraph of the run, and the only one.
     first: bool,
     single: bool,
+    /// Whether the run holds two moves or more (see [`share_trailing_move`]).
+    several_moves: bool,
     next_takes_mark: bool,
     location: &'l str,
 }

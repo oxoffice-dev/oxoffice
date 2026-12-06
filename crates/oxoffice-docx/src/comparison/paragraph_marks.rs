@@ -377,6 +377,13 @@ pub(super) fn marked_paragraph_properties_xml(
 /// from elsewhere, keeps that move off any other mark (a mark holds one move
 /// marker of a kind): resolving it alone then leaves the last paragraph
 /// empty, as Word leaves a paragraph after a table that ends the body.
+///
+/// When the run holds two moves or more, the last one's marker goes on no
+/// other mark either: every move of the run is named (see [`name_moves`]),
+/// and the range of the last holds the terminator, which goes with it, as
+/// Word reads it (the trailing-moves oracle, v2 and v3). A lone move stays
+/// as it is: named, rejecting it alone leaves Word a revision it cannot
+/// resolve (v3).
 pub(super) fn trailing_paragraph<'a>(
     output: &mut Vec<(EmittedOwner<'a>, String)>,
     run: TrailingRun<'a, '_>,
@@ -421,6 +428,7 @@ pub(super) fn trailing_paragraph<'a>(
     }
     if let Some(id) = run.move_id
         && !trailing.single
+        && !run.several_moves
     {
         let (start, previous_moved) = match &trailing.block {
             Some((block_id, range)) if range.end == output.len() => {

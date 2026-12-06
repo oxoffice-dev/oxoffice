@@ -331,7 +331,8 @@ impl<'a> XmlTree<'a> {
                 && child_element.word
                 && child_element.local == "p"
                 && !state.discarded
-                && self.paragraph_mark_removes(child, state)
+                && (self.paragraph_mark_removes(child, state)
+                    || self.last_mark_goes_with_move(element, child_index, state))
             {
                 let mut paragraphs = vec![child];
                 // A table whose every row is removed is crossed, so the
@@ -373,6 +374,16 @@ impl<'a> XmlTree<'a> {
                                 }),
                                 state,
                             )
+                        {
+                            before_table = true;
+                            break;
+                        }
+                        // The body's last mark going with a move, the chain
+                        // all its paragraphs: as after a table, they go when
+                        // they keep nothing, and the paragraph before them
+                        // ends the body.
+                        if self.last_mark_goes_with_move(element, next_index - 1, state)
+                            && self.chain_within_move(&paragraphs, state)
                         {
                             before_table = true;
                             break;
@@ -456,7 +467,15 @@ impl<'a> XmlTree<'a> {
                     siblings.push(next);
                     next_index += 1;
                     paragraphs.push(next);
-                    if !self.paragraph_mark_removes(next, state) {
+                    // The body's last mark goes on with a move only when
+                    // the chain is that move's own: one another change
+                    // starts (an inserted paragraph, across a table it
+                    // removes too) merges into the last paragraph, which
+                    // keeps its mark, as the side that ended there needs.
+                    if !self.paragraph_mark_removes(next, state)
+                        && !(self.last_mark_goes_with_move(element, next_index - 1, state)
+                            && self.chain_within_move(&paragraphs, state))
+                    {
                         break;
                     }
                 }

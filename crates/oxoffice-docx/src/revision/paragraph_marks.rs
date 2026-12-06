@@ -56,6 +56,59 @@ impl<'a> XmlTree<'a> {
             && matches!(element.local.as_str(), "p" | "tbl" | "sdt")
     }
 
+    /// Whether child `position` of `parent` is the body's last paragraph and
+    /// its mark goes with a move this resolution removes: a range of the
+    /// move holds that mark, and Word removes it with the move's content
+    /// (the trailing-moves oracle, "move to 'Bravo¶'"). When the paragraph
+    /// keeps nothing, it goes, and the paragraph before ends the body: only
+    /// a paragraph (past the tables and controls the resolution removes), as
+    /// after a table or block control that stays Word keeps a paragraph to
+    /// end the body, and the mark stays.
+    pub(super) fn last_mark_goes_with_move(
+        &self,
+        parent: &XmlElement,
+        position: usize,
+        state: &RenderState<'_>,
+    ) -> bool {
+        parent.word
+            && parent.local == "body"
+            && parent.children[position + 1..]
+                .iter()
+                .all(|&next| !self.story_owner(next))
+            && parent.children[..position]
+                .iter()
+                .rev()
+                .find(|&&before| {
+                    self.story_owner(before)
+                        && !(self.elements[before].local == "tbl"
+                            && self.owned_rows_all_remove(before, state)
+                            || self.elements[before].local == "sdt"
+                                && self.control_owners_all_remove(before, state))
+                })
+                .is_some_and(|&before| self.elements[before].local == "p")
+            && state
+                .move_held_ends
+                .get(&parent.children[position])
+                .is_some_and(|(kind, _)| removes_content(state.resolution, *kind))
+    }
+
+    /// Whether every paragraph of `chain` lies, its mark included, in a
+    /// range of the move whose range holds the last one's mark. A chain
+    /// that starts at a mark another change removes (an empty paragraph
+    /// inserted before the moves) merges into the body's last paragraph,
+    /// which keeps its mark: rejecting every change then gives back an
+    /// original that ended with an empty paragraph.
+    pub(super) fn chain_within_move(&self, chain: &[usize], state: &RenderState<'_>) -> bool {
+        let group = chain
+            .last()
+            .and_then(|last| state.move_held_ends.get(last))
+            .map(|(_, group)| *group);
+        group.is_some()
+            && chain.iter().all(|paragraph| {
+                state.move_held_ends.get(paragraph).map(|(_, other)| *other) == group
+            })
+    }
+
     /// Whether the paragraphs from child `position` of `parent` to the end
     /// of the body can go: the owner before them, past the tables and block
     /// controls this resolution removes whole, is a table or control it

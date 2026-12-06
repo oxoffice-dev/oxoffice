@@ -39,17 +39,35 @@ pub(super) fn pair_moves(
     Ok(pairs)
 }
 
+/// The moves in a run of owners one side alone holds at the end of the
+/// body, as [`share_trailing_move`] leaves them.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TrailingMoves {
+    /// Whether one move holds the whole run.
+    pub(super) whole: bool,
+    /// Whether the run holds two moves or more.
+    pub(super) several: bool,
+}
+
 /// Give the moved paragraphs that end a run of owners one side alone holds
 /// at the end of the body (`run`, see [`trailing_paragraphs`]) one move id,
-/// and return whether that block is the whole run. `side` gives the run's
-/// index on that side, and `edited` names the side.
+/// and return the moves the run then holds. `side` gives the run's index on
+/// that side, and `edited` names the side.
 ///
-/// The run's last paragraph keeps its mark as the story terminator, so its
-/// move goes on the mark before it, and a mark holds one move marker of a
-/// kind. Consecutive moved paragraphs there that also follow each other in
-/// order on the other side move as one block, as Word moves a selection of
-/// paragraphs, and the mark before the block carries it. Paragraphs moved
-/// from separate places keep their own moves.
+/// The run's last paragraph keeps its mark as the story terminator. A lone
+/// move there goes on the mark before it, and a mark holds one move marker
+/// of a kind. With two moves or more, each is named and the last one's
+/// range holds that mark (see [`trailing_paragraph`]). Consecutive moved
+/// paragraphs there that also follow each other in order on the other side
+/// move as one block, as Word moves a selection of paragraphs, and the mark
+/// before the block carries a lone one. Paragraphs moved from separate
+/// places keep their own moves.
+///
+/// A moved block control after the run, ending the body, puts its own move
+/// on the mark of the run's last paragraph (see
+/// `final_control_takes_previous_mark`). With two moves or more, that
+/// paragraph's move, named, would hold that mark too: it is written as a
+/// deletion and an insertion instead, as Word reads an unnamed move.
 pub(super) fn share_trailing_move(
     aligned: &[(Option<usize>, Option<usize>)],
     run: Option<(usize, usize)>,
@@ -57,10 +75,53 @@ pub(super) fn share_trailing_move(
     content: &[BodyContent],
     moves: &mut MovePairs,
     edited: bool,
-) -> bool {
+) -> TrailingMoves {
     let Some((first, last)) = run else {
-        return false;
+        return TrailingMoves::default();
     };
+    let moved = share_block(aligned, (first, last), &side, content, moves, edited);
+    if !moved.several {
+        return moved;
+    }
+    let own = if edited {
+        &moves.edited
+    } else {
+        &moves.original
+    };
+    let control = side(aligned[aligned.len() - 1])
+        .filter(|_| aligned.len() == last + 2)
+        .filter(|index| {
+            matches!(&content[*index], BodyContent::ContentControl(control)
+                if matches!(control.content.last(), Some(SdtContent::Paragraph(_))))
+        })
+        .and_then(|index| own[index]);
+    let Some(id) = side(aligned[last])
+        .and_then(|index| own[index])
+        .filter(|id| control.is_some_and(|control| control != *id))
+    else {
+        return moved;
+    };
+    for slot in moves
+        .original
+        .iter_mut()
+        .chain(moves.edited.iter_mut())
+        .filter(|slot| **slot == Some(id))
+    {
+        *slot = None;
+    }
+    share_block(aligned, (first, last), &side, content, moves, edited)
+}
+
+/// Share one move id across the moved block that ends `run`, see
+/// [`share_trailing_move`], and count the run's moves.
+fn share_block(
+    aligned: &[(Option<usize>, Option<usize>)],
+    (first, last): (usize, usize),
+    side: &impl Fn((Option<usize>, Option<usize>)) -> Option<usize>,
+    content: &[BodyContent],
+    moves: &mut MovePairs,
+    edited: bool,
+) -> TrailingMoves {
     let (own, other) = if edited {
         (&mut moves.edited, &mut moves.original)
     } else {
@@ -94,7 +155,15 @@ pub(super) fn share_trailing_move(
             }
         }
     }
-    block.len() == last - first + 1
+    let ids = (first..=last)
+        .filter_map(|position| side(aligned[position]))
+        .filter(|index| matches!(content[*index], BodyContent::Paragraph(_)))
+        .filter_map(|index| own[index])
+        .collect::<std::collections::BTreeSet<_>>();
+    TrailingMoves {
+        whole: block.len() == last - first + 1,
+        several: ids.len() > 1,
+    }
 }
 
 /// Enforce the same whole-owner law on the authored reply-copy producer.
