@@ -809,6 +809,7 @@ fn a_formula_naming_a_sheet_the_workbook_lacks_is_refused_where_it_is_set() {
         ("='[1]Q1 data'!A1", FormulaOptions::default()),
         ("[1]Sheet1!A1+[1]Nope!A1", stored),
         (r"'C:\dir\[Book.xlsx]Sheet1'!A1", stored),
+        (r"'C:\dir\Book.xlsx'!Rate*2", stored),
         (r"='C:\dir\[Book.xlsx]Nope'!A1", FormulaOptions::default()),
     ] {
         sheet
