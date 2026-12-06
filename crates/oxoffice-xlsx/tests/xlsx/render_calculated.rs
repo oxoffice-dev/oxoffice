@@ -1000,3 +1000,34 @@ fn a_main_icon_set_whose_x14_pair_chooses_the_icons_one_by_one_is_said_not_drawn
     );
     assert_eq!(layout.pages[0].elements, drawn(""));
 }
+
+#[test]
+fn a_rule_added_after_a_date_write_still_draws() {
+    // A date write reads the formats of the workbook; the rule's own format
+    // is added after, and must be read too.
+    let mut workbook = tracker();
+    {
+        let mut sheet = workbook.sheet_mut("Sheet1").unwrap();
+        sheet
+            .set_value(
+                "F1",
+                oxoffice_xlsx::CellInput::Date(oxoffice_xlsx::DateValue::DateTime(
+                    oxoffice_numfmt::DateTime {
+                        year: 2026,
+                        month: 1,
+                        day: 5,
+                        hour: 1,
+                        minute: 0,
+                        second: 0,
+                        millisecond: 0,
+                    },
+                )),
+            )
+            .unwrap();
+        sheet
+            .add_conditional_format("A1:A4", expression("$A1=\"Done\""), green())
+            .unwrap();
+    }
+    let layout = workbook.render_layout(&[], &options()).unwrap();
+    assert_eq!(filled_rows(&layout, "00B050"), [1, 3]);
+}

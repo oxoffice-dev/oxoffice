@@ -136,7 +136,7 @@ pub(crate) fn edit_sheet(
         .expect("a position just found");
     let mut detail = edit(&mut sheet, format.summary_below, format.summary_right)?;
     detail["sheet"] = json!(position + 1);
-    output.save(&workbook, "layout", detail)
+    output.save(&mut workbook, "layout", detail)
 }
 
 /// The letters of a 0-based column.

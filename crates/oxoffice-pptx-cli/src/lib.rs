@@ -42,6 +42,9 @@ enum FontCommand {
         /// Explicitly authorize embedding under the identified license
         #[arg(long, required = true)]
         license_authorized: bool,
+        /// A separate licence allows embedding a face whose own fsType forbids it (Restricted License, or bitmap embedding only)
+        #[arg(long)]
+        license_overrides_font_restriction: bool,
         #[arg(long)]
         license_identity: String,
         #[arg(long, short = 'o')]
@@ -710,6 +713,7 @@ pub fn run(cli: Cli) {
                 font,
                 kind,
                 license_authorized,
+                license_overrides_font_restriction,
                 license_identity,
                 output,
                 json,
@@ -720,6 +724,7 @@ pub fn run(cli: Cli) {
                     font: &font,
                     kind: &kind,
                     license_authorized,
+                    license_overrides_font_restriction,
                     license_identity: &license_identity,
                     output: &output,
                     json,

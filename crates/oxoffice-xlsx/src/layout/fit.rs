@@ -343,3 +343,134 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "render")]
+impl WorksheetMut<'_> {
+    /// Widens the column of each of `cells`, which just took a date, so that
+    /// the date shows: Excel does it when a date is typed, and a file cannot
+    /// say it, so a date in a column of the default width would show `#####`.
+    ///
+    /// A column with an explicit width (`customWidth` without `bestFit`) is
+    /// never touched; one that fits is left as it is; one widened here or by
+    /// `autofit_columns` (`bestFit`) widens again when a later date needs
+    /// more. The width comes from the displayed text alone, by a static table
+    /// of advances (see [`text_characters`]), never from a font: the same
+    /// width on every machine and in every build, and a write that cannot
+    /// fail for want of fonts. The cost is constant for each cell, and the
+    /// column is patched once for all the dates it received.
+    pub(crate) fn widen_for_dates(&mut self, cells: &[crate::CellRef]) -> Result<()> {
+        use oxoffice_xlsx_oxml::worksheet::patch_columns;
+
+        use crate::grid::default_column_width;
+
+        if cells.is_empty() {
+            return Ok(());
+        }
+        let normal = self.read().workbook.style_table()?.get(0).style.font.size;
+        let normal = normal.filter(|size| *size > 0.0).unwrap_or(11.0);
+        let mut needs: std::collections::BTreeMap<u32, f64> = std::collections::BTreeMap::new();
+        for at in cells {
+            let Some(cell) = self.read().render_cell_at(*at)? else {
+                continue;
+            };
+            let font = &cell.style.font;
+            let scale = font.size.filter(|size| *size > 0.0).unwrap_or(normal) / normal
+                * if font.bold { 1.1 } else { 1.0 };
+            let need = text_characters(&cell.text) * scale;
+            let entry = needs.entry(at.column).or_insert(0.0);
+            *entry = entry.max(need);
+        }
+        for (column, need) in needs {
+            if need <= 0.0 {
+                continue;
+            }
+            let current = self.child("cols")?;
+            let mut stored_now = None;
+            if let Some(cols) = &current {
+                for col in cols.elements_named("col") {
+                    let covers = match (col.tag.u32("min"), col.tag.u32("max")) {
+                        (Some(min), Some(max)) => min - 1 <= column && column < max,
+                        _ => false,
+                    };
+                    if !covers {
+                        continue;
+                    }
+                    let custom = col.tag.bool("customWidth").unwrap_or(false);
+                    if custom && !col.tag.bool("bestFit").unwrap_or(false) {
+                        stored_now = Some(f64::INFINITY);
+                    } else if custom {
+                        stored_now = col.tag.f64("width");
+                    }
+                }
+            }
+            if stored_now == Some(f64::INFINITY) {
+                continue;
+            }
+            let stored = (((need + CELL_PADDING) * 256.0).ceil() / 256.0).min(MAX_STORED_WIDTH);
+            let default_width = default_column_width(
+                self.format_element()?.as_ref(),
+                self.workbook.digit_pixels(),
+            );
+            if stored <= stored_now.unwrap_or(default_width) {
+                continue;
+            }
+            let prefix = self.prefix()?;
+            let write = |tag: &mut oxoffice_xlsx_oxml::Tag| {
+                tag.set_f64("width", Some(stored));
+                tag.set("customWidth", Some("1"));
+                tag.set("bestFit", Some("1"));
+            };
+            let after = patch_columns(
+                current.clone(),
+                &prefix,
+                column,
+                column,
+                default_width,
+                &mut |tag| write(tag),
+                &mut |tag| {
+                    write(tag);
+                    true
+                },
+            );
+            self.stage_child("cols", &current, after);
+        }
+        Ok(())
+    }
+}
+
+/// Excel's padding of a column (5 px of a 7 px digit) and a flat margin of
+/// half a digit: a column a little too wide is harmless, `#####` is the trap.
+#[cfg(feature = "render")]
+const CELL_PADDING: f64 = 5.0 / 7.0 + 0.5;
+
+/// The width of `text` in the column unit (a 7 px digit of the default font at
+/// 11 pt), from a static table taken from Carlito, the metric twin of Calibri,
+/// rounded up: a digit is 7.43 px, so 1.07 units, not 1. Other fonts are not
+/// measured: a table for a font family would need the font, so a default font
+/// wider than Calibri can still show `#####` (the limit, see the spec); the
+/// font size scales the width. A date shows digits, separators and month or
+/// day names, which this covers.
+#[cfg(feature = "render")]
+fn text_characters(text: &str) -> f64 {
+    text.chars()
+        .map(|c| match c {
+            '0'..='9' => 1.07,
+            '/' => 0.85,
+            '-' => 0.7,
+            ' ' => 0.5,
+            '.' | ',' | ':' | ';' | '\'' | '(' | ')' => 0.6,
+            'M' | 'W' | 'm' | 'w' => 1.9,
+            'A'..='Z' => 1.35,
+            'a'..='z' => 1.05,
+            _ => 1.9,
+        })
+        .sum()
+}
+
+#[cfg(not(feature = "render"))]
+impl WorksheetMut<'_> {
+    /// Without the render feature there is no measure: a date widens nothing.
+    pub(crate) fn widen_for_dates(&mut self, _cells: &[crate::CellRef]) -> Result<()> {
+        Ok(())
+    }
+}

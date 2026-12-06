@@ -3887,6 +3887,7 @@ pub struct FontEmbedOptions<'a> {
     pub font: &'a Path,
     pub kind: &'a str,
     pub license_authorized: bool,
+    pub license_overrides_font_restriction: bool,
     pub license_identity: &'a str,
     pub font_key: Option<&'a str>,
     pub subsetted: bool,
@@ -3949,6 +3950,10 @@ fn read_font_file(path: &Path) -> Result<Vec<u8>> {
         bytes.extend_from_slice(&chunk[..count]);
     }
 }
+/// The licence the options state.
+fn license(options: &FontEmbedOptions<'_>) -> oxoffice_docx::FontEmbeddingLicense {
+    oxoffice_docx::FontEmbeddingLicense::new(options.license_authorized, options.license_identity)
+}
 pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
     ensure_output_paths_allowed(&[options.output.to_path_buf()], file, true)?;
     ensure_output_paths_allowed(&[options.output.to_path_buf()], options.font, true)?;
@@ -3970,14 +3975,17 @@ pub fn font_embed(file: &Path, options: &FontEmbedOptions<'_>) -> Result<()> {
         data,
         font_key: key,
         subsetted: options.subsetted,
-        license: oxoffice_docx::FontEmbeddingLicense::new(
-            options.license_authorized,
-            options.license_identity,
-        ),
+        license: license(options),
     };
-    match options.record {
-        FontRecordRef::Name(name) => document.embed_font(name, face)?,
-        FontRecordRef::Index(index) => document.embed_font_at(index, face)?,
+    match (options.record, options.license_overrides_font_restriction) {
+        (FontRecordRef::Name(name), false) => document.embed_font(name, face)?,
+        (FontRecordRef::Name(name), true) => {
+            document.embed_font_overriding_restriction(name, face)?
+        }
+        (FontRecordRef::Index(index), false) => document.embed_font_at(index, face)?,
+        (FontRecordRef::Index(index), true) => {
+            document.embed_font_at_overriding_restriction(index, face)?
+        }
     }
     let bytes = output_bytes(&mut document, Some(options.output))?;
     stage_and_publish(&[(options.output.to_path_buf(), bytes)], false)?;

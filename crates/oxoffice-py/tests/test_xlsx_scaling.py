@@ -6,6 +6,7 @@ assertions, 2026-11-28).
 
 The workbooks are written here: a tall sheet (N rows: a number, an array formula over its own cell, a number in one of
 N cell styles, each following its own named style) and a wide one (one row of W numbers)."""
+import datetime
 import io
 import time
 import zipfile
@@ -119,6 +120,11 @@ TIMED = {
     "Worksheet.cell x N": (lambda book: [book.ws.cell((row, 1)) for row in range(N)], False),
     "Worksheet.cells, one wide row": (lambda book: book.ws.cells(book.used), True),
     "Worksheet.set_value x N": (lambda book: [book.ws.set_value((row, 3), row) for row in range(N)], False),
+    # A date widens a column of default width by the autofit's measure of that one cell: no column rescan.
+    "Worksheet.set_value date x N": (
+        lambda book: [book.ws.set_value((row, 6), datetime.datetime(2026, 1, 5, 10, 30)) for row in range(N)],
+        False,
+    ),
     # Each write replaces a dynamic array formula: the array lookup follows, it is not rebuilt.
     "Worksheet.set_formula spill x N": (
         lambda book: [book.ws.set_formula((row, 5), "1", spill=True) for row in range(N)],
@@ -140,6 +146,7 @@ QUICK = {
     "Worksheet.cell x N",
     "Worksheet.cells, one wide row",
     "Worksheet.set_value x N",
+    "Worksheet.set_value date x N",
 }
 
 

@@ -1067,7 +1067,10 @@ impl Workbook {
         {
             return Ok(found as u32);
         }
-        Ok(styles.push(StyleList::Dxfs, dxf) as u32)
+        let added = styles.push(StyleList::Dxfs, dxf) as u32;
+        // The formats resolved before this one do not hold its dxf.
+        self.read.styles = Default::default();
+        Ok(added)
     }
 }
 

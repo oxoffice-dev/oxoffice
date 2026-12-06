@@ -31,7 +31,7 @@ Write values, dates and formulas, styles and number formats, a CSV::
 An edit calculates the formulas it changes and the formulas that read them
 (`wb.calculation = "manual"` keeps them for `wb.recalculate()`); a formula the
 evaluator does not compute yet keeps its old value and Excel calculates it on
-open::
+open; the save raises an ``XlsxWarning`` that names the first of them::
 
     ws.set_value("B2", 4)                            # D2 now holds B2 * C2
     result = wb.recalculate()                        # also the volatile formulas
@@ -73,6 +73,21 @@ class XmlError(XlsxError, ValueError):
 
     Also a ``ValueError``: a value holding a character XML 1.0 cannot carry is
     refused with this error.
+    """
+
+
+class XlsxWarning(UserWarning):
+    """A warning of ``oxoffice.xlsx``: something an edit or a save did that the caller may not have meant.
+
+    A ``UserWarning``, so ``warnings.filterwarnings("ignore", category=XlsxWarning)`` silences it and
+    ``"error"`` turns it into an exception. Raised for formulas that keep an old cached value at a save, a ``str``
+    that starts with ``=`` and reads as a formula (stored as text), a ``spill=True`` formula that is stored on its
+    cell alone, comment threads that only one of Excel and Google Sheets shows well (a save), and column widths
+    that are an estimate.
+
+    The warning is raised after the edit or the save: what it tells is known only once the edit is made, so the
+    edit is already applied when it fires, also under ``"error"``, which raises the exception on the line after
+    the work is done.
     """
 
 
@@ -214,6 +229,7 @@ __all__ = [
     "Workbook",
     "Worksheet",
     "XlsxError",
+    "XlsxWarning",
     "XmlError",
     "diff",
 ]

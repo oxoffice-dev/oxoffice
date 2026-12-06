@@ -1830,9 +1830,13 @@ _FontInput = bytes | str | _os.PathLike[str] | _BinaryIO
 
 @_final
 class FontEmbeddingLicense:
-    """Caller authorization is required independently of the font's own fsType bits."""
+    """Caller authorization is required, and the font's own ``fsType`` is read too: a face whose licence forbids
+    embedding (Restricted License, or bitmap embedding only) is refused unless ``overrides_font_restriction`` is true.
+    """
 
-    def __new__(cls, *, authorized: bool, identity: str) -> FontEmbeddingLicense: ...
+    def __new__(
+        cls, *, authorized: bool, identity: str, overrides_font_restriction: bool = False
+    ) -> FontEmbeddingLicense: ...
     @property
     def authorized(self) -> bool:
         """Whether the caller states that embedding the font is authorized. ``Document.embed_font`` raises ``ValueError``
@@ -1842,6 +1846,11 @@ class FontEmbeddingLicense:
     def identity(self) -> str:
         """Free text naming the licence or the grant the caller relies on. ``Document.embed_font`` raises ``ValueError``
         when it is empty.
+        """
+    @property
+    def overrides_font_restriction(self) -> bool:
+        """Whether the caller states that a separate licence allows embedding a face whose own ``fsType`` forbids it
+        (Restricted License, or bitmap embedding only), which ``embed_font`` refuses otherwise.
         """
 
 @_final
@@ -2136,7 +2145,10 @@ class Document:
         """Embed the TrueType or OpenType face ``font`` (a path, bytes or a binary file) in the font record called
         ``name``, creating the record when there is none, as the face ``kind`` (``"regular"``, ``"bold"``,
         ``"italic"`` or ``"bold_italic"``). ``license`` is required, with ``authorized=True`` and a non-empty identity
-        (``ValueError`` otherwise); a face of the same kind is replaced, and an unsupported font raises ``DocxError``.
+        (``ValueError`` otherwise); a face whose own licence forbids embedding (the ``fsType`` of its ``OS/2`` table is
+        Restricted License or bitmap embedding only, as Word reads it) raises ``DocxError`` unless the licence has
+        ``overrides_font_restriction=True``, for a caller who holds a separate licence. A face of the same kind is
+        replaced, and an unsupported font raises ``DocxError``.
         ``font_key`` is the GUID the face is stored under, derived from the font data when omitted; one that is not a
         16-byte GUID raises ``DocxError``. ``subsetted`` only writes the flag that says the font is a subset: the
         whole font is stored. Every handle stays valid.

@@ -91,7 +91,7 @@ pub(crate) fn run(args: SortArgs) -> Result<()> {
         .expect("a position just found");
     let done = sheet.sort(target, &spec)?;
     output.save(
-        &workbook,
+        &mut workbook,
         "sort",
         json!({"sheet": position + 1, "moved": done.moved, "rows": done.rows}),
     )

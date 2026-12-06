@@ -696,3 +696,25 @@ fn googles_threads_follow_their_cells_and_keep_the_ids_google_knows_them_by() {
         assert!(comments.contains(&format!("ID#{id}\n")), "{id}");
     }
 }
+
+#[test]
+fn the_threads_a_repair_would_change_are_counted_without_changing_anything() {
+    let mut damaged = threaded(|name, text| {
+        if name.starts_with("xl/comments") {
+            return text;
+        }
+        let start = text.find("<threadedComment ").unwrap();
+        let end = text.find("</threadedComment>").unwrap() + "</threadedComment>".len();
+        text.replace(&text[start..end], "")
+    });
+    let before = damaged.to_bytes().unwrap();
+    assert_eq!(damaged.threads_needing_repair().unwrap(), 1);
+    assert_eq!(
+        damaged.to_bytes().unwrap(),
+        before,
+        "a count changes nothing"
+    );
+    assert_eq!(damaged.repair_threads().unwrap(), 1);
+    assert_eq!(damaged.threads_needing_repair().unwrap(), 0);
+    assert_eq!(Workbook::new().threads_needing_repair().unwrap(), 0);
+}

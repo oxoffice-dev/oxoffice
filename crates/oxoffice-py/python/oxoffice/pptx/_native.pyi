@@ -517,15 +517,24 @@ _FontInput = bytes | str | _os.PathLike[str] | _BinaryIO
 
 @_final
 class FontEmbeddingLicense:
-    """Caller authorization is required independently of the font's own fsType bits."""
+    """Caller authorization is required, and the font's own ``fsType`` is read too: a face whose licence forbids
+    embedding (Restricted License, or bitmap embedding only) is refused unless ``overrides_font_restriction`` is true.
+    """
 
-    def __new__(cls, *, authorized: bool, identity: str) -> FontEmbeddingLicense: ...
+    def __new__(
+        cls, *, authorized: bool, identity: str, overrides_font_restriction: bool = False
+    ) -> FontEmbeddingLicense: ...
     @property
     def authorized(self) -> bool:
         """Whether the caller states they may embed the font. ``False`` makes ``embed_font`` raise."""
     @property
     def identity(self) -> str:
         """The name of the license the caller embeds the font under; it must not be empty, else ``embed_font`` raises."""
+    @property
+    def overrides_font_restriction(self) -> bool:
+        """Whether the caller states that a separate licence allows embedding a face whose own ``fsType`` forbids it
+        (Restricted License, or bitmap embedding only), which ``embed_font`` refuses otherwise.
+        """
 
 @_final
 class EmbeddedFont:
@@ -620,7 +629,9 @@ class Presentation:
         ``EmbeddedFont``), a single TrueType or OpenType face (an unreadable one, or one over 64 MiB, raises).
         ``kind`` is ``"regular"``, ``"bold"``, ``"italic"`` or ``"bold_italic"``; the face of that kind is replaced.
         ``license`` is required and must be authorized with a non-empty identity, else ``ValueError``: embedding is
-        never silent.
+        never silent. A face whose own licence forbids embedding (the ``fsType`` of its ``OS/2`` table is Restricted
+        License or bitmap embedding only, as PowerPoint reads it) raises ``PptxError`` unless the licence has
+        ``overrides_font_restriction=True``, for a caller who holds a separate licence.
         """
     def remove_font(self, name: str) -> EmbeddedTypeface | None:
         """Removes the typeface ``name`` with all its faces and returns it as an ``EmbeddedTypeface``, or ``None`` when

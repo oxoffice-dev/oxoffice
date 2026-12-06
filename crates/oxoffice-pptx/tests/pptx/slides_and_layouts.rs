@@ -2166,3 +2166,66 @@ fn a_footer_that_links_is_copied_with_its_link() {
         }
     }
 }
+
+#[test]
+fn an_edit_of_a_layout_or_a_theme_alone_drops_the_title_lists_that_name_them() {
+    type Edit = fn(&mut Presentation);
+    let edits: [(&str, Edit); 2] = [
+        ("layout", |prs| {
+            prs.set_layout_name(0, Some("Renamed")).unwrap()
+        }),
+        ("theme", |prs| {
+            prs.set_theme_name(0, "Renamed theme").unwrap()
+        }),
+    ];
+    for (name, edit) in edits {
+        let mut prs = corpus_deck("powerpoint/deck.pptx");
+        let app = saved_part_text(&reopen(&prs), "/docProps/app.xml").unwrap();
+        assert!(
+            app.contains("<TitlesOfParts>"),
+            "{name}: the fixture has its lists"
+        );
+        edit(&mut prs);
+        let app = saved_part_text(&reopen(&prs), "/docProps/app.xml").unwrap();
+        assert!(
+            !app.contains("TitlesOfParts") && !app.contains("HeadingPairs"),
+            "{name}: {app}"
+        );
+        // Nothing about the slides changed: their counts stay.
+        assert!(app.contains("<Slides>4</Slides>"), "{name}: {app}");
+    }
+}
+
+#[test]
+fn an_app_xml_with_a_count_the_patch_cannot_edit_keeps_its_counts_but_loses_the_stale_lists() {
+    let mut package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(
+        corpus_deck("powerpoint/deck.pptx").to_bytes().unwrap(),
+    ))
+    .unwrap();
+    let app = String::from_utf8(package.get_part("/docProps/app.xml").unwrap().to_vec()).unwrap();
+    // A `Slides` count in a foreign namespace: the patch cannot edit it.
+    package.set_part(
+        "/docProps/app.xml",
+        app.replace(
+            "<Slides>4</Slides>",
+            "<x:Slides xmlns:x=\"urn:other\">4</x:Slides>",
+        )
+        .into_bytes(),
+    );
+    let mut bytes = Vec::new();
+    package
+        .write_to(&mut std::io::Cursor::new(&mut bytes))
+        .unwrap();
+    let mut prs = Presentation::from_bytes(&bytes).unwrap();
+    let layout = layout_named(&prs, "Title Only");
+    prs.add_slide(layout).unwrap();
+    let app = saved_part_text(&reopen(&prs), "/docProps/app.xml").unwrap();
+    assert!(
+        !app.contains("TitlesOfParts") && !app.contains("HeadingPairs"),
+        "{app}"
+    );
+    assert!(
+        app.contains("<x:Slides xmlns:x=\"urn:other\">4</x:Slides>"),
+        "the count stays as it was: {app}"
+    );
+}
