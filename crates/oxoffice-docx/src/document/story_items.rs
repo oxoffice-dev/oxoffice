@@ -223,9 +223,18 @@ impl Document {
     }
 
     fn collect_story_item_snapshots(&self, standalone: bool) -> Result<Vec<StoryItemSnapshot>> {
+        self.collect_story_item_snapshots_from(&self.story_sources()?, standalone)
+    }
+
+    /// The snapshots of the items of `sources` only.
+    pub(super) fn collect_story_item_snapshots_from(
+        &self,
+        sources: &[StorySource<'_>],
+        standalone: bool,
+    ) -> Result<Vec<StoryItemSnapshot>> {
         let mut snapshots = Vec::new();
         let mut seen = HashSet::new();
-        for source in self.story_sources()? {
+        for source in sources {
             let owners = scan_story_owners(source.xml.as_ref(), source.root_kind)?;
             let owner_scopes = story_namespace_scopes_at(
                 source.xml.as_ref(),

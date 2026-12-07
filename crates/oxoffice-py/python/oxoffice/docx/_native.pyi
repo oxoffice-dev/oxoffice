@@ -2377,7 +2377,9 @@ class Document:
     def text_report(self) -> TextReport:
         """The body text of ``text`` followed by the other stories, each under a ``--- kind (part name) ---`` line, as a
         ``TextReport`` (``text``, ``scope``, ``revision_view`` always ``"accepted"``, ``diagnostics``). When a story
-        part cannot be read, ``scope`` is ``"main"``, only the body is returned and ``diagnostics`` names the reason.
+        part cannot be read, it is left out and ``diagnostics`` names it, the other stories are kept and ``scope`` is
+        ``"partial"``; when the other stories cannot be read at all, ``scope`` is ``"main"`` and only the body is
+        returned.
         """
     def select_text(self, *, body_range: tuple[int, int] | None = None, section: str | None = None, grep: str | None = None, ignore_case: bool = False, context: int = 0) -> TextSelection:
         """The lines of a part of the body, by body index (``oxoffice docx text --range --section --grep --context``):
@@ -5200,8 +5202,10 @@ class TextReport:
     def text(self) -> str:
         """The text of the document as ``oxoffice docx text`` prints it."""
     @property
-    def scope(self) -> _Literal["main", "all-supported-stories"]:
-        """Which stories the text covers, for example ``"all-supported-stories"``."""
+    def scope(self) -> _Literal["main", "partial", "all-supported-stories"]:
+        """Which stories the text covers: ``"all-supported-stories"``, ``"partial"`` when a story part was left out (see
+        ``diagnostics``), or ``"main"`` when the other stories cannot be read at all.
+        """
     @property
     def revision_view(self) -> _Literal["accepted"]:
         """The revision view the text is in, always ``"accepted"``: tracked insertions in, deletions out."""

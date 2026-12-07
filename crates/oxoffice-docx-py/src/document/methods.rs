@@ -482,7 +482,9 @@ impl PyDocument {
     }
     /// The body text of ``text`` followed by the other stories, each under a ``--- kind (part name) ---`` line, as a
     /// ``TextReport`` (``text``, ``scope``, ``revision_view`` always ``"accepted"``, ``diagnostics``). When a story
-    /// part cannot be read, ``scope`` is ``"main"``, only the body is returned and ``diagnostics`` names the reason.
+    /// part cannot be read, it is left out and ``diagnostics`` names it, the other stories are kept and ``scope`` is
+    /// ``"partial"``; when the other stories cannot be read at all, ``scope`` is ``"main"`` and only the body is
+    /// returned.
     fn text_report(&self, py: Python<'_>) -> PyTextReport {
         py.detach(|| self.inner.text_report()).into()
     }

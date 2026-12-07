@@ -562,17 +562,18 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
                 "stories": [],
             }));
         }
-        let stories = readable_stories(&doc);
-        // Without the other stories the record covers the main story only.
-        let scope = if stories.is_some() {
-            "all-supported-stories"
-        } else {
-            "main"
+        let (stories, left_out) = readable_stories(&doc);
+        // Without the other stories the record covers the main story only; a
+        // story part that does not read is named, the others are kept.
+        let scope = match (&stories, left_out) {
+            (None, _) => "main",
+            (Some(_), true) => "partial",
+            (Some(_), false) => "all-supported-stories",
         };
         // The direct style of each paragraph of the other stories. Styles
         // that cannot be read leave the text as it is, with a warning.
-        let styles = match stories.as_ref().map(|_| doc.story_paragraphs()) {
-            Some(Ok(paragraphs)) => paragraphs
+        let styles = match stories.as_ref().map(|_| doc.story_paragraphs_leaving_out()) {
+            Some(Ok((paragraphs, _))) => paragraphs
                 .into_iter()
                 .map(|paragraph| (paragraph.location, paragraph.style))
                 .collect::<HashMap<_, _>>(),
@@ -690,10 +691,13 @@ struct StoryText {
 /// relationship to a missing part, does not cost the body. The view prints
 /// one warning on stderr, naming the part when it can, and lists no other
 /// story. `validate` reports the same part as an error.
-fn readable_stories(doc: &Document) -> Option<Vec<StoryText>> {
-    match doc.other_story_texts() {
-        Ok(stories) => Some(
-            stories
+fn readable_stories(doc: &Document) -> (Option<Vec<StoryText>>, bool) {
+    match doc.other_story_texts_leaving_out() {
+        Ok((stories, left_out)) => {
+            for reason in &left_out {
+                eprintln!("Warning: story left out: {reason}");
+            }
+            let stories = stories
                 .into_iter()
                 .map(|story| StoryText {
                     story: story.story,
@@ -709,11 +713,12 @@ fn readable_stories(doc: &Document) -> Option<Vec<StoryText>> {
                         })
                         .collect(),
                 })
-                .collect(),
-        ),
+                .collect();
+            (Some(stories), !left_out.is_empty())
+        }
         Err(reason) => {
             eprintln!("Warning: other stories left out: {reason}");
-            None
+            (None, false)
         }
     }
 }
@@ -1415,7 +1420,7 @@ pub fn convert(
         }
         "html" => {
             let (mut html, diagnostics) = doc.to_html_with_diagnostics();
-            if let Some(stories) = readable_stories(&doc) {
+            if let Some(stories) = readable_stories(&doc).0 {
                 push_html_stories(&mut html, &stories);
             }
             written.push(written_json(&output_path, None, html.len()));
@@ -1427,7 +1432,7 @@ pub fn convert(
         }
         "md" | "markdown" => {
             let (mut md, diagnostics) = doc.to_markdown_with_diagnostics();
-            if let Some(stories) = readable_stories(&doc) {
+            if let Some(stories) = readable_stories(&doc).0 {
                 push_markdown_stories(&mut md, &stories);
             }
             written.push(written_json(&output_path, None, md.len()));

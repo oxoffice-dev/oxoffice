@@ -277,7 +277,10 @@ enum Command {
     /// deletion removes prints no line. A table row is one line. After the
     /// body, each other story (text boxes, headers, footers, footnotes,
     /// endnotes, comments) follows under a line such as
-    /// `--- header (/word/header1.xml) ---`; a Word text box prints once.
+    /// `--- header (/word/header1.xml) ---`; a Word text box prints once. A
+    /// story part that does not read is left out and named on stderr
+    /// ("Warning: story left out: part ..."), the other stories are printed,
+    /// and the --json scope is "partial".
     ///
     /// Python: `Document.paragraphs`, `Document.story_paragraphs`, `Document.select_text`,
     /// `Document.text_report`, `Document.outline`.

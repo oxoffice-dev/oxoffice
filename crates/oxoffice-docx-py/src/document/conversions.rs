@@ -257,7 +257,8 @@ impl PyTextReport {
     fn text(&self) -> &str {
         &self.text
     }
-    /// Which stories the text covers, for example ``"all-supported-stories"``.
+    /// Which stories the text covers: ``"all-supported-stories"``, ``"partial"`` when a story part was left out (see
+    /// ``diagnostics``), or ``"main"`` when the other stories cannot be read at all.
     #[getter]
     fn scope(&self) -> &str {
         &self.scope
