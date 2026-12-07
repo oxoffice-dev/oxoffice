@@ -179,7 +179,7 @@ impl Document {
             || ReplacePattern::literal(placeholder, replacement),
             |document| {
                 document.edit_story_paragraph(location, |paragraph| {
-                    let found = oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+                    let found = super::replace::scoped_paragraph_replacement(
                         paragraph.inner,
                         placeholder,
                         replacement,
@@ -298,11 +298,11 @@ impl Document {
             || ReplacePattern::literal(placeholder, replacement),
             |document| {
                 document.cell_paragraphs_redlined(before, paragraphs, |paragraph| {
-                    Ok(oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+                    super::replace::scoped_paragraph_replacement(
                         paragraph,
                         placeholder,
                         replacement,
-                    )?)
+                    )
                 })
             },
         )

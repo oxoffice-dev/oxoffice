@@ -570,7 +570,7 @@ impl Document {
             }
             let before = current.as_ref().clone();
             let mut edited = before.clone();
-            let found = oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+            let found = super::replace::scoped_paragraph_replacement(
                 &mut edited,
                 placeholder,
                 replacement,
@@ -627,12 +627,12 @@ impl Document {
         let scope = story_namespace_scope_at(&source.xml, span.start)?;
         let literal_input = Cell::new(false);
         let mut operation = oxoffice_docx_oxml::document::ScopedWordOperation::new(&source.xml);
-        let (raw, count) = operation.replace_block_with_literal_input(
+        let (raw, count) = super::replace::scoped_block_replacement(
+            &mut operation,
             span.clone(),
             &scope,
             None,
-            placeholder,
-            replacement,
+            (placeholder, replacement),
             &literal_input,
         )?;
         if let Some(expected) = expected

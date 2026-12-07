@@ -81,23 +81,77 @@ fn straddle_refusal(pair: Option<usize>, found: &[String]) -> Error {
     ))
 }
 
+/// Run `replace` and refuse, with an error naming the match and the
+/// boundary, when it skipped a match that straddles a boundary it cannot
+/// edit across; `pair` names the pair of a batch. Every replacement, the
+/// document-wide ones and the scoped ones, refuses through it, and its caller
+/// discards what `replace` wrote.
+fn straddles_refused<T, E>(
+    pair: Option<usize>,
+    replace: impl FnOnce() -> std::result::Result<T, E>,
+) -> Result<T>
+where
+    Error: From<E>,
+{
+    let (result, found) = oxoffice_docx_oxml::placeholder::collect_straddling_matches(replace);
+    let value = result?;
+    if found.is_empty() {
+        Ok(value)
+    } else {
+        Err(straddle_refusal(pair, &found))
+    }
+}
+
+/// The matching step of a scoped replacement in one paragraph, `paragraph`
+/// being a copy its caller writes back only on success: a match across the
+/// edge of a content control, a tracked insertion, a smart tag, a custom XML
+/// element or a field is refused as the document-wide replacements refuse it.
+pub(super) fn scoped_paragraph_replacement(
+    paragraph: &mut oxoffice_docx_oxml::text::CT_P,
+    placeholder: &str,
+    replacement: &str,
+) -> Result<usize> {
+    straddles_refused(None, || {
+        oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+            paragraph,
+            placeholder,
+            replacement,
+        )
+    })
+}
+
+/// The matching step of a scoped replacement in the block `span` of the
+/// source `operation` reads, as [`scoped_paragraph_replacement`] refuses a
+/// match: the raw block it writes and the count.
+pub(super) fn scoped_block_replacement(
+    operation: &mut oxoffice_docx_oxml::document::ScopedWordOperation,
+    span: std::ops::Range<usize>,
+    scope: &std::collections::BTreeMap<String, String>,
+    paragraph: Option<usize>,
+    (placeholder, replacement): (&str, &str),
+    literal_input: &Cell<bool>,
+) -> Result<(Vec<u8>, usize)> {
+    straddles_refused(None, || {
+        operation.replace_block_with_literal_input(
+            span,
+            scope,
+            paragraph,
+            placeholder,
+            replacement,
+            literal_input,
+        )
+    })
+}
+
 impl Document {
-    /// Run `replace` on this document, and refuse, with an error naming the
-    /// match and the boundary, when it skipped a match that straddles a
-    /// boundary it cannot edit across. The caller discards the document.
+    /// Run `replace` on this document, refusing a straddling match as
+    /// [`straddles_refused`] does. The caller discards the document.
     fn refusing_straddles<T>(
         &mut self,
         pair: Option<usize>,
         replace: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
-        let (result, found) =
-            oxoffice_docx_oxml::placeholder::collect_straddling_matches(|| replace(self));
-        let value = result?;
-        if found.is_empty() {
-            Ok(value)
-        } else {
-            Err(straddle_refusal(pair, &found))
-        }
+        straddles_refused(pair, || replace(self))
     }
 }
 
@@ -182,8 +236,12 @@ impl Document {
     }
 
     /// Replace literal text only within one checked paragraph, table or block control.
-    /// Matching retains run formatting and never crosses paragraph or wrapper boundaries.
+    /// Matching retains run formatting and never crosses a paragraph boundary.
     /// Count mismatch and preparation failures leave the complete document unchanged.
+    /// A match that straddles the edge of a content control, a tracked
+    /// insertion, a smart tag, a custom XML element or a field cannot be
+    /// edited across: it is refused with an error naming the match and the
+    /// boundary, and the document is left unchanged.
     pub fn try_replace_text_at(
         &mut self,
         location: &ContentLocation,
@@ -204,7 +262,10 @@ impl Document {
 
     /// Replace text in exactly one physical body table cell or one of its paragraphs.
     /// Whole-cell scope includes supported nested tables and controls. The
-    /// row and cell count as [`crate::TableRef::cell`] does.
+    /// row and cell count as [`crate::TableRef::cell`] does. A match across
+    /// the edge of a content control, a tracked insertion, a smart tag, a
+    /// custom XML element or a field is refused as
+    /// [`Self::try_replace_text_at`] refuses it.
     #[doc(hidden)]
     pub fn try_replace_text_in_cell(
         &mut self,
@@ -719,15 +780,14 @@ impl Document {
         let mut xml = source.xml.into_owned();
         let scope = story_namespace_scope_at(&xml, span.start)?;
         let mut operation = oxoffice_docx_oxml::document::ScopedWordOperation::new(&xml);
-        let selected = operation.replace_block_with_literal_input(
+        let (raw, count) = scoped_block_replacement(
+            &mut operation,
             span.clone(),
             &scope,
             paragraph,
-            placeholder,
-            replacement,
+            (placeholder, replacement),
             literal_input,
-        );
-        let (raw, count) = selected?;
+        )?;
         let mut raw = without_inherited_root_declarations(&xml[span.clone()], raw, &scope);
         if let Some(expected) = expected
             && count != expected

@@ -1235,7 +1235,9 @@ impl PyParagraph {
 
     /// Replace literal text within this paragraph, retaining run formatting. Returns the number of replacements.
     ///
-    /// When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
+    /// When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes. A
+    /// match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field
+    /// cannot be edited across: it raises ``DocxError`` naming the match and the boundary, and nothing changes.
     #[pyo3(signature = (old, new, *, expect = None))]
     fn replace_text(
         &self,

@@ -1638,6 +1638,34 @@ fn replace_text_refuses_a_match_across_the_edge_of_a_content_control() {
 }
 
 #[test]
+fn a_scoped_replacement_refuses_a_match_across_the_edge_of_a_content_control() {
+    let mut doc = doc_with_body(ACME_CUT_BY_A_CONTROL);
+    let text = doc.text();
+    let cut = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME control")
+        .expect("the paragraph the control cuts");
+    for expected in [None, Some(1)] {
+        let error = doc
+            .try_replace_text_at(&cut.location, "ACME", "Globex", expected)
+            .expect_err("a straddling match is refused")
+            .to_string();
+        assert!(
+            error.starts_with("the match \"ACME\"") && error.contains("content control"),
+            "{expected:?}: {error}"
+        );
+        assert_eq!(doc.text(), text, "{expected:?}: the document is unchanged");
+    }
+    let owned = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+    let Err(error) = owned.try_replace_text_at_owned(&cut.location, "ACME", "Globex", None) else {
+        panic!("the owned route refuses it too");
+    };
+    assert!(error.to_string().contains("content control"), "{error}");
+}
+
+#[test]
 fn a_match_inside_one_stretch_is_still_replaced_beside_a_control() {
     let mut doc = doc_with_body(
         r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:sdt><w:sdtContent><w:r><w:t>ACME control</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,

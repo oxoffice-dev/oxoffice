@@ -3533,9 +3533,11 @@ class Document:
         """Replace literal text only inside a checked paragraph, table or control item.
 
         ``item`` is a ``StoryItem`` from ``story_items``, of any story: a body paragraph or table, a table cell's
-        paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph or wrapper
-        boundary, and a count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. For
-        one paragraph or cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
+        paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph boundary, and a
+        count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. A match across the edge
+        of a content control, a tracked insertion, a smart tag, a custom XML element or a field cannot be edited
+        across: it raises ``DocxError`` naming the match and the boundary, and changes nothing. For one paragraph or
+        cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
         """
     def try_replace_text(
         self, placeholder: str, replacement: str, *, expect: int | None = None
@@ -4061,7 +4063,9 @@ class Paragraph:
     ) -> int:
         """Replace literal text within this paragraph, retaining run formatting. Returns the number of replacements.
 
-        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
+        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes. A
+        match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field
+        cannot be edited across: it raises ``DocxError`` naming the match and the boundary, and nothing changes.
         """
     @property
     def text(self) -> str:
@@ -4882,7 +4886,9 @@ class Cell:
     ) -> int:
         """Replace literal text in this cell and its supported nested descendants. Returns the number of replacements.
 
-        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
+        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes. A
+        match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field
+        cannot be edited across: it raises ``DocxError`` naming the match and the boundary, and nothing changes.
         """
     @property
     def text(self) -> str:

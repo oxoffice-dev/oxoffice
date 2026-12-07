@@ -2462,3 +2462,25 @@ fn a_match_across_the_edge_of_a_tracked_insertion_is_refused_and_the_document_is
     );
     assert_eq!(doc.text(), before);
 }
+
+#[test]
+fn a_tracked_scoped_replacement_refuses_a_match_across_the_edge_of_an_insertion() {
+    let mut doc = doc_with_body(&paragraph(&format!(
+        "{}{}{}",
+        run("Pay 30 "),
+        by("Ann", "ins", 1, &run("days")),
+        run(".")
+    )));
+    let before = doc.text();
+    let location = doc.story_paragraphs().unwrap()[0].location.clone();
+    let changes = changes();
+    let mut session = doc.track_changes(&changes);
+    let error = session
+        .try_replace_text_at(&location, "30 days", "45 days", None)
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(error.contains("tracked change"), "{error}");
+    assert!(session.revision_ids().is_empty());
+    drop(session);
+    assert_eq!(doc.text(), before);
+}
