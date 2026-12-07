@@ -419,13 +419,13 @@ The keys and types each PowerPoint command's `--json` prints, from a run on the 
 `oxoffice pptx fit deck.pptx --json`
 
 - `bounds_units`: string
-- `diagnostics`: list of string
+- `diagnostics`: list (empty on the sample files)
 - `frames[].cell`: list of integer | null
 - `frames[].changed`: boolean
 - `frames[].child_path`: list of integer
 - `frames[].context`: string
 - `frames[].current_line_spacing_reduction`: number | null
-- `frames[].diagnostics`: list of string
+- `frames[].diagnostics`: list (empty on the sample files)
 - `frames[].measured_font_scale`: number | null
 - `frames[].mode`: string
 - `frames[].name`: string
