@@ -259,9 +259,12 @@ impl Document {
         replacement: &str,
         expected: Option<usize>,
     ) -> Result<std::result::Result<usize, ReplacementCountMismatch>> {
-        let before = self.read_cell(table, row, cell, Clone::clone)?;
+        let (before, first) = self.read_cell(table, row, cell, |cell| {
+            (cell.clone(), first_cell_paragraph(cell))
+        })?;
+        let open = self.open_fields_before_body_paragraph(first);
         let (found, after) =
-            self.cell_replacement_redlined(&before, paragraph, placeholder, replacement)?;
+            self.cell_replacement_redlined(&before, paragraph, placeholder, replacement, open)?;
         self.commit_redlined_cell((table, row, cell), &before, after)?;
         Ok(match expected {
             Some(expected) if expected != found => Err(ReplacementCountMismatch::in_item(
@@ -274,13 +277,16 @@ impl Document {
     }
 
     /// Cell `before` with each `placeholder` of its paragraphs, or of the one
-    /// given, replaced as tracked changes, and how many were found.
+    /// given, replaced as tracked changes, and how many were found. `open`
+    /// holds the complex fields open where the cell starts, see
+    /// [`Self::open_fields_before_body_paragraph`].
     pub(super) fn cell_replacement_redlined(
         &mut self,
         before: &CT_Tc,
         paragraph: Option<usize>,
         placeholder: &str,
         replacement: &str,
+        mut open: oxoffice_docx_oxml::placeholder::OpenFields,
     ) -> Result<(usize, CT_Tc)> {
         if before
             .content
@@ -300,8 +306,8 @@ impl Document {
             None => 0..count,
         };
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
-        // The complex fields open where the first paragraph replaced starts.
-        let mut open = oxoffice_docx_oxml::placeholder::OpenFields::default();
+        // The complex fields open where the first paragraph replaced starts:
+        // `open` holds those open where the cell starts.
         for content in &before.content[..paragraphs.start] {
             if let CellContent::Paragraph(paragraph) = content {
                 open.advance(paragraph);
@@ -1403,6 +1409,18 @@ impl Document {
 }
 
 /// `block` written alone, with its namespace declarations.
+/// Where the first paragraph of `cell` sits, to find the complex fields open
+/// where the cell starts; null when the cell opens with no paragraph.
+pub(super) fn first_cell_paragraph(cell: &CT_Tc) -> *const oxoffice_docx_oxml::text::CT_P {
+    cell.content
+        .iter()
+        .find_map(|content| match content {
+            CellContent::Paragraph(paragraph) => Some(std::ptr::from_ref(paragraph)),
+            _ => None,
+        })
+        .unwrap_or(std::ptr::null())
+}
+
 pub(super) fn block_xml(block: &BodyContent) -> Result<String> {
     let fragment = match block {
         BodyContent::Paragraph(paragraph) => ContentFragment::paragraph((**paragraph).clone())?,

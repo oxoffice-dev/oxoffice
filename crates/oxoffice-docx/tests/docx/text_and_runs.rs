@@ -1971,6 +1971,58 @@ fn a_match_across_the_edge_of_a_field_left_open_at_the_end_of_its_paragraph_is_r
 /// "See " and a REF whose result, "ACME said", runs over three paragraphs:
 /// "ACME said", "ACME again" in a paragraph with no field mark, and "ACME
 /// last" before the field's end.
+#[test]
+fn a_cell_inside_the_result_of_a_field_that_spans_a_table_is_a_field_result() {
+    // A REF opened before a table and ended after it: its result holds the
+    // table, as a DATABASE field's does.
+    let body = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>See</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+        r#"<w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t>ACME in a cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> and ACME</w:t></w:r></w:p>"#,
+    );
+    let mut doc = doc_with_body(body);
+    let before = doc.to_bytes().unwrap();
+    for tracked in [false, true] {
+        let changes = oxoffice_docx::TrackedChanges::new(
+            "Rev",
+            oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+        )
+        .unwrap();
+        if tracked {
+            doc.start_tracked_changes(&changes).unwrap();
+        }
+        let error = match doc.try_replace_text_in_cell((0, 0, 0), None, "ACME", "Globex", None) {
+            Ok(found) => panic!("tracked {tracked}: the cell is in the REF's result: {found:?}"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"ACME in a cell\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        // The in-place cell route Python takes.
+        let error = match doc.replace_cell_text_in_block(0, (0, 0), "ACME", "Globex", None) {
+            Ok(found) => panic!("tracked {tracked}: in place: {found:?}"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        if tracked {
+            doc.stop_tracked_changes();
+        }
+        assert_eq!(doc.to_bytes().unwrap(), before, "tracked {tracked}");
+    }
+}
+
 const REF_OVER_PARAGRAPHS: &str = concat!(
     r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
     r#"<w:r><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
@@ -2084,6 +2136,20 @@ fn the_result_of_a_field_that_spans_paragraphs_is_a_field_result_on_every_route(
         error.to_string().contains("is the result of a field"),
         "{error}"
     );
+    // Tracked, under a session.
+    let changes = oxoffice_docx::TrackedChanges::new(
+        "Rev",
+        oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+    )
+    .unwrap();
+    let mut session = doc.track_changes(&changes);
+    let error = session
+        .try_replace_text_at(&middle.location, "ACME", "Globex", None)
+        .expect_err("the middle paragraph is in the REF's result")
+        .to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert!(session.revision_ids().is_empty());
+    drop(session);
     assert_eq!(texts(&doc), before);
     // Allowed: the three in the result are left and named, the one after the
     // field's end is replaced.

@@ -223,6 +223,25 @@ impl Document {
         open
     }
 
+    /// The complex fields open where the body paragraph at `first` starts,
+    /// a paragraph of a table cell included: those the body paragraphs
+    /// before it leave open, such as a DATABASE field whose result is the
+    /// table. None when `first` is not a body paragraph.
+    pub(super) fn open_fields_before_body_paragraph(
+        &self,
+        first: *const oxoffice_docx_oxml::text::CT_P,
+    ) -> OpenFields {
+        let mut open = OpenFields::default();
+        let mut reached = false;
+        visit_body_paragraphs(&self.document.body.content, false, &mut |paragraph| {
+            reached = reached || std::ptr::eq(paragraph, first);
+            if !reached {
+                open.advance(paragraph);
+            }
+        });
+        if reached { open } else { OpenFields::default() }
+    }
+
     /// Run `replace` on this document, refusing a straddling match as
     /// [`straddles_refused`] does. The caller discards the document.
     fn refusing_straddles<T>(
