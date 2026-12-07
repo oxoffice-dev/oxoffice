@@ -6118,8 +6118,9 @@ impl PyDocument {
                     .extract::<(String, String, Option<usize>)>()
                     .map_err(|_| {
                         PyTypeError::new_err(format!(
-                            "pair {index} must be an (old, new) or (old, new, expected) tuple, \
-                         where expected is a nonnegative int or None"
+                            "pair {} must be an (old, new) or (old, new, expected) tuple, \
+                         where expected is a nonnegative int or None",
+                            index + 1
                         ))
                     })?,
             };
@@ -6178,8 +6179,9 @@ impl PyDocument {
                     .extract::<(String, String, Option<usize>)>()
                     .map_err(|_| {
                         PyTypeError::new_err(format!(
-                            "pair {index} must be an (old, new) or (old, new, expected) tuple, \
-                         where expected is a nonnegative int or None"
+                            "pair {} must be an (old, new) or (old, new, expected) tuple, \
+                         where expected is a nonnegative int or None",
+                            index + 1
                         ))
                     })?,
             };

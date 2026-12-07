@@ -534,8 +534,10 @@ enum Command {
     ///
     /// Give one pair with -p and -v, or many with --map. Nothing is written
     /// unless every pair with an expected count replaced exactly that count,
-    /// and, without --regex or --allow-unreached, unless no placeholder is
-    /// left after its replacement, out of its reach. A tab or a positional tab
+    /// every pair without one replaced at least once (give "expect": 0, or
+    /// --expect 0, when a pair may find nothing), and, without --regex or
+    /// --allow-unreached, unless no placeholder is left after its
+    /// replacement, out of its reach. A tab or a positional tab
     /// reads as a tab character, a non-breaking hyphen as "-" and a break as a
     /// line feed, as `text` prints them (in --map JSON, write them "\t" and
     /// "\n"): a placeholder holding one matches it, and a value holding one
@@ -582,7 +584,7 @@ enum Command {
         /// JSON file holding an array of pairs, applied in order, all or
         /// nothing, such as [{"placeholder": "{{name}}", "value": "Ada",
         /// "expect": 2}]; a pair whose `expect` is not met stops with an error
-        /// naming it ("pair 0: expected 3 replacement(s) of ..., found 2")
+        /// naming it ("pair 1: expected 3 replacement(s) of ..., found 2")
         #[arg(long, value_name = "PAIRS_JSON")]
         map: Option<PathBuf>,
         /// Read each placeholder as a regular expression

@@ -1265,7 +1265,7 @@ impl PyPresentation {
             let parsed = match pair.extract::<(String, String)>() {
                 Ok((old, new)) => (old, new, None),
                 Err(_) => pair.extract::<(String, String, Option<usize>)>().map_err(|_| {
-                    PyTypeError::new_err(format!("pair {index} must be an (old, new) or (old, new, expected) tuple, where expected is a nonnegative int or None"))
+                    PyTypeError::new_err(format!("pair {} must be an (old, new) or (old, new, expected) tuple, where expected is a nonnegative int or None", index + 1))
                 })?,
             };
             owned.push(parsed);

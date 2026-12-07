@@ -35,7 +35,8 @@ pub enum ReplacementRefusal {
 /// [`ReplaceOptions::allow_unreached`] replaces without the check.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "pair {index}: what the replacement of \"{placeholder}\" leaves behind cannot be checked, as a story does not read: {reason}"
+    "pair {}: what the replacement of \"{placeholder}\" leaves behind cannot be checked, as a story does not read: {reason}",
+    .index + 1
 )]
 pub struct UncheckedReplacement {
     /// Zero-based position of the pair in the batch.
@@ -69,7 +70,9 @@ pub struct UnreachedReplacement {
 fn unreached_message(unreached: &UnreachedReplacement) -> String {
     let mut message = format!(
         "pair {}: {} occurrence(s) of \"{}\" left after its replacement, out of its reach",
-        unreached.index, unreached.left, unreached.placeholder
+        unreached.index + 1,
+        unreached.left,
+        unreached.placeholder
     );
     for (shown, paragraph) in unreached.paragraphs.iter().enumerate() {
         if shown == 5 {

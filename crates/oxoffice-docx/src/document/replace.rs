@@ -7,7 +7,7 @@ use super::*;
 /// The pair of a [`Document::try_replace_all_expected`] batch whose count
 /// differed from the count its caller expected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("pair {index}: expected {expected} replacement(s) of \"{placeholder}\", found {found}{}{}", out_of_reach(*.unreached), near_miss_note(.near_misses))]
+#[error("pair {}: expected {expected} replacement(s) of \"{placeholder}\", found {found}{}{}", .index + 1, out_of_reach(*.unreached), near_miss_note(.near_misses))]
 pub struct ReplacementCountMismatch {
     /// Zero-based position of the pair in the batch.
     pub index: usize,

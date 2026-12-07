@@ -61,7 +61,7 @@ def test_a_pair_cut_by_a_control_a_revision_or_a_field_is_refused_and_nothing_ch
     assert (error.index, error.placeholder, error.left) == (1, "ACME", 3)
     assert [p.text for p in error.paragraphs] == ["ACME control", "ACME insertion", "ACME field"]
     assert {(p.kind, p.part_name) for p in error.paragraphs} == {("body", "/word/document.xml")}
-    assert 'pair 1: 3 occurrence(s) of "ACME" left after its replacement' in str(error)
+    assert 'pair 2: 3 occurrence(s) of "ACME" left after its replacement' in str(error)
     assert "allow_unreached=True" in str(error)
     assert doc.to_bytes() == before
     assert doc.count_text("Northwind") == {"header": 1}

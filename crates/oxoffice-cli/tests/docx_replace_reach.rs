@@ -134,7 +134,7 @@ fn replace_map_names_the_pair_left_out_of_reach() {
     ]);
     assert!(!refused.status.success());
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("pair 1: 1 occurrence(s) of \"ACME\"")
+        String::from_utf8_lossy(&refused.stderr).contains("pair 2: 1 occurrence(s) of \"ACME\"")
     );
     assert!(!output.exists());
 }
@@ -164,7 +164,7 @@ fn replace_map_with_a_wrong_count_writes_nothing_and_leaves_the_input_as_it_was(
     assert!(!refused.status.success());
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("pair 1: expected 7 replacement(s) of \"Northwind\", found 1"),
+        stderr.contains("pair 2: expected 7 replacement(s) of \"Northwind\", found 1"),
         "{stderr}"
     );
     assert!(!output.exists(), "the first pair is not published alone");

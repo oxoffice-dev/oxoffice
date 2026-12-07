@@ -2423,6 +2423,16 @@ pub fn replace(
             }
         })?
     };
+    for (index, (pair, count)) in pairs.iter().zip(&counts).enumerate() {
+        if *count == 0 && pair.expect.is_none() {
+            return Err(format!(
+                "pair {}: no replacements found for \"{}\", nothing written; say that none is expected with \"expect\": 0 (--expect 0)",
+                index + 1,
+                pair.placeholder
+            )
+            .into());
+        }
+    }
     let total = counts
         .iter()
         .try_fold(0usize, |sum, count| sum.checked_add(*count))

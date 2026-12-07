@@ -847,7 +847,7 @@ pub fn replace(
     let counts = presentation.try_replace_all_expected(&refs)?.map_err(|m| {
         format!(
             "pair {}: expected {} replacement(s) of \"{}\", found {}{}, nothing written",
-            m.index,
+            m.index + 1,
             m.expected,
             m.placeholder,
             m.found,
@@ -857,7 +857,8 @@ pub fn replace(
     for (index, (pair, count)) in pairs.iter().zip(&counts).enumerate() {
         if *count == 0 && pair.expect.is_none() {
             return Err(format!(
-                "pair {index}: no replacements found for \"{}\", nothing written",
+                "pair {}: no replacements found for \"{}\", nothing written; say that none is expected with \"expect\": 0 (--expect 0)",
+                index + 1,
                 pair.placeholder
             )
             .into());
