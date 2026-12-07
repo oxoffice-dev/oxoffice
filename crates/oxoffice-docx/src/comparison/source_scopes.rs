@@ -516,7 +516,9 @@ fn canonical_owner_tokens(xml: &str) -> Result<Vec<String>> {
         }
         attributes.sort();
         let preserve = element.attributes().flatten().any(|attribute| {
-            attribute.key.as_ref() == b"xml:space" && attribute.value.as_ref() == b"preserve"
+            attribute.key.as_ref() == b"xml:space"
+                && oxoffice_core::xml::attribute_text(&attribute)
+                    .is_ok_and(|value| value == "preserve")
         });
         if !empty {
             keeps_blank.push(
