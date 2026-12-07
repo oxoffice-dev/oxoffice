@@ -6,9 +6,9 @@ Concepts that span many names of `oxoffice.docx`. A name itself: `oxoffice docx 
 
 **Lengths are EMU integers: build every one with `oxoffice.docx.Pt(12)`, `oxoffice.docx.Inches(1)`, `oxoffice.docx.Cm(2)`,
 `oxoffice.docx.Mm(5)`, `oxoffice.docx.Twips(1440)` or `oxoffice.docx.Emu(n)`.** A bare int is taken as EMU, so one that would store 0 raises
-`ValueError` naming the unit: `font.size = 12`, `space_after = 6`, `character_spacing = 2`. One that does not is
-stored as EMU without a word: `update_section(0, margin_top=1440)` sets a margin of 2 twips (write
-`oxoffice.docx.Twips(1440)`). A float or a bool raises `TypeError`; `0` and `None` are taken. `line_spacing = 2` (or `2.0`) is a multiple of the
+`ValueError` naming the unit: `font.size = 12`, `space_after = 6`, `character_spacing = 2`. A page length (margins, page
+size, gutter, header and footer distance) refuses any bare nonzero int under 0.05 inch (45720): `update_section(0,
+margin_top=1440)` raises `ValueError`, write `oxoffice.docx.Twips(1440)`; the section getters return `Emu`. A float or a bool raises `TypeError`; `0` and `None` are taken. `line_spacing = 2` (or `2.0`) is a multiple of the
 line, a length is exact. Each length has `.pt`,
 `.inches`, `.cm`, `.mm`, `.emu`, `.twips`, and widths, margins and sizes read back as `oxoffice.docx.Length`, the int
 subclass they share. Colours: an `oxoffice.docx.RGBColor(r, g, b)` (or `RGBColor.from_string("7B1E3A")`), a hex string
@@ -52,8 +52,8 @@ need a rewrite; the ones marked "raises" fail with an error that names the oxoff
 
 - `find_content_index(handle)` raises `ValueError` for a paragraph that is not a direct child of the body
   (a TOC entry, a paragraph in a content-control block or a table cell).
-- `find_content_indices(text)` returns every top-level block whose text contains `text`, the TOC block
-  included for any heading (never delete by it); it does not search tables. `find_content_index(text)`
+- `find_content_indices(text)` returns every top-level block whose text contains `text`, the entries of a TOC left
+  out (a block control holding a TOC is found by its other paragraphs); it does not search tables. `find_content_index(text)`
   returns the first, or raises `ValueError`.
 - The body holds `1 + max(it.direct_body_index for it in doc.story_items if it.direct_body_index is not None)`
   blocks; `len(doc.paragraphs) + len(doc.tables)` counts them only in a body without content-control blocks.

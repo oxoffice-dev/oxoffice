@@ -1346,19 +1346,23 @@ class SectionHandle:
     @property
     def page_width(self) -> int | None:
         """The page width in EMU, read and written; ``None`` when the section sets none. Assign a ``Length`` or an
-        integer EMU.
+        integer EMU; a bare int below 0.05 inch (45720) other than 0 raises ``ValueError``, use ``Twips(1440)`` or
+        ``Inches(1)``. Reads an ``Emu``.
         """
     @page_width.setter
     def page_width(self, value: int) -> None: ...
     @property
     def page_height(self) -> int | None:
-        """The page height in EMU, read and written; ``None`` when the section sets none."""
+        """The page height in EMU, read and written; ``None`` when the section sets none.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @page_height.setter
     def page_height(self, value: int) -> None: ...
     @property
     def margin_top(self) -> int | None:
         """The top margin in EMU, read and written; ``None`` when the section sets none. ``top_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_top.setter
     def margin_top(self, value: int) -> None: ...
@@ -1366,6 +1370,7 @@ class SectionHandle:
     def margin_right(self) -> int | None:
         """The right margin in EMU, read and written; ``None`` when the section sets none. ``right_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_right.setter
     def margin_right(self, value: int) -> None: ...
@@ -1373,6 +1378,7 @@ class SectionHandle:
     def margin_bottom(self) -> int | None:
         """The bottom margin in EMU, read and written; ``None`` when the section sets none. ``bottom_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_bottom.setter
     def margin_bottom(self, value: int) -> None: ...
@@ -1380,42 +1386,57 @@ class SectionHandle:
     def margin_left(self) -> int | None:
         """The left margin in EMU, read and written; ``None`` when the section sets none. ``left_margin`` is the
         python-docx name.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
         """
     @margin_left.setter
     def margin_left(self, value: int) -> None: ...
     @property
     def top_margin(self) -> int | None:
-        """The top margin in EMU: the python-docx name of ``margin_top``."""
+        """The top margin in EMU: the python-docx name of ``margin_top``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @top_margin.setter
     def top_margin(self, value: int) -> None: ...
     @property
     def right_margin(self) -> int | None:
-        """The right margin in EMU: the python-docx name of ``margin_right``."""
+        """The right margin in EMU: the python-docx name of ``margin_right``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @right_margin.setter
     def right_margin(self, value: int) -> None: ...
     @property
     def bottom_margin(self) -> int | None:
-        """The bottom margin in EMU: the python-docx name of ``margin_bottom``."""
+        """The bottom margin in EMU: the python-docx name of ``margin_bottom``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @bottom_margin.setter
     def bottom_margin(self, value: int) -> None: ...
     @property
     def left_margin(self) -> int | None:
-        """The left margin in EMU: the python-docx name of ``margin_left``."""
+        """The left margin in EMU: the python-docx name of ``margin_left``.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @left_margin.setter
     def left_margin(self, value: int) -> None: ...
     @property
     def gutter(self) -> int | None:
-        """The gutter margin in EMU, read and written; ``None`` when the section sets none."""
+        """The gutter margin in EMU, read and written; ``None`` when the section sets none.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @gutter.setter
     def gutter(self, value: int) -> None: ...
     @property
     def header_distance(self) -> int | None:
-        """The distance from the top edge of the page to the header in EMU, read and written."""
+        """The distance from the top edge of the page to the header in EMU, read and written.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @header_distance.setter
     def header_distance(self, value: int) -> None: ...
     @property
     def footer_distance(self) -> int | None:
-        """The distance from the bottom edge of the page to the footer in EMU, read and written."""
+        """The distance from the bottom edge of the page to the footer in EMU, read and written.
+        Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
+        """
     @footer_distance.setter
     def footer_distance(self, value: int) -> None: ...
     @property
@@ -1554,7 +1575,7 @@ class Settings:
 @_final
 class Section:
     """A read-only snapshot of the page setup of one section, from ``Document.sections`` or ``Document.update_section``.
-    Lengths are EMU integers. Use ``Document.section(i)`` for the live ``SectionHandle``, which also reaches headers
+    Lengths are ``Emu`` integers, which the length arguments of ``update_section`` take back as given. Use ``Document.section(i)`` for the live ``SectionHandle``, which also reaches headers
     and footers.
     """
 
@@ -1619,10 +1640,10 @@ class Section:
         """``"portrait"`` or ``"landscape"``, or ``None`` when the section does not say."""
     @property
     def page_width(self) -> int | None:
-        """The page width in EMU (a plain ``int``), or ``None`` when the section sets none."""
+        """The page width in EMU (an ``Emu``), or ``None`` when the section sets none."""
     @property
     def page_height(self) -> int | None:
-        """The page height in EMU (a plain ``int``), or ``None`` when the section sets none."""
+        """The page height in EMU (an ``Emu``), or ``None`` when the section sets none."""
     @property
     def margin_top(self) -> int | None:
         """The top margin in EMU, or ``None`` when the section sets none."""
@@ -2891,7 +2912,9 @@ class Document:
         """Changes the page setup of section ``index`` (zero-based) and returns the updated ``Section`` snapshot; only
         the arguments given change. Lengths (``page_width``, ``page_height``, the margins, ``gutter``,
         ``column_spacing``, ``header_distance``, ``footer_distance``) are ``Length`` values or plain ints in EMU,
-        stored in twips, so a bare int that rounds to zero twips raises ``ValueError``. ``orientation`` is
+        stored in twips. A bare int is EMU: for every length but ``column_spacing`` one below 0.05 inch (45720) and not 0
+        raises ``ValueError``, as it is nearly always twips (``1440``); pass ``Twips(1440)`` or ``Inches(1)``. For
+        ``column_spacing`` a bare int that rounds to zero twips raises it. ``orientation`` is
         ``"portrait"`` or ``"landscape"`` (a change swaps the page size), ``break_type`` ``"nextPage"``,
         ``"continuous"``, ``"evenPage"``, ``"oddPage"`` or ``"nextColumn"``; an index out of range raises
         ``IndexError``, and under ``track_changes`` the edit is written as a section-properties revision.
@@ -3237,8 +3260,11 @@ class Document:
         ``"everyone"``) in a document under Restrict Editing, and returns the range id. Exactly one of ``editor`` and
         ``group`` is required (``DocxError`` otherwise), and the call retires the story item handles.
         """
-    def bind_content_controls(self, values: dict[str, str], *, date_names_fallback: str | None = None) -> int:
-        """Set values by tag, then by alias."""
+    def bind_content_controls(self, values: dict[str, str], *, date_names_fallback: str | None = None, ignore_unknown: bool = False) -> int:
+        """Set values by tag, then by alias. A key that is neither the tag nor the alias of any control raises
+        ``KeyError`` naming the unknown keys, and nothing changes; ``ignore_unknown=True`` skips such keys, for one
+        dictionary bound to several templates. For ``date_names_fallback`` see set_content_control_value_by_tag.
+        """
     def legacy_form_fields(self) -> tuple[LegacyFormField, ...]:
         """A method, not a property: returns a tuple of the document's legacy form fields (Word's ``FORMTEXT``,
         ``FORMCHECKBOX`` and ``FORMDROPDOWN`` fields, in every story) as ``LegacyFormField`` (``name``, ``type``,
@@ -3866,8 +3892,9 @@ class Document:
     def find_content_index(self, content: str) -> int: ...
     def find_content_indices(self, text: str) -> tuple[int, ...]:
         """Returns the body indices (tables count as blocks) of every top-level paragraph whose text contains ``text``,
-        matching case, as a tuple, empty when none. It does not search inside tables, and a table of contents block
-        matches for any heading.
+        matching case, as a tuple, empty when none. It does not search inside tables. The entries of a table of contents
+        (a ``TOC`` field's paragraphs, the ``TOC 1``... styles) are left out, so a heading's text finds the heading and
+        not its entry; a block content control that holds a table of contents is found by its other paragraphs.
         """
     def insert_paragraph(self, index: int, text: str, style: str | None = None) -> Paragraph:
         """Insert a paragraph before the direct body item at ``index``.
@@ -4088,9 +4115,8 @@ class Paragraph:
     @property
     def numbering(self) -> tuple[int, int] | None:
         """The list the paragraph belongs to as ``(num_id, level)``, the level from 0 to 8, or ``None`` when it is not
-        numbered. Assign a pair or ``None``; a level above 8 raises ``ValueError``.
-
-        The ``num_id`` is written as given and not checked against the document's numbering definitions.
+        numbered. Assign a pair or ``None``; a level above 8, or a ``num_id`` the document does not define
+        (``add_numbering_instance`` makes one; ``0`` is Word's "no list"), raises ``ValueError``.
         """
     @numbering.setter
     def numbering(self, value: tuple[int, int] | None) -> None: ...

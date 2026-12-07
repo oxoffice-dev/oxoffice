@@ -3432,3 +3432,24 @@ fn a_paragraph_an_accepted_deletion_joins_to_the_next_takes_no_room_in_a_block_c
     let (_, last) = pages(&format!("{before}{deleted}"));
     assert_eq!(last[1].len(), 1);
 }
+
+#[test]
+fn binding_a_key_that_names_no_control_refuses_and_changes_nothing() {
+    let mut doc = doc_with_control("city");
+    let before = doc.to_bytes().unwrap();
+    let values: HashMap<String, String> = [("city", "Paris"), ("cty", "x"), ("zip", "y")]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+    assert_eq!(doc.unknown_content_control_keys(&values), ["cty", "zip"]);
+    let error = doc.bind_content_controls(&values).unwrap_err().to_string();
+    assert!(error.contains("\"cty\", \"zip\""), "{error}");
+    assert_eq!(doc.to_bytes().unwrap(), before);
+
+    let options = ContentControlValueOptions::new().with_ignore_unknown();
+    assert_eq!(
+        doc.bind_content_controls_with_options(&values, &options)
+            .unwrap(),
+        1
+    );
+}

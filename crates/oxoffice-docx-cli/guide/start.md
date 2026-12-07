@@ -64,7 +64,7 @@ doc.save("core.docx")                                      # never the input (ru
 4. **Know which index an API takes** (`oxoffice docx guide python index`): the body index (`find_content_index`,
    `insert_paragraph`, `remove_content`, `split_run`, `RunPosition`, `comment add --start-paragraph`, `layout()`)
    counts tables and content-control blocks; `doc.paragraphs[i]` counts paragraphs only.
-   `find_content_indices(text)` also returns the table of contents block for any heading: never delete by it.
+   `find_content_indices(text)` leaves out the entries of a table of contents, so a heading is found at the heading.
 5. **Place comments with `doc.add_comment_on_text(anchor, author=, text=)`** (`comment add --anchor`): it splits the
    runs around the text and checks the anchor before writing. Offsets in `p.text` are not run offsets (fields,
    smart tags and custom XML show in `Paragraph.text`, not in `Paragraph.runs`). Cells only: `tables_only`.

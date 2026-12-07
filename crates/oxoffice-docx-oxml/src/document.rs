@@ -416,23 +416,45 @@ impl CT_Body {
 
     /// Find every matching body-content index, preferring direct paragraphs.
     pub fn find_paragraph_indices(&self, text: &str) -> Vec<usize> {
+        self.find_paragraph_indices_in(text, |paragraphs| vec![None; paragraphs.len()])
+    }
+
+    /// [`Self::find_paragraph_indices`] searching, in each paragraph, the
+    /// text `searchable` gives instead of its accepted text. `searchable`
+    /// gets every paragraph of the body in document order (the direct ones
+    /// and those of block content controls) and returns one entry per
+    /// paragraph: `None` for the accepted text, `Some(text)` for that text
+    /// (empty to leave the paragraph out). A block content control matches
+    /// when the text of one of its paragraphs holds `text`.
+    pub fn find_paragraph_indices_in(
+        &self,
+        text: &str,
+        searchable: impl FnOnce(&[&CT_P]) -> Vec<Option<String>>,
+    ) -> Vec<usize> {
+        let mut paragraphs: Vec<&CT_P> = Vec::new();
+        let mut ranges = Vec::with_capacity(self.content.len());
+        for content in &self.content {
+            let start = paragraphs.len();
+            match content {
+                BodyContent::Paragraph(paragraph) => paragraphs.push(paragraph),
+                BodyContent::ContentControl(sdt) => {
+                    sdt.collect_paragraphs(SdtOwner::Body, &mut paragraphs);
+                }
+                _ => {}
+            }
+            ranges.push(start..paragraphs.len());
+        }
+        let texts = searchable(&paragraphs);
         let mut direct = Vec::new();
         let mut enclosing = Vec::new();
         for (index, content) in self.content.iter().enumerate() {
+            let found = ranges[index].clone().any(|at| match texts.get(at) {
+                Some(Some(own)) => own.contains(text),
+                _ => paragraphs[at].accepted_text().contains(text),
+            });
             match content {
-                BodyContent::Paragraph(paragraph) if paragraph.accepted_text().contains(text) => {
-                    direct.push(index);
-                }
-                BodyContent::ContentControl(sdt) => {
-                    let mut paragraphs = Vec::new();
-                    sdt.collect_paragraphs(SdtOwner::Body, &mut paragraphs);
-                    if paragraphs
-                        .iter()
-                        .any(|paragraph| paragraph.accepted_text().contains(text))
-                    {
-                        enclosing.push(index);
-                    }
-                }
+                BodyContent::Paragraph(_) if found => direct.push(index),
+                BodyContent::ContentControl(_) if found => enclosing.push(index),
                 _ => {}
             }
         }

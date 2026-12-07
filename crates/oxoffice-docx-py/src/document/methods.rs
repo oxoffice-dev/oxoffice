@@ -1019,13 +1019,16 @@ impl PyDocument {
         Ok(id)
     }
 
-    /// Set values by tag, then by alias.
-    #[pyo3(signature = (values, *, date_names_fallback=None))]
+    /// Set values by tag, then by alias. A key that is neither the tag nor the alias of any control raises
+    /// ``KeyError`` naming the unknown keys, and nothing changes; ``ignore_unknown=True`` skips such keys, for one
+    /// dictionary bound to several templates. For ``date_names_fallback`` see set_content_control_value_by_tag.
+    #[pyo3(signature = (values, *, date_names_fallback=None, ignore_unknown=false))]
     fn bind_content_controls(
         &mut self,
         py: Python<'_>,
         values: &Bound<'_, PyDict>,
         date_names_fallback: Option<String>,
+        ignore_unknown: bool,
     ) -> PyResult<Py<PyInt>> {
         self.inner
             .refuse_under_tracked_changes("Document.bind_content_controls")
@@ -1034,14 +1037,24 @@ impl PyDocument {
             .iter()
             .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<String>()?)))
             .collect::<PyResult<HashMap<_, _>>>()?;
+        // The unknown keys are checked here, so the Rust call skips its own scan.
+        let options = value_options(date_names_fallback).with_ignore_unknown();
+        if !ignore_unknown {
+            let unknown = self.inner.unknown_content_control_keys(&values);
+            if !unknown.is_empty() {
+                return Err(pyo3::exceptions::PyKeyError::new_err(format!(
+                    "no content control has the tag or alias {}",
+                    unknown
+                        .iter()
+                        .map(|key| format!("{key:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+        }
         let mut candidate = self.inner.clone_for_staging();
         let count = py
-            .detach(|| {
-                candidate.bind_content_controls_with_options(
-                    &values,
-                    &value_options(date_names_fallback),
-                )
-            })
+            .detach(|| candidate.bind_content_controls_with_options(&values, &options))
             .map_err(|error| docx_to_pyerr(py, error))?;
         let result = count.into_pyobject(py)?.unbind();
         self.publish_form_candidate(
@@ -3092,7 +3105,9 @@ impl PyDocument {
     /// Changes the page setup of section ``index`` (zero-based) and returns the updated ``Section`` snapshot; only
     /// the arguments given change. Lengths (``page_width``, ``page_height``, the margins, ``gutter``,
     /// ``column_spacing``, ``header_distance``, ``footer_distance``) are ``Length`` values or plain ints in EMU,
-    /// stored in twips, so a bare int that rounds to zero twips raises ``ValueError``. ``orientation`` is
+    /// stored in twips. A bare int is EMU: for every length but ``column_spacing`` one below 0.05 inch (45720) and not 0
+    /// raises ``ValueError``, as it is nearly always twips (``1440``); pass ``Twips(1440)`` or ``Inches(1)``. For
+    /// ``column_spacing`` a bare int that rounds to zero twips raises it. ``orientation`` is
     /// ``"portrait"`` or ``"landscape"`` (a change swaps the page size), ``break_type`` ``"nextPage"``,
     /// ``"continuous"``, ``"evenPage"``, ``"oddPage"`` or ``"nextColumn"``; an index out of range raises
     /// ``IndexError``, and under ``track_changes`` the edit is written as a section-properties revision.
@@ -3142,7 +3157,7 @@ impl PyDocument {
             crate::length_argument(
                 value.as_ref(),
                 &format!("Document.update_section({name})"),
-                crate::LengthUnit::Twips,
+                crate::LengthUnit::PageGeometry,
             )
         };
         let page_width = length(page_width, "page_width")?;
@@ -3152,7 +3167,11 @@ impl PyDocument {
         let margin_bottom = length(margin_bottom, "margin_bottom")?;
         let margin_left = length(margin_left, "margin_left")?;
         let gutter = length(gutter, "gutter")?;
-        let column_spacing = length(column_spacing, "column_spacing")?;
+        let column_spacing = crate::length_argument(
+            column_spacing.as_ref(),
+            "Document.update_section(column_spacing)",
+            crate::LengthUnit::Twips,
+        )?;
         let header_distance = length(header_distance, "header_distance")?;
         let footer_distance = length(footer_distance, "footer_distance")?;
         let orientation = orientation
@@ -6824,8 +6843,9 @@ impl PyDocument {
     }
 
     /// Returns the body indices (tables count as blocks) of every top-level paragraph whose text contains ``text``,
-    /// matching case, as a tuple, empty when none. It does not search inside tables, and a table of contents block
-    /// matches for any heading.
+    /// matching case, as a tuple, empty when none. It does not search inside tables. The entries of a table of contents
+    /// (a ``TOC`` field's paragraphs, the ``TOC 1``... styles) are left out, so a heading's text finds the heading and
+    /// not its entry; a block content control that holds a table of contents is found by its other paragraphs.
     fn find_content_indices<'py>(
         &self,
         py: Python<'py>,

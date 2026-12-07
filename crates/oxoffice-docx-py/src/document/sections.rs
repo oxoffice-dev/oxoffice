@@ -42,7 +42,7 @@ impl PySectionHandle {
         crate::required_length(
             &value,
             &format!("SectionHandle.{name}"),
-            crate::LengthUnit::Twips,
+            crate::LengthUnit::PageGeometry,
         )?;
         // python-docx's `top_margin` and the others name the same margins.
         let name = match name {
@@ -185,9 +185,10 @@ impl PySectionHandle {
     }
 
     /// The page width in EMU, read and written; ``None`` when the section sets none. Assign a ``Length`` or an
-    /// integer EMU.
+    /// integer EMU; a bare int below 0.05 inch (45720) other than 0 raises ``ValueError``, use ``Twips(1440)`` or
+    /// ``Inches(1)``. Reads an ``Emu``.
     #[getter]
-    fn page_width(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn page_width(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.page_width)
     }
     #[setter]
@@ -195,8 +196,9 @@ impl PySectionHandle {
         self.geometry(py, "page_width", value)
     }
     /// The page height in EMU, read and written; ``None`` when the section sets none.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn page_height(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn page_height(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.page_height)
     }
     #[setter]
@@ -205,8 +207,9 @@ impl PySectionHandle {
     }
     /// The top margin in EMU, read and written; ``None`` when the section sets none. ``top_margin`` is the
     /// python-docx name.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn margin_top(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn margin_top(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_top)
     }
     #[setter]
@@ -215,8 +218,9 @@ impl PySectionHandle {
     }
     /// The right margin in EMU, read and written; ``None`` when the section sets none. ``right_margin`` is the
     /// python-docx name.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn margin_right(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn margin_right(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_right)
     }
     #[setter]
@@ -225,8 +229,9 @@ impl PySectionHandle {
     }
     /// The bottom margin in EMU, read and written; ``None`` when the section sets none. ``bottom_margin`` is the
     /// python-docx name.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn margin_bottom(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn margin_bottom(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_bottom)
     }
     #[setter]
@@ -235,8 +240,9 @@ impl PySectionHandle {
     }
     /// The left margin in EMU, read and written; ``None`` when the section sets none. ``left_margin`` is the
     /// python-docx name.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn margin_left(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn margin_left(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_left)
     }
     #[setter]
@@ -244,8 +250,9 @@ impl PySectionHandle {
         self.geometry(py, "margin_left", value)
     }
     /// The top margin in EMU: the python-docx name of ``margin_top``.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn top_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn top_margin(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_top)
     }
     #[setter]
@@ -253,8 +260,9 @@ impl PySectionHandle {
         self.geometry(py, "top_margin", value)
     }
     /// The right margin in EMU: the python-docx name of ``margin_right``.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn right_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn right_margin(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_right)
     }
     #[setter]
@@ -262,8 +270,9 @@ impl PySectionHandle {
         self.geometry(py, "right_margin", value)
     }
     /// The bottom margin in EMU: the python-docx name of ``margin_bottom``.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn bottom_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn bottom_margin(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_bottom)
     }
     #[setter]
@@ -271,8 +280,9 @@ impl PySectionHandle {
         self.geometry(py, "bottom_margin", value)
     }
     /// The left margin in EMU: the python-docx name of ``margin_left``.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn left_margin(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn left_margin(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.margin_left)
     }
     #[setter]
@@ -280,8 +290,9 @@ impl PySectionHandle {
         self.geometry(py, "left_margin", value)
     }
     /// The gutter margin in EMU, read and written; ``None`` when the section sets none.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn gutter(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn gutter(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.gutter)
     }
     #[setter]
@@ -289,8 +300,9 @@ impl PySectionHandle {
         self.geometry(py, "gutter", value)
     }
     /// The distance from the top edge of the page to the header in EMU, read and written.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn header_distance(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn header_distance(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.header_distance)
     }
     #[setter]
@@ -298,8 +310,9 @@ impl PySectionHandle {
         self.geometry(py, "header_distance", value)
     }
     /// The distance from the bottom edge of the page to the footer in EMU, read and written.
+    /// Reads an ``Emu``. A bare int below 0.05 inch (45720) other than 0 raises ``ValueError`` as ``page_width`` does.
     #[getter]
-    fn footer_distance(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+    fn footer_distance(&self, py: Python<'_>) -> PyResult<Option<EmuLength>> {
         Ok(self.snapshot(py)?.footer_distance)
     }
     #[setter]
@@ -744,8 +757,22 @@ pub(super) fn checked_note_policy(
     ))
 }
 
+/// A length read from a section: an ``Emu``, an ``int`` the length setters take back as given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmuLength(pub i64);
+
+impl<'py> IntoPyObject<'py> for EmuLength {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        py.import("oxoffice.docx")?.getattr("Emu")?.call1((self.0,))
+    }
+}
+
 /// A read-only snapshot of the page setup of one section, from ``Document.sections`` or ``Document.update_section``.
-/// Lengths are EMU integers. Use ``Document.section(i)`` for the live ``SectionHandle``, which also reaches headers
+/// Lengths are ``Emu`` integers, which the length arguments of ``update_section`` take back as given. Use ``Document.section(i)`` for the live ``SectionHandle``, which also reaches headers
 /// and footers.
 #[pyclass(name = "Section", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
@@ -756,30 +783,30 @@ pub struct PySection {
     pub is_final: bool,
     /// ``"portrait"`` or ``"landscape"``, or ``None`` when the section does not say.
     pub orientation: Option<String>,
-    /// The page width in EMU (a plain ``int``), or ``None`` when the section sets none.
-    pub page_width: Option<i64>,
-    /// The page height in EMU (a plain ``int``), or ``None`` when the section sets none.
-    pub page_height: Option<i64>,
+    /// The page width in EMU (an ``Emu``), or ``None`` when the section sets none.
+    pub page_width: Option<EmuLength>,
+    /// The page height in EMU (an ``Emu``), or ``None`` when the section sets none.
+    pub page_height: Option<EmuLength>,
     /// The top margin in EMU, or ``None`` when the section sets none.
-    pub margin_top: Option<i64>,
+    pub margin_top: Option<EmuLength>,
     /// The right margin in EMU, or ``None`` when the section sets none.
-    pub margin_right: Option<i64>,
+    pub margin_right: Option<EmuLength>,
     /// The bottom margin in EMU, or ``None`` when the section sets none.
-    pub margin_bottom: Option<i64>,
+    pub margin_bottom: Option<EmuLength>,
     /// The left margin in EMU, or ``None`` when the section sets none.
-    pub margin_left: Option<i64>,
+    pub margin_left: Option<EmuLength>,
     /// The gutter margin, added on the binding side, in EMU, or ``None`` when the section sets none.
-    pub gutter: Option<i64>,
+    pub gutter: Option<EmuLength>,
     /// The number of text columns, or ``None`` when the section does not set it (one column).
     pub column_count: Option<u32>,
     /// The space between text columns in EMU, or ``None`` when the section sets none.
-    pub column_spacing: Option<i64>,
+    pub column_spacing: Option<EmuLength>,
     /// The page number the section restarts at, or ``None`` when its numbering continues.
     pub page_number_start: Option<u32>,
     /// The distance from the top edge of the page to the header in EMU, or ``None`` when the section sets none.
-    pub header_distance: Option<i64>,
+    pub header_distance: Option<EmuLength>,
     /// The distance from the bottom edge of the page to the footer in EMU, or ``None`` when the section sets none.
-    pub footer_distance: Option<i64>,
+    pub footer_distance: Option<EmuLength>,
     /// Whether the first page has its own header and footer, or ``None`` when the section does not say.
     pub different_first_page: Option<bool>,
     /// How the section starts (``"nextPage"``, ``"continuous"``, ``"evenPage"``, ``"oddPage"``, ``"nextColumn"``), or
@@ -863,18 +890,18 @@ impl PySection {
             ordinal,
             is_final,
             orientation,
-            page_width,
-            page_height,
-            margin_top,
-            margin_right,
-            margin_bottom,
-            margin_left,
-            gutter,
+            page_width: page_width.map(EmuLength),
+            page_height: page_height.map(EmuLength),
+            margin_top: margin_top.map(EmuLength),
+            margin_right: margin_right.map(EmuLength),
+            margin_bottom: margin_bottom.map(EmuLength),
+            margin_left: margin_left.map(EmuLength),
+            gutter: gutter.map(EmuLength),
             column_count,
-            column_spacing,
+            column_spacing: column_spacing.map(EmuLength),
             page_number_start,
-            header_distance,
-            footer_distance,
+            header_distance: header_distance.map(EmuLength),
+            footer_distance: footer_distance.map(EmuLength),
             different_first_page,
             break_type,
         }

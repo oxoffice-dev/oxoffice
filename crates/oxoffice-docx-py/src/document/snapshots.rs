@@ -1,5 +1,6 @@
 //! Native snapshots of stories, story items, sections and styles, and the owners they bind.
 
+use super::sections::EmuLength;
 use super::*;
 
 impl PyDocument {
@@ -429,28 +430,35 @@ pub(super) fn header_footer_variant_from_name(name: &str) -> PyResult<oxoffice_d
 
 pub(super) fn section_snapshot(section: oxoffice_docx::SectionRef<'_>) -> PySection {
     let (page_width, page_height) = section.page_size().map_or((None, None), |(width, height)| {
-        (Some(width.to_emu()), Some(height.to_emu()))
+        (
+            Some(EmuLength(width.to_emu())),
+            Some(EmuLength(height.to_emu())),
+        )
     });
     let (margin_top, margin_right, margin_bottom, margin_left) =
         section
             .margins()
             .map_or((None, None, None, None), |(top, right, bottom, left)| {
                 (
-                    Some(top.to_emu()),
-                    Some(right.to_emu()),
-                    Some(bottom.to_emu()),
-                    Some(left.to_emu()),
+                    Some(EmuLength(top.to_emu())),
+                    Some(EmuLength(right.to_emu())),
+                    Some(EmuLength(bottom.to_emu())),
+                    Some(EmuLength(left.to_emu())),
                 )
             });
     let (column_count, column_spacing) =
         section.columns().map_or((None, None), |(count, spacing)| {
-            (Some(count), Some(spacing.to_emu()))
+            (Some(count), Some(EmuLength(spacing.to_emu())))
         });
-    let (header_distance, footer_distance) = section
-        .header_footer_distance()
-        .map_or((None, None), |(header, footer)| {
-            (Some(header.to_emu()), Some(footer.to_emu()))
-        });
+    let (header_distance, footer_distance) =
+        section
+            .header_footer_distance()
+            .map_or((None, None), |(header, footer)| {
+                (
+                    Some(EmuLength(header.to_emu())),
+                    Some(EmuLength(footer.to_emu())),
+                )
+            });
     PySection {
         ordinal: section.ordinal(),
         is_final: section.is_final(),
@@ -461,7 +469,7 @@ pub(super) fn section_snapshot(section: oxoffice_docx::SectionRef<'_>) -> PySect
         margin_right,
         margin_bottom,
         margin_left,
-        gutter: section.gutter().map(oxoffice_docx::Length::to_emu),
+        gutter: section.gutter().map(|gutter| EmuLength(gutter.to_emu())),
         column_count,
         column_spacing,
         page_number_start: section.page_number_start(),
