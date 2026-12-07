@@ -688,6 +688,8 @@ pub(crate) struct DocumentIdentifiers {
     /// held as the control ids are. Producers repeat them (a move's parts,
     /// Google's grid changes), so a scan accepts that.
     revision_ids: HashSet<i32>,
+    /// Where the searches for a free id start, and the highest comment id.
+    floors: identifiers::IdFloors,
     part_names: HashSet<String>,
     content_type_defaults: HashSet<String>,
     content_type_overrides: HashSet<String>,

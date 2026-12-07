@@ -1,5 +1,7 @@
 //! The identifier registry: ids a document holds, reserving new ones and part identities.
 
+use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -184,6 +186,77 @@ impl ReservationJournal {
 /// The journal open on a registry, if any. A copy of the registry starts
 /// without one, and two registries compare equal whatever their journals:
 /// the journal is not something the registry holds.
+/// Lower bounds for the searches of the shared id sequence, and the highest
+/// comment id. A floor is a bound on the smallest free id: every id below it
+/// is held, so a search starts there, and an insertion never invalidates it.
+/// A removal lowers it to the removed id. They are caches of the sets, not
+/// part of the registry: clones copy them, equality ignores them.
+#[derive(Debug)]
+pub(crate) struct IdFloors {
+    /// Below it, no id is free for revisions, comments and bookmarks.
+    revision: AtomicI32,
+    /// Below it, no id is free for bookmarks and revisions.
+    bookmark: AtomicI32,
+    /// The highest comment id, `NO_COMMENT` for none, `UNKNOWN_COMMENT` after
+    /// a change of the set that may have moved it.
+    highest_comment: AtomicI64,
+}
+
+const UNKNOWN_COMMENT: i64 = i64::MIN;
+const NO_COMMENT: i64 = i64::MIN + 1;
+
+impl Default for IdFloors {
+    fn default() -> Self {
+        Self {
+            revision: AtomicI32::new(0),
+            bookmark: AtomicI32::new(0),
+            highest_comment: AtomicI64::new(UNKNOWN_COMMENT),
+        }
+    }
+}
+
+impl Clone for IdFloors {
+    fn clone(&self) -> Self {
+        Self {
+            revision: AtomicI32::new(self.revision()),
+            bookmark: AtomicI32::new(self.bookmark()),
+            highest_comment: AtomicI64::new(self.highest_comment.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+impl PartialEq for IdFloors {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for IdFloors {}
+
+impl IdFloors {
+    fn revision(&self) -> i32 {
+        self.revision.load(Ordering::Relaxed)
+    }
+
+    fn bookmark(&self) -> i32 {
+        self.bookmark.load(Ordering::Relaxed)
+    }
+
+    fn release(&self, id: i32) {
+        let id = id.max(0);
+        self.revision.fetch_min(id, Ordering::Relaxed);
+        self.bookmark.fetch_min(id, Ordering::Relaxed);
+        if self.highest_comment.load(Ordering::Relaxed) == i64::from(id) {
+            self.forget_comments();
+        }
+    }
+
+    fn forget_comments(&self) {
+        self.highest_comment
+            .store(UNKNOWN_COMMENT, Ordering::Relaxed);
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct JournalSlot(Option<ReservationJournal>);
 
@@ -678,6 +751,7 @@ impl Document {
                 }
                 Reservation::CommentId { id, authored } => {
                     identifiers.comment_ids.remove(&id);
+                    identifiers.floors.release(id);
                     if authored {
                         identifiers.authored_comment_ids.remove(&id);
                     }
@@ -690,6 +764,7 @@ impl Document {
                 }
                 Reservation::RevisionId(id) => {
                     identifiers.revision_ids.remove(&id);
+                    identifiers.floors.release(id);
                 }
                 Reservation::PackageOverride { stored, replaced } => {
                     let overrides = &mut self.package.content_types.overrides;
@@ -749,12 +824,14 @@ impl Document {
                 Reservation::RetiredCommentIds { authored, freed } => {
                     identifiers.authored_comment_ids.extend(authored);
                     identifiers.comment_ids.extend(freed);
+                    identifiers.floors.forget_comments();
                 }
                 Reservation::DrawingId(id) => {
                     identifiers.drawing_ids.remove(&id);
                 }
                 Reservation::BookmarkId(id) => {
                     identifiers.bookmark_ids.remove(&id);
+                    identifiers.floors.release(id);
                 }
                 Reservation::AuthoredStoryPart { name, held } => {
                     if held {
@@ -854,6 +931,7 @@ impl DocumentIdentifiers {
             content_control_ids: HashSet::new(),
             permission_ids: HashSet::new(),
             revision_ids: HashSet::new(),
+            floors: IdFloors::default(),
             part_names: package
                 .parts
                 .keys()
@@ -1081,6 +1159,7 @@ impl DocumentIdentifiers {
             }
             IdentifierDefinition::Comment(value) => {
                 Self::insert_unique(&mut self.comment_ids, value, "comment")?;
+                self.floors.forget_comments();
             }
             IdentifierDefinition::AbstractNumbering(value) => {
                 Self::insert_unique(
@@ -1365,9 +1444,15 @@ impl DocumentIdentifiers {
     /// change holds: Word numbers bookmarks, comments and revisions in one
     /// sequence.
     pub(crate) fn reserve_bookmark_id(&mut self) -> Result<i32> {
-        let id = (0..=i32::MAX)
+        let id = (self.floors.bookmark()..=i32::MAX)
             .find(|id| !self.bookmark_ids.contains(id) && !self.revision_ids.contains(id))
             .ok_or_else(|| Error::Other("bookmark id range is exhausted".to_owned()))?;
+        debug_assert_eq!(
+            Some(id),
+            (0..=i32::MAX)
+                .find(|id| !self.bookmark_ids.contains(id) && !self.revision_ids.contains(id))
+        );
+        self.floors.bookmark.store(id, Ordering::Relaxed);
         self.bookmark_ids.insert(id);
         self.record(|| Reservation::BookmarkId(id));
         Ok(id)
@@ -1401,13 +1486,24 @@ impl DocumentIdentifiers {
     pub(crate) fn reserve_comment_id(&mut self) -> Result<i32> {
         // The id after the last comment's, or the next no tracked change
         // holds.
-        let mut id = reserve_i32(&mut self.comment_ids.clone(), 0, "comment")?;
+        let highest = match self.floors.highest_comment.load(Ordering::Relaxed) {
+            UNKNOWN_COMMENT => self.comment_ids.iter().copied().max(),
+            NO_COMMENT => None,
+            known => i32::try_from(known).ok(),
+        };
+        let mut id = highest
+            .map_or(Some(0), |top| top.checked_add(1))
+            .ok_or_else(|| Error::Other("comment id range is exhausted".to_owned()))?
+            .max(0);
         while self.revision_ids.contains(&id) || self.comment_ids.contains(&id) {
             id = id
                 .checked_add(1)
                 .ok_or_else(|| Error::Other("comment id range is exhausted".to_owned()))?;
         }
         self.comment_ids.insert(id);
+        self.floors
+            .highest_comment
+            .store(i64::from(id), Ordering::Relaxed);
         let authored = self.authored_comment_ids.insert(id);
         self.record(|| Reservation::CommentId { id, authored });
         Ok(id)
@@ -1485,16 +1581,24 @@ impl DocumentIdentifiers {
     /// the three kinds in one sequence; no id of a new revision repeats one
     /// of them.
     pub(crate) fn free_revision_ids(&self, count: usize) -> Result<Vec<i32>> {
-        let ids = (0..=i32::MAX)
-            .filter(|id| {
-                !self.revision_ids.contains(id)
-                    && !self.comment_ids.contains(id)
-                    && !self.bookmark_ids.contains(id)
-            })
+        let free = |id: &i32| {
+            !self.revision_ids.contains(id)
+                && !self.comment_ids.contains(id)
+                && !self.bookmark_ids.contains(id)
+        };
+        let ids = (self.floors.revision()..=i32::MAX)
+            .filter(free)
             .take(count)
             .collect::<Vec<_>>();
         if ids.len() < count {
             return Err(Error::Other("revision id range is exhausted".to_owned()));
+        }
+        debug_assert_eq!(
+            ids,
+            (0..=i32::MAX).filter(free).take(count).collect::<Vec<_>>()
+        );
+        if let Some(&first) = ids.first() {
+            self.floors.revision.store(first, Ordering::Relaxed);
         }
         Ok(ids)
     }
@@ -1763,6 +1867,7 @@ impl DocumentIdentifiers {
             if self.authored_comment_ids.remove(&id) {
                 authored.push(id);
                 if !self.preserved_comment_ids.contains(&id) && self.comment_ids.remove(&id) {
+                    self.floors.release(id);
                     freed.push(id);
                 }
             }
@@ -2093,23 +2198,6 @@ pub(super) fn reserve_lowest_i32(
     Ok(candidate)
 }
 
-fn reserve_i32(occupied: &mut HashSet<i32>, minimum: i32, category: &str) -> Result<i32> {
-    let candidate = occupied
-        .iter()
-        .copied()
-        .max()
-        .and_then(|value| value.checked_add(1))
-        .filter(|value| *value >= minimum)
-        .or_else(|| (minimum..=i32::MAX).find(|value| !occupied.contains(value)))
-        .ok_or_else(|| Error::Other(format!("{category} id range is exhausted")))?;
-    if !occupied.insert(candidate) {
-        return Err(Error::Other(format!(
-            "pending {category} id collision for {candidate}"
-        )));
-    }
-    Ok(candidate)
-}
-
 pub(super) fn reserve_u32(
     occupied: &mut HashSet<u32>,
     minimum: u32,
@@ -2344,5 +2432,51 @@ mod tests {
 
         doc.insert_section(1).expect("section appends in place");
         doc.to_bytes().expect("document saves cleanly");
+    }
+
+    #[test]
+    fn the_id_floors_advance_over_a_loop_and_fall_back_on_an_undo() {
+        let mut doc = document();
+        let ids = &mut doc.identifiers;
+        let (bookmarks, revisions) = (50, 30);
+        ids.bookmark_ids.extend(0..bookmarks);
+        ids.revision_ids.extend(bookmarks..bookmarks + revisions);
+        let held = bookmarks + revisions;
+        // A loop of tracked edits: each takes the smallest free id, and the
+        // search never restarts below the ids the loop holds.
+        for k in 0..20 {
+            assert_eq!(
+                ids.free_revision_ids(2).unwrap(),
+                vec![held + 2 * k, held + 2 * k + 1]
+            );
+            ids.hold_revision_ids(&[held + 2 * k, held + 2 * k + 1]);
+            assert_eq!(ids.floors.revision(), held + 2 * k);
+        }
+        assert_eq!(ids.reserve_bookmark_id().unwrap(), held + 40);
+        assert_eq!(ids.floors.bookmark(), held + 40);
+        // Comments take the id after the highest, and a retired one gives
+        // it back to the next call.
+        ids.comment_ids.insert(200);
+        let first = ids.reserve_comment_id().unwrap();
+        assert_eq!(first, 201);
+        ids.retire_authored_comment_ids([first]);
+        assert_eq!(ids.reserve_comment_id().unwrap(), 201);
+        // The undo of reservations frees ids below the floors: the next
+        // search finds them, the smallest first.
+        ids.open_journal();
+        // Ids above the freed ones, so only the undo of the bookmark
+        // reservation can lower the floor back to 7.
+        ids.hold_revision_ids(&[41, 43]);
+        for id in [40, 7] {
+            ids.bookmark_ids.remove(&id);
+            ids.floors.release(id);
+        }
+        assert_eq!(ids.free_revision_ids(2).unwrap(), vec![7, 40]);
+        assert_eq!(ids.reserve_bookmark_id().unwrap(), 7);
+        assert_eq!(ids.reserve_bookmark_id().unwrap(), 40);
+        let journal = ids.close_journal();
+        doc.undo_reservations(journal);
+        assert_eq!(doc.identifiers.free_revision_ids(1).unwrap(), vec![7]);
+        assert_eq!(doc.identifiers.reserve_bookmark_id().unwrap(), 7);
     }
 }

@@ -2536,3 +2536,55 @@ fn a_tracked_replacement_in_a_body_paragraph_or_a_cell_refuses_a_match_across_an
     doc.stop_tracked_changes();
     assert_eq!(doc.to_bytes().unwrap(), before, "nothing changed");
 }
+
+fn located_nth(doc: &Document, n: usize) -> ContentLocation {
+    doc.story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .filter(|paragraph| paragraph.location.story().kind() == StoryKind::Body)
+        .nth(n)
+        .expect("a body paragraph")
+        .location
+}
+
+/// A loop of tracked replacements in a body of bookmarks: each edit takes the
+/// two smallest ids that no bookmark, comment or revision holds, in order, so
+/// the shared id floor advances over the loop and the ids stay the same as a
+/// search from 0 gives (#952).
+#[test]
+fn a_tracked_loop_takes_the_smallest_free_ids_in_order() {
+    const BOOKMARKS: i32 = 40;
+    const EDITS: i32 = 12;
+    let body = (0..BOOKMARKS)
+        .map(|id| {
+            paragraph(&format!(
+                r#"<w:bookmarkStart w:id="{id}" w:name="b{id}"/>{}<w:bookmarkEnd w:id="{id}"/>"#,
+                run("alpha beta")
+            ))
+        })
+        .collect::<String>();
+    let mut doc = doc_with_body(&body);
+    let changes = changes();
+    let mut tracked = doc.track_changes(&changes);
+    for k in 0..EDITS as usize {
+        // Locations go stale with each edit: read the next one afresh.
+        let location = located_nth(tracked.document(), k);
+        // Every fourth edit finds nothing: it must not hold ids.
+        let (needle, count) = if k % 4 == 3 {
+            ("absent", 0)
+        } else {
+            ("alpha", 1)
+        };
+        let done = tracked
+            .try_replace_text_at(&location, needle, "omega", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(done, count);
+    }
+    let written = tracked.revision_ids();
+    let edits = EDITS - EDITS / 4;
+    let expected = (BOOKMARKS..BOOKMARKS + 2 * edits).collect::<Vec<_>>();
+    let mut sorted = written.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, expected);
+}
