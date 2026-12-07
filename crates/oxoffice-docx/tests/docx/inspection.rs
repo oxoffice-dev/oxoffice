@@ -648,10 +648,25 @@ fn one_unreadable_story_part_leaves_out_only_that_part() {
         );
         package.set_part(&header, damaged.into_bytes());
     });
+    // Well formed, but another root: a footer root, or one from elsewhere.
+    let with_root = |root: &str| {
+        edit_package(&bytes, |package| {
+            let xml = String::from_utf8(package.get_part(&header).expect("header part").to_vec())
+                .expect("the header is UTF-8");
+            package.set_part(
+                &header,
+                xml.replace("<w:hdr", &format!("<{root}"))
+                    .replace("</w:hdr>", &format!("</{root}>"))
+                    .into_bytes(),
+            );
+        })
+    };
     for (damage, bytes) in [
         ("truncated", truncated),
         ("missing", missing),
         ("unscanned", unscanned),
+        ("footer root", with_root("w:ftr")),
+        ("foreign root", with_root("w:foreign")),
     ] {
         let doc = Document::from_bytes(&bytes).expect("the body still opens");
         let report = doc.text_report();
@@ -674,6 +689,27 @@ fn one_unreadable_story_part_leaves_out_only_that_part() {
             "{damage}"
         );
         assert_eq!(left_out.len(), 1, "{damage}: {left_out:?}");
+    }
+}
+
+#[test]
+fn a_main_part_cut_short_names_the_part_and_no_internal_element() {
+    let bytes = doc_with(&["Body text"]).to_bytes().unwrap();
+    for cut in ["</w:t>", "<w:t", "<w:t>Body", "</w:body>"] {
+        let cut_bytes = edit_package(&bytes, |package| {
+            let xml = String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec())
+                .unwrap();
+            let at = xml.find(cut).expect("the cut point") + cut.len() / 2;
+            package.set_part("/word/document.xml", xml.as_bytes()[..at].to_vec());
+        });
+        let message = Document::from_bytes(&cut_bytes)
+            .err()
+            .unwrap_or_else(|| panic!("{cut}: a cut part opens"))
+            .to_string();
+        assert_eq!(
+            message, "part /word/document.xml ends before its root element closes",
+            "{cut}"
+        );
     }
 }
 
