@@ -31,6 +31,60 @@ impl Document {
         Ok(Some(selected.to_xml()?))
     }
 
+    /// Give each copy of a comment (`copies`, old id to new) the entries in
+    /// `commentsIds` and `commentsExtensible` that Word writes: a new durable
+    /// id and the instant of the original. A comment the file keeps no
+    /// durable id for takes none.
+    pub(crate) fn copy_comments_with_companions(
+        &mut self,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, String>> {
+        let source = self.comments.clone();
+        let extended = self.comments_extended.clone();
+        let before = self.comment_metadata_lookup();
+        let copies =
+            self.import_fragment_comments_staged(source.as_ref(), extended.as_ref(), ids)?;
+        self.copy_comment_companions(&copies, &before, source.as_ref())?;
+        Ok(copies)
+    }
+
+    fn copy_comment_companions(
+        &mut self,
+        copies: &BTreeMap<String, String>,
+        before: &CommentMetadataLookup,
+        source: Option<&CT_Comments>,
+    ) -> Result<()> {
+        let Some(source) = source else {
+            return Ok(());
+        };
+        for (old, new) in copies {
+            let (Ok(old), Ok(new)) = (old.parse::<i32>(), new.parse::<i32>()) else {
+                continue;
+            };
+            let Some(original) = source.comments.iter().find(|comment| comment.id == old) else {
+                continue;
+            };
+            let metadata = before.of(original);
+            if metadata.durable_id.is_none() {
+                continue;
+            }
+            let Some(copy) = self
+                .comments
+                .as_ref()
+                .and_then(|comments| comments.comments.iter().find(|comment| comment.id == new))
+            else {
+                continue;
+            };
+            let Some(para_id) = last_para_id(copy).map(str::to_owned) else {
+                continue;
+            };
+            let author = copy.author.clone().unwrap_or_default();
+            let date = metadata.date_utc.or_else(|| copy.date.clone());
+            self.push_comment_companions(&para_id, &author, date.as_deref())?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn import_fragment_comments_staged(
         &mut self,
         source: Option<&CT_Comments>,

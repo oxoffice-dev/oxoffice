@@ -130,8 +130,71 @@ struct EmbeddedHtmlImage {
     rel_id: String,
     drawing_id: Option<u32>,
     description: Option<String>,
-    width: Length,
-    height: Length,
+    size: ImageSize,
+}
+
+/// One side of a picture as the HTML declares it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Dimension {
+    Emu(i64),
+    /// A share of the width (height) the picture is in.
+    Percent(f64),
+}
+
+/// What decides the size of a picture: the sides the HTML declares and the
+/// size of the image itself, in EMU.
+#[derive(Clone, Copy, Debug)]
+struct ImageSize {
+    width: Option<Dimension>,
+    height: Option<Dimension>,
+    native: Option<(i64, i64)>,
+}
+
+/// The room a picture has, in EMU.
+#[derive(Clone, Copy, Debug)]
+struct Room {
+    width: i64,
+    height: i64,
+}
+
+impl ImageSize {
+    /// The size the picture is shown at in `room`: the declared sides, the
+    /// missing one from the aspect ratio, else the image's own size; scaled
+    /// down, ratio kept, to fit `room`, never up.
+    fn fitted(self, room: Room) -> (i64, i64) {
+        let side = |dimension: Option<Dimension>, of: i64| match dimension {
+            Some(Dimension::Emu(emu)) => Some(emu),
+            Some(Dimension::Percent(percent)) => Some((of as f64 * percent / 100.0) as i64),
+            None => None,
+        };
+        let (native_width, native_height) = self.native.unwrap_or((1, 1));
+        let ratio = |numerator: i64, denominator: i64| {
+            ((numerator as f64) / (denominator.max(1) as f64)).max(f64::MIN_POSITIVE)
+        };
+        let (width, height) = match (side(self.width, room.width), side(self.height, room.height)) {
+            (Some(width), Some(height)) => (width, height),
+            (Some(width), None) => (
+                width,
+                (width as f64 * ratio(native_height, native_width)) as i64,
+            ),
+            (None, Some(height)) => (
+                (height as f64 * ratio(native_width, native_height)) as i64,
+                height,
+            ),
+            (None, None) => (native_width, native_height),
+        };
+        let (width, height) = (width.max(1), height.max(1));
+        let scale = (room.width as f64 / width as f64)
+            .min(room.height as f64 / height as f64)
+            .min(1.0);
+        if scale >= 1.0 {
+            return (width, height);
+        }
+        (
+            ((width as f64 * scale).round() as i64).max(1),
+            ((height as f64 * scale).round() as i64).max(1),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -358,6 +421,9 @@ fn from_html_in_document(
         embedded_images: HashMap::new(),
         link_targets: dom_link_targets(&dom),
         bookmark_names: HashSet::new(),
+        place: FragmentPlace::default(),
+        cell_width: None,
+        section: std::cell::Cell::new(None),
     };
     let mut importer = importer;
     importer.bookmark_names = importer.existing_bookmark_names();
@@ -378,6 +444,7 @@ pub(crate) fn project_html_fragment(
     story: &StoryId,
     html: &str,
     images: &[HtmlImageResource<'_>],
+    place: FragmentPlace,
 ) -> Result<HtmlFragmentProjection> {
     let limits = Limits::default();
     if html.len() > limits.input_bytes {
@@ -412,6 +479,9 @@ pub(crate) fn project_html_fragment(
         embedded_images: HashMap::new(),
         link_targets: dom_link_targets(&dom),
         bookmark_names: HashSet::new(),
+        place,
+        cell_width: None,
+        section: std::cell::Cell::new(None),
     };
     if dom_has_fragment_link(&dom) {
         importer.bookmark_names = importer.existing_bookmark_names();
@@ -924,6 +994,10 @@ impl Document {
     }
 
     /// Import bounded CommonMark with tables and strikethrough into native Word content.
+    ///
+    /// A picture wider than the text column of the document's section is
+    /// scaled down to it, keeping its aspect ratio; a picture that fits keeps
+    /// its size and none is scaled up.
     pub fn from_markdown(markdown: &str) -> Result<HtmlReadResult> {
         Self::from_markdown_with_options(markdown, None, &[])
     }
@@ -1027,6 +1101,14 @@ impl Document {
         from_html_in_document(html, limits, Some(&projection), document)
     }
 
+    /// Import HTML into native Word content.
+    ///
+    /// A picture takes its `width` and `height` from the inline `style`
+    /// first, else the attributes, in px, pt, in, cm, mm or a percentage of
+    /// its room (else its own size). One larger than the room it sits in
+    /// (the column, the table cell, less list and quote indents; the text
+    /// height) is scaled down to it, keeping its aspect ratio; none is
+    /// scaled up.
     pub fn from_html(html: &str) -> Result<HtmlReadResult> {
         from_html_with_limits(html, Limits::default())
     }
@@ -2562,28 +2644,36 @@ fn safe_hyperlink(value: &str, base: Option<&str>) -> Option<String> {
     normalized_absolute_location(value).or_else(|| resolve_location(base, value))
 }
 
-fn image_dimension(element: ElementRef<'_>, name: &str) -> Result<Option<Length>> {
-    let Some(value) = element.attr(name) else {
-        return Ok(None);
-    };
-    let pixels = value
-        .trim()
-        .trim_end_matches("px")
-        .trim()
+/// A CSS length or percentage of a picture's side, as a [`Dimension`]: `px`,
+/// `pt`, `in`, `cm`, `mm`, `pc`, `%`, and a bare number for pixels.
+fn parse_dimension(value: &str) -> std::result::Result<Dimension, String> {
+    let value = value.trim().to_ascii_lowercase();
+    let value = value.trim_end_matches("!important").trim();
+    let split = value
+        .find(|character: char| !(character.is_ascii_digit() || character == '.'))
+        .unwrap_or(value.len());
+    let (number, unit) = value.split_at(split);
+    let number = number
         .parse::<f64>()
-        .map_err(|_| mhtml_error(None, 0, format!("invalid MHTML image {name} `{value}`")))?;
-    if !pixels.is_finite() || pixels <= 0.0 || pixels > 1_000_000.0 {
-        return Err(mhtml_error(
-            None,
-            0,
-            format!("MHTML image {name} is outside the supported range"),
-        ));
+        .map_err(|_| format!("unsupported picture size `{value}`"))?;
+    if !number.is_finite() || number <= 0.0 {
+        return Err(format!("picture size `{value}` is not a positive length"));
     }
-    let emu = pixels * 9_525.0;
-    if !emu.is_finite() || emu >= i64::MAX as f64 {
-        return Err(mhtml_error(None, 0, "MHTML image dimension overflowed"));
+    let emu_per_unit = match unit.trim() {
+        "" | "px" => 9_525.0,
+        "pt" => 12_700.0,
+        "in" => 914_400.0,
+        "cm" => 360_000.0,
+        "mm" => 36_000.0,
+        "pc" => 152_400.0,
+        "%" => return Ok(Dimension::Percent(number)),
+        _ => return Err(format!("unsupported picture size unit in `{value}`")),
+    };
+    let emu = number * emu_per_unit;
+    if !emu.is_finite() || emu >= (i64::MAX / 4) as f64 {
+        return Err(format!("picture size `{value}` is too large"));
     }
-    Ok(Some(Length::emu(emu as i64)))
+    Ok(Dimension::Emu(emu as i64))
 }
 
 fn parse_mhtml(bytes: &[u8], limits: MhtmlLimits) -> Result<(String, HtmlProjection)> {
@@ -2956,6 +3046,99 @@ struct Importer<'a> {
     /// The bookmark names the document holds or the import wrote, by
     /// `bookmark_name_key`.
     bookmark_names: HashSet<String>,
+    /// Where the content goes, which tells the width a picture has.
+    place: FragmentPlace,
+    /// The width of the table cell being written, in EMU.
+    cell_width: Option<i64>,
+    /// The text area of the section the content goes in, read once.
+    section: std::cell::Cell<Option<Room>>,
+}
+
+/// Where imported HTML goes in its document.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FragmentPlace {
+    /// The body at a direct index (the end when none): the section that
+    /// holds that point gives the width.
+    Body(Option<usize>),
+    /// A table cell of this width in twips.
+    Cell(i32),
+}
+
+impl Default for FragmentPlace {
+    fn default() -> Self {
+        Self::Body(None)
+    }
+}
+
+/// The text area of the section that holds direct index `index` of `body`
+/// (the last section when none).
+fn body_section_room(body: &oxoffice_docx_oxml::document::CT_Body, index: Option<usize>) -> Room {
+    let own = index.and_then(|index| {
+        body.content
+            .iter()
+            .skip(index)
+            .find_map(|content| match content {
+                BodyContent::Paragraph(paragraph) => paragraph
+                    .properties
+                    .as_ref()
+                    .and_then(|properties| properties.sect_pr.as_ref()),
+                _ => None,
+            })
+    });
+    section_room(own.or(body.sect_pr.as_ref()))
+}
+
+/// The width in twips of the text column of the section that holds direct
+/// body index `index` of `document`.
+pub(crate) fn body_column_width(document: &Document, index: usize) -> i32 {
+    let room = body_section_room(&document.document.body, Some(index));
+    i32::try_from(room.width / 635).unwrap_or(i32::MAX)
+}
+
+/// The text area of a section, in EMU: the width of its first column (page
+/// width less margins and gutter, divided among its columns) and the height
+/// between its margins.
+fn section_room(section: Option<&oxoffice_docx_oxml::document::CT_SectPr>) -> Room {
+    const PAGE_WIDTH: i64 = 12_240;
+    const PAGE_HEIGHT: i64 = 15_840;
+    const MARGIN: i64 = 1_440;
+    let twips =
+        |value: Option<Twips>, default: i64| value.map_or(default, |value| i64::from(value.0));
+    let (page_width, page_height) = section.map_or((PAGE_WIDTH, PAGE_HEIGHT), |section| {
+        (
+            twips(section.page_width, PAGE_WIDTH),
+            twips(section.page_height, PAGE_HEIGHT),
+        )
+    });
+    let margin = |side: fn(&oxoffice_docx_oxml::document::CT_SectPr) -> Option<Twips>| {
+        section.map_or(MARGIN, |section| twips(side(section), MARGIN))
+    };
+    let gutter = section.map_or(0, |section| twips(section.gutter, 0));
+    let mut width = page_width - margin(|s| s.margin_left) - margin(|s| s.margin_right) - gutter;
+    if let Some(columns) = section.and_then(|section| section.columns.as_ref()) {
+        if let Some(first) = columns.columns.first().and_then(|column| column.width) {
+            width = i64::from(first.0);
+        } else if let Some(count) = columns.num.filter(|count| *count > 1) {
+            let space = twips(columns.space, 720);
+            width = (width - space * (i64::from(count) - 1)) / i64::from(count);
+        }
+    }
+    let height = page_height - margin(|s| s.margin_top) - margin(|s| s.margin_bottom);
+    // A section the margins leave no room in is read as the default page.
+    let width = if width > 0 {
+        width
+    } else {
+        PAGE_WIDTH - 2 * MARGIN
+    };
+    let height = if height > 0 {
+        height
+    } else {
+        PAGE_HEIGHT - 2 * MARGIN
+    };
+    Room {
+        width: width * 635,
+        height: height * 635,
+    }
 }
 
 /// An id or anchor name that can name a bookmark: not empty, without
@@ -3371,6 +3554,13 @@ impl Importer<'_> {
                         }
                     }
                 }
+                let mut refitted = std::mem::take(&mut self.output);
+                for content in &mut refitted[start..] {
+                    if let BodyContent::Paragraph(inner) = content {
+                        self.refit_pictures(inner);
+                    }
+                }
+                self.output = refitted;
                 self.retain_container_path(start, &container_path)?;
                 Ok(())
             }
@@ -3627,6 +3817,7 @@ impl Importer<'_> {
                 numbering: None,
             })?;
             Self::attach_list_paragraph(&mut paragraph, list_id, level, first);
+            self.refit_pictures(&mut paragraph);
             self.output
                 .push(BodyContent::Paragraph(Box::new(paragraph)));
         } else {
@@ -3710,6 +3901,20 @@ impl Importer<'_> {
                                             .get_or_insert_with(Default::default)
                                             .indent =
                                             Some(CT_TblWidth::dxa((level + 1) as i32 * 360));
+                                    }
+                                }
+                                for index in start..self.output.len() {
+                                    let mut taken = match &mut self.output[index] {
+                                        BodyContent::Paragraph(paragraph) => {
+                                            std::mem::take(&mut **paragraph)
+                                        }
+                                        _ => continue,
+                                    };
+                                    self.refit_pictures(&mut taken);
+                                    if let BodyContent::Paragraph(paragraph) =
+                                        &mut self.output[index]
+                                    {
+                                        **paragraph = taken;
                                     }
                                 }
                             }
@@ -3965,12 +4170,18 @@ impl Importer<'_> {
                         facade.set_shading("D9EAF7");
                     }
                 }
+                // A cell's own grid width less its margins is the room of its
+                // pictures.
+                let outer_cell_width = self.cell_width;
+                self.cell_width =
+                    Some((i64::from(width.0) * model_cell.span as i64 - 2 * 108).max(360) * 635);
                 for paragraph in model_cell.paragraphs {
                     cell.content
                         .push(oxoffice_docx_oxml::table::CellContent::Paragraph(
                             self.build_paragraph(paragraph)?,
                         ));
                 }
+                self.cell_width = outer_cell_width;
                 if cell.content.is_empty() {
                     cell.content
                         .push(oxoffice_docx_oxml::table::CellContent::Paragraph(
@@ -4161,45 +4372,33 @@ impl Importer<'_> {
                         }
                         return Ok(());
                     };
-                    let declared_width = image_dimension(element, "width")?;
-                    let declared_height = image_dimension(element, "height")?;
-                    let (width, height) = match (declared_width, declared_height) {
-                        (Some(width), Some(height)) => (width, height),
-                        dimensions => {
-                            let size = oxoffice_media::probe(&resource.bytes)
-                                .and_then(|info| info.native_size(96.0))
-                                .ok_or_else(|| {
-                                    mhtml_error(
-                                        None,
-                                        0,
-                                        format!("image dimensions are unavailable for `{source}`"),
-                                    )
-                                })?;
-                            match dimensions {
-                                (Some(width), None) => (
-                                    width,
-                                    Length::emu(
-                                        (width.to_emu() as f64 * size.height_emu as f64
-                                            / size.width_emu as f64)
-                                            as i64,
-                                    ),
-                                ),
-                                (None, Some(height)) => (
-                                    Length::emu(
-                                        (height.to_emu() as f64 * size.width_emu as f64
-                                            / size.height_emu as f64)
-                                            as i64,
-                                    ),
-                                    height,
-                                ),
-                                (None, None) => {
-                                    (Length::emu(size.width_emu), Length::emu(size.height_emu))
-                                }
-                                (Some(_), Some(_)) => unreachable!(),
-                            }
-                        }
+                    let declared_width = self.image_dimension(element, "width", &location)?;
+                    let declared_height = self.image_dimension(element, "height", &location)?;
+                    let native = oxoffice_media::probe(&resource.bytes)
+                        .and_then(|info| info.native_size(96.0))
+                        .map(|size| (size.width_emu, size.height_emu));
+                    if native.is_none()
+                        && !matches!(
+                            (declared_width, declared_height),
+                            (Some(Dimension::Emu(_)), Some(Dimension::Emu(_)))
+                        )
+                    {
+                        return Err(html_error(
+                            location.clone(),
+                            format!("image dimensions are unavailable for `{source}`"),
+                        ));
+                    }
+                    let size = ImageSize {
+                        width: declared_width,
+                        height: declared_height,
+                        native,
                     };
-                    let shown = Some((width.to_emu(), height.to_emu()));
+                    let shown = native.or(match (declared_width, declared_height) {
+                        (Some(Dimension::Emu(width)), Some(Dimension::Emu(height))) => {
+                            Some((width, height))
+                        }
+                        _ => None,
+                    });
                     let rel_id = if let Some(rel_id) = self.embedded_images.get(source) {
                         rel_id.clone()
                     } else {
@@ -4228,8 +4427,7 @@ impl Importer<'_> {
                             .map(|story| self.document.reserve_html_drawing_id(story))
                             .transpose()?,
                         description: element.attr("alt").map(str::to_owned),
-                        width,
-                        height,
+                        size,
                     };
                     pieces.push(InlinePiece::Image(image));
                     return Ok(());
@@ -4404,6 +4602,179 @@ impl Importer<'_> {
         Ok(style)
     }
 
+    /// A `width` or `height` of an image: the inline `style` over the
+    /// attribute, as in CSS. A value that cannot be read is reported and the
+    /// picture takes the other side or its own size.
+    fn image_dimension(
+        &mut self,
+        element: ElementRef<'_>,
+        name: &str,
+        location: &str,
+    ) -> Result<Option<Dimension>> {
+        let from_style = element.attr("style").and_then(|style| {
+            style.split(';').find_map(|declaration| {
+                let (key, value) = declaration.split_once(':')?;
+                key.trim().eq_ignore_ascii_case(name).then_some(value)
+            })
+        });
+        let (source, property) = match (from_style, element.attr(name)) {
+            (Some(value), _) => (value, format!("style {name}")),
+            (None, Some(value)) => (value, name.to_owned()),
+            (None, None) => return Ok(None),
+        };
+        if source.trim().eq_ignore_ascii_case("auto") {
+            return Ok(None);
+        }
+        match parse_dimension(source) {
+            Ok(dimension) => Ok(Some(dimension)),
+            Err(message) => {
+                self.diagnostic(
+                    location,
+                    Some(property),
+                    format!("{message}; the picture takes its other side or its own size"),
+                )?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// The room of a picture before the indents of its paragraph: the table
+    /// cell, or the column of the section the content goes in.
+    fn base_room(&self) -> Room {
+        // The section is read at the first picture, once: the import does
+        // not change the sections of the document.
+        let section = self.section.get().unwrap_or_else(|| {
+            let index = match self.place {
+                FragmentPlace::Body(index) => index,
+                FragmentPlace::Cell(_) => None,
+            };
+            let room = body_section_room(&self.document.document.body, index);
+            self.section.set(Some(room));
+            room
+        });
+        let mut room = match self.place {
+            FragmentPlace::Body(_) => section,
+            FragmentPlace::Cell(twips) => Room {
+                width: i64::from(twips).max(1) * 635,
+                height: section.height,
+            },
+        };
+        if let Some(cell) = self.cell_width {
+            room.width = cell;
+        }
+        room
+    }
+
+    /// `room` less the indents of a paragraph, in twips. A picture keeps at
+    /// least a quarter of the width: indents do not squeeze it out.
+    fn room_less_indents(room: Room, left: i64, right: i64) -> Room {
+        Room {
+            width: (room.width - (left + right) * 635).max(room.width / 4),
+            height: room.height,
+        }
+    }
+
+    /// The indent a style chain gives a paragraph.
+    fn styled_indent(
+        &self,
+        style: Option<&str>,
+        side: fn(&oxoffice_docx_oxml::properties::CT_PPr) -> Option<Twips>,
+    ) -> Option<i64> {
+        let id = html_style_id(self.document, style?);
+        crate::style::collect_style_chain(&id, &self.document.styles)
+            .into_iter()
+            .find_map(|style| style.ppr.as_ref().and_then(side))
+            .map(|value| i64::from(value.0))
+    }
+
+    /// The room a picture of this paragraph has: its base room less the
+    /// paragraph's indents.
+    fn picture_room(&self, model: &ParagraphModel) -> Room {
+        let twips = |length: Length| length.to_emu() / 635;
+        let numbered = || {
+            let (list_id, level) = model.numbering?;
+            let defined = self
+                .document
+                .numbering
+                .as_ref()
+                .and_then(|numbering| numbering.get_abstract_num_for(list_id))
+                .and_then(|definition| {
+                    definition
+                        .levels
+                        .iter()
+                        .find(|candidate| candidate.ilvl == level)
+                })
+                .and_then(|level| level.ppr.as_ref())
+                .and_then(|ppr| ppr.ind_left)
+                .map(|value| i64::from(value.0))
+                .filter(|value| *value > 0);
+            // The list levels the importer writes indent a quarter inch each.
+            Some(defined.unwrap_or(360 * (i64::from(level) + 1)))
+        };
+        let left = model
+            .style
+            .indent_left
+            .map(twips)
+            .filter(|value| *value > 0)
+            .or_else(numbered)
+            .or_else(|| self.styled_indent(model.paragraph_style.as_deref(), |ppr| ppr.ind_left))
+            .unwrap_or(0);
+        let right = model
+            .style
+            .indent_right
+            .map(twips)
+            .or_else(|| self.styled_indent(model.paragraph_style.as_deref(), |ppr| ppr.ind_right))
+            .unwrap_or(0);
+        Self::room_less_indents(self.base_room(), left, right)
+    }
+
+    /// Scale down the pictures of a built paragraph to the room its
+    /// indents leave, for a paragraph that took them after it was built (a
+    /// block quote's).
+    fn refit_pictures(&self, paragraph: &mut CT_P) {
+        let pictures = paragraph.runs.iter().any(|run| {
+            run.content
+                .iter()
+                .any(|content| matches!(content, RunContent::Drawing(_)))
+        });
+        if !pictures {
+            return;
+        }
+        let properties = paragraph.properties.as_ref();
+        let style = properties.and_then(|properties| properties.style_id.clone());
+        let left = properties
+            .and_then(|properties| properties.ind_left)
+            .map(|value| i64::from(value.0))
+            .filter(|value| *value > 0)
+            .or_else(|| {
+                properties
+                    .filter(|properties| properties.num_id.is_some())
+                    .and_then(|properties| properties.num_ilvl)
+                    .map(|level| 360 * (i64::from(level) + 1))
+            })
+            .or_else(|| self.styled_indent(style.as_deref(), |ppr| ppr.ind_left))
+            .unwrap_or(0);
+        let right = properties
+            .and_then(|properties| properties.ind_right)
+            .map(|value| i64::from(value.0))
+            .or_else(|| self.styled_indent(style.as_deref(), |ppr| ppr.ind_right))
+            .unwrap_or(0);
+        let room = Self::room_less_indents(self.base_room(), left, right);
+        for run in &mut paragraph.runs {
+            for content in &mut run.content {
+                if let RunContent::Drawing(drawing) = content
+                    && let Some(inline) = drawing.inline.as_mut()
+                    && inline.extent_cx.0 > room.width
+                {
+                    let scale = room.width as f64 / inline.extent_cx.0 as f64;
+                    inline.extent_cy.0 =
+                        ((inline.extent_cy.0 as f64 * scale).round() as i64).max(1);
+                    inline.extent_cx.0 = room.width;
+                }
+            }
+        }
+    }
+
     fn build_paragraph(&mut self, model: ParagraphModel) -> Result<CT_P> {
         self.bump_blocks("html")?;
         let mut hyperlink_ids = HashMap::new();
@@ -4422,6 +4793,12 @@ impl Importer<'_> {
                 hyperlink_ids.insert(url.clone(), relationship_id);
             }
         }
+        // Only a paragraph that holds a picture needs its room.
+        let room = model
+            .pieces
+            .iter()
+            .any(|piece| matches!(piece, InlinePiece::Image(_)))
+            .then(|| self.picture_room(&model));
         let mut output = CT_P::new();
         {
             let mut paragraph = Paragraph { inner: &mut output };
@@ -4495,7 +4872,13 @@ impl Importer<'_> {
                     }
                     InlinePiece::Image(image) => {
                         self.bump_runs()?;
-                        let run = paragraph.add_picture(&image.rel_id, image.width, image.height);
+                        let room = room.expect("a paragraph with a picture has its room");
+                        let (width, height) = image.size.fitted(room);
+                        let run = paragraph.add_picture(
+                            &image.rel_id,
+                            Length::emu(width),
+                            Length::emu(height),
+                        );
                         if let Some(RunContent::Drawing(drawing)) = run.content.last_mut()
                             && let Some(inline) = drawing.inline.as_mut()
                         {

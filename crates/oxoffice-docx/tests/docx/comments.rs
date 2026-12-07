@@ -14,6 +14,15 @@ use oxoffice_opc::OpcPackage;
 
 use crate::support::{doc_with, doc_with_body, reopen, texts, with_body};
 
+/// The body story of `doc`.
+fn body_story(doc: &Document) -> oxoffice_docx::StoryId {
+    doc.stories()
+        .unwrap()
+        .into_iter()
+        .find(|story| story.kind() == StoryKind::Body)
+        .unwrap()
+}
+
 /// Runs `start_run..end_run`, from body paragraph `start` to body paragraph `end`.
 fn run_range(start: usize, start_run: usize, end: usize, end_run: usize) -> RunRange {
     RunRange {
@@ -269,6 +278,163 @@ fn a_date_is_kept_as_written_and_a_date_that_is_not_rfc_3339_is_refused() {
         comment(&doc, reply).date(),
         Some("2026-09-16T12:30:15.250Z")
     );
+}
+
+/// A copied block takes its comments with it, under new ids, replies included.
+#[test]
+fn clone_content_copies_the_comments_anchored_in_the_block_with_their_replies() {
+    let mut doc = doc_with(&["Hello brave world", "other"]);
+    let root = doc
+        .add_comment_on_text(
+            "brave",
+            "Ada",
+            "root",
+            TextCommentOptions {
+                date: CommentDate::Undated,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let reply = doc.reply_to(root, "Ben", "a reply").unwrap();
+    let mut doc = reopen(&mut doc);
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let source = items[0].location().clone();
+    let destination = items[1].location().clone();
+    doc.clone_content(&source, &destination).unwrap();
+
+    let doc = reopen(&mut doc);
+    let listed: Vec<(i32, Option<i32>, String)> = doc
+        .comments()
+        .iter()
+        .map(|comment| (comment.id(), comment.parent_id(), comment.text()))
+        .collect();
+    assert_eq!(listed.len(), 4, "{listed:?}");
+    let copy = listed
+        .iter()
+        .find(|(id, _, text)| *id != root && text.contains("root"))
+        .expect("the root comment is copied");
+    assert!(copy.0 != reply);
+    let copied_reply = listed
+        .iter()
+        .find(|(id, parent, text)| {
+            *id != reply && text.contains("a reply") && *parent == Some(copy.0)
+        })
+        .expect("the reply is copied under the copied root");
+    assert!(copied_reply.0 != copy.0);
+    assert_eq!(
+        doc.comment_anchor_text(copy.0).unwrap().as_deref(),
+        Some("brave")
+    );
+    assert_eq!(
+        doc.comment_anchor_text(root).unwrap().as_deref(),
+        Some("brave")
+    );
+}
+
+/// A comment whose range is only partly in the copied block is copied with
+/// its range cut to the block, and the document stays valid.
+#[test]
+fn clone_content_cuts_a_comment_range_that_runs_past_the_block_to_the_block() {
+    let mut doc = doc_with(&["one", "two", "three"]);
+    let root = doc
+        .add_comment(run_range(0, 0, 1, 1), "Ada", None, "root")
+        .unwrap();
+    doc.reply_to(root, "Ben", "a reply").unwrap();
+    let mut doc = reopen(&mut doc);
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let source = items[0].location().clone();
+    let end = ContentLocation::end(body_story(&doc));
+    doc.clone_content(&source, &end).unwrap();
+    // And the block the range ends in.
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let second = items[1].location().clone();
+    doc.clone_content(&second, &ContentLocation::end(body_story(&doc)))
+        .unwrap();
+    let doc = reopen(&mut doc);
+    let report = doc.validate().unwrap();
+    assert!(report.is_valid(), "{:?}", report.findings);
+    assert_eq!(doc.comments().len(), 6);
+    for comment in doc.comments() {
+        assert!(
+            doc.comment_anchor(comment.id()).unwrap().is_some(),
+            "comment {} has a range",
+            comment.id()
+        );
+    }
+}
+
+/// A comment that is only a reference mark, a point, as some producers
+/// write one, stays a point in a copy of its block: no range is added.
+#[test]
+fn clone_content_keeps_a_point_comment_a_point() {
+    let mut doc = doc_with(&["alpha one", "beta two"]);
+    let id = doc
+        .add_comment(run_range(1, 0, 1, 1), "Ada", None, "point")
+        .unwrap();
+    let xml = main_part(&mut doc);
+    let (start, end) = (
+        format!(r#"<w:commentRangeStart w:id="{id}"/>"#),
+        format!(r#"<w:commentRangeEnd w:id="{id}"/>"#),
+    );
+    assert!(xml.contains(&start) && xml.contains(&end), "{xml}");
+    let xml = xml.replace(&start, "").replace(&end, "");
+    let mut doc = Document::from_bytes(&crate::support::with_main_part(
+        doc.to_bytes().unwrap(),
+        &xml,
+    ))
+    .unwrap();
+    assert_eq!(doc.comment_anchor_text(id).unwrap().as_deref(), Some(""));
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let source = items[1].location().clone();
+    doc.clone_content(&source, &ContentLocation::end(body_story(&doc)))
+        .unwrap();
+    let mut doc = reopen(&mut doc);
+    let xml = main_part(&mut doc);
+    assert!(!xml.contains("<w:commentRange"), "{xml}");
+    assert_eq!(xml.matches("<w:commentReference").count(), 2, "{xml}");
+    assert_eq!(doc.comments().len(), 2);
+    for comment in doc.comments() {
+        assert_eq!(doc.comment_anchor(comment.id()).unwrap(), None);
+        assert_eq!(
+            doc.comment_anchor_text(comment.id()).unwrap().as_deref(),
+            Some("")
+        );
+    }
+    let report = doc.validate().unwrap();
+    assert!(report.is_valid(), "{:?}", report.findings);
+}
+
+/// A copy of a comment has its own durable id and the original's instant.
+#[test]
+fn clone_content_gives_copied_comments_their_own_durable_ids_and_the_original_date() {
+    let mut doc = doc_with(&["Hello brave world", "other"]);
+    let root = doc
+        .add_comment_with_date(
+            run_range(0, 0, 0, 1),
+            "Ada",
+            None,
+            "root",
+            CommentDate::At("2026-09-16T11:00:00Z"),
+        )
+        .unwrap();
+    let mut doc = reopen(&mut doc);
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let (source, destination) = (items[0].location().clone(), items[1].location().clone());
+    doc.clone_content(&source, &destination).unwrap();
+    let doc = reopen(&mut doc);
+    let metadata = doc.comment_metadata();
+    let original = metadata.get(&root).expect("the original has metadata");
+    assert!(original.durable_id.is_some() && original.date_utc.is_some());
+    let copy = doc
+        .comments()
+        .iter()
+        .map(|comment| comment.id())
+        .find(|id| *id != root)
+        .unwrap();
+    let copied = metadata.get(&copy).expect("the copy has metadata");
+    assert!(copied.durable_id.is_some());
+    assert_ne!(copied.durable_id, original.durable_id);
+    assert_eq!(copied.date_utc, original.date_utc);
 }
 
 /// Threads are flat, as Word rewrites them (W11): a reply to a reply names
@@ -2258,4 +2424,38 @@ fn removing_or_moving_a_comment_removes_the_google_control_it_left_empty() {
             "{case}: after a reopen"
         );
     }
+}
+
+/// An opened document saves the copied comments: the copy is not an edit of
+/// the body part alone.
+#[test]
+fn clone_content_of_an_opened_document_saves_the_copied_comments_and_replies() {
+    let mut doc = doc_with(&["Hello brave world", "other"]);
+    let root = doc
+        .add_comment_on_text(
+            "brave",
+            "Ada",
+            "root",
+            TextCommentOptions {
+                date: CommentDate::Undated,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    doc.reply_to(root, "Ben", "a reply").unwrap();
+    let bytes = doc.to_bytes().unwrap();
+    let mut doc = Document::from_bytes(&bytes).unwrap();
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let (source, destination) = (items[0].location().clone(), items[1].location().clone());
+    // The in-place route the Python binding takes for body indexes declines a
+    // block with comment anchors, and the staged route copies them.
+    if doc.clone_body_block_in_place(0, 1).unwrap().is_none() {
+        doc.clone_content(&source, &destination).unwrap();
+    }
+    let saved = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+    let mut listed: Vec<String> = saved.comments().iter().map(|c| c.text()).collect();
+    listed.sort();
+    assert_eq!(listed, ["a reply", "a reply", "root", "root"]);
+    let ids: std::collections::HashSet<i32> = saved.comments().iter().map(|c| c.id()).collect();
+    assert_eq!(ids.len(), 4);
 }

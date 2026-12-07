@@ -17,7 +17,9 @@ impl PyFragmentConflictPolicy {
     /// an id the destination lacks (Word's localized Policepardfaut) takes the destination's default. A default
     /// paragraph style does when it is that default under another id; a different one is imported under its own id,
     /// no longer a default: the styles based on it and the text that names it keep its look, text that names no style
-    /// takes the destination's default paragraph style.
+    /// takes the destination's default paragraph style and keeps the source's default font (every script) and size,
+    /// written on its runs where the destination's differ; a theme font is written as the font the source's theme
+    /// names.
     #[staticmethod]
     fn reuse_equivalent() -> Self {
         Self {

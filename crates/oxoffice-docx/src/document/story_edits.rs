@@ -962,8 +962,15 @@ impl Document {
     /// Insert one bounded HTML fragment at a checked block location.
     ///
     /// Images are resolved only from data URIs or the explicit resource slice.
-    /// The document remains unchanged if parsing, projection, package
-    /// reconciliation, insertion, or reopen validation fails.
+    /// A picture wider than the room it is in (the text column of the section
+    /// that holds the location, or the table cell, less the paragraph's
+    /// indents) is scaled down to it, aspect ratio kept, and one taller than
+    /// the text height too; none is scaled up. A cell is as wide as its own
+    /// `w:tcW`, else the grid columns it spans; in a table with no grid, as
+    /// its share of the table's width (of the text column when the table
+    /// gives none) by the grid columns its row spans. The document remains
+    /// unchanged if parsing, projection, package reconciliation, insertion,
+    /// or reopen validation fails.
     pub fn insert_html_fragment(
         &mut self,
         destination: &ContentLocation,
@@ -997,8 +1004,39 @@ impl Document {
             && !in_control)
             .then(|| modeled_main_cell_route(&source_xml, &owner))
             .transpose()?;
-        let projected =
-            crate::html::project_html_fragment(&mut candidate, &destination.story, html, images)?;
+        let place = match (&modeled_cell_route, destination.story.kind) {
+            (Some((content_index, cell_index)), StoryKind::TableCell) => {
+                let mut cell_index = *cell_index;
+                let column = crate::html::body_column_width(&candidate, *content_index);
+                let width = match candidate.document.body.content.get_mut(*content_index) {
+                    Some(BodyContent::Table(table)) => nth_cell_in_table(table, &mut cell_index)
+                        .map(|cell| (std::ptr::from_ref::<CT_Tc>(cell), dxa_cell_width(cell)))
+                        .map(|(target, own)| {
+                            // The width walk reaches every cell this one does,
+                            // controls included; should it miss one, the cell
+                            // keeps its own width, else the text column.
+                            cell_width_in_table(table, target, column)
+                                .unwrap_or_else(|| own.unwrap_or(column))
+                        }),
+                    _ => None,
+                };
+                // Less the cell margins.
+                width.map_or(crate::html::FragmentPlace::Body(None), |width| {
+                    crate::html::FragmentPlace::Cell((width - 216).max(360))
+                })
+            }
+            (_, StoryKind::Body) if part_name == candidate.doc_part_name && !in_control => {
+                crate::html::FragmentPlace::Body(Some(direct_index))
+            }
+            _ => crate::html::FragmentPlace::Body(None),
+        };
+        let projected = crate::html::project_html_fragment(
+            &mut candidate,
+            &destination.story,
+            html,
+            images,
+            place,
+        )?;
         let inserted_count = projected.content.len();
         if destination.story.kind == StoryKind::Body
             && part_name == candidate.doc_part_name
@@ -1226,7 +1264,11 @@ impl Document {
     /// The bookmark markers the child owns (see [`Self::remove_content_at`])
     /// are copied with it. Document-wide identities of the copy are made
     /// unique, a note it references is copied for it, and its paragraphs and
-    /// table rows drop `w14:paraId` and `w14:textId`.
+    /// table rows drop `w14:paraId` and `w14:textId`. The comments anchored
+    /// in the block are copied with it, replies included, under new ids. A
+    /// comment whose range is only partly in the block is copied with its
+    /// range cut to the block; a comment that is only a reference mark stays
+    /// one.
     pub fn clone_content(
         &mut self,
         source_location: &ContentLocation,
@@ -1275,7 +1317,14 @@ impl Document {
         let content = close_content_fragment_namespaces(&fragment.xml, &fragment.namespace_scope)?;
         let (boundary, _) = destination_slot.insertion(&destination_xml, &content)?;
         copy_shown_notes(&mut candidate, &mut fragment)?;
-        freshen_content_fragment_identities(&mut candidate, &mut fragment)?;
+        if copy_fragment_comments(&mut candidate, &mut fragment, &source_xml)? {
+            freshen_content_fragment_identities_keeping_comment_anchors(
+                &mut candidate,
+                &mut fragment,
+            )?;
+        } else {
+            freshen_content_fragment_identities(&mut candidate, &mut fragment)?;
+        }
         let fragment_xml =
             content_fragment_for_insertion(&candidate, &destination.story, &fragment)?;
         let mut updated = destination_xml;
@@ -1644,4 +1693,131 @@ fn root_local_name(xml: &[u8]) -> Option<Vec<u8>> {
             _ => buffer.clear(),
         }
     }
+}
+
+/// The width in twips a cell's own `w:tcW` gives, when it gives one.
+fn dxa_cell_width(cell: &CT_Tc) -> Option<i32> {
+    cell.properties
+        .as_ref()
+        .and_then(|properties| properties.width.as_ref())
+        .filter(|width| width.width_type == "dxa" && width.w > 0)
+        .map(|width| width.w)
+}
+
+/// The width in twips of `target`, a cell of `table` or of a table nested in
+/// one of its cells, when `table` sits in a text column `column` twips wide:
+/// the cell's own `w:tcW`, else the grid columns it spans (after the row's
+/// `w:gridBefore` and the cells before it). In a table with no grid, its
+/// share of the table's width, or of `column` when the table gives none, by
+/// the grid columns the cells of its row span. Rows and cells that content
+/// controls hold count where they stand, and a table nested in a cell's
+/// block control is nested in that cell. `None` when `target` is none of
+/// these cells.
+fn cell_width_in_table(table: &CT_Tbl, target: *const CT_Tc, column: i32) -> Option<i32> {
+    let grid: Vec<i32> = table.grid.as_ref().map_or_else(Vec::new, |grid| {
+        grid.columns.iter().map(|column| column.width.0).collect()
+    });
+    let table_width = table
+        .properties
+        .as_ref()
+        .and_then(|properties| properties.width.as_ref())
+        .filter(|width| width.width_type == "dxa" && width.w > 0)
+        .map(|width| width.w);
+    let span = |cell: &CT_Tc| {
+        cell.properties
+            .as_ref()
+            .and_then(|properties| properties.grid_span)
+            .unwrap_or(1)
+            .max(1) as usize
+    };
+    let rows = in_document_order(&table.rows, &table.content_controls, |child| match child {
+        SdtContent::Row(row) => Some(row),
+        _ => None,
+    });
+    for row in rows {
+        let cells = in_document_order(&row.cells, &row.content_controls, |child| match child {
+            SdtContent::Cell(cell) => Some(cell),
+            _ => None,
+        });
+        let spans: usize = cells.iter().map(|cell| span(cell)).sum();
+        let mut start = row
+            .properties
+            .as_ref()
+            .and_then(|properties| properties.grid_before)
+            .unwrap_or(0) as usize;
+        for cell in cells {
+            let end = start.saturating_add(span(cell));
+            let width = dxa_cell_width(cell).unwrap_or_else(|| {
+                if grid.is_empty() {
+                    let base = i64::from(table_width.unwrap_or(column));
+                    let share = base * span(cell) as i64 / spans.max(1) as i64;
+                    i32::try_from(share).unwrap_or(i32::MAX)
+                } else {
+                    let spanned = &grid[start.min(grid.len())..end.min(grid.len())];
+                    if spanned.is_empty() {
+                        // A row that runs past the grid: the average column.
+                        grid.iter().sum::<i32>() / grid.len() as i32 * span(cell) as i32
+                    } else {
+                        spanned.iter().sum()
+                    }
+                }
+            });
+            start = end;
+            if std::ptr::eq(cell, target) {
+                return Some(width);
+            }
+            let inner = (width - 216).max(360);
+            let nested = cell.content.iter().find_map(|content| match content {
+                CellContent::Table(nested) => cell_width_in_table(nested, target, inner),
+                CellContent::ContentControl(control) => {
+                    cell_width_in_control(control, target, inner)
+                }
+                CellContent::Paragraph(_) => None,
+            });
+            if nested.is_some() {
+                return nested;
+            }
+        }
+    }
+    None
+}
+
+/// The width of `target` in a table that `control`, a block control in a
+/// cell whose text is `inner` twips wide, holds.
+fn cell_width_in_control(control: &CT_Sdt, target: *const CT_Tc, inner: i32) -> Option<i32> {
+    control.content.iter().find_map(|child| match child {
+        SdtContent::Table(table) => cell_width_in_table(table, target, inner),
+        SdtContent::ContentControl(control) => cell_width_in_control(control, target, inner),
+        _ => None,
+    })
+}
+
+/// The rows of a table, or the cells of a row, in document order: its own
+/// `items` and those its content `controls` hold (nested ones included) at
+/// the boundaries they stand before, `pick` choosing what a control holds.
+fn in_document_order<'a, T>(
+    items: &'a [T],
+    controls: &'a [(usize, usize, CT_Sdt)],
+    pick: fn(&'a SdtContent) -> Option<&'a T>,
+) -> Vec<&'a T> {
+    fn held<'a, T>(
+        control: &'a CT_Sdt,
+        pick: fn(&'a SdtContent) -> Option<&'a T>,
+        out: &mut Vec<&'a T>,
+    ) {
+        for child in &control.content {
+            match child {
+                SdtContent::ContentControl(control) => held(control, pick, out),
+                child => out.extend(pick(child)),
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for boundary in 0..=items.len() {
+        for (_, _, control) in controls.iter().filter(|(at, _, _)| *at == boundary) {
+            held(control, pick, &mut out);
+        }
+        out.extend(items.get(boundary));
+    }
+    out
 }

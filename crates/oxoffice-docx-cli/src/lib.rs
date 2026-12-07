@@ -397,7 +397,10 @@ enum Command {
     /// HTML, and written as DOCX; `--to` is then optional, while a DOCX input
     /// needs it. Headings get Heading N, lists numbering, tables a header row;
     /// block quotes get Quote and code Preformatted. Links are kept, and so
-    /// are images (HTML: data URIs; Markdown: files next to the input).
+    /// are images (HTML: data URIs; Markdown: files next to the input), scaled
+    /// down, aspect ratio kept, to the room they are in (the text column of the
+    /// section or the table cell, less indents, and the text height) and never
+    /// scaled up; an HTML `width` or `height` (attribute or inline `style`) is kept when it fits.
     /// `--template` gives the styles, numbering, headers and footers of a DOCX
     /// or DOTX. What the import drops or approximates is a
     /// `<location>: <message>` line on stderr (`bytes 0..23` for Markdown,

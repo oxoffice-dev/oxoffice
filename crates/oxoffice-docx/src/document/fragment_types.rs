@@ -28,6 +28,7 @@ pub struct FragmentConflictPolicy {
     reuse_equivalent_numbering: bool,
     reuse_equivalent_related_parts: bool,
     preserve_source_effective_defaults: bool,
+    keep_source_default_font: bool,
     keep_destination_formatting: bool,
 }
 
@@ -46,13 +47,17 @@ impl FragmentConflictPolicy {
     /// id, no longer a default, as a different default under the
     /// destination's id is renamed. The styles based on it and the text that
     /// names it keep its look; text that names no style takes the
-    /// destination's default paragraph style.
+    /// destination's default paragraph style, and keeps the source's default
+    /// font (every script) and size, written on its runs where the
+    /// destination's default gives another; a source theme font is written as
+    /// the font that theme names.
     pub const fn reuse_equivalent() -> Self {
         Self {
             reuse_equivalent_styles: true,
             reuse_equivalent_numbering: true,
             reuse_equivalent_related_parts: true,
             preserve_source_effective_defaults: false,
+            keep_source_default_font: true,
             keep_destination_formatting: false,
         }
     }
@@ -66,6 +71,7 @@ impl FragmentConflictPolicy {
             reuse_equivalent_numbering: false,
             reuse_equivalent_related_parts: false,
             preserve_source_effective_defaults: false,
+            keep_source_default_font: true,
             keep_destination_formatting: false,
         }
     }
@@ -118,6 +124,12 @@ impl FragmentConflictPolicy {
     pub const fn with_related_part_reuse(mut self, reuse: bool) -> Self {
         self.reuse_equivalent_related_parts = reuse;
         self
+    }
+
+    /// Whether the text that relies on the source's default font keeps it
+    /// where the destination's default gives another.
+    pub(crate) const fn keeps_source_default_font(self) -> bool {
+        self.keep_source_default_font
     }
 
     pub(crate) const fn reuse_styles(self) -> bool {

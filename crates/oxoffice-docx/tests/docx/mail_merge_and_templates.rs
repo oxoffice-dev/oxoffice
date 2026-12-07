@@ -1013,6 +1013,28 @@ fn a_rich_merge_puts_a_whole_document_in_place_of_a_field() {
     );
 }
 
+#[test]
+fn a_rich_merge_of_a_document_with_the_same_default_font_writes_no_run_properties() {
+    let template = doc_with_body(&format!("<w:p>{}</w:p>", merge_field("Terms")));
+    let terms = doc_with(&["Payment within 30 days."]).to_bytes().unwrap();
+    let data = MailMergeData {
+        records: vec![MailMergeRecord {
+            values: BTreeMap::from([("Terms".to_owned(), MailMergeValue::Fragment(terms))]),
+            regions: BTreeMap::new(),
+        }],
+        sources: BTreeMap::new(),
+    };
+    let mut outputs = template.mail_merge_rich(&data, None).unwrap();
+    let bytes = outputs[0].to_bytes().unwrap();
+    let parts = crate::support::package_parts(&bytes);
+    let main = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+    assert!(
+        !main.contains("<w:rFonts") && !main.contains("<w:sz ") && !main.contains("NormalMerge"),
+        "{main}"
+    );
+    assert!(!String::from_utf8_lossy(&parts["word/styles.xml"]).contains("NormalMerge"));
+}
+
 /// One table row of these cells, each a paragraph of raw runs.
 fn row(cells: &[String]) -> String {
     let cells: String = cells
