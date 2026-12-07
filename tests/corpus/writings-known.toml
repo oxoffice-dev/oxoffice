@@ -42,30 +42,18 @@
 # W: a scoped replacement in a direct body paragraph is made in place, as
 # Python's Paragraph.replace_text makes it, and the save then writes the main
 # part in the in-place writer's canonical form (Google's w:val="1" as an
-# empty w:i, an empty w:pPr left out, no blank text between tags), where the
-# staged route keeps the producer's bytes of the paragraphs it does not edit.
-# A writing the in-place route does not take (other prefixes) keeps them; a
-# compare of an indented writing with its edit then sees a paragraph holding
-# a revision written without the indents, and blank text counts there
-# (comparison/source_scopes.rs canonical_owner_tokens).
+# empty w:i, an empty w:pPr or w:rPr left out, no blank text between tags),
+# where the staged route keeps the producer's bytes of the paragraphs it does
+# not edit. A writing the in-place route does not take (other prefixes) keeps
+# them. In google/form.docx the one difference is a single empty w:pPr (line 23
+# of the saved part): the original's writing drops it, the other prefixes keep
+# it. The comparison reads an empty w:pPr or w:rPr and blank text between
+# elements as absent (comparison/source_scopes.rs canonical_owner_tokens).
 
 [[known]]
 input = "google/form.docx"
 writing = "other-prefixes"
 operation = "edit xml"
 issue = 952
-message = "word/document.xml reads otherwise"
+message = "word/document.xml reads otherwise, line 23: "
 
-[[known]]
-input = "libreoffice/contract.docx"
-writing = "indented"
-operation = "compare"
-issue = 952
-message = "comparison cannot change body/paragraph[18], which holds an existing tracked revision: the edited document changes it"
-
-[[known]]
-input = "libreoffice/contract.docx"
-writing = "tag-spacing"
-operation = "compare"
-issue = 952
-message = "comparison cannot change body/paragraph[18], which holds an existing tracked revision: the edited document changes it"

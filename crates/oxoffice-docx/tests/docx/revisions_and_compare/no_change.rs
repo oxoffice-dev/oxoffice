@@ -119,6 +119,24 @@ fn a_held_paragraph_whose_dropped_value_changed_keeps_the_refusal() {
 }
 
 #[test]
+fn a_held_paragraph_written_with_other_indentation_compares_unchanged() {
+    // Blank text between elements is indentation, and an empty `w:rPr` is
+    // no run properties: a save writes neither.
+    let body = |gap: &str, empty: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Term.</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r>{1}<w:t xml:space="preserve">Kept </w:t></w:r>{0}"#,
+                r#"<w:ins w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:t>clause.</w:t></w:r></w:ins></w:p>"#,
+            ),
+            gap, empty
+        ))
+    };
+    let mut original = body("\n    ", "<w:rPr/>");
+    original.compare(&body("", ""), AUTHOR, DATE).unwrap();
+}
+
+#[test]
 fn a_held_paragraph_whose_blank_math_text_changed_keeps_the_refusal() {
     // Blank text is content in a math run: the held paragraph changed, and
     // the comparison may not replace it.

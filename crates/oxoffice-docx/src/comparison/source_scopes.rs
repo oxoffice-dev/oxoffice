@@ -392,12 +392,30 @@ pub(super) fn same_written_owner(
     Ok(canonical_owner_tokens(&left)? == canonical_owner_tokens(&right)?)
 }
 
+/// The tokens without an empty `pPr` or `rPr`: no properties say what an
+/// absent container says, and a save leaves the empty one out.
+fn without_empty_properties(tokens: Vec<String>) -> Vec<String> {
+    let empty = |name: &str| format!("start Bound(Namespace({W_NS:?})) \"{name}\" []");
+    let (p_pr, r_pr) = (empty("pPr"), empty("rPr"));
+    let is_empty_properties = |start: &String| *start == p_pr || *start == r_pr;
+    let mut kept: Vec<String> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token == "end" && kept.last().is_some_and(is_empty_properties) {
+            kept.pop();
+        } else {
+            kept.push(token);
+        }
+    }
+    kept
+}
+
 /// One owner's XML read so that two serializations of one tree compare
 /// equal, as [`canonical_owned_story`] reads a story, and further: character
 /// and entity references read as the characters they stand for, and
-/// adjacent text reads as one token. Blank text counts everywhere: it is
-/// content in Word's and math's text elements, and two writings that differ
-/// in it are not taken for one tree.
+/// adjacent text reads as one token. Blank text counts only inside a text
+/// element (`t`, `instrText`, `delText`, `delInstrText`) or under
+/// `xml:space="preserve"`, where it is content; between other elements it is
+/// indentation, which a writer adds or drops.
 fn canonical_owner_tokens(xml: &str) -> Result<Vec<String>> {
     let scan_error = |error: &dyn std::fmt::Display| {
         Error::Other(format!("comparison owner scan failed: {error}"))
@@ -406,7 +424,12 @@ fn canonical_owner_tokens(xml: &str) -> Result<Vec<String>> {
     reader.config_mut().trim_text(false);
     let mut tokens = Vec::new();
     let mut text = String::new();
-    let flush = |tokens: &mut Vec<String>, text: &mut String| {
+    // Whether each open element holds text that counts, blank or not.
+    let mut keeps_blank: Vec<bool> = Vec::new();
+    let flush = |tokens: &mut Vec<String>, text: &mut String, keep: bool| {
+        if text.trim().is_empty() && !keep {
+            text.clear();
+        }
         if !text.is_empty() {
             tokens.push(format!("text {:?}", std::mem::take(text)));
         }
@@ -420,7 +443,7 @@ fn canonical_owner_tokens(xml: &str) -> Result<Vec<String>> {
             Event::Start(element) => (element, false),
             Event::Empty(element) => (element, true),
             Event::End(_) => {
-                flush(&mut tokens, &mut text);
+                flush(&mut tokens, &mut text, keeps_blank.pop().unwrap_or(true));
                 tokens.push("end".to_owned());
                 buffer.clear();
                 continue;
@@ -462,7 +485,11 @@ fn canonical_owner_tokens(xml: &str) -> Result<Vec<String>> {
                 continue;
             }
         };
-        flush(&mut tokens, &mut text);
+        flush(
+            &mut tokens,
+            &mut text,
+            keeps_blank.last().copied().unwrap_or(true),
+        );
         let resolver = reader.resolver();
         let (namespace, local) = resolver.resolve_element(element.name());
         let mut attributes = Vec::new();
@@ -488,6 +515,18 @@ fn canonical_owner_tokens(xml: &str) -> Result<Vec<String>> {
             ));
         }
         attributes.sort();
+        let preserve = element.attributes().flatten().any(|attribute| {
+            attribute.key.as_ref() == b"xml:space" && attribute.value.as_ref() == b"preserve"
+        });
+        if !empty {
+            keeps_blank.push(
+                preserve
+                    || matches!(
+                        local.as_ref(),
+                        b"t" | b"instrText" | b"delText" | b"delInstrText"
+                    ),
+            );
+        }
         tokens.push(format!(
             "start {namespace:?} {:?} {attributes:?}",
             String::from_utf8_lossy(local.as_ref())
@@ -497,8 +536,8 @@ fn canonical_owner_tokens(xml: &str) -> Result<Vec<String>> {
         }
         buffer.clear();
     }
-    flush(&mut tokens, &mut text);
-    Ok(tokens)
+    flush(&mut tokens, &mut text, true);
+    Ok(without_empty_properties(tokens))
 }
 
 /// An owned story read so that two serializations of one tree compare equal:
