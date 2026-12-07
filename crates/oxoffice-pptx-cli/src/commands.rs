@@ -2169,6 +2169,7 @@ fn resolve_layout(presentation: &Presentation, layout: &str) -> Result<usize> {
 }
 
 /// Imports a selected source batch and publishes one complete new file.
+#[allow(clippy::too_many_arguments)]
 pub fn slide_import(
     destination: &Path,
     source: &Path,
