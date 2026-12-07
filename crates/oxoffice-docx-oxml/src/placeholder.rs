@@ -2086,6 +2086,23 @@ fn walk_field_marks(para: &CT_P, wrappers: &[Wrapper], runs: &[TextRun]) -> Walk
         .collect()
 }
 
+/// Whether any of the last `chars` characters of `para`'s text, read as a
+/// replacement reads it, is the result of a field, which it never edits;
+/// `open` holds the complex fields open before the paragraph and, after,
+/// those open after it.
+#[doc(hidden)]
+pub fn tail_is_field_result(para: &CT_P, chars: usize, open: &mut OpenFields) -> bool {
+    let Ok(TextWalk { runs, wrappers, .. }) = text_runs_in(para, None, None) else {
+        return true;
+    };
+    let marks = walk_field_marks(para, &wrappers, &runs);
+    let (_, map, after) = build_char_map(para, &wrappers, &runs, SEARCH, (open, &marks));
+    *open = after;
+    map[map.len().saturating_sub(chars)..]
+        .iter()
+        .any(|mapping| mapping.field_result)
+}
+
 /// The complex fields open at a point of a story whose marks lie in runs
 /// the model holds as raw XML, outermost first: a field left open at the
 /// end of its paragraph, such as a table of contents or a REF whose result

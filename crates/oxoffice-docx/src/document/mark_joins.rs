@@ -6,7 +6,9 @@ use std::ops::Range;
 
 use oxoffice_docx_oxml::content_control::{CT_Sdt, SdtContent};
 use oxoffice_docx_oxml::document::{BodyContent, CT_Body};
-use oxoffice_docx_oxml::placeholder::{SkipCause, note_skipped_match};
+use oxoffice_docx_oxml::placeholder::{
+    OpenFields, SkipCause, note_skipped_match, tail_is_field_result,
+};
 use oxoffice_docx_oxml::text::CT_P;
 
 /// The byte ranges of the matches in a text, without overlaps.
@@ -169,7 +171,15 @@ fn gather_in_join(paragraphs: &mut [&mut CT_P], find: &Find<'_>) {
         // The start of the match must be plain runs too, or the replacement
         // of its paragraph would skip it with its rest moved there.
         let tail = joined[found.range.start..ends[found.start]].chars().count();
-        if !paragraphs[found.start].ends_with_plain_runs(tail) {
+        // Nor may it be a field's result, which the replacement of its
+        // paragraph skips; the fields open before it are read from the join.
+        let mut open = OpenFields::default();
+        for paragraph in &paragraphs[..found.start] {
+            tail_is_field_result(paragraph, 0, &mut open);
+        }
+        if !paragraphs[found.start].ends_with_plain_runs(tail)
+            || tail_is_field_result(paragraphs[found.start], tail, &mut open)
+        {
             note_skipped_match(
                 &joined[found.range.clone()],
                 &joined,
