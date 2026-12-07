@@ -189,6 +189,77 @@ fn declared_bindings(xml: &[u8]) -> Vec<(String, String)> {
     bindings
 }
 
+/// The bindings in scope at each element of `xml` that starts at one of
+/// `offsets`, as (prefix, namespace) pairs, the default namespace under an
+/// empty prefix: those of `inherited` (the scope `xml` is read in, keyed
+/// `xmlns:p`), of the element's ancestors in `xml`, and its own. A fragment cut out at such an
+/// element is read with them, its names by namespace wherever a writer
+/// declared them: on the root, or again on the element (as an in-place edit
+/// writes a run).
+pub(super) fn scopes_at(
+    xml: &str,
+    inherited: &[(String, String)],
+    offsets: &[usize],
+) -> Result<HashMap<usize, Vec<(String, String)>>> {
+    let declarations = |element: &BytesStart<'_>| -> Result<Vec<(String, String)>> {
+        let mut found = Vec::new();
+        for attribute in element.attributes() {
+            let attribute = attribute.map_err(|error| Error::Other(error.to_string()))?;
+            let name = attribute.key.as_ref();
+            let prefix = match name.strip_prefix(b"xmlns") {
+                Some(b"") => "",
+                Some(rest) => match rest.strip_prefix(b":") {
+                    Some(prefix) => std::str::from_utf8(prefix).map_err(utf8_error)?,
+                    None => continue,
+                },
+                None => continue,
+            };
+            let uri = oxoffice_core::xml::attribute_text(&attribute)
+                .map_err(|error| Error::Other(error.to_string()))?;
+            found.push((prefix.to_owned(), uri.into_owned()));
+        }
+        Ok(found)
+    };
+    let mut frames = vec![
+        inherited
+            .iter()
+            .map(|(key, uri)| {
+                let prefix = key.strip_prefix("xmlns:").unwrap_or_default();
+                (prefix.to_owned(), uri.clone())
+            })
+            .collect::<Vec<_>>(),
+    ];
+    let offsets = offsets.iter().copied().collect::<HashSet<_>>();
+    let mut scopes = HashMap::new();
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    reader.config_mut().check_end_names = false;
+    while scopes.len() < offsets.len() {
+        let before = reader.buffer_position() as usize;
+        let event = reader
+            .read_event()
+            .map_err(|error| Error::Other(format!("comparison scope scan failed: {error}")))?;
+        match event {
+            Event::Start(element) => {
+                frames.push(declarations(&element)?);
+                if offsets.contains(&before) {
+                    scopes.insert(before, frames.concat());
+                }
+            }
+            Event::Empty(element) if offsets.contains(&before) => {
+                let own = declarations(&element)?;
+                scopes.insert(before, [frames.concat(), own].concat());
+            }
+            Event::End(_) => {
+                frames.pop();
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(scopes)
+}
+
 pub(super) fn declared_prefixes(element: &BytesStart<'_>) -> Result<HashSet<String>> {
     let mut declarations = HashSet::new();
     for attribute in element.attributes() {

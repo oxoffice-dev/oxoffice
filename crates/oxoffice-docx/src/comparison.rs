@@ -92,7 +92,7 @@ use move_pairs::{crossing_reply_additions, pair_moves, share_trailing_move};
 use namespaces::{
     actual_root_bindings, bound_word_prefix, declared_prefixes, drawing_signature,
     element_inner_range_any_prefix, foreign_word_binding, required_external_bindings, root_prefix,
-    scan_root_start,
+    scan_root_start, scopes_at,
 };
 pub(crate) use postconditions::reopen_staged;
 use postconditions::{
@@ -1005,6 +1005,7 @@ impl Document {
                 extract_body_inner(original_xml)?,
                 extract_body_inner(edited_xml)?,
                 [&main_prefixes[0], &main_prefixes[1]],
+                [&original_bindings, &edited_bindings],
             )?
         {
             // Box by box, whatever the formatting policy: an edit inside a box

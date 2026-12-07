@@ -115,6 +115,48 @@ fn a_text_box_edited_inside_is_tracked_inside_each_copy_of_the_box() {
 }
 
 #[test]
+fn a_text_box_host_written_again_alike_is_compared_inside() {
+    // An in-place edit may write the run holding a box again, alike: its
+    // declarations repeated from its part, its properties written otherwise.
+    // The box is the same box, and an edit inside it is tracked inside it,
+    // not as the run deleted and inserted again.
+    let run = crate::support::text_box_run(7, &plain("Inside the box"));
+    let start = run.find("<mc:AlternateContent").unwrap() + "<mc:AlternateContent".len();
+    let declarations = &run[start..start + run[start..].find('>').unwrap()];
+    let version = |text: &str, host_start: &str| {
+        let host = run
+            .replacen(declarations, "", 1)
+            .replace("Inside the box", text);
+        let host = host.replacen("<w:r>", host_start, 1);
+        with_part(
+            &mut doc_with_body(&plain("Placeholder.")),
+            "document.xml",
+            |xml| {
+                let body = xml.replacen("<w:body>", &format!("<w:body{declarations}>"), 1);
+                body.replacen(&plain("Placeholder."), &format!("<w:p>{host}</w:p>"), 1)
+            },
+        )
+    };
+    for (original, edited) in [
+        ("<w:r>".to_owned(), format!("<w:r{declarations}>")),
+        ("<w:r><w:rPr/>".to_owned(), "<w:r>".to_owned()),
+        (
+            r#"<w:r><w:rPr><w:b w:val="1"/></w:rPr>"#.to_owned(),
+            "<w:r><w:rPr><w:b/></w:rPr>".to_owned(),
+        ),
+    ] {
+        let mut doc = version("Inside the box", &original);
+        let diagnostics = doc
+            .compare(&version("Within the box", &edited), AUTHOR, DATE)
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{original}: {diagnostics:?}");
+        let xml = part_xml(&mut reopen(&mut doc), "document.xml");
+        assert_eq!(xml.matches("<mc:AlternateContent").count(), 1, "{xml}");
+        assert_eq!(xml.matches(">Within the box</w:t>").count(), 2, "{xml}");
+    }
+}
+
+#[test]
 fn a_text_box_deleted_replaced_or_reframed_is_redlined_with_its_text_deleted_inside() {
     // A box deleted or replaced, or whose frame or run changed as well as
     // its text, is deleted and inserted whole: each copy of the deleted box

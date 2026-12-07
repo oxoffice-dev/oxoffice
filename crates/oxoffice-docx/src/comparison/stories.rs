@@ -501,6 +501,7 @@ pub(super) fn compare_story_inner(
                 &bound_word_prefix(original_bindings, word_prefix),
                 &bound_word_prefix(edited_bindings, word_prefix),
             ],
+            [original_bindings, edited_bindings],
         )?;
     compare_story_inner_impl(
         original,
@@ -548,14 +549,23 @@ pub(super) fn compare_story_inner_impl(
     if (!original_text_boxes.is_empty() || !edited_text_boxes.is_empty())
         && (ignored
             || original_text_boxes.len() == edited_text_boxes.len()
-                && text_box_run_skeletons(original, &original_text_boxes, &original_prefix)?
-                    == text_box_run_skeletons(edited, &edited_text_boxes, &edited_prefix)?)
+                && text_box_run_skeletons(
+                    original,
+                    &original_text_boxes,
+                    &original_prefix,
+                    original_bindings,
+                )? == text_box_run_skeletons(
+                    edited,
+                    &edited_text_boxes,
+                    &edited_prefix,
+                    edited_bindings,
+                )?)
     {
         let marker = text_box_marker_local(original, edited, &original_prefix)?;
         let (masked_original, original_hosts) =
-            mask_text_box_subtrees(original, &original_prefix, &marker)?;
+            mask_text_box_subtrees(original, &original_prefix, &marker, original_bindings)?;
         let (masked_edited, edited_hosts) =
-            mask_text_box_subtrees(edited, &edited_prefix, &marker)?;
+            mask_text_box_subtrees(edited, &edited_prefix, &marker, edited_bindings)?;
         // Ignored, a box both inputs hold keeps the original's content.
         let compared = if ignored {
             None
