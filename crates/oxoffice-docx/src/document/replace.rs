@@ -374,6 +374,26 @@ impl Document {
         replacement: &str,
         expected: Option<usize>,
     ) -> Result<std::result::Result<usize, ReplacementCountMismatch>> {
+        // A direct body paragraph is edited in place, as the Python
+        // `Paragraph.replace_text` edits it; debug builds prove each call
+        // against the staged route.
+        if let Some(block) = self.current_direct_body_paragraph_block(location)
+            && let Some(answer) =
+                self.replace_text_in_block(location, block, placeholder, replacement, expected)?
+        {
+            return Ok(answer);
+        }
+        self.try_replace_text_at_staged(location, placeholder, replacement, expected)
+    }
+
+    /// [`Self::try_replace_text_at`] on the staged route alone.
+    pub(crate) fn try_replace_text_at_staged(
+        &mut self,
+        location: &ContentLocation,
+        placeholder: &str,
+        replacement: &str,
+        expected: Option<usize>,
+    ) -> Result<std::result::Result<usize, ReplacementCountMismatch>> {
         if self.tracking.is_some() {
             return self.replace_text_at_tracked(location, placeholder, replacement, expected);
         }
@@ -393,6 +413,33 @@ impl Document {
     /// is refused as [`Self::try_replace_text_at`] refuses it.
     #[doc(hidden)]
     pub fn try_replace_text_in_cell(
+        &mut self,
+        cell: (usize, usize, usize),
+        paragraph: Option<usize>,
+        placeholder: &str,
+        replacement: &str,
+        expected: Option<usize>,
+    ) -> Result<std::result::Result<usize, ReplacementCountMismatch>> {
+        // A whole cell of a direct body table is edited in place, as the
+        // Python `Cell.replace_text` edits it; debug builds prove each call
+        // against the staged route.
+        let (table, row, column) = cell;
+        if paragraph.is_none()
+            && let Some(answer) = self.replace_cell_text_in_block(
+                table,
+                (row, column),
+                placeholder,
+                replacement,
+                expected,
+            )?
+        {
+            return Ok(answer);
+        }
+        self.try_replace_text_in_cell_staged(cell, paragraph, placeholder, replacement, expected)
+    }
+
+    /// [`Self::try_replace_text_in_cell`] on the staged route alone.
+    pub(crate) fn try_replace_text_in_cell_staged(
         &mut self,
         cell: (usize, usize, usize),
         paragraph: Option<usize>,

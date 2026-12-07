@@ -2921,6 +2921,29 @@ impl MainStoryLayout {
         Ok(None)
     }
 
+    /// The direct body slot of body item `index`, the inverse of
+    /// [`Self::direct_body_item`] with `content`: `None` for an item that is
+    /// not a direct body block.
+    pub(super) fn direct_body_slot(&self, xml: &[u8], index: usize) -> Result<Option<usize>> {
+        let blocks = self.blocks.iter().flat_map(|(start, block)| {
+            block
+                .items()
+                .iter()
+                .map(move |item| item.moved(|at, _| at + start))
+        });
+        let mut direct = 0;
+        for (at, item) in blocks.chain(self.frame_items()).enumerate().take(index + 1) {
+            if !item.direct_owner_child || self.is_section_properties(xml, &item)? {
+                continue;
+            }
+            if at == index {
+                return Ok(Some(direct));
+            }
+            direct += 1;
+        }
+        Ok(None)
+    }
+
     fn child_holding(&self, range: &Range<usize>) -> Option<usize> {
         let index = self
             .blocks

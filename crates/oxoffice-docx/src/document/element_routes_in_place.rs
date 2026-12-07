@@ -538,9 +538,46 @@ impl Document {
         #[cfg(debug_assertions)]
         self.assert_block_route_matches_staged(before, &result, true, Clone::clone, |staged| {
             let location = staged.fingerprinted(location);
-            staged.try_replace_text_at(&location, placeholder, replacement, expected)
+            staged.try_replace_text_at_staged(&location, placeholder, replacement, expected)
         });
         result
+    }
+
+    /// The block of the direct body paragraph `location` names, for
+    /// [`Self::replace_text_in_block`], when `location` is current: its body
+    /// story has the fingerprint the body has now. `None` for any other
+    /// location, a stale one included, and when the body does not read:
+    /// the staged route then answers it, with its own refusal.
+    pub(super) fn current_direct_body_paragraph_block(
+        &self,
+        location: &ContentLocation,
+    ) -> Option<crate::ControlBlock> {
+        let story = &location.story;
+        if story.kind != StoryKind::Body
+            || story.owner_index != 0
+            || story.part_name != self.doc_part_name
+            || location.is_end
+            || location.item_kind != StoryItemKind::Paragraph
+            || location.index_path.len() != 1
+        {
+            return None;
+        }
+        let (xml, content, children) = self.main_part_with_body_spans().ok()?;
+        let layout = self
+            .main_story_layout(&xml, &content, &children, true)
+            .ok()?;
+        let owner = layout.owner(&xml, StoryKind::Body, 0).ok()??;
+        if owner.fingerprint != story.fingerprint {
+            return None;
+        }
+        let slot = layout
+            .direct_body_slot(&xml, location.index_path[0])
+            .ok()??;
+        Some(crate::ControlBlock {
+            slot,
+            owner_index: 0,
+            item_index: 0,
+        })
     }
 
     fn replace_text_in_block_unchecked(
@@ -1309,5 +1346,196 @@ mod tests {
         );
         staged.replace_paragraph_xml(&location, &xml).unwrap();
         assert_eq!(saved_parts(&document), saved_parts(&staged));
+    }
+
+    /// The parts a save writes, byte for byte.
+    fn raw_parts(document: &Document) -> Vec<(String, String)> {
+        let package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(saved(document)))
+            .expect("a saved package reopens");
+        let mut parts = package
+            .parts
+            .iter()
+            .map(|(name, bytes)| (name.clone(), String::from_utf8_lossy(bytes).into_owned()))
+            .collect::<Vec<_>>();
+        parts.sort();
+        parts
+    }
+
+    /// A document saved with `body` as the children of its body.
+    fn with_body(body: &str) -> Document {
+        let mut package =
+            oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(saved(&Document::new())))
+                .unwrap();
+        let name = package.main_document_part().unwrap();
+        let xml = String::from_utf8(package.get_part(&name).unwrap().to_vec()).unwrap();
+        let xml = xml.replacen(
+            "<w:document ",
+            r#"<w:document xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+            1,
+        );
+        let start = xml.find("<w:body>").unwrap() + "<w:body>".len();
+        let end = xml.find("<w:sectPr").unwrap();
+        package.set_part(
+            &name,
+            format!("{}{body}{}", &xml[..start], &xml[end..]).into_bytes(),
+        );
+        let mut out = std::io::Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        Document::from_bytes(&out.into_inner()).unwrap()
+    }
+
+    /// The facade's scoped replacements take the in-place route where it
+    /// applies and answer, and save, what the staged route does: the same
+    /// counts, mismatches, refusals and parts. The bytes are the same but
+    /// under a session, where the staged route writes the root's namespace
+    /// declarations in its own order and the in-place route keeps the
+    /// producer's.
+    #[test]
+    fn facade_scoped_replacements_match_the_staged_route() {
+        const NAME: &str = r#"<w:p w14:paraId="1A2B3C4D" w14:textId="77777777" w:rsidR="00AB12CD" w:rsidRDefault="0044216F"><w:r w:rsidR="006333BD"><w:t>Hello NAME</w:t></w:r></w:p>"#;
+        const OTHER: &str = "<w:p><w:r><w:t>Other</w:t></w:r></w:p>";
+        let control = r#"<w:sdt><w:sdtPr><w:tag w:val="t"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>In NAME</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
+        let toc = concat!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Entry</w:t></w:r></w:p>"#,
+            "<w:p><w:r><w:t>Second NAME</w:t></w:r></w:p>",
+            r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        );
+        let straddle = r#"<w:p><w:r><w:t>Hello NA</w:t></w:r><w:fldSimple w:instr="PAGE"><w:r><w:t>ME</w:t></w:r></w:fldSimple></w:p>"#;
+        let table = r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>Cell NAME</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+        let plain = format!("{OTHER}{NAME}");
+        let after_control = format!("{control}{NAME}");
+        let in_table = format!("{OTHER}{table}");
+        enum Target {
+            Slot(usize),
+            Stale(usize),
+            Cell,
+        }
+        // Body, target, expected count, tracked, whether the call is edited
+        // in place, whether the saved bytes are the same.
+        type Case<'a> = (&'a str, &'a str, Target, Option<usize>, bool, bool, bool);
+        let cases: [Case; 10] = [
+            ("plain", &plain, Target::Slot(1), None, false, true, true),
+            ("tracked", &plain, Target::Slot(1), None, true, true, false),
+            (
+                "mismatch",
+                &plain,
+                Target::Slot(1),
+                Some(2),
+                false,
+                false,
+                true,
+            ),
+            (
+                "no match",
+                &plain,
+                Target::Slot(0),
+                None,
+                false,
+                false,
+                true,
+            ),
+            (
+                "after a block control",
+                &after_control,
+                Target::Slot(1),
+                Some(1),
+                false,
+                true,
+                true,
+            ),
+            (
+                "in an open complex field",
+                toc,
+                Target::Slot(1),
+                None,
+                false,
+                true,
+                true,
+            ),
+            (
+                "straddling a field",
+                straddle,
+                Target::Slot(0),
+                None,
+                false,
+                false,
+                true,
+            ),
+            (
+                "stale location",
+                &plain,
+                Target::Stale(1),
+                None,
+                false,
+                false,
+                true,
+            ),
+            ("cell", &in_table, Target::Cell, Some(1), false, true, true),
+            (
+                "tracked cell",
+                &in_table,
+                Target::Cell,
+                Some(1),
+                true,
+                true,
+                true,
+            ),
+        ];
+        for (name, body, target, expected, tracked, in_place, same_bytes) in cases {
+            let mut live = with_body(body);
+            if tracked {
+                let changes = crate::TrackedChanges::new(
+                    "Ann",
+                    crate::RevisionDate::At("2026-01-01T00:00:00Z"),
+                )
+                .unwrap();
+                live.start_tracked_changes(&changes).unwrap();
+            }
+            let location = match target {
+                Target::Slot(slot) | Target::Stale(slot) => {
+                    let location = live.direct_body_item_location(slot).unwrap();
+                    if matches!(target, Target::Stale(_)) {
+                        live.add_paragraph("Changed");
+                    }
+                    location
+                }
+                Target::Cell => None,
+            };
+            let mut staged = live.clone_for_staging();
+            let (answer, report) = held(&mut live, |document| match &location {
+                Some(location) => document.try_replace_text_at(location, "NAME", "World", expected),
+                None => {
+                    document.try_replace_text_in_cell((0, 0, 0), None, "NAME", "World", expected)
+                }
+            });
+            let staged_answer = match &location {
+                Some(location) => {
+                    staged.try_replace_text_at_staged(location, "NAME", "World", expected)
+                }
+                None => staged.try_replace_text_in_cell_staged(
+                    (0, 0, 0),
+                    None,
+                    "NAME",
+                    "World",
+                    expected,
+                ),
+            };
+            assert_eq!(
+                answer.map_err(|error| error.to_string()),
+                staged_answer.map_err(|error| error.to_string()),
+                "{name}"
+            );
+            assert_eq!(report.is_some(), in_place, "{name}: edited in place");
+            assert_eq!(
+                saved_parts(&live),
+                saved_parts(&staged),
+                "{name}: saved parts"
+            );
+            assert_eq!(
+                raw_parts(&live) == raw_parts(&staged),
+                same_bytes,
+                "{name}: bytes"
+            );
+        }
     }
 }
