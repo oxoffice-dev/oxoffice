@@ -4654,7 +4654,8 @@ impl PyDocument {
 
     /// Counts the occurrences of ``text`` without overlaps, matching case, and not across a paragraph end, and
     /// returns a dict keyed by story kind (``{"body": 3}``); a story kind with no match is absent. The text is
-    /// searched in the text a reader sees, and an empty ``text`` raises ``ValueError``.
+    /// searched in the text a reader sees, where a body paragraph whose mark is deleted joins the next one, as
+    /// replacing reads it, and an empty ``text`` raises ``ValueError``.
     ///
     /// The comments' own text is counted under ``"comment"``, but ``try_replace_text`` does not change it.
     fn count_text<'py>(&self, py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
@@ -5964,8 +5965,10 @@ impl PyDocument {
     /// Replace literal text only inside a checked paragraph, table or control item.
     ///
     /// ``item`` is a ``StoryItem`` from ``story_items``, of any story: a body paragraph or table, a table cell's
-    /// paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph boundary, and a
-    /// count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. A match across the edge
+    /// paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph boundary: a match
+    /// that starts here and runs across a deleted paragraph mark, which the accepted view joins over, raises
+    /// ``DocxError`` (``try_replace_text`` replaces it), and a count that differs from ``expect`` raises
+    /// ``ReplacementCountError`` and changes nothing. A match across the edge
     /// of a content control, a tracked insertion, a smart tag, a custom XML element or a field, or in the result of a
     /// complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and changes nothing; there is
     /// no ``allow_unreached`` here, ``replace_all`` has one. For one paragraph or cell, ``Paragraph.replace_text`` and

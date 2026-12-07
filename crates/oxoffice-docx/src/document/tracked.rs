@@ -174,6 +174,10 @@ impl Document {
             return Err(super::redline::refused("a replacement in a text box"));
         }
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
+        self.refuse_scoped_match_across_deleted_mark(
+            location,
+            &super::mark_joins::literal(placeholder),
+        )?;
         // The complex fields open where the paragraph starts.
         let mut open = {
             let (source, item) = self.story_item_source(location)?;

@@ -68,6 +68,7 @@ use crate::style::{self, Style, StyleBuilder};
 use crate::table::{Table, TableRef, validate_table_topology};
 
 mod checked_replacement;
+mod mark_joins;
 mod redline;
 mod story_paragraphs;
 mod tracked;

@@ -84,6 +84,22 @@ impl Document {
         &self,
         sources: &[StorySource<'_>],
     ) -> Result<Vec<StoryParagraph>> {
+        Ok(self
+            .joined_story_paragraphs_of(sources)?
+            .into_iter()
+            .map(|(paragraph, _)| paragraph)
+            .collect())
+    }
+
+    /// [`Self::story_paragraphs_of`], each paragraph with whether the
+    /// accepted view joins it to the next one: a body paragraph, or one of a
+    /// block content control, whose mark is deleted or moved away and ends
+    /// no section, followed by a sibling paragraph, as
+    /// `CT_Body::accepted_paragraph_joins_next_at` reads the model.
+    pub(super) fn joined_story_paragraphs_of(
+        &self,
+        sources: &[StorySource<'_>],
+    ) -> Result<Vec<(StoryParagraph, bool)>> {
         let mut paragraphs = Vec::new();
         let mut seen = HashSet::new();
         for source in sources {
@@ -126,6 +142,16 @@ impl Document {
                 &inventories,
                 &control_scopes,
             )?;
+            // The paragraphs a deleted mark may join: those of the body story
+            // and its block controls, before text boxes and preserved items.
+            let joinable = spans
+                .iter()
+                .enumerate()
+                .filter(|(owner, _)| {
+                    source.root_kind == StoryKind::Body && owners[*owner].1.kind == StoryKind::Body
+                })
+                .flat_map(|(_, paragraphs)| paragraphs.iter().map(|(_, span)| span.start))
+                .collect::<HashSet<_>>();
             // The paragraphs of a text box that is no story of its own, as one
             // in a run inside an inline smart tag or custom XML element, after
             // the paragraph that anchors it.
@@ -216,9 +242,10 @@ impl Document {
                 let scope = scopes.get(&span.start).ok_or_else(|| {
                     Error::Other("story paragraph namespace scope was not inventoried".to_owned())
                 })?;
-                let (style, text) = read_paragraph(xml, &span, scope)?;
+                let (style, text, mark_removed) = read_paragraph(xml, &span, scope)?;
                 part.push((
-                    span.start,
+                    span.clone(),
+                    mark_removed && joinable.contains(&span.start),
                     StoryParagraph {
                         kind: source.root_kind,
                         location,
@@ -227,8 +254,26 @@ impl Document {
                     },
                 ));
             }
-            part.sort_by_key(|(start, _)| *start);
-            paragraphs.extend(part.into_iter().map(|(_, paragraph)| paragraph));
+            part.sort_by_key(|(span, ..)| span.start);
+            // A paragraph joins the next when its mark goes and the next is
+            // its sibling: nothing but white space between the two.
+            let joins = (0..part.len())
+                .map(|index| {
+                    let (span, removed, _) = &part[index];
+                    *removed
+                        && part.get(index + 1).is_some_and(|(next, ..)| {
+                            joinable.contains(&next.start)
+                                && xml.get(span.end..next.start).is_some_and(|between| {
+                                    between.iter().all(u8::is_ascii_whitespace)
+                                })
+                        })
+                })
+                .collect::<Vec<_>>();
+            paragraphs.extend(
+                part.into_iter()
+                    .zip(joins)
+                    .map(|((_, _, paragraph), joins)| (paragraph, joins)),
+            );
         }
         Ok(paragraphs)
     }
@@ -238,7 +283,9 @@ impl Document {
     ///
     /// Each kind found comes once, in a fixed order: body, header, footer,
     /// footnote, endnote, comment. Occurrences do not overlap and never cross
-    /// the end of a paragraph. A header or a
+    /// the end of a paragraph, except where the accepted view joins two
+    /// paragraphs: a body paragraph, or one of a block content control, whose
+    /// mark is deleted, joins the next, as replacing reads it. A header or a
     /// footer counts once per part, so a text in the default and the first
     /// page header counts twice, as replacing it does. An empty `text` is
     /// refused.
@@ -247,8 +294,18 @@ impl Document {
             return Err(Error::Other("count_text needs a text to count".to_owned()));
         }
         let mut counts: Vec<(StoryKind, usize)> = Vec::new();
-        for paragraph in self.story_paragraphs()? {
-            let found = paragraph.text.matches(text).count();
+        // The texts of the paragraphs a deleted mark joins so far.
+        let mut joined = Vec::new();
+        for (paragraph, joins_next) in self.joined_story_paragraphs_of(&self.story_sources()?)? {
+            joined.push(paragraph.text);
+            if joins_next {
+                continue;
+            }
+            let found = super::mark_joins::joined_matches(
+                &std::mem::take(&mut joined),
+                &super::mark_joins::literal(text),
+            )
+            .len();
             if found == 0 {
                 continue;
             }
@@ -287,11 +344,15 @@ impl Document {
 /// `mc:Fallback` copy of a drawing, text boxes (listed on their own) and
 /// field codes. A complex field shows its
 /// text once every field open around it has reached its result.
+///
+/// The flag says whether the paragraph's mark is deleted or moved away
+/// (`w:pPr/w:rPr/w:del` or `w:moveFrom`) and ends no section, so that the
+/// accepted view joins the paragraph to a next one.
 fn read_paragraph(
     xml: &[u8],
     paragraph: &Range<usize>,
     scope: &BTreeMap<String, String>,
-) -> Result<(Option<String>, String)> {
+) -> Result<(Option<String>, String, bool)> {
     let (closed, _) = scoped_story_fragment(xml, paragraph.clone(), scope)?;
     let mut reader = NsReader::from_reader(closed.as_slice());
     reader.config_mut().trim_text(false);
@@ -301,6 +362,10 @@ fn read_paragraph(
     // The depth of the element whose subtree is left out, while inside it.
     let mut skipped: Option<usize> = None;
     let mut in_properties = false;
+    // Inside the mark's properties (`w:pPr/w:rPr`), whether the mark goes,
+    // and whether the paragraph ends a section.
+    let mut in_mark = false;
+    let (mut mark_removed, mut ends_section) = (false, false);
     let mut in_text = false;
     // For each complex field open here, whether it has reached its result.
     let mut fields: Vec<bool> = Vec::new();
@@ -322,6 +387,12 @@ fn read_paragraph(
                 if in_properties && depth == 2 && word && local == b"pStyle" {
                     style = word_value(&reader, &element)?;
                 }
+                if in_properties && depth == 2 && word {
+                    in_mark = local == b"rPr";
+                    ends_section |= local == b"sectPr";
+                }
+                mark_removed |=
+                    in_mark && depth == 3 && word && matches!(local, b"del" | b"moveFrom");
                 if skipped.is_none()
                     && ((word
                         && matches!(
@@ -346,6 +417,9 @@ fn read_paragraph(
                 if in_properties && depth == 2 && word && local == b"pStyle" {
                     style = word_value(&reader, &element)?;
                 }
+                ends_section |= in_properties && depth == 2 && word && local == b"sectPr";
+                mark_removed |=
+                    in_mark && depth == 3 && word && matches!(local, b"del" | b"moveFrom");
                 if skipped.is_none() && word && local == b"fldChar" {
                     field_char(&reader, &element, &mut fields)?;
                 } else if visible && word {
@@ -368,6 +442,9 @@ fn read_paragraph(
                 if depth == 1 {
                     in_properties = false;
                 }
+                if depth == 2 {
+                    in_mark = false;
+                }
             }
             Event::Text(value) if visible && in_text => text.push_str(
                 &quick_xml::escape::unescape(&oxoffice_core::xml_text::normalize_line_ends(
@@ -387,7 +464,7 @@ fn read_paragraph(
             Event::GeneralRef(value) if visible && in_text => {
                 text.push_str(&oxoffice_core::xml_text::resolve_entity(&value))
             }
-            Event::Eof => return Ok((style, text)),
+            Event::Eof => return Ok((style, text, mark_removed && !ends_section)),
             _ => {}
         }
         buffer.clear();

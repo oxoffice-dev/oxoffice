@@ -555,6 +555,10 @@ impl Document {
         let Some(source) = self.direct_paragraph_block_item(location, block)? else {
             return Ok(None);
         };
+        self.refuse_scoped_match_across_deleted_mark(
+            location,
+            &super::mark_joins::literal(placeholder),
+        )?;
         if self.tracking.is_some() {
             let Some(BodyContent::Paragraph(current)) = self.document.body.content.get(block.slot)
             else {

@@ -182,6 +182,7 @@ mod comment_text;
 mod content_removal;
 mod field_clone;
 mod field_spans;
+mod mark_join;
 mod range_anchors;
 mod raw_marks;
 mod run_edits;

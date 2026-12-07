@@ -157,3 +157,4 @@ dependency bumps and documentation.
 | 2026-12-06 | [The agent guide lives in the tool](2026-12-06-agent-guide-in-the-tool.md) | accepted |
 | 2026-12-06 | [The traps found while moving the skills' facts](2026-12-06-traps-found-moving-the-skills.md) | accepted |
 | 2026-12-07 | [docx: scoped replacements and tracked loops cost their own block](2026-12-07-docx-scoped-replacement-loops.md) | accepted |
+| 2026-12-07 | [Matching across a deleted paragraph mark](2026-12-07-docx-match-across-deleted-paragraph-mark.md) | accepted |

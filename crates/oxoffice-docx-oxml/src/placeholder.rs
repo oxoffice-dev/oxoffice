@@ -1208,6 +1208,10 @@ pub enum SkipCause {
     /// result is the field's own, which Word may compute again (a locked
     /// field or a form field's text is kept as it is).
     FieldResult,
+    /// A deleted paragraph mark, which the accepted view joins over, with a
+    /// field, a link, a content control, a tracked change or other content
+    /// the replacement cannot move between the match and the mark.
+    DeletedParagraphMark,
 }
 
 /// A match a replacement skipped because it cannot edit it, see
@@ -1245,6 +1249,9 @@ impl SkippedMatch {
                 "runs across the edge of a smart tag or custom XML element"
             }
             SkipCause::FieldResult => "is the result of a field",
+            SkipCause::DeletedParagraphMark => {
+                "runs across a deleted paragraph mark next to a field, a link, a content control or a tracked change"
+            }
         }
     }
 }
@@ -1289,6 +1296,22 @@ pub fn collect_straddling_matches<T>(replace: impl FnOnce() -> T) -> (T, Vec<Ski
         .unwrap_or_default();
     drop(restore);
     (result, found)
+}
+
+/// Record `matched`, a match in `paragraph` that a replacement skips because
+/// of `cause`, when a caller collects such matches (see
+/// [`collect_straddling_matches`]).
+#[doc(hidden)]
+pub fn note_skipped_match(matched: &str, paragraph: &str, cause: SkipCause) {
+    STRADDLES.with(|cell| {
+        if let Some(found) = cell.borrow_mut().as_mut() {
+            found.push(SkippedMatch {
+                matched: matched.to_owned(),
+                paragraph: paragraph.to_owned(),
+                cause,
+            });
+        }
+    });
 }
 
 /// Record a match that the replacement skips, when a caller collects them:
@@ -2061,6 +2084,23 @@ fn walk_field_marks(para: &CT_P, wrappers: &[Wrapper], runs: &[TextRun]) -> Walk
     runs.iter()
         .map(|run| text_run(para, wrappers, run).map_or_else(Vec::new, run_field_marks))
         .collect()
+}
+
+/// Whether any of the last `chars` characters of `para`'s text, read as a
+/// replacement reads it, is the result of a field, which it never edits;
+/// `open` holds the complex fields open before the paragraph and, after,
+/// those open after it.
+#[doc(hidden)]
+pub fn tail_is_field_result(para: &CT_P, chars: usize, open: &mut OpenFields) -> bool {
+    let Ok(TextWalk { runs, wrappers, .. }) = text_runs_in(para, None, None) else {
+        return true;
+    };
+    let marks = walk_field_marks(para, &wrappers, &runs);
+    let (_, map, after) = build_char_map(para, &wrappers, &runs, SEARCH, (open, &marks));
+    *open = after;
+    map[map.len().saturating_sub(chars)..]
+        .iter()
+        .any(|mapping| mapping.field_result)
 }
 
 /// The complex fields open at a point of a story whose marks lie in runs
