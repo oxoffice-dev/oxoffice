@@ -207,7 +207,8 @@ impl PyDocument {
     /// (``doc.paragraphs[-1]`` for the end); it returns a tuple of ``HtmlDiagnostic`` for what the importer dropped
     /// or did not understand (empty when nothing was). ``images`` is a list of ``(source, bytes, filename)`` that
     /// ``<img src>`` values are matched against; a picture wider than the room it is in (the text column of the
-    /// section, or the table cell, less the paragraph's indents) is scaled down to it, keeping its aspect ratio, and
+    /// section, or the table cell: its own width, else the grid columns it spans, else its share of the table's
+    /// width or of the text column; less the paragraph's indents) is scaled down to it, keeping its aspect ratio, and
     /// one taller than the text height too; none is scaled up. ``ValueError`` when ``after`` is not a live paragraph of this
     /// document; under a tracked changes session the inserted content is a tracked insertion.
     #[pyo3(signature = (html, *, after, images=Vec::new()))]
@@ -7275,7 +7276,8 @@ impl PyDocument {
     ///
     /// The copy keeps the formatting, fields and bookmarks; a copied bookmark is renamed ``MailMerge1``,
     /// ``MailMerge2`` and so on. The comments anchored in the block are copied with it, replies included, under new
-    /// ids.
+    /// ids. A comment whose range is only partly in the block is copied with its range cut to the block; a comment
+    /// that is only a reference mark stays one.
     fn clone_content(
         slf: Py<Self>,
         py: Python<'_>,

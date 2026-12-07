@@ -1342,11 +1342,13 @@ pub(super) fn freshen_content_fragment_identities_keeping_comment_anchors(
 
 /// Copy the comments the fragment is anchored to, replies included, with new
 /// ids, and point the fragment's anchors at the copies. An anchor whose
-/// comment the document does not define is dropped. Returns whether the
-/// fragment keeps any anchor.
+/// comment the document does not define is dropped. `source` is the XML of
+/// the story the fragment was copied from. Returns whether the fragment
+/// keeps any anchor.
 pub(super) fn copy_fragment_comments(
     document: &mut Document,
     fragment: &mut ContentFragment,
+    source: &[u8],
 ) -> Result<bool> {
     let wrapped = wrapped_content_fragment(fragment)?;
     let markers = crate::comments::comment_source_markers(&wrapped)?;
@@ -1409,36 +1411,50 @@ pub(super) fn copy_fragment_comments(
     replace_wrapped_content_fragment(fragment, &updated)?;
     // A comment whose range is only partly in the block is copied with its
     // range cut to the block, as Word does: the missing start goes at the
-    // block's start, the missing end and reference at its end.
+    // block's start, the missing end and reference at its end. A mark the
+    // source does not hold either is not added: a point comment, a
+    // reference alone, stays a point.
     let mut missing_start = Vec::new();
     let mut missing_end = Vec::new();
     let mut missing_reference = Vec::new();
+    let holds = |markers: &[crate::comments::CommentSourceMarker], id: i32, family: usize| {
+        markers
+            .iter()
+            .any(|marker| marker.id == id && marker.family == family)
+    };
+    let copied = || remap.keys().filter_map(|old| old.parse::<i32>().ok());
+    let source_markers = if copied().all(|old| (0..3).all(|family| holds(&markers, old, family))) {
+        Vec::new()
+    } else {
+        crate::comments::comment_source_markers(source)?
+    };
     for (old, new) in &remap {
         let Ok(old) = old.parse::<i32>() else {
             continue;
         };
-        let has = |family: usize| {
-            markers
-                .iter()
-                .any(|marker| marker.id == old && marker.family == family)
-        };
-        if !has(0) {
+        let has = |family: usize| holds(&markers, old, family);
+        let in_source = |family: usize| holds(&source_markers, old, family);
+        if !has(0) && in_source(0) {
             missing_start.push(new.clone());
         }
-        if !has(1) {
+        if !has(1) && in_source(1) {
             missing_end.push(new.clone());
         }
-        if !has(2) {
+        if !has(2) && in_source(2) {
             missing_reference.push(new.clone());
         }
     }
     if !(missing_start.is_empty() && missing_end.is_empty() && missing_reference.is_empty()) {
+        // The marks take a prefix the scope binds to WordprocessingML: their
+        // `id` attribute needs one.
         let prefix = fragment
             .namespace_scope
             .iter()
-            .find(|(_, uri)| uri.as_str() == WORD_NAMESPACE)
-            .map_or("w", |(prefix, _)| prefix.as_str())
-            .to_owned();
+            .find(|(prefix, uri)| uri.as_str() == WORD_NAMESPACE && !prefix.is_empty())
+            .map(|(prefix, _)| prefix.clone())
+            .ok_or_else(|| {
+                Error::Other("copied comment marks have no WordprocessingML prefix".to_owned())
+            })?;
         clip_comment_range(
             &mut fragment.xml,
             &prefix,
@@ -1450,8 +1466,10 @@ pub(super) fn copy_fragment_comments(
     Ok(!remap.is_empty())
 }
 
-/// Add the comment range marks `copy_fragment_comments` found missing to the
-/// first and last paragraph of `xml`.
+/// Add the comment range marks `copy_fragment_comments` found missing to
+/// the block `xml`: the starts at the start of its first paragraph, after
+/// the paragraph's properties, the ends and references at the end of its
+/// last paragraph.
 fn clip_comment_range(
     xml: &mut Vec<u8>,
     prefix: &str,
@@ -1459,34 +1477,8 @@ fn clip_comment_range(
     ends: &[String],
     references: &[String],
 ) -> Result<()> {
-    let open = format!("<{prefix}:p");
-    let close = format!("</{prefix}:p>");
-    let is_paragraph_open = |xml: &[u8], at: usize| {
-        xml[at..].starts_with(open.as_bytes())
-            && matches!(xml.get(at + open.len()), Some(b' ' | b'>' | b'/'))
-    };
-    // An empty paragraph written `<w:p/>` takes marks as `<w:p></w:p>`.
-    let mut at = 0;
-    while let Some(found) = xml[at..]
-        .windows(open.len())
-        .position(|w| w == open.as_bytes())
-    {
-        let start = at + found;
-        at = start + open.len();
-        if !is_paragraph_open(xml, start) {
-            continue;
-        }
-        let Some(end) = xml[start..].iter().position(|byte| *byte == b'>') else {
-            break;
-        };
-        let end = start + end;
-        if xml[end - 1] == b'/' {
-            xml.splice(end - 1..=end, format!("></{prefix}:p>").bytes());
-        }
-    }
-    let first = (0..xml.len())
-        .find(|at| is_paragraph_open(xml, *at))
-        .ok_or_else(|| Error::Other("copied comment has no paragraph to anchor".to_owned()))?;
+    let paragraph = format!("{prefix}:p");
+    let no_paragraph = || Error::Other("copied comment has no paragraph to anchor".to_owned());
     let end_ids = ends
         .iter()
         .map(|id| format!(r#"<{prefix}:commentRangeEnd {prefix}:id="{id}"/>"#));
@@ -1495,49 +1487,78 @@ fn clip_comment_range(
     });
     let tail: String = end_ids.chain(reference_runs).collect();
     if !tail.is_empty() {
-        let last = rfind_bytes(xml, close.as_bytes())
-            .ok_or_else(|| Error::Other("copied comment has no paragraph to anchor".to_owned()))?;
-        xml.splice(last..last, tail.bytes());
+        let (_, last) = outer_paragraphs(xml, &paragraph)?.ok_or_else(no_paragraph)?;
+        let appended = oxoffice_core::xml_element::append_content(&xml[last..], &tail)?;
+        xml.truncate(last);
+        xml.extend(appended);
     }
     if !starts.is_empty() {
         let head: String = starts
             .iter()
             .map(|id| format!(r#"<{prefix}:commentRangeStart {prefix}:id="{id}"/>"#))
             .collect();
-        let tag_end = first
-            + xml[first..]
-                .iter()
-                .position(|byte| *byte == b'>')
-                .ok_or_else(|| Error::Other("copied paragraph is not closed".to_owned()))?
-            + 1;
-        let mut insert = tag_end;
-        let properties = format!("<{prefix}:pPr");
-        if xml[tag_end..].starts_with(properties.as_bytes()) {
-            let property_end = if xml[tag_end..].starts_with(format!("<{prefix}:pPr/>").as_bytes())
-            {
-                tag_end + properties.len() + 2
-            } else {
-                let close_properties = format!("</{prefix}:pPr>");
-                tag_end
-                    + xml[tag_end..]
-                        .windows(close_properties.len())
-                        .position(|w| w == close_properties.as_bytes())
-                        .ok_or_else(|| {
-                            Error::Other("copied paragraph properties are not closed".to_owned())
-                        })?
-                    + close_properties.len()
+        let (first, _) = outer_paragraphs(xml, &paragraph)?.ok_or_else(no_paragraph)?;
+        let span = oxoffice_core::xml_element::element_span(&xml[first..])?;
+        if span.is_self_closing() {
+            let (written, _) = oxoffice_core::xml_element::replace_content(&xml[first..], &head)?;
+            xml.truncate(first);
+            xml.extend(written);
+        } else {
+            // After the paragraph's properties when they are its first child.
+            let content = first + span.content.start;
+            let child = content
+                + xml[content..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_whitespace())
+                    .count();
+            let insert = match oxoffice_core::xml_element::element_span(&xml[child..]) {
+                Ok(properties) if properties.name == format!("{prefix}:pPr") => {
+                    child + properties.range().end
+                }
+                _ => content,
             };
-            insert = property_end;
+            xml.splice(insert..insert, head.bytes());
         }
-        xml.splice(insert..insert, head.bytes());
     }
     Ok(())
 }
 
-fn rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .rposition(|window| window == needle)
+/// Where the first and the last paragraph named `name` of `xml` start, of
+/// those no other paragraph holds: a text box's paragraphs sit in one.
+fn outer_paragraphs(xml: &[u8], name: &str) -> Result<Option<(usize, usize)>> {
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    let position = |reader: &oxoffice_core::xml_reader::Reader<&[u8]>| {
+        usize::try_from(reader.buffer_position())
+            .map_err(|_| Error::Other("copied block is too large".to_owned()))
+    };
+    let mut open = 0usize;
+    let mut first = None;
+    let mut last = None;
+    loop {
+        let before = position(&reader)?;
+        let event = reader
+            .read_event()
+            .map_err(|error| Error::Other(format!("copied block XML is invalid: {error}")))?;
+        let outer = open == 0;
+        match event {
+            Event::Start(element) if element.name().as_ref() == name.as_bytes() => {
+                open += 1;
+            }
+            Event::Empty(element) if element.name().as_ref() == name.as_bytes() => {}
+            Event::End(element) if element.name().as_ref() == name.as_bytes() => {
+                open = open.saturating_sub(1);
+                continue;
+            }
+            Event::Eof => break,
+            _ => continue,
+        }
+        if outer {
+            first.get_or_insert(before);
+            last = Some(before);
+        }
+    }
+    Ok(first.zip(last))
 }
 
 /// Give a fresh value to each identity of the fragment, its bookmark markers

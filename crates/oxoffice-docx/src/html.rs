@@ -423,6 +423,7 @@ fn from_html_in_document(
         bookmark_names: HashSet::new(),
         place: FragmentPlace::default(),
         cell_width: None,
+        section: std::cell::Cell::new(None),
     };
     let mut importer = importer;
     importer.bookmark_names = importer.existing_bookmark_names();
@@ -480,6 +481,7 @@ pub(crate) fn project_html_fragment(
         bookmark_names: HashSet::new(),
         place,
         cell_width: None,
+        section: std::cell::Cell::new(None),
     };
     if dom_has_fragment_link(&dom) {
         importer.bookmark_names = importer.existing_bookmark_names();
@@ -3048,6 +3050,8 @@ struct Importer<'a> {
     place: FragmentPlace,
     /// The width of the table cell being written, in EMU.
     cell_width: Option<i64>,
+    /// The text area of the section the content goes in, read once.
+    section: std::cell::Cell<Option<Room>>,
 }
 
 /// Where imported HTML goes in its document.
@@ -3064,6 +3068,31 @@ impl Default for FragmentPlace {
     fn default() -> Self {
         Self::Body(None)
     }
+}
+
+/// The text area of the section that holds direct index `index` of `body`
+/// (the last section when none).
+fn body_section_room(body: &oxoffice_docx_oxml::document::CT_Body, index: Option<usize>) -> Room {
+    let own = index.and_then(|index| {
+        body.content
+            .iter()
+            .skip(index)
+            .find_map(|content| match content {
+                BodyContent::Paragraph(paragraph) => paragraph
+                    .properties
+                    .as_ref()
+                    .and_then(|properties| properties.sect_pr.as_ref()),
+                _ => None,
+            })
+    });
+    section_room(own.or(body.sect_pr.as_ref()))
+}
+
+/// The width in twips of the text column of the section that holds direct
+/// body index `index` of `document`.
+pub(crate) fn body_column_width(document: &Document, index: usize) -> i32 {
+    let room = body_section_room(&document.document.body, Some(index));
+    i32::try_from(room.width / 635).unwrap_or(i32::MAX)
 }
 
 /// The text area of a section, in EMU: the width of its first column (page
@@ -4612,27 +4641,22 @@ impl Importer<'_> {
     /// The room of a picture before the indents of its paragraph: the table
     /// cell, or the column of the section the content goes in.
     fn base_room(&self) -> Room {
-        let section_of = |index: Option<usize>| {
-            let body = &self.document.document.body;
-            let own = index.and_then(|index| {
-                body.content
-                    .iter()
-                    .skip(index)
-                    .find_map(|content| match content {
-                        BodyContent::Paragraph(paragraph) => paragraph
-                            .properties
-                            .as_ref()
-                            .and_then(|properties| properties.sect_pr.as_ref()),
-                        _ => None,
-                    })
-            });
-            section_room(own.or(body.sect_pr.as_ref()))
-        };
+        // The section is read at the first picture, once: the import does
+        // not change the sections of the document.
+        let section = self.section.get().unwrap_or_else(|| {
+            let index = match self.place {
+                FragmentPlace::Body(index) => index,
+                FragmentPlace::Cell(_) => None,
+            };
+            let room = body_section_room(&self.document.document.body, index);
+            self.section.set(Some(room));
+            room
+        });
         let mut room = match self.place {
-            FragmentPlace::Body(index) => section_of(index),
+            FragmentPlace::Body(_) => section,
             FragmentPlace::Cell(twips) => Room {
                 width: i64::from(twips).max(1) * 635,
-                height: section_of(None).height,
+                height: section.height,
             },
         };
         if let Some(cell) = self.cell_width {
@@ -4708,6 +4732,14 @@ impl Importer<'_> {
     /// indents leave, for a paragraph that took them after it was built (a
     /// block quote's).
     fn refit_pictures(&self, paragraph: &mut CT_P) {
+        let pictures = paragraph.runs.iter().any(|run| {
+            run.content
+                .iter()
+                .any(|content| matches!(content, RunContent::Drawing(_)))
+        });
+        if !pictures {
+            return;
+        }
         let properties = paragraph.properties.as_ref();
         let style = properties.and_then(|properties| properties.style_id.clone());
         let left = properties
@@ -4761,7 +4793,12 @@ impl Importer<'_> {
                 hyperlink_ids.insert(url.clone(), relationship_id);
             }
         }
-        let room = self.picture_room(&model);
+        // Only a paragraph that holds a picture needs its room.
+        let room = model
+            .pieces
+            .iter()
+            .any(|piece| matches!(piece, InlinePiece::Image(_)))
+            .then(|| self.picture_room(&model));
         let mut output = CT_P::new();
         {
             let mut paragraph = Paragraph { inner: &mut output };
@@ -4835,6 +4872,7 @@ impl Importer<'_> {
                     }
                     InlinePiece::Image(image) => {
                         self.bump_runs()?;
+                        let room = room.expect("a paragraph with a picture has its room");
                         let (width, height) = image.size.fitted(room);
                         let run = paragraph.add_picture(
                             &image.rel_id,

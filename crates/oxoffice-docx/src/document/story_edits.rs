@@ -965,8 +965,12 @@ impl Document {
     /// A picture wider than the room it is in (the text column of the section
     /// that holds the location, or the table cell, less the paragraph's
     /// indents) is scaled down to it, aspect ratio kept, and one taller than
-    /// the text height too; none is scaled up. The document remains unchanged if parsing, projection, package
-    /// reconciliation, insertion, or reopen validation fails.
+    /// the text height too; none is scaled up. A cell is as wide as its own
+    /// `w:tcW`, else the grid columns it spans; in a table with no grid, as
+    /// its share of the table's width (of the text column when the table
+    /// gives none) by the grid columns its row spans. The document remains
+    /// unchanged if parsing, projection, package reconciliation, insertion,
+    /// or reopen validation fails.
     pub fn insert_html_fragment(
         &mut self,
         destination: &ContentLocation,
@@ -1003,43 +1007,23 @@ impl Document {
         let place = match (&modeled_cell_route, destination.story.kind) {
             (Some((content_index, cell_index)), StoryKind::TableCell) => {
                 let mut cell_index = *cell_index;
-                let table_width = |table: &CT_Tbl| {
-                    let columns = table.grid.as_ref().map_or(0, |grid| grid.columns.len());
-                    let total: i32 = table.grid.as_ref().map_or(0, |grid| {
-                        grid.columns.iter().map(|column| column.width.0).sum()
-                    });
-                    (columns > 0).then(|| total / columns as i32)
+                let column = crate::html::body_column_width(&candidate, *content_index);
+                let width = match candidate.document.body.content.get_mut(*content_index) {
+                    Some(BodyContent::Table(table)) => nth_cell_in_table(table, &mut cell_index)
+                        .map(|cell| (std::ptr::from_ref::<CT_Tc>(cell), dxa_cell_width(cell)))
+                        .map(|(target, own)| {
+                            // A cell this walk does not reach (one in a row's
+                            // content control) keeps its own width, else the
+                            // text column.
+                            cell_width_in_table(table, target, column)
+                                .unwrap_or_else(|| own.unwrap_or(column))
+                        }),
+                    _ => None,
                 };
-                let (own, share) = match candidate.document.body.content.get_mut(*content_index) {
-                    Some(BodyContent::Table(table)) => {
-                        let share = table_width(table);
-                        let cell = nth_cell_in_table(table, &mut cell_index);
-                        (
-                            cell.map(|cell| {
-                                let span = cell
-                                    .properties
-                                    .as_ref()
-                                    .and_then(|properties| properties.grid_span)
-                                    .unwrap_or(1);
-                                let width = cell
-                                    .properties
-                                    .as_ref()
-                                    .and_then(|properties| properties.width.as_ref())
-                                    .filter(|width| width.width_type == "dxa" && width.w > 0)
-                                    .map(|width| width.w);
-                                (width, span)
-                            }),
-                            share,
-                        )
-                    }
-                    _ => (None, None),
-                };
-                // The cell's own width, else its share of the table grid,
-                // less the cell margins.
-                own.and_then(|(width, span)| width.or(share.map(|share| share * span as i32)))
-                    .map_or(crate::html::FragmentPlace::Body(None), |width| {
-                        crate::html::FragmentPlace::Cell((width - 216).max(360))
-                    })
+                // Less the cell margins.
+                width.map_or(crate::html::FragmentPlace::Body(None), |width| {
+                    crate::html::FragmentPlace::Cell((width - 216).max(360))
+                })
             }
             (_, StoryKind::Body) if part_name == candidate.doc_part_name && !in_control => {
                 crate::html::FragmentPlace::Body(Some(direct_index))
@@ -1281,7 +1265,10 @@ impl Document {
     /// are copied with it. Document-wide identities of the copy are made
     /// unique, a note it references is copied for it, and its paragraphs and
     /// table rows drop `w14:paraId` and `w14:textId`. The comments anchored
-    /// in the block are copied with it, replies included, under new ids.
+    /// in the block are copied with it, replies included, under new ids. A
+    /// comment whose range is only partly in the block is copied with its
+    /// range cut to the block; a comment that is only a reference mark stays
+    /// one.
     pub fn clone_content(
         &mut self,
         source_location: &ContentLocation,
@@ -1330,7 +1317,7 @@ impl Document {
         let content = close_content_fragment_namespaces(&fragment.xml, &fragment.namespace_scope)?;
         let (boundary, _) = destination_slot.insertion(&destination_xml, &content)?;
         copy_shown_notes(&mut candidate, &mut fragment)?;
-        if copy_fragment_comments(&mut candidate, &mut fragment)? {
+        if copy_fragment_comments(&mut candidate, &mut fragment, &source_xml)? {
             freshen_content_fragment_identities_keeping_comment_anchors(
                 &mut candidate,
                 &mut fragment,
@@ -1706,4 +1693,78 @@ fn root_local_name(xml: &[u8]) -> Option<Vec<u8>> {
             _ => buffer.clear(),
         }
     }
+}
+
+/// The width in twips a cell's own `w:tcW` gives, when it gives one.
+fn dxa_cell_width(cell: &CT_Tc) -> Option<i32> {
+    cell.properties
+        .as_ref()
+        .and_then(|properties| properties.width.as_ref())
+        .filter(|width| width.width_type == "dxa" && width.w > 0)
+        .map(|width| width.w)
+}
+
+/// The width in twips of `target`, a cell of `table` or of a table nested in
+/// one of its cells, when `table` sits in a text column `column` twips wide:
+/// the cell's own `w:tcW`, else the grid columns it spans (after the row's
+/// `w:gridBefore` and the cells before it). In a table with no grid, its
+/// share of the table's width, or of `column` when the table gives none, by
+/// the grid columns the cells of its row span. `None` when `target` is not
+/// a cell of a row of `table`.
+fn cell_width_in_table(table: &CT_Tbl, target: *const CT_Tc, column: i32) -> Option<i32> {
+    let grid: Vec<i32> = table.grid.as_ref().map_or_else(Vec::new, |grid| {
+        grid.columns.iter().map(|column| column.width.0).collect()
+    });
+    let table_width = table
+        .properties
+        .as_ref()
+        .and_then(|properties| properties.width.as_ref())
+        .filter(|width| width.width_type == "dxa" && width.w > 0)
+        .map(|width| width.w);
+    let span = |cell: &CT_Tc| {
+        cell.properties
+            .as_ref()
+            .and_then(|properties| properties.grid_span)
+            .unwrap_or(1)
+            .max(1) as usize
+    };
+    for row in &table.rows {
+        let spans: usize = row.cells.iter().map(span).sum();
+        let mut start = row
+            .properties
+            .as_ref()
+            .and_then(|properties| properties.grid_before)
+            .unwrap_or(0) as usize;
+        for cell in &row.cells {
+            let end = start.saturating_add(span(cell));
+            let width = dxa_cell_width(cell).unwrap_or_else(|| {
+                if grid.is_empty() {
+                    let base = i64::from(table_width.unwrap_or(column));
+                    let share = base * span(cell) as i64 / spans.max(1) as i64;
+                    i32::try_from(share).unwrap_or(i32::MAX)
+                } else {
+                    let spanned = &grid[start.min(grid.len())..end.min(grid.len())];
+                    if spanned.is_empty() {
+                        // A row that runs past the grid: the average column.
+                        grid.iter().sum::<i32>() / grid.len() as i32 * span(cell) as i32
+                    } else {
+                        spanned.iter().sum()
+                    }
+                }
+            });
+            start = end;
+            if std::ptr::eq(cell, target) {
+                return Some(width);
+            }
+            let inner = (width - 216).max(360);
+            for content in &cell.content {
+                if let CellContent::Table(nested) = content
+                    && let Some(width) = cell_width_in_table(nested, target, inner)
+                {
+                    return Some(width);
+                }
+            }
+        }
+    }
+    None
 }

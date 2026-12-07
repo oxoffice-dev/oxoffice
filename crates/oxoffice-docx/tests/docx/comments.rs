@@ -363,6 +363,47 @@ fn clone_content_cuts_a_comment_range_that_runs_past_the_block_to_the_block() {
     }
 }
 
+/// A comment that is only a reference mark, a point, as some producers
+/// write one, stays a point in a copy of its block: no range is added.
+#[test]
+fn clone_content_keeps_a_point_comment_a_point() {
+    let mut doc = doc_with(&["alpha one", "beta two"]);
+    let id = doc
+        .add_comment(run_range(1, 0, 1, 1), "Ada", None, "point")
+        .unwrap();
+    let xml = main_part(&mut doc);
+    let (start, end) = (
+        format!(r#"<w:commentRangeStart w:id="{id}"/>"#),
+        format!(r#"<w:commentRangeEnd w:id="{id}"/>"#),
+    );
+    assert!(xml.contains(&start) && xml.contains(&end), "{xml}");
+    let xml = xml.replace(&start, "").replace(&end, "");
+    let mut doc = Document::from_bytes(&crate::support::with_main_part(
+        doc.to_bytes().unwrap(),
+        &xml,
+    ))
+    .unwrap();
+    assert_eq!(doc.comment_anchor_text(id).unwrap().as_deref(), Some(""));
+    let items = doc.story_items(&body_story(&doc)).unwrap();
+    let source = items[1].location().clone();
+    doc.clone_content(&source, &ContentLocation::end(body_story(&doc)))
+        .unwrap();
+    let mut doc = reopen(&mut doc);
+    let xml = main_part(&mut doc);
+    assert!(!xml.contains("<w:commentRange"), "{xml}");
+    assert_eq!(xml.matches("<w:commentReference").count(), 2, "{xml}");
+    assert_eq!(doc.comments().len(), 2);
+    for comment in doc.comments() {
+        assert_eq!(doc.comment_anchor(comment.id()).unwrap(), None);
+        assert_eq!(
+            doc.comment_anchor_text(comment.id()).unwrap().as_deref(),
+            Some("")
+        );
+    }
+    let report = doc.validate().unwrap();
+    assert!(report.is_valid(), "{:?}", report.findings);
+}
+
 /// A copy of a comment has its own durable id and the original's instant.
 #[test]
 fn clone_content_gives_copied_comments_their_own_durable_ids_and_the_original_date() {

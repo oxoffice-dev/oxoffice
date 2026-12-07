@@ -1200,6 +1200,81 @@ fn an_import_keeps_the_source_default_font_on_text_that_relies_on_it() {
     assert_eq!(fonts, ["Source Serif", "Source Serif"], "{fonts:?}");
 }
 
+/// A document of these paragraphs, these `w:docDefaults` over a theme whose
+/// minor font is Calibri, and a `Normal` style that sets `normal` as its
+/// font (no font when `None`).
+fn doc_with_normal_font(defaults: &str, normal: Option<&str>, paragraphs: &[&str]) -> Document {
+    let mut doc = doc_with_defaults(defaults, ("Calibri", ""), paragraphs);
+    if let Some(font) = normal {
+        doc.set_style(StyleBuilder::paragraph("Normal", "Normal").font(font))
+            .unwrap();
+    }
+    let doc = reopen(&mut doc);
+    assert!(doc.style("Normal").unwrap().is_default());
+    doc
+}
+
+/// Import every paragraph of `source` at the end of `doc` with the default
+/// policy, reopen `doc`, and give its saved main part.
+fn import_and_reopen(source: &Document, doc: &mut Document) -> String {
+    let fragment = whole_body(source);
+    doc.import_fragment(
+        &ContentLocation::end(body(doc)),
+        &fragment,
+        FragmentConflictPolicy::default(),
+    )
+    .unwrap();
+    *doc = reopen(doc);
+    let parts = crate::support::package_parts(&saved(doc));
+    String::from_utf8(parts["word/document.xml"].clone()).unwrap()
+}
+
+/// The `w:ascii` font the first run of body paragraph `index` shows.
+fn font_of(doc: &Document, index: usize) -> Option<String> {
+    let paragraph = doc.paragraph(index).expect("paragraph exists");
+    let run = paragraph.runs().next().expect("paragraph has a run");
+    doc.effective_run_properties(&paragraph, &run).font_ascii
+}
+
+#[test]
+fn an_import_keeps_the_font_the_source_normal_style_gives_text_that_names_no_style() {
+    let named = run_defaults(
+        r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>"#,
+        r#"<w:sz w:val="22"/>"#,
+        "",
+    );
+    let source = doc_with_normal_font(&named, Some("Georgia"), &["plain text"]);
+    let mut doc = doc_with_normal_font(&named, None, &["dest"]);
+    import_and_reopen(&source, &mut doc);
+    assert_eq!(font_of(&doc, 0).as_deref(), Some("Calibri"));
+    assert_eq!(font_of(&doc, 1).as_deref(), Some("Georgia"));
+    // As Word writes it: theme fonts in the defaults, the user's font in
+    // `Normal`, which Word shows over the theme font.
+    let themed = run_defaults(
+        r#"<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/>"#,
+        r#"<w:sz w:val="22"/>"#,
+        "",
+    );
+    let source = doc_with_normal_font(&themed, Some("Georgia"), &["plain text"]);
+    let mut doc = doc_with_normal_font(&themed, None, &["dest"]);
+    let main = import_and_reopen(&source, &mut doc);
+    assert_eq!(main.matches(r#"w:ascii="Georgia""#).count(), 1, "{main}");
+}
+
+#[test]
+fn an_import_writes_the_source_default_font_where_only_the_destination_normal_style_differs() {
+    let named = run_defaults(
+        r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>"#,
+        r#"<w:sz w:val="22"/>"#,
+        "",
+    );
+    let source = doc_with_normal_font(&named, None, &["plain text"]);
+    let mut doc = doc_with_normal_font(&named, Some("Georgia"), &["dest"]);
+    import_and_reopen(&source, &mut doc);
+    assert_eq!(font_of(&doc, 0).as_deref(), Some("Georgia"));
+    assert_eq!(font_of(&doc, 1).as_deref(), Some("Calibri"));
+}
+
 #[test]
 fn an_import_between_documents_with_the_same_default_font_writes_no_font() {
     let mut source = doc_with(&["plain text"]);

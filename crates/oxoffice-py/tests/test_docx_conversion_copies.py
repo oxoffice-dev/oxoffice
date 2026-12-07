@@ -66,13 +66,30 @@ def test_an_imported_fragment_keeps_the_source_default_font():
     doc.add_paragraph("dest")
     doc.default_font_name = "Dest Sans"
     doc = ox.Document.from_bytes(doc.to_bytes())
+    imported = import_body(source, doc)
+    assert [run.font.name for run in imported.runs] == ["Source Serif"]
+
+
+def import_body(source, doc):
+    """Import the whole body of ``source`` at the end of ``doc``; the saved paragraph "plain text"."""
     first = ox.ContentLocation(next(s for s in source.stories if s.kind == "body"), "paragraph", (0,))
     end = ox.ContentLocation.end(next(s for s in source.stories if s.kind == "body"))
     fragment = ox.DocumentFragment.from_range(source, first, end)
     doc.import_fragment(ox.ContentLocation.end(next(s for s in doc.stories if s.kind == "body")), fragment)
     saved = ox.Document.from_bytes(doc.to_bytes())
-    imported = next(p for p in saved.paragraphs if p.text == "plain text")
-    assert [run.font.name for run in imported.runs] == ["Source Serif"]
+    return next(p for p in saved.paragraphs if p.text == "plain text")
+
+
+def test_an_imported_fragment_keeps_the_font_the_source_normal_style_gives():
+    source = ox.Document()
+    source.add_paragraph("plain text")
+    source.set_style("Normal", font_name="Georgia")
+    source = ox.Document.from_bytes(source.to_bytes())
+    doc = ox.Document()
+    doc.add_paragraph("dest")
+    doc = ox.Document.from_bytes(doc.to_bytes())
+    imported = import_body(source, doc)
+    assert [run.font.name for run in imported.runs] == ["Georgia"]
 
 
 def test_html_picture_sizes_in_percent_and_other_units_and_in_a_table_cell():

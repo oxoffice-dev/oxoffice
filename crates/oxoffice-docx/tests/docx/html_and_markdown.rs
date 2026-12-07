@@ -2825,6 +2825,69 @@ fn html_inserted_in_a_section_fits_that_section_not_the_last() {
 }
 
 #[test]
+fn html_inserted_in_a_cell_fits_the_grid_columns_the_cell_spans() {
+    let cell = |properties: &str, text: &str| {
+        format!("<w:tc>{properties}<w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>")
+    };
+    let table = |properties: &str, grid: &str, cells: &[String]| {
+        format!(
+            "<w:tbl><w:tblPr>{properties}</w:tblPr>{grid}<w:tr>{}</w:tr></w:tbl>",
+            cells.concat()
+        )
+    };
+    // No cell gives its own width. An unequal grid, the second cell spanning
+    // its last two columns; a table with no grid and a width; one with
+    // neither, which takes the text column (9360 twips).
+    let body = [
+        table(
+            "",
+            r#"<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="1000"/><w:gridCol w:w="6360"/></w:tblGrid>"#,
+            &[cell("", "a"), cell(r#"<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>"#, "b")],
+        ),
+        table(
+            r#"<w:tblW w:w="6000" w:type="dxa"/>"#,
+            "",
+            &[cell("", "c"), cell("", "d")],
+        ),
+        table("", "", &[cell("", "e"), cell("", "f")]),
+        "<w:p/>".to_owned(),
+    ]
+    .concat();
+    let mut doc = doc_with_body(&body);
+    // Cells a, b, c and e.
+    for index in [0, 1, 2, 4] {
+        let cell = doc
+            .stories()
+            .unwrap()
+            .into_iter()
+            .filter(|story| story.kind() == StoryKind::TableCell)
+            .nth(index)
+            .unwrap();
+        let at = doc.story_items(&cell).unwrap()[0].location().clone();
+        doc.insert_html_fragment(&at, &format!("<p>{}</p>", wide("")), &[])
+            .unwrap();
+    }
+    let doc = reopen(&mut doc);
+    let widths: Vec<i64> = doc
+        .pictures()
+        .unwrap()
+        .iter()
+        .map(|picture| picture.width)
+        .collect();
+    // Each less the 108 twips of cell margin on each side.
+    let room = |twips: i64| (twips - 216) * 635;
+    assert_eq!(
+        widths,
+        [
+            room(2000),
+            room(1000 + 6360),
+            room(6000 / 2),
+            room(9360 / 2)
+        ]
+    );
+}
+
+#[test]
 fn html_pictures_in_a_list_item_and_a_quote_leave_room_for_the_indent() {
     let html = format!(
         "<ul><li>{}</li></ul><blockquote><p>{}</p></blockquote>",

@@ -109,12 +109,9 @@ fn theme_typeface(
     reference: &str,
 ) -> Option<String> {
     let fonts = &theme?.theme_elements.font_scheme;
-    let (collection, rest) = if let Some(rest) = reference.strip_prefix("major") {
-        (&fonts.major_font, rest)
-    } else if let Some(rest) = reference.strip_prefix("minor") {
-        (&fonts.minor_font, rest)
-    } else {
-        return None;
+    let (collection, rest) = match reference.strip_prefix("major") {
+        Some(rest) => (&fonts.major_font, rest),
+        None => (&fonts.minor_font, reference.strip_prefix("minor")?),
     };
     let face = match rest {
         "Ascii" | "HAnsi" => &collection.latin,
@@ -148,8 +145,10 @@ impl DefaultFont {
     }
 
     /// What the defaults of `styles` give text that names no style: the
-    /// document defaults under the default paragraph style.
-    pub(crate) fn of_destination(
+    /// document defaults under the default paragraph style. A level that
+    /// names a font and no theme font replaces the theme font it inherits,
+    /// as Word reads a `Normal` whose font the user set over theme defaults.
+    pub(crate) fn of_unstyled(
         styles: &CT_Styles,
         theme: Option<&oxoffice_drawing::theme::CT_OfficeStyleSheet>,
     ) -> Self {
@@ -159,9 +158,21 @@ impl DefaultFont {
             .map(|style| style.style_id.as_str())
         {
             for style in style::collect_style_chain(id, styles).into_iter().rev() {
-                if let Some(rpr) = &style.rpr {
-                    properties.merge_from(rpr);
+                let Some(level) = &style.rpr else {
+                    continue;
+                };
+                macro_rules! named_over_theme {
+                    ($name:ident, $theme:ident) => {
+                        if level.$name.is_some() && level.$theme.is_none() {
+                            properties.$theme = None;
+                        }
+                    };
                 }
+                named_over_theme!(font_ascii, font_ascii_theme);
+                named_over_theme!(font_hansi, font_hansi_theme);
+                named_over_theme!(font_east_asia, font_east_asia_theme);
+                named_over_theme!(font_cs, font_cs_theme);
+                properties.merge_from(level);
             }
         }
         Self::of(&properties, theme)
@@ -189,23 +200,37 @@ impl DefaultFont {
 /// What writing the source's default font on the runs of a fragment needs.
 struct FontPlan<'a> {
     styles: &'a CT_Styles,
+    /// The source's styles without its document defaults and with no
+    /// default paragraph style: what a paragraph's style chain adds to them.
     style_only: CT_Styles,
+    /// What the source's document defaults give a paragraph that names a
+    /// style.
     source: DefaultFont,
+    /// What the source gives a paragraph that names no style: its document
+    /// defaults under its default paragraph style.
+    source_unstyled: DefaultFont,
     destination: DefaultFont,
     /// Also name the default paragraph style on every paragraph, as inserting
     /// a whole document does.
     name_default_style: bool,
 }
 
+/// The source's defaults: what its document defaults give a paragraph that
+/// names a style, and what a paragraph that names none gets.
+fn source_default_fonts(fragment: &Document) -> (DefaultFont, DefaultFont) {
+    let theme = fragment.theme();
+    (
+        DefaultFont::of(&DefaultFont::defaults_rpr(&fragment.styles), theme),
+        DefaultFont::of_unstyled(&fragment.styles, theme),
+    )
+}
+
 /// Whether the defaults of the fragment's document give a font or size the
 /// defaults of `document` give another: the fonts the imported text must keep.
 fn keeps_source_default_font(fragment: &Document, document: &Document) -> bool {
-    let source = DefaultFont::of(
-        &DefaultFont::defaults_rpr(&fragment.styles),
-        fragment.theme(),
-    );
-    let destination = DefaultFont::of_destination(&document.styles, document.theme());
-    source.differs_from(&destination)
+    let (source, source_unstyled) = source_default_fonts(fragment);
+    let destination = DefaultFont::of_unstyled(&document.styles, document.theme());
+    source.differs_from(&destination) || source_unstyled.differs_from(&destination)
 }
 
 /// Materialize the source's default font components on the imported body,
@@ -220,11 +245,20 @@ fn prepare_fragment_body_effective_defaults(
     let styles = Arc::clone(&fragment.styles);
     let mut style_only = CT_Styles::clone(&styles);
     style_only.doc_defaults = None;
+    // A paragraph that names no style takes the default paragraph style as
+    // part of the source's defaults (`source_unstyled`), not of its chain.
+    for style in &mut style_only.styles {
+        if style.style_type == StyleType::Paragraph {
+            style.is_default = false;
+        }
+    }
+    let (source, source_unstyled) = source_default_fonts(fragment);
     let plan = FontPlan {
         styles: &styles,
         style_only,
-        source: DefaultFont::of(&DefaultFont::defaults_rpr(&styles), fragment.theme()),
-        destination: DefaultFont::of_destination(&document.styles, document.theme()),
+        source,
+        source_unstyled,
+        destination: DefaultFont::of_unstyled(&document.styles, document.theme()),
         name_default_style,
     };
     prepare_effective_defaults(&mut fragment.document.body.content, &plan);
@@ -388,6 +422,11 @@ fn prepare_effective_defaults(content: &mut [BodyContent], plan: &FontPlan<'_>) 
                 .get_default(StyleType::Paragraph)
                 .map(|style| style.style_id.clone());
         }
+        let source = if properties.style_id.is_none() {
+            &plan.source_unstyled
+        } else {
+            &plan.source
+        };
         let mut table_properties = CT_RPr::default();
         if let Some(id) = table {
             for style in style::collect_style_chain(id, plan.styles)
@@ -420,10 +459,10 @@ fn prepare_effective_defaults(content: &mut [BodyContent], plan: &FontPlan<'_>) 
                         && direct.$theme.is_none()
                         && chain.$name.is_none()
                         && chain.$theme.is_none()
-                        && plan.source.$part.is_some()
-                        && plan.source.$part != plan.destination.$part
+                        && source.$part.is_some()
+                        && source.$part != plan.destination.$part
                     {
-                        direct.$name = plan.source.$part.clone();
+                        direct.$name = source.$part.clone();
                     }
                 };
             }
@@ -433,17 +472,17 @@ fn prepare_effective_defaults(content: &mut [BodyContent], plan: &FontPlan<'_>) 
             keep!(font_cs, font_cs_theme, cs);
             if direct.sz.is_none()
                 && chain.sz.is_none()
-                && plan.source.sz.is_some()
-                && plan.source.sz != plan.destination.sz
+                && source.sz.is_some()
+                && source.sz != plan.destination.sz
             {
-                direct.sz = plan.source.sz;
+                direct.sz = source.sz;
             }
             if direct.sz_cs.is_none()
                 && chain.sz_cs.is_none()
-                && plan.source.sz_cs.is_some()
-                && plan.source.sz_cs != plan.destination.sz_cs
+                && source.sz_cs.is_some()
+                && source.sz_cs != plan.destination.sz_cs
             {
-                direct.sz_cs = plan.source.sz_cs;
+                direct.sz_cs = source.sz_cs;
             }
             if *direct == CT_RPr::default() {
                 run.properties = None;

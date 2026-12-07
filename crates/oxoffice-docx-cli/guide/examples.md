@@ -133,7 +133,8 @@ doc.save("added.docx")
 
 Clone only a plain paragraph: a clone copies fields and hyperlinks, and bookmarks under a new name
 (`MailMerge1`...). The comments anchored in the block are copied with it, replies included, under new
-ids; a comment whose range is only partly in the block is copied with its range cut to the block.
+ids; a comment whose range is only partly in the block is copied with its range cut to the block, and a
+comment that is only a reference mark stays one.
 
 ## Delete or move a block
 
