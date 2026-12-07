@@ -538,7 +538,8 @@ struct FrameRect {
 
 #[derive(Debug)]
 enum OdpObject {
-    Text(FrameRect, String),
+    /// A text box, and the `presentation:class` of the placeholder it was, if it was one.
+    Text(FrameRect, String, Option<String>),
     Shape(FrameRect, String),
     Table(FrameRect, Vec<Vec<String>>),
     Image(FrameRect, String),
@@ -617,7 +618,14 @@ fn from_odp_with_limits(bytes: &[u8], limits: OdpLimits) -> Result<OdpReadResult
         for (object_index, object) in page.objects.into_iter().enumerate() {
             let path = format!("slides/{page_index}/objects/{object_index}");
             match object {
-                OdpObject::Text(rect, text) => {
+                OdpObject::Text(rect, text, placeholder) => {
+                    if let Some(class) = placeholder {
+                        push_diagnostic(
+                            &mut diagnostics,
+                            &path,
+                            &format!("ODP {class} placeholder was read as a text box"),
+                        )?;
+                    }
                     presentation
                         .slide_mut(page_index)
                         .expect("new slide exists")
@@ -836,7 +844,12 @@ fn parse_page(page: &XmlNode) -> Result<OdpPage> {
                     ));
                 }
             } else if !text_boxes.is_empty() {
-                output.objects.push(OdpObject::Text(rect, node_text(child)));
+                let placeholder = child
+                    .attr(Some(PRESENTATION_NS), "class")
+                    .map(str::to_owned);
+                output
+                    .objects
+                    .push(OdpObject::Text(rect, node_text(child), placeholder));
             } else {
                 output.objects.push(OdpObject::Unsupported(
                     "unsupported ODP frame was dropped".to_owned(),

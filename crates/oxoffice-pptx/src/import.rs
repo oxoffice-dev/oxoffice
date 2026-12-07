@@ -579,7 +579,7 @@ impl Presentation {
             .ok_or_else(|| {
                 invalid_presentation_mutation(
                     OPERATION,
-                    "the source slide's layout has no name, pass the destination layout".to_owned(),
+                    "the source slide's layout has no name, pass the destination layout (`layout=` in Python, `--layout` on the command line)".to_owned(),
                 )
             })?;
         (0..self.layouts.len())
@@ -588,7 +588,7 @@ impl Presentation {
                 invalid_presentation_mutation(
                     OPERATION,
                     format!(
-                        "this presentation has no layout named {name:?}, pass the destination layout"
+                        "this presentation has no layout named {name:?}, pass the destination layout (`layout=` in Python, `--layout` on the command line)"
                     ),
                 )
             })

@@ -42,22 +42,32 @@ Everything else (setters, `run.text`, appends: `add_slide`, `add_textbox`, `add_
 
 ## Text fit and autofit
 
-Setting `auto_size` writes the flag only: `MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE` ("shrink text on overflow") writes an
-empty `a:normAutofit`, `SHAPE_TO_FIT_TEXT` an `a:spAutoFit`, and the shape keeps its size. `prs.refresh_autofit()`
-then writes what PowerPoint stores: the `fontScale` and `lnSpcReduction` of each shrinking frame, the new height of
-each resizing shape; call it after the last text change and before `save`, in either order of `auto_size` and text.
+Setting `auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE` ("shrink text on overflow") measures that frame with the layout
+engine and writes the `fontScale` and `lnSpcReduction` its text needs, together with the flag; no other frame changes.
+Text that fits at no scale gets the smallest scale (25 %), as in PowerPoint, and a `UserWarning` says it overflows.
+It measures with the deck's embedded fonts and the bundled ones: a font neither has is measured with a stand-in. A
+metric clone (Carlito for Calibri, Caladea for Cambria, Liberation Sans, Serif and Mono for Arial, Times New Roman and
+Courier New) measures as the font does and says nothing; any other stand-in gets a `UserWarning` naming both, once per
+font whatever the frame (`refresh_autofit(fonts=...)` measures with yours). A layout or master frame is
+measured on the first slide that shows it; with none, or when the frame cannot be measured, only the flag is written
+(with a warning), never an error. `SHAPE_TO_FIT_TEXT` writes an `a:spAutoFit` and the shape keeps its size.
+`prs.refresh_autofit()` measures every flagged frame again, after the text changed, and writes the new height of each
+resizing shape: call it after the last text change and before `save`, in either order of `auto_size` and text; a frame
+whose text fits at no scale gets the smallest scale and a diagnostic in its update, it does not raise.
 `text_frame.fit_text(font_family=None, max_size=18)` writes the largest whole point size up to `max_size` that fits
 on every run (python-pptx's call; `font_family=None` keeps each run's font), turns autofit off and wrap on; it
-raises `PptxError` when the text does not fit even at 1 pt. It lays out its own slide only, so another slide
-that cannot render (no layout relationship, a notes master without its theme) does not make it fail, where
+raises `PptxError` when the text does not fit even at 1 pt. It lays out its own slide only, as the `auto_size` setter
+does, so another slide that cannot render (no layout relationship, a notes master without its theme) does not make
+either fail, where
 `fit_report` and `refresh_autofit` still raise: on such a deck, fit the frames one by one with `fit_text`.
 
 `AutofitUpdate` (from `fit_text`, in `refresh_autofit().updates` and `FitFrameReport.update`): `owner_kind`, `owner_part`, `child_path` (list of ints)
 (`"slide"`, `"layout"`, `"master"`, `"notes-slide"`...), `slide_index`, `shape_id`, `name`, `cell`, `mode`
 (`"normal"`, `"shape"`, `"none"`), `status` (`"updated"`, `"unchanged"`, `"empty"` for a frame without text),
 `font_scale` and `line_spacing_reduction` (hundred-thousandths), `point_size` (from `fit_text`), `old_bounds` and
-`new_bounds` (left, top, width, height in EMU), `changed`, `diagnostics` (the fonts measured with a stand-in, such as
-`requested font "Calibri" measured with "Carlito"`: pass `font_dir=` or install them when the fit matters).
+`new_bounds` (left, top, width, height in EMU), `changed`, `diagnostics` (the fonts measured with a stand-in that is
+not a metric clone, such as `requested font "Calibri Light" measured with "Carlito"`: pass `font_dir=` or install them
+when the fit matters).
 
 ## Raw XML
 

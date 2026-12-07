@@ -2,16 +2,6 @@
 
 use super::*;
 
-pub(super) const CHART_TYPES: [(i64, oxoffice_docx::ChartKind); 7] = [
-    (1, oxoffice_docx::ChartKind::Area),
-    (51, oxoffice_docx::ChartKind::Bar),
-    (-4120, oxoffice_docx::ChartKind::Doughnut),
-    (65, oxoffice_docx::ChartKind::Line),
-    (5, oxoffice_docx::ChartKind::Pie),
-    (81, oxoffice_docx::ChartKind::Radar),
-    (74, oxoffice_docx::ChartKind::Scatter),
-];
-
 pub(super) fn checked_chart_inputs(
     chart_type: &Bound<'_, PyAny>,
     data: &Bound<'_, PyAny>,
@@ -22,9 +12,7 @@ pub(super) fn checked_chart_inputs(
         ));
     }
     let value = chart_type.extract::<i64>()?;
-    let kind = CHART_TYPES
-        .iter()
-        .find_map(|(v, k)| (*v == value).then_some(*k))
+    let kind = oxoffice_docx::ChartKind::from_xl_value(value)
         .ok_or_else(|| PyValueError::new_err(format!("unsupported XL_CHART_TYPE value {value}")))?;
     let (categories, series, number_format) =
         data.call_method0("_data")?

@@ -1169,15 +1169,17 @@ fn each_chart_kind_reads_back_with_its_kind_and_data() {
         ..data.clone()
     };
     // Excel's XlChartType values: a bar chart is drawn as clustered columns,
-    // lines and radar with markers, scatter as lines with markers.
+    // a line has no markers and a scatter has markers only, as in python-pptx.
     let cases = [
         (ChartKind::Bar, 51, &data),
-        (ChartKind::Line, 65, &data),
+        (ChartKind::Line, 4, &data),
+        (ChartKind::LineMarkers, 65, &data),
         (ChartKind::Pie, 5, &shares),
         (ChartKind::Doughnut, -4120, &shares),
         (ChartKind::Area, 1, &data),
         (ChartKind::Radar, 81, &data),
-        (ChartKind::Scatter, 74, &points),
+        (ChartKind::Scatter, -4169, &points),
+        (ChartKind::ScatterLines, 74, &points),
     ];
     let mut doc = doc_with(&["Charts"]);
     for (kind, _, data) in &cases {
@@ -1325,7 +1327,7 @@ fn a_chart_inserted_after_a_paragraph_lands_right_after_it() {
         .collect();
     assert_eq!(
         charts,
-        [(Some(5), "Early".to_owned()), (Some(65), "Late".to_owned())]
+        [(Some(5), "Early".to_owned()), (Some(4), "Late".to_owned())]
     );
     // Each chart has a part of its own.
     let saved = Saved::of(&mut doc);

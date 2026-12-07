@@ -1,6 +1,8 @@
 //! Behaviour of the pptx facade, one module per area, in one test binary:
 //! `cargo test -p oxoffice-pptx --test pptx`.
 
+#[cfg(feature = "render")]
+mod autofit_owner;
 mod charts;
 mod compatibility;
 mod corpus;

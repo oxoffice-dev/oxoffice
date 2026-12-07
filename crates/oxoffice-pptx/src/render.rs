@@ -67,6 +67,14 @@ pub struct TextFrameLayout {
     /// Ordered facts from this exact shape measurement, not another render.
     pub diagnostics: Vec<oxoffice_layout::Diagnostic>,
 }
+/// The one text frame an autofit refresh is limited to.
+#[cfg(feature = "render")]
+struct AutofitScope {
+    part: String,
+    child_path: Vec<usize>,
+    cell: Option<(usize, usize)>,
+}
+
 /// A checked physical text owner. Shape IDs are metadata, not selectors.
 #[cfg(feature = "render")]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -728,14 +736,84 @@ impl Presentation {
     }
 
     /// Recomputes explicitly flagged physical text owners and publishes once.
-    /// Ordinary render and save never invoke this operation.
+    /// Ordinary render and save never invoke this operation. A shrink-text
+    /// frame whose text does not fit even at the smallest scale takes that
+    /// scale, as PowerPoint does, and its update carries a diagnostic saying
+    /// the text overflows; it is not an error.
     #[cfg(feature = "render")]
     pub fn refresh_autofit(
         &mut self,
         font_files: &[(&str, &[u8])],
     ) -> Result<AutofitRefreshResult> {
+        self.refresh_autofit_scoped(font_files, None)
+    }
+
+    /// Recomputes the autofit of the one text frame at `child_path` (the shape
+    /// indices from the owner's shape tree, through groups) of `owner`, and
+    /// leaves every other frame as it is. A frame whose text does not fit even
+    /// at the smallest scale takes that smallest scale, as PowerPoint does:
+    /// the text then overflows, and `fit_report` shows it. A frame that does
+    /// not ask for autofit, or is empty, is left as it is.
+    ///
+    /// Only the owner's part is read, with the one slide that measures it: the
+    /// slide itself, or the first slide that shows the layout or master. A
+    /// frame no slide shows comes back with no update; one the engine cannot
+    /// read comes back `unsupported`, with a diagnostic, and keeps its flag.
+    /// On an error nothing changes.
+    #[cfg(feature = "render")]
+    pub fn refresh_autofit_owner(
+        &mut self,
+        owner: ShapeOwner,
+        child_path: &[usize],
+        cell: Option<(usize, usize)>,
+        font_files: &[(&str, &[u8])],
+    ) -> Result<AutofitRefreshResult> {
+        let part = self.owner_part_name(owner)?.to_owned();
+        self.refresh_autofit_scoped(
+            font_files,
+            Some(AutofitScope {
+                part,
+                child_path: child_path.to_vec(),
+                cell,
+            }),
+        )
+    }
+
+    /// The slide that measures the frames of `part`: the slide itself, or the
+    /// first slide that shows the layout or master. `None` when no slide does.
+    /// Only relationships are read, and a slide that names no layout or master
+    /// shows none.
+    #[cfg(feature = "render")]
+    fn measuring_slide_part(&self, package: &OpcPackage, part: &str) -> Option<String> {
+        if self.slides.iter().any(|slide| slide.part_name == part) {
+            return Some(part.to_owned());
+        }
+        self.slides.iter().find_map(|slide| {
+            let layout =
+                render_related_part(package, &slide.part_name, rel_types::SLIDE_LAYOUT).ok()?;
+            let shows = layout == part
+                || render_related_part(package, &layout, rel_types::SLIDE_MASTER)
+                    .is_ok_and(|master| master == part);
+            shows.then(|| slide.part_name.clone())
+        })
+    }
+
+    #[cfg(feature = "render")]
+    fn refresh_autofit_scoped(
+        &mut self,
+        font_files: &[(&str, &[u8])],
+        scope: Option<AutofitScope>,
+    ) -> Result<AutofitRefreshResult> {
         let mut package = self.staged_package(true)?;
-        for (part, xml) in &package.parts {
+        let mut slide_part = None;
+        if let Some(scope) = &scope {
+            validate_autofit_authoring_namespaces(
+                required_part(&package, &scope.part)?,
+                &scope.part,
+            )?;
+            slide_part = self.measuring_slide_part(&package, &scope.part);
+        }
+        for (part, xml) in package.parts.iter().filter(|_| scope.is_none()) {
             if matches!(
                 package.content_types.content_type_for(part),
                 Some(
@@ -749,7 +827,18 @@ impl Presentation {
                 validate_autofit_authoring_namespaces(xml, part)?;
             }
         }
-        let (mut owners, _) = autofit_inventory(self, &package, None, false)?;
+        let (mut owners, _) = match (&scope, &slide_part) {
+            // A frame no slide shows has no geometry to measure against.
+            (Some(_), None) => (Vec::new(), Vec::new()),
+            _ => autofit_inventory(self, &package, slide_part.as_deref(), false)?,
+        };
+        if let Some(scope) = &scope {
+            owners.retain(|owner| {
+                owner.update.location.owner_part == scope.part
+                    && owner.update.location.child_path == scope.child_path
+                    && owner.update.location.cell == scope.cell
+            });
+        }
         let mut fonts = authoring_fonts(self, font_files)?;
         let mut plans = Vec::new();
         for owner in &mut owners {
@@ -757,6 +846,20 @@ impl Presentation {
                 continue;
             }
             if owner.empty {
+                continue;
+            }
+            // One frame asked for: what cannot be measured keeps its flag alone.
+            if scope.is_some() && (owner.unsupported.is_some() || owner.contexts.is_empty()) {
+                owner.update.status = "unsupported".to_owned();
+                let reason = owner
+                    .unsupported
+                    .as_deref()
+                    .unwrap_or("no slide shows this frame");
+                owner.update.diagnostics.push(oxoffice_layout::Diagnostic {
+                    message: format!(
+                        "{reason}: the text was not measured, so only the flag is written"
+                    ),
+                });
                 continue;
             }
             if let Some(reason) = &owner.unsupported {
@@ -770,12 +873,21 @@ impl Presentation {
             }
             match owner.update.mode {
                 AutofitMode::Normal => {
-                    let pair = select_autofit_pair(owner, &mut fonts)?.ok_or_else(|| {
-                        autofit_failure(
-                            &owner.update.location,
-                            "text does not fit at the admitted floor",
-                        )
-                    })?;
+                    let pair = match select_autofit_pair(owner, &mut fonts)? {
+                        Some(pair) => pair,
+                        // As PowerPoint does: the smallest scale, and the
+                        // text overflows; the update says so.
+                        None => {
+                            owner.update.diagnostics.push(oxoffice_layout::Diagnostic {
+                                message: "the text does not fit even at the smallest scale; \
+                                    it was written at that scale and overflows"
+                                    .to_owned(),
+                            });
+                            *oxoffice_pptx_render::AUTOFIT_CANDIDATES
+                                .last()
+                                .expect("candidates are not empty")
+                        }
+                    };
                     owner.update.font_scale = Some(pair.0);
                     owner.update.line_spacing_reduction = Some(pair.1);
                     plans.push((owner.update.location.clone(), AuthoringChange::Normal(pair)));
@@ -3034,6 +3146,7 @@ fn authoring_font_diagnostics(
 ) -> Result<Vec<oxoffice_layout::Diagnostic>> {
     let mut diagnostics = Vec::new();
     let mut seen = HashSet::new();
+    let mut unchecked = false;
     for context in &owner.contexts {
         let mut text = context.text.clone();
         match change {
@@ -3068,14 +3181,14 @@ fn authoring_font_diagnostics(
         );
         let events = fonts
             .finish_font_contribution_scope(scope)
-            .map_err(|e| autofit_failure(&owner.update.location, e))?
-            .ok_or_else(|| {
-                autofit_failure(
-                    &owner.update.location,
-                    "font contribution capture exceeded its bound",
-                )
-            })?;
+            .map_err(|e| autofit_failure(&owner.update.location, e))?;
         trial.map_err(|e| autofit_failure(&owner.update.location, e))?;
+        // A long text gives more font events than are kept: it was measured
+        // all the same, only its fonts go unchecked.
+        let Some(events) = events else {
+            unchecked = true;
+            continue;
+        };
         // Nested shaping-cache scopes discard their approximation messages.
         // Regenerate only the captured successful physical contributions in
         // another bounded scope, retaining its facts before it rolls back.
@@ -3089,14 +3202,13 @@ fn authoring_font_diagnostics(
         let approximation_facts = fonts.current_font_diagnostics()[diagnostic_start..].to_vec();
         let finished = fonts.finish_font_contribution_scope(fact_scope);
         replay.map_err(|e| autofit_failure(&owner.update.location, e))?;
-        finished
+        if finished
             .map_err(|e| autofit_failure(&owner.update.location, e))?
-            .ok_or_else(|| {
-                autofit_failure(
-                    &owner.update.location,
-                    "font diagnostic capture exceeded its bound",
-                )
-            })?;
+            .is_none()
+        {
+            unchecked = true;
+            continue;
+        }
         for fact in &approximation_facts {
             if !diagnostics.contains(fact) {
                 diagnostics.push(fact.clone());
@@ -3126,7 +3238,10 @@ fn authoring_font_diagnostics(
             }) {
                 continue;
             }
+            // A metric clone gives the fit the requested font gives: nothing
+            // to say about it.
             if !requested.eq_ignore_ascii_case(&actual)
+                && !oxoffice_layout::font::is_metric_compatible(&requested, &actual)
                 && seen.insert((requested.clone(), actual.clone()))
             {
                 diagnostics.push(oxoffice_layout::Diagnostic {
@@ -3137,6 +3252,13 @@ fn authoring_font_diagnostics(
                 });
             }
         }
+    }
+    if unchecked {
+        diagnostics.push(oxoffice_layout::Diagnostic {
+            message: "the text is too long for its fonts to be checked: \
+                a font measured with a stand-in is not named"
+                .to_owned(),
+        });
     }
     Ok(diagnostics)
 }
@@ -4089,8 +4211,13 @@ fn autofit_inventory(
         }
     }
     // Scan unused shared parts too. Without an instantiated context no answer
-    // is earned, so a flagged owner is retained as an explicit refusal.
-    let mut part_names = package.parts.keys().collect::<Vec<_>>();
+    // is earned, so a flagged owner is retained as an explicit refusal. One
+    // slide asked for finds its owners through that slide: the deck's other
+    // parts are not read.
+    let mut part_names = match slide_part {
+        Some(_) => Vec::new(),
+        None => package.parts.keys().collect::<Vec<_>>(),
+    };
     part_names.sort();
     for part in part_names {
         let common = match package.content_types.content_type_for(part) {

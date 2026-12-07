@@ -144,7 +144,7 @@ impl WasmPresentation {
     ) -> Result<(), JsValue> {
         let kind = match kind {
             "bar" => oxoffice_pptx::ChartKind::Bar,
-            "line" => oxoffice_pptx::ChartKind::Line,
+            "line" => oxoffice_pptx::ChartKind::LineMarkers,
             "pie" => oxoffice_pptx::ChartKind::Pie,
             "doughnut" => oxoffice_pptx::ChartKind::Doughnut,
             "area" => oxoffice_pptx::ChartKind::Area,

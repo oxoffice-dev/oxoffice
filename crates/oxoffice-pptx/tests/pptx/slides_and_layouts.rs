@@ -1788,6 +1788,100 @@ fn slide_text_with_markup_characters_reads_back_from_odp() {
 }
 
 #[test]
+fn an_odp_placeholder_read_as_a_text_box_is_reported_in_the_diagnostics() {
+    use std::io::{Read, Write};
+    let mut deck = deck_with_titles(&["Plain"]);
+    deck.slide_mut(0)
+        .unwrap()
+        .add_textbox(Emu(914_400), Emu(914_400), Emu(4_572_000), Emu(914_400))
+        .unwrap()
+        .set_text("Plain box")
+        .unwrap();
+    let odp = deck.to_odp_bytes().unwrap().bytes;
+    let plain = Presentation::from_odp_bytes(&odp).unwrap();
+    assert!(
+        plain
+            .diagnostics
+            .iter()
+            .all(|d| !d.message.contains("placeholder"))
+    );
+
+    // Mark the first text frame as the title placeholder LibreOffice writes.
+    let mut archive = zip::ZipArchive::new(Cursor::new(odp)).unwrap();
+    let mut rewritten = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "content.xml" {
+            let xml = String::from_utf8(bytes).unwrap();
+            assert!(xml.contains("<draw:frame "), "{xml}");
+            bytes = xml
+                .replacen(
+                    "<draw:frame ",
+                    r#"<draw:frame presentation:class="title" "#,
+                    1,
+                )
+                .into_bytes();
+        }
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        rewritten.start_file(name, options).unwrap();
+        rewritten.write_all(&bytes).unwrap();
+    }
+    let odp = rewritten.finish().unwrap().into_inner();
+    let read = Presentation::from_odp_bytes(&odp).unwrap();
+    assert!(
+        read.diagnostics
+            .iter()
+            .any(|d| d.path.starts_with("slides/0/objects/")
+                && d.message == "ODP title placeholder was read as a text box"),
+        "{:?}",
+        read.diagnostics
+    );
+}
+
+#[test]
+fn validate_saved_gives_the_verdict_of_the_file_check() {
+    // A table whose row holds more cells than its grid has columns: a fault
+    // of the stored XML that the in-memory model check does not look for.
+    let mut deck = deck_with_titles(&["Plain"]);
+    deck.slide_mut(0)
+        .unwrap()
+        .add_table(2, 2, Emu(0), Emu(0), Emu(4_572_000), Emu(914_400))
+        .unwrap();
+    let mut package = OpcPackage::from_reader(Cursor::new(deck.to_bytes().unwrap())).unwrap();
+    let slide =
+        String::from_utf8(package.get_part("/ppt/slides/slide1.xml").unwrap().to_vec()).unwrap();
+    let start = slide.find("<a:gridCol").expect("the table has a grid");
+    let end = start + slide[start..].find("/>").unwrap() + 2;
+    let broken = format!("{}{}", &slide[..start], &slide[end..]);
+    package.set_part("/ppt/slides/slide1.xml", broken.into_bytes());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    let bytes = bytes.into_inner();
+    let path = std::env::temp_dir().join(format!(
+        "oxoffice-validate-saved-{}.pptx",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+
+    let from_file = oxoffice_pptx::validate_presentation_file(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let opened = Presentation::from_bytes(&bytes).unwrap();
+    assert!(
+        !from_file.is_empty(),
+        "the stored check finds the grid fault"
+    );
+    assert_eq!(opened.validate_saved(), from_file);
+    assert!(
+        opened.validate().len() < from_file.len(),
+        "the model check alone misses it"
+    );
+}
+
+#[test]
 fn removing_a_slide_takes_its_title_out_of_the_package_metadata() {
     let mut prs = corpus_deck("powerpoint/deck.pptx");
     let before = saved_part_text(&prs, "/docProps/app.xml").unwrap();

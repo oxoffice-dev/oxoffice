@@ -89,7 +89,16 @@ help says the new behaviour. Grouped by cause into six pull requests:
    - The footer command and `set_header_footer` share their defaults.
    - `slide import` takes the destination layout, as Python does.
    - `TextFrame.auto_size` set to fit the text in the shape writes the scale
-     the text needs, not only the flag.
+     the text needs, not only the flag, measuring that frame's slide alone
+     (a layout or master frame on the first slide that shows it). A frame it
+     cannot measure keeps the flag alone, with a warning, never an error.
+     Text that fits at no scale gets the smallest one, as in PowerPoint, from
+     the setter and from `refresh_autofit`, which no longer raises for it
+     (breaking). A font measured with its metric clone (Carlito for Calibri,
+     Caladea for Cambria, Liberation for Arial, Times New Roman and Courier
+     New) is not reported; an approximate stand-in is, once per font. A text
+     too long for its fonts to be checked is measured all the same, with a
+     diagnostic, on every fit path.
 
 Not traps, left as they are:
 

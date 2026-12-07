@@ -320,6 +320,61 @@ impl PyTextFrame {
             .ok_or_else(|| PyValueError::new_err("shape has no text frame"))
     }
 
+    // Writes the font scale (and line spacing reduction) this frame's text needs to fit its shape, measured with the
+    // layout engine; nothing else in the deck changes. Returns what the measure has to say (an approximate font, text
+    // that fits at no scale, a frame that could not be measured). A frame in a part other than a slide, layout or
+    // master, or one the measure refuses, keeps the flag alone: the measure then changes nothing.
+    fn write_fit_scale(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        let mut presentation = self.presentation.borrow_mut(py);
+        let current = presentation
+            .current_path(&self.path)
+            .ok_or_else(|| PyValueError::new_err("shape has no text frame"))?;
+        let Ok(owner) = crate::shape::shape_owner(&current) else {
+            return Ok(Vec::new());
+        };
+        let indices = crate::shape::shape_indices(&current).collect::<Vec<_>>();
+        let cell = cell_coordinates(&current);
+        let result = match presentation
+            .inner
+            .refresh_autofit_owner(owner, &indices, cell, &[])
+        {
+            Ok(result) => result,
+            Err(error) => {
+                return Ok(vec![format!(
+                    "the text was not measured, so only the flag is written: {error}"
+                )]);
+            }
+        };
+        if result.updates.is_empty() && !matches!(owner, oxoffice_pptx::ShapeOwner::Slide(_)) {
+            return Ok(vec![
+                "no slide shows this frame, so its text was not measured and only the flag is written"
+                    .to_owned(),
+            ]);
+        }
+        let name = result
+            .updates
+            .first()
+            .and_then(|update| update.name.clone())
+            .unwrap_or_default();
+        // A font fact (a stand-in, an approximate font) is a fact of the deck, said without the frame so that Python's
+        // default filter shows it once per line of the caller's code, not once per frame.
+        const HINT: &str = "refresh_autofit(fonts=...) measures with the caller's fonts";
+        Ok(result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| {
+                let message = &diagnostic.message;
+                if let Some((_, fact)) = message.split_once(": requested font ") {
+                    format!("requested font {fact}; {HINT}")
+                } else if message.starts_with("Font '") && message.contains("' is approximate: ") {
+                    format!("{message}; {HINT}")
+                } else {
+                    format!("{message} (text frame {name:?})")
+                }
+            })
+            .collect())
+    }
+
     fn update<T>(
         &self,
         py: Python<'_>,
@@ -663,6 +718,18 @@ impl PyTextFrame {
 
     /// The autofit mode as an ``MSO_AUTO_SIZE`` member (``NONE``, ``SHAPE_TO_FIT_TEXT``, ``TEXT_TO_FIT_SHAPE``), or
     /// ``None`` when the frame sets none. Assign a member or ``None``; another value raises ``ValueError``.
+    /// Assigning ``TEXT_TO_FIT_SHAPE`` also writes the font scale (``a:normAutofit fontScale``, and
+    /// ``lnSpcReduction``) the text needs to fit the shape, measured with the layout engine and the deck's embedded
+    /// fonts then the bundled ones (``refresh_autofit(fonts=...)`` measures with the caller's); no other frame changes.
+    /// The text never makes it raise: the scale is written with the flag, or the flag alone with a ``UserWarning``
+    /// that says why when the frame cannot be measured (a layout or master frame no slide shows, a text owner the
+    /// engine cannot read, a deck the measure refuses). A layout or master frame is measured on the first slide that
+    /// shows it. A ``UserWarning`` also names a font that neither the deck nor the bundle has, measured with a
+    /// stand-in that only approximates it (a metric clone, such as Carlito for Calibri or Liberation Sans for Arial,
+    /// measures as the font does and is not named), once per font whatever the frame, and text that does not fit even
+    /// at the smallest scale: it gets that scale, as in PowerPoint, and overflows (``Presentation.fit_report`` lists
+    /// such a frame). Edit the text afterwards and call
+    /// ``Presentation.refresh_autofit`` to measure again.
     #[getter]
     fn auto_size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let mode = self.read(py, |frame| frame.autofit_mode())?;
@@ -689,7 +756,23 @@ impl PyTextFrame {
                 )),
             })
             .transpose()?;
-        self.update(py, |frame| frame.set_autofit_mode(mode))
+        self.update(py, |frame| frame.set_autofit_mode(mode))?;
+        if mode != Some(AutofitMode::Normal) {
+            return Ok(());
+        }
+        // The measure publishes its scale in one step or changes nothing, so
+        // the flag is never left with half a change: with the scale, or alone.
+        for note in self.write_fit_scale(py)? {
+            let message = std::ffi::CString::new(note.replace('\0', " "))
+                .expect("a message without NUL bytes");
+            PyErr::warn(
+                py,
+                &py.get_type::<pyo3::exceptions::PyUserWarning>(),
+                &message,
+                1,
+            )?;
+        }
+        Ok(())
     }
 
     /// The left inner margin. A ``Length`` (EMU; ``.inches``, ``.pt``), or ``None`` when the frame does not set it,

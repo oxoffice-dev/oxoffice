@@ -452,6 +452,7 @@ TIMED = {
     "TextFrame.fit_text": method(frame, "fit_text", fonts=[("Aileron", FONT)], font_family="Aileron"),
     "TextFrame.add_paragraph": method(frame, "add_paragraph"),
     "TextFrame.auto_size": setter(frame, "auto_size", MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT),
+    "TextFrame.auto_size (shrink)": setter(frame, "auto_size", MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE),
     "TextFrame.margin_left": setter(frame, "margin_left", Inches(0.3)),
     "TextFrame.margin_right": setter(frame, "margin_right", Inches(0.3)),
     "TextFrame.margin_top": setter(frame, "margin_top", Inches(0.3)),
