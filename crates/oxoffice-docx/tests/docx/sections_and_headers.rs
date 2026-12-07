@@ -336,6 +336,8 @@ fn columns_survive_a_save() {
     let equal = doc.section(0).unwrap();
     assert_eq!(equal.columns(), Some((2, twips(720))));
     assert_eq!(equal.column_separator(), Some(true));
+    // Columns written without a rule read as no rule, not as unknown.
+    assert_eq!(doc.section(1).unwrap().column_separator(), Some(false));
     assert_eq!(equal.column_widths(), None);
 
     let unequal = doc.section(1).unwrap();

@@ -89,7 +89,8 @@ impl<'a> SectionRef<'a> {
 
     /// Return whether a rule is drawn between this section's columns.
     pub fn column_separator(&self) -> Option<bool> {
-        self.inner.columns.as_ref()?.sep
+        let columns = self.inner.columns.as_ref()?;
+        Some(columns.sep.unwrap_or(false))
     }
 
     /// Borrow this section's footnote configuration.
