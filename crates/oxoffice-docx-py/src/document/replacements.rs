@@ -16,7 +16,7 @@ impl PyDocument {
         let changed = match check {
             None => py
                 .detach(|| candidate.try_replace_all_expected_owned(pairs))
-                .map_err(|error| docx_to_pyerr(py, error))?
+                .map_err(|error| replacement_error_to_pyerr(py, error, batch))?
                 .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, batch))?,
             Some(options) => py
                 .detach(|| candidate.try_replace_all_checked_owned(pairs, options))
@@ -76,7 +76,7 @@ impl PyDocument {
         let counts = match check {
             None => py
                 .detach(|| candidate.try_replace_all_expected(pairs))
-                .map_err(|error| docx_to_pyerr(py, error))?
+                .map_err(|error| replacement_error_to_pyerr(py, error, batch))?
                 .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, batch))?,
             Some(options) => py
                 .detach(|| candidate.try_replace_all_checked(pairs, options))
@@ -121,5 +121,20 @@ impl PyDocument {
         self.commit_word_revision(prepared)?;
         self.install_inner(candidate);
         Ok(count)
+    }
+}
+
+/// The error of a replacement batch, worded for a single replacement when
+/// `batch` is false: without the "pair 1: " the batch names its pair by, as
+/// [`crate::replacement_count_to_pyerr`] words a count.
+fn replacement_error_to_pyerr(py: Python<'_>, error: oxoffice_docx::Error, batch: bool) -> PyErr {
+    match error {
+        oxoffice_docx::Error::Other(message) if !batch && message.starts_with("pair 1: ") => {
+            docx_to_pyerr(
+                py,
+                oxoffice_docx::Error::Other(message["pair 1: ".len()..].to_owned()),
+            )
+        }
+        error => docx_to_pyerr(py, error),
     }
 }

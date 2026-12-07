@@ -847,8 +847,11 @@ fn regex_replacement_supports_capture_groups_and_refuses_a_bad_pattern() {
 fn a_replacement_holding_a_break_or_a_tab_writes_them_as_items() {
     let mut doc =
         doc_with_body(r#"<w:p><w:r><w:t>Main St</w:t><w:br/><w:t>Paris</w:t></w:r></w:p>"#);
-    assert_eq!(doc.replace_text("Main St\nParis", "Main St\nLyon"), 1);
-    assert_eq!(doc.replace_text("Lyon", "Lyon\t69001"), 1);
+    assert_eq!(
+        doc.replace_text("Main St\nParis", "Main St\nLyon").unwrap(),
+        1
+    );
+    assert_eq!(doc.replace_text("Lyon", "Lyon\t69001").unwrap(), 1);
     let doc = reopen(&mut doc);
     assert_eq!(texts(&doc), ["Main St\nLyon\t69001"]);
     let xml = doc.part_xml("word/document.xml").unwrap();
@@ -925,7 +928,11 @@ fn a_break_keeps_where_its_text_restarts_through_an_edit_and_a_reopen() {
         doc.paragraph_mut(0).unwrap().add_run(", edited");
         doc.paragraph_mut(3).unwrap().add_run(", edited");
         for (from, to) in [("before", "Before"), ("simple", "Simple")] {
-            assert_eq!(doc.replace_text(from, to), 1, "{attributes}: {from}");
+            assert_eq!(
+                doc.replace_text(from, to).unwrap(),
+                1,
+                "{attributes}: {from}"
+            );
         }
         let doc = reopen(&mut doc);
         let xml = doc.part_xml("word/document.xml").unwrap();
@@ -1020,7 +1027,9 @@ fn replace_all_rewrites_a_placeholder_found_only_in_a_text_box_fallback() {
     // mc:Fallback without counting it, so nothing is counted here.
     let body = r#"<w:p><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:v="urn:schemas-microsoft-com:vml"><mc:Choice Requires="wps"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="914400"/><wp:docPr id="80" name="Text Box 80"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>plain box</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape id="tb80"><v:textbox><w:txbxContent><w:p><w:r><w:t>{name} box</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>"#;
     let mut doc = doc_with_body(body);
-    let replaced = doc.replace_all(&HashMap::from([("{name}", "Bob"), ("other", "x")]));
+    let replaced = doc
+        .replace_all(&HashMap::from([("{name}", "Bob"), ("other", "x")]))
+        .unwrap();
     assert_eq!(replaced, 0, "the fallback copy is not counted");
     let bytes = doc.to_bytes().unwrap();
     let package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).unwrap();
@@ -1408,8 +1417,8 @@ fn an_infallible_setter_drops_a_character_xml_cannot_carry_and_the_document_save
         paragraph.set_shading_fill_value(Some(bad));
     }
     doc.section_mut(0).unwrap().set_text_direction(bad);
-    assert_eq!(doc.replace_text("first", bad), 1);
-    assert!(doc.replace_all(&HashMap::from([("ab", bad)])) > 0);
+    assert_eq!(doc.replace_text("first", bad).unwrap(), 1);
+    assert!(doc.replace_all(&HashMap::from([("ab", bad)])).unwrap() > 0);
 
     let saved = doc.to_bytes().expect("the document saves");
     let doc = Document::from_bytes(&saved).unwrap();
@@ -1538,10 +1547,10 @@ fn an_unmodelled_empty_element_keeps_its_end_tag_through_a_save_and_an_edit() {
     let edits: [(&str, Edit); 5] = [
         ("save", |_| {}),
         ("other", |doc| {
-            assert_eq!(doc.replace_text("Omega", "Edited"), 1)
+            assert_eq!(doc.replace_text("Omega", "Edited").unwrap(), 1)
         }),
         ("own", |doc| {
-            assert_eq!(doc.replace_text("Alpha", "Edited"), 1)
+            assert_eq!(doc.replace_text("Alpha", "Edited").unwrap(), 1)
         }),
         ("settings", |doc| doc.set_track_revisions(true).unwrap()),
         ("flat", |doc| {
@@ -1572,4 +1581,66 @@ fn an_unmodelled_empty_element_keeps_its_end_tag_through_a_save_and_an_edit() {
             );
         }
     }
+}
+
+/// ACME once in a plain paragraph, then cut by the edge of a content control.
+const ACME_CUT_BY_A_CONTROL: &str = r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:r><w:t>AC</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>ME control</w:t></w:r></w:sdtContent></w:sdt></w:p>"#;
+
+#[test]
+fn a_match_across_the_edge_of_a_content_control_is_refused_and_nothing_changes() {
+    let refusals =
+        |name: &str, refused: oxoffice_docx::Result<usize>, doc: &Document, text: &str| {
+            let error = refused.expect_err(name).to_string();
+            assert!(
+                error.contains("ACME") && error.contains("content control"),
+                "{name}: {error}"
+            );
+            assert_eq!(doc.text(), text, "{name}: the document is unchanged");
+        };
+    let mut doc = doc_with_body(ACME_CUT_BY_A_CONTROL);
+    let text = doc.text();
+    let refused = doc.try_replace_text("ACME", "Globex");
+    refusals("try_replace_text", refused, &doc, &text);
+    let refused = doc.replace_all(&HashMap::from([("ACME", "Globex")]));
+    refusals("replace_all", refused, &doc, &text);
+    let refused = doc.replace_all_regex(&[("AC.E".to_owned(), "Globex".to_owned())]);
+    refusals("replace_all_regex", refused, &doc, &text);
+    let refused = doc.replace_regex("AC.E", "Globex");
+    refusals("replace_regex", refused, &doc, &text);
+
+    let pairs = [("none", "x", Some(0)), ("ACME", "Globex", None)];
+    let error = doc
+        .try_replace_all_expected(&pairs)
+        .expect_err("a straddling match is refused")
+        .to_string();
+    assert!(error.starts_with("pair 2: "), "{error}");
+    let error = doc
+        .try_replace_all_regex_expected(&[("none", "x", Some(0)), ("AC.E", "Globex", None)])
+        .expect_err("a straddling match is refused")
+        .to_string();
+    assert!(error.starts_with("pair 2: "), "{error}");
+    assert_eq!(doc.text(), text);
+}
+
+#[test]
+fn replace_text_refuses_a_match_across_the_edge_of_a_content_control() {
+    let mut doc = doc_with_body(ACME_CUT_BY_A_CONTROL);
+    let text = doc.text();
+    let error = doc
+        .replace_text("ACME", "Globex")
+        .expect_err("a straddling match is refused")
+        .to_string();
+    assert!(
+        error.contains("ACME") && error.contains("content control"),
+        "{error}"
+    );
+    assert_eq!(doc.text(), text, "the plain match is not replaced either");
+}
+
+#[test]
+fn a_match_inside_one_stretch_is_still_replaced_beside_a_control() {
+    let mut doc = doc_with_body(
+        r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:sdt><w:sdtContent><w:r><w:t>ACME control</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
+    );
+    assert_eq!(doc.try_replace_text("ACME", "Globex").unwrap(), 2);
 }

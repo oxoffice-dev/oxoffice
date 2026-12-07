@@ -14,7 +14,8 @@
 //! stretch of those runs, see [`replaceable_texts`]. A match that straddles
 //! the boundary of a content control, a tracked insertion or one of those
 //! wrappers is not replaced, and the search goes on after it, so no part of
-//! the text it covers is replaced either.
+//! the text it covers is replaced either. A caller that wants such a match
+//! refused collects them with [`collect_straddling_matches`].
 
 use crate::content_control::{CT_Sdt, SdtContent};
 use crate::footnotes::NoteType;
@@ -1066,6 +1067,7 @@ fn replace_matches_in(
         let Some((match_start, match_end, first_run, last_run)) =
             accepted_match_runs(&full_text, &char_map, &runs, byte_start, byte_end)
         else {
+            note_straddle(&full_text, &char_map, &runs, byte_start, byte_end);
             // Preserve the old whole-stream crossing skip, including a later
             // overlapping candidate that starts before this rejected end.
             search_from = byte_end;
@@ -1113,6 +1115,81 @@ fn replace_matches_in(
 
     remove_emptied_runs_in(para, wrappers, &runs, emptied, extra_maps, work)?;
     Ok(total)
+}
+
+thread_local! {
+    /// The matches a replacement skipped, while a caller collects them.
+    static STRADDLES: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `replace` and return what it gave with the matches it skipped because
+/// they straddle a boundary it cannot edit across (the edge of a content
+/// control, a tracked insertion or move, a smart tag, a custom XML element or
+/// a field), each named by its text and the paragraph's. A replacement skips
+/// such a match as it always did; the caller that wants it refused discards
+/// the edit and reports the first.
+#[doc(hidden)]
+pub fn collect_straddling_matches<T>(replace: impl FnOnce() -> T) -> (T, Vec<String>) {
+    struct Restore(Option<Vec<String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STRADDLES.with(|cell| *cell.borrow_mut() = self.0.take());
+        }
+    }
+    let outer = STRADDLES.with(|cell| cell.replace(Some(Vec::new())));
+    let restore = Restore(outer);
+    let result = replace();
+    let found = STRADDLES
+        .with(|cell| cell.borrow_mut().take())
+        .unwrap_or_default();
+    drop(restore);
+    (result, found)
+}
+
+/// Record a match that the replacement skips for straddling a boundary, when
+/// a caller collects them.
+fn note_straddle(text: &str, map: &[CharMapping], runs: &[TextRun], start: usize, end: usize) {
+    STRADDLES.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(found) = cell.as_mut() else {
+            return;
+        };
+        let first = text[..start].chars().count();
+        let last = first + text[start..end].chars().count();
+        let (first_run, last_run) = (map[first].run_index, map[last - 1].run_index);
+        let mut boundary = "content control, tracked change or field";
+        for run in &runs[first_run..=last_run] {
+            if run
+                .path
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, AcceptedRunPathSegment::ContentControl(_)))
+            {
+                boundary = "content control";
+                break;
+            }
+            if run
+                .path
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, AcceptedRunPathSegment::Revision(_)))
+            {
+                boundary = "tracked change";
+                break;
+            }
+            if run.wrapper.is_some() {
+                boundary = "field, smart tag or custom XML element";
+                break;
+            }
+        }
+        let paragraph = text.chars().take(60).collect::<String>();
+        let ellipsis = if paragraph.len() < text.len() { "..." } else { "" };
+        found.push(format!(
+            "the match {:?} in the paragraph \"{paragraph}{ellipsis}\" runs across the edge of a {boundary}",
+            &text[start..end]
+        ));
+    });
 }
 
 // Byte ranges come from the unchanged actual matcher. This is the same

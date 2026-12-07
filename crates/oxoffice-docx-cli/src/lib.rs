@@ -548,8 +548,10 @@ enum Command {
     /// tracked changes by that author, as Word's tracked Replace All writes
     /// them: each whole match deleted and its whole value inserted; a value
     /// equal to its match writes nothing. A later --map pair does not match
-    /// across the edge of an earlier pair's insertion, so a pair that
-    /// searches an earlier value finds fewer. A match in a text box, or an
+    /// across the edge of an earlier pair's insertion: without --regex the
+    /// text it leaves is refused as out of reach (or as a wrong count when
+    /// the pair expects one), and with --regex the match is refused as
+    /// straddling that edge. A match in a text box, or an
     /// edit the tracked changes cannot record, is refused and nothing is
     /// written.
     ///
@@ -560,9 +562,12 @@ enum Command {
     /// not the comments. A header or footer text counts once per variant part
     /// (default, first page, even) and a Word text box once. A match across
     /// the edge of a content control, an insertion, a simple field or a smart
-    /// tag is not replaced. A count that differs from `--expect` exits 1 and
-    /// writes nothing, and so does a placeholder left in a paragraph: the
-    /// error names the pair, how many are left and where. `count` first says
+    /// tag cannot be edited across: with --regex it is refused by name, and
+    /// without it the placeholder it leaves is refused as out of reach
+    /// (--allow-unreached replaces the others). A count that differs from
+    /// `--expect` exits 1 and writes nothing, and so does a placeholder left
+    /// in a paragraph: the error names the pair, how many are left and
+    /// where. `count` first says
     /// how many to expect.
     ///
     /// Python: `Document.replace_all`, `Document.replace_all_regex_expected`.

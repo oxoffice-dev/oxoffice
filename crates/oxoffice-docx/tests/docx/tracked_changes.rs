@@ -880,6 +880,8 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
             reject_own: true,
             unlike_compare: true,
         },
+        // A match across the edge of an insertion is refused unless the
+        // caller allows text left out of reach: then it is kept as it is.
         Row {
             shape: "each occurrence the replacement reached, the other kept",
             document: || {
@@ -891,10 +893,22 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
                 )))
             },
             tracked: |doc| {
-                doc.try_replace_text("30 days", "45 days").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "45 days", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             untracked: |doc| {
-                doc.try_replace_text("30 days", "45 days").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "45 days", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             revisions: &[
                 (RevisionKind::Deletion, "30 days"),
@@ -914,10 +928,22 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
                 )))
             },
             tracked: |doc| {
-                doc.try_replace_text("30 days", "30").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "30", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             untracked: |doc| {
-                doc.try_replace_text("30 days", "30").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "30", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             revisions: &[(RevisionKind::Deletion, " days")],
             reject_own: true,
@@ -2415,4 +2441,24 @@ fn a_tracked_text_edit_keeps_an_empty_heading_bookmark_empty_with_its_attributes
     );
     let closing = r#"heading</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r>"#;
     assert!(xml.contains(opening) && xml.contains(closing), "{xml}");
+}
+
+#[test]
+fn a_match_across_the_edge_of_a_tracked_insertion_is_refused_and_the_document_is_unchanged() {
+    let mut doc = doc_with_body(&paragraph(&format!(
+        "{}{}{}",
+        run("Pay 30 "),
+        by("Ann", "ins", 1, &run("days")),
+        run(".")
+    )));
+    let before = doc.text();
+    let error = doc
+        .try_replace_text("30 days", "45 days")
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(
+        error.contains("30 days") && error.contains("tracked change"),
+        "{error}"
+    );
+    assert_eq!(doc.text(), before);
 }

@@ -408,3 +408,29 @@ fn replace_with_a_track_author_writes_tracked_changes() {
         }
     }
 }
+
+#[test]
+fn replace_with_regex_refuses_a_match_across_the_edge_of_a_control_and_writes_nothing() {
+    let scratch = Scratch::new("regex-straddle");
+    let input = scratch.split_report("word");
+    let output = scratch.0.join("out.docx");
+    let refused = oxoffice(&[
+        "docx",
+        "replace",
+        input.to_str().unwrap(),
+        "--regex",
+        "-p",
+        "AC.E",
+        "-v",
+        "Globex",
+        "-o",
+        output.to_str().unwrap(),
+    ]);
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.contains("pair 1: ") && message.contains("content control"),
+        "{message}"
+    );
+    assert!(!output.exists());
+}

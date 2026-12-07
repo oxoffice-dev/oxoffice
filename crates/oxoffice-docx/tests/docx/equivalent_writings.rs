@@ -533,7 +533,7 @@ fn a_kept_paragraph_property_counts_only_when_what_it_says_changes() {
                 })
             };
             let mut doc = open(&written(edited.clone())).unwrap();
-            assert_eq!(doc.replace_text("Quarterly", "Yearly"), 1);
+            assert_eq!(doc.replace_text("Quarterly", "Yearly").unwrap(), 1);
             let saved = open(&doc.to_bytes().unwrap()).unwrap();
             let mut redline = open(&written(original.clone())).unwrap();
             let found = redline
@@ -579,7 +579,7 @@ fn a_header_written_again_keeps_its_default_namespace() {
     let original = write_package(&parts);
     let header = |bytes: Vec<u8>| {
         let mut doc = open(&bytes).unwrap();
-        assert_eq!(doc.replace_text("Quarterly", "Yearly"), 1);
+        assert_eq!(doc.replace_text("Quarterly", "Yearly").unwrap(), 1);
         let saved = package_parts(&doc.to_bytes().unwrap()).unwrap();
         let (_, xml) = saved
             .iter()

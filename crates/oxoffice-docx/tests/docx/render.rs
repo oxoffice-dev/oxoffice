@@ -832,7 +832,7 @@ fn a_page_whose_pixels_or_content_change_is_reported_on_that_page() {
 fn a_word_changed_on_one_page_moves_the_baseline_of_that_page_only() {
     let mut doc = crate::support::corpus_doc("word/report.docx");
     let before = draw(&doc).expect("the report draws");
-    assert_eq!(doc.replace_text("handled", "answered"), 1);
+    assert_eq!(doc.replace_text("handled", "answered").unwrap(), 1);
     let after = draw(&doc).expect("the edited report draws");
     let moved = moved(
         &fingerprint(&before.pdf, &before.pixels),

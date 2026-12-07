@@ -663,7 +663,7 @@ fn an_anchor_without_side_distances_keeps_text_an_eighth_of_an_inch_away() {
     let mut doc = Document::from_bytes(&out.into_inner()).unwrap();
     assert!((text_origins(&doc)["beside"].0 - 153.0).abs() < 0.01);
     // An edit elsewhere keeps the anchor as it was, so Word reads the same.
-    assert_eq!(doc.replace_text("beside", "Beside"), 1);
+    assert_eq!(doc.replace_text("beside", "Beside").unwrap(), 1);
     let doc = reopen(&mut doc);
     let xml = doc.part_xml("word/document.xml").unwrap();
     assert!(!xml.contains("distL="), "{xml}");

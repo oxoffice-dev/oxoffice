@@ -123,7 +123,10 @@ def test_handles_read_after_a_replacement_made_before_any_read_as_after_one_made
 
 
 @pytest.mark.parametrize("producer", PRODUCERS)
-def test_try_replace_text_does_not_check_the_reach(producer):
+def test_try_replace_text_refuses_a_match_across_an_edge_and_changes_nothing(producer):
     doc = report(producer)
-    assert doc.try_replace_text("ACME", "Globex") == 1
-    assert doc.count_text("ACME") == {"body": 3}
+    before = doc.to_bytes()
+    with pytest.raises(oxdocx.DocxError, match="^the match \"ACME\" .* edge of a content control") as refused:
+        doc.try_replace_text("ACME", "Globex")
+    assert not isinstance(refused.value, oxdocx.UnreachedTextError)
+    assert doc.to_bytes() == before
