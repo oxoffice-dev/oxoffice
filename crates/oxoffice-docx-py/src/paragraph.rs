@@ -1238,7 +1238,8 @@ impl PyParagraph {
     /// When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes. A
     /// match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field,
     /// or in the result of a complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and
-    /// nothing changes.
+    /// nothing changes. There is no ``allow_unreached`` here; ``Document.replace_all`` with ``allow_unreached=True``
+    /// leaves such a match and replaces the others.
     #[pyo3(signature = (old, new, *, expect = None))]
     fn replace_text(
         &self,

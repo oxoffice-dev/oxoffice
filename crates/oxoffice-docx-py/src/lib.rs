@@ -124,7 +124,8 @@ pub(crate) fn replacement_count_to_pyerr(
 /// expect, a text left out of its replacement's reach, which raises
 /// `UnreachedTextError` with the paragraphs that still hold it, or a
 /// document whose stories the check cannot read, which raises it with no
-/// count (`left` is `None`).
+/// count (`left` is `None`), or a regex match the replacement cannot edit,
+/// which raises `DocxError` naming the way out.
 pub(crate) fn replacement_refusal_to_pyerr(
     py: Python<'_>,
     refusal: oxoffice_docx::ReplacementRefusal,
@@ -135,6 +136,15 @@ pub(crate) fn replacement_refusal_to_pyerr(
             return replacement_count_to_pyerr(py, &mismatch, batch);
         }
         oxoffice_docx::ReplacementRefusal::Unreached(unreached) => unreached,
+        oxoffice_docx::ReplacementRefusal::Uneditable(uneditable) => {
+            return public_error(
+                py,
+                "DocxError",
+                format!(
+                    "{uneditable}; pass allow_unreached=True to leave it as it is and replace the others"
+                ),
+            );
+        }
         oxoffice_docx::ReplacementRefusal::Unchecked(unchecked) => {
             let message =
                 format!("{unchecked}; pass allow_unreached=True to replace without the check");
@@ -177,6 +187,42 @@ pub(crate) fn replacement_refusal_to_pyerr(
         ),
         Err(_) => PyRuntimeError::new_err(message),
     }
+}
+
+/// Under `allow_unreached=True`, warn with `UnreachedTextWarning` naming each
+/// match a replacement found and left as it is, before the edit is
+/// published: a warnings filter that raises leaves the document unchanged.
+pub(crate) fn warn_left(py: Python<'_>, left: &[oxoffice_docx::UneditableMatch]) -> PyResult<()> {
+    if left.is_empty() {
+        return Ok(());
+    }
+    let mut message = format!(
+        "{} match(es) left as they are, out of the replacement's reach",
+        left.len()
+    );
+    for (shown, item) in left.iter().enumerate() {
+        if shown == 5 {
+            message.push_str(&format!("; and {} more", left.len() - shown));
+            break;
+        }
+        message.push_str(if shown == 0 { ": " } else { "; " });
+        message.push_str(&item.to_string());
+    }
+    let items = pyo3::types::PyTuple::new(
+        py,
+        left.iter().map(|item| {
+            (
+                item.index,
+                item.text.clone(),
+                item.paragraph.clone(),
+                item.place(),
+            )
+        }),
+    )?;
+    let warning = public_exception_type(py, "UnreachedTextWarning")?.call1((message, items))?;
+    py.import("warnings")?
+        .call_method1("warn", (warning, py.None(), 1))?;
+    Ok(())
 }
 
 pub(crate) fn stale_to_pyerr(py: Python<'_>, error: StaleElementError) -> PyErr {

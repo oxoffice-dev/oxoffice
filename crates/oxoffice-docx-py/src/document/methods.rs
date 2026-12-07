@@ -5967,8 +5967,9 @@ impl PyDocument {
     /// paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph boundary, and a
     /// count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. A match across the edge
     /// of a content control, a tracked insertion, a smart tag, a custom XML element or a field, or in the result of a
-    /// complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and changes nothing. For one
-    /// paragraph or cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
+    /// complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and changes nothing; there is
+    /// no ``allow_unreached`` here, ``replace_all`` has one. For one paragraph or cell, ``Paragraph.replace_text`` and
+    /// ``Cell.replace_text`` do the same from the handle.
     #[pyo3(signature = (item, old, new, *, expect = None))]
     fn replace_text_at(
         &mut self,
@@ -6069,7 +6070,7 @@ impl PyDocument {
                 oxoffice_docx::Document::new().try_replace_text(placeholder, replacement)
                     .map_err(|error| docx_to_pyerr(py, error))?;
             }
-            let Some((candidate, counts)) =
+            let (Some((candidate, counts)), _) =
                 self.dormant_replacements(py, &[(placeholder, replacement, expect)], false, None)?
             else {
                 return Ok(PyInt::new(py, 0));
@@ -6085,7 +6086,7 @@ impl PyDocument {
                 })
                 .map(|count| PyInt::new(py, count));
         }
-        let (candidate, counts) =
+        let (candidate, counts, _) =
             self.expected_replacements(py, &[(placeholder, replacement, expect)], false, None)?;
         if counts[0] > 0 {
             let prepared = self.prepare_word_revision(
@@ -6103,9 +6104,11 @@ impl PyDocument {
     /// Apply (old, new) or (old, new, expected) pairs in order, one after another, all or nothing: a later pair sees
     /// what an earlier one wrote, unlike the Rust ``Document::replace_all`` over a map, whose pairs apply together.
     /// Returns the count of each pair as a tuple, ``(2, 1)`` for two pairs. Raises UnreachedTextError when a pair's text
-    /// is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one
-    /// pass that reads and writes the
-    /// document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
+    /// is still in a paragraph after its replacement, out of its reach (a match across the edge of a content control,
+    /// a tracked change or a field, or in the result of a complex field such as PAGE), and nothing changes. With
+    /// ``allow_unreached=True`` such a match is left as it is and the others are replaced: the count leaves it out, and
+    /// an ``UnreachedTextWarning`` names each match left. All the pairs are applied in one pass that reads and writes
+    /// the document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
     /// searches.
     #[pyo3(signature = (pairs, *, allow_unreached = false))]
     fn replace_all<'py>(
@@ -6139,20 +6142,22 @@ impl PyDocument {
             })
             .collect::<Vec<_>>();
         if self.snapshot_scope.is_none() {
-            let changed = self.dormant_replacements(py, &pairs, true, check)?;
+            let (changed, left) = self.dormant_replacements(py, &pairs, true, check)?;
             let (candidate, counts) = match changed {
                 Some((candidate, counts)) => (Some(candidate), counts),
                 None => (None, vec![0; pairs.len()]),
             };
             let result = PyTuple::new(py, counts)?;
+            crate::warn_left(py, &left)?;
             if let Some(candidate) = candidate {
                 self.commit_dormant_replacement(candidate, "Document.replace_all")?;
             }
             return Ok(result);
         }
-        let (candidate, counts) = self.expected_replacements(py, &pairs, true, check)?;
+        let (candidate, counts, left) = self.expected_replacements(py, &pairs, true, check)?;
         let changed = counts.iter().any(|count| *count > 0);
         let result = PyTuple::new(py, counts)?;
+        crate::warn_left(py, &left)?;
         if changed {
             let prepared = self.prepare_word_revision(
                 py,
@@ -6172,11 +6177,15 @@ impl PyDocument {
     /// ``ReplacementCountError`` is raised and nothing is replaced. ``TypeError`` for a malformed item, ``DocxError``
     /// for a pattern that does not parse or a match across the edge of a content control, a tracked insertion, a
     /// smart tag, a custom XML element or a field, or in the result of a complex field, which the replacement cannot
-    /// edit (nothing is replaced).
+    /// edit (nothing is replaced). With ``allow_unreached=True`` such a match is left as it is and the others are
+    /// replaced: the count leaves it out (``expected`` is checked against what was replaced), and an
+    /// ``UnreachedTextWarning`` names each match left.
+    #[pyo3(signature = (pairs, *, allow_unreached = false))]
     fn replace_all_regex_expected<'py>(
         &mut self,
         py: Python<'py>,
         pairs: &Bound<'py, PyAny>,
+        allow_unreached: bool,
     ) -> PyResult<Bound<'py, PyTuple>> {
         let mut owned = Vec::new();
         for (index, pair) in pairs.try_iter()?.enumerate() {
@@ -6201,16 +6210,18 @@ impl PyDocument {
                 (placeholder.as_str(), replacement.as_str(), *expected)
             })
             .collect::<Vec<_>>();
-        let (candidate, counts) = {
+        let options = oxoffice_docx::ReplaceOptions { allow_unreached };
+        let (candidate, report) = {
             let mut candidate = self.inner.clone_for_staging();
-            let counts = py
-                .detach(|| candidate.try_replace_all_regex_expected(&pairs))
+            let report = py
+                .detach(|| candidate.try_replace_all_regex_checked(&pairs, options))
                 .map_err(|error| docx_to_pyerr(py, error))?
-                .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, true))?;
-            (candidate, counts)
+                .map_err(|refusal| crate::replacement_refusal_to_pyerr(py, refusal, true))?;
+            (candidate, report)
         };
 
-        let result = PyTuple::new(py, counts)?;
+        let result = PyTuple::new(py, report.counts)?;
+        crate::warn_left(py, &report.left)?;
         self.publish_api_candidate(py, candidate, "Document.replace_all_regex_expected")?;
 
         Ok(result)
@@ -6221,17 +6232,36 @@ impl PyDocument {
     /// syntax and replacements refer to groups as ``$1`` (not ``\1``); a pattern that does not parse raises
     /// ``DocxError``, as does a match across the edge of a content control, a tracked insertion, a smart tag, a custom
     /// XML element or a field, or in the result of a complex field, which the replacement cannot edit (nothing is
-    /// replaced). Returns the total
+    /// replaced). With ``allow_unreached=True`` such a match is left as it is and the others are replaced: the total
+    /// leaves it out, and an ``UnreachedTextWarning`` names each match left. Returns the total
     /// number of matches replaced, ``0`` when none matched; under a tracked changes session each match is a tracked
     /// deletion and insertion. Handles into the document are retired.
+    #[pyo3(signature = (patterns, *, allow_unreached = false))]
     fn replace_all_regex(
         &mut self,
         py: Python<'_>,
         patterns: Vec<(String, String)>,
+        allow_unreached: bool,
     ) -> PyResult<usize> {
-        self.counted_mutation(py, "Document.replace_all_regex", |document| {
-            document.replace_all_regex(&patterns)
-        })
+        let options = oxoffice_docx::ReplaceOptions { allow_unreached };
+        let mut candidate = self.inner.clone_for_staging();
+        let report = py
+            .detach(|| candidate.replace_all_regex_with(&patterns, options))
+            .map_err(|error| docx_to_pyerr(py, error))?
+            .map_err(|refusal| crate::replacement_refusal_to_pyerr(py, refusal, true))?;
+        crate::warn_left(py, &report.left)?;
+        let count = report.counts.iter().sum();
+        if count > 0 {
+            let prepared = self.prepare_word_revision(
+                py,
+                &candidate,
+                "Document.replace_all_regex",
+                crate::document::WordPublication::Conservative,
+            )?;
+            self.commit_word_revision(prepared)?;
+            self.install_inner(candidate);
+        }
+        Ok(count)
     }
 
     /// Recomputes the cached result of every field it can evaluate and returns how many were rewritten. ``now`` (a

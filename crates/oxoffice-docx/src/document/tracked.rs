@@ -1808,8 +1808,18 @@ impl TrackedDocument<'_> {
         &mut self,
         pairs: &[(&str, &str, Option<usize>)],
         options: ReplaceOptions,
-    ) -> Result<std::result::Result<Vec<usize>, ReplacementRefusal>> {
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         self.run_refusable(|document| document.try_replace_all_checked(pairs, options))
+    }
+
+    /// [`Document::try_replace_all_regex_checked`], written as tracked
+    /// changes.
+    pub fn try_replace_all_regex_checked(
+        &mut self,
+        pairs: &[(&str, &str, Option<usize>)],
+        options: ReplaceOptions,
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
+        self.run_refusable(|document| document.try_replace_all_regex_checked(pairs, options))
     }
 
     /// [`Document::try_replace_all_regex_expected`], written as tracked

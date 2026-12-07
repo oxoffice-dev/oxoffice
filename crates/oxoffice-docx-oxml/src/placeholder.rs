@@ -1046,11 +1046,18 @@ fn replace_matches_in(
     // (`replace("NAME", "NAME Smith")`); restarting from 0 would rematch the
     // replacement forever.
     let mut search_from = 0usize;
+    // A skipped match is named with its paragraph as it read before this
+    // replacement edited it, kept only when a caller collects them.
+    let collecting = STRADDLES.with(|cell| cell.borrow().is_some());
+    let mut before: Option<String> = None;
 
     loop {
         // 1. Concatenate all run text and build a char map.
         let (full_text, char_map) =
             build_char_map(para, &wrappers, &runs, (item_text, field_results));
+        if collecting && before.is_none() {
+            before = Some(full_text.clone());
+        }
         if search_from > full_text.len() {
             break;
         }
@@ -1074,7 +1081,13 @@ fn replace_matches_in(
         let Some((match_start, match_end, first_run, last_run)) =
             accepted_match_runs(&full_text, &char_map, &runs, byte_start, byte_end)
         else {
-            note_straddle(&full_text, &char_map, (&runs, &edges), byte_start, byte_end);
+            note_straddle(
+                (&full_text, before.as_deref().unwrap_or(&full_text)),
+                &char_map,
+                (&runs, &edges),
+                byte_start,
+                byte_end,
+            );
             // Preserve the old whole-stream crossing skip, including a later
             // overlapping candidate that starts before this rejected end.
             search_from = byte_end;
@@ -1156,7 +1169,8 @@ pub enum SkipCause {
 pub struct SkippedMatch {
     /// The text of the match, as `Paragraph::text` shows it.
     pub matched: String,
-    /// The text of the paragraph that holds it, as `Paragraph::text` shows it.
+    /// The text of the paragraph that holds it, as `Paragraph::text` shows it
+    /// before the replacement.
     pub paragraph: String,
     pub cause: SkipCause,
 }
@@ -1171,6 +1185,20 @@ impl SkippedMatch {
             _ => "the replacement cannot edit across it",
         }
     }
+
+    /// Where the match lies, to follow the paragraph it names: "runs across
+    /// the edge of a field", "is the result of a field", and so on.
+    pub fn place(&self) -> &'static str {
+        match self.cause {
+            SkipCause::ContentControl => "runs across the edge of a content control",
+            SkipCause::TrackedChange => "runs across the edge of a tracked change",
+            SkipCause::Field => "runs across the edge of a field",
+            SkipCause::SmartTagOrCustomXml => {
+                "runs across the edge of a smart tag or custom XML element"
+            }
+            SkipCause::FieldResult => "is the result of a field",
+        }
+    }
 }
 
 impl std::fmt::Display for SkippedMatch {
@@ -1182,19 +1210,11 @@ impl std::fmt::Display for SkippedMatch {
         } else {
             ""
         };
-        let place = match self.cause {
-            SkipCause::ContentControl => "runs across the edge of a content control",
-            SkipCause::TrackedChange => "runs across the edge of a tracked change",
-            SkipCause::Field => "runs across the edge of a field",
-            SkipCause::SmartTagOrCustomXml => {
-                "runs across the edge of a smart tag or custom XML element"
-            }
-            SkipCause::FieldResult => "is the result of a field",
-        };
         write!(
             f,
-            "the match {:?} in the paragraph \"{paragraph}{ellipsis}\" {place}",
-            self.matched
+            "the match {:?} in the paragraph \"{paragraph}{ellipsis}\" {}",
+            self.matched,
+            self.place()
         )
     }
 }
@@ -1227,7 +1247,7 @@ pub fn collect_straddling_matches<T>(replace: impl FnOnce() -> T) -> (T, Vec<Ski
 /// one in a field result, or one whose runs lie in two stretches, named by
 /// the first edge it crosses (see [`TextWalk::cross`]).
 fn note_straddle(
-    text: &str,
+    (text, paragraph): (&str, &str),
     map: &[CharMapping],
     walk: (&[TextRun], &[SkipCause]),
     start: usize,
@@ -1255,7 +1275,7 @@ fn note_straddle(
         };
         found.push(SkippedMatch {
             matched: text[start..end].to_owned(),
-            paragraph: text.to_owned(),
+            paragraph: paragraph.to_owned(),
             cause,
         });
     });

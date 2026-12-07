@@ -178,7 +178,7 @@ fn replace_map_with_a_wrong_count_writes_nothing_and_leaves_the_input_as_it_was(
 }
 
 #[test]
-fn allow_unreached_is_refused_with_regex() {
+fn allow_unreached_with_regex_leaves_a_match_across_an_edge_and_names_it() {
     let scratch = Scratch::new("regex");
     let input = scratch.split_report("word");
     let output = scratch.0.join("out.docx");
@@ -195,8 +195,17 @@ fn allow_unreached_is_refused_with_regex() {
         "-o",
         output.to_str().unwrap(),
     ]);
-    assert!(!usage.status.success());
-    assert!(!output.exists());
+    let stderr = String::from_utf8_lossy(&usage.stderr);
+    assert!(usage.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("Warning: pair 1: the match \"ACME\" in the paragraph \"ACME control\" runs across the edge of a content control; left as it is"),
+        "{stderr}"
+    );
+    assert!(
+        String::from_utf8_lossy(&usage.stdout).contains("Replaced 1 occurrence(s)"),
+        "the plain ACME is replaced"
+    );
+    assert!(output.exists());
 }
 
 #[test]
@@ -508,4 +517,86 @@ fn allow_unreached_with_every_occurrence_out_of_reach_says_so_and_writes_nothing
         "{message}"
     );
     assert!(!output.exists());
+}
+
+/// "ZX1" as the result of a PAGE field, and in plain text.
+const FIELD_AND_PLAIN: &str = concat!(
+    r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ZX1</w:t></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    r#"<w:p><w:r><w:t>ZX1 plain</w:t></w:r></w:p>"#,
+);
+
+#[test]
+fn allow_unreached_leaves_a_field_result_names_it_and_replaces_the_others_with_or_without_regex() {
+    let scratch = Scratch::new("allow-field");
+    let input = scratch.report_with("word", FIELD_AND_PLAIN, "field");
+    let input = input.to_str().unwrap();
+    let named = "Warning: pair 1: the match \"ZX1\" in the paragraph \"Page ZX1\" is the result of a field; left as it is";
+    let run = |pattern: &[&str], extra: &[&str], name: &str| {
+        let output = scratch.0.join(format!("{name}.docx"));
+        let mut args = vec!["docx", "replace", input];
+        args.extend_from_slice(pattern);
+        args.extend_from_slice(&["-v", "Done", "-o", output.to_str().unwrap()]);
+        args.extend_from_slice(extra);
+        (oxoffice(&args), output)
+    };
+    // Refused by default, naming the way out, and nothing written.
+    let (refused, output) = run(&["--regex", "-p", r"ZX\d"], &[], "regex-refused");
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && message.contains(
+                "pair 1: the match \"ZX1\" in the paragraph \"Page ZX1\" is the result of a field"
+            )
+            && message
+                .contains("pass --allow-unreached to leave it as it is and replace the others"),
+        "{message}"
+    );
+    assert!(!output.exists());
+    let (refused, output) = run(&["-p", "ZX1"], &[], "literal-refused");
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && message.contains("pass --allow-unreached"),
+        "{message}"
+    );
+    assert!(!output.exists());
+    // Allowed, with or without --regex, tracked or not: the plain ZX1 is
+    // replaced, the field's is left, out of the count, and named.
+    for (pattern, extra, name) in [
+        (&["--regex", "-p", r"ZX\d"][..], &[][..], "regex"),
+        (&["-p", "ZX1"][..], &[][..], "literal"),
+        (
+            &["--regex", "-p", r"ZX\d"][..],
+            &["--track-author", "Rev"][..],
+            "tracked",
+        ),
+    ] {
+        let mut extra = extra.to_vec();
+        extra.extend_from_slice(&["--allow-unreached", "--json"]);
+        let (allowed, output) = run(pattern, &extra, name);
+        let stderr = String::from_utf8_lossy(&allowed.stderr);
+        assert!(allowed.status.success(), "{name}: {stderr}");
+        assert_eq!(stderr.matches(named).count(), 1, "{name}: {stderr}");
+        let data: serde_json::Value = serde_json::from_slice(&allowed.stdout).unwrap();
+        assert_eq!(data["pairs"][0]["count"], 1, "{name}: {data}");
+        assert_eq!(data["total_count"], 1, "{name}");
+        let left = data["left"].as_array().expect("a left list");
+        assert_eq!(left.len(), 1, "{name}: {data}");
+        assert_eq!(left[0]["index"], 0);
+        assert_eq!(left[0]["text"], "ZX1");
+        assert_eq!(left[0]["paragraph"], "Page ZX1");
+        assert_eq!(left[0]["place"], "is the result of a field");
+        if name != "tracked" {
+            let text = String::from_utf8_lossy(
+                &oxoffice(&["docx", "text", output.to_str().unwrap()]).stdout,
+            )
+            .into_owned();
+            assert!(
+                text.contains("Page ZX1") && text.contains("Done plain"),
+                "{name}: {text}"
+            );
+        }
+    }
 }

@@ -377,14 +377,24 @@ with its neighbours, as `"  "` to `" "` on three spaces, or a value equal to
 the placeholder, is not refused.
 Comments are not searched and do not refuse. A document whose stories the
 check cannot read, such as one whose header relationship targets a missing
-part, is refused with the reason. `--allow-unreached` skips the check and
-publishes with the reachable occurrences replaced. `--regex` pairs are not
-checked for text left behind, and `--allow-unreached` conflicts with
-`--regex`; a `--regex` match across the edge of a content control, a tracked
+part, is refused with the reason. `--regex` pairs are not checked for text
+left behind; a `--regex` match across the edge of a content control, a tracked
 insertion, a smart tag, a custom XML element or a field, or in the result of a
 complex field, is refused with an error naming the pair, the match and why,
-and nothing is written. The result of a simple field is replaced like any
-other text. A table of contents
+and the way out, and nothing is written. So a pattern such as `\d+` on a
+document with a table of contents (its PAGEREF results) or a PAGE field is
+refused until it is narrowed or allowed. The result of a simple field is
+replaced like any other text.
+
+`--allow-unreached`, with or without `--regex`, publishes with the reachable
+matches replaced: a literal pair skips the check, and a match across an edge
+or in a field's result is left as it is. The count leaves out what is left,
+and each match left is named on stderr
+(`Warning: pair 1: the match "3" in the paragraph "Page 1 of 3" is the result
+of a field; left as it is`) and, with `--json`, in a `left` list of
+`{index, text, paragraph, place}` records, `index` counted from 0 as in
+`pairs`. Text in a story the replacement does not search, such as a text box
+inside a note, is not a match it found and is not listed. A table of contents
 is reached like the body: its cached entries are replaced with their headings.
 
 The count covers the text a reader sees in the body, tables,

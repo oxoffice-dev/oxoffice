@@ -464,12 +464,14 @@ fn counting_and_checked_replacement_see_non_breaking_hyphens_and_positional_tabs
     // "coop" is not in the document, so nothing is left out of reach.
     assert_eq!(
         doc.try_replace_all_checked(&[("coop", "X", None)], ReplaceOptions::default())
-            .unwrap(),
+            .unwrap()
+            .map(|report| report.counts),
         Ok(vec![0])
     );
     assert_eq!(
         doc.try_replace_all_checked(&[("co-op", "partner", None)], ReplaceOptions::default())
-            .unwrap(),
+            .unwrap()
+            .map(|report| report.counts),
         Ok(vec![1])
     );
     assert_eq!(texts(&doc), ["partner"]);
@@ -1778,6 +1780,96 @@ fn a_field_without_a_result_does_not_cut_a_match_and_a_hidden_result_does_not_jo
     assert_eq!(texts(&doc), ["ABXCD"]);
     assert_eq!(doc.try_replace_text("BC", "Z").unwrap(), 0);
     assert_eq!(texts(&doc), ["ABXCD"]);
+}
+
+/// "Chapter 2, page " then a PAGE field whose result is "1", and "Version 1"
+/// in plain text: a digit in a field's result among two that can be replaced.
+fn page_and_version() -> Document {
+    doc_with_body(&format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Chapter 2, page </w:t></w:r>{}</w:p><w:p><w:r><w:t>Version 1</w:t></w:r></w:p>"#,
+        complex_field("PAGE", "1")
+    ))
+}
+
+#[test]
+fn a_batch_refuses_a_match_in_a_field_result_by_default_and_leaves_and_names_it_when_allowed() {
+    use oxoffice_docx::ReplacementRefusal;
+    let refusal = "pair 1: the match \"1\" in the paragraph \"Chapter 2, page 1\" is the result of a field; Word computes a field's result again, and the replacement cannot edit it, so nothing was replaced";
+    let named =
+        "pair 1: the match \"1\" in the paragraph \"Chapter 2, page 1\" is the result of a field";
+    let allowed = ReplaceOptions {
+        allow_unreached: true,
+    };
+    // Refused by default, the document unchanged.
+    let mut doc = page_and_version();
+    let before = texts(&doc);
+    match doc
+        .try_replace_all_regex_checked(&[(r"\d", "N", None)], ReplaceOptions::default())
+        .unwrap()
+    {
+        Err(ReplacementRefusal::Uneditable(uneditable)) => {
+            assert_eq!(uneditable.to_string(), refusal);
+            assert_eq!(uneditable.matches.len(), 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    match doc
+        .replace_all_regex_with(&[(r"\d".into(), "N".into())], ReplaceOptions::default())
+        .unwrap()
+    {
+        Err(ReplacementRefusal::Uneditable(uneditable)) => {
+            assert_eq!(uneditable.to_string(), refusal["pair 1: ".len()..]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        doc.try_replace_all_checked(&[("1", "one", None)], ReplaceOptions::default())
+            .unwrap(),
+        Err(ReplacementRefusal::Unreached(_))
+    ));
+    assert_eq!(texts(&doc), before);
+    // Allowed: the two plain digits are replaced, the field's "1" is left as
+    // it is, out of the count, and named once.
+    let check = |report: oxoffice_docx::ReplacementReport, count: usize, doc: &Document| {
+        assert_eq!(report.counts, [count]);
+        assert_eq!(report.left.len(), 1, "{:?}", report.left);
+        let left = &report.left[0];
+        assert_eq!(
+            (left.index, left.text.as_str(), left.paragraph.as_str()),
+            (0, "1", "Chapter 2, page 1")
+        );
+        assert_eq!(left.place(), "is the result of a field");
+        assert!(left.in_field_result());
+        assert_eq!(left.to_string(), named);
+        let fields = doc.fields().unwrap();
+        assert_eq!(fields.len(), 1, "the PAGE field is kept");
+    };
+    let mut doc = page_and_version();
+    let report = doc
+        .try_replace_all_regex_checked(&[(r"\d", "N", Some(2))], allowed)
+        .unwrap()
+        .unwrap();
+    check(report, 2, &doc);
+    assert_eq!(texts(&doc), ["Chapter N, page 1", "Version N"]);
+    let mut doc = page_and_version();
+    let report = doc
+        .replace_all_regex_with(&[(r"\d".into(), "N".into())], allowed)
+        .unwrap()
+        .unwrap();
+    check(report, 2, &doc);
+    assert_eq!(texts(&doc), ["Chapter N, page 1", "Version N"]);
+    // The literal batch keeps its rule, and leaves and names the same match.
+    let mut doc = page_and_version();
+    let report = doc
+        .try_replace_all_checked(&[("1", "one", None)], allowed)
+        .unwrap()
+        .unwrap();
+    check(report, 1, &doc);
+    assert_eq!(texts(&doc), ["Chapter 2, page 1", "Version one"]);
+    // A refusal with no way out does not offer one.
+    let mut doc = page_and_version();
+    let error = doc.replace_regex(r"\d", "N").unwrap_err().to_string();
+    assert!(!error.contains("allow"), "{error}");
 }
 
 #[test]

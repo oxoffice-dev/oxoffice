@@ -4,24 +4,37 @@ use super::*;
 
 impl PyDocument {
     /// `check` refuses a pair whose text is left out of its replacement's
-    /// reach, as `Document::try_replace_all_checked` does.
+    /// reach, as `Document::try_replace_all_checked` does, and gives the
+    /// matches it left under `allow_unreached`.
+    #[allow(clippy::type_complexity)]
     pub(super) fn dormant_replacements(
         &mut self,
         py: Python<'_>,
         pairs: &[(&str, &str, Option<usize>)],
         batch: bool,
         check: Option<oxoffice_docx::ReplaceOptions>,
-    ) -> PyResult<Option<(oxoffice_docx::Document, Vec<usize>)>> {
+    ) -> PyResult<(
+        Option<(oxoffice_docx::Document, Vec<usize>)>,
+        Vec<oxoffice_docx::UneditableMatch>,
+    )> {
         let candidate = self.inner.clone_for_staging();
-        let changed = match check {
-            None => py
-                .detach(|| candidate.try_replace_all_expected_owned(pairs))
-                .map_err(|error| replacement_error_to_pyerr(py, error, batch))?
-                .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, batch))?,
-            Some(options) => py
-                .detach(|| candidate.try_replace_all_checked_owned(pairs, options))
-                .map_err(|error| docx_to_pyerr(py, error))?
-                .map_err(|refusal| crate::replacement_refusal_to_pyerr(py, refusal, batch))?,
+        let (changed, left) = match check {
+            None => (
+                py.detach(|| candidate.try_replace_all_expected_owned(pairs))
+                    .map_err(|error| replacement_error_to_pyerr(py, error, batch))?
+                    .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, batch))?,
+                Vec::new(),
+            ),
+            Some(options) => {
+                let (candidate, report) = py
+                    .detach(|| candidate.try_replace_all_checked_owned(pairs, options))
+                    .map_err(|error| docx_to_pyerr(py, error))?
+                    .map_err(|refusal| crate::replacement_refusal_to_pyerr(py, refusal, batch))?;
+                (
+                    candidate.map(|candidate| (candidate, report.counts)),
+                    report.left,
+                )
+            }
         };
         // No owner facts are built here: the first read builds them. Unlike
         // after open, nothing checked them first. They fail to build only when
@@ -42,7 +55,7 @@ impl PyDocument {
                 "a replacement left owner facts that do not build"
             );
         }
-        Ok(changed)
+        Ok((changed, left))
     }
 
     pub(super) fn commit_dormant_replacement(
@@ -64,26 +77,36 @@ impl PyDocument {
 
     /// Run an ordered replacement batch that publishes only when every
     /// expected count holds, and stale live handles only when it replaced
-    /// something.
+    /// something; with the matches it left under `allow_unreached`.
+    #[allow(clippy::type_complexity)]
     pub(super) fn expected_replacements(
         &mut self,
         py: Python<'_>,
         pairs: &[(&str, &str, Option<usize>)],
         batch: bool,
         check: Option<oxoffice_docx::ReplaceOptions>,
-    ) -> PyResult<(oxoffice_docx::Document, Vec<usize>)> {
+    ) -> PyResult<(
+        oxoffice_docx::Document,
+        Vec<usize>,
+        Vec<oxoffice_docx::UneditableMatch>,
+    )> {
         let mut candidate = self.inner.clone_for_staging();
-        let counts = match check {
-            None => py
-                .detach(|| candidate.try_replace_all_expected(pairs))
-                .map_err(|error| replacement_error_to_pyerr(py, error, batch))?
-                .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, batch))?,
-            Some(options) => py
-                .detach(|| candidate.try_replace_all_checked(pairs, options))
-                .map_err(|error| docx_to_pyerr(py, error))?
-                .map_err(|refusal| crate::replacement_refusal_to_pyerr(py, refusal, batch))?,
+        let (counts, left) = match check {
+            None => (
+                py.detach(|| candidate.try_replace_all_expected(pairs))
+                    .map_err(|error| replacement_error_to_pyerr(py, error, batch))?
+                    .map_err(|mismatch| crate::replacement_count_to_pyerr(py, &mismatch, batch))?,
+                Vec::new(),
+            ),
+            Some(options) => {
+                let report = py
+                    .detach(|| candidate.try_replace_all_checked(pairs, options))
+                    .map_err(|error| docx_to_pyerr(py, error))?
+                    .map_err(|refusal| crate::replacement_refusal_to_pyerr(py, refusal, batch))?;
+                (report.counts, report.left)
+            }
         };
-        Ok((candidate, counts))
+        Ok((candidate, counts, left))
     }
 
     // Both checked item and physical cell routes share singular count/error and

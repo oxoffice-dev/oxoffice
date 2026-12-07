@@ -13,9 +13,9 @@ use oxoffice_docx::{
     BodyItemRef, CommentDate, ComparisonGranularity, ComparisonOptions, ComparisonStoryKind,
     ContentControlValueOptions, ContentLocation, CoreProperties, CustomProperty,
     CustomPropertyValue, Document, FieldDateTime, FieldEvaluationContext, PictureOccurrence,
-    RasterFormat, RasterOptions, RasterOutput, ReplaceOptions, ReplacementCountMismatch,
-    ReplacementRefusal, RevisionKind, RevisionStyle, RevisionView, RunRange, StoryId,
-    StoryItemKind, StoryKind, StoryRevision, TextCommentOptions,
+    RasterFormat, RasterOptions, RasterOutput, ReplaceOptions, ReplacementRefusal, RevisionKind,
+    RevisionStyle, RevisionView, RunRange, StoryId, StoryItemKind, StoryKind, StoryRevision,
+    TextCommentOptions,
 };
 use oxoffice_docx_oxml::content_control::{CT_Sdt, SdtContent};
 use oxoffice_docx_oxml::document::{BodyContent, CT_Document};
@@ -2390,42 +2390,42 @@ pub fn replace(
             oxoffice_docx::TrackedChanges::new(author, date)
         })
         .transpose()?;
-    let mismatch_message = |mismatch: ReplacementCountMismatch| mismatch.to_string();
-    let mut revision_ids = None;
-    let counts = if input.regex {
-        match &changes {
-            Some(changes) => {
-                let mut tracked = doc.track_changes(changes);
-                let counts = tracked.try_replace_all_regex_expected(&borrowed)?;
-                revision_ids = Some(tracked.revision_ids());
-                counts
-            }
-            None => doc.try_replace_all_regex_expected(&borrowed)?,
-        }
-        .map_err(mismatch_message)?
-    } else {
-        let options = ReplaceOptions {
-            allow_unreached: input.allow_unreached,
-        };
-        match &changes {
-            Some(changes) => {
-                let mut tracked = doc.track_changes(changes);
-                let counts = tracked.try_replace_all_checked(&borrowed, options)?;
-                revision_ids = Some(tracked.revision_ids());
-                counts
-            }
-            None => doc.try_replace_all_checked(&borrowed, options)?,
-        }
-        .map_err(|refusal| match refusal {
-            ReplacementRefusal::Count(mismatch) => mismatch_message(mismatch),
-            ReplacementRefusal::Unreached(unreached) => {
-                format!("{unreached}; pass --allow-unreached once handled")
-            }
-            ReplacementRefusal::Unchecked(unchecked) => {
-                format!("{unchecked}; pass --allow-unreached to replace without the check")
-            }
-        })?
+    let options = ReplaceOptions {
+        allow_unreached: input.allow_unreached,
     };
+    let mut revision_ids = None;
+    let report = match &changes {
+        Some(changes) => {
+            let mut tracked = doc.track_changes(changes);
+            let report = if input.regex {
+                tracked.try_replace_all_regex_checked(&borrowed, options)?
+            } else {
+                tracked.try_replace_all_checked(&borrowed, options)?
+            };
+            revision_ids = Some(tracked.revision_ids());
+            report
+        }
+        None if input.regex => doc.try_replace_all_regex_checked(&borrowed, options)?,
+        None => doc.try_replace_all_checked(&borrowed, options)?,
+    }
+    .map_err(|refusal| match refusal {
+        ReplacementRefusal::Count(mismatch) => mismatch.to_string(),
+        ReplacementRefusal::Unreached(unreached) => {
+            format!("{unreached}; pass --allow-unreached once handled")
+        }
+        ReplacementRefusal::Unchecked(unchecked) => {
+            format!("{unchecked}; pass --allow-unreached to replace without the check")
+        }
+        ReplacementRefusal::Uneditable(uneditable) => format!(
+            "{uneditable}; pass --allow-unreached to leave it as it is and replace the others"
+        ),
+    })?;
+    let counts = report.counts;
+    // Under --allow-unreached each match left as it is is named, never
+    // silent: on stderr, and in "left" with --json.
+    for left in &report.left {
+        eprintln!("Warning: {left}; left as it is");
+    }
     // A pair without an expected count must replace something. Said in the
     // form the pairs came in: --expect conflicts with --map.
     let expect_none = if input.map.is_some() {
@@ -2437,14 +2437,20 @@ pub fn replace(
         if *count == 0 && pair.expect.is_none() {
             // Under --allow-unreached the text may still be there, every
             // occurrence out of reach: say so rather than "not found".
-            let left = if !input.regex && input.allow_unreached {
+            let left = if !input.allow_unreached {
+                0
+            } else if input.regex {
+                report
+                    .left
+                    .iter()
+                    .filter(|left| left.index == index)
+                    .count()
+            } else {
                 doc.count_text(&pair.placeholder)?
                     .iter()
                     .filter(|(kind, _)| *kind != StoryKind::Comment)
                     .map(|(_, count)| count)
                     .sum::<usize>()
-            } else {
-                0
             };
             let number = index + 1;
             let placeholder = &pair.placeholder;
@@ -2468,7 +2474,8 @@ pub fn replace(
     if json_output {
         let mut payload = json!({"operation":"replace","mode":if input.regex {"regex"} else {"literal"},
             "pairs":pairs.iter().zip(&counts).enumerate().map(|(index,(pair,count))|json!({"index":index,"placeholder":pair.placeholder,"value":pair.value,"count":count,"expected":pair.expect})).collect::<Vec<_>>(),
-            "total_count":total,"output":output.display().to_string()});
+            "total_count":total,"output":output.display().to_string(),
+            "left":report.left.iter().map(|left|json!({"index":left.index,"text":left.text,"paragraph":left.paragraph,"place":left.place()})).collect::<Vec<_>>()});
         if let Some(ids) = revision_ids {
             payload["revision_ids"] = json!(ids);
         }

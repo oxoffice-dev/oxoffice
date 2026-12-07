@@ -48,6 +48,17 @@ help says the new behaviour. Grouped by cause into six pull requests:
      complex field's result (PAGE, MERGEFIELD, REF), and a match inside that
      result is refused too: Word computes it again and the replacement cannot
      edit it. A match inside a simple field's result is still replaced.
+   - Decided at review: the refusal stays the default, and `allow_unreached`
+     is its explicit way out on the batches, regex ones included (Python
+     `replace_all`, `replace_all_regex`, `replace_all_regex_expected`; Rust
+     `ReplaceOptions` on `try_replace_all_checked`,
+     `try_replace_all_regex_checked`, `replace_all_regex_with`; CLI
+     `--allow-unreached`, now allowed with `--regex`). With it a match across
+     an edge or in a field's result is left as it is, the others are
+     replaced, the count leaves it out, and it is named: Rust
+     `ReplacementReport::left`, Python `UnreachedTextWarning`, CLI stderr and
+     `left` in `--json`. Without it the refusal names that way out. Scoped
+     replacements stay refuse-only.
    - The pair numbers of a `replace` error count from 1 in the three formats,
      as every other number the CLI prints.
 3. **Word, structure** (Python and CLI where a command exists).

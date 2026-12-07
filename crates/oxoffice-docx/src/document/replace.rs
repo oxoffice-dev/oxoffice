@@ -75,11 +75,6 @@ fn straddle_refusal(
     found: &[oxoffice_docx_oxml::placeholder::SkippedMatch],
     markers: &[(&str, &str)],
 ) -> Error {
-    let more = match found.len() {
-        0 | 1 => String::new(),
-        count => format!(" (and {} more)", count - 1),
-    };
-    let pair = pair.map_or_else(String::new, |index| format!("pair {}: ", index + 1));
     let unmarked = |text: &str| {
         markers
             .iter()
@@ -92,10 +87,53 @@ fn straddle_refusal(
         paragraph: unmarked(&found[0].paragraph),
         cause: found[0].cause,
     };
-    Error::Other(format!(
+    Error::Other(refusal_message(pair, &first, found.len()))
+}
+
+/// The refusal of the `count` matches a replacement cannot edit, `first`
+/// named, with the pair `pair` (counted from 0) when a batch names it.
+pub(super) fn refusal_message(
+    pair: Option<usize>,
+    first: &oxoffice_docx_oxml::placeholder::SkippedMatch,
+    count: usize,
+) -> String {
+    let more = match count {
+        0 | 1 => String::new(),
+        count => format!(" (and {} more)", count - 1),
+    };
+    let pair = pair.map_or_else(String::new, |index| format!("pair {}: ", index + 1));
+    format!(
         "{pair}{first}{more}; {}, so nothing was replaced",
         first.reason()
-    ))
+    )
+}
+
+/// Run `replace`, the pair `index` of a batch, and refuse a match it found
+/// and cannot edit, as [`straddles_refused`] does, its message naming the
+/// pair when `named`; under `options.allow_unreached`, leave such a match as
+/// it is and add it to `left` instead.
+fn straddles_left_or_refused<T>(
+    index: usize,
+    named: bool,
+    options: ReplaceOptions,
+    left: &mut Vec<UneditableMatch>,
+    replace: impl FnOnce() -> Result<T>,
+) -> Result<std::result::Result<T, UneditableReplacement>> {
+    let (result, found) = oxoffice_docx_oxml::placeholder::collect_straddling_matches(replace);
+    let value = result?;
+    let found = found
+        .into_iter()
+        .map(|skipped| UneditableMatch::new(index, skipped));
+    if options.allow_unreached {
+        left.extend(found);
+        return Ok(Ok(value));
+    }
+    let found = found.collect::<Vec<_>>();
+    if found.is_empty() {
+        Ok(Ok(value))
+    } else {
+        Ok(Err(UneditableReplacement::new(index, found, named)))
+    }
 }
 
 /// Run `replace` and refuse, with an error naming the match and why, when it
@@ -267,6 +305,8 @@ impl Document {
     /// insertion, a smart tag, a custom XML element or a field, or that lies
     /// in the result of a complex field, cannot be edited: it is refused as
     /// [`Self::replace_text`] refuses it, and the document is left unchanged.
+    /// A scoped replacement has no [`ReplaceOptions::allow_unreached`]: the
+    /// batches do.
     pub fn try_replace_text_at(
         &mut self,
         location: &ContentLocation,
@@ -1228,8 +1268,27 @@ impl Document {
     /// match that straddles the edge of a content control, a tracked
     /// insertion, a smart tag, a custom XML element or a field, or that lies
     /// in the result of a complex field, is refused with an error naming it,
-    /// and the document is left unchanged.
+    /// and the document is left unchanged; [`Self::replace_all_regex_with`]
+    /// can leave such a match and replace the others.
     pub fn replace_all_regex(&mut self, patterns: &[(String, String)]) -> Result<usize> {
+        match self.replace_all_regex_with(patterns, ReplaceOptions::default())? {
+            Ok(report) => Ok(report.counts.iter().sum()),
+            Err(refusal) => Err(Error::Other(refusal.to_string())),
+        }
+    }
+
+    /// [`Self::replace_all_regex`], giving the count of each pattern. A
+    /// pattern that finds a match it cannot edit, across the edge of a content
+    /// control, a tracked insertion, a smart tag, a custom XML element or a
+    /// field, or in the result of a complex field, is refused with
+    /// [`ReplacementRefusal::Uneditable`] and nothing is replaced; under
+    /// `options.allow_unreached` the match is left as it is, the others are
+    /// replaced, and [`ReplacementReport::left`] names it.
+    pub fn replace_all_regex_with(
+        &mut self,
+        patterns: &[(String, String)],
+        options: ReplaceOptions,
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         for (_, replacement) in patterns {
             oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
         }
@@ -1242,26 +1301,55 @@ impl Document {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut candidate = self.clone_for_staging();
-        let mut count = 0;
-        for (regex, replacement) in &compiled {
-            count += candidate.refusing_straddles(None, |document| {
-                document.replace_regex_compiled(regex, replacement)
-            })?;
+        let mut report = ReplacementReport::default();
+        for (index, (regex, replacement)) in compiled.iter().enumerate() {
+            let found =
+                match straddles_left_or_refused(index, false, options, &mut report.left, || {
+                    candidate.replace_regex_compiled(regex, replacement)
+                })? {
+                    Ok(found) => found,
+                    Err(refusal) => return Ok(Err(refusal.into())),
+                };
+            report.counts.push(found);
         }
         self.commit_staged_mutation(candidate);
-        Ok(count)
+        Ok(Ok(report))
     }
 
     /// Apply ordered regex pairs with checked owner errors and atomic expected counts.
     /// A match that straddles the edge of a content control, a tracked
     /// insertion, a smart tag, a custom XML element or a field, or that lies
     /// in the result of a complex field, is refused with an error naming the
-    /// pair and the match, and nothing is replaced.
+    /// pair and the match, and nothing is replaced;
+    /// [`Self::try_replace_all_regex_checked`] can leave such a match and
+    /// replace the others.
     /// Patterns use Rust regex syntax. Empty batches preserve the original state.
     pub fn try_replace_all_regex_expected(
         &mut self,
         pairs: &[(&str, &str, Option<usize>)],
     ) -> Result<std::result::Result<Vec<usize>, ReplacementCountMismatch>> {
+        match self.try_replace_all_regex_checked(pairs, ReplaceOptions::default())? {
+            Ok(report) => Ok(Ok(report.counts)),
+            Err(ReplacementRefusal::Count(mismatch)) => Ok(Err(mismatch)),
+            Err(refusal) => Err(Error::Other(refusal.to_string())),
+        }
+    }
+
+    /// [`Self::try_replace_all_regex_expected`], with a report. A pair that
+    /// finds another count than it expects is refused with
+    /// [`ReplacementRefusal::Count`], and one that finds a match it cannot
+    /// edit, across the edge of a content control, a tracked insertion, a
+    /// smart tag, a custom XML element or a field, or in the result of a
+    /// complex field, with [`ReplacementRefusal::Uneditable`]; nothing is
+    /// replaced. Under `options.allow_unreached` such a match is left as it
+    /// is, the others are replaced, the count leaves it out (an expected count
+    /// is checked against what was replaced), and
+    /// [`ReplacementReport::left`] names it.
+    pub fn try_replace_all_regex_checked(
+        &mut self,
+        pairs: &[(&str, &str, Option<usize>)],
+        options: ReplaceOptions,
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         let compiled = pairs
             .iter()
             .map(|(pattern, replacement, expected)| {
@@ -1272,14 +1360,18 @@ impl Document {
             })
             .collect::<Result<Vec<_>>>()?;
         if pairs.is_empty() {
-            return Ok(Ok(Vec::new()));
+            return Ok(Ok(ReplacementReport::default()));
         }
         let mut candidate = self.clone_for_staging();
-        let mut counts = Vec::with_capacity(pairs.len());
+        let mut report = ReplacementReport::default();
         for (index, (regex, replacement, expected)) in compiled.iter().enumerate() {
-            let found = candidate.refusing_straddles(Some(index), |document| {
-                document.replace_regex_compiled_checked(regex, replacement)
-            })?;
+            let found =
+                match straddles_left_or_refused(index, true, options, &mut report.left, || {
+                    candidate.replace_regex_compiled_checked(regex, replacement)
+                })? {
+                    Ok(found) => found,
+                    Err(refusal) => return Ok(Err(refusal.into())),
+                };
             if let Some(expected) = expected
                 && *expected != found
             {
@@ -1290,12 +1382,13 @@ impl Document {
                     found,
                     unreached: 0,
                     near_misses: Vec::new(),
-                }));
+                }
+                .into()));
             }
-            counts.push(found);
+            report.counts.push(found);
         }
         self.commit_staged_mutation(candidate.prepare_and_reopen_staged()?);
-        Ok(Ok(counts))
+        Ok(Ok(report))
     }
 
     fn replace_regex_compiled_checked(

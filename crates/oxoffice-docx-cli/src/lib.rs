@@ -537,9 +537,10 @@ enum Command {
     /// Give one pair with -p and -v, or many with --map. Nothing is written
     /// unless every pair with an expected count replaced exactly that count,
     /// every pair without one replaced at least once (give "expect": 0, or
-    /// --expect 0, when a pair may find nothing), and, without --regex or
-    /// --allow-unreached, unless no placeholder is left after its
-    /// replacement, out of its reach. A tab or a positional tab
+    /// --expect 0, when a pair may find nothing), and, without
+    /// --allow-unreached, unless nothing is left out of the replacement's
+    /// reach: no placeholder left after its replacement and, with --regex,
+    /// no match found that cannot be edited. A tab or a positional tab
     /// reads as a tab character, a non-breaking hyphen as "-" and a break as a
     /// line feed, as `text` prints them (in --map JSON, write them "\t" and
     /// "\n"): a placeholder holding one matches it, and a value holding one
@@ -567,8 +568,12 @@ enum Command {
     /// element or a field, or in the result of a complex field (such as
     /// PAGE, which Word computes again; the result of a simple field is
     /// replaced), cannot be edited: with --regex it is refused by name, and
-    /// without it the placeholder it leaves is refused as out of reach
-    /// (--allow-unreached replaces the others). A count that differs from
+    /// without it the placeholder it leaves is refused as out of reach.
+    /// --allow-unreached, with or without --regex, leaves such a match as it
+    /// is and replaces the others: the count leaves it out, and each match
+    /// left is named on stderr ("Warning: pair 1: the match "3" in the
+    /// paragraph "Page 1 of 3" is the result of a field; left as it is") and
+    /// in "left" with --json. A count that differs from
     /// `--expect` exits 1 and writes nothing, and so does a placeholder left
     /// in a paragraph: the error names the pair, how many are left and
     /// where. `count` first says
@@ -606,9 +611,11 @@ enum Command {
         /// another count exits 1 and writes nothing
         #[arg(long, conflicts_with = "map")]
         expect: Option<usize>,
-        /// Publish even when a placeholder is still in the document after its
-        /// replacement, out of its reach
-        #[arg(long, conflicts_with = "regex")]
+        /// Publish even when text is left out of the replacement's reach: a
+        /// placeholder still there after its replacement, or a match across
+        /// the edge of a content control, a tracked change or a field, or in
+        /// the result of a complex field, left as it is and named on stderr
+        #[arg(long)]
         allow_unreached: bool,
         /// Write the replacements as tracked changes by this author
         #[arg(long, value_name = "NAME")]

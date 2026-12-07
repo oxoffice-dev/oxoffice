@@ -129,3 +129,56 @@ def test_a_tracked_scoped_replacement_refuses_a_match_across_an_edge_in_a_paragr
         with pytest.raises(oxdocx.DocxError, match='^the match "ACME" .*content control'):
             doc.tables[0].cell(0, 0).replace_text("ACME", "Globex")
     assert doc.to_bytes() == before
+
+
+# "ZX1" as the result of a PAGE field, and in plain text.
+FIELD_AND_PLAIN = '<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>' + complex_field("PAGE", "ZX1") + "</w:p>"
+FIELD_AND_PLAIN += "<w:p><w:r><w:t>ZX1 plain</w:t></w:r></w:p>"
+LEFT = ((0, "ZX1", "Page ZX1", "is the result of a field"),)
+
+
+def test_a_match_in_a_field_result_is_refused_by_default_naming_the_way_out():
+    doc = document(FIELD_AND_PLAIN)
+    text = doc.text()
+    for call in (
+        lambda: doc.replace_all_regex([(r"ZX\d", "Done")]),
+        lambda: doc.replace_all_regex_expected([(r"ZX\d", "Done")]),
+    ):
+        with pytest.raises(oxdocx.DocxError, match="is the result of a field.*pass allow_unreached=True to leave it"):
+            call()
+    with pytest.raises(oxdocx.UnreachedTextError, match="pass allow_unreached=True"):
+        doc.replace_all([("ZX1", "Done")])
+    assert doc.text() == text
+
+
+def test_allow_unreached_leaves_a_match_in_a_field_result_names_it_and_replaces_the_others():
+    calls = (
+        ("replace_all_regex", lambda doc: doc.replace_all_regex([(r"ZX\d", "Done")], allow_unreached=True), 1),
+        (
+            "replace_all_regex_expected",
+            lambda doc: doc.replace_all_regex_expected([(r"ZX\d", "Done", 1)], allow_unreached=True),
+            (1,),
+        ),
+        ("replace_all", lambda doc: doc.replace_all([("ZX1", "Done")], allow_unreached=True), (1,)),
+    )
+    for name, call, count in calls:
+        doc = document(FIELD_AND_PLAIN)
+        with pytest.warns(oxdocx.UnreachedTextWarning) as caught:
+            assert call(doc) == count, name
+        assert len(caught) == 1, name
+        warning = caught[0].message
+        assert warning.left == LEFT, name
+        assert 'pair 1: the match "ZX1" in the paragraph "Page ZX1" is the result of a field' in str(warning), name
+        assert "Page ZX1" in doc.text() and "Done plain" in doc.text(), name
+
+
+def test_a_warnings_filter_that_raises_leaves_the_document_unchanged():
+    import warnings
+
+    doc = document(FIELD_AND_PLAIN)
+    text = doc.text()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", oxdocx.UnreachedTextWarning)
+        with pytest.raises(oxdocx.UnreachedTextWarning):
+            doc.replace_all_regex([(r"ZX\d", "Done")], allow_unreached=True)
+    assert doc.text() == text

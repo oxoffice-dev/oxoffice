@@ -91,6 +91,25 @@ class UnreachedTextError(DocxError):
         return str(self.args[0])
 
 
+class UnreachedTextWarning(UserWarning):
+    """A replacement under ``allow_unreached=True`` left matches as they are, out of its reach.
+
+    ``replace_all``, ``replace_all_regex`` and ``replace_all_regex_expected`` warn with it, before the document
+    changes, when a match they found cannot be edited: across the edge of a content control, a tracked change, a
+    smart tag, a custom XML element or a field, or in the result of a complex field such as PAGE. The other matches
+    were replaced and the counts leave these out. ``left`` holds one ``(index, text, paragraph, place)`` tuple per
+    match: the position of its pair, the match, the text of its paragraph, and where it lies, such as ``"is the
+    result of a field"``. A filter that turns the warning into an error leaves the document unchanged.
+    """
+
+    def __init__(self, message: str, left: tuple = ()) -> None:
+        super().__init__(message, left)
+        self.left = left
+
+    def __str__(self) -> str:
+        return str(self.args[0])
+
+
 from .._api import ApiResult as _ApiResult, GuideResult as _GuideResult, guide as _guide, search as _search_api  # noqa: E402
 from ._native import (
     HtmlDiagnostic,
@@ -344,6 +363,7 @@ __all__ = [
     "DocxError",
     "ReplacementCountError",
     "UnreachedTextError",
+    "UnreachedTextWarning",
     "Revision",
     "TrackedChanges",
     "Row",

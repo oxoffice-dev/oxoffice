@@ -68,7 +68,13 @@ def test_a_pair_cut_by_a_control_a_revision_or_a_field_is_refused_and_nothing_ch
 
 
 def test_allow_unreached_replaces_what_can_be_reached(doc):
-    assert doc.replace_all([("ACME", "Globex", 1)], allow_unreached=True) == (1,)
+    with pytest.warns(oxdocx.UnreachedTextWarning) as caught:
+        assert doc.replace_all([("ACME", "Globex", 1)], allow_unreached=True) == (1,)
+    assert [place for _, _, _, place in caught[0].message.left] == [
+        "runs across the edge of a content control",
+        "runs across the edge of a tracked change",
+        "runs across the edge of a field",
+    ]
     assert doc.count_text("ACME") == {"body": 3}
     assert doc.count_text("Globex plain") == {"body": 1}
 
