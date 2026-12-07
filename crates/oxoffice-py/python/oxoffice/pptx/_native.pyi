@@ -706,13 +706,15 @@ class Presentation:
     def open_encrypted(path: _Path, password: str) -> Presentation:
         """Opens the password-protected presentation at ``path``.
 
-        A wrong password raises ``PackageError``. ``save`` of the opened deck writes a plain file, not a protected
-        one.
+        A wrong password raises ``PackageError``. ``save`` of the opened deck keeps the password;
+        ``remove_password()`` first writes a plain file.
         """
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Presentation:
-        """Opens a password-protected presentation from the bytes of a file."""
+        """Opens a password-protected presentation from the bytes of a file. ``save`` writes the same password back, as
+        for ``open_encrypted``.
+        """
     def set_header_footer(self, slide_number: bool = True, footer: str | None = None, date: str | None = None, hide_on_title: bool = True, date_format: str = "datetime1", *, date_cache: str | None = None) -> None:
         """Sets the slide number, footer and date of every slide as PowerPoint's Header and Footer dialog does with Apply
         to All, on the masters and layouts too, so a slide added later gets them. ``footer`` is the footer text
@@ -815,20 +817,36 @@ class Presentation:
     def save(self, path: _Path, *, overwrite_source: bool = False) -> None:
         """Saves to ``path``, which refuses the file the presentation was opened from unless ``overwrite_source`` is
         true. Even then it raises ``PackageError``, writing nothing, if that file holds other bytes than the
-        presentation was opened from (someone else saved it since): open it again and redo the edits.
+        presentation was opened from (someone else saved it since): open it again and redo the edits. A
+        presentation opened with a password (``open_encrypted``) is saved with the same password;
+        ``remove_password()`` first writes a plain file. A signed presentation that was edited keeps its signatures
+        marked invalid, and ``verify_signatures`` reports them invalid.
 
         The file is written through a temporary file and renamed, so a failed save leaves an existing file as it was,
         and an existing file keeps its permissions. The package kind comes from the extension: a ``.potx`` saved as
         ``.pptx`` becomes a presentation, and a ``.pdf`` raises ``ValueError`` (use ``to_pdf``).
         """
 
+    @property
+    def is_password_protected(self) -> bool:
+        """Whether ``save`` writes the file protected by a password: true for a file opened with a password
+        (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+        """
+
+    def remove_password(self) -> None:
+        """Makes the next ``save`` write a plain file: a presentation opened with a password is otherwise saved with the same
+        password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
+        """
+
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
-        """Saves to ``path`` protected by ``password``, as ``save`` does."""
+        """Saves to ``path`` protected by ``password``, as ``save`` does. Later ``save`` calls keep this password."""
 
     def to_encrypted_bytes(self, password: str) -> bytes:
         """The bytes of the presentation protected by ``password``."""
     def to_bytes(self) -> bytes:
-        """The bytes of the saved file, for what ``save`` writes to a path."""
+        """The bytes of the presentation as a plain file, also for one opened with a password (``to_encrypted_bytes``
+        protects it); ``save`` writes a path.
+        """
     def to_pdf_with_diagnostics(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> tuple[bytes, tuple[str, ...]]:
         """``to_pdf`` and the messages about what the render approximated or left out, as ``(pdf_bytes, messages)``."""
     def to_pdf(self, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, bundled_fonts_only: bool = False) -> bytes:

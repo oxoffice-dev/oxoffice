@@ -19,7 +19,7 @@ impl Presentation {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let (package, source) = OpcPackage::open_tracked(path.as_ref())?;
         let mut presentation = Self::from_read_package(package)?;
-        presentation.source = source;
+        presentation.source = source.or(presentation.source.take());
         Ok(presentation)
     }
 
@@ -28,8 +28,26 @@ impl Presentation {
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
         let (package, source) = OpcPackage::open_encrypted_tracked(path.as_ref(), password)?;
         let mut presentation = Self::from_read_package(package)?;
-        presentation.source = source;
+        presentation.source =
+            Some(source.unwrap_or_else(|| oxoffice_opc::OpenedSource::from_password(password)));
         Ok(presentation)
+    }
+
+    /// Whether this presentation was opened with a password that
+    /// [`Presentation::save`] writes back, until
+    /// [`Presentation::remove_password`].
+    pub fn is_password_protected(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.password().is_some())
+    }
+
+    /// Forgets the password the presentation was opened with: the next
+    /// [`Presentation::save`] writes a plain, unprotected file.
+    pub fn remove_password(&mut self) {
+        if let Some(source) = &mut self.source {
+            source.remove_password();
+        }
     }
 
     /// Opens a presentation from in-memory `.pptx` bytes.
@@ -50,11 +68,11 @@ impl Presentation {
         password: &str,
         limits: PackageReadLimits,
     ) -> Result<Self> {
-        Self::from_read_package(OpcPackage::from_encrypted_reader_with_limits(
-            Cursor::new(bytes),
-            password,
-            limits,
-        )?)
+        let mut presentation = Self::from_read_package(
+            OpcPackage::from_encrypted_reader_with_limits(Cursor::new(bytes), password, limits)?,
+        )?;
+        presentation.source = Some(oxoffice_opc::OpenedSource::from_password(password));
+        Ok(presentation)
     }
 
     /// Opens a package read from bytes, keeping what it parsed for commits.
@@ -221,7 +239,7 @@ impl Presentation {
             embedded_invalidated_signatures: HashSet::new(),
             package_signatures_invalidated,
             signature_baseline,
-            source: None,
+            source: Some(oxoffice_opc::OpenedSource::detached()),
             layouts,
             masters,
             themes,

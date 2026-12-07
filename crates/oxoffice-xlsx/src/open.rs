@@ -22,8 +22,26 @@ impl Workbook {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let mut workbook = Self::from_bytes(&bytes)?;
-        workbook.source = OpenedSource::new(path.as_ref(), &bytes);
+        if let Some(source) = OpenedSource::new(path.as_ref(), &bytes) {
+            workbook.source = Some(source);
+        }
         Ok(workbook)
+    }
+
+    /// Whether this workbook was opened with a password that
+    /// [`Workbook::save`] writes back, until [`Workbook::remove_password`].
+    pub fn is_password_protected(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.password().is_some())
+    }
+
+    /// Forgets the password the workbook was opened with: the next
+    /// [`Workbook::save`] writes a plain, unprotected file.
+    pub fn remove_password(&mut self) {
+        if let Some(source) = &mut self.source {
+            source.remove_password();
+        }
     }
 
     /// Opens a workbook from the bytes of a file.
@@ -37,7 +55,11 @@ impl Workbook {
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
         let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let mut workbook = Self::from_encrypted_bytes(&bytes, password)?;
-        workbook.source = OpenedSource::new(path.as_ref(), &bytes);
+        workbook.source = Some(
+            OpenedSource::new(path.as_ref(), &bytes)
+                .unwrap_or_else(OpenedSource::detached)
+                .with_password(password),
+        );
         Ok(workbook)
     }
 
@@ -53,7 +75,9 @@ impl Workbook {
             Ok(()) => return Err(Error::NotPasswordProtected),
         }
         let package = OpcPackage::from_encrypted_reader(Cursor::new(bytes), password)?;
-        Self::from_package(package)
+        let mut workbook = Self::from_package(package)?;
+        workbook.source = Some(OpenedSource::from_password(password));
+        Ok(workbook)
     }
 
     /// The workbook a package holds, or the refusal its main content type
@@ -99,7 +123,7 @@ impl Workbook {
         }
         Ok(Workbook {
             package,
-            source: None,
+            source: Some(OpenedSource::detached()),
             workbook_part,
             class,
             workbook,

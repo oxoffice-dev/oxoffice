@@ -460,7 +460,10 @@ impl OpcPackage {
         refuse_directory(path.as_ref())?;
         let bytes = std::fs::read(path.as_ref()).map_err(OpcError::at(path.as_ref()))?;
         let package = Self::from_encrypted_reader(std::io::Cursor::new(&bytes), password)?;
-        Ok((package, OpenedSource::new(path.as_ref(), &bytes)))
+        Ok((
+            package,
+            OpenedSource::new(path.as_ref(), &bytes).map(|source| source.with_password(password)),
+        ))
     }
 
     /// Open an OPC package from any reader that implements Read + Seek.
@@ -907,6 +910,15 @@ impl OpcPackage {
         let mut plaintext = std::io::Cursor::new(Vec::new());
         self.write_to(&mut plaintext)?;
         crate::encryption::write_encrypted_package(output, &plaintext.into_inner(), password)
+    }
+
+    /// The bytes of a plain package file (`plain`, as written by `write_to`)
+    /// as a password-protected file.
+    #[cfg(feature = "agile-encryption")]
+    pub fn encrypt_bytes(plain: &[u8], password: &str) -> Result<Vec<u8>> {
+        let mut output = Vec::new();
+        crate::encryption::write_encrypted_package(&mut output, plain, password)?;
+        Ok(output)
     }
 
     /// Get raw bytes of a part by its URI.
@@ -1698,10 +1710,21 @@ pub struct SaveOptions {
 /// A clone carries a copy of the digest, not a shared one: once the clone has
 /// saved over the source, the file holds bytes the original did not write,
 /// and the original's next save over it is refused.
-#[derive(Debug)]
 pub struct OpenedSource {
     path: PathBuf,
     digest: Mutex<[u8; 32]>,
+    /// The password the file was opened with, which a save writes it back
+    /// with unless the caller removes it.
+    password: Mutex<Option<String>>,
+}
+
+impl std::fmt::Debug for OpenedSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedSource")
+            .field("path", &self.path)
+            .field("password", &self.password().map(|_| "<set>"))
+            .finish_non_exhaustive()
+    }
 }
 
 impl Clone for OpenedSource {
@@ -1709,6 +1732,7 @@ impl Clone for OpenedSource {
         Self {
             path: self.path.clone(),
             digest: Mutex::new(self.digest()),
+            password: Mutex::new(self.password()),
         }
     }
 }
@@ -1720,7 +1744,51 @@ impl OpenedSource {
         Some(Self {
             path: std::fs::canonicalize(path).ok()?,
             digest: Mutex::new(Sha256::digest(bytes).into()),
+            password: Mutex::new(None),
         })
+    }
+
+    /// The source of a document that was not read from a file: it names no
+    /// file, so no save is a save over it, and it holds no password until
+    /// [`Self::set_password`].
+    pub fn detached() -> Self {
+        Self {
+            path: PathBuf::new(),
+            digest: Mutex::new([0; 32]),
+            password: Mutex::new(None),
+        }
+    }
+
+    /// A detached source for a document opened from bytes with `password`.
+    pub fn from_password(password: &str) -> Self {
+        Self::detached().with_password(password)
+    }
+
+    /// This source, for a file opened with `password`.
+    #[must_use]
+    pub fn with_password(self, password: &str) -> Self {
+        self.set_password(password);
+        self
+    }
+
+    /// The password later saves write the file with: the one it was opened
+    /// with, or the last one a `save_encrypted` wrote, until
+    /// [`Self::remove_password`].
+    pub fn password(&self) -> Option<String> {
+        self.password
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Makes `password` the one later saves write the file with.
+    pub fn set_password(&self, password: &str) {
+        *self.password.lock().unwrap_or_else(PoisonError::into_inner) = Some(password.to_owned());
+    }
+
+    /// Forgets the password: a save then writes a plain file.
+    pub fn remove_password(&self) {
+        *self.password.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The resolved path the document was opened from.

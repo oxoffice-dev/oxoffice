@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use oxoffice_cli_support::{
     ReplacementPair, StagedOutputSet, default_output_path, ensure_output_paths_allowed,
-    ensure_output_paths_available, json_envelope, parse_range, parse_replacement_map,
+    ensure_output_paths_allowed_without_force, ensure_output_paths_available, json_envelope,
+    parse_range, parse_replacement_map,
 };
 use oxoffice_pdf::{RasterFormat, RasterOptions, RasterOutput};
 use oxoffice_pptx::{
@@ -27,17 +28,18 @@ pub(crate) fn open_presentation<P: AsRef<Path>>(path: P) -> Result<Presentation>
     }
 }
 
-/// The bytes of `presentation` to write: password-protected when
-/// `--encrypt` is given, else saved for the class of `output` (or as opened
-/// when `None`).
+/// The bytes of `presentation` to write, saved for the class of `output` (or as
+/// opened when `None`): password-protected when `--encrypt` is given, or when
+/// it was opened with a password and `--decrypt` is not.
 fn output_bytes(presentation: &Presentation, output: Option<&Path>) -> Result<Vec<u8>> {
-    if let Some(password) = oxoffice_cli_support::output_password()? {
-        return Ok(presentation.to_encrypted_bytes(&password)?);
-    }
-    Ok(match output {
+    let plain = match output {
         Some(output) => presentation.to_bytes_for_path(output)?,
         None => presentation.to_bytes()?,
-    })
+    };
+    match oxoffice_cli_support::output_password(presentation.is_password_protected())? {
+        Some(password) => Ok(oxoffice_opc::OpcPackage::encrypt_bytes(&plain, &password)?),
+        None => Ok(plain),
+    }
 }
 
 const MAX_RASTER_PIXELS: u64 = 8_000_000;
@@ -825,7 +827,7 @@ pub fn replace(
     as_json: bool,
 ) -> Result<()> {
     ensure_output_paths_available(&[output.to_path_buf()])?;
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     let pairs = match (pair, map) {
         (Some((placeholder, value)), None) => vec![ReplacementPair {
             placeholder,
@@ -2177,8 +2179,8 @@ pub fn slide_import(
     as_json: bool,
 ) -> Result<()> {
     let outputs = [output.to_path_buf()];
-    ensure_output_paths_allowed(&outputs, destination, false)?;
-    ensure_output_paths_allowed(&outputs, source, false)?;
+    ensure_output_paths_allowed_without_force(&outputs, destination)?;
+    ensure_output_paths_allowed_without_force(&outputs, source)?;
     ensure_output_paths_available(&outputs)?;
     let mut presentation = open_presentation(destination)?;
     let source_presentation = open_presentation(source)?;
@@ -2234,7 +2236,7 @@ pub fn slide_add(
     output: &Path,
     as_json: bool,
 ) -> Result<()> {
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let mut presentation = open_presentation(file)?;
     let layout_index = resolve_layout(&presentation, layout)?;
@@ -2274,7 +2276,7 @@ pub enum SlideEdit {
 
 /// Applies one slide edit and publishes the complete presentation.
 pub fn slide_edit(file: &Path, edit: SlideEdit, output: &Path, as_json: bool) -> Result<()> {
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let mut presentation = open_presentation(file)?;
     // `changed` is false for an edit that leaves the deck as it was, such as
@@ -2339,7 +2341,7 @@ pub fn notes_set(
     output: &Path,
     as_json: bool,
 ) -> Result<()> {
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let text = match (text, from_file) {
         (Some(text), None) => text.to_owned(),
@@ -2408,7 +2410,7 @@ pub fn meta_set(
     output: &Path,
     as_json: bool,
 ) -> Result<()> {
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     if values.iter().all(Option::is_none) {
         return Err(
@@ -2766,7 +2768,7 @@ fn signing_material_file(path: &Path) -> Result<Vec<u8>> {
 
 /// Sign a private candidate, then publish one complete new output with no replacement.
 pub fn sign(file: &Path, key: &Path, cert: &Path, output: &Path, as_json: bool) -> Result<()> {
-    oxoffice_cli_support::ensure_output_paths_allowed(&[output.to_owned()], file, false)?;
+    oxoffice_cli_support::ensure_output_paths_allowed_without_force(&[output.to_owned()], file)?;
     let key = signing_material_file(key)?;
     let cert = signing_material_file(cert)?;
     let mut candidate = open_presentation(file)?;

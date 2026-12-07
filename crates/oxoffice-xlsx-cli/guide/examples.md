@@ -228,7 +228,8 @@ wb.save("split-py.xlsx")
 
 The password comes from the user, in the environment of the command: never an argument (it would stay in the shell
 history), never written into a file that is kept. `--encrypt` protects the file the command writes, with
-`OXOFFICE_NEW_PASSWORD` when it is set, else `OXOFFICE_PASSWORD`.
+`OXOFFICE_NEW_PASSWORD` when it is set, else `OXOFFICE_PASSWORD`. A file opened with a password is written with the same one;
+`--decrypt` writes it plain.
 
 ```bash
 OXOFFICE_PASSWORD="correct horse" oxoffice xlsx set built.xlsx D5 7 --sheet Data --encrypt -o locked.xlsx
@@ -240,7 +241,7 @@ OXOFFICE_PASSWORD="correct horse" OXOFFICE_NEW_PASSWORD="battery staple" oxoffic
 from oxoffice.xlsx import Workbook
 wb = Workbook.open_encrypted("locked.xlsx", "correct horse")
 wb.sheet("Data").set_value("D7", 9)
-wb.save_encrypted("locked-py.xlsx", "correct horse")             # `save` writes a plain file; the source is refused
+wb.save_encrypted("locked-py.xlsx", "correct horse")             # `save` writes the same password too; `remove_password()` first for a plain file
 data = wb.to_encrypted_bytes("correct horse")                    # or the bytes; `Workbook.from_encrypted_bytes(data, pw)` reads them
 ```
 

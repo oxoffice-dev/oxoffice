@@ -110,8 +110,9 @@ impl PyDocument {
     }
 
     /// Opens the password-protected document at ``path``. A wrong password raises ``PackageError``, as ``Document``,
-    /// ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is saved without a
-    /// password by ``save`` and ``to_bytes``: use ``save_encrypted`` to keep it protected.
+    /// ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is written without a
+    /// password by ``to_bytes``, which is always plain (``to_encrypted_bytes`` protects it); ``save`` writes the same
+    /// password back, until ``remove_password()``.
     #[staticmethod]
     fn open_encrypted(path: PathBuf, password: &str, py: Python<'_>) -> PyResult<Self> {
         let inner = py
@@ -120,7 +121,8 @@ impl PyDocument {
         Self::from_document(inner, py)
     }
 
-    /// Opens a password-protected document from the bytes of a file.
+    /// Opens a password-protected document from the bytes of a file. ``save`` writes the same password back, as for
+    /// ``open_encrypted``.
     #[staticmethod]
     fn from_encrypted_bytes(bytes: &[u8], password: &str, py: Python<'_>) -> PyResult<Self> {
         let inner = py
@@ -352,7 +354,10 @@ impl PyDocument {
     /// Save to ``path``, a filesystem path or a binary stream (a ``BytesIO``, ``open(f, "wb")``). A document opened
     /// from a file refuses to replace that file unless ``overwrite_source`` is true, unlike python-docx. Even then it
     /// raises ``PackageError``, writing nothing, if that file holds other bytes than the document was opened from
-    /// (someone else saved it since): open it again and redo the edits.
+    /// (someone else saved it since): open it again and redo the edits. A document opened with a password
+    /// (``open_encrypted``) is saved with the same password; ``remove_password()`` first writes a plain file, and a
+    /// stream cannot take a protected file (use ``to_encrypted_bytes``). A signed document that was edited keeps
+    /// its signatures marked invalid, and ``verify_signatures`` reports them invalid.
     ///
     /// The refusal holds however the path is spelled or linked. A path ending ``.docx``, ``.docm``, ``.dotx`` or
     /// ``.dotm`` writes that package class (a template saved as ``.docx`` becomes a document); any other extension
@@ -383,6 +388,11 @@ impl PyDocument {
         let write = path.getattr("write").map_err(|_| PyTypeError::new_err(
             "save requires a filesystem path or binary writable stream; use stream.write(document.to_bytes())",
         ))?;
+        if self.inner.is_password_protected() {
+            return Err(PyValueError::new_err(
+                "the document was opened with a password, and a stream would get it plain: call remove_password() first, or write to_encrypted_bytes(password)",
+            ));
+        }
         let bytes = self
             .inner
             .to_bytes()
@@ -396,8 +406,21 @@ impl PyDocument {
         Ok(())
     }
 
+    /// Whether ``save`` writes the file protected by a password: true for a file opened with a password
+    /// (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+    #[getter]
+    fn is_password_protected(&self) -> bool {
+        self.inner.is_password_protected()
+    }
+
+    /// Makes the next ``save`` write a plain file: a document opened with a password is otherwise saved with the same
+    /// password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
+    fn remove_password(&mut self) {
+        self.inner.remove_password();
+    }
+
     /// Save to ``path`` protected by ``password``, refusing the file the document was opened from as ``save`` does
-    /// (``overwrite_source=True`` replaces it).
+    /// (``overwrite_source=True`` replaces it). Later ``save`` calls keep this password.
     #[pyo3(signature = (path, password, *, overwrite_source = false))]
     fn save_encrypted(
         &self,
@@ -425,7 +448,8 @@ impl PyDocument {
             .map_err(|error| docx_to_pyerr(py, error))
     }
 
-    /// Serializes the document to the bytes of a ``.docx`` file; the document stays open and unchanged.
+    /// Serializes the document to the bytes of a ``.docx`` file, always plain, also for a document opened with a
+    /// password (``to_encrypted_bytes`` protects it); the document stays open and unchanged.
     #[pyo3(name = "to_bytes")]
     fn serialize<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         py.detach(|| self.inner.to_bytes())

@@ -22,10 +22,10 @@ bundled-fonts = ["oxoffice-pptx/bundled-fonts"]
 clap.workspace = true
 oxoffice-cli-support = { workspace = true, features = ["digital-signatures"] }
 oxoffice-layout.workspace = true
+oxoffice-opc = { workspace = true, features = ["agile-encryption"] }
 oxoffice-pdf.workspace = true
 oxoffice-pptx = { workspace = true, features = ["agile-encryption", "render", "digital-signatures", "svg"] }
 serde_json.workspace = true
 
 [dev-dependencies]
-oxoffice-opc.workspace = true
 oxoffice-pptx = { workspace = true, features = ["default-template", "render", "digital-signatures"] }

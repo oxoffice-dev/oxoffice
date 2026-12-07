@@ -470,3 +470,83 @@ fn a_slideshow_saved_over_the_source_is_what_the_next_save_checks() {
     )
     .unwrap();
 }
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn save_keeps_the_password_the_presentation_was_opened_with_until_it_is_removed() {
+    let scratch = Scratch::new("encrypted-kept");
+    let path = scratch.deck("deck.pptx");
+    let locked = path.with_file_name("locked.pptx");
+    Presentation::open(&path)
+        .unwrap()
+        .save_encrypted(&locked, "secret")
+        .unwrap();
+    let mut prs = Presentation::open_encrypted(&locked, "secret").unwrap();
+    assert!(prs.is_password_protected());
+    let kept = path.with_file_name("kept.pptx");
+    prs.save(&kept).unwrap();
+    assert!(
+        fs::read(&kept)
+            .unwrap()
+            .starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+    );
+    assert!(Presentation::open_encrypted(&kept, "secret").is_ok());
+    prs.remove_password();
+    let plain = path.with_file_name("plain.pptx");
+    prs.save(&plain).unwrap();
+    assert!(fs::read(&plain).unwrap().starts_with(b"PK"));
+}
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn a_presentation_opened_from_encrypted_bytes_is_saved_protected_and_a_new_password_replaces_it() {
+    let scratch = Scratch::new("encrypted-bytes");
+    let path = scratch.deck("deck.pptx");
+    let bytes = Presentation::open(&path)
+        .unwrap()
+        .to_encrypted_bytes("secret")
+        .unwrap();
+    let prs = Presentation::from_encrypted_bytes(&bytes, "secret").unwrap();
+    assert!(prs.is_password_protected());
+    let kept = path.with_file_name("kept.pptx");
+    prs.save(&kept).unwrap();
+    assert!(Presentation::open_encrypted(&kept, "secret").is_ok());
+    let show = path.with_file_name("kept.ppsx");
+    prs.save_as_show(&show).unwrap();
+    assert!(
+        fs::read(&show)
+            .unwrap()
+            .starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+    );
+    assert!(Presentation::open_encrypted(&show, "secret").is_ok());
+    prs.save_encrypted(path.with_file_name("fresh.pptx"), "fresh")
+        .unwrap();
+    let later = path.with_file_name("later.pptx");
+    prs.save(&later).unwrap();
+    assert!(Presentation::open_encrypted(&later, "fresh").is_ok());
+    assert!(Presentation::open_encrypted(&later, "secret").is_err());
+}
+
+#[cfg(feature = "agile-encryption")]
+#[test]
+fn a_new_presentation_and_one_from_plain_bytes_keep_the_password_of_save_encrypted() {
+    let scratch = Scratch::new("encrypted-new");
+    let path = scratch.deck("deck.pptx");
+    let bytes = Presentation::new().unwrap().to_bytes().unwrap();
+    for (name, mut prs) in [
+        ("new", Presentation::new().unwrap()),
+        ("bytes", Presentation::from_bytes(&bytes).unwrap()),
+    ] {
+        assert!(!prs.is_password_protected(), "{name}");
+        prs.save_encrypted(path.with_file_name(format!("{name}-first.pptx")), "pw")
+            .unwrap();
+        assert!(prs.is_password_protected(), "{name}");
+        let later = path.with_file_name(format!("{name}-later.pptx"));
+        prs.save(&later).unwrap();
+        assert!(Presentation::open_encrypted(&later, "pw").is_ok(), "{name}");
+        prs.remove_password();
+        let plain = path.with_file_name(format!("{name}-plain.pptx"));
+        prs.save(&plain).unwrap();
+        assert!(Presentation::open(&plain).is_ok(), "{name}");
+    }
+}

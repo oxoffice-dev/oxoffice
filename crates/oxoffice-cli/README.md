@@ -22,8 +22,9 @@ A password is never an argument, where it would land in the shell history.
   opens as usual, whether or not the variable is set.
 - `--encrypt` (accepted anywhere on the command line) protects the document
   or workbook the command writes. Its password is `OXOFFICE_NEW_PASSWORD`,
-  else `OXOFFICE_PASSWORD`. Without `--encrypt` the output is not protected,
-  also when the input was.
+  else `OXOFFICE_PASSWORD`. Without `--encrypt`, a document or workbook opened
+  with a password is written with the same password; `--decrypt` writes it
+  plain. A plain input gives a plain output.
 - A protected input with no password set, a wrong password and `--encrypt`
   with no password are refused with a plain message, and nothing is written.
 

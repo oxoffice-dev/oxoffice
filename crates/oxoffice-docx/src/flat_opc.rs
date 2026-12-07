@@ -82,7 +82,8 @@ impl Document {
             return Err(invalid("Flat OPC input exceeds the encoded-size limit"));
         }
         let mut document = Self::from_flat_opc_bytes_with_limits(&bytes, DEFAULT_LIMITS)?;
-        document.source = oxoffice_opc::OpenedSource::new(path.as_ref(), &bytes);
+        document.source =
+            oxoffice_opc::OpenedSource::new(path.as_ref(), &bytes).or(document.source.take());
         Ok(document)
     }
 

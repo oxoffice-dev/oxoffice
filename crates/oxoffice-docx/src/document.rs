@@ -1766,7 +1766,7 @@ impl Document {
             embedded_invalidated_signatures: HashSet::new(),
             freed_relationships: Vec::new(),
             package_signatures_invalidated: false,
-            source: None,
+            source: Some(oxoffice_opc::OpenedSource::detached()),
             glossary: None,
             glossary_part_name: None,
             glossary_dirty: false,

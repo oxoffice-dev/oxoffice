@@ -70,6 +70,18 @@ pub const PASSWORD_VAR: &str = "OXOFFICE_PASSWORD";
 pub const NEW_PASSWORD_VAR: &str = "OXOFFICE_NEW_PASSWORD";
 
 static ENCRYPT_OUTPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DECRYPT_OUTPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records whether the document written by this run is plain even when its
+/// input was password-protected (the global `--decrypt` flag).
+pub fn set_decrypt_output(decrypt: bool) {
+    DECRYPT_OUTPUT.store(decrypt, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether `--decrypt` asks for a plain output.
+pub fn decrypt_output() -> bool {
+    DECRYPT_OUTPUT.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Records whether the document written by this run is password-protected
 /// (the global `--encrypt` flag).
@@ -117,10 +129,15 @@ pub fn input_password(path: &Path) -> Result<Option<String>, Error> {
         })
 }
 
-/// The password to protect the output with: `None` unless `--encrypt` was
-/// given, then `OXOFFICE_NEW_PASSWORD`, else `OXOFFICE_PASSWORD`.
-pub fn output_password() -> Result<Option<String>, Error> {
+/// The password to protect the output with. With `--encrypt`, the value of
+/// `OXOFFICE_NEW_PASSWORD`, else `OXOFFICE_PASSWORD`. Without it, the
+/// password of an input that was opened with one (`opened_protected`),
+/// unless `--decrypt` asks for a plain output; otherwise `None`.
+pub fn output_password(opened_protected: bool) -> Result<Option<String>, Error> {
     if !ENCRYPT_OUTPUT.load(std::sync::atomic::Ordering::Relaxed) {
+        if opened_protected && !decrypt_output() {
+            return env_password(PASSWORD_VAR);
+        }
         return Ok(None);
     }
     let password = match env_password(NEW_PASSWORD_VAR)? {
@@ -313,6 +330,25 @@ pub fn ensure_output_paths_available(paths: &[PathBuf]) -> io::Result<()> {
 /// since a replacing publication would put a regular file in its place. An
 /// output that does not exist yet cannot be the input.
 pub fn ensure_output_paths_allowed(paths: &[PathBuf], input: &Path, force: bool) -> io::Result<()> {
+    check_output_paths(paths, input, force, true)
+}
+
+/// As [`ensure_output_paths_allowed`], for a command that has no `--force`:
+/// an existing output is refused, and the message says to pick another path
+/// or remove the file instead of naming a flag the command lacks.
+pub fn ensure_output_paths_allowed_without_force(
+    paths: &[PathBuf],
+    input: &Path,
+) -> io::Result<()> {
+    check_output_paths(paths, input, false, false)
+}
+
+fn check_output_paths(
+    paths: &[PathBuf],
+    input: &Path,
+    force: bool,
+    has_force_flag: bool,
+) -> io::Result<()> {
     let input = file_identity(input)?;
     let mut unique = BTreeSet::new();
     for path in paths {
@@ -331,7 +367,7 @@ pub fn ensure_output_paths_allowed(paths: &[PathBuf], input: &Path, force: bool)
                 format!("output is the input file: {}", path.display()),
             ));
         }
-        ensure_new_output_allowed(path, force)?;
+        check_new_output(path, force, has_force_flag)?;
     }
     Ok(())
 }
@@ -340,6 +376,10 @@ pub fn ensure_output_paths_allowed(paths: &[PathBuf], input: &Path, force: bool)
 /// or exists and `force` is false: the check of a command that makes a file
 /// from nothing, with no input file to compare it with.
 pub fn ensure_new_output_allowed(path: &Path, force: bool) -> io::Result<()> {
+    check_new_output(path, force, true)
+}
+
+fn check_new_output(path: &Path, force: bool, has_force_flag: bool) -> io::Result<()> {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return Ok(());
     };
@@ -350,12 +390,14 @@ pub fn ensure_new_output_allowed(path: &Path, force: bool) -> io::Result<()> {
         ));
     }
     if !force {
+        let hint = if has_force_flag {
+            "pass --force to replace it"
+        } else {
+            "give another output path, or remove the file first"
+        };
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!(
-                "output already exists: {} (pass --force to replace it)",
-                path.display()
-            ),
+            format!("output already exists: {} ({hint})", path.display()),
         ));
     }
     Ok(())
@@ -434,6 +476,19 @@ impl StagedOutputSet {
                 io::ErrorKind::InvalidInput,
                 format!(
                     "--encrypt only protects a document or workbook, and {} is not one",
+                    final_path.display()
+                ),
+            ));
+        }
+        // `--decrypt` is as meaningless for such an output as `--encrypt`.
+        if DECRYPT_OUTPUT.load(std::sync::atomic::Ordering::Relaxed)
+            && !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+            && !bytes.starts_with(b"PK")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "--decrypt only applies to a document or workbook, and {} is not one",
                     final_path.display()
                 ),
             ));

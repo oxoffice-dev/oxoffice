@@ -1305,8 +1305,7 @@ class SectionHandle:
 
     @property
     def element(self) -> SectionHandle:
-        """This section itself, for python-docx code that reads ``.element``.
-        """
+        """This section itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:sectPr`` element of the section as an XML string."""
@@ -2523,13 +2522,16 @@ class Document:
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Document:
         """Opens the password-protected document at ``path``. A wrong password raises ``PackageError``, as ``Document``,
-        ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is saved without a
-        password by ``save`` and ``to_bytes``: use ``save_encrypted`` to keep it protected.
+        ``Document.open`` and ``Document.from_bytes`` do for a protected file. The document is written without a
+        password by ``to_bytes``, which is always plain (``to_encrypted_bytes`` protects it); ``save`` writes the same
+        password back, until ``remove_password()``.
         """
 
     @staticmethod
     def from_encrypted_bytes(data: bytes, password: str) -> Document:
-        """Opens a password-protected document from the bytes of a file."""
+        """Opens a password-protected document from the bytes of a file. ``save`` writes the same password back, as for
+        ``open_encrypted``.
+        """
     @staticmethod
     def from_html(html: str, *, images: _Sequence[tuple[str, bytes, str]] = ...) -> tuple[Document, tuple[HtmlDiagnostic, ...]]:
         """Static method: builds a new document from an HTML string and returns ``(document, diagnostics)``, each
@@ -2579,7 +2581,10 @@ class Document:
         """Save to ``path``, a filesystem path or a binary stream (a ``BytesIO``, ``open(f, "wb")``). A document opened
         from a file refuses to replace that file unless ``overwrite_source`` is true, unlike python-docx. Even then it
         raises ``PackageError``, writing nothing, if that file holds other bytes than the document was opened from
-        (someone else saved it since): open it again and redo the edits.
+        (someone else saved it since): open it again and redo the edits. A document opened with a password
+        (``open_encrypted``) is saved with the same password; ``remove_password()`` first writes a plain file, and a
+        stream cannot take a protected file (use ``to_encrypted_bytes``). A signed document that was edited keeps
+        its signatures marked invalid, and ``verify_signatures`` reports them invalid.
 
         The refusal holds however the path is spelled or linked. A path ending ``.docx``, ``.docm``, ``.dotx`` or
         ``.dotm`` writes that package class (a template saved as ``.docx`` becomes a document); any other extension
@@ -2587,15 +2592,28 @@ class Document:
         path raises ``ValueError``: use ``to_pdf``. The file is replaced atomically and keeps its mode.
         """
 
+    @property
+    def is_password_protected(self) -> bool:
+        """Whether ``save`` writes the file protected by a password: true for a file opened with a password
+        (``open_encrypted``, ``from_encrypted_bytes``) or after ``save_encrypted``, until ``remove_password()``.
+        """
+
+    def remove_password(self) -> None:
+        """Makes the next ``save`` write a plain file: a document opened with a password is otherwise saved with the same
+        password. ``save_encrypted`` is unchanged, and makes its password the one later saves keep.
+        """
+
     def save_encrypted(self, path: _Path, password: str, *, overwrite_source: bool = False) -> None:
         """Save to ``path`` protected by ``password``, refusing the file the document was opened from as ``save`` does
-        (``overwrite_source=True`` replaces it).
+        (``overwrite_source=True`` replaces it). Later ``save`` calls keep this password.
         """
 
     def to_encrypted_bytes(self, password: str) -> bytes:
         """The bytes of the document protected by ``password``."""
     def to_bytes(self) -> bytes:
-        """Serializes the document to the bytes of a ``.docx`` file; the document stays open and unchanged."""
+        """Serializes the document to the bytes of a ``.docx`` file, always plain, also for a document opened with a
+        password (``to_encrypted_bytes`` protects it); the document stays open and unchanged.
+        """
     def image_data(self, relationship_id: str) -> bytes | None:
         """Returns the bytes of the image stored under the relationship id ``relationship_id``
         (``Picture.relationship_id``), or ``None`` when there is no such image.
@@ -3334,8 +3352,7 @@ class Document:
         ``bind_content_controls``, ``fill_form``, ``reset_form``, ``validate_form`` and ``protect_form``.
         """
     def set_content_control_value_by_alias(self, alias: str, value: str, *, date_names_fallback: str | None = None) -> int:
-        """Set the value of the controls with ``alias``.
-        """
+        """Set the value of the controls with ``alias``."""
     @property
     def custom_properties(self) -> CustomProperties:
         """The custom file properties (``docProps/custom.xml``) as a ``CustomProperties`` accessor bound to this
@@ -3520,8 +3537,7 @@ class Document:
         for a pattern that does not parse.
         """
     def fill_content_control_tags(self, pairs: list[tuple[str, str]], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
-        """Set the values of distinct tags, all or none.
-        """
+        """Set the values of distinct tags, all or none."""
     def insert_content_control(
         self,
         destination: ContentLocation,
@@ -4122,8 +4138,7 @@ class Run:
     def underline(self, value: bool | _text.WD_UNDERLINE | None) -> None: ...
     @property
     def element(self) -> Run:
-        """This run itself, for python-docx code that reads ``.element``.
-        """
+        """This run itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:r`` element of the run as an XML string, with the namespace declarations it needs."""
@@ -4556,8 +4571,7 @@ class Table:
         """
     @property
     def element(self) -> Table:
-        """This table itself, for python-docx code that reads ``.element``.
-        """
+        """This table itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:tbl`` element as an XML string, with the namespace declarations it needs. A table in the body
@@ -4803,8 +4817,7 @@ class Cell:
 
     @property
     def element(self) -> Cell:
-        """This cell itself, for python-docx code that reads ``.element``.
-        """
+        """This cell itself, for python-docx code that reads ``.element``."""
     @property
     def xml(self) -> str:
         """The ``w:tc`` element of the cell as an XML string, with the namespace declarations it needs."""

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use oxoffice_cli_support::{
     StagedOutputSet, default_output_path, ensure_output_paths_allowed,
-    ensure_output_paths_available, json_envelope, parse_range,
+    ensure_output_paths_allowed_without_force, ensure_output_paths_available, json_envelope,
+    parse_range,
 };
 use oxoffice_docx::{
     BodyItemRef, CommentDate, ComparisonGranularity, ComparisonOptions, ComparisonStoryKind,
@@ -46,16 +47,18 @@ fn open_package(path: &Path) -> Result<oxoffice_opc::OpcPackage> {
     }
 }
 
-/// The bytes of `document` to write: password-protected when `--encrypt` is
-/// given, else saved for the class of `output` (or as opened when `None`).
+/// The bytes of `document` to write, saved for the class of `output` (or as
+/// opened when `None`): password-protected when `--encrypt` is given, or when
+/// it was opened with a password and `--decrypt` is not.
 fn output_bytes(document: &mut Document, output: Option<&Path>) -> Result<Vec<u8>> {
-    if let Some(password) = oxoffice_cli_support::output_password()? {
-        return Ok(document.to_encrypted_bytes(&password)?);
-    }
-    Ok(match output {
+    let plain = match output {
         Some(output) => document.to_bytes_for_path(output)?,
         None => document.to_bytes()?,
-    })
+    };
+    match oxoffice_cli_support::output_password(document.is_password_protected())? {
+        Some(password) => Ok(oxoffice_opc::OpcPackage::encrypt_bytes(&plain, &password)?),
+        None => Ok(plain),
+    }
 }
 
 pub struct ImageOptions<'a> {
@@ -2348,7 +2351,7 @@ pub fn replace(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let pairs = if let Some(map) = input.map {
         oxoffice_cli_support::parse_replacement_map(
@@ -3094,7 +3097,7 @@ pub fn fields_update(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let source_path = std::fs::canonicalize(file).map_err(oxoffice_cli_support::io_at(file))?;
     let file_name = source_path
@@ -3361,7 +3364,7 @@ pub fn fill_values(
     json_output: bool,
 ) -> Result<()> {
     options.check()?;
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let values = parse_form_values(values_path)?;
     let document = open_document(file)?;
@@ -3443,6 +3446,7 @@ pub fn fill_values(
     let bytes = candidate.to_bytes()?;
     // guard: allow, the same in-memory check
     let mut reopened = Document::from_bytes(&bytes)?;
+    reopened.keep_password_of(&candidate);
     if has_legacy && reopened.legacy_form_fields()? != expected_fields {
         return Err("form inventory did not survive final reopen".into());
     }
@@ -3471,7 +3475,7 @@ pub fn fill(
     json_output: bool,
 ) -> Result<()> {
     options.check()?;
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     if pairs.is_empty() {
         return Err("fill requires at least one --tag".into());
@@ -3583,7 +3587,7 @@ pub fn meta_set(
     output: &Path,
     json_output: bool,
 ) -> Result<()> {
-    ensure_output_paths_allowed(&[output.to_path_buf()], file, false)?;
+    ensure_output_paths_allowed_without_force(&[output.to_path_buf()], file)?;
     ensure_output_paths_available(&[output.to_path_buf()])?;
     let values = [
         &changes.title,
@@ -3810,7 +3814,7 @@ pub fn images_extract(file: &Path, dir: &Path, json_output: bool) -> Result<()> 
         .iter()
         .map(|(path, _)| path.clone())
         .collect::<Vec<_>>();
-    ensure_output_paths_allowed(&destinations, file, false)?;
+    ensure_output_paths_allowed_without_force(&destinations, file)?;
     ensure_output_paths_available(&destinations)?;
     let existed = match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
@@ -4147,7 +4151,7 @@ fn signing_material_file(path: &Path) -> Result<Vec<u8>> {
 
 /// Sign a private candidate, then publish one complete new output with no replacement.
 pub fn sign(file: &Path, key: &Path, cert: &Path, output: &Path, as_json: bool) -> Result<()> {
-    oxoffice_cli_support::ensure_output_paths_allowed(&[output.to_owned()], file, false)?;
+    oxoffice_cli_support::ensure_output_paths_allowed_without_force(&[output.to_owned()], file)?;
     let key = signing_material_file(key)?;
     let cert = signing_material_file(cert)?;
     let mut candidate = open_document(file)?;

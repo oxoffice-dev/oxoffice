@@ -83,13 +83,18 @@ New here, or an agent: start with `oxoffice docx guide` (or pptx, xlsx).",
     after_help = "Passwords: a password-protected input is opened with the password in the \
 OXOFFICE_PASSWORD environment variable. With --encrypt, a document or workbook the command \
 writes is password-protected with the password in OXOFFICE_NEW_PASSWORD, else OXOFFICE_PASSWORD. \
-A password is never taken from an argument, where it would land in the shell history."
+A document or workbook opened with a password is written with the same password; --decrypt \
+writes it plain. A password is never taken from an argument, where it would land in the shell history."
 )]
 struct Cli {
     /// Password-protect the document or workbook the command writes, with the
     /// password in OXOFFICE_NEW_PASSWORD (else OXOFFICE_PASSWORD)
     #[arg(long, global = true)]
     encrypt: bool,
+    /// Write the document or workbook plain when the input was opened with a
+    /// password (it is otherwise written with the same password)
+    #[arg(long, global = true, conflicts_with = "encrypt")]
+    decrypt: bool,
     #[command(subcommand)]
     family: Family,
 }
@@ -149,12 +154,19 @@ pub fn main(args: Vec<OsString>) {
 /// global flag: clap keeps this hidden one and does not propagate its own,
 /// so the help of a command that writes nothing does not list it.
 fn hide_encrypt(command: clap::Command) -> clap::Command {
-    command.arg(
-        clap::Arg::new("encrypt")
-            .long("encrypt")
-            .hide(true)
-            .action(clap::ArgAction::SetTrue),
-    )
+    command
+        .arg(
+            clap::Arg::new("encrypt")
+                .long("encrypt")
+                .hide(true)
+                .action(clap::ArgAction::SetTrue),
+        )
+        .arg(
+            clap::Arg::new("decrypt")
+                .long("decrypt")
+                .hide(true)
+                .action(clap::ArgAction::SetTrue),
+        )
 }
 
 /// The whole command tree of `oxoffice`, as it parses: what `--help` shows,
@@ -175,14 +187,35 @@ pub fn command() -> clap::Command {
     command
 }
 
-/// Parse the arguments with [`command`].
-fn parse(args: Vec<OsString>) -> Cli {
+/// Parse the arguments with [`command`], and say whether the command
+/// written takes an output (`-o`): one that does writes a document or a
+/// workbook, the only kind `--encrypt` and `--decrypt` apply to.
+fn parse(args: Vec<OsString>) -> (Cli, bool) {
     let mut matches = command().get_matches_from(args);
-    Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit())
+    let takes_output = takes_output(&matches);
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+    (cli, takes_output)
+}
+
+/// Whether the command `matches` names has an output argument.
+fn takes_output(matches: &clap::ArgMatches) -> bool {
+    let mut command = command();
+    let mut matches = matches;
+    while let Some((name, sub)) = matches.subcommand() {
+        let Some(found) = command.find_subcommand(name).cloned() else {
+            return false;
+        };
+        command = found;
+        matches = sub;
+    }
+    command
+        .get_arguments()
+        .any(|arg| arg.get_id() == "output" || arg.get_long() == Some("output"))
 }
 
 fn run(args: Vec<OsString>) {
-    let cli = parse(args);
+    let (cli, takes_output) = parse(args);
+    let writes_nothing = |family: &Family| writes_nothing(family) || !takes_output;
     if cli.encrypt && writes_nothing(&cli.family) {
         clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
@@ -190,7 +223,15 @@ fn run(args: Vec<OsString>) {
         )
         .exit();
     }
+    if cli.decrypt && writes_nothing(&cli.family) {
+        clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--decrypt applies to a command that writes a document or a workbook; this one writes none\n",
+        )
+        .exit();
+    }
     oxoffice_cli_support::set_encrypt_output(cli.encrypt);
+    oxoffice_cli_support::set_decrypt_output(cli.decrypt);
     match cli.family {
         Family::Docx(cli) => oxoffice_docx_cli::run(cli),
         Family::Pptx(cli) => oxoffice_pptx_cli::run(cli),

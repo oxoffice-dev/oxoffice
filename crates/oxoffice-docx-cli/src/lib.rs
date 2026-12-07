@@ -235,7 +235,9 @@ enum Command {
     /// `coverage_complete`, `covered_parts` and `issues`. Exits 0 only when at
     /// least one signature is valid and complete and none is invalid or
     /// partial; an unsigned file exits 1. The file is checked as it is on
-    /// disk, as opened, without being written back first.
+    /// disk, as opened, without being written back first. A file edited after
+    /// it was signed keeps its signatures, marked invalid: they are reported
+    /// invalid here.
     ///
     /// Python: `Document.verify_signatures`.
     VerifySignatures {

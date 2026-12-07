@@ -190,7 +190,8 @@ enum Command {
     /// Verify signatures and complete coverage, without asserting chain trust
     ///
     /// Exits 0 only when the deck has a signature and every one is valid and complete. An invalid or partial
-    /// signature, or no signature at all, exits 1.
+    /// signature, or no signature at all, exits 1. A file edited after it was signed keeps its signatures, marked
+    /// invalid: they are reported invalid here.
     ///
     /// Python: `Presentation.verify_signatures`.
     VerifySignatures {

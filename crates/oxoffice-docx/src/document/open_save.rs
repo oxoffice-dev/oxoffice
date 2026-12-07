@@ -10,7 +10,7 @@ impl Document {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let (package, source) = OpcPackage::open_tracked(path.as_ref())?;
         let mut document = Self::from_opened_package(package, true, None)?;
-        document.source = source;
+        document.source = source.or(document.source.take());
         Ok(document)
     }
 
@@ -19,8 +19,38 @@ impl Document {
     pub fn open_encrypted<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
         let (package, source) = OpcPackage::open_encrypted_tracked(path.as_ref(), password)?;
         let mut document = Self::from_package(package)?;
-        document.source = source;
+        document.source =
+            Some(source.unwrap_or_else(|| oxoffice_opc::OpenedSource::from_password(password)));
         Ok(document)
+    }
+
+    /// Whether this document was opened with a password that
+    /// [`Document::save`] writes back, until [`Document::remove_password`].
+    pub fn is_password_protected(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.password().is_some())
+    }
+
+    /// Forget the password the document was opened with: the next
+    /// [`Document::save`] writes a plain, unprotected file.
+    pub fn remove_password(&mut self) {
+        if let Some(source) = &mut self.source {
+            source.remove_password();
+        }
+    }
+
+    /// Makes this document keep the password `other` keeps, so that a copy
+    /// built from `other`'s bytes is saved protected like `other`. It changes
+    /// nothing when `other` keeps none.
+    pub fn keep_password_of(&mut self, other: &Document) {
+        let Some(password) = other.source.as_ref().and_then(|source| source.password()) else {
+            return;
+        };
+        match &self.source {
+            Some(source) => source.set_password(&password),
+            None => self.source = Some(oxoffice_opc::OpenedSource::from_password(&password)),
+        }
     }
 
     /// Open a document from bytes.
@@ -43,7 +73,9 @@ impl Document {
     ) -> Result<Self> {
         let cursor = std::io::Cursor::new(bytes);
         let package = OpcPackage::from_encrypted_reader_with_limits(cursor, password, limits)?;
-        Self::from_opened_package(package, true, None)
+        let mut document = Self::from_opened_package(package, true, None)?;
+        document.source = Some(oxoffice_opc::OpenedSource::from_password(password));
+        Ok(document)
     }
 
     /// Open a document from bytes while bounding OPC archive expansion.
@@ -92,13 +124,23 @@ impl Document {
         path: P,
         class: WordPackageClass,
     ) -> Result<()> {
-        let bytes = self.to_bytes_as(class)?;
+        let bytes = self.protect(self.to_bytes_as(class)?)?;
         self.publish_package_class(path.as_ref(), &bytes)?;
         // Written over the source, this is what the source holds now.
         if let Some(source) = &self.source {
             source.record_save(path.as_ref(), &bytes);
         }
         Ok(())
+    }
+
+    /// `plain` as the file a save writes: protected with the password the
+    /// document keeps, if it keeps one.
+    fn protect(&self, plain: Vec<u8>) -> Result<Vec<u8>> {
+        #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
+        if let Some(password) = self.source.as_ref().and_then(|source| source.password()) {
+            return Ok(OpcPackage::encrypt_bytes(&plain, &password)?);
+        }
+        Ok(plain)
     }
 
     fn publish_package_class(&self, path: &Path, bytes: &[u8]) -> Result<()> {
@@ -133,6 +175,8 @@ impl Document {
     }
 
     /// Verify package signatures without asserting certificate-chain trust.
+    /// The signatures of a document edited since it was signed are reported
+    /// invalid.
     #[cfg(feature = "digital-signatures")]
     pub fn verify_signatures(
         &self,
@@ -555,7 +599,7 @@ impl Document {
             embedded_invalidated_signatures: HashSet::new(),
             freed_relationships: Vec::new(),
             package_signatures_invalidated,
-            source: None,
+            source: Some(oxoffice_opc::OpenedSource::detached()),
             glossary,
             glossary_part_name,
             glossary_dirty: false,
@@ -594,6 +638,14 @@ impl Document {
     /// hard link), with [`Error::OverwritesSource`]. This differs from
     /// python-docx. [`Document::save_with_options`] with
     /// [`SaveOptions::overwrite_source`] replaces it.
+    ///
+    /// A document opened with a password ([`Document::open_encrypted`]) is
+    /// saved protected with the same password; [`Document::remove_password`]
+    /// makes the next save write a plain file.
+    ///
+    /// A signed document that was edited keeps its signatures as evidence,
+    /// marked invalid: the save does not refuse, and
+    /// [`Document::verify_signatures`] reports them invalid.
     pub fn save<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
         self.save_with_options(path, SaveOptions::default())
     }
@@ -608,6 +660,22 @@ impl Document {
         let path = path.as_ref();
         self.check_source(path, options)?;
         self.validate_model_resource_limits()?;
+        #[cfg(all(feature = "agile-encryption", not(target_arch = "wasm32")))]
+        if self.is_password_protected() {
+            let plain = self.to_bytes_for_path(path)?;
+            let bytes = self.protect(plain)?;
+            write_atomic_file(
+                path,
+                &bytes,
+                "oxoffice",
+                "invalid file name",
+                "could not allocate encrypted-save staging file",
+            )?;
+            if let Some(source) = &self.source {
+                source.record_save(path, &bytes);
+            }
+            return Ok(());
+        }
         let written = if let Some(class) = self.package_class_for_path(path)? {
             let bytes = self.to_bytes_as(class)?;
             self.publish_package_class(path, &bytes)?;
@@ -991,7 +1059,9 @@ impl Document {
         Ok(self.staged_current_output()?.0.package)
     }
 
-    /// Save the document to a byte vector. Successful checked publication also
+    /// Save the document to a byte vector, always plain: a password the
+    /// document was opened with is not applied (use
+    /// [`Document::to_encrypted_bytes`]). Successful checked publication also
     /// installs normalized current owners for subsequent borrowed readers.
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         let (mut candidate, normalized) = self.staged_current_output()?;
@@ -1007,7 +1077,9 @@ impl Document {
         Ok(bytes)
     }
 
-    /// Serialize the bytes that [`Document::save`] writes to `path`.
+    /// Serialize the package bytes that [`Document::save`] writes to `path`,
+    /// plain: a password the document was opened with is not applied (use
+    /// [`Document::to_encrypted_bytes`]).
     pub fn to_bytes_for_path<P: AsRef<Path>>(&mut self, path: P) -> Result<Vec<u8>> {
         match self.package_class_for_path(path.as_ref())? {
             Some(class) => self.to_bytes_as(class),
@@ -1047,6 +1119,9 @@ impl Document {
 
     /// Save a password-protected document using the fixed Agile write profile.
     ///
+    /// `password` is the one later [`Document::save`] calls keep, as a save
+    /// with a new password does in Word.
+    ///
     /// A document opened from a file refuses to be saved over that file, as
     /// [`Document::save`] does; [`Document::save_encrypted_with_options`]
     /// replaces it.
@@ -1075,6 +1150,7 @@ impl Document {
         )?;
         if let Some(source) = &self.source {
             source.record_save(path.as_ref(), &bytes);
+            source.set_password(password);
         }
         Ok(())
     }
