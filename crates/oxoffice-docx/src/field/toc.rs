@@ -3358,10 +3358,13 @@ pub(crate) fn toc_paragraph_texts(
                 .is_some_and(|id| entry_styles.contains(id))
         })
         .collect::<Vec<_>>();
+    // A run's position: its paragraph and its index among that paragraph's
+    // accepted runs.
+    type RunAt = (usize, usize);
     // One entry per open field: the position of its begin and its
     // instruction so far.
-    let mut open: Vec<((usize, usize), String)> = Vec::new();
-    let mut closed: Vec<((usize, usize), (usize, usize), String)> = Vec::new();
+    let mut open: Vec<(RunAt, String)> = Vec::new();
+    let mut closed: Vec<(RunAt, RunAt, String)> = Vec::new();
     for (index, runs) in accepted.iter().enumerate() {
         for (position, accepted) in runs.iter().enumerate() {
             for content in &accepted.run.content {
@@ -3393,14 +3396,14 @@ pub(crate) fn toc_paragraph_texts(
     }
     // Mark the runs from `from` to the run `last` of paragraph `to`, or to
     // the end of paragraph `to` when `last` is `None`.
-    let mut mark = |from: (usize, usize), to: usize, last: Option<usize>| {
-        for paragraph in from.0..=to {
+    let mut mark = |from: RunAt, to: usize, last: Option<usize>| {
+        for (paragraph, flags) in inside.iter_mut().enumerate().take(to + 1).skip(from.0) {
             let start = if paragraph == from.0 { from.1 } else { 0 };
             let end = match last {
                 Some(last) if paragraph == to => last + 1,
-                _ => inside[paragraph].len(),
+                _ => flags.len(),
             };
-            for flag in &mut inside[paragraph][start..end.max(start)] {
+            for flag in &mut flags[start..end.max(start)] {
                 *flag = true;
             }
         }
