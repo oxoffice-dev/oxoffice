@@ -643,27 +643,33 @@ impl Document {
         tbl
     }
 
-    /// Find the body content index of the first paragraph containing the given text.
+    /// Find the body content index of the first block whose paragraph text contains `text`.
     ///
-    /// A table of contents never matches: see [`Self::find_content_indices`].
+    /// A table of contents entry never matches: see [`Self::find_content_indices`].
     pub fn find_content_index(&self, text: &str) -> Option<usize> {
         self.find_content_indices(text).into_iter().next()
     }
 
     /// Find every direct body location whose paragraph content contains `text`.
     ///
-    /// Direct paragraphs precede enclosing content controls so a heading wins
-    /// over a table-of-contents control that happens to repeat its text.
-    /// The paragraphs of a table of contents (a `TOC` field from its begin to
-    /// its end, the styles `TOC 1` to `TOC 9`, a block content control that
-    /// holds them) are skipped, so a heading's text matches the heading and
-    /// not its entry in the table.
+    /// Direct paragraphs precede enclosing block content controls, so a
+    /// heading wins over a control that repeats its text; a control matches
+    /// when one of its own paragraphs holds `text`.
+    ///
+    /// The entries of a table of contents never match, so a heading is found
+    /// at the heading and not at its entry. A table of contents is a `TOC`
+    /// field from its begin marker to its end marker (read across runs and
+    /// revision wrappers), and any paragraph styled `TOC 1` to `TOC 9` by
+    /// name. The text of a paragraph outside the field stays searchable: a
+    /// title written before the begin marker ("Contents"), or text after the
+    /// end marker. A block control that holds a table of contents is found by
+    /// its other paragraphs.
     pub fn find_content_indices(&self, text: &str) -> Vec<usize> {
         let entry_styles = crate::field::toc_entry_style_id_set(&self.styles);
         self.document
             .body
-            .find_paragraph_indices_outside(text, |paragraphs| {
-                crate::field::toc_paragraph_flags(paragraphs, &entry_styles)
+            .find_paragraph_indices_in(text, |paragraphs| {
+                crate::field::toc_paragraph_texts(paragraphs, &entry_styles)
             })
     }
 

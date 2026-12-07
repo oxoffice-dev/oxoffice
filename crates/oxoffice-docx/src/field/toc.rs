@@ -3326,17 +3326,28 @@ fn is_toc_instruction(instruction: &str) -> bool {
             .is_none_or(char::is_whitespace)
 }
 
-/// For each paragraph of `paragraphs` (in document order), whether it is
-/// part of a table of contents: from the begin to the end of a `TOC` field
-/// (its instruction joined across runs, its markers read in revision
-/// wrappers and hyperlinks too), or styled as an entry (`entry_styles`).
-/// A `TOC` field whose end is not read stops at the first paragraph after
-/// its begin that is not styled as an entry, so it never takes the rest of
-/// the body.
-pub(crate) fn toc_paragraph_flags(
+/// For each paragraph of `paragraphs` (in document order), the text to
+/// search: `None` for the whole accepted text, `Some(text)` for the text
+/// outside every table of contents, empty for an entry. A table of contents
+/// is a `TOC` field from its begin to its end (its instruction joined across
+/// runs, its markers read in revision wrappers and hyperlinks too), and a
+/// paragraph styled as an entry (`entry_styles`). A title before the begin
+/// marker, or text after the end marker, stays searchable. A `TOC` field
+/// whose end is not read stops at the first paragraph after its begin that
+/// is not styled as an entry, so it never takes the rest of the body.
+pub(crate) fn toc_paragraph_texts(
     paragraphs: &[&CT_P],
     entry_styles: &BTreeSet<String>,
-) -> Vec<bool> {
+) -> Vec<Option<String>> {
+    let accepted = paragraphs
+        .iter()
+        .map(|paragraph| accepted_toc_runs(paragraph))
+        .collect::<Vec<_>>();
+    // Per paragraph, per accepted run: whether it is inside a TOC field.
+    let mut inside = accepted
+        .iter()
+        .map(|runs| vec![false; runs.len()])
+        .collect::<Vec<_>>();
     let styled = paragraphs
         .iter()
         .map(|paragraph| {
@@ -3347,24 +3358,23 @@ pub(crate) fn toc_paragraph_flags(
                 .is_some_and(|id| entry_styles.contains(id))
         })
         .collect::<Vec<_>>();
-    let mut flags = styled.clone();
-    // One entry per open field: the paragraph of its begin and its
+    // One entry per open field: the position of its begin and its
     // instruction so far.
-    let mut open: Vec<(usize, String)> = Vec::new();
-    let mut closed: Vec<(usize, usize, String)> = Vec::new();
-    for (index, paragraph) in paragraphs.iter().enumerate() {
-        for accepted in accepted_toc_runs(paragraph) {
+    let mut open: Vec<((usize, usize), String)> = Vec::new();
+    let mut closed: Vec<((usize, usize), (usize, usize), String)> = Vec::new();
+    for (index, runs) in accepted.iter().enumerate() {
+        for (position, accepted) in runs.iter().enumerate() {
             for content in &accepted.run.content {
                 if let oxoffice_docx_oxml::text::RunContent::Field(field) = content
                     && is_toc_instruction(&field.instruction.raw)
                 {
-                    flags[index] = true;
+                    inside[index][position] = true;
                 }
             }
             for xml in &accepted.run.extra_xml {
                 for marker in toc_markers(xml) {
                     match marker {
-                        TocMarker::Begin => open.push((index, String::new())),
+                        TocMarker::Begin => open.push(((index, position), String::new())),
                         TocMarker::Instruction(text) => {
                             if let Some((_, instruction)) = open.last_mut() {
                                 instruction.push_str(&text);
@@ -3373,7 +3383,7 @@ pub(crate) fn toc_paragraph_flags(
                         TocMarker::Separate => {}
                         TocMarker::End => {
                             if let Some((begin, instruction)) = open.pop() {
-                                closed.push((begin, index, instruction));
+                                closed.push((begin, (index, position), instruction));
                             }
                         }
                     }
@@ -3381,22 +3391,49 @@ pub(crate) fn toc_paragraph_flags(
             }
         }
     }
+    // Mark the runs from `from` to the run `last` of paragraph `to`, or to
+    // the end of paragraph `to` when `last` is `None`.
+    let mut mark = |from: (usize, usize), to: usize, last: Option<usize>| {
+        for paragraph in from.0..=to {
+            let start = if paragraph == from.0 { from.1 } else { 0 };
+            let end = match last {
+                Some(last) if paragraph == to => last + 1,
+                _ => inside[paragraph].len(),
+            };
+            for flag in &mut inside[paragraph][start..end.max(start)] {
+                *flag = true;
+            }
+        }
+    };
     for (begin, end, instruction) in closed {
         if is_toc_instruction(&instruction) {
-            flags[begin..=end].iter_mut().for_each(|flag| *flag = true);
+            mark(begin, end.0, Some(end.1));
         }
     }
     for (begin, instruction) in open {
         if is_toc_instruction(&instruction) {
-            flags[begin] = true;
-            let mut next = begin + 1;
-            while styled.get(next).copied().unwrap_or(false) {
-                flags[next] = true;
-                next += 1;
-            }
+            mark(begin, begin.0, None);
         }
     }
-    flags
+    accepted
+        .iter()
+        .enumerate()
+        .map(|(index, runs)| {
+            if styled[index] {
+                return Some(String::new());
+            }
+            if !inside[index].iter().any(|flag| *flag) {
+                return None;
+            }
+            Some(
+                runs.iter()
+                    .zip(&inside[index])
+                    .filter(|(_, flag)| !**flag)
+                    .map(|(accepted, _)| accepted.run.accepted_text())
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 /// Every style identifier a TOC entry may carry in `styles`, by name.

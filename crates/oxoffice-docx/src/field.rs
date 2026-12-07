@@ -158,7 +158,7 @@ use toc::{
     toc_paragraph_insertions, toc_section_text_width, toc_source_position_is_owned,
     xml_escape_attribute, xml_escape_text,
 };
-pub(crate) use toc::{toc_entry_style_id_set, toc_paragraph_flags};
+pub(crate) use toc::{toc_entry_style_id_set, toc_paragraph_texts};
 use update::{
     apply_updates_to_paragraph, collect_preorder_fields, referenced_header_footer_parts,
     relationship_parts, section_page_formats,

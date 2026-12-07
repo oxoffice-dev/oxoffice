@@ -2645,3 +2645,40 @@ fn toc_entries_in_a_localized_style_are_skipped_by_the_style_name() {
         .unwrap();
     assert_eq!(doc.find_content_indices("Scope"), vec![1]);
 }
+
+const TITLED_TOC_BEGIN: &str = r#"<w:p><w:r><w:t>Contents</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-1" \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Scope entry</w:t></w:r></w:p>"#;
+
+#[test]
+fn a_title_before_the_toc_begin_is_found_but_not_the_entry_after_the_separator() {
+    let doc = doc_with_body(&format!(
+        "{TITLED_TOC_BEGIN}{}{TOC_END}{}",
+        plain_paragraph("TOC1", "Scope entry two"),
+        plain_paragraph("Heading1", "Scope entry"),
+    ));
+    assert_eq!(doc.find_content_indices("Contents"), vec![0]);
+    assert_eq!(doc.find_content_indices("Scope entry"), vec![3]);
+}
+
+#[test]
+fn a_titled_toc_in_a_block_control_is_found_by_its_title() {
+    let doc = doc_with_body(&format!(
+        r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent>{TITLED_TOC_BEGIN}{TOC_END}</w:sdtContent></w:sdt>{}"#,
+        plain_paragraph("Heading1", "Scope entry"),
+    ));
+    assert_eq!(doc.find_content_indices("Contents"), vec![0]);
+    assert_eq!(doc.find_content_indices("Scope entry"), vec![1]);
+}
+
+#[test]
+fn the_title_insert_toc_writes_is_found_after_a_save_and_reopen() {
+    let mut doc = Document::new();
+    doc.add_paragraph("Scope").style("Heading1");
+    doc.insert_toc(0, 1).unwrap();
+    let doc = reopen(&mut doc);
+    assert_eq!(doc.find_content_indices("Table of Contents"), vec![0]);
+    let heading = texts(&doc)
+        .iter()
+        .rposition(|text| text == "Scope")
+        .unwrap();
+    assert_eq!(doc.find_content_indices("Scope"), vec![heading]);
+}
