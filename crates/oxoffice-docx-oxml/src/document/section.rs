@@ -44,7 +44,11 @@ pub struct CT_Column {
 }
 
 /// `CT_Columns` — Column layout configuration.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Equality reads an absent attribute as the schema default (one column, 720
+/// twips apart, equal widths, no rule), so a save that spells a default out
+/// or leaves it out changes nothing.
+#[derive(Debug, Clone)]
 pub struct CT_Columns {
     /// Number of columns (if equal width)
     pub num: Option<u32>,
@@ -91,6 +95,16 @@ impl CT_PageNumberType {
             start_insertion_prefix: None,
             reserved_insertion_prefixes: Vec::new(),
         }
+    }
+}
+
+impl PartialEq for CT_Columns {
+    fn eq(&self, other: &Self) -> bool {
+        self.num.unwrap_or(1) == other.num.unwrap_or(1)
+            && self.space.unwrap_or(Twips(720)) == other.space.unwrap_or(Twips(720))
+            && self.equal_width.unwrap_or(true) == other.equal_width.unwrap_or(true)
+            && self.sep.unwrap_or(false) == other.sep.unwrap_or(false)
+            && self.columns == other.columns
     }
 }
 
@@ -1719,7 +1733,15 @@ impl CT_SectPr {
     }
 
     fn parse_cols_attrs(e: &BytesStart, word_prefixes: &[String]) -> Result<CT_Columns> {
-        let mut cols = CT_Columns::default();
+        // An absent attribute stays absent: the file's `w:cols` carries no
+        // `w:num` the writer could invent.
+        let mut cols = CT_Columns {
+            num: None,
+            space: None,
+            equal_width: None,
+            sep: None,
+            columns: Vec::new(),
+        };
         for attr in e.attributes() {
             let attr = attr?;
             let key = attr.key.as_ref();
