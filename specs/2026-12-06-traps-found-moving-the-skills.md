@@ -54,7 +54,10 @@ help says the new behaviour. Grouped by cause into six pull requests:
      whose result holds another field inside a hyperlink, as Word writes
      the first entry of every table of contents; the walk of a story
      carries the open fields from one paragraph to the next, and a scoped
-     replacement reads them from the story before its block. The text of a
+     replacement reads them from the story before its block. The open
+     fields are a shared stack with a running count of those that hold
+     their text, so thousands of begins a broken file never closes keep
+     each paragraph's cost the same. The text of a
      table of contents' entries is the exception: it is replaced like body
      text, so a heading and its entry change together, as Word's update
      would write them, but a field inside an entry (the PAGEREF of its page

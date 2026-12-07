@@ -1981,6 +1981,61 @@ const REF_OVER_PARAGRAPHS: &str = concat!(
 );
 
 #[test]
+fn thousands_of_fields_never_closed_leave_a_replacement_fast_and_right() {
+    // A broken or hostile file: a table of contents opens, then every
+    // paragraph opens fields it never closes, thousands in all, so the text
+    // after them is a field's code. The walks carry the open fields over
+    // every paragraph. (The cost per open field is checked in the oxml
+    // crate, without the whole-document checks of a debug build.)
+    const PARAGRAPHS: usize = 750;
+    const BEGINS_PER_PARAGRAPH: usize = 4;
+    let begins = r#"<w:fldChar w:fldCharType="begin"/>"#.repeat(BEGINS_PER_PARAGRAPH);
+    let mut body = String::from(concat!(
+        r#"<w:p><w:r><w:t>Plain</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/>"#,
+        r#"<w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText>"#,
+        r#"<w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Contents</w:t></w:r></w:p>"#,
+    ));
+    body.push_str(
+        &format!(r#"<w:p><w:r>{begins}</w:r><w:r><w:t>Entry</w:t></w:r></w:p>"#).repeat(PARAGRAPHS),
+    );
+    let mut doc = doc_with_body(&body);
+    let started = std::time::Instant::now();
+    let report = doc
+        .try_replace_all_checked(
+            &[
+                ("Contents", "Index", None),
+                ("Plain", "Clear", None),
+                ("Entry", "Item", None),
+            ],
+            ReplaceOptions {
+                allow_unreached: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [1, 1, 0]);
+    assert_eq!(report.left.len(), PARAGRAPHS);
+    assert!(report.left.iter().all(|left| left.in_field_result()));
+    let last = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .last()
+        .expect("the last paragraph");
+    let error = doc
+        .try_replace_text_at(&last.location, "Entry", "Item", None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    let elapsed = started.elapsed();
+    let texts = texts(&doc);
+    assert_eq!(texts[..2], ["Clear", "Index"]);
+    assert!(texts[2..].iter().all(|text| text == "Entry"));
+    assert!(elapsed.as_secs() < 60, "{elapsed:?}");
+}
+
+#[test]
 fn the_result_of_a_field_that_spans_paragraphs_is_a_field_result_on_every_route() {
     use oxoffice_docx::ReplacementRefusal;
     let mut doc = doc_with_body(REF_OVER_PARAGRAPHS);

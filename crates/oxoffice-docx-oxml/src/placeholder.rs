@@ -39,6 +39,7 @@ use crate::text::{
     WordOperationWork, boundary_owners, optional_word_attribute, raw_with_external_bindings,
     simple_field_source,
 };
+use std::sync::Arc;
 
 /// Replace all occurrences of `placeholder` with `replacement` in a paragraph.
 ///
@@ -1920,33 +1921,79 @@ fn walk_field_marks(para: &CT_P, wrappers: &[Wrapper], runs: &[TextRun]) -> Walk
 /// next, so every character of such a field's result is known as one,
 /// wherever its marks sit. Fields the model holds as one `Field` are not
 /// here: their result is read from the run that holds them.
+///
+/// Every step is O(1) whatever the number of fields open, even thousands of
+/// begins never closed, as a broken or hostile file may hold: the stack is
+/// shared (a copy, taken before each paragraph, costs one reference), the
+/// number of open fields that hold their text is counted as fields open and
+/// close, and whether a field is a table of contents is decided once, at its
+/// separator.
 #[doc(hidden)]
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct OpenFields {
-    open: Vec<OpenField>,
+    /// The innermost open field; each holds the one around it.
+    innermost: Option<Arc<OpenField>>,
+    /// How many open fields hold their text, see [`OpenFields::holds_text`].
+    holding: usize,
     /// The number of the next field to open.
     next: usize,
 }
 
-#[derive(Debug, Clone)]
+impl std::fmt::Debug for OpenFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut numbers = Vec::new();
+        let mut field = self.innermost.as_deref();
+        while let Some(open) = field {
+            numbers.push(open.number);
+            field = open.outer.as_deref();
+        }
+        numbers.reverse();
+        f.debug_struct("OpenFields")
+            .field("open", &numbers)
+            .field("holding", &self.holding)
+            .field("next", &self.next)
+            .finish()
+    }
+}
+
+/// The bytes of a field's code kept to tell its kind by its first word.
+const FIELD_CODE_KEPT: usize = 64;
+
+#[derive(Clone)]
 struct OpenField {
     number: usize,
-    /// The field's code, as read so far.
+    /// The start of the field's code, as read so far, until its separator.
     code: String,
     /// The field's separator was read: what follows is its result.
     in_result: bool,
+    /// Text here belongs to the field: its code, or the result of a field
+    /// that is not a table of contents.
+    holds_text: bool,
+    /// The field around this one.
+    outer: Option<Arc<OpenField>>,
 }
 
-impl OpenField {
-    /// A table of contents (`TOC`, a table of figures included): its
-    /// entries are copies of the headings (or captions) it lists, so they
-    /// are replaced with them, as Word's update would write them.
-    fn is_table_of_contents(&self) -> bool {
-        self.code
-            .split_whitespace()
-            .next()
-            .is_some_and(|word| word.eq_ignore_ascii_case("TOC"))
+impl Drop for OpenField {
+    /// Drops the fields around this one in a loop, not by recursion, so
+    /// thousands of nested fields do not exhaust the stack.
+    fn drop(&mut self) {
+        let mut outer = self.outer.take();
+        while let Some(field) = outer {
+            match Arc::try_unwrap(field) {
+                Ok(mut field) => outer = field.outer.take(),
+                Err(_) => break,
+            }
+        }
     }
+}
+
+/// A table of contents (`TOC`, a table of figures included): its entries
+/// are copies of the headings (or captions) it lists, so they are replaced
+/// with them, as Word's update would write them.
+fn is_table_of_contents(code: &str) -> bool {
+    code.split_whitespace()
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("TOC"))
 }
 
 impl OpenFields {
@@ -1976,33 +2023,57 @@ impl OpenFields {
     fn apply(&mut self, mark: &FieldMark) {
         match mark {
             FieldMark::Begin => {
-                self.open.push(OpenField {
+                self.innermost = Some(Arc::new(OpenField {
                     number: self.next,
                     code: String::new(),
                     in_result: false,
-                });
+                    holds_text: true,
+                    outer: self.innermost.take(),
+                }));
+                self.holding += 1;
                 self.next += 1;
             }
             FieldMark::Instruction(code) => {
-                if let Some(field) = self.open.last_mut().filter(|field| !field.in_result) {
-                    field.code.push_str(code);
+                if let Some(field) = self
+                    .innermost
+                    .as_mut()
+                    .filter(|field| !field.in_result && field.code.len() < FIELD_CODE_KEPT)
+                {
+                    let field = Arc::make_mut(field);
+                    let room = FIELD_CODE_KEPT - field.code.len();
+                    let cut = (0..=room.min(code.len()))
+                        .rev()
+                        .find(|&at| code.is_char_boundary(at))
+                        .unwrap_or(0);
+                    field.code.push_str(&code[..cut]);
                 }
             }
             FieldMark::Separate => {
-                if let Some(field) = self.open.last_mut() {
+                if let Some(field) = self.innermost.as_mut().filter(|field| !field.in_result) {
+                    let field = Arc::make_mut(field);
                     field.in_result = true;
+                    if is_table_of_contents(&field.code) {
+                        field.holds_text = false;
+                        self.holding -= 1;
+                    }
+                    field.code = String::new();
                 }
             }
             // An end without a begin, as in a malformed file, closes nothing.
             FieldMark::End => {
-                self.open.pop();
+                if let Some(field) = self.innermost.take() {
+                    if field.holds_text {
+                        self.holding -= 1;
+                    }
+                    self.innermost = field.outer.clone();
+                }
             }
         }
     }
 
     /// The innermost field open here.
     fn innermost(&self) -> Option<usize> {
-        self.open.last().map(|field| field.number)
+        self.innermost.as_ref().map(|field| field.number)
     }
 
     /// Text here belongs to a field and is not edited: the code of an open
@@ -2010,9 +2081,7 @@ impl OpenFields {
     /// entries of a table of contents are replaced as body text; a field
     /// inside them, such as the PAGEREF of an entry's page number, is not.
     fn holds_text(&self) -> bool {
-        self.open
-            .iter()
-            .any(|field| !field.in_result || !field.is_table_of_contents())
+        self.holding > 0
     }
 }
 
@@ -5044,4 +5113,65 @@ pub fn try_replace_regex_in_header_footer(
         *hf = candidate;
     }
     Ok(count)
+}
+
+#[cfg(test)]
+mod open_fields_tests {
+    use super::{FieldMark, OpenFields};
+
+    /// A broken or hostile file may open fields it never closes: copying
+    /// the open fields before each paragraph and asking whether text holds
+    /// them costs the same however many are open, and dropping a deep stack
+    /// does not recurse.
+    #[test]
+    fn open_fields_cost_the_same_however_many_are_open() {
+        const OPENS: usize = 100_000;
+        const PARAGRAPHS: usize = 100_000;
+        let started = std::time::Instant::now();
+        let mut open = OpenFields::default();
+        for _ in 0..OPENS {
+            open.apply(&FieldMark::Begin);
+            open.apply(&FieldMark::Instruction(r#" TOC \o "1-3" \h "#.into()));
+            open.apply(&FieldMark::Separate);
+        }
+        // Inside tables of contents only: their entries are replaced.
+        assert!(!open.holds_text());
+        for paragraph in 0..PARAGRAPHS {
+            let mut copy = open.clone();
+            assert!(!copy.holds_text());
+            assert_eq!(copy.innermost(), Some(OPENS - 1));
+            // A PAGEREF inside an entry holds its text, until its end.
+            copy.apply(&FieldMark::Begin);
+            copy.apply(&FieldMark::Instruction(" PAGEREF _Toc1 \\h ".into()));
+            copy.apply(&FieldMark::Separate);
+            assert!(copy.holds_text());
+            copy.apply(&FieldMark::End);
+            assert!(!copy.holds_text());
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed.as_secs() < 20,
+                "{paragraph} paragraphs took {elapsed:?}"
+            );
+        }
+        for _ in 0..OPENS {
+            open.apply(&FieldMark::End);
+        }
+        assert_eq!(open.innermost(), None);
+        assert!(!open.holds_text());
+        // A code longer than what is kept, cut inside a character.
+        open.apply(&FieldMark::Begin);
+        open.apply(&FieldMark::Instruction(
+            " TOC ".to_owned() + &"é".repeat(100),
+        ));
+        open.apply(&FieldMark::Separate);
+        assert!(!open.holds_text());
+        let mut deep = OpenFields::default();
+        for _ in 0..1_000_000 {
+            deep.apply(&FieldMark::Begin);
+        }
+        assert!(deep.holds_text());
+        drop(deep);
+        let elapsed = started.elapsed();
+        assert!(elapsed.as_secs() < 20, "{elapsed:?}");
+    }
 }
