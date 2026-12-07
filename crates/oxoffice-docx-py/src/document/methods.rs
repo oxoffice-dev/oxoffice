@@ -6043,10 +6043,13 @@ impl PyDocument {
     /// ``replacement`` and returns the number of replacements, 0 when there is no match. With ``expect=n`` it raises
     /// ``ReplacementCountError`` and changes nothing when the count is not ``n``; a replacement holding a character
     /// XML cannot carry raises ``DocxError``. A match across the edge of a content control, a tracked insertion, a
-    /// smart tag, a custom XML element or a field, or in the result of a complex field (``w:fldChar``, such as PAGE or
-    /// MERGEFIELD), which Word computes again, cannot be edited: it raises ``DocxError`` naming the match and why, and
-    /// changes nothing. A match inside the result of a simple field (``w:fldSimple``) is replaced there. Under
-    /// ``track_changes`` each match becomes a deletion and an insertion.
+    /// smart tag, a custom XML element or a field, or in the result of a complex field (``w:fldChar``, such as PAGE,
+    /// MERGEFIELD or a REF whose result spans paragraphs), which is the field's own, cannot be edited: it raises
+    /// ``DocxError`` naming the match and why, and changes nothing. The text of a table of contents' entries is
+    /// replaced like body text, so a heading and its entry change together; a field inside an entry, such as the
+    /// ``PAGEREF`` of its page number, is a field result. A match inside the result of a simple field
+    /// (``w:fldSimple``) directly in the paragraph is replaced there; inside a content control or a tracked insertion
+    /// it is a field result. Under ``track_changes`` each match becomes a deletion and an insertion.
     ///
     /// It searches the body, its tables (nested too) and content controls at every level, the text boxes of the body,
     /// headers and footers (a Word text box, written twice, counts once), headers and footers with their tables

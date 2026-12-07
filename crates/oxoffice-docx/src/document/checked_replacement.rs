@@ -37,7 +37,7 @@ pub struct ReplacementReport {
 /// A match a replacement found and cannot edit: one across the edge of a
 /// content control, a tracked change, a smart tag, a custom XML element or a
 /// field, or one in the result of a complex field (`w:fldChar`, such as PAGE),
-/// which Word computes again.
+/// which is the field's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UneditableMatch {
     /// Zero-based position of the pair in the batch.

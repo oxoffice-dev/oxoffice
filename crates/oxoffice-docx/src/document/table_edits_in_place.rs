@@ -757,6 +757,7 @@ impl Document {
             None,
             (placeholder, replacement),
             &literal_input,
+            self.open_fields_before_body_slot(slot),
         )?;
         if let Some(expected) = expected
             && count != expected

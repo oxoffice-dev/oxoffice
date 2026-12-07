@@ -12,13 +12,18 @@
 //! to right as one, a tab read as `\t` and a break or carriage return as
 //! `\n`, as `Paragraph::text` shows them, the result of a field held in a run
 //! (a complex field, or a simple field inside a control or an insertion)
-//! included. A match must lie within one stretch of those runs, see
-//! [`replaceable_texts`], and outside such a field result, which Word
-//! computes again. A match that straddles the boundary of a content control,
-//! a tracked insertion or one of those wrappers, or that touches such a field
-//! result, is not replaced, and the search goes on after it, so no part of
-//! the text it covers is replaced either. A caller that wants such a match
-//! refused collects them with [`collect_straddling_matches`].
+//! included, and the result of a complex field whose marks the runs hold,
+//! wherever they sit: the walk of a story carries the fields open from one
+//! paragraph to the next ([`OpenFields`]). A match must lie within one
+//! stretch of those runs, see [`replaceable_texts`], and outside such a
+//! field result, which is the field's own; the entries of a table of
+//! contents are the exception, replaced as body text, but not a field
+//! inside them, such as the PAGEREF of a page number. A match that
+//! straddles the boundary of a content control, a tracked insertion, one of
+//! those wrappers or a field, or that touches such a field result, is not
+//! replaced, and the search goes on after it, so no part of the text it
+//! covers is replaced either. A caller that wants such a match refused
+//! collects them with [`collect_straddling_matches`].
 
 use crate::content_control::{CT_Sdt, SdtContent};
 use crate::footnotes::NoteType;
@@ -54,14 +59,32 @@ pub fn try_replace_in_paragraph(
     placeholder: &str,
     replacement: &str,
 ) -> crate::Result<usize> {
+    try_replace_in_story_paragraph(para, placeholder, replacement, &mut OpenFields::default())
+}
+
+/// [`try_replace_in_paragraph`] on one paragraph of a story walked in
+/// order: `open` holds the complex fields open before it, and then those
+/// open after it, see [`OpenFields`].
+#[doc(hidden)]
+pub fn try_replace_in_story_paragraph(
+    para: &mut CT_P,
+    placeholder: &str,
+    replacement: &str,
+    open: &mut OpenFields,
+) -> crate::Result<usize> {
     if placeholder.is_empty() {
+        open.advance(para);
         return Ok(0);
     }
     install_paragraph_replacement(para, |candidate| {
-        replace_matches(candidate, &mut |text, from| {
-            let start = from + text[from..].find(placeholder)?;
-            Some((start, start + placeholder.len(), replacement.to_owned()))
-        })
+        replace_matches(
+            candidate,
+            &mut |text, from| {
+                let start = from + text[from..].find(placeholder)?;
+                Some((start, start + placeholder.len(), replacement.to_owned()))
+            },
+            open,
+        )
     })
 }
 
@@ -252,7 +275,7 @@ fn replace_prepared_walk(
         }
     }
     if let Some(work) = work.as_deref_mut() {
-        let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, TEMPLATE);
+        let (text, map) = template_char_map(paragraph, &walk.wrappers, &walk.runs);
         let mut fields = Vec::new();
         let mut callbacks = Vec::new();
         let mut datums = Vec::new();
@@ -299,7 +322,7 @@ fn replace_prepared_walk(
                 work.as_deref_mut(),
             )?;
             let mut walk = text_runs_in(&candidate, candidate_maps.as_ref(), work.as_deref_mut())?;
-            let (text, map) = build_char_map(&candidate, &walk.wrappers, &walk.runs, TEMPLATE);
+            let (text, map) = template_char_map(&candidate, &walk.wrappers, &walk.runs);
             let first = map
                 .get(text[..range.start].chars().count())
                 .ok_or_else(invalid)?;
@@ -334,6 +357,7 @@ fn replace_prepared_walk(
             TEMPLATE,
             candidate_maps.as_mut(),
             work.as_deref_mut(),
+            &mut OpenFields::default(),
         )?;
         if count != 1 {
             return Err(invalid());
@@ -421,7 +445,7 @@ fn split_prepared_boundary_in(
     mut work: Option<&mut WordOperationWork>,
 ) -> crate::Result<()> {
     let mut walk = text_runs_in(paragraph, extra_maps.as_deref(), work.as_deref_mut())?;
-    let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, TEMPLATE);
+    let (text, map) = template_char_map(paragraph, &walk.wrappers, &walk.runs);
     let index = text
         .get(..byte)
         .ok_or_else(|| crate::OxmlError::InvalidValue("invalid prepared template boundary".into()))?
@@ -1020,16 +1044,24 @@ type MatchFinder<'a> = dyn FnMut(&str, usize) -> Option<(usize, usize, String)> 
 
 /// Find each match that `next_match` reports in the text of `para` and
 /// replace it.
-fn replace_matches(para: &mut CT_P, next_match: &mut MatchFinder<'_>) -> crate::Result<usize> {
-    replace_matches_in(para, next_match, SEARCH, None, None)
+fn replace_matches(
+    para: &mut CT_P,
+    next_match: &mut MatchFinder<'_>,
+    open: &mut OpenFields,
+) -> crate::Result<usize> {
+    replace_matches_in(para, next_match, SEARCH, None, None, open)
 }
 
+/// Replace each match of `next_match` in `para`, read as `reading` says,
+/// `open` holding the complex fields open before it and, after, those open
+/// after it.
 fn replace_matches_in(
     para: &mut CT_P,
     next_match: &mut MatchFinder<'_>,
     (item_text, field_results): Reading,
     extra_maps: Option<&mut WordExtraSourceMaps>,
     mut work: Option<&mut WordOperationWork>,
+    open: &mut OpenFields,
 ) -> crate::Result<usize> {
     let TextWalk {
         runs,
@@ -1037,6 +1069,14 @@ fn replace_matches_in(
         edges,
         ..
     } = text_runs_in(para, extra_maps.as_deref(), work.as_deref_mut())?;
+    // The marks are read once: a replacement never edits a raw child, and
+    // each run keeps the place of its raw children among its items.
+    let marks = if field_results {
+        walk_field_marks(para, &wrappers, &runs)
+    } else {
+        Vec::new()
+    };
+    let before_fields = open.clone();
     let mut emptied = Vec::new();
     let mut total = 0;
 
@@ -1053,8 +1093,14 @@ fn replace_matches_in(
 
     loop {
         // 1. Concatenate all run text and build a char map.
-        let (full_text, char_map) =
-            build_char_map(para, &wrappers, &runs, (item_text, field_results));
+        let (full_text, char_map, after_fields) = build_char_map(
+            para,
+            &wrappers,
+            &runs,
+            (item_text, field_results),
+            (&before_fields, &marks),
+        );
+        *open = after_fields;
         if collecting && before.is_none() {
             before = Some(full_text.clone());
         }
@@ -1157,8 +1203,9 @@ pub enum SkipCause {
     /// The edge of a smart tag or an inline custom XML element.
     SmartTagOrCustomXml,
     /// The match lies in the result of a field that the replacement cannot
-    /// edit, a complex field (`w:fldChar`) such as PAGE or MERGEFIELD: Word
-    /// computes it again.
+    /// edit, a complex field (`w:fldChar`) such as PAGE or MERGEFIELD: the
+    /// result is the field's own, which Word may compute again (a locked
+    /// field or a form field's text is kept as it is).
     FieldResult,
 }
 
@@ -1180,7 +1227,7 @@ impl SkippedMatch {
     pub fn reason(&self) -> &'static str {
         match self.cause {
             SkipCause::FieldResult => {
-                "Word computes a field's result again, and the replacement cannot edit it"
+                "a field's result is the field's own, which Word may compute again, and the replacement cannot edit it"
             }
             _ => "the replacement cannot edit across it",
         }
@@ -1265,12 +1312,14 @@ fn note_straddle(
             .iter()
             .filter(|mapping| mapping.field_result)
             .count();
+        let stretch = runs[map[first].run_index].stretch;
         let cause = if in_result == last - first {
             SkipCause::FieldResult
-        } else if in_result > 0 {
+        } else if in_result > 0 || stretch == runs[map[last - 1].run_index].stretch {
+            // Within one stretch, only the edge of a field whose marks the
+            // runs hold cuts a match.
             SkipCause::Field
         } else {
-            let stretch = runs[map[first].run_index].stretch;
             edges.get(stretch).copied().unwrap_or(SkipCause::Field)
         };
         found.push(SkippedMatch {
@@ -1295,7 +1344,10 @@ fn accepted_match_runs(
     let first_run = map[first].run_index;
     let last_run = map[last - 1].run_index;
     (runs[first_run].stretch == runs[last_run].stretch
-        && !map[first..last].iter().any(|mapping| mapping.field_result))
+        && !map[first..last].iter().any(|mapping| mapping.field_result)
+        && map[first..last]
+            .iter()
+            .all(|mapping| mapping.field == map[first].field))
     .then_some((first, last, first_run, last_run))
 }
 
@@ -1344,13 +1396,22 @@ fn try_replace_in_paragraph_with_literal(
     extra_maps: Option<&mut WordExtraSourceMaps>,
     work: &mut WordOperationWork,
     delivered: &std::cell::Cell<bool>,
+    open: &mut OpenFields,
 ) -> crate::Result<usize> {
     if placeholder.is_empty() {
+        open.advance(paragraph);
         return Ok(0);
     }
     crate::document::admit_word_model(crate::document::WordOwner::Paragraph(paragraph))?;
     let walk = text_runs_in(paragraph, extra_maps.as_deref(), Some(work))?;
-    let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, SEARCH);
+    let marks = walk_field_marks(paragraph, &walk.wrappers, &walk.runs);
+    let (text, map, _) = build_char_map(
+        paragraph,
+        &walk.wrappers,
+        &walk.runs,
+        SEARCH,
+        (open, &marks),
+    );
     let mut from = 0;
     let mut selected = Vec::new();
     while let Some(relative) = text[from..].find(placeholder) {
@@ -1376,6 +1437,7 @@ fn try_replace_in_paragraph_with_literal(
         SEARCH,
         candidate_maps.as_mut(),
         Some(work),
+        open,
     );
     match result {
         Ok(count) if count > 0 => {
@@ -1756,10 +1818,275 @@ struct CharMapping {
     content_index: usize,
     /// Byte offset of the character within the text that item reads as.
     byte_offset: usize,
-    /// The character is part of a field's result that the item reads as,
-    /// shown as a reader shows it but never edited: a match that holds it
-    /// is skipped.
+    /// The character belongs to a field, shown as a reader shows it but
+    /// never edited: the result of a field held in the run, or of a complex
+    /// field whose marks the runs hold (see [`OpenFields::holds_text`]). A
+    /// match that holds it is skipped.
     field_result: bool,
+    /// The innermost complex field open around the character whose marks the
+    /// runs hold, by its number in the story: a match whose characters lie
+    /// in two runs across the edge of such a field.
+    field: Option<usize>,
+}
+
+/// A mark of a complex field that a run holds as raw XML, because the model
+/// does not hold the field as one `Field`: a `w:fldChar` or the code of a
+/// `w:instrText`.
+#[derive(Debug, Clone)]
+enum FieldMark {
+    Begin,
+    Separate,
+    End,
+    Instruction(String),
+}
+
+/// The mark of a complex field that the raw run child `raw` is, if any.
+fn field_mark(raw: &[u8]) -> Option<FieldMark> {
+    use quick_xml::events::Event;
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(raw);
+    loop {
+        let (element, empty) = match reader.read_event().ok()? {
+            Event::Start(element) => (element, false),
+            Event::Empty(element) => (element, true),
+            Event::Eof => return None,
+            _ => continue,
+        };
+        let name = element.name();
+        return match name.local_name().as_ref() {
+            b"fldChar" => field_char_mark(&element),
+            b"instrText" if empty => Some(FieldMark::Instruction(String::new())),
+            b"instrText" => Some(FieldMark::Instruction(crate::xml_text::read_element_text(
+                &mut reader,
+                name,
+            ))),
+            _ => None,
+        };
+    }
+}
+
+/// The mark a `w:fldChar` element is, by its `w:fldCharType`.
+fn field_char_mark(element: &quick_xml::events::BytesStart<'_>) -> Option<FieldMark> {
+    let kind = element.attributes().flatten().find_map(|attribute| {
+        (attribute.key.local_name().as_ref() == b"fldCharType")
+            .then(|| attribute.value.into_owned())
+    })?;
+    match kind.as_slice() {
+        b"begin" => Some(FieldMark::Begin),
+        b"separate" => Some(FieldMark::Separate),
+        b"end" => Some(FieldMark::End),
+        _ => None,
+    }
+}
+
+/// The field marks of `run`, each with the index of the raw child that
+/// holds it.
+fn run_field_marks(run: &CT_R) -> Vec<(usize, FieldMark)> {
+    run.extra_xml
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            run.extra_xml_positions
+                .get(*index)
+                .is_some_and(|position| !CT_R::raw_child_is_root_attributes(*position))
+        })
+        .filter(|(_, raw)| names_field_mark(raw))
+        .filter_map(|(index, raw)| field_mark(raw).map(|mark| (index, mark)))
+        .collect()
+}
+
+/// Whether the raw XML `raw` may hold a field mark: a cheap look before a
+/// parse, as most raw children are bookmarks or comment marks.
+fn names_field_mark(raw: &[u8]) -> bool {
+    [b"fldChar".as_slice(), b"instrText"]
+        .iter()
+        .any(|name| raw.windows(name.len()).any(|window| window == *name))
+}
+
+/// The field marks of each run of a walk, see [`run_field_marks`].
+type WalkFieldMarks = Vec<Vec<(usize, FieldMark)>>;
+
+fn walk_field_marks(para: &CT_P, wrappers: &[Wrapper], runs: &[TextRun]) -> WalkFieldMarks {
+    runs.iter()
+        .map(|run| text_run(para, wrappers, run).map_or_else(Vec::new, run_field_marks))
+        .collect()
+}
+
+/// The complex fields open at a point of a story whose marks lie in runs
+/// the model holds as raw XML, outermost first: a field left open at the
+/// end of its paragraph, such as a table of contents or a REF whose result
+/// spans paragraphs, a field whose result holds another field inside a
+/// hyperlink, and every field nested in one. A replacement that walks a
+/// story paragraph by paragraph carries them from one paragraph to the
+/// next, so every character of such a field's result is known as one,
+/// wherever its marks sit. Fields the model holds as one `Field` are not
+/// here: their result is read from the run that holds them.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct OpenFields {
+    open: Vec<OpenField>,
+    /// The number of the next field to open.
+    next: usize,
+}
+
+#[derive(Debug, Clone)]
+struct OpenField {
+    number: usize,
+    /// The field's code, as read so far.
+    code: String,
+    /// The field's separator was read: what follows is its result.
+    in_result: bool,
+}
+
+impl OpenField {
+    /// A table of contents (`TOC`, a table of figures included): its
+    /// entries are copies of the headings (or captions) it lists, so they
+    /// are replaced with them, as Word's update would write them.
+    fn is_table_of_contents(&self) -> bool {
+        self.code
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("TOC"))
+    }
+}
+
+impl OpenFields {
+    /// The fields open after `paragraph`, when these are open before it.
+    pub fn advance(&mut self, paragraph: &CT_P) {
+        // Most paragraphs hold no mark at all: skip their walk.
+        if paragraph.content_controls.is_empty()
+            && paragraph.revisions.is_empty()
+            && !paragraph
+                .runs
+                .iter()
+                .flat_map(|run| &run.extra_xml)
+                .chain(paragraph.extra_xml.iter().map(|(_, raw)| raw))
+                .any(|raw| names_field_mark(raw))
+        {
+            return;
+        }
+        let Ok(walk) = text_runs_in(paragraph, None, None) else {
+            return;
+        };
+        let marks = walk_field_marks(paragraph, &walk.wrappers, &walk.runs);
+        for (_, mark) in marks.iter().flatten() {
+            self.apply(mark);
+        }
+    }
+
+    fn apply(&mut self, mark: &FieldMark) {
+        match mark {
+            FieldMark::Begin => {
+                self.open.push(OpenField {
+                    number: self.next,
+                    code: String::new(),
+                    in_result: false,
+                });
+                self.next += 1;
+            }
+            FieldMark::Instruction(code) => {
+                if let Some(field) = self.open.last_mut().filter(|field| !field.in_result) {
+                    field.code.push_str(code);
+                }
+            }
+            FieldMark::Separate => {
+                if let Some(field) = self.open.last_mut() {
+                    field.in_result = true;
+                }
+            }
+            // An end without a begin, as in a malformed file, closes nothing.
+            FieldMark::End => {
+                self.open.pop();
+            }
+        }
+    }
+
+    /// The innermost field open here.
+    fn innermost(&self) -> Option<usize> {
+        self.open.last().map(|field| field.number)
+    }
+
+    /// Text here belongs to a field and is not edited: the code of an open
+    /// field, or the result of one that is not a table of contents. The
+    /// entries of a table of contents are replaced as body text; a field
+    /// inside them, such as the PAGEREF of an entry's page number, is not.
+    fn holds_text(&self) -> bool {
+        self.open
+            .iter()
+            .any(|field| !field.in_result || !field.is_table_of_contents())
+    }
+}
+
+/// The complex fields open where the element starting at byte `at` of the
+/// story part `xml` starts, read from the marks before it, see
+/// [`OpenFields`]: what a scoped replacement starts its walk with. Deleted
+/// content is not read, and a text box, a note or a comment is a story of
+/// its own.
+#[doc(hidden)]
+pub fn open_fields_at(xml: &[u8], at: usize) -> OpenFields {
+    use quick_xml::events::Event;
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(&xml[..at.min(xml.len())]);
+    let mut open = OpenFields::default();
+    // The fields open around each story entered, and its depth.
+    let mut outer: Vec<(usize, OpenFields)> = Vec::new();
+    let mut depth = 0usize;
+    loop {
+        let event = match reader.read_event() {
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(event) => event,
+        };
+        match event {
+            Event::Start(element) => {
+                let name = element.name();
+                let local = name.local_name();
+                match local.as_ref() {
+                    b"del" | b"moveFrom" => {
+                        if reader.read_to_end(name).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    b"txbxContent" | b"footnote" | b"endnote" | b"comment" => {
+                        let next = open.next;
+                        outer.push((depth, std::mem::take(&mut open)));
+                        open.next = next;
+                    }
+                    b"instrText" => {
+                        open.apply(&FieldMark::Instruction(crate::xml_text::read_element_text(
+                            &mut reader,
+                            name,
+                        )));
+                        continue;
+                    }
+                    // A legacy form field's begin holds its form data.
+                    b"fldChar" => {
+                        if let Some(mark) = field_char_mark(&element) {
+                            open.apply(&mark);
+                        }
+                    }
+                    _ => {}
+                }
+                depth += 1;
+            }
+            Event::Empty(element) => {
+                if element.name().local_name().as_ref() == b"fldChar"
+                    && let Some(mark) = field_char_mark(&element)
+                {
+                    open.apply(&mark);
+                }
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if outer.last().is_some_and(|(story, _)| *story == depth) {
+                    let next = open.next;
+                    let (_, fields) = outer.pop().expect("an entered story");
+                    open = fields;
+                    open.next = open.next.max(next);
+                }
+            }
+            _ => {}
+        }
+    }
+    open
 }
 
 /// How one run item reads as text: [`searched_text`] for a search,
@@ -1805,20 +2132,62 @@ fn template_text(content: &RunContent) -> Option<&str> {
     }
 }
 
+/// The text and the char map of a prepared template edit, which reads no
+/// field.
+fn template_char_map(
+    para: &CT_P,
+    wrappers: &[Wrapper],
+    runs: &[TextRun],
+) -> (String, Vec<CharMapping>) {
+    let (text, map, _) = build_char_map(
+        para,
+        wrappers,
+        runs,
+        TEMPLATE,
+        (&OpenFields::default(), &[]),
+    );
+    (text, map)
+}
+
+/// Concatenate the text of `runs` and map each character to its run and
+/// item. A search also reads the field marks the runs hold, `fields`: the
+/// complex fields open before the first run and the marks of each run, and
+/// returns the fields open after the last one.
 fn build_char_map(
     para: &CT_P,
     wrappers: &[Wrapper],
     runs: &[TextRun],
     (item_text, field_results): Reading,
-) -> (String, Vec<CharMapping>) {
+    fields: (&OpenFields, &[Vec<(usize, FieldMark)>]),
+) -> (String, Vec<CharMapping>, OpenFields) {
     let mut full_text = String::new();
     let mut char_map = Vec::new();
+    let (open, marks) = fields;
+    let mut open = open.clone();
 
     for (run_idx, text) in runs.iter().enumerate() {
         let Some(run) = text_run(para, wrappers, text) else {
             continue;
         };
+        // Each mark sits before the content item its raw child precedes.
+        let properties = usize::from(run.properties.is_some());
+        let mut run_marks = marks
+            .get(run_idx)
+            .into_iter()
+            .flatten()
+            .map(|(raw, mark)| {
+                let before = run.extra_xml_positions.get(*raw).map_or(usize::MAX, |at| {
+                    CT_R::raw_child_position(*at).saturating_sub(properties)
+                });
+                (before, mark)
+            })
+            .collect::<Vec<_>>();
+        run_marks.sort_by_key(|(before, _)| *before);
+        let mut run_marks = run_marks.into_iter().peekable();
         for (content_idx, content) in run.content.iter().enumerate() {
+            while let Some((_, mark)) = run_marks.next_if(|(before, _)| *before <= content_idx) {
+                open.apply(mark);
+            }
             let (text, field_result) = match (item_text(content), content) {
                 (Some(text), _) => (std::borrow::Cow::Borrowed(text), false),
                 (None, RunContent::Field(field)) if field_results => {
@@ -1826,19 +2195,25 @@ fn build_char_map(
                 }
                 (None, _) => continue,
             };
+            let field_result = field_result || open.holds_text();
+            let field = open.innermost();
             for (byte_pos, _ch) in text.char_indices() {
                 char_map.push(CharMapping {
                     run_index: run_idx,
                     content_index: content_idx,
                     byte_offset: byte_pos,
                     field_result,
+                    field,
                 });
             }
             full_text.push_str(&text);
         }
+        for (_, mark) in run_marks {
+            open.apply(mark);
+        }
     }
 
-    (full_text, char_map)
+    (full_text, char_map, open)
 }
 
 /// The result of `field`, held in `run`, as `Paragraph::text` shows it: the
@@ -2419,17 +2794,24 @@ fn remove_revision_run(
 
 /// Replace all occurrences of `placeholder` in all paragraphs of a slice.
 pub fn replace_in_paragraphs(paras: &mut [CT_P], placeholder: &str, replacement: &str) -> usize {
+    let mut open = OpenFields::default();
     paras
         .iter_mut()
-        .map(|p| replace_in_paragraph(p, placeholder, replacement))
+        .map(|p| {
+            try_replace_in_story_paragraph(p, placeholder, replacement, &mut open).unwrap_or(0)
+        })
         .sum()
 }
 
 /// Replace all occurrences of `placeholder` in a table (recursively handles
 /// nested tables and content controls).
 pub fn replace_in_table(table: &mut CT_Tbl, placeholder: &str, replacement: &str) -> usize {
+    let mut open = OpenFields::default();
     edit_paragraph_owners(ParagraphEditOwner::Table(table), &mut |paragraph| {
-        Ok(replace_in_paragraph(paragraph, placeholder, replacement))
+        Ok(
+            try_replace_in_story_paragraph(paragraph, placeholder, replacement, &mut open)
+                .unwrap_or(0),
+        )
     })
     .unwrap_or(0)
 }
@@ -2868,9 +3250,11 @@ fn replace_literal_block_owners(
     placeholder: &str,
     replacement: &str,
     mut context: Option<&mut ScopedLiteralContext<'_>>,
+    open: &mut OpenFields,
 ) -> crate::Result<usize> {
     edit_paragraph_owners_with_maps(root, maps, &mut |paragraph, maps, _| {
         if selected.is_some_and(|target| !std::ptr::eq(target, paragraph)) {
+            open.advance(paragraph);
             return Ok(0);
         }
         if let Some(context) = context.as_deref_mut() {
@@ -2881,9 +3265,10 @@ fn replace_literal_block_owners(
                 maps,
                 context.work,
                 context.delivered,
+                open,
             )
         } else {
-            try_replace_in_paragraph(paragraph, placeholder, replacement)
+            try_replace_in_story_paragraph(paragraph, placeholder, replacement, open)
         }
     })
 }
@@ -2917,6 +3302,7 @@ pub(crate) fn try_replace_in_block_with_constructors_in(
         crate::document::WordSourceMap,
     )>,
     mut context: Option<ScopedLiteralContext<'_>>,
+    mut open: OpenFields,
 ) -> crate::Result<usize> {
     use crate::OxmlError;
     use oxoffice_core::xml_reader::{NsReader, Reader};
@@ -3057,6 +3443,7 @@ pub(crate) fn try_replace_in_block_with_constructors_in(
             placeholder,
             replacement,
             context.as_mut(),
+            &mut open,
         )?;
         if count > 0 {
             let _publication_scope = crate::text::raw_root_binding_scope(raw, true)?;
@@ -3089,6 +3476,7 @@ pub(crate) fn try_replace_in_block_with_constructors_in(
             placeholder,
             replacement,
             context.as_mut(),
+            &mut open,
         )?;
         if count > 0 {
             let _publication_scope = crate::text::raw_root_binding_scope(raw, true)?;
@@ -3122,6 +3510,7 @@ pub(crate) fn try_replace_in_block_with_constructors_in(
             placeholder,
             replacement,
             context.as_mut(),
+            &mut open,
         )?;
         if count > 0 {
             let _publication_scope = crate::text::raw_root_binding_scope(raw, true)?;
@@ -3165,6 +3554,7 @@ pub(crate) fn try_replace_in_block_with_constructors_in(
             placeholder,
             replacement,
             context.as_mut(),
+            &mut open,
         )?;
         if count > 0 {
             let _publication_scope = crate::text::raw_root_binding_scope(raw, true)?;
@@ -3427,8 +3817,9 @@ fn namespace_use(xml: &[u8]) -> Option<NamespaceUse> {
 /// it keeps as raw XML. A raw element the replacement changed is written back
 /// in its place, and the others keep their bytes.
 pub fn replace_in_header_footer(hf: &mut CT_HdrFtr, placeholder: &str, replacement: &str) -> usize {
+    let mut open = OpenFields::default();
     edit_header_footer(hf, &mut |paragraph| {
-        replace_in_paragraph(paragraph, placeholder, replacement)
+        try_replace_in_story_paragraph(paragraph, placeholder, replacement, &mut open).unwrap_or(0)
     })
 }
 
@@ -3443,8 +3834,9 @@ pub fn try_replace_in_header_footer(
         crate::document::admit_word_model(crate::document::WordOwner::Paragraph(paragraph))?;
     }
     let mut candidate = hf.clone();
+    let mut open = OpenFields::default();
     let count = try_edit_header_footer(&mut candidate, &mut |p| {
-        try_replace_in_paragraph(p, placeholder, replacement)
+        try_replace_in_story_paragraph(p, placeholder, replacement, &mut open)
     })?;
     if count > 0 {
         *hf = candidate;
@@ -3507,11 +3899,23 @@ pub fn replace_many_in_xml_part(
     xml: &[u8],
     replacements: &[(&str, &str)],
 ) -> crate::error::Result<(Vec<u8>, usize)> {
+    // A field's marks lie in one text box or note: the walk goes on in
+    // document order and finds each closed again. Each pair reads the
+    // paragraph from the fields open before it.
+    let mut open = OpenFields::default();
     rewrite_text_boxes(xml, true, &mut |paragraph| {
+        let before = open.clone();
+        open.advance(paragraph);
         replacements
             .iter()
             .try_fold(0, |count, (placeholder, replacement)| {
-                Ok(count + try_replace_in_paragraph(paragraph, placeholder, replacement)?)
+                Ok(count
+                    + try_replace_in_story_paragraph(
+                        paragraph,
+                        placeholder,
+                        replacement,
+                        &mut before.clone(),
+                    )?)
             })
     })
 }
@@ -3525,8 +3929,11 @@ pub fn replace_regex_in_xml_part(
     re: &regex::Regex,
     replacement: &str,
 ) -> crate::error::Result<(Vec<u8>, usize)> {
+    // A field's marks lie in one text box or note: the walk goes on in
+    // document order and finds each closed again.
+    let mut open = OpenFields::default();
     rewrite_text_boxes(xml, true, &mut |paragraph| {
-        try_replace_regex_in_paragraph(paragraph, re, replacement)
+        try_replace_regex_in_story_paragraph(paragraph, re, replacement, &mut open)
     })
 }
 
@@ -4123,11 +4530,23 @@ pub fn replace_many_in_notes_part(
     xml: &[u8],
     replacements: &[(&str, &str)],
 ) -> crate::error::Result<(Vec<u8>, usize)> {
+    // A field's marks lie in one text box or note: the walk goes on in
+    // document order and finds each closed again. Each pair reads the
+    // paragraph from the fields open before it.
+    let mut open = OpenFields::default();
     rewrite_notes(xml, &mut |paragraph| {
+        let before = open.clone();
+        open.advance(paragraph);
         replacements
             .iter()
             .try_fold(0, |count, (placeholder, replacement)| {
-                Ok(count + try_replace_in_paragraph(paragraph, placeholder, replacement)?)
+                Ok(count
+                    + try_replace_in_story_paragraph(
+                        paragraph,
+                        placeholder,
+                        replacement,
+                        &mut before.clone(),
+                    )?)
             })
     })
 }
@@ -4139,8 +4558,11 @@ pub fn replace_regex_in_notes_part(
     re: &regex::Regex,
     replacement: &str,
 ) -> crate::error::Result<(Vec<u8>, usize)> {
+    // A field's marks lie in one text box or note: the walk goes on in
+    // document order and finds each closed again.
+    let mut open = OpenFields::default();
     rewrite_notes(xml, &mut |paragraph| {
-        try_replace_regex_in_paragraph(paragraph, re, replacement)
+        try_replace_regex_in_story_paragraph(paragraph, re, replacement, &mut open)
     })
 }
 
@@ -4534,17 +4956,33 @@ pub fn try_replace_regex_in_paragraph(
     re: &regex::Regex,
     replacement: &str,
 ) -> crate::Result<usize> {
+    try_replace_regex_in_story_paragraph(para, re, replacement, &mut OpenFields::default())
+}
+
+/// [`try_replace_regex_in_paragraph`] on one paragraph of a story walked in
+/// order, see [`try_replace_in_story_paragraph`].
+#[doc(hidden)]
+pub fn try_replace_regex_in_story_paragraph(
+    para: &mut CT_P,
+    re: &regex::Regex,
+    replacement: &str,
+    open: &mut OpenFields,
+) -> crate::Result<usize> {
     // `captures_at` (rather than slicing) keeps anchors and look-around
     // evaluating against the full paragraph text.
     install_paragraph_replacement(para, |candidate| {
-        replace_matches(candidate, &mut |text, from| {
-            let captures = re.captures_at(text, from)?;
-            let matched = captures.get(0)?;
-            // Expand capture groups in replacement
-            let mut expanded = String::new();
-            captures.expand(replacement, &mut expanded);
-            Some((matched.start(), matched.end(), expanded))
-        })
+        replace_matches(
+            candidate,
+            &mut |text, from| {
+                let captures = re.captures_at(text, from)?;
+                let matched = captures.get(0)?;
+                // Expand capture groups in replacement
+                let mut expanded = String::new();
+                captures.expand(replacement, &mut expanded);
+                Some((matched.start(), matched.end(), expanded))
+            },
+            open,
+        )
     })
 }
 
@@ -4554,17 +4992,22 @@ pub fn replace_regex_in_paragraphs(
     re: &regex::Regex,
     replacement: &str,
 ) -> usize {
+    let mut open = OpenFields::default();
     paras
         .iter_mut()
-        .map(|p| replace_regex_in_paragraph(p, re, replacement))
+        .map(|p| try_replace_regex_in_story_paragraph(p, re, replacement, &mut open).unwrap_or(0))
         .sum()
 }
 
 /// Replace regex matches in a table (recursively handles nested tables and
 /// content controls).
 pub fn replace_regex_in_table(table: &mut CT_Tbl, re: &regex::Regex, replacement: &str) -> usize {
+    let mut open = OpenFields::default();
     edit_paragraph_owners(ParagraphEditOwner::Table(table), &mut |paragraph| {
-        Ok(replace_regex_in_paragraph(paragraph, re, replacement))
+        Ok(
+            try_replace_regex_in_story_paragraph(paragraph, re, replacement, &mut open)
+                .unwrap_or(0),
+        )
     })
     .unwrap_or(0)
 }
@@ -4576,8 +5019,9 @@ pub fn replace_regex_in_header_footer(
     re: &regex::Regex,
     replacement: &str,
 ) -> usize {
+    let mut open = OpenFields::default();
     edit_header_footer(hf, &mut |paragraph| {
-        replace_regex_in_paragraph(paragraph, re, replacement)
+        try_replace_regex_in_story_paragraph(paragraph, re, replacement, &mut open).unwrap_or(0)
     })
 }
 
@@ -4592,8 +5036,9 @@ pub fn try_replace_regex_in_header_footer(
         crate::document::admit_word_model(crate::document::WordOwner::Paragraph(paragraph))?;
     }
     let mut candidate = hf.clone();
+    let mut open = OpenFields::default();
     let count = try_edit_header_footer(&mut candidate, &mut |p| {
-        try_replace_regex_in_paragraph(p, re, replacement)
+        try_replace_regex_in_story_paragraph(p, re, replacement, &mut open)
     })?;
     if count > 0 {
         *hf = candidate;

@@ -46,8 +46,22 @@ help says the new behaviour. Grouped by cause into six pull requests:
      `try_replace_text` and `replace_all_regex` alike (breaking for a caller
      that relied on the skip). The boundary may be the start or the end of a
      complex field's result (PAGE, MERGEFIELD, REF), and a match inside that
-     result is refused too: Word computes it again and the replacement cannot
-     edit it. A match inside a simple field's result is still replaced.
+     result is refused too: the result is the field's own (Word may compute
+     it again; a locked field or a form field's text is kept) and the
+     replacement cannot edit it. The search knows a complex field's result
+     wherever its marks sit: a field left open at the end of its paragraph
+     (a table of contents, a REF whose result spans paragraphs) or one
+     whose result holds another field inside a hyperlink, as Word writes
+     the first entry of every table of contents; the walk of a story
+     carries the open fields from one paragraph to the next, and a scoped
+     replacement reads them from the story before its block. The text of a
+     table of contents' entries is the exception: it is replaced like body
+     text, so a heading and its entry change together, as Word's update
+     would write them, but a field inside an entry (the PAGEREF of its page
+     number) is a field result. A match inside a simple field's result
+     directly in the paragraph is still replaced; inside a content control
+     or a tracked insertion it is a field result, as the replacement does
+     not write through that wrapper into the field.
    - Decided at review: the refusal stays the default, and `allow_unreached`
      is its explicit way out on the batches, regex ones included (Python
      `replace_all`, `replace_all_regex`, `replace_all_regex_expected`; Rust

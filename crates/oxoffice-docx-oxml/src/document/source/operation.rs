@@ -1041,7 +1041,10 @@ impl<'a> ScopedWordOperation<'a> {
 
     /// Replace one scoped block using this actual caller literal event. Paired
     /// source occurrences forward the same borrowed value and delivery flag.
+    /// `open` holds the complex fields open where the block starts, see
+    /// [`crate::placeholder::open_fields_at`].
     #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)] // The block, its scope and the caller's literal event.
     pub fn replace_block_with_literal_input(
         &mut self,
         range: std::ops::Range<usize>,
@@ -1050,6 +1053,7 @@ impl<'a> ScopedWordOperation<'a> {
         placeholder: &str,
         replacement: &str,
         delivered: &std::cell::Cell<bool>,
+        open: crate::placeholder::OpenFields,
     ) -> Result<(Vec<u8>, usize)> {
         if self.field_work.resource_refused() {
             return Err(self.field_work.writer_error(OxmlError::InvalidValue(
@@ -1069,6 +1073,7 @@ impl<'a> ScopedWordOperation<'a> {
                 delivered,
                 initial_delivery: true,
             }),
+            open,
         )?;
         Ok((closed, count))
     }

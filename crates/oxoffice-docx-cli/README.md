@@ -369,8 +369,9 @@ paragraph that held the placeholder (outside the comments) does not read as its
 text with every occurrence replaced: the occurrences it keeps are out of the
 replacement's reach, such as a match across the edge of a content control, a
 tracked change or a field, a match in the result of a complex field (such as
-PAGE, which Word computes again), text in a text box inside a note, or the
-paragraphs of a block custom XML element. The error names the pair, how many
+PAGE, or a REF whose result spans paragraphs: the result is the field's own),
+text in a text box inside a note, or the paragraphs of a block custom XML
+element. The error names the pair, how many
 occurrences are left, and the first paragraphs that hold them with their part
 and style, and nothing is written. A value that forms the placeholder again
 with its neighbours, as `"  "` to `" "` on three spaces, or a value equal to
@@ -382,9 +383,11 @@ left behind; a `--regex` match across the edge of a content control, a tracked
 insertion, a smart tag, a custom XML element or a field, or in the result of a
 complex field, is refused with an error naming the pair, the match and why,
 and the way out, and nothing is written. So a pattern such as `\d+` on a
-document with a table of contents (its PAGEREF results) or a PAGE field is
-refused until it is narrowed or allowed. The result of a simple field is
-replaced like any other text.
+document with a table of contents (the page numbers of its entries are
+PAGEREF results, in every entry, the first one included) or a PAGE field is
+refused until it is narrowed or allowed. The result of a simple field
+directly in the paragraph is replaced like any other text; inside a content
+control or a tracked insertion it is a field result.
 
 `--allow-unreached`, with or without `--regex`, publishes with the reachable
 matches replaced: a literal pair skips the check, and a match across an edge
@@ -395,7 +398,11 @@ of a field; left as it is`) and, with `--json`, in a `left` list of
 `{index, text, paragraph, place}` records, `index` counted from 0 as in
 `pairs`. Text in a story the replacement does not search, such as a text box
 inside a note, is not a match it found and is not listed. A table of contents
-is reached like the body: its cached entries are replaced with their headings.
+is reached like the body: the text of its entries is replaced with their
+headings, so a heading and its entry change together, as Word's update would
+write them, but a field inside an entry, such as the PAGEREF of its page
+number, is a field result (LibreOffice writes a whole entry as the result of
+its PAGEREF, so there the entry is one too).
 
 The count covers the text a reader sees in the body, tables,
 content controls, headers, footers, footnotes, endnotes, and tracked insertions,
@@ -480,7 +487,9 @@ both need `--track-author` and exclude each other. A value equal to its match
 writes nothing. A later `--map` pair does not match across the edge of an
 earlier pair's insertion: without `--regex` the text it leaves is refused as
 out of reach (or as a wrong count when the pair expects one), and with
-`--regex` the match is refused as running across that edge. A match in a text box, a
+`--regex` the match is refused as running across that edge. Under
+`--allow-unreached` such a match is left as it is and named, as any other
+match the replacement cannot edit. A match in a text box, a
 header or footer table or control, or an edit the tracked changes cannot
 record refuses the whole edit. JSON success adds `revision_ids`, the ids of
 the revisions written.

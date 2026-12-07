@@ -3,6 +3,7 @@
 pub use super::near_miss::NearMiss;
 use super::near_miss::near_miss_note;
 use super::*;
+use oxoffice_docx_oxml::placeholder::{OpenFields, open_fields_at};
 
 /// The pair of a [`Document::try_replace_all_expected`] batch whose count
 /// differed from the count its caller expected.
@@ -170,12 +171,14 @@ pub(super) fn scoped_paragraph_replacement(
     paragraph: &mut oxoffice_docx_oxml::text::CT_P,
     placeholder: &str,
     replacement: &str,
+    open: &mut OpenFields,
 ) -> Result<usize> {
     straddles_refused(None, &[], || {
-        oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+        oxoffice_docx_oxml::placeholder::try_replace_in_story_paragraph(
             paragraph,
             placeholder,
             replacement,
+            open,
         )
     })
 }
@@ -190,6 +193,7 @@ pub(super) fn scoped_block_replacement(
     paragraph: Option<usize>,
     (placeholder, replacement): (&str, &str),
     literal_input: &Cell<bool>,
+    open: OpenFields,
 ) -> Result<(Vec<u8>, usize)> {
     straddles_refused(None, &[], || {
         operation.replace_block_with_literal_input(
@@ -199,11 +203,26 @@ pub(super) fn scoped_block_replacement(
             placeholder,
             replacement,
             literal_input,
+            open,
         )
     })
 }
 
 impl Document {
+    /// The complex fields open where body block `slot` starts, read from the
+    /// paragraphs before it as the body's walk reads them, see
+    /// [`OpenFields`]: what a scoped replacement of that block starts with.
+    pub(super) fn open_fields_before_body_slot(&self, slot: usize) -> OpenFields {
+        let content = &self.document.body.content;
+        let mut open = OpenFields::default();
+        visit_body_paragraphs(
+            &content[..slot.min(content.len())],
+            false,
+            &mut |paragraph| open.advance(paragraph),
+        );
+        open
+    }
+
     /// Run `replace` on this document, refusing a straddling match as
     /// [`straddles_refused`] does. The caller discards the document.
     fn refusing_straddles<T>(
@@ -246,11 +265,16 @@ impl Document {
     ///
     /// A match that straddles the edge of a content control, a tracked
     /// insertion, a smart tag, a custom XML element or a field, or that lies
-    /// in the result of a complex field (`w:fldChar`, such as PAGE or
-    /// MERGEFIELD), which Word computes again, cannot be edited: it is
-    /// refused with an error naming the match and why, and the document is
-    /// left unchanged. A match inside the result of a simple field
-    /// (`w:fldSimple`) is replaced there.
+    /// in the result of a complex field (`w:fldChar`, such as PAGE,
+    /// MERGEFIELD or a REF whose result spans paragraphs), which is the
+    /// field's own, cannot be edited: it is refused with an error naming the
+    /// match and why, and the document is left unchanged. The text of a
+    /// table of contents' entries is replaced like body text, so a heading
+    /// and its entry change together; a field inside an entry, such as the
+    /// PAGEREF of its page number, is a field result. A match inside the
+    /// result of a simple field (`w:fldSimple`) directly in the paragraph is
+    /// replaced there; inside a content control or a tracked insertion it is
+    /// a field result.
     ///
     /// A tab or a positional tab reads as `\t`, a non-breaking hyphen as `-`
     /// and every break, a page or column break included, as `\n`, as in
@@ -852,6 +876,7 @@ impl Document {
             paragraph,
             (placeholder, replacement),
             literal_input,
+            open_fields_at(&xml, span.start),
         )?;
         let mut raw = without_inherited_root_declarations(&xml[span.clone()], raw, &scope);
         if let Some(expected) = expected
@@ -1185,12 +1210,15 @@ impl Document {
     fn replace_in_body(&mut self, placeholder: &str, replacement: &str) -> Result<usize> {
         let mut failure = None;
         let mut count = 0;
+        // The complex fields open where each paragraph starts.
+        let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
             if failure.is_none() {
-                match oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+                match oxoffice_docx_oxml::placeholder::try_replace_in_story_paragraph(
                     paragraph,
                     placeholder,
                     replacement,
+                    &mut open,
                 ) {
                     Ok(found) => count += found,
                     Err(error) => failure = Some(error),
@@ -1418,9 +1446,16 @@ impl Document {
             .is_some()
             .then(|| self.document.body.content.clone());
         let mut failure = None;
+        // The complex fields open where each paragraph starts.
+        let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
             if failure.is_none() {
-                match placeholder::try_replace_regex_in_paragraph(paragraph, re, replacement) {
+                match placeholder::try_replace_regex_in_story_paragraph(
+                    paragraph,
+                    re,
+                    replacement,
+                    &mut open,
+                ) {
                     Ok(found) => count += found,
                     Err(error) => failure = Some(error),
                 }
@@ -1517,9 +1552,16 @@ impl Document {
             .is_some()
             .then(|| self.document.body.content.clone());
         let mut failure = None;
+        // The complex fields open where each paragraph starts.
+        let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
             if failure.is_none() {
-                match placeholder::try_replace_regex_in_paragraph(paragraph, re, replacement) {
+                match placeholder::try_replace_regex_in_story_paragraph(
+                    paragraph,
+                    re,
+                    replacement,
+                    &mut open,
+                ) {
                     Ok(found) => count += found,
                     Err(error) => failure = Some(error),
                 }

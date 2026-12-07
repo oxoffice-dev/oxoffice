@@ -55,7 +55,8 @@ change or a field, or in the result of a complex field such as PAGE; the message
 and style). `allow_unreached=True`
 replaces what it reaches and leaves the rest, and an `UnreachedTextWarning` names each match it left. `replace_all_regex`
 and `replace_all_regex_expected` refuse such a match too (a pattern like `\d+` meets the page numbers of a table of
-contents), and take `allow_unreached=True` the same way. Comments are not searched. The command line does the same:
+contents, PAGEREF results in every entry), and take `allow_unreached=True` the same way. The text of a table of
+contents' entries is replaced with their headings. Comments are not searched. The command line does the same:
 `oxoffice docx replace F --map pairs.json -o OUT` (`--allow-unreached`, with or without `--regex`; each match left is
 named on stderr and in `left` with `--json`).
 

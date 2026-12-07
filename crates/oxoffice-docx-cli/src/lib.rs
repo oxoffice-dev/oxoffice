@@ -554,7 +554,8 @@ enum Command {
     /// across the edge of an earlier pair's insertion: without --regex the
     /// text it leaves is refused as out of reach (or as a wrong count when
     /// the pair expects one), and with --regex the match is refused as
-    /// straddling that edge. A match in a text box, or an
+    /// straddling that edge (left and named under --allow-unreached). A
+    /// match in a text box, or an
     /// edit the tracked changes cannot record, is refused and nothing is
     /// written.
     ///
@@ -566,9 +567,13 @@ enum Command {
     /// (default, first page, even) and a Word text box once. A match across
     /// the edge of a content control, an insertion, a smart tag, a custom XML
     /// element or a field, or in the result of a complex field (such as
-    /// PAGE, which Word computes again; the result of a simple field is
-    /// replaced), cannot be edited: with --regex it is refused by name, and
-    /// without it the placeholder it leaves is refused as out of reach.
+    /// PAGE, or a REF whose result spans paragraphs: the result is the
+    /// field's own), cannot be edited: with --regex it is refused by name,
+    /// and without it the placeholder it leaves is refused as out of reach.
+    /// A table of contents is reached like the body, its entries replaced
+    /// with their headings, but its page numbers (PAGEREF results) are field
+    /// results. The result of a simple field is replaced, except inside a
+    /// content control or an insertion, where it is a field result.
     /// --allow-unreached, with or without --regex, leaves such a match as it
     /// is and replaces the others: the count leaves it out, and each match
     /// left is named on stderr ("Warning: pair 1: the match "3" in the

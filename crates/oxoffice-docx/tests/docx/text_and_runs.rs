@@ -1750,7 +1750,7 @@ fn a_match_in_the_result_of_a_complex_field_is_refused_as_a_field_result() {
     assert!(
         error.starts_with(
             "the match \"3\" in the paragraph \"Page 1 of 3\" is the result of a field"
-        ) && error.contains("Word computes"),
+        ) && error.contains("a field's result is the field's own, which Word may compute again"),
         "{error}"
     );
     let error = doc.replace_regex(r"\d", "N").unwrap_err().to_string();
@@ -1782,6 +1782,366 @@ fn a_field_without_a_result_does_not_cut_a_match_and_a_hidden_result_does_not_jo
     assert_eq!(texts(&doc), ["ABXCD"]);
 }
 
+/// One entry of a table of contents as Word writes it: the heading's text
+/// and a tab in a hyperlink to its bookmark, with the PAGEREF of its page
+/// number inside the hyperlink too.
+fn word_toc_entry(heading: &str, page: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:hyperlink w:anchor="_Toc{heading}" w:history="1">"#,
+            r#"<w:r><w:rPr><w:rStyle w:val="Hyperlink"/><w:noProof/></w:rPr><w:t>{heading}</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:tab/></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:instrText xml:space="preserve"> PAGEREF _Toc{heading} \h </w:instrText></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:t>{page}</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"</w:hyperlink>"#,
+        ),
+        heading = heading,
+        page = page,
+    )
+}
+
+/// A table of contents as Word writes it, in its "Table of Contents" block
+/// control: the TOC field opens in the first entry's paragraph and ends in
+/// a paragraph of its own, so the model holds no `Field` for it, nor for the
+/// PAGEREF of the first entry. Then the two headings, and "Version 1".
+fn word_toc_document() -> Document {
+    let entry = |heading: &str, page: &str, field_start: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="TOC1"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9350"/></w:tabs></w:pPr>{field_start}{}</w:p>"#,
+            word_toc_entry(heading, page)
+        )
+    };
+    let toc_start = concat!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+    );
+    let heading = |id: usize, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:bookmarkStart w:id="{id}" w:name="_Toc{text}"/><w:r><w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="{id}"/></w:p>"#
+        )
+    };
+    doc_with_body(&format!(
+        concat!(
+            r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="TOCHeading"/></w:pPr><w:r><w:t>Contents</w:t></w:r></w:p>"#,
+            "{}{}",
+            r#"<w:p><w:r><w:rPr><w:b/><w:noProof/></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            r#"</w:sdtContent></w:sdt>"#,
+            "{}{}",
+            r#"<w:p><w:r><w:t>Version 1</w:t></w:r></w:p>"#,
+        ),
+        entry("Intro", "3", toc_start),
+        entry("Methods", "5", ""),
+        heading(1, "Intro"),
+        heading(2, "Methods"),
+    ))
+}
+
+#[test]
+fn the_page_numbers_of_a_table_of_contents_as_word_writes_it_are_field_results() {
+    use oxoffice_docx::ReplacementRefusal;
+    let doc = word_toc_document();
+    let before = texts(&doc);
+    assert_eq!(
+        before,
+        [
+            "Contents",
+            "Intro\t3",
+            "Methods\t5",
+            "",
+            "Intro",
+            "Methods",
+            "Version 1"
+        ]
+    );
+    // Refused by default, both page numbers named, the first entry's first.
+    for regex in [r"\d+", r"\d"] {
+        let mut doc = word_toc_document();
+        match doc
+            .try_replace_all_regex_checked(&[(regex, "N", None)], ReplaceOptions::default())
+            .unwrap()
+        {
+            Err(ReplacementRefusal::Uneditable(uneditable)) => {
+                let named = uneditable
+                    .matches
+                    .iter()
+                    .map(|left| (left.text.as_str(), left.paragraph.as_str()))
+                    .collect::<Vec<_>>();
+                assert_eq!(named, [("3", "Intro\t3"), ("5", "Methods\t5")]);
+            }
+            other => panic!("{regex}: {other:?}"),
+        }
+        assert_eq!(texts(&doc), before, "{regex}: the document is unchanged");
+        let error = doc.replace_regex(regex, "N").unwrap_err().to_string();
+        assert!(
+            error.starts_with(
+                "the match \"3\" in the paragraph \"Intro\t3\" is the result of a field"
+            ),
+            "{error}"
+        );
+        assert_eq!(texts(&doc), before);
+    }
+    let mut doc = word_toc_document();
+    assert!(matches!(
+        doc.try_replace_all_checked(&[("3", "three", None)], ReplaceOptions::default())
+            .unwrap(),
+        Err(ReplacementRefusal::Unreached(_))
+    ));
+    assert_eq!(texts(&doc), before);
+    // Allowed: every page number is left and named, and nothing else in the
+    // table of contents is edited.
+    let allowed = ReplaceOptions {
+        allow_unreached: true,
+    };
+    let mut doc = word_toc_document();
+    let report = doc
+        .try_replace_all_regex_checked(&[(r"\d+", "N", None)], allowed)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [1]);
+    let left = report
+        .left
+        .iter()
+        .map(|left| (left.index, left.text.as_str(), left.paragraph.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(left, [(0, "3", "Intro\t3"), (0, "5", "Methods\t5")]);
+    let mut after = before.clone();
+    after[6] = "Version N".into();
+    assert_eq!(texts(&doc), after);
+    let mut doc = word_toc_document();
+    let report = doc
+        .try_replace_all_checked(&[("3", "three", None)], allowed)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [0]);
+    assert_eq!(report.left.len(), 1, "{:?}", report.left);
+    assert_eq!(texts(&doc), before);
+    // The entries are copies of the headings: replaced with them.
+    let mut doc = word_toc_document();
+    assert_eq!(doc.try_replace_text("Intro", "Introduction").unwrap(), 2);
+    assert_eq!(texts(&doc)[1], "Introduction\t3");
+    assert_eq!(texts(&doc)[4], "Introduction");
+    let mut doc = word_toc_document();
+    let report = doc
+        .try_replace_all_regex_checked(&[("Meth(ods)", "Way$1", None)], ReplaceOptions::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [2]);
+    assert_eq!(texts(&doc)[2], "Wayods\t5");
+}
+
+#[test]
+fn a_match_across_the_edge_of_a_field_left_open_at_the_end_of_its_paragraph_is_refused() {
+    // "See " before the TOC field, "Intro" its first entry: "See Intro"
+    // would move the entry out of the field.
+    let mut doc = doc_with_body(&format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>{}</w:p>"#,
+            r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> after</w:t></w:r></w:p>"#,
+        ),
+        word_toc_entry("Intro", "3"),
+    ));
+    let before = texts(&doc);
+    assert_eq!(before, ["See Intro\t3", " after"]);
+    let error = doc
+        .try_replace_text("See Intro", "X")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("the match \"See Intro\" in the paragraph \"See Intro\t3\" runs across the edge of a field"),
+        "{error}"
+    );
+    let error = doc.replace_regex("e+ I", "X").unwrap_err().to_string();
+    assert!(error.contains("runs across the edge of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+    // Inside the entry, and after the field's end, text is replaced.
+    assert_eq!(doc.try_replace_text("Intro", "Start").unwrap(), 1);
+    assert_eq!(doc.try_replace_text("after", "later").unwrap(), 1);
+    assert_eq!(texts(&doc), ["See Start\t3", " later"]);
+}
+
+/// "See " and a REF whose result, "ACME said", runs over three paragraphs:
+/// "ACME said", "ACME again" in a paragraph with no field mark, and "ACME
+/// last" before the field's end.
+const REF_OVER_PARAGRAPHS: &str = concat!(
+    r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+    r#"<w:r><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ACME said</w:t></w:r></w:p>"#,
+    r#"<w:p><w:r><w:t>ACME again</w:t></w:r></w:p>"#,
+    r#"<w:p><w:r><w:t>ACME last</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+    r#"<w:r><w:t xml:space="preserve"> and ACME</w:t></w:r></w:p>"#,
+);
+
+#[test]
+fn the_result_of_a_field_that_spans_paragraphs_is_a_field_result_on_every_route() {
+    use oxoffice_docx::ReplacementRefusal;
+    let mut doc = doc_with_body(REF_OVER_PARAGRAPHS);
+    let before = texts(&doc);
+    assert_eq!(
+        before,
+        ["See ACME said", "ACME again", "ACME last and ACME"]
+    );
+    let error = doc
+        .try_replace_text("ACME", "Globex")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(
+            "the match \"ACME\" in the paragraph \"See ACME said\" is the result of a field"
+        ) && error.contains("(and 2 more)"),
+        "{error}"
+    );
+    let error = doc.replace_regex("AC.E", "Globex").unwrap_err().to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+    // A scoped replacement in the paragraph without a field mark knows it
+    // is in the field's result, owned or not.
+    let middle = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME again")
+        .expect("the middle paragraph");
+    let error = doc
+        .try_replace_text_at(&middle.location, "ACME", "Globex", None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(
+            "the match \"ACME\" in the paragraph \"ACME again\" is the result of a field"
+        ),
+        "{error}"
+    );
+    let owned = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+    let Err(error) = owned.try_replace_text_at_owned(&middle.location, "ACME", "Globex", None)
+    else {
+        panic!("the owned route refuses it too");
+    };
+    assert!(
+        error.to_string().contains("is the result of a field"),
+        "{error}"
+    );
+    assert_eq!(texts(&doc), before);
+    // Allowed: the three in the result are left and named, the one after the
+    // field's end is replaced.
+    let report = doc
+        .try_replace_all_regex_checked(
+            &[("ACME", "Globex", None)],
+            ReplaceOptions {
+                allow_unreached: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [1]);
+    let left = report
+        .left
+        .iter()
+        .map(|left| left.paragraph.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(left, ["See ACME said", "ACME again", "ACME last and ACME"]);
+    assert_eq!(
+        texts(&doc),
+        ["See ACME said", "ACME again", "ACME last and Globex"]
+    );
+    // The literal batch refuses what it leaves.
+    let mut doc = doc_with_body(REF_OVER_PARAGRAPHS);
+    assert!(matches!(
+        doc.try_replace_all_checked(&[("ACME", "Globex", None)], ReplaceOptions::default())
+            .unwrap(),
+        Err(ReplacementRefusal::Unreached(_))
+    ));
+    assert_eq!(texts(&doc), before);
+}
+
+#[test]
+fn a_field_inside_a_hyperlink_in_the_result_of_another_field_is_a_field_result() {
+    // A REF whose result holds "Sec " and a PAGE field inside a hyperlink:
+    // the model holds neither as one `Field`.
+    let mut doc = doc_with_body(&format!(
+        concat!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> REF x \h </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:hyperlink w:anchor="x"><w:r><w:t xml:space="preserve">Sec </w:t></w:r>{}</w:hyperlink>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> 7</w:t></w:r></w:p>"#,
+        ),
+        complex_field("PAGE", "4"),
+    ));
+    let before = texts(&doc);
+    assert_eq!(before, ["Sec 4 7"]);
+    let error = doc
+        .replace_all_regex(&[(r"\d".into(), "N".into())])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("the match \"4\" in the paragraph \"Sec 4 7\" is the result of a field"),
+        "{error}"
+    );
+    let error = doc.try_replace_text("Sec", "Part").unwrap_err().to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+    assert_eq!(doc.try_replace_text("7", "8").unwrap(), 1);
+    assert_eq!(texts(&doc), ["Sec 4 8"]);
+}
+
+#[test]
+fn a_simple_field_result_is_replaced_in_the_paragraph_and_refused_inside_a_control_or_an_insertion()
+{
+    let field =
+        r#"<w:fldSimple w:instr=" MERGEFIELD Name "><w:r><w:t>ACME</w:t></w:r></w:fldSimple>"#;
+    let dear = r#"<w:r><w:t xml:space="preserve">Dear </w:t></w:r>"#;
+    // Directly in the paragraph, the result is replaced, literal and regex.
+    for regex in [false, true] {
+        let mut doc = doc_with_body(&format!("<w:p>{dear}{field}</w:p>"));
+        let count = if regex {
+            doc.replace_all_regex(&[("AC.E".into(), "Globex".into())])
+                .unwrap()
+        } else {
+            doc.try_replace_text("ACME", "Globex").unwrap()
+        };
+        assert_eq!(count, 1);
+        assert_eq!(texts(&doc), ["Dear Globex"]);
+    }
+    // Inside a content control or a tracked insertion, the replacement does
+    // not write through the wrapper into the field: refused as a field
+    // result, the document unchanged.
+    for wrapped in [
+        format!("<w:sdt><w:sdtContent>{field}</w:sdtContent></w:sdt>"),
+        format!(r#"<w:ins w:id="7" w:author="A" w:date="2026-01-01T00:00:00Z">{field}</w:ins>"#),
+    ] {
+        let mut doc = doc_with_body(&format!("<w:p>{dear}{wrapped}</w:p>"));
+        assert_eq!(texts(&doc), ["Dear ACME"]);
+        let error = doc
+            .try_replace_text("ACME", "Globex")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"Dear ACME\" is the result of a field"
+            ),
+            "{wrapped}: {error}"
+        );
+        let error = doc
+            .replace_all_regex(&[("AC.E".into(), "Globex".into())])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "{wrapped}: {error}"
+        );
+        assert_eq!(texts(&doc), ["Dear ACME"]);
+    }
+}
+
 /// "Chapter 2, page " then a PAGE field whose result is "1", and "Version 1"
 /// in plain text: a digit in a field's result among two that can be replaced.
 fn page_and_version() -> Document {
@@ -1794,7 +2154,7 @@ fn page_and_version() -> Document {
 #[test]
 fn a_batch_refuses_a_match_in_a_field_result_by_default_and_leaves_and_names_it_when_allowed() {
     use oxoffice_docx::ReplacementRefusal;
-    let refusal = "pair 1: the match \"1\" in the paragraph \"Chapter 2, page 1\" is the result of a field; Word computes a field's result again, and the replacement cannot edit it, so nothing was replaced";
+    let refusal = "pair 1: the match \"1\" in the paragraph \"Chapter 2, page 1\" is the result of a field; a field's result is the field's own, which Word may compute again, and the replacement cannot edit it, so nothing was replaced";
     let named =
         "pair 1: the match \"1\" in the paragraph \"Chapter 2, page 1\" is the result of a field";
     let allowed = ReplaceOptions {

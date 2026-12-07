@@ -114,7 +114,7 @@ def test_a_match_in_the_result_of_a_complex_field_is_refused_as_a_field_result()
     before = doc.to_bytes()
     with pytest.raises(oxdocx.DocxError, match="edge of a field"):
         doc.try_replace_text("Page 1 of 3", "Page 2 of 3")
-    with pytest.raises(oxdocx.DocxError, match='^the match "3" .* is the result of a field; Word computes'):
+    with pytest.raises(oxdocx.DocxError, match='^the match "3" .* is the result of a field; a field.s result is the field.s own'):
         doc.try_replace_text("3", "4")
     assert doc.to_bytes() == before
 
@@ -172,13 +172,116 @@ def test_allow_unreached_leaves_a_match_in_a_field_result_names_it_and_replaces_
         assert "Page ZX1" in doc.text() and "Done plain" in doc.text(), name
 
 
-def test_a_warnings_filter_that_raises_leaves_the_document_unchanged():
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda doc: doc.replace_all_regex([(r"ZX\d", "Done")], allow_unreached=True),
+        lambda doc: doc.replace_all_regex_expected([(r"ZX\d", "Done", 1)], allow_unreached=True),
+        lambda doc: doc.replace_all([("ZX1", "Done")], allow_unreached=True),
+    ],
+    ids=["replace_all_regex", "replace_all_regex_expected", "replace_all"],
+)
+def test_a_warnings_filter_that_raises_leaves_the_document_unchanged(call):
     import warnings
 
     doc = document(FIELD_AND_PLAIN)
-    text = doc.text()
+    before = doc.to_bytes()
     with warnings.catch_warnings():
         warnings.simplefilter("error", oxdocx.UnreachedTextWarning)
         with pytest.raises(oxdocx.UnreachedTextWarning):
-            doc.replace_all_regex([(r"ZX\d", "Done")], allow_unreached=True)
-    assert doc.text() == text
+            call(doc)
+    assert doc.to_bytes() == before
+    assert "ZX1 plain" in doc.text()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda doc: doc.replace_all_regex([("plain", "flat"), (r"ZX\d", "Done")], allow_unreached=True),
+        lambda doc: doc.replace_all([("plain", "flat"), ("ZX1", "Done")], allow_unreached=True),
+    ],
+    ids=["replace_all_regex", "replace_all"],
+)
+def test_a_match_left_by_the_second_pair_is_named_with_its_pair(call):
+    doc = document(FIELD_AND_PLAIN)
+    with pytest.warns(oxdocx.UnreachedTextWarning) as caught:
+        call(doc)
+    warning = caught[0].message
+    assert warning.left == ((1, "ZX1", "Page ZX1", "is the result of a field"),)
+    assert ': pair 2: the match "ZX1" in the paragraph "Page ZX1"' in str(warning), str(warning)
+    assert "Done flat" in doc.text()
+
+
+def word_toc_entry(heading, page):
+    """One entry of a table of contents as Word writes it: the heading and a tab in a hyperlink, with the PAGEREF
+    of the page number inside it."""
+    hidden = "<w:rPr><w:noProof/><w:webHidden/></w:rPr>"
+    return (
+        f'<w:hyperlink w:anchor="_Toc{heading}" w:history="1"><w:r><w:t>{heading}</w:t></w:r>'
+        f"<w:r>{hidden}<w:tab/></w:r>"
+        f'<w:r>{hidden}<w:fldChar w:fldCharType="begin"/></w:r>'
+        f'<w:r>{hidden}<w:instrText xml:space="preserve"> PAGEREF _Toc{heading} \\h </w:instrText></w:r>'
+        f'<w:r>{hidden}<w:fldChar w:fldCharType="separate"/></w:r>'
+        f"<w:r>{hidden}<w:t>{page}</w:t></w:r>"
+        f'<w:r>{hidden}<w:fldChar w:fldCharType="end"/></w:r></w:hyperlink>'
+    )
+
+
+# A table of contents as Word writes it, in its block control: the TOC field opens in the first entry's paragraph
+# and ends in a paragraph of its own. Then its two headings and "Version 1".
+WORD_TOC = (
+    '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr>'
+    '<w:sdtContent><w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+    '<w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r>'
+    '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + word_toc_entry("Intro", "3") + "</w:p>"
+    '<w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr>' + word_toc_entry("Methods", "5") + "</w:p>"
+    '<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:sdtContent></w:sdt>'
+    '<w:p><w:bookmarkStart w:id="1" w:name="_TocIntro"/><w:r><w:t>Intro</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>'
+    '<w:p><w:bookmarkStart w:id="2" w:name="_TocMethods"/><w:r><w:t>Methods</w:t></w:r><w:bookmarkEnd w:id="2"/></w:p>'
+    "<w:p><w:r><w:t>Version 1</w:t></w:r></w:p>"
+)
+
+
+def test_the_page_numbers_of_a_table_of_contents_as_word_writes_it_are_field_results():
+    doc = document(WORD_TOC)
+    before = doc.to_bytes()
+    with pytest.raises(oxdocx.DocxError, match='the match "3" in the paragraph "Intro\t3" is the result'):
+        doc.replace_all_regex([(r"\d+", "N")])
+    with pytest.raises(oxdocx.UnreachedTextError):
+        doc.replace_all([("3", "three")])
+    assert doc.to_bytes() == before
+    with pytest.warns(oxdocx.UnreachedTextWarning) as caught:
+        assert doc.replace_all_regex([(r"\d+", "N")], allow_unreached=True) == 1
+    assert caught[0].message.left == (
+        (0, "3", "Intro\t3", "is the result of a field"),
+        (0, "5", "Methods\t5", "is the result of a field"),
+    )
+    texts = [p.text for p in doc.paragraphs]
+    assert "Intro\t3" in texts and "Methods\t5" in texts and "Version N" in texts
+    # The entries are copies of the headings: replaced with them.
+    doc = document(WORD_TOC)
+    assert doc.replace_all([("Intro", "Introduction", 2)]) == (2,)
+    assert [p.text for p in doc.paragraphs if p.text.startswith("Introduction")] == ["Introduction\t3", "Introduction"]
+
+
+# A REF whose result runs over three paragraphs, the middle one holding no field mark.
+REF_OVER_PARAGRAPHS = (
+    '<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+    '<w:r><w:instrText xml:space="preserve"> REF quote \\h </w:instrText></w:r>'
+    '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ACME said</w:t></w:r></w:p>'
+    "<w:p><w:r><w:t>ACME again</w:t></w:r></w:p>"
+    '<w:p><w:r><w:t>ACME last</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>'
+)
+
+
+def test_the_result_of_a_field_that_spans_paragraphs_is_a_field_result():
+    doc = document(REF_OVER_PARAGRAPHS)
+    before = doc.to_bytes()
+    with pytest.raises(oxdocx.DocxError, match='^the match "ACME" in the paragraph "See ACME said" is the result'):
+        doc.try_replace_text("ACME", "Globex")
+    with pytest.raises(oxdocx.DocxError, match="is the result of a field"):
+        doc.replace_all_regex([("AC.E", "Globex")])
+    middle = next(p for p in doc.paragraphs if p.text == "ACME again")
+    with pytest.raises(oxdocx.DocxError, match='^the match "ACME" in the paragraph "ACME again" is the result'):
+        middle.replace_text("ACME", "Globex")
+    assert doc.to_bytes() == before

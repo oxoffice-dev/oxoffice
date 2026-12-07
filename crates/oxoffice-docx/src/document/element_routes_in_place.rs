@@ -574,6 +574,7 @@ impl Document {
                 &mut edited,
                 placeholder,
                 replacement,
+                &mut self.open_fields_before_body_slot(block.slot),
             )?;
             if let Some(expected) = expected
                 && found != expected
@@ -634,6 +635,7 @@ impl Document {
             None,
             (placeholder, replacement),
             &literal_input,
+            self.open_fields_before_body_slot(block.slot),
         )?;
         if let Some(expected) = expected
             && count != expected

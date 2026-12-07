@@ -174,6 +174,11 @@ impl Document {
             return Err(super::redline::refused("a replacement in a text box"));
         }
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
+        // The complex fields open where the paragraph starts.
+        let mut open = {
+            let (source, item) = self.story_item_source(location)?;
+            oxoffice_docx_oxml::placeholder::open_fields_at(source.xml.as_ref(), item.full.start)
+        };
         let mut mismatch = None;
         let result = self.with_replace_pattern(
             || ReplacePattern::literal(placeholder, replacement),
@@ -183,6 +188,7 @@ impl Document {
                         paragraph.inner,
                         placeholder,
                         replacement,
+                        &mut open,
                     )?;
                     match expected {
                         Some(expected) if expected != found => {
@@ -294,6 +300,13 @@ impl Document {
             None => 0..count,
         };
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
+        // The complex fields open where the first paragraph replaced starts.
+        let mut open = oxoffice_docx_oxml::placeholder::OpenFields::default();
+        for content in &before.content[..paragraphs.start] {
+            if let CellContent::Paragraph(paragraph) = content {
+                open.advance(paragraph);
+            }
+        }
         self.with_replace_pattern(
             || ReplacePattern::literal(placeholder, replacement),
             |document| {
@@ -302,6 +315,7 @@ impl Document {
                         paragraph,
                         placeholder,
                         replacement,
+                        &mut open,
                     )
                 })
             },
