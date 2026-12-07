@@ -2829,41 +2829,103 @@ fn html_inserted_in_a_cell_fits_the_grid_columns_the_cell_spans() {
     let cell = |properties: &str, text: &str| {
         format!("<w:tc>{properties}<w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>")
     };
-    let table = |properties: &str, grid: &str, cells: &[String]| {
-        format!(
-            "<w:tbl><w:tblPr>{properties}</w:tblPr>{grid}<w:tr>{}</w:tr></w:tbl>",
-            cells.concat()
-        )
+    let row =
+        |properties: &str, cells: &[String]| format!("<w:tr>{properties}{}</w:tr>", cells.concat());
+    let table = |properties: &str, columns: &[i32], rows: &str| {
+        let grid: String = columns
+            .iter()
+            .map(|width| format!(r#"<w:gridCol w:w="{width}"/>"#))
+            .collect();
+        let grid = if grid.is_empty() {
+            grid
+        } else {
+            format!("<w:tblGrid>{grid}</w:tblGrid>")
+        };
+        format!("<w:tbl><w:tblPr>{properties}</w:tblPr>{grid}{rows}</w:tbl>")
     };
-    // No cell gives its own width. An unequal grid, the second cell spanning
-    // its last two columns; a table with no grid and a width; one with
-    // neither, which takes the text column (9360 twips).
+    let control =
+        |content: &str| format!("<w:sdt><w:sdtPr/><w:sdtContent>{content}</w:sdtContent></w:sdt>");
+    let bare =
+        |first: &str, second: &str| table("", &[], &row("", &[cell("", first), cell("", second)]));
+    // No cell gives its own width.
     let body = [
+        // An unequal grid, the second cell spanning its last two columns.
         table(
             "",
-            r#"<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="1000"/><w:gridCol w:w="6360"/></w:tblGrid>"#,
-            &[cell("", "a"), cell(r#"<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>"#, "b")],
+            &[2000, 1000, 6360],
+            &row(
+                "",
+                &[
+                    cell("", "a"),
+                    cell(r#"<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>"#, "b"),
+                ],
+            ),
         ),
+        // No grid and a width; neither, which takes the text column (9360
+        // twips).
         table(
             r#"<w:tblW w:w="6000" w:type="dxa"/>"#,
-            "",
-            &[cell("", "c"), cell("", "d")],
+            &[],
+            &row("", &[cell("", "c"), cell("", "d")]),
         ),
-        table("", "", &[cell("", "e"), cell("", "f")]),
+        bare("e", "f"),
+        // A row that starts after the first grid column.
+        table(
+            "",
+            &[1000, 2000, 6360],
+            &row(
+                r#"<w:trPr><w:gridBefore w:val="1"/></w:trPr>"#,
+                &[cell("", "g"), cell("", "h")],
+            ),
+        ),
+        // A row a content control holds (a repeating section), and a cell
+        // one holds.
+        table(
+            "",
+            &[2000, 7360],
+            &control(&row("", &[cell("", "i"), cell("", "j")])),
+        ),
+        table(
+            "",
+            &[1500, 7860],
+            &row("", &[control(&cell("", "k")), cell("", "l")]),
+        ),
+        // A 3000-twip cell holding two tables with no grid and no width, the
+        // second in a block control.
+        table(
+            "",
+            &[3000, 6360],
+            &row(
+                "",
+                &[
+                    format!(
+                        "<w:tc>{}{}<w:p/></w:tc>",
+                        bare("m", "n"),
+                        control(&bare("o", "p"))
+                    ),
+                    cell("", "q"),
+                ],
+            ),
+        ),
         "<w:p/>".to_owned(),
     ]
     .concat();
     let mut doc = doc_with_body(&body);
-    // Cells a, b, c and e.
-    for index in [0, 1, 2, 4] {
-        let cell = doc
+    let labels = ["a", "b", "c", "e", "g", "h", "i", "j", "k", "l", "m", "o"];
+    for label in labels {
+        let at = doc
             .stories()
             .unwrap()
             .into_iter()
             .filter(|story| story.kind() == StoryKind::TableCell)
-            .nth(index)
-            .unwrap();
-        let at = doc.story_items(&cell).unwrap()[0].location().clone();
+            .find_map(|story| {
+                doc.story_items(&story)
+                    .unwrap()
+                    .into_iter()
+                    .find(|item| item.text().unwrap().as_deref() == Some(label))
+                    .map(|item| item.location().clone())
+            })
+            .unwrap_or_else(|| panic!("no cell holds {label}"));
         doc.insert_html_fragment(&at, &format!("<p>{}</p>", wide("")), &[])
             .unwrap();
     }
@@ -2876,13 +2938,23 @@ fn html_inserted_in_a_cell_fits_the_grid_columns_the_cell_spans() {
         .collect();
     // Each less the 108 twips of cell margin on each side.
     let room = |twips: i64| (twips - 216) * 635;
+    // A nested cell shares the text of its 3000-twip cell.
+    let nested = room((3000 - 216) / 2);
     assert_eq!(
         widths,
         [
             room(2000),
             room(1000 + 6360),
             room(6000 / 2),
-            room(9360 / 2)
+            room(9360 / 2),
+            room(2000),
+            room(6360),
+            room(2000),
+            room(7360),
+            room(1500),
+            room(7860),
+            nested,
+            nested,
         ]
     );
 }

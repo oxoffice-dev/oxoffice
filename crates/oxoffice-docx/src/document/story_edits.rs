@@ -1012,9 +1012,9 @@ impl Document {
                     Some(BodyContent::Table(table)) => nth_cell_in_table(table, &mut cell_index)
                         .map(|cell| (std::ptr::from_ref::<CT_Tc>(cell), dxa_cell_width(cell)))
                         .map(|(target, own)| {
-                            // A cell this walk does not reach (one in a row's
-                            // content control) keeps its own width, else the
-                            // text column.
+                            // The width walk reaches every cell this one does,
+                            // controls included; should it miss one, the cell
+                            // keeps its own width, else the text column.
                             cell_width_in_table(table, target, column)
                                 .unwrap_or_else(|| own.unwrap_or(column))
                         }),
@@ -1709,8 +1709,10 @@ fn dxa_cell_width(cell: &CT_Tc) -> Option<i32> {
 /// the cell's own `w:tcW`, else the grid columns it spans (after the row's
 /// `w:gridBefore` and the cells before it). In a table with no grid, its
 /// share of the table's width, or of `column` when the table gives none, by
-/// the grid columns the cells of its row span. `None` when `target` is not
-/// a cell of a row of `table`.
+/// the grid columns the cells of its row span. Rows and cells that content
+/// controls hold count where they stand, and a table nested in a cell's
+/// block control is nested in that cell. `None` when `target` is none of
+/// these cells.
 fn cell_width_in_table(table: &CT_Tbl, target: *const CT_Tc, column: i32) -> Option<i32> {
     let grid: Vec<i32> = table.grid.as_ref().map_or_else(Vec::new, |grid| {
         grid.columns.iter().map(|column| column.width.0).collect()
@@ -1728,14 +1730,22 @@ fn cell_width_in_table(table: &CT_Tbl, target: *const CT_Tc, column: i32) -> Opt
             .unwrap_or(1)
             .max(1) as usize
     };
-    for row in &table.rows {
-        let spans: usize = row.cells.iter().map(span).sum();
+    let rows = in_document_order(&table.rows, &table.content_controls, |child| match child {
+        SdtContent::Row(row) => Some(row),
+        _ => None,
+    });
+    for row in rows {
+        let cells = in_document_order(&row.cells, &row.content_controls, |child| match child {
+            SdtContent::Cell(cell) => Some(cell),
+            _ => None,
+        });
+        let spans: usize = cells.iter().map(|cell| span(cell)).sum();
         let mut start = row
             .properties
             .as_ref()
             .and_then(|properties| properties.grid_before)
             .unwrap_or(0) as usize;
-        for cell in &row.cells {
+        for cell in cells {
             let end = start.saturating_add(span(cell));
             let width = dxa_cell_width(cell).unwrap_or_else(|| {
                 if grid.is_empty() {
@@ -1757,14 +1767,57 @@ fn cell_width_in_table(table: &CT_Tbl, target: *const CT_Tc, column: i32) -> Opt
                 return Some(width);
             }
             let inner = (width - 216).max(360);
-            for content in &cell.content {
-                if let CellContent::Table(nested) = content
-                    && let Some(width) = cell_width_in_table(nested, target, inner)
-                {
-                    return Some(width);
+            let nested = cell.content.iter().find_map(|content| match content {
+                CellContent::Table(nested) => cell_width_in_table(nested, target, inner),
+                CellContent::ContentControl(control) => {
+                    cell_width_in_control(control, target, inner)
                 }
+                CellContent::Paragraph(_) => None,
+            });
+            if nested.is_some() {
+                return nested;
             }
         }
     }
     None
+}
+
+/// The width of `target` in a table that `control`, a block control in a
+/// cell whose text is `inner` twips wide, holds.
+fn cell_width_in_control(control: &CT_Sdt, target: *const CT_Tc, inner: i32) -> Option<i32> {
+    control.content.iter().find_map(|child| match child {
+        SdtContent::Table(table) => cell_width_in_table(table, target, inner),
+        SdtContent::ContentControl(control) => cell_width_in_control(control, target, inner),
+        _ => None,
+    })
+}
+
+/// The rows of a table, or the cells of a row, in document order: its own
+/// `items` and those its content `controls` hold (nested ones included) at
+/// the boundaries they stand before, `pick` choosing what a control holds.
+fn in_document_order<'a, T>(
+    items: &'a [T],
+    controls: &'a [(usize, usize, CT_Sdt)],
+    pick: fn(&'a SdtContent) -> Option<&'a T>,
+) -> Vec<&'a T> {
+    fn held<'a, T>(
+        control: &'a CT_Sdt,
+        pick: fn(&'a SdtContent) -> Option<&'a T>,
+        out: &mut Vec<&'a T>,
+    ) {
+        for child in &control.content {
+            match child {
+                SdtContent::ContentControl(control) => held(control, pick, out),
+                child => out.extend(pick(child)),
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for boundary in 0..=items.len() {
+        for (_, _, control) in controls.iter().filter(|(at, _, _)| *at == boundary) {
+            held(control, pick, &mut out);
+        }
+        out.extend(items.get(boundary));
+    }
+    out
 }
