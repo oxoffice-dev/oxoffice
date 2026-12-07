@@ -801,7 +801,7 @@ pub(super) fn utf8_error(error: impl std::fmt::Display) -> Error {
 
 /// The namespace declarations the root element of `xml` makes, as attributes.
 pub(super) fn root_declarations(xml: &str) -> Result<String> {
-    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut reader = oxoffice_core::xml_reader::Reader::from_str(xml);
     loop {
         match reader
             .read_event()
@@ -812,10 +812,12 @@ pub(super) fn root_declarations(xml: &str) -> Result<String> {
                 for attribute in root.attributes().flatten() {
                     let key = attribute.key.as_ref();
                     if key == b"xmlns" || key.starts_with(b"xmlns:") {
+                        let value = oxoffice_core::xml::attribute_text(&attribute)
+                            .map_err(|error| Error::Other(error.to_string()))?;
                         declarations.push_str(&format!(
                             r#" {}="{}""#,
                             String::from_utf8_lossy(key),
-                            String::from_utf8_lossy(&attribute.value)
+                            value.replace('&', "&amp;").replace('"', "&quot;")
                         ));
                     }
                 }

@@ -1245,39 +1245,45 @@ fn residual_default_container(index: usize, nodes: &[ResidualNode]) -> bool {
 /// `instrText`, `delInstrText` or under `xml:space="preserve"` is content and
 /// stays. Source that does not scan is returned as it is.
 fn canonical_markup(xml: &[u8]) -> Vec<u8> {
-    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
     // A node's content is read without its opening tag.
     reader.config_mut().check_end_names = false;
     let mut output = Vec::with_capacity(xml.len());
     let mut keeps_blank: Vec<bool> = Vec::new();
-    let tag = |output: &mut Vec<u8>, element: &BytesStart<'_>, close: &[u8]| {
+    let tag = |output: &mut Vec<u8>, element: &BytesStart<'_>, empty: bool| {
         output.push(b'<');
         output.extend_from_slice(element.name().as_ref());
         for attribute in element.attributes().flatten() {
             output.push(b' ');
             output.extend_from_slice(attribute.key.as_ref());
             output.extend_from_slice(b"=\"");
-            output.extend_from_slice(&attribute.value);
+            if let Ok(value) = oxoffice_core::xml::attribute_text(&attribute) {
+                output.extend_from_slice(value.as_bytes());
+            }
             output.push(b'"');
         }
-        output.extend_from_slice(close);
+        if empty {
+            output.push(b'/');
+        }
+        output.push(b'>');
     };
     loop {
         match reader.read_event() {
             Ok(Event::Start(element)) => {
                 let preserve = element.attributes().flatten().any(|attribute| {
                     attribute.key.as_ref() == b"xml:space"
-                        && attribute.value.as_ref() == b"preserve"
+                        && oxoffice_core::xml::attribute_text(&attribute)
+                            .is_ok_and(|value| value == "preserve")
                 });
                 let text = matches!(
                     element.local_name().as_ref(),
                     b"t" | b"delText" | b"instrText" | b"delInstrText"
                 );
                 keeps_blank.push(preserve || text);
-                tag(&mut output, &element, b">");
+                tag(&mut output, &element, false);
             }
-            Ok(Event::Empty(element)) => tag(&mut output, &element, b"/>"),
+            Ok(Event::Empty(element)) => tag(&mut output, &element, true),
             Ok(Event::End(element)) => {
                 keeps_blank.pop();
                 output.extend_from_slice(b"</");
