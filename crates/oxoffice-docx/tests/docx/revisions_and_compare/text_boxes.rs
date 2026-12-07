@@ -137,12 +137,20 @@ fn a_text_box_host_written_again_alike_is_compared_inside() {
             },
         )
     };
-    for (original, edited) in [
-        ("<w:r>".to_owned(), format!("<w:r{declarations}>")),
-        ("<w:r><w:rPr/>".to_owned(), "<w:r>".to_owned()),
+    // The last row differs by a property the model does not read: the run is
+    // not alike, and the box is redlined whole.
+    for (original, edited, alike) in [
+        ("<w:r>".to_owned(), format!("<w:r{declarations}>"), true),
+        ("<w:r><w:rPr/>".to_owned(), "<w:r>".to_owned(), true),
         (
             r#"<w:r><w:rPr><w:b w:val="1"/></w:rPr>"#.to_owned(),
             "<w:r><w:rPr><w:b/></w:rPr>".to_owned(),
+            true,
+        ),
+        (
+            "<w:r><w:rPr><w:b/></w:rPr>".to_owned(),
+            "<w:r><w:rPr><w:b/><w:futureEffect/></w:rPr>".to_owned(),
+            false,
         ),
     ] {
         let mut doc = version("Inside the box", &original);
@@ -151,7 +159,15 @@ fn a_text_box_host_written_again_alike_is_compared_inside() {
             .unwrap();
         assert!(diagnostics.is_empty(), "{original}: {diagnostics:?}");
         let xml = part_xml(&mut reopen(&mut doc), "document.xml");
-        assert_eq!(xml.matches("<mc:AlternateContent").count(), 1, "{xml}");
+        if !alike {
+            assert!(xml.matches("<mc:AlternateContent").count() > 1, "{xml}");
+            continue;
+        }
+        assert_eq!(
+            xml.matches("<mc:AlternateContent").count(),
+            1,
+            "{original}: {xml}"
+        );
         assert_eq!(xml.matches(">Within the box</w:t>").count(), 2, "{xml}");
     }
 }

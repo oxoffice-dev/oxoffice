@@ -291,7 +291,7 @@ pub(super) fn text_box_run_skeletons(
                     said
                 }
                 // As an empty `w:rPr` reads.
-                None => "None None".to_owned(),
+                None => "None None None".to_owned(),
             };
             let frame = box_frame(&run, &text_box_spans(&run, word_prefix)?, scope)?;
             Ok(format!("{properties}\n{frame}"))
@@ -335,9 +335,23 @@ fn run_properties_said(
         .ok()
         .and_then(|xml| CT_R::from_xml_fragment_checked(xml.as_bytes()).ok())
         .map(|parsed| {
+            // What the model reads, plus what it keeps without reading (as
+            // `unmodeled_run_properties_differ` compares it): an empty w:rPr
+            // reads as none, an unread child still counts.
             let properties = parsed.properties.as_ref();
             let change = properties.and_then(|properties| properties.change.as_ref());
-            format!("{:?} {change:?}", modeled_run_properties(&parsed))
+            let kept = properties
+                .map(|properties| {
+                    (
+                        &properties.revision_xml,
+                        &properties.revision_markers,
+                        &properties.language_extra_attributes,
+                    )
+                })
+                .filter(|(xml, markers, language)| {
+                    !(xml.is_empty() && markers.is_empty() && language.is_empty())
+                });
+            format!("{:?} {change:?} {kept:?}", modeled_run_properties(&parsed))
         });
     let said = match modeled {
         Some(said) => said,
