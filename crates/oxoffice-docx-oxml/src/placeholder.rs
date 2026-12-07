@@ -1900,11 +1900,158 @@ fn run_field_marks(run: &CT_R) -> Vec<(usize, FieldMark)> {
 }
 
 /// Whether the raw XML `raw` may hold a field mark: a cheap look before a
-/// parse, as most raw children are bookmarks or comment marks.
+/// parse, as most raw children are bookmarks or comment marks. The string
+/// search of the standard library is built optimized whatever the profile,
+/// so the look stays cheap in an unoptimized build too.
 fn names_field_mark(raw: &[u8]) -> bool {
-    [b"fldChar".as_slice(), b"instrText"]
-        .iter()
-        .any(|name| raw.windows(name.len()).any(|window| window == *name))
+    match std::str::from_utf8(raw) {
+        Ok(text) => text.contains("fldChar") || text.contains("instrText"),
+        Err(_) => {
+            crate::raw_scan::bytes_contain(raw, b"fldChar")
+                || crate::raw_scan::bytes_contain(raw, b"instrText")
+        }
+    }
+}
+
+/// Whether `byte` ends the name of a start tag.
+fn ends_element_name(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')
+}
+
+/// Whether the element `raw` starts with has the local name `first` or
+/// `second`, as an XML reader reads the first element there; `None` when
+/// `raw` does not start with a start tag (white space, a comment, a
+/// declaration).
+fn leading_element_is(raw: &[u8], first: &[u8], second: &[u8]) -> Option<bool> {
+    // The `w` prefix Word writes, and a first letter neither name has: no
+    // scan.
+    if raw.len() > 3
+        && raw[0] == b'<'
+        && raw[1] == b'w'
+        && raw[2] == b':'
+        && raw[3] != first[0]
+        && raw[3] != second[0]
+    {
+        return Some(false);
+    }
+    let rest = raw.strip_prefix(b"<")?;
+    let mut end = 0;
+    while end < rest.len() && !ends_element_name(rest[end]) {
+        end += 1;
+    }
+    let name = &rest[..end];
+    if name.is_empty() || matches!(name[0], b'?' | b'!') {
+        return None;
+    }
+    // After the first colon, as the reader splits a name.
+    let mut colon = 0;
+    while colon < name.len() && name[colon] != b':' {
+        colon += 1;
+    }
+    let local = if colon < name.len() {
+        &name[colon + 1..]
+    } else {
+        name
+    };
+    Some(local == first || local == second)
+}
+
+/// Whether the walk of `paragraph` ([`text_runs_in`], then
+/// [`walk_field_marks`]) may meet a field mark: a look at what that walk
+/// reads, cheap enough to run on every paragraph before the target of a
+/// scoped replacement. It never says no where the walk finds a mark:
+///
+/// - each run's raw children but the record of its own attributes (the
+///   filter of [`run_field_marks`]), by the element each starts with, which
+///   is what [`field_mark`] reads, and the source of a simple field;
+/// - the smart tags and custom XML elements at the run boundaries, whose
+///   runs the walk reads (the record of the paragraph's own attributes sits
+///   past every boundary);
+/// - the same, recursively, for the runs of its content controls and for
+///   the paragraph of each insertion or move destination (a deletion is not
+///   read).
+///
+/// Debug builds check every "no" against the walk.
+fn may_hold_field_mark(paragraph: &CT_P) -> bool {
+    // Plain loops: the workspace crates are not optimized in the timing
+    // builds, where iterator adapters cost more than the look itself.
+    for run in &paragraph.runs {
+        if run_may_hold_field_mark(run) {
+            return true;
+        }
+    }
+    let boundaries = paragraph.runs.len();
+    for (at, raw) in &paragraph.extra_xml {
+        if *at <= boundaries
+            && !matches!(
+                leading_element_is(raw, b"smartTag", b"customXml"),
+                Some(false)
+            )
+            && names_field_mark(raw)
+        {
+            return true;
+        }
+    }
+    for (_, _, _, control) in &paragraph.content_controls {
+        if control_may_hold_field_mark(control) {
+            return true;
+        }
+    }
+    for (_, _, revision) in &paragraph.revisions {
+        if revision_may_hold_field_mark(revision) {
+            return true;
+        }
+    }
+    false
+}
+
+/// [`may_hold_field_mark`] for one run.
+fn run_may_hold_field_mark(run: &CT_R) -> bool {
+    let positions = &run.extra_xml_positions;
+    let (raws, known) = (run.extra_xml.len(), positions.len());
+    let mut index = 0;
+    while index < raws && index < known {
+        if !CT_R::raw_child_is_root_attributes(positions[index]) {
+            let raw = &run.extra_xml[index];
+            let may = match leading_element_is(raw, b"fldChar", b"instrText") {
+                Some(named) => named,
+                None => names_field_mark(raw),
+            };
+            if may {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    matches!(run.content.as_slice(), [RunContent::Field(_)])
+        && simple_field_source(run).is_some_and(|(raw, _)| names_field_mark(raw))
+}
+
+/// [`may_hold_field_mark`] for the runs of a content control, as
+/// `control_text_runs` reads them.
+fn control_may_hold_field_mark(control: &CT_Sdt) -> bool {
+    for (_, revision) in control.revisions() {
+        if revision_may_hold_field_mark(revision) {
+            return true;
+        }
+    }
+    for content in &control.content {
+        let may = match content {
+            SdtContent::Run(run) => run_may_hold_field_mark(run),
+            SdtContent::ContentControl(nested) => control_may_hold_field_mark(nested),
+            _ => false,
+        };
+        if may {
+            return true;
+        }
+    }
+    false
+}
+
+/// [`may_hold_field_mark`] for a revision: the paragraph of an insertion or
+/// a move destination, as `revision_text_runs` reads it.
+fn revision_may_hold_field_mark(revision: &CT_Revision) -> bool {
+    revision.accepted_content().is_some_and(may_hold_field_mark)
 }
 
 /// The field marks of each run of a walk, see [`run_field_marks`].
@@ -2003,16 +2150,18 @@ fn is_table_of_contents(code: &str) -> bool {
 impl OpenFields {
     /// The fields open after `paragraph`, when these are open before it.
     pub fn advance(&mut self, paragraph: &CT_P) {
-        // Most paragraphs hold no mark at all: skip their walk.
-        if paragraph.content_controls.is_empty()
-            && paragraph.revisions.is_empty()
-            && !paragraph
-                .runs
-                .iter()
-                .flat_map(|run| &run.extra_xml)
-                .chain(paragraph.extra_xml.iter().map(|(_, raw)| raw))
-                .any(|raw| names_field_mark(raw))
-        {
+        // Most paragraphs hold no mark at all: skip their walk. A scoped
+        // replacement advances over every paragraph before its target, so
+        // this look is what it costs per paragraph.
+        if !may_hold_field_mark(paragraph) {
+            debug_assert!(
+                !text_runs_in(paragraph, None, None).is_ok_and(|walk| {
+                    walk_field_marks(paragraph, &walk.wrappers, &walk.runs)
+                        .iter()
+                        .any(|marks| !marks.is_empty())
+                }),
+                "the look before the walk missed a field mark"
+            );
             return;
         }
         let Ok(walk) = text_runs_in(paragraph, None, None) else {
@@ -5121,7 +5270,105 @@ pub fn try_replace_regex_in_header_footer(
 
 #[cfg(test)]
 mod open_fields_tests {
-    use super::{FieldMark, OpenFields};
+    use super::{FieldMark, OpenFields, may_hold_field_mark};
+    use crate::text::{CT_P, CT_R, ROOT_ATTRIBUTES_POSITION};
+
+    /// A paragraph as Word writes it: its identifiers, and those of each run.
+    fn word_paragraph(inner: &str) -> CT_P {
+        let xml = format!(
+            concat!(
+                r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+                r#"xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+                r#"w14:paraId="1A2B3C4D" w14:textId="77777777" w:rsidR="00A1B2C3" "#,
+                r#"w:rsidRDefault="00A1B2C3">{}</w:p>"#
+            ),
+            inner
+        );
+        CT_P::from_xml_fragment(xml.as_bytes()).expect("the paragraph reads")
+    }
+
+    fn word_run(inner: &str) -> String {
+        format!(r#"<w:r w:rsidR="00D4E5F6"><w:rPr><w:sz w:val="22"/></w:rPr>{inner}</w:r>"#)
+    }
+
+    /// The look before the walk reads what the walk reads: a field left
+    /// open by a mark in a run, in a tracked insertion, in a content control
+    /// (or an insertion inside one), in a smart tag or in the result of a
+    /// simple field is found, wherever Word's identifiers sit around it. The
+    /// paragraph's and the runs' own attributes, bookmarks, proofing marks
+    /// and a deletion are not read.
+    #[test]
+    fn the_look_before_the_walk_finds_every_mark_the_walk_reads() {
+        let begin = word_run(r#"<w:fldChar w:fldCharType="begin"/>"#);
+        let code = word_run(r#"<w:instrText xml:space="preserve"> REF quote \h </w:instrText>"#);
+        let marks = format!(
+            "{begin}{code}{}{}",
+            word_run(r#"<w:fldChar w:fldCharType="separate"/>"#),
+            word_run("<w:t>ACME</w:t>")
+        );
+        let insertion = |inner: &str| {
+            format!(
+                r#"<w:ins w:id="7" w:author="Rev" w:date="2026-11-27T10:00:00Z">{inner}</w:ins>"#
+            )
+        };
+        let control = |inner: &str| {
+            format!(r#"<w:sdt><w:sdtPr/><w:sdtContent>{inner}</w:sdtContent></w:sdt>"#)
+        };
+        let plain = word_paragraph(&format!(
+            concat!(
+                r#"<w:bookmarkStart w:id="1" w:name="_bm1"/>{}<w:proofErr w:type="spellStart"/>"#,
+                r#"{}<w:proofErr w:type="spellEnd"/><w:bookmarkEnd w:id="1"/>"#
+            ),
+            word_run("<w:t>alpha</w:t>"),
+            word_run("<w:t>beta</w:t>"),
+        ));
+        // The identifiers are held as records of the paragraph's and the
+        // runs' own attributes, which the look skips.
+        assert!(
+            plain
+                .extra_xml
+                .iter()
+                .any(|(at, _)| *at == ROOT_ATTRIBUTES_POSITION)
+        );
+        assert!(plain.runs.iter().all(|run| {
+            run.extra_xml_positions
+                .iter()
+                .any(|position| CT_R::raw_child_is_root_attributes(*position))
+        }));
+        assert!(!may_hold_field_mark(&plain));
+        // A field's code alone, as a long code that runs on from the
+        // paragraph before writes it.
+        assert!(may_hold_field_mark(&word_paragraph(&code)));
+        let deleted = word_paragraph(&format!(
+            r#"{}<w:del w:id="8" w:author="Rev" w:date="2026-11-27T10:00:00Z">{}</w:del>"#,
+            word_run("<w:t>kept</w:t>"),
+            begin,
+        ));
+        assert!(!may_hold_field_mark(&deleted));
+        let mut open = OpenFields::default();
+        open.advance(&deleted);
+        assert_eq!(open.innermost(), None);
+        for (shape, inner) in [
+            ("a run", marks.clone()),
+            ("an insertion", insertion(&marks)),
+            ("a content control", control(&marks)),
+            ("an insertion in a control", control(&insertion(&marks))),
+            (
+                "a smart tag",
+                format!(r#"<w:smartTag w:uri="urn:x" w:element="place">{marks}</w:smartTag>"#),
+            ),
+            (
+                "a simple field",
+                format!(r#"<w:fldSimple w:instr=" QUOTE x ">{begin}{code}</w:fldSimple>"#),
+            ),
+        ] {
+            let paragraph = word_paragraph(&inner);
+            assert!(may_hold_field_mark(&paragraph), "{shape}");
+            let mut open = OpenFields::default();
+            open.advance(&paragraph);
+            assert_eq!(open.innermost(), Some(0), "{shape}");
+        }
+    }
 
     /// A broken or hostile file may open fields it never closes: copying
     /// the open fields before each paragraph and asking whether text holds

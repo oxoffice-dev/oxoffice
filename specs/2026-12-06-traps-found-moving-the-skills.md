@@ -54,10 +54,21 @@ help says the new behaviour. Grouped by cause into six pull requests:
      whose result holds another field inside a hyperlink, as Word writes
      the first entry of every table of contents; the walk of a story
      carries the open fields from one paragraph to the next, and a scoped
-     replacement reads them from the story before its block. The open
+     replacement reads them from the story before its block (a cell from
+     the paragraphs before the cell, those of the cells before it
+     included). The open
      fields are a shared stack with a running count of those that hold
      their text, so thousands of begins a broken file never closes keep
-     each paragraph's cost the same. The text of a
+     each paragraph's cost the same. A scoped replacement looks at each
+     paragraph before its block without walking it: the first element of
+     each raw run child (the run's own attributes skipped), the smart tags
+     and custom XML around runs, simple fields, and the runs of content
+     controls and insertions; only a paragraph where a mark may sit is
+     walked, and debug builds check every skip against the walk. That look
+     costs about 0.35 microseconds a paragraph in a timing build (2.8 ms
+     before the last paragraph of 8,000, against 120 ms with a byte search
+     of every raw child); a per-document index of the paragraphs that
+     leave a field open is the follow-up that makes it free. The text of a
      table of contents' entries is the exception: it is replaced like body
      text, so a heading and its entry change together, as Word's update
      would write them, but a field inside an entry (the PAGEREF of its page

@@ -233,13 +233,19 @@ impl Document {
     ) -> OpenFields {
         let mut open = OpenFields::default();
         let mut reached = false;
-        visit_body_paragraphs(&self.document.body.content, false, &mut |paragraph| {
-            reached = reached || std::ptr::eq(paragraph, first);
-            if !reached {
-                open.advance(paragraph);
+        // Block by block, so the walk ends with the block that holds `first`.
+        for block in &self.document.body.content {
+            visit_body_paragraphs(std::slice::from_ref(block), false, &mut |paragraph| {
+                reached = reached || std::ptr::eq(paragraph, first);
+                if !reached {
+                    open.advance(paragraph);
+                }
+            });
+            if reached {
+                return open;
             }
-        });
-        if reached { open } else { OpenFields::default() }
+        }
+        OpenFields::default()
     }
 
     /// Run `replace` on this document, refusing a straddling match as

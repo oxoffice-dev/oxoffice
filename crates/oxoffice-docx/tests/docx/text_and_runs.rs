@@ -2183,6 +2183,117 @@ fn the_result_of_a_field_that_spans_paragraphs_is_a_field_result_on_every_route(
     assert_eq!(texts(&doc), before);
 }
 
+/// A body as Word writes it, its identifiers on every paragraph and run, a
+/// bookmark and proofing marks: a REF whose begin, code and separator a
+/// tracked insertion holds, whose result runs over a plain paragraph and a
+/// table to its end, and a paragraph after the field.
+const REF_BEGUN_IN_AN_INSERTION: &str = concat!(
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3">"#,
+    r#"<w:r w:rsidR="00A1B2C3"><w:t xml:space="preserve">See </w:t></w:r>"#,
+    r#"<w:ins w:id="1" w:author="Ann" w:date="2026-11-27T09:00:00Z">"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:fldChar w:fldCharType="begin"/></w:r>"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:fldChar w:fldCharType="separate"/></w:r>"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:t>ACME said</w:t></w:r></w:ins></w:p>"#,
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:bookmarkStart w:id="0" w:name="_bm"/>"#,
+    r#"<w:proofErr w:type="spellStart"/><w:r w:rsidR="00A1B2C3"><w:t>ACME again</w:t></w:r>"#,
+    r#"<w:proofErr w:type="spellEnd"/><w:bookmarkEnd w:id="0"/></w:p>"#,
+    r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+    r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr w:rsidR="00A1B2C3"><w:tc>"#,
+    r#"<w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3">"#,
+    r#"<w:r w:rsidR="00A1B2C3"><w:t>ACME in a cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:r w:rsidR="00A1B2C3"><w:t>ACME last</w:t></w:r>"#,
+    r#"<w:r w:rsidR="00A1B2C3"><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:r w:rsidR="00A1B2C3"><w:t>ACME after</w:t></w:r></w:p>"#,
+);
+
+#[test]
+fn a_field_begun_in_a_tracked_insertion_holds_the_paragraphs_after_it_on_every_scoped_route() {
+    // The scoped routes read the paragraphs before their target with a
+    // cheap look before each walk: the look must see the marks inside the
+    // insertion, among Word's identifiers.
+    let mut doc = doc_with_body(REF_BEGUN_IN_AN_INSERTION);
+    let before = doc.to_bytes().unwrap();
+    let paragraphs = doc.story_paragraphs().unwrap();
+    let location = |text: &str| {
+        paragraphs
+            .iter()
+            .find(|paragraph| paragraph.text == text)
+            .unwrap_or_else(|| panic!("the paragraph {text:?}"))
+            .location
+            .clone()
+    };
+    let middle = location("ACME again");
+    let after = location("ACME after");
+    let in_place = doc
+        .direct_body_item_location(1)
+        .unwrap()
+        .expect("the middle paragraph has a location");
+    let block = oxoffice_docx::ControlBlock {
+        slot: 1,
+        owner_index: 0,
+        item_index: 0,
+    };
+    let changes = oxoffice_docx::TrackedChanges::new(
+        "Rev",
+        oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+    )
+    .unwrap();
+    for tracked in [false, true] {
+        if tracked {
+            doc.start_tracked_changes(&changes).unwrap();
+        }
+        let error = doc
+            .try_replace_text_at(&middle, "ACME", "Globex", None)
+            .expect_err("the middle paragraph is in the REF's result")
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"ACME again\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        // The in-place routes Python takes.
+        let error = doc
+            .replace_text_in_block(&in_place, block, "ACME", "Globex", None)
+            .expect_err("in place, the middle paragraph is in the REF's result")
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        let error = doc
+            .try_replace_text_in_cell((0, 0, 0), None, "ACME", "Globex", None)
+            .expect_err("the cell is in the REF's result")
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"ACME in a cell\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        let error = doc
+            .replace_cell_text_in_block(0, (0, 0), "ACME", "Globex", None)
+            .expect_err("in place, the cell is in the REF's result")
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        if tracked {
+            doc.stop_tracked_changes();
+        }
+        assert_eq!(doc.to_bytes().unwrap(), before, "tracked {tracked}");
+    }
+    // After the field's end, text is replaced.
+    assert_eq!(
+        doc.try_replace_text_at(&after, "ACME", "Globex", None)
+            .unwrap()
+            .unwrap(),
+        1
+    );
+}
+
 #[test]
 fn a_cell_after_a_field_left_open_in_the_cell_before_it_is_a_field_result() {
     // A REF begun in cell A1 and never closed: B1 is in its result, as the
