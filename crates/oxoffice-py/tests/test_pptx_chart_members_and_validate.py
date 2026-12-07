@@ -2,7 +2,9 @@
 Presentation.validate gives the verdict `oxoffice pptx validate` gives on the same file."""
 
 import io
+import re
 import tempfile
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -152,11 +154,17 @@ def test_the_setter_measures_layout_and_master_frames_and_keeps_the_flag_of_one_
     with pytest.warns(UserWarning, match="no slide shows"):
         frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
     assert frame.auto_size == MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    # A layout and a master a slide shows are measured on it.
+    # A layout and a master a slide shows are measured on it: the flag and the scale.
     prs.slides.add_slide(prs.slide_layouts[1])
-    prs.slide_layouts[1].placeholders[0].text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    prs.slide_master.placeholders[0].text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    assert prs.slide_master.placeholders[0].text_frame.auto_size == MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        prs.slide_layouts[1].placeholders[0].text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        prs.slide_master.placeholders[0].text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    flag_only = [str(w.message) for w in caught if "only the flag" in str(w.message) or "no slide" in str(w.message)]
+    assert not flag_only, flag_only
+    for frame in (prs.slide_layouts[1].placeholders[0].text_frame, prs.slide_master.placeholders[0].text_frame):
+        assert frame.auto_size == MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        assert 'fontScale="' in frame.element.xml, frame.element.xml
 
 
 def test_the_setter_warns_when_it_measured_a_font_with_a_stand_in():
@@ -169,6 +177,85 @@ def test_the_setter_warns_when_it_measured_a_font_with_a_stand_in():
     box.text_frame.paragraphs[0].runs[0].font.name = "NoSuchFace Pro 123"
     with pytest.warns(UserWarning, match="NoSuchFace Pro 123"):
         box.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+
+
+def test_the_setter_says_nothing_of_a_metric_clone_so_a_default_deck_never_raises_under_warnings_as_errors():
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[1])
+    # Calibri, and the body's Arial bullets, measured with Carlito and Liberation Sans: they measure the same.
+    body = slide.shapes[1].text_frame
+    body.text = LONG
+    box = slide.shapes.add_textbox(500_000, 500_000, 3_000_000, 900_000)
+    box.text_frame.text = LONG
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        box.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        body.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    assert 'fontScale="' in box.text_frame.element.xml
+    assert 'fontScale="' in body.element.xml
+
+
+def test_the_setter_says_an_approximate_font_the_same_way_whatever_the_frame():
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    frames = []
+    for row in range(5):
+        box = slide.shapes.add_textbox(500_000, 500_000 + row * 1_000_000, 3_000_000, 900_000)
+        box.text_frame.text = LONG
+        box.text_frame.paragraphs[0].runs[0].font.name = "Aptos"
+        frames.append(box.text_frame)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for frame in frames:
+            frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    # One message for the five frames: Python's default filter shows it once for this line.
+    aptos = [str(w.message) for w in caught if "Aptos" in str(w.message)]
+    assert len(aptos) == 5 and len(set(aptos)) == 1, aptos
+    assert "text frame" not in aptos[0]
+
+
+def test_the_setter_writes_the_flag_alone_with_a_warning_for_a_frame_in_a_group_that_maps_nowhere(tmp_path):
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_group_shape().shapes.add_textbox(500_000, 500_000, 1_000_000, 300_000).text_frame.text = LONG
+    rewritten = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(save_bytes(prs))) as source, zipfile.ZipFile(rewritten, "w") as target:
+        for item in source.infolist():
+            data = source.read(item)
+            if item.filename == "ppt/slides/slide1.xml":
+                # A group whose child extent is zero, as real files have: its transform maps the text box nowhere.
+                data = re.sub(rb'<a:chExt cx="\d+" cy="\d+"/>', b'<a:chExt cx="0" cy="0"/>', data, count=1)
+            target.writestr(item, data)
+    path = tmp_path / "deck.pptx"
+    path.write_bytes(rewritten.getvalue())
+    prs = oxpptx.Presentation(path)
+    frame = prs.slides[0].shapes[0].shapes[0].text_frame
+    with pytest.warns(UserWarning, match="group transform: the text was not measured, so only the flag is written"):
+        frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    assert "<a:normAutofit/>" in frame.element.xml and "fontScale" not in frame.element.xml
+
+
+def test_a_text_too_long_for_its_fonts_to_be_checked_is_measured_all_the_same():
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    # A hundred sentences, in a box tall enough for them at full size: the first scale fits, the test stays quick.
+    box = slide.shapes.add_textbox(0, 0, prs.slide_width, 200_000_000)
+    box.text_frame.text = LONG * 50
+    with pytest.warns(UserWarning, match="too long for its fonts to be checked"):
+        box.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    assert 'fontScale="' in box.text_frame.element.xml
+    result = prs.refresh_autofit()
+    assert any("too long for its fonts" in d for update in result.updates for d in update.diagnostics)
+    assert prs.fit_report().frames
+    box.text_frame.fit_text()
 
 
 def test_text_that_fits_at_no_scale_gets_the_smallest_scale_from_the_setter_and_from_refresh_autofit():

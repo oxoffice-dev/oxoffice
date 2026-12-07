@@ -45,8 +45,10 @@ Everything else (setters, `run.text`, appends: `add_slide`, `add_textbox`, `add_
 Setting `auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE` ("shrink text on overflow") measures that frame with the layout
 engine and writes the `fontScale` and `lnSpcReduction` its text needs, together with the flag; no other frame changes.
 Text that fits at no scale gets the smallest scale (25 %), as in PowerPoint, and a `UserWarning` says it overflows.
-It measures with the deck's embedded fonts and the bundled ones: a font neither has is measured with a stand-in, and a
-`UserWarning` names both (`refresh_autofit(fonts=...)` measures with yours). A layout or master frame is
+It measures with the deck's embedded fonts and the bundled ones: a font neither has is measured with a stand-in. A
+metric clone (Carlito for Calibri, Caladea for Cambria, Liberation Sans, Serif and Mono for Arial, Times New Roman and
+Courier New) measures as the font does and says nothing; any other stand-in gets a `UserWarning` naming both, once per
+font whatever the frame (`refresh_autofit(fonts=...)` measures with yours). A layout or master frame is
 measured on the first slide that shows it; with none, or when the frame cannot be measured, only the flag is written
 (with a warning), never an error. `SHAPE_TO_FIT_TEXT` writes an `a:spAutoFit` and the shape keeps its size.
 `prs.refresh_autofit()` measures every flagged frame again, after the text changed, and writes the new height of each
@@ -63,8 +65,9 @@ either fail, where
 (`"slide"`, `"layout"`, `"master"`, `"notes-slide"`...), `slide_index`, `shape_id`, `name`, `cell`, `mode`
 (`"normal"`, `"shape"`, `"none"`), `status` (`"updated"`, `"unchanged"`, `"empty"` for a frame without text),
 `font_scale` and `line_spacing_reduction` (hundred-thousandths), `point_size` (from `fit_text`), `old_bounds` and
-`new_bounds` (left, top, width, height in EMU), `changed`, `diagnostics` (the fonts measured with a stand-in, such as
-`requested font "Calibri" measured with "Carlito"`: pass `font_dir=` or install them when the fit matters).
+`new_bounds` (left, top, width, height in EMU), `changed`, `diagnostics` (the fonts measured with a stand-in that is
+not a metric clone, such as `requested font "Calibri Light" measured with "Carlito"`: pass `font_dir=` or install them
+when the fit matters).
 
 ## Raw XML
 

@@ -2102,8 +2102,10 @@ class TextFrame:
         that says why when the frame cannot be measured (a layout or master frame no slide shows, a text owner the
         engine cannot read, a deck the measure refuses). A layout or master frame is measured on the first slide that
         shows it. A ``UserWarning`` also names a font that neither the deck nor the bundle has, measured with a
-        stand-in, and text that does not fit even at the smallest scale: it gets that scale, as in PowerPoint, and
-        overflows (``Presentation.fit_report`` lists such a frame). Edit the text afterwards and call
+        stand-in that only approximates it (a metric clone, such as Carlito for Calibri or Liberation Sans for Arial,
+        measures as the font does and is not named), once per font whatever the frame, and text that does not fit even
+        at the smallest scale: it gets that scale, as in PowerPoint, and overflows (``Presentation.fit_report`` lists
+        such a frame). Edit the text afterwards and call
         ``Presentation.refresh_autofit`` to measure again.
         """
     @auto_size.setter

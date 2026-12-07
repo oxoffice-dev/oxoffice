@@ -4381,3 +4381,22 @@ fn map_font_name(name: &str) -> &[&str] {
         _ => &[],
     }
 }
+
+/// Whether `stand_in` measures text exactly as `requested` does: the bundled
+/// metric clones, Carlito for Calibri, Caladea for Cambria, and Liberation
+/// Sans, Serif and Mono for Arial, Times New Roman and Courier New. Text
+/// measured with one takes the widths and line heights of the font asked for,
+/// so a fit found with it is the fit of that font. Other stand-ins, Carlito
+/// for Calibri Light or Aptos among them, only approximate.
+pub fn is_metric_compatible(requested: &str, stand_in: &str) -> bool {
+    const CLONES: [(&str, &str); 5] = [
+        ("Calibri", "Carlito"),
+        ("Cambria", "Caladea"),
+        ("Arial", "Liberation Sans"),
+        ("Times New Roman", "Liberation Serif"),
+        ("Courier New", "Liberation Mono"),
+    ];
+    CLONES.iter().any(|(font, clone)| {
+        font.eq_ignore_ascii_case(requested) && clone.eq_ignore_ascii_case(stand_in)
+    })
+}

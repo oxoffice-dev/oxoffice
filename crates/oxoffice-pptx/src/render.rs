@@ -851,10 +851,14 @@ impl Presentation {
             // One frame asked for: what cannot be measured keeps its flag alone.
             if scope.is_some() && (owner.unsupported.is_some() || owner.contexts.is_empty()) {
                 owner.update.status = "unsupported".to_owned();
+                let reason = owner
+                    .unsupported
+                    .as_deref()
+                    .unwrap_or("no slide shows this frame");
                 owner.update.diagnostics.push(oxoffice_layout::Diagnostic {
-                    message: owner.unsupported.clone().unwrap_or_else(|| {
-                        "no slide shows this frame, so its text was not measured".to_owned()
-                    }),
+                    message: format!(
+                        "{reason}: the text was not measured, so only the flag is written"
+                    ),
                 });
                 continue;
             }
@@ -3142,6 +3146,7 @@ fn authoring_font_diagnostics(
 ) -> Result<Vec<oxoffice_layout::Diagnostic>> {
     let mut diagnostics = Vec::new();
     let mut seen = HashSet::new();
+    let mut unchecked = false;
     for context in &owner.contexts {
         let mut text = context.text.clone();
         match change {
@@ -3176,14 +3181,14 @@ fn authoring_font_diagnostics(
         );
         let events = fonts
             .finish_font_contribution_scope(scope)
-            .map_err(|e| autofit_failure(&owner.update.location, e))?
-            .ok_or_else(|| {
-                autofit_failure(
-                    &owner.update.location,
-                    "font contribution capture exceeded its bound",
-                )
-            })?;
+            .map_err(|e| autofit_failure(&owner.update.location, e))?;
         trial.map_err(|e| autofit_failure(&owner.update.location, e))?;
+        // A long text gives more font events than are kept: it was measured
+        // all the same, only its fonts go unchecked.
+        let Some(events) = events else {
+            unchecked = true;
+            continue;
+        };
         // Nested shaping-cache scopes discard their approximation messages.
         // Regenerate only the captured successful physical contributions in
         // another bounded scope, retaining its facts before it rolls back.
@@ -3197,14 +3202,13 @@ fn authoring_font_diagnostics(
         let approximation_facts = fonts.current_font_diagnostics()[diagnostic_start..].to_vec();
         let finished = fonts.finish_font_contribution_scope(fact_scope);
         replay.map_err(|e| autofit_failure(&owner.update.location, e))?;
-        finished
+        if finished
             .map_err(|e| autofit_failure(&owner.update.location, e))?
-            .ok_or_else(|| {
-                autofit_failure(
-                    &owner.update.location,
-                    "font diagnostic capture exceeded its bound",
-                )
-            })?;
+            .is_none()
+        {
+            unchecked = true;
+            continue;
+        }
         for fact in &approximation_facts {
             if !diagnostics.contains(fact) {
                 diagnostics.push(fact.clone());
@@ -3234,7 +3238,10 @@ fn authoring_font_diagnostics(
             }) {
                 continue;
             }
+            // A metric clone gives the fit the requested font gives: nothing
+            // to say about it.
             if !requested.eq_ignore_ascii_case(&actual)
+                && !oxoffice_layout::font::is_metric_compatible(&requested, &actual)
                 && seen.insert((requested.clone(), actual.clone()))
             {
                 diagnostics.push(oxoffice_layout::Diagnostic {
@@ -3245,6 +3252,13 @@ fn authoring_font_diagnostics(
                 });
             }
         }
+    }
+    if unchecked {
+        diagnostics.push(oxoffice_layout::Diagnostic {
+            message: "the text is too long for its fonts to be checked: \
+                a font measured with a stand-in is not named"
+                .to_owned(),
+        });
     }
     Ok(diagnostics)
 }

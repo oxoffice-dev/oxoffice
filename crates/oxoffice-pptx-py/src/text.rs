@@ -356,16 +356,21 @@ impl PyTextFrame {
             .first()
             .and_then(|update| update.name.clone())
             .unwrap_or_default();
-        // A font stand-in is a fact of the deck, said without the frame so that Python's default filter shows it once
-        // per line of the caller's code, not once per frame.
+        // A font fact (a stand-in, an approximate font) is a fact of the deck, said without the frame so that Python's
+        // default filter shows it once per line of the caller's code, not once per frame.
+        const HINT: &str = "refresh_autofit(fonts=...) measures with the caller's fonts";
         Ok(result
             .diagnostics
             .iter()
-            .map(|diagnostic| match diagnostic.message.split_once(": requested font ") {
-                Some((_, fact)) => format!(
-                    "requested font {fact}; refresh_autofit(fonts=...) measures with the caller's fonts"
-                ),
-                None => format!("{} (text frame {name:?})", diagnostic.message),
+            .map(|diagnostic| {
+                let message = &diagnostic.message;
+                if let Some((_, fact)) = message.split_once(": requested font ") {
+                    format!("requested font {fact}; {HINT}")
+                } else if message.starts_with("Font '") && message.contains("' is approximate: ") {
+                    format!("{message}; {HINT}")
+                } else {
+                    format!("{message} (text frame {name:?})")
+                }
             })
             .collect())
     }
@@ -720,8 +725,10 @@ impl PyTextFrame {
     /// that says why when the frame cannot be measured (a layout or master frame no slide shows, a text owner the
     /// engine cannot read, a deck the measure refuses). A layout or master frame is measured on the first slide that
     /// shows it. A ``UserWarning`` also names a font that neither the deck nor the bundle has, measured with a
-    /// stand-in, and text that does not fit even at the smallest scale: it gets that scale, as in PowerPoint, and
-    /// overflows (``Presentation.fit_report`` lists such a frame). Edit the text afterwards and call
+    /// stand-in that only approximates it (a metric clone, such as Carlito for Calibri or Liberation Sans for Arial,
+    /// measures as the font does and is not named), once per font whatever the frame, and text that does not fit even
+    /// at the smallest scale: it gets that scale, as in PowerPoint, and overflows (``Presentation.fit_report`` lists
+    /// such a frame). Edit the text afterwards and call
     /// ``Presentation.refresh_autofit`` to measure again.
     #[getter]
     fn auto_size(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {

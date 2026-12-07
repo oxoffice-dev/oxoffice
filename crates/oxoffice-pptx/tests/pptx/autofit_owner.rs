@@ -283,18 +283,171 @@ fn one_frame_is_measured_without_reading_the_other_parts() {
     }
 }
 
+/// Sets the font of the first run of the first frame of `deck()`.
+fn set_first_font(prs: &mut Presentation, font: &str) {
+    let mut shape = prs.shape_mut_at(ShapeOwner::Slide(0), &[0]).unwrap();
+    let mut frame = shape.text_frame().unwrap();
+    let mut paragraph = frame.paragraph_mut(0).unwrap();
+    paragraph
+        .run_mut(0)
+        .unwrap()
+        .set_font(Some(TextFont::new(font).unwrap()));
+}
+
+#[test]
+fn a_metric_clone_is_not_named_and_an_approximate_stand_in_is() {
+    // The theme's Calibri, and fonts set on the run.
+    for (font, named) in [
+        (None, false),
+        (Some("Arial"), false),
+        (Some("Times New Roman"), false),
+        (Some("Courier New"), false),
+        (Some("Cambria"), false),
+        (Some("Calibri Light"), true),
+    ] {
+        let mut prs = deck();
+        if let Some(font) = font {
+            set_first_font(&mut prs, font);
+        }
+        let result = prs
+            .refresh_autofit_owner(ShapeOwner::Slide(0), &[0], None, &[])
+            .unwrap();
+        let stand_ins = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("requested font"))
+            .collect::<Vec<_>>();
+        assert_eq!(!stand_ins.is_empty(), named, "{font:?}: {stand_ins:?}");
+        if named {
+            assert!(
+                stand_ins[0]
+                    .message
+                    .contains("requested font \"Calibri Light\" measured with \"Carlito\""),
+                "{stand_ins:?}"
+            );
+        }
+    }
+}
+
+/// Adds a text box of `text`, flagged for shrinking, at the top left of the
+/// first slide.
+fn add_flagged_box(prs: &mut Presentation, text: &str, width: Emu, height: Emu) {
+    let mut slide = prs.slide_mut(0).unwrap();
+    let mut shape = slide.add_textbox(Emu(0), Emu(0), width, height).unwrap();
+    shape.set_text(text).unwrap();
+    shape
+        .text_frame()
+        .unwrap()
+        .set_autofit_mode(Some(AutofitMode::Normal));
+}
+
+/// A slide whose one shape is a group of one flagged text box, stored with
+/// a child extent of zero: the group maps its children nowhere.
+fn deck_with_a_flat_group() -> Presentation {
+    let mut prs = new_deck();
+    let blank = (0..prs.layout_count())
+        .find(|&index| prs.layout_name(index) == Some("Blank"))
+        .unwrap();
+    prs.add_slide(blank).unwrap();
+    add_flagged_box(&mut prs, &LONG.repeat(2), Emu(3_000_000), Emu(900_000));
+    prs.shapes_mut_at(ShapeOwner::Slide(0), &[])
+        .unwrap()
+        .group(&[0])
+        .unwrap();
+    let mut package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    let part = "/ppt/slides/slide1.xml";
+    let xml = String::from_utf8(package.get_part(part).unwrap().to_vec()).unwrap();
+    let start = xml.find("<a:chExt ").expect("the group has a child extent");
+    let end = start + xml[start..].find("/>").unwrap() + 2;
+    let flat = format!(
+        "{}<a:chExt cx=\"0\" cy=\"0\"/>{}",
+        &xml[..start],
+        &xml[end..]
+    );
+    package.set_part(part, flat.into_bytes());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    Presentation::from_bytes(bytes.get_ref()).unwrap()
+}
+
+#[test]
+fn a_frame_the_engine_cannot_place_keeps_its_flag_alone_and_raises_nothing() {
+    let mut prs = deck_with_a_flat_group();
+    let result = prs
+        .refresh_autofit_owner(ShapeOwner::Slide(0), &[0, 0], None, &[])
+        .expect("a frame that cannot be measured is not an error");
+    assert!(!result.changed, "{result:?}");
+    assert_eq!(result.updates.len(), 1, "{result:?}");
+    let update = &result.updates[0];
+    assert_eq!(update.status, "unsupported", "{update:?}");
+    assert_eq!(update.font_scale, None, "{update:?}");
+    assert!(
+        update.diagnostics.iter().any(|d| d.message
+            == "noninvertible or sheared group transform: \
+                the text was not measured, so only the flag is written"),
+        "{:?}",
+        update.diagnostics
+    );
+    let package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    let xml =
+        String::from_utf8(package.get_part("/ppt/slides/slide1.xml").unwrap().to_vec()).unwrap();
+    assert!(
+        xml.contains("<a:normAutofit/>") && !xml.contains("fontScale"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn a_text_too_long_for_its_fonts_to_be_checked_is_measured_on_every_path() {
+    let mut prs = new_deck();
+    let blank = (0..prs.layout_count())
+        .find(|&index| prs.layout_name(index) == Some("Blank"))
+        .unwrap();
+    prs.add_slide(blank).unwrap();
+    // A hundred sentences, in a box tall enough for them at full size: the
+    // first scale fits, so the test measures little.
+    add_flagged_box(
+        &mut prs,
+        &LONG.repeat(100),
+        Emu(9_144_000),
+        Emu(200_000_000),
+    );
+    let too_long = |diagnostics: &[oxoffice_layout::Diagnostic]| {
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("too long for its fonts to be checked")),
+            "{diagnostics:?}"
+        );
+        assert!(
+            diagnostics.iter().all(|d| !d.message.contains("bound")),
+            "{diagnostics:?}"
+        );
+    };
+    let report = prs.fit_report(&[]).expect("fit_report measures it");
+    too_long(&report.diagnostics);
+    let result = prs
+        .clone()
+        .refresh_autofit(&[])
+        .expect("refresh_autofit measures it");
+    too_long(&result.diagnostics);
+    let result = prs
+        .refresh_autofit_owner(ShapeOwner::Slide(0), &[0], None, &[])
+        .expect("the one frame is measured");
+    too_long(&result.diagnostics);
+    assert_eq!(result.updates[0].status, "updated", "{result:?}");
+    assert_eq!(result.updates[0].font_scale, Some(100_000), "{result:?}");
+    assert!(
+        autofits(&prs)[0].contains("fontScale=\""),
+        "{:?}",
+        autofits(&prs)
+    );
+}
+
 #[test]
 fn a_font_measured_with_a_stand_in_is_named_in_the_result() {
     let mut prs = deck();
-    {
-        let mut shape = prs.shape_mut_at(ShapeOwner::Slide(0), &[0]).unwrap();
-        let mut frame = shape.text_frame().unwrap();
-        let mut paragraph = frame.paragraph_mut(0).unwrap();
-        paragraph
-            .run_mut(0)
-            .unwrap()
-            .set_font(Some(TextFont::new("NoSuchFace Pro 123").unwrap()));
-    }
+    set_first_font(&mut prs, "NoSuchFace Pro 123");
     let result = prs
         .refresh_autofit_owner(ShapeOwner::Slide(0), &[0], None, &[])
         .unwrap();
