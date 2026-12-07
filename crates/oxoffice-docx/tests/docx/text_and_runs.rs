@@ -2184,6 +2184,39 @@ fn the_result_of_a_field_that_spans_paragraphs_is_a_field_result_on_every_route(
 }
 
 #[test]
+fn a_field_mark_written_with_a_character_reference_reads_as_its_kind() {
+    // `&#x62;egin` is "begin", as an XML reader reads it.
+    let mut doc = doc_with_body(&REF_OVER_PARAGRAPHS.replacen(
+        r#"w:fldCharType="begin""#,
+        r#"w:fldCharType="&#x62;egin""#,
+        1,
+    ));
+    let before = texts(&doc);
+    let middle = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME again")
+        .expect("the middle paragraph");
+    let error = doc
+        .try_replace_text_at(&middle.location, "ACME", "Globex", None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(
+            "the match \"ACME\" in the paragraph \"ACME again\" is the result of a field"
+        ),
+        "{error}"
+    );
+    let error = doc
+        .try_replace_text("ACME", "Globex")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+}
+
+#[test]
 fn a_field_inside_a_hyperlink_in_the_result_of_another_field_is_a_field_result() {
     // A REF whose result holds "Sec " and a PAGE field inside a hyperlink:
     // the model holds neither as one `Field`.

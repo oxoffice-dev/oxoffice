@@ -1865,16 +1865,20 @@ fn field_mark(raw: &[u8]) -> Option<FieldMark> {
     }
 }
 
-/// The mark a `w:fldChar` element is, by its `w:fldCharType`.
+/// The mark a `w:fldChar` element is, by its `w:fldCharType`, read as an XML
+/// reader reads it (a character reference included).
 fn field_char_mark(element: &quick_xml::events::BytesStart<'_>) -> Option<FieldMark> {
-    let kind = element.attributes().flatten().find_map(|attribute| {
-        (attribute.key.local_name().as_ref() == b"fldCharType")
-            .then(|| attribute.value.into_owned())
-    })?;
-    match kind.as_slice() {
-        b"begin" => Some(FieldMark::Begin),
-        b"separate" => Some(FieldMark::Separate),
-        b"end" => Some(FieldMark::End),
+    let attribute = element
+        .attributes()
+        .flatten()
+        .find(|attribute| attribute.key.local_name().as_ref() == b"fldCharType")?;
+    match oxoffice_core::xml::attribute_text(&attribute)
+        .ok()?
+        .as_ref()
+    {
+        "begin" => Some(FieldMark::Begin),
+        "separate" => Some(FieldMark::Separate),
+        "end" => Some(FieldMark::End),
         _ => None,
     }
 }
