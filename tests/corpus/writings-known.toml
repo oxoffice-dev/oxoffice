@@ -38,3 +38,163 @@
 
 # H: compare after an edit D1 (`r:id` unbound) or D6 (`w:cnfStyle` kept raw)
 # broke: these go with their class.
+
+# W: a scoped replacement in a direct body paragraph is made in place, as
+# Python's Paragraph.replace_text makes it, and the save then writes the main
+# part in the in-place writer's canonical form, where the staged route keeps
+# the producer's bytes of the paragraphs it does not edit. A writing the
+# in-place route does not take (other prefixes) keeps them. One entry per
+# file for the output forms that differ, each the same meaning written another way: an
+# empty w:pPr or w:rPr left out (Google's, LibreOffice's), w:val="0" read
+# back as "false" (toc), a w:cnfStyle written as attributes where the raw
+# one keeps its w:val bit string (D6, word/manual minutes report), an empty
+# m:ctrlPr and an m:begChr left out (word/paper). The comparison reads an
+# empty w:pPr or w:rPr and blank text between elements as absent
+# (comparison/source_scopes.rs canonical_owner_tokens).
+
+[[known]]
+input = "google/contract.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/cv.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google-docs/comments.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google-docs/office-comment.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google-docs/reply.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google-docs/review.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google-docs/toc.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/form.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/letter.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/manual.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/minutes.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/newsletter.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/paper.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "google/report.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "libreoffice/newsletter.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "word-google/record.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "word/manual.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "word/minutes.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "word/paper.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "word/report.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"
+
+[[known]]
+input = "word/toc.docx"
+writing = "other-prefixes"
+operation = "edit xml"
+issue = 952
+message = "word/document.xml reads otherwise, line"

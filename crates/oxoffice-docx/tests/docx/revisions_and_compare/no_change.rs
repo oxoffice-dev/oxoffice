@@ -119,6 +119,42 @@ fn a_held_paragraph_whose_dropped_value_changed_keeps_the_refusal() {
 }
 
 #[test]
+fn a_held_paragraph_written_with_other_indentation_compares_unchanged() {
+    // Blank text between elements is indentation, and an empty `w:rPr` is
+    // no run properties: a save writes neither.
+    let body = |gap: &str, empty: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Term.</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r>{1}<w:t xml:space="preserve">Kept </w:t></w:r>{0}"#,
+                r#"<w:ins w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:t>clause.</w:t></w:r></w:ins></w:p>"#,
+            ),
+            gap, empty
+        ))
+    };
+    let mut original = body("\n    ", "<w:rPr/>");
+    original.compare(&body("", ""), AUTHOR, DATE).unwrap();
+}
+
+#[test]
+fn a_held_paragraph_with_indentation_and_a_value_written_another_way_compares_unchanged() {
+    // Both differences at once: the save drops the indentation between the
+    // elements and writes `w:val="0"` as `false`; the residual is the same.
+    let body = |gap: &str, off: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Term.</w:t></w:r></w:p>"#,
+                r#"<w:p>{0}<w:r><w:rPr><w:rtl w:val="{1}"/></w:rPr><w:t xml:space="preserve">Kept </w:t></w:r>{0}"#,
+                r#"<w:ins w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:t>clause.</w:t></w:r></w:ins>{0}</w:p>"#,
+            ),
+            gap, off
+        ))
+    };
+    let mut original = body("\n    ", "0");
+    original.compare(&body("", "false"), AUTHOR, DATE).unwrap();
+}
+
+#[test]
 fn a_held_paragraph_whose_blank_math_text_changed_keeps_the_refusal() {
     // Blank text is content in a math run: the held paragraph changed, and
     // the comparison may not replace it.
@@ -302,4 +338,51 @@ fn a_comparison_tracks_a_break_that_only_changes_where_its_text_restarts() {
     let doc = redline(body(cleared), &body(cleared));
     let xml = doc.part_xml("word/document.xml").unwrap();
     assert!(!xml.contains("<w:ins") && !xml.contains("<w:del"), "{xml}");
+}
+
+#[test]
+fn a_changed_section_keeps_one_kept_child_under_any_prefix() {
+    // `w:formProt` is kept as written: the redline holds it once in the
+    // section and once in its `w:sectPrChange`, whatever the prefix.
+    let body = |margin: u32| {
+        crate::support::docx_with_body(&format!(
+            concat!(
+                r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>"#,
+                r#"<w:pgMar w:top="{0}" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+                r#"<w:formProt w:val="false"/></w:sectPr></w:pPr><w:r><w:t>Body</w:t></w:r></w:p>"#,
+            ),
+            margin
+        ))
+    };
+    let edited = Document::from_bytes(&body(1000)).unwrap();
+    let prefixed =
+        oxoffice_xml_test::rewrite_package(&body(1440), oxoffice_xml_test::Writing::OtherPrefixes)
+            .unwrap()
+            .0;
+    for (name, bytes) in [("w", body(1440)), ("other prefixes", prefixed)] {
+        let mut original = Document::from_bytes(&bytes).unwrap();
+        original.compare(&edited, AUTHOR, DATE).unwrap();
+        let saved = original.to_bytes().unwrap();
+        let part = crate::support::package_parts(&saved)["word/document.xml"].clone();
+        let xml = String::from_utf8(part).unwrap();
+        assert_eq!(xml.matches(":formProt").count(), 2, "{name}: {xml}");
+    }
+}
+
+#[test]
+fn a_held_revision_written_with_other_markup_spacing_compares_unchanged() {
+    // Space inside the end tags of a tracked deletion is how it is written,
+    // not what it holds; the paragraph's `w:val="0"` is also read as `false`.
+    let body = |end: &str, off: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Term.</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:rPr><w:rtl w:val="{1}"/></w:rPr><w:t xml:space="preserve">Kept </w:t></w:r>"#,
+                r#"<w:del w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:delText>four</w:delText{0}></w:r{0}></w:del{0}></w:p>"#,
+            ),
+            end, off
+        ))
+    };
+    let mut original = body("\n  ", "0");
+    original.compare(&body("", "false"), AUTHOR, DATE).unwrap();
 }

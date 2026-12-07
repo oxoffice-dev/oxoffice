@@ -836,6 +836,7 @@ pub(super) fn guard_story_owners(
             source,
             &prefix,
             marker.ok_or_else(|| Error::Other("missing guard textbox marker".into()))?,
+            &[],
         )?
         .0;
         coordinates = guard_mask_coordinates(
@@ -937,7 +938,7 @@ pub(super) fn normalized_story_part(
         let prefix = root_prefix(source, kind.root_local())?;
         let marker = text_box_marker
             .ok_or_else(|| Error::Other("missing shared comparison text-box marker".to_owned()))?;
-        masked = mask_text_box_subtrees(source, &prefix, marker)?.0;
+        masked = mask_text_box_subtrees(source, &prefix, marker, &[])?.0;
         &masked
     } else {
         std::str::from_utf8(xml).map_err(utf8_error)?

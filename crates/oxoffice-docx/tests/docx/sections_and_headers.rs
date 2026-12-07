@@ -336,6 +336,8 @@ fn columns_survive_a_save() {
     let equal = doc.section(0).unwrap();
     assert_eq!(equal.columns(), Some((2, twips(720))));
     assert_eq!(equal.column_separator(), Some(true));
+    // Columns written without a rule read as no rule, not as unknown.
+    assert_eq!(doc.section(1).unwrap().column_separator(), Some(false));
     assert_eq!(equal.column_widths(), None);
 
     let unequal = doc.section(1).unwrap();
@@ -1086,4 +1088,33 @@ fn first_page_header(doc: &Document, section: usize) -> Option<String> {
 /// The text of the default header a section shows.
 fn header(doc: &Document, section: usize) -> Option<String> {
     shown_text(doc, section, HeaderFooterKind::Header, HdrFtrType::Default)
+}
+
+/// A section's `w:cols` is written with the attributes it was read with: an
+/// absent `w:num` or `w:space` is not made up.
+#[test]
+fn columns_keep_absent_attributes_absent() {
+    let rows = [
+        ("<w:cols/>", "<w:cols/>"),
+        (r#"<w:cols w:space="720"/>"#, r#"<w:cols w:space="720"/>"#),
+        (r#"<w:cols w:num="2"/>"#, r#"<w:cols w:num="2"/>"#),
+        (
+            r#"<w:cols w:num="2" w:space="360"/>"#,
+            r#"<w:cols w:num="2" w:space="360"/>"#,
+        ),
+    ];
+    for (input, expected) in rows {
+        let body = format!(
+            r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>{input}</w:sectPr></w:pPr><w:r><w:t>Body</w:t></w:r></w:p>"#
+        );
+        let mut doc = crate::support::doc_with_body(&body);
+        let location = doc.story_paragraphs().unwrap()[0].location.clone();
+        doc.try_replace_text_at(&location, "Body", "Edited", None)
+            .unwrap()
+            .unwrap();
+        let xml = String::from_utf8(main_part(&doc.to_bytes().unwrap())).unwrap();
+        let start = xml.find("<w:cols").expect("the saved part keeps w:cols");
+        let tag = &xml[start..start + xml[start..].find("/>").unwrap() + 2];
+        assert_eq!(tag, expected, "{input}");
+    }
 }

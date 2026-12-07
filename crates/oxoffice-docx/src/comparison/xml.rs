@@ -63,7 +63,14 @@ pub(super) fn insert_first_child(xml: &str, child: &str) -> Result<String> {
 /// Expanded Word names in a serialized owner. The writer supplies canonical
 /// `w` names, while preserved children can shadow that binding or use aliases.
 pub(super) fn word_element_starts(xml: &str) -> Result<HashSet<usize>> {
-    let opening = format!(r#"<scope xmlns:w="{W_NS}">"#);
+    word_element_starts_in(xml, "")
+}
+
+/// [`word_element_starts`] for `xml` that is read under the declarations
+/// `scope` holds (` xmlns:ox="..."`), as a fragment cut out of a source whose
+/// root declares its prefixes.
+pub(super) fn word_element_starts_in(xml: &str, scope: &str) -> Result<HashSet<usize>> {
+    let opening = format!(r#"<scope xmlns:w="{W_NS}"{scope}>"#);
     let scoped = format!("{opening}{xml}</scope>");
     let mut reader = NsReader::from_reader(scoped.as_bytes());
     let mut starts = HashSet::new();
@@ -790,6 +797,36 @@ pub(super) fn word_ids(xml: &[u8]) -> Result<HashSet<i32>> {
 
 pub(super) fn utf8_error(error: impl std::fmt::Display) -> Error {
     Error::Other(format!("comparison XML is not UTF-8: {error}"))
+}
+
+/// The namespace declarations the root element of `xml` makes, as attributes.
+pub(super) fn root_declarations(xml: &str) -> Result<String> {
+    let mut reader = oxoffice_core::xml_reader::Reader::from_str(xml);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|error| Error::Other(format!("comparison XML scan failed: {error}")))?
+        {
+            Event::Start(root) | Event::Empty(root) => {
+                let mut declarations = String::new();
+                for attribute in root.attributes().flatten() {
+                    let key = attribute.key.as_ref();
+                    if key == b"xmlns" || key.starts_with(b"xmlns:") {
+                        let value = oxoffice_core::xml::attribute_text(&attribute)
+                            .map_err(|error| Error::Other(error.to_string()))?;
+                        declarations.push_str(&format!(
+                            r#" {}="{}""#,
+                            String::from_utf8_lossy(key),
+                            value.replace('&', "&amp;").replace('"', "&quot;")
+                        ));
+                    }
+                }
+                return Ok(declarations);
+            }
+            Event::Eof => return Ok(String::new()),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

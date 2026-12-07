@@ -119,11 +119,11 @@ pub(super) fn without_property_children(xml: &str, locals: &[&str]) -> Result<St
     Ok(output)
 }
 
-fn property_children(xml: &str, retained: &[&str]) -> Result<PropertyChildren> {
+fn property_children(xml: &str, retained: &[&str], scope: &str) -> Result<PropertyChildren> {
     if xml.is_empty() {
         return Ok(Vec::new());
     }
-    let word = word_element_starts(xml)?;
+    let word = word_element_starts_in(xml, scope)?;
     let mut counts = HashMap::<String, usize>::new();
     let mut output = Vec::new();
     for span in direct_element_spans(xml)? {
@@ -156,14 +156,17 @@ pub(super) fn patch_property_source(
     if before == after {
         return Ok(source.to_owned());
     }
-    let source_children = property_children(source, &[])?;
+    let source_children = property_children(source, &[], "")?;
     let retained = source_children
         .iter()
         .filter(|(key, _)| key.0 == "#opaque")
         .map(|(_, span)| &source[span.clone()])
         .collect::<Vec<_>>();
-    let before_children = property_children(before, &retained)?;
-    let after_children = property_children(after, &retained)?;
+    // `before` and `after` are written by the model, whose raw children keep
+    // the source's prefixes: read them under the prefixes the source declares.
+    let scope = root_declarations(source)?;
+    let before_children = property_children(before, &retained, &scope)?;
+    let after_children = property_children(after, &retained, &scope)?;
     let mut output = source.to_owned();
     let mut replacements = Vec::new();
     for (key, span) in &source_children {
@@ -203,7 +206,7 @@ pub(super) fn patch_property_source(
             continue;
         }
         let child = source_child(after, span.clone())?;
-        let existing = property_children(&output, &retained)?;
+        let existing = property_children(&output, &retained, "")?;
         let next = after_children[index + 1..]
             .iter()
             .find_map(|(candidate, _)| {

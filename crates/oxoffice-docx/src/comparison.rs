@@ -92,7 +92,7 @@ use move_pairs::{crossing_reply_additions, pair_moves, share_trailing_move};
 use namespaces::{
     actual_root_bindings, bound_word_prefix, declared_prefixes, drawing_signature,
     element_inner_range_any_prefix, foreign_word_binding, required_external_bindings, root_prefix,
-    scan_root_start,
+    scan_root_start, scopes_at,
 };
 pub(crate) use postconditions::reopen_staged;
 use postconditions::{
@@ -175,8 +175,9 @@ use xml::{
     insert_first_child, main_body_source, modeled_paragraph_run_spans, paragraph_close_start,
     paragraph_owned_run_xml, paragraph_run_spans, paragraph_xml, property_xml, replace_body_inner,
     replace_direct_word_elements, replace_element_inner, replace_owner_inner,
-    replace_paragraph_run_elements, replace_ranges, row_xml, run_xml, section_property_xml,
-    table_xml, utf8_error, with_mark_revision, word_element_starts, word_ids,
+    replace_paragraph_run_elements, replace_ranges, root_declarations, row_xml, run_xml,
+    section_property_xml, table_xml, utf8_error, with_mark_revision, word_element_starts,
+    word_element_starts_in, word_ids,
 };
 
 mod attributed_runs;
@@ -1004,6 +1005,7 @@ impl Document {
                 extract_body_inner(original_xml)?,
                 extract_body_inner(edited_xml)?,
                 [&main_prefixes[0], &main_prefixes[1]],
+                [&original_bindings, &edited_bindings],
             )?
         {
             // Box by box, whatever the formatting policy: an edit inside a box

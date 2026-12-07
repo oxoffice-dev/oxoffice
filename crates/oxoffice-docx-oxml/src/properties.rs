@@ -1019,6 +1019,13 @@ pub fn protected_source_residual(
                             Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
                         );
                     let raw = source[before..reader.buffer_position() as usize].to_vec();
+                    // Blank text between the elements of a modeled container
+                    // is indentation, which a writer adds or drops.
+                    let modeled = modeled
+                        || nodes[index].known
+                            && !nodes[index].text
+                            && matches!(&event, Event::Text(_))
+                            && raw.iter().all(u8::is_ascii_whitespace);
                     nodes[index]
                         .items
                         .push(ResidualItem::Event { raw, modeled });
@@ -1232,6 +1239,80 @@ fn residual_default_container(index: usize, nodes: &[ResidualNode]) -> bool {
         && node.items.iter().all(|item| matches!(item, ResidualItem::Node(child) if residual_default_container(*child, nodes)))
 }
 
+/// `xml` as markup with its lexical freedom taken out: no space in a start
+/// or end tag around its name and attributes, and no blank text between
+/// elements, where it is indentation. Blank text inside `t`, `delText`,
+/// `instrText`, `delInstrText` or under `xml:space="preserve"` is content and
+/// stays. Source that does not scan is returned as it is.
+fn canonical_markup(xml: &[u8]) -> Vec<u8> {
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    // A node's content is read without its opening tag.
+    reader.config_mut().check_end_names = false;
+    let mut output = Vec::with_capacity(xml.len());
+    let mut keeps_blank: Vec<bool> = Vec::new();
+    let tag = |output: &mut Vec<u8>, element: &BytesStart<'_>, empty: bool| {
+        output.push(b'<');
+        output.extend_from_slice(element.name().as_ref());
+        for attribute in element.attributes().flatten() {
+            output.push(b' ');
+            output.extend_from_slice(attribute.key.as_ref());
+            output.extend_from_slice(b"=\"");
+            if let Ok(value) = oxoffice_core::xml::attribute_text(&attribute) {
+                output.extend_from_slice(value.as_bytes());
+            }
+            output.push(b'"');
+        }
+        if empty {
+            output.push(b'/');
+        }
+        output.push(b'>');
+    };
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element)) => {
+                let preserve = element.attributes().flatten().any(|attribute| {
+                    attribute.key.as_ref() == b"xml:space"
+                        && oxoffice_core::xml::attribute_text(&attribute)
+                            .is_ok_and(|value| value == "preserve")
+                });
+                let text = matches!(
+                    element.local_name().as_ref(),
+                    b"t" | b"delText" | b"instrText" | b"delInstrText"
+                );
+                keeps_blank.push(preserve || text);
+                tag(&mut output, &element, false);
+            }
+            Ok(Event::Empty(element)) => tag(&mut output, &element, true),
+            Ok(Event::End(element)) => {
+                keeps_blank.pop();
+                output.extend_from_slice(b"</");
+                output.extend_from_slice(element.name().as_ref());
+                output.push(b'>');
+            }
+            Ok(Event::Text(text)) => {
+                let blank = text.iter().all(u8::is_ascii_whitespace);
+                if !blank || keeps_blank.last().copied().unwrap_or(true) {
+                    output.extend_from_slice(&text);
+                }
+            }
+            Ok(Event::GeneralRef(reference)) => {
+                output.push(b'&');
+                output.extend_from_slice(&reference);
+                output.push(b';');
+            }
+            Ok(Event::CData(data)) => {
+                output.extend_from_slice(b"<![CDATA[");
+                output.extend_from_slice(&data);
+                output.extend_from_slice(b"]]>");
+            }
+            Ok(Event::Eof) => return output,
+            Ok(_) => {}
+            Err(_) => return xml.to_vec(),
+        }
+    }
+}
+
 fn residual_emit_children(
     index: usize,
     nodes: &[ResidualNode],
@@ -1260,7 +1341,7 @@ fn residual_emit_children(
                     {
                         output.push(format!(
                             "revision:{child_path:?}:after:{previous}:{:?}:{:?}",
-                            &source[node.range.clone()],
+                            canonical_markup(&source[node.range.clone()]),
                             node.scope
                         ));
                     } else if let Some(equation) = residual_equation(node, source) {
@@ -1283,7 +1364,7 @@ fn residual_emit_children(
                             node.attributes,
                             node.scope,
                             node.opening_end == node.range.end,
-                            &source[node.opening_end..node.range.end]
+                            canonical_markup(&source[node.opening_end..node.range.end])
                         ));
                     }
                 } else {

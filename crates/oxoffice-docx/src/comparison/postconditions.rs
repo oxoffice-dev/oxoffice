@@ -269,7 +269,7 @@ pub(super) fn normalized_package(
     let mut coordinates = Vec::new();
     let source = if story_ignored(options, ComparisonStoryKind::TextBox) {
         let prefix = root_prefix(source, "document")?;
-        let (masked, _) = mask_text_box_subtrees(source, &prefix, &text_box_markers.main)?;
+        let (masked, _) = mask_text_box_subtrees(source, &prefix, &text_box_markers.main, &[])?;
         main_source = masked;
         coordinates = guard_mask_coordinates(
             original_source,

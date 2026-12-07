@@ -69,21 +69,26 @@ fn contains_private_text_box_marker(xml: &str, word_prefix: &str, local: &str) -
 /// `xml` with each host of a text box (the run child holding it) written as
 /// a private marker naming its frame: the host without the content of its
 /// boxes. Two markers are alike when their hosts differ only inside their
-/// boxes. Also the hosts, in order.
+/// boxes. Also the hosts, in order. `xml` is read in the scope `inherited`
+/// binds (see [`scopes_at`]).
 pub(super) fn mask_text_box_subtrees(
     xml: &str,
     word_prefix: &str,
     marker_local: &str,
+    inherited: &[(String, String)],
 ) -> Result<(String, Vec<String>)> {
     let boxes = text_box_spans(xml, word_prefix)?;
     let spans = text_box_host_spans(xml, &boxes)?;
+    let starts = spans.iter().map(|span| span.start).collect::<Vec<_>>();
+    let scopes = scopes_at(xml, inherited, &starts)?;
     let preserved = spans
         .iter()
         .map(|span| xml[span.clone()].to_owned())
         .collect::<Vec<_>>();
     let mut masked = xml.to_owned();
     for (span, host) in spans.into_iter().zip(&preserved).rev() {
-        let frame = box_frame(host, &text_box_spans(host, word_prefix)?)?;
+        let scope = scopes.get(&span.start).map_or(&[][..], Vec::as_slice);
+        let frame = box_frame(host, &text_box_spans(host, word_prefix)?, scope)?;
         let frame = Sha256::digest(frame.as_bytes())
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -259,11 +264,13 @@ pub(super) fn text_box_host_spans(xml: &str, boxes: &[Range<usize>]) -> Result<V
 /// The runs holding the `boxes` of `xml` (outermost ones, see
 /// [`text_box_spans`]), each without the content of its boxes and its
 /// drawing ids (see [`box_frame`]): alike in two versions when the boxes
-/// changed only inside.
+/// changed only inside. `xml` is read in the scope `inherited` binds (see
+/// [`scopes_at`]).
 pub(super) fn text_box_run_skeletons(
     xml: &str,
     boxes: &[Range<usize>],
     word_prefix: &str,
+    inherited: &[(String, String)],
 ) -> Result<Vec<String>> {
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for text_box in boxes {
@@ -272,23 +279,99 @@ pub(super) fn text_box_run_skeletons(
             runs.push(run);
         }
     }
+    let starts = runs.iter().map(|run| run.0).collect::<Vec<_>>();
+    let scopes = scopes_at(xml, inherited, &starts)?;
     runs.into_iter()
         .map(|(start, end)| {
-            let run = &xml[start..end];
-            box_frame(run, &text_box_spans(run, word_prefix)?)
+            let mut run = xml[start..end].to_owned();
+            let scope = scopes.get(&start).map_or(&[][..], Vec::as_slice);
+            let properties = match run_properties_said(&run, scope)? {
+                Some((span, said)) => {
+                    run.replace_range(span, "");
+                    said
+                }
+                // As an empty `w:rPr` reads.
+                None => "None None None".to_owned(),
+            };
+            let frame = box_frame(&run, &text_box_spans(&run, word_prefix)?, scope)?;
+            Ok(format!("{properties}\n{frame}"))
         })
         .collect()
 }
 
+/// The properties of `run`, read in `scope`, as the model reads them, and
+/// where `run` writes them: an empty `w:rPr` and none, or `w:b w:val="1"`
+/// and `w:b`, say the same, as an in-place edit may write a host again; a
+/// tracked change of them is part of what they say. Properties the model
+/// cannot read are compared as written.
+fn run_properties_said(
+    run: &str,
+    scope: &[(String, String)],
+) -> Result<Option<(Range<usize>, String)>> {
+    let local = |child: &str| {
+        child[1..]
+            .split([' ', '\t', '\r', '\n', '>', '/'])
+            .next()
+            .is_some_and(|name| name.rsplit(':').next() == Some("rPr"))
+    };
+    let Some(span) = direct_element_spans(run)?
+        .into_iter()
+        .find(|child| local(&run[child.clone()]))
+    else {
+        return Ok(None);
+    };
+    let name = oxoffice_core::xml_element::element_span(run)
+        .map_err(|error| Error::Other(error.to_string()))?
+        .name;
+    let bindings = scope
+        .iter()
+        .map(|(prefix, uri)| match prefix.as_str() {
+            "" => ("xmlns".to_owned(), uri.clone()),
+            prefix => (format!("xmlns:{prefix}"), uri.clone()),
+        })
+        .collect::<Vec<_>>();
+    let properties = &run[span.clone()];
+    let modeled = source_fragment(&format!("<{name}>{properties}</{name}>"), &bindings)
+        .ok()
+        .and_then(|xml| CT_R::from_xml_fragment_checked(xml.as_bytes()).ok())
+        .map(|parsed| {
+            // What the model reads, plus what it keeps without reading (as
+            // `unmodeled_run_properties_differ` compares it): an empty w:rPr
+            // reads as none, an unread child still counts.
+            let properties = parsed.properties.as_ref();
+            let change = properties.and_then(|properties| properties.change.as_ref());
+            let kept = properties
+                .map(|properties| {
+                    (
+                        &properties.revision_xml,
+                        &properties.revision_markers,
+                        &properties.language_extra_attributes,
+                    )
+                })
+                .filter(|(xml, markers, language)| {
+                    !(xml.is_empty() && markers.is_empty() && language.is_empty())
+                });
+            format!("{:?} {change:?} {kept:?}", modeled_run_properties(&parsed))
+        });
+    let said = match modeled {
+        Some(said) => said,
+        None => oxoffice_core::xml_element::canonical_fragment_in(properties, scope)
+            .unwrap_or_else(|_| properties.to_owned()),
+    };
+    Ok(Some((span, said)))
+}
+
 /// `host` without the content of its `boxes` and without its drawing ids, in
-/// a canonical writing: what a box's frame says. A drawing id is no part of
-/// it: a box replaced whole keeps its id on both sides, and the redline
+/// a canonical writing: what a box's frame says, its names read by namespace
+/// in `scope` (the bindings in scope at `host`), so that a host declaring
+/// again what its part declares is no other frame. A drawing id is no part
+/// of it: a box replaced whole keeps its id on both sides, and the redline
 /// renumbers one of them.
-fn box_frame(host: &str, boxes: &[Range<usize>]) -> Result<String> {
+fn box_frame(host: &str, boxes: &[Range<usize>], scope: &[(String, String)]) -> Result<String> {
     let skeleton = story_skeleton(host, boxes);
     let skeleton =
         String::from_utf8(without_drawing_ids(skeleton.as_bytes())).map_err(utf8_error)?;
-    Ok(oxoffice_core::xml_element::canonical_fragment(&skeleton).unwrap_or(skeleton))
+    Ok(oxoffice_core::xml_element::canonical_fragment_in(&skeleton, scope).unwrap_or(skeleton))
 }
 
 pub(super) fn replace_text_boxes_in_hosts(
@@ -408,19 +491,21 @@ pub(super) fn word_ids_with_options(
 /// the same hosts, one at least holding other content. Such a story is
 /// compared box by box, so that an edit is tracked inside its box, in each
 /// copy an alternate content holds, rather than the box replaced whole. Each
-/// input is read under its own WordprocessingML prefix (`word_prefixes`).
+/// input is read under its own WordprocessingML prefix (`word_prefixes`), in
+/// the scope its part binds (`bindings`).
 pub(super) fn text_boxes_changed_inside(
     original: &str,
     edited: &str,
     word_prefixes: [&str; 2],
+    bindings: [&[(String, String)]; 2],
 ) -> Result<bool> {
     let [original_prefix, edited_prefix] = word_prefixes;
     let left = text_box_spans(original, original_prefix)?;
     let right = text_box_spans(edited, edited_prefix)?;
     if left.is_empty()
         || left.len() != right.len()
-        || text_box_run_skeletons(original, &left, original_prefix)?
-            != text_box_run_skeletons(edited, &right, edited_prefix)?
+        || text_box_run_skeletons(original, &left, original_prefix, bindings[0])?
+            != text_box_run_skeletons(edited, &right, edited_prefix, bindings[1])?
     {
         return Ok(false);
     }
@@ -1119,7 +1204,8 @@ fn project_paired_textboxes(
             .4
             .iter()
             .map(|text_box: &(Range<usize>, _, _, _)| text_box.0.clone());
-        box_frame(&host.3, &boxes.collect::<Vec<_>>())
+        // `closed` declares every binding it reads.
+        box_frame(&host.3, &boxes.collect::<Vec<_>>(), &[])
     };
     if hosts[0].len() != hosts[1].len() {
         return Ok(false);

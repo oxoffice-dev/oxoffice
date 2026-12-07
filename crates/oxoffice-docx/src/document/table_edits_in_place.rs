@@ -690,7 +690,7 @@ impl Document {
         };
         #[cfg(debug_assertions)]
         self.assert_block_route_matches_staged(before, &result, true, Clone::clone, |staged| {
-            staged.try_replace_text_in_cell(
+            staged.try_replace_text_in_cell_staged(
                 (table, cell.0, cell.1),
                 None,
                 placeholder,
