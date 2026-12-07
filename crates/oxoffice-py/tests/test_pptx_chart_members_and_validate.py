@@ -67,18 +67,19 @@ def test_a_chart_reads_back_as_the_member_it_was_added_as(name):
     assert ('<a:ln w="47625"><a:noFill/></a:ln>' in xml) == (name == "XY_SCATTER")
 
 
-def test_word_charts_follow_the_same_members():
+@pytest.mark.parametrize("name", sorted(PYTHON_PPTX_VALUES))
+def test_word_charts_follow_the_same_members(name):
+    member = getattr(oxdocx.XL_CHART_TYPE, name)
     doc = oxdocx.Document()
-    for member in (oxdocx.XL_CHART_TYPE.LINE, oxdocx.XL_CHART_TYPE.LINE_MARKERS, oxdocx.XL_CHART_TYPE.XY_SCATTER,
-                   oxdocx.XL_CHART_TYPE.XY_SCATTER_LINES):
-        data = oxdocx.XyChartData() if member >= 70 or member < 0 else oxdocx.CategoryChartData()
-        if isinstance(data, oxdocx.XyChartData):
-            data.add_series("S").add_data_point(1, 2)
-        else:
-            data.categories = ["a", "b"]
-            data.add_series("S", (1.0, 2.0))
-        doc.add_chart(member, data, 3_000_000, 2_000_000)
-    assert [chart.chart_type for chart in doc.charts] == [4, 65, -4169, 74]
+    if name.startswith("XY"):
+        data = oxdocx.XyChartData()
+        data.add_series("S").add_data_point(1, 2)
+    else:
+        data = oxdocx.CategoryChartData()
+        data.categories = ["a", "b"]
+        data.add_series("S", (1.0, 2.0))
+    doc.add_chart(member, data, 3_000_000, 2_000_000)
+    assert [chart.chart_type for chart in doc.charts] == [PYTHON_PPTX_VALUES[name]]
 
 
 def save_bytes(prs):
@@ -140,3 +141,17 @@ def test_text_to_fit_shape_writes_the_font_scale_of_that_frame_only():
     assert xml.count("fontScale=") == 1
     scale = int(xml.split('fontScale="')[1].split('"')[0])
     assert 25_000 <= scale < 100_000
+
+
+def test_replace_data_on_an_xy_chart_takes_whole_number_x_values():
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    first = XyChartData()
+    first.add_series("S").add_data_point(1.5, 2)
+    chart = slide.shapes.add_chart(XL_CHART_TYPE.XY_SCATTER_LINES, 0, 0, 4_000_000, 3_000_000, first).chart
+    again = XyChartData()
+    series = again.add_series("S")
+    for x, y in ((1, 2), (2, 4), (3, 3)):
+        series.add_data_point(x, y)
+    chart.replace_data(again)
+    assert [float(x) for x in chart.categories] == [1.0, 2.0, 3.0]

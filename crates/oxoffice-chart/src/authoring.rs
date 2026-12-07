@@ -366,8 +366,9 @@ pub fn read_chart_type(chart_xml: &[u8]) -> Result<Option<i64>> {
     if plots.next().is_some() {
         return Ok(None);
     }
-    // Index physical children once. Each direct child is visited at most twice
-    // for series metadata and twice for plot scalars, independently of series count.
+    // Index physical children once. Each direct child is visited at most three
+    // times for series metadata (marker, spPr, explosion) and twice for plot
+    // scalars, independently of series count.
     let mut children = vec![Vec::new(); nodes.len()];
     for (index, node) in nodes.iter().enumerate() {
         if let Some(parent) = node.parent {
@@ -491,7 +492,9 @@ pub fn read_chart_type(chart_xml: &[u8]) -> Result<Option<i64>> {
                 ScatterStyle::LineMarker => Some(74),
                 ScatterStyle::SmoothMarker if marker_none => Some(73),
                 ScatterStyle::SmoothMarker => Some(72),
-                _ => None,
+                // The other styles (marker, line, none, smooth) are markers
+                // only, as python-pptx reads them.
+                _ => Some(-4169),
             }
         }
         b"radarChart" => {
@@ -1206,7 +1209,24 @@ pub fn replace_chart_data(
         updated_chart.splice(start..end, bytes);
     }
     let (_, projected) = read_chart_data(&updated_chart)?;
-    if projected.categories != data.categories || projected.series != data.series {
+    // X values are numbers: 1.0 and 1 name the same point.
+    let same_categories = if kind.is_scatter() {
+        projected.categories.len() == data.categories.len()
+            && projected
+                .categories
+                .iter()
+                .zip(&data.categories)
+                .all(|(read, given)| {
+                    read == given
+                        || matches!(
+                            (read.parse::<f64>(), given.parse::<f64>()),
+                            (Ok(read), Ok(given)) if read == given
+                        )
+                })
+    } else {
+        projected.categories == data.categories
+    };
+    if !same_categories || projected.series != data.series {
         return Err(invalid_authoring_value(
             "replacement chart cache projection disagrees with requested data",
         ));
@@ -1620,4 +1640,107 @@ pub fn set_chart_legend(
         return Err(invalid_authoring_value("legend edit projection mismatch"));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERY_KIND: [ChartKind; 16] = [
+        ChartKind::Bar,
+        ChartKind::Line,
+        ChartKind::LineMarkers,
+        ChartKind::LineStacked,
+        ChartKind::LineMarkersStacked,
+        ChartKind::LineStacked100,
+        ChartKind::LineMarkersStacked100,
+        ChartKind::Pie,
+        ChartKind::Doughnut,
+        ChartKind::Area,
+        ChartKind::Scatter,
+        ChartKind::ScatterLines,
+        ChartKind::ScatterLinesNoMarkers,
+        ChartKind::ScatterSmooth,
+        ChartKind::ScatterSmoothNoMarkers,
+        ChartKind::Radar,
+    ];
+
+    fn data() -> ChartData {
+        ChartData {
+            categories: vec!["1".into(), "2".into(), "3".into()],
+            series: vec![("S".into(), vec![1.0, 3.0, 2.0])],
+            ..ChartData::default()
+        }
+    }
+
+    #[test]
+    fn every_kind_has_its_python_pptx_value_and_is_found_by_it() {
+        let python_pptx = [
+            (ChartKind::Line, 4),
+            (ChartKind::LineMarkers, 65),
+            (ChartKind::LineStacked, 63),
+            (ChartKind::LineMarkersStacked, 66),
+            (ChartKind::LineStacked100, 64),
+            (ChartKind::LineMarkersStacked100, 67),
+            (ChartKind::Scatter, -4169),
+            (ChartKind::ScatterLines, 74),
+            (ChartKind::ScatterLinesNoMarkers, 75),
+            (ChartKind::ScatterSmooth, 72),
+            (ChartKind::ScatterSmoothNoMarkers, 73),
+        ];
+        for (kind, value) in python_pptx {
+            assert_eq!(kind.xl_value(), value, "{kind:?}");
+        }
+        for kind in EVERY_KIND {
+            assert_eq!(ChartKind::from_xl_value(kind.xl_value()), Some(kind));
+            let (xml, _) = authored_chart_parts(kind, &data(), "rId1").unwrap();
+            assert_eq!(read_chart_type(&xml).unwrap(), Some(kind.xl_value()));
+            assert_eq!(read_chart_data(&xml).unwrap().0, kind, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn replacing_the_data_of_a_scatter_takes_whole_number_x_values() {
+        let first = ChartData {
+            categories: vec!["1.5".into(), "2.5".into()],
+            series: vec![("S".into(), vec![2.0, 4.0])],
+            ..ChartData::default()
+        };
+        for x in [["1", "2", "3"], ["1.0", "2.0", "3.0"]] {
+            let (xml, workbook) =
+                authored_chart_parts(ChartKind::ScatterLines, &first, "rId1").unwrap();
+            let again = ChartData {
+                categories: x.iter().map(|x| (*x).to_owned()).collect(),
+                ..data()
+            };
+            let (xml, _) = replace_chart_data(&xml, &workbook, &again)
+                .unwrap_or_else(|error| panic!("{x:?}: {error}"));
+            let (kind, read) = read_chart_data(&xml).unwrap();
+            assert_eq!(kind, ChartKind::ScatterLines);
+            assert_eq!(read.series, again.series, "{x:?}");
+        }
+    }
+
+    #[test]
+    fn a_scatter_style_other_than_line_or_smooth_marker_reads_as_markers_only() {
+        let (xml, _) = authored_chart_parts(ChartKind::ScatterLines, &data(), "rId1").unwrap();
+        let xml = String::from_utf8(xml).unwrap();
+        for style in ["marker", "line", "none", "smooth"] {
+            let styled = xml.replace(
+                r#"<c:scatterStyle val="lineMarker"/>"#,
+                &format!(r#"<c:scatterStyle val="{style}"/>"#),
+            );
+            assert_ne!(styled, xml);
+            assert_eq!(
+                read_chart_type(styled.as_bytes()).unwrap(),
+                Some(-4169),
+                "{style}"
+            );
+            assert_eq!(
+                read_chart_data(styled.as_bytes()).unwrap().0,
+                ChartKind::Scatter,
+                "{style}"
+            );
+        }
+    }
 }
