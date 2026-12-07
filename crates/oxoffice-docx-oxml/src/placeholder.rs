@@ -1208,6 +1208,10 @@ pub enum SkipCause {
     /// result is the field's own, which Word may compute again (a locked
     /// field or a form field's text is kept as it is).
     FieldResult,
+    /// A deleted paragraph mark, which the accepted view joins over, with a
+    /// field, a link, a content control, a tracked change or other content
+    /// the replacement cannot move between the match and the mark.
+    DeletedParagraphMark,
 }
 
 /// A match a replacement skipped because it cannot edit it, see
@@ -1245,6 +1249,9 @@ impl SkippedMatch {
                 "runs across the edge of a smart tag or custom XML element"
             }
             SkipCause::FieldResult => "is the result of a field",
+            SkipCause::DeletedParagraphMark => {
+                "runs across a deleted paragraph mark next to a field, a link, a content control or a tracked change"
+            }
         }
     }
 }
@@ -1289,6 +1296,22 @@ pub fn collect_straddling_matches<T>(replace: impl FnOnce() -> T) -> (T, Vec<Ski
         .unwrap_or_default();
     drop(restore);
     (result, found)
+}
+
+/// Record `matched`, a match in `paragraph` that a replacement skips because
+/// of `cause`, when a caller collects such matches (see
+/// [`collect_straddling_matches`]).
+#[doc(hidden)]
+pub fn note_skipped_match(matched: &str, paragraph: &str, cause: SkipCause) {
+    STRADDLES.with(|cell| {
+        if let Some(found) = cell.borrow_mut().as_mut() {
+            found.push(SkippedMatch {
+                matched: matched.to_owned(),
+                paragraph: paragraph.to_owned(),
+                cause,
+            });
+        }
+    });
 }
 
 /// Record a match that the replacement skips, when a caller collects them:

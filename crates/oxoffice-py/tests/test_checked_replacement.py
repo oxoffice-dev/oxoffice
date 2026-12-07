@@ -136,3 +136,25 @@ def test_try_replace_text_refuses_a_match_across_an_edge_and_changes_nothing(pro
         doc.try_replace_text("ACME", "Globex")
     assert not isinstance(refused.value, oxdocx.UnreachedTextError)
     assert doc.to_bytes() == before
+
+
+# "Hello world again" twice, as the accepted view reads it: "rld again" past a deleted paragraph mark, which the
+# accepted view joins over, then "rld" in a link there, which a replacement cannot move into the first paragraph.
+DELETED_MARK = '<w:p><w:pPr><w:rPr><w:del w:id="{}" w:author="a" w:date="2026-01-01T00:00:00Z"/></w:rPr></w:pPr>'
+JOINED = (
+    DELETED_MARK.format(903) + '<w:r><w:t>Hello wo</w:t></w:r></w:p><w:p><w:r><w:t>rld again</w:t></w:r></w:p>'
+    + DELETED_MARK.format(904) + '<w:r><w:t>Hello wo</w:t></w:r></w:p><w:p><w:hyperlink w:anchor="x">'
+    '<w:r><w:t>rld</w:t></w:r></w:hyperlink><w:r><w:t xml:space="preserve"> again</w:t></w:r></w:p>'
+)
+
+
+def test_a_match_across_a_deleted_paragraph_mark_is_counted_and_replaced():
+    doc = report("word", JOINED)
+    assert doc.count_text("Hello world again") == {"body": 2}
+    with pytest.warns(oxdocx.UnreachedTextWarning) as caught:
+        assert doc.replace_all([("world", "earth")], allow_unreached=True) == (1,)
+    assert [place for _, _, _, place in caught[0].message.left] == [
+        "runs across a deleted paragraph mark next to a field, a link, a content control or a tracked change"
+    ]
+    assert doc.count_text("Hello earth again") == {"body": 1}
+    assert doc.count_text("Hello world again") == {"body": 1}

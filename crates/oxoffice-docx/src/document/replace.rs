@@ -288,6 +288,14 @@ impl Document {
     /// parts, are never searched. Handles placeholders split across
     /// multiple runs. Returns the total number of replacements made.
     ///
+    /// A body paragraph, or one of a block content control, whose mark is
+    /// deleted or moved away joins the next one in the accepted view, and a
+    /// match runs across that mark: the value goes in the paragraph the match
+    /// starts in, with the first matched run's formatting, the rest of the
+    /// match leaves the next paragraph and the mark stays deleted. Only plain
+    /// runs move across the mark: a match with a field, link, content control
+    /// or tracked change past it is refused as a straddling match is.
+    ///
     /// A match that straddles the edge of a content control, a tracked
     /// insertion, a smart tag, a custom XML element or a field, or that lies
     /// in the result of a complex field (`w:fldChar`, such as PAGE,
@@ -348,7 +356,10 @@ impl Document {
     }
 
     /// Replace literal text only within one checked paragraph, table or block control.
-    /// Matching retains run formatting and never crosses a paragraph boundary.
+    /// Matching retains run formatting and never crosses a paragraph boundary:
+    /// a match that starts in the item and runs across a deleted paragraph
+    /// mark, which the accepted view joins over, is refused with a plain
+    /// error ([`Self::try_replace_text`] replaces it).
     /// Count mismatch and preparation failures leave the complete document unchanged.
     /// A match that straddles the edge of a content control, a tracked
     /// insertion, a smart tag, a custom XML element or a field, or that lies
@@ -669,6 +680,12 @@ impl Document {
             | ScopedReplacementTarget::Item(location) => Some((*location).clone()),
             _ => None,
         };
+        if let Some(location) = &searched {
+            candidate.refuse_scoped_match_across_deleted_mark(
+                location,
+                &super::mark_joins::literal(placeholder),
+            )?;
+        }
         let (story, path, paragraph) = match target {
             ScopedReplacementTarget::CheckedItem(location) => {
                 (location.story.clone(), Some(location.clone()), None)
@@ -1235,6 +1252,12 @@ impl Document {
     fn replace_in_body(&mut self, placeholder: &str, replacement: &str) -> Result<usize> {
         let mut failure = None;
         let mut count = 0;
+        // A match across a deleted paragraph mark, which the accepted view
+        // joins over, goes into the paragraph it starts in first.
+        super::mark_joins::gather_matches_across_deleted_marks(
+            &mut self.document.body,
+            &super::mark_joins::literal(placeholder),
+        );
         // The complex fields open where each paragraph starts.
         let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
@@ -1471,6 +1494,10 @@ impl Document {
             .is_some()
             .then(|| self.document.body.content.clone());
         let mut failure = None;
+        super::mark_joins::gather_matches_across_deleted_marks(
+            &mut self.document.body,
+            &super::mark_joins::regex(re),
+        );
         // The complex fields open where each paragraph starts.
         let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
@@ -1577,6 +1604,10 @@ impl Document {
             .is_some()
             .then(|| self.document.body.content.clone());
         let mut failure = None;
+        super::mark_joins::gather_matches_across_deleted_marks(
+            &mut self.document.body,
+            &super::mark_joins::regex(re),
+        );
         // The complex fields open where each paragraph starts.
         let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {

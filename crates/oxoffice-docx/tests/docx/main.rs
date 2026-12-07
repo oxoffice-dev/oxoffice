@@ -12,6 +12,7 @@ mod comment_dates;
 mod comments;
 mod content_controls;
 mod corpus;
+mod deleted_marks;
 mod diff_form;
 mod document_merging;
 mod element_extents;
