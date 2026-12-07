@@ -758,6 +758,18 @@ impl Document {
         let scope = story_namespace_scope_at(&source.xml, span.start)?;
         let literal_input = Cell::new(false);
         let mut operation = oxoffice_docx_oxml::document::ScopedWordOperation::new(&source.xml);
+        // The walk starts at the cell: the fields open there are those the
+        // body paragraphs before its first leave open, the cells before it
+        // included.
+        let first = self.read_cell(table, row, cell, |cell| {
+            let mut first: *const oxoffice_docx_oxml::text::CT_P = std::ptr::null();
+            super::walkers::visit_cell(cell, false, &mut |paragraph| {
+                if first.is_null() {
+                    first = std::ptr::from_ref(paragraph);
+                }
+            });
+            first
+        })?;
         let (raw, count) = super::replace::scoped_block_replacement(
             &mut operation,
             span.clone(),
@@ -765,7 +777,7 @@ impl Document {
             None,
             (placeholder, replacement),
             &literal_input,
-            self.open_fields_before_body_slot(slot),
+            self.open_fields_before_body_paragraph(first),
         )?;
         if let Some(expected) = expected
             && count != expected

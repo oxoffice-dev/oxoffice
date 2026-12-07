@@ -2184,6 +2184,59 @@ fn the_result_of_a_field_that_spans_paragraphs_is_a_field_result_on_every_route(
 }
 
 #[test]
+fn a_cell_after_a_field_left_open_in_the_cell_before_it_is_a_field_result() {
+    // A REF begun in cell A1 and never closed: B1 is in its result, as the
+    // whole-document walk reads it, on every cell route.
+    let body = concat!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> REF x </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve">foo A1</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">foo B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">foo after</w:t></w:r></w:p>"#,
+    );
+    let mut doc = doc_with_body(body);
+    let before = doc.to_bytes().unwrap();
+    let changes = oxoffice_docx::TrackedChanges::new(
+        "Rev",
+        oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+    )
+    .unwrap();
+    for tracked in [false, true] {
+        if tracked {
+            doc.start_tracked_changes(&changes).unwrap();
+        }
+        let error = doc
+            .try_replace_text_in_cell((0, 0, 1), None, "foo", "bar", None)
+            .expect_err("B1 is in the REF's result")
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"foo\" in the paragraph \"foo B1\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        // The in-place cell route Python takes.
+        let error = doc
+            .replace_cell_text_in_block(0, (0, 1), "foo", "bar", None)
+            .expect_err("in place, B1 is in the REF's result")
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        if tracked {
+            doc.stop_tracked_changes();
+        }
+        assert_eq!(doc.to_bytes().unwrap(), before, "tracked {tracked}");
+    }
+}
+
+#[test]
 fn a_field_mark_written_with_a_character_reference_reads_as_its_kind() {
     // `&#x62;egin` is "begin", as an XML reader reads it.
     let mut doc = doc_with_body(&REF_OVER_PARAGRAPHS.replacen(

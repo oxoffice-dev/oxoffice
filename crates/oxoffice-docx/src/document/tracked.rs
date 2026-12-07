@@ -378,7 +378,7 @@ impl Document {
     }
 
     /// `read` on cell `cell` of row `row` of body table `table`.
-    fn read_cell<T>(
+    pub(super) fn read_cell<T>(
         &self,
         table: usize,
         row: usize,
