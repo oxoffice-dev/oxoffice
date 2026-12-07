@@ -244,7 +244,8 @@ impl Document {
         let doc_xml = package
             .get_part(&doc_part_name)
             .ok_or(Error::NoDocumentPart)?;
-        let namespace_scopes = document_namespace_scopes(doc_xml)?;
+        let namespace_scopes = document_namespace_scopes(doc_xml)
+            .map_err(|error| naming_truncated_part(error, &doc_part_name))?;
         let kept = staged.map(|(_, parsed)| parsed).filter(|parsed| {
             parsed.main_part == doc_part_name
                 && parsed.main_part_xml().is_some_and(|kept| kept == doc_xml)
@@ -291,9 +292,10 @@ impl Document {
             match kept.and_then(|kept| kept.main_document().cloned()) {
                 Some(document) => document,
                 None => match scoped_source.as_mut() {
-                    Some(input) => input.operation.source_document(input.source)?,
-                    None => CT_Document::from_xml(doc_xml)?,
-                },
+                    Some(input) => input.operation.source_document(input.source),
+                    None => CT_Document::from_xml(doc_xml),
+                }
+                .map_err(|error| naming_truncated_part(error, &doc_part_name))?,
             }
         };
 
@@ -1260,5 +1262,25 @@ impl Document {
             )));
         }
         Ok(xml)
+    }
+}
+
+/// A part cut short names the part and what is wrong, never the reader's
+/// internal wrapper element or a bare syntax error.
+fn naming_truncated_part(error: impl Into<Error>, part: &str) -> Error {
+    use oxoffice_docx_oxml::OxmlError;
+    use quick_xml::errors::SyntaxError;
+    let error = error.into();
+    let cut_short = match &error {
+        Error::Oxml(OxmlError::Truncated) => true,
+        Error::Oxml(OxmlError::Xml(quick_xml::Error::Syntax(syntax))) => {
+            *syntax != SyntaxError::InvalidBangMarkup
+        }
+        _ => false,
+    };
+    if cut_short {
+        Error::Other(format!("part {part} ends before its root element closes"))
+    } else {
+        error
     }
 }

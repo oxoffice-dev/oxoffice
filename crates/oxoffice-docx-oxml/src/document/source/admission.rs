@@ -325,9 +325,24 @@ pub(super) fn admit_word_input_classified(
     let mut buffer = Vec::new();
     loop {
         let fact_start = reader.buffer_position() as usize;
-        let event = reader
-            .read_event_into(&mut buffer)
-            .map_err(OxmlError::from)?;
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            // The reader met the closing tag of the admission wrapper, or the
+            // end of the input inside a tag, before the part's own root
+            // closed: the part is cut short, and the wrapper is nothing the
+            // user wrote.
+            Err(error)
+                if error.to_string().contains("rdocxAdmission")
+                    || matches!(
+                        &error,
+                        quick_xml::Error::Syntax(syntax)
+                            if *syntax != quick_xml::errors::SyntaxError::InvalidBangMarkup
+                    ) =>
+            {
+                return Err(OxmlError::Truncated.into());
+            }
+            Err(error) => return Err(OxmlError::from(error).into()),
+        };
         match event {
             Event::Start(ref element) | Event::Empty(ref element) => {
                 let local = element.local_name();

@@ -13,6 +13,9 @@ pub enum OxmlError {
     #[error("XML attribute error: {0}")]
     XmlAttr(#[from] quick_xml::events::attributes::AttrError),
 
+    #[error("the XML ends before its root element closes")]
+    Truncated,
+
     #[error("unexpected element: {0}")]
     UnexpectedElement(String),
 

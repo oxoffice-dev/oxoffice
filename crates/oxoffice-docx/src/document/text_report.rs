@@ -116,7 +116,9 @@ impl Document {
         for source in self.related_story_sources_leaving_out(Some(&mut left_out))? {
             // A part cut short inside its text still opens, as an empty
             // story: it is named instead of left out without a word.
-            match malformed_reason(&source.part_name, &source.xml) {
+            match malformed_reason(&source.part_name, &source.xml)
+                .or_else(|| wrong_root_reason(&source))
+            {
                 Some(reason) => left_out.push(reason),
                 None => sources.push(source),
             }
@@ -262,7 +264,8 @@ impl Document {
     }
 
     /// Present accepted body text followed by readable other stories.
-    /// A story part that cannot be read is left out and named in the
+    /// A story part that cannot be read (cut short, or with another root
+    /// element than its kind has) is left out and named in the
     /// diagnostics, and the scope is then `"partial"`: the other stories are
     /// still in the text. When the main part itself does not read, the scope
     /// is `"main"`.
@@ -385,5 +388,47 @@ fn xml_is_complete(xml: &[u8]) -> bool {
             Ok(_) => {}
             Err(_) => return false,
         }
+    }
+}
+
+/// Why a story part is left out when its root element is not the one its
+/// kind has: a header part whose root is `w:ftr`, or a foreign root. Word
+/// opens such a part as unreadable content, so it is named, never read as a
+/// story of another kind.
+fn wrong_root_reason(source: &StorySource<'_>) -> Option<String> {
+    let expected = match source.root_kind {
+        StoryKind::Header => "hdr",
+        StoryKind::Footer => "ftr",
+        StoryKind::Footnote => "footnotes",
+        StoryKind::Endnote => "endnotes",
+        StoryKind::Comment => "comments",
+        _ => return None,
+    };
+    let mut reader = NsReader::from_reader(source.xml.as_ref());
+    let mut buffer = Vec::new();
+    loop {
+        let (namespace, event) = reader.read_resolved_event_into(&mut buffer).ok()?;
+        if let quick_xml::events::Event::Start(element) | quick_xml::events::Event::Empty(element) =
+            event
+        {
+            let is_word = matches!(
+                namespace,
+                quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(uri))
+                    if uri == oxoffice_docx_oxml::namespace::W_NS.as_bytes()
+            );
+            if is_word && element.local_name().as_ref() == expected.as_bytes() {
+                return None;
+            }
+            return Some(format!(
+                "part {} is a {} part whose root element is `{}`, not `w:{expected}`",
+                source.part_name,
+                document_story_kind_name(source.root_kind),
+                String::from_utf8_lossy(element.name().as_ref())
+            ));
+        }
+        if matches!(event, quick_xml::events::Event::Eof) {
+            return None;
+        }
+        buffer.clear();
     }
 }
