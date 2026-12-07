@@ -2464,13 +2464,16 @@ mod tests {
         // The undo of reservations frees ids below the floors: the next
         // search finds them, the smallest first.
         ids.open_journal();
-        ids.hold_revision_ids(&[0, 3]);
+        // Ids above the freed ones, so only the undo of the bookmark
+        // reservation can lower the floor back to 7.
+        ids.hold_revision_ids(&[41, 43]);
         for id in [40, 7] {
             ids.bookmark_ids.remove(&id);
             ids.floors.release(id);
         }
         assert_eq!(ids.free_revision_ids(2).unwrap(), vec![7, 40]);
         assert_eq!(ids.reserve_bookmark_id().unwrap(), 7);
+        assert_eq!(ids.reserve_bookmark_id().unwrap(), 40);
         let journal = ids.close_journal();
         doc.undo_reservations(journal);
         assert_eq!(doc.identifiers.free_revision_ids(1).unwrap(), vec![7]);
