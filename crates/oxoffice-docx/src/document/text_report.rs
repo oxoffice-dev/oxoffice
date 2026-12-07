@@ -69,17 +69,76 @@ impl Document {
     /// first part that is not well-formed XML when there is one. `validate`
     /// reports the same part as an error.
     pub fn other_story_texts(&self) -> std::result::Result<Vec<StoryText>, String> {
-        // A part cut short inside its text still opens, as an empty story:
-        // it is named instead of left out without a word.
-        if let Some(malformed) = self.malformed_story_part() {
-            return Err(malformed);
+        let (stories, left_out) = self.other_story_texts_leaving_out()?;
+        match left_out.into_iter().next() {
+            Some(reason) => Err(reason),
+            None => Ok(stories),
         }
-        self.read_other_story_texts()
+    }
+
+    /// [`Self::other_story_texts`] with each story part that cannot be read
+    /// left out, and the reason for each, naming the part, returned beside
+    /// the stories that were read. A part cut short inside its text still
+    /// opens, as an empty story: it is named instead of left out without a
+    /// word. Fails only when the main part does not read.
+    pub fn other_story_texts_leaving_out(
+        &self,
+    ) -> std::result::Result<(Vec<StoryText>, Vec<String>), String> {
+        self.reading_readable_stories(Self::read_other_story_texts)
             .map_err(|error| error.to_string())
     }
 
-    fn read_other_story_texts(&self) -> Result<Vec<StoryText>> {
-        let offsets = self.story_item_offsets()?;
+    /// The paragraphs of every story that reads, as
+    /// [`Self::story_paragraphs`] gives them, and the reason each other
+    /// story part was left out.
+    pub fn story_paragraphs_leaving_out(
+        &self,
+    ) -> std::result::Result<(Vec<StoryParagraph>, Vec<String>), String> {
+        self.reading_readable_stories(Self::story_paragraphs_of)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Run `read` over all the story parts at once and, when that fails, over
+    /// each part alone, keeping what reads and naming the part that does not.
+    /// A part that is not well-formed XML, or that a relationship names
+    /// wrongly, is left out without trying it.
+    fn reading_readable_stories<T>(
+        &self,
+        read: impl Fn(&Self, &[StorySource<'_>]) -> Result<Vec<T>>,
+    ) -> Result<(Vec<T>, Vec<String>)> {
+        let mut left_out = Vec::new();
+        let (main, _, _) = self.main_part_with_body_spans()?;
+        let mut sources = vec![StorySource {
+            root_kind: StoryKind::Body,
+            part_name: self.doc_part_name.clone(),
+            xml: Cow::Owned(main),
+        }];
+        for source in self.related_story_sources_leaving_out(Some(&mut left_out))? {
+            // A part cut short inside its text still opens, as an empty
+            // story: it is named instead of left out without a word.
+            match malformed_reason(&source.part_name, &source.xml) {
+                Some(reason) => left_out.push(reason),
+                None => sources.push(source),
+            }
+        }
+        if let Ok(items) = read(self, &sources) {
+            return Ok((items, left_out));
+        }
+        let mut items = Vec::new();
+        for (index, source) in sources.iter().enumerate() {
+            match read(self, std::slice::from_ref(source)) {
+                Ok(read) => items.extend(read),
+                Err(error) if index == 0 => return Err(error),
+                Err(error) => {
+                    left_out.push(format!("part {} cannot be read: {error}", source.part_name));
+                }
+            }
+        }
+        Ok((items, left_out))
+    }
+
+    fn read_other_story_texts(&self, sources: &[StorySource<'_>]) -> Result<Vec<StoryText>> {
+        let offsets = self.story_item_offsets(sources)?;
         let offsets_of = |story: &StoryId| {
             offsets
                 .get(&(story.kind, story.part_name.clone(), story.owner_index))
@@ -97,7 +156,7 @@ impl Document {
         // Each part in order, with its first story and its items by offset.
         type PartItems = Vec<(usize, StoryId, StoryTextItem)>;
         let mut parts: Vec<(StoryId, PartItems)> = Vec::new();
-        for item in self.story_item_snapshots()? {
+        for item in self.collect_story_item_snapshots_from(sources, false)? {
             let story = item.location().story();
             if story.kind() == StoryKind::Body {
                 main_part = Some(story.part_name().to_owned());
@@ -178,9 +237,10 @@ impl Document {
     #[allow(clippy::type_complexity)]
     fn story_item_offsets(
         &self,
+        sources: &[StorySource<'_>],
     ) -> Result<HashMap<(StoryKind, String, usize), (Range<usize>, Vec<usize>)>> {
         let mut offsets = HashMap::new();
-        for source in self.story_sources()? {
+        for source in sources {
             let xml = source.xml.as_ref();
             let owners = scan_story_owners(xml, source.root_kind)?;
             let scopes =
@@ -201,43 +261,28 @@ impl Document {
         Ok(offsets)
     }
 
-    /// Name the first story part of the main document that is not
-    /// well-formed XML, with the reason.
-    fn malformed_story_part(&self) -> Option<String> {
-        let package = &self.package;
-        let doc_part = package.main_document_part()?;
-        let rels = package.get_part_rels(&doc_part)?;
-        rels.items
-            .iter()
-            .filter(|rel| {
-                rel.target_mode.as_deref() != Some("External")
-                    && STORY_TEXT_RELATIONSHIPS.contains(&rel.rel_type.as_str())
-            })
-            .find_map(|rel| {
-                let part_name = OpcPackage::resolve_rel_target(&doc_part, &rel.target);
-                let bytes = package.get_part(&part_name)?;
-                // Only XML that is not well-formed, as a part cut short is:
-                // markup the reader handles is not refused here.
-                if xml_is_complete(bytes) {
-                    return None;
-                }
-                let detail = document_style_references(bytes).err().map_or_else(
-                    || "it ends or nests wrongly".to_owned(),
-                    |error| error.to_string(),
-                );
-                Some(format!("part {part_name} is not well-formed XML: {detail}"))
-            })
-    }
-
     /// Present accepted body text followed by readable other stories.
-    /// If any other story is malformed, return main-only text and the CLI warning.
+    /// A story part that cannot be read is left out and named in the
+    /// diagnostics, and the scope is then `"partial"`: the other stories are
+    /// still in the text. When the main part itself does not read, the scope
+    /// is `"main"`.
     /// A table in a header, a footer, a note or a comment is reported where
     /// it sits among the story's paragraphs, as the body's tables are.
     pub fn text_report(&self) -> TextReport {
         let mut text = self.text();
         let mut diagnostics = Vec::new();
-        let (stories, scope) = match self.other_story_texts() {
-            Ok(stories) => (stories, "all-supported-stories"),
+        let (stories, scope) = match self.other_story_texts_leaving_out() {
+            Ok((stories, left_out)) => {
+                let scope = if left_out.is_empty() {
+                    "all-supported-stories"
+                } else {
+                    "partial"
+                };
+                diagnostics.extend(left_out.into_iter().map(|reason| TextDiagnostic {
+                    message: format!("story left out: {reason}"),
+                }));
+                (stories, scope)
+            }
             Err(reason) => {
                 diagnostics.push(TextDiagnostic {
                     message: format!("other stories left out: {reason}"),
@@ -295,7 +340,7 @@ fn document_story_parts(stories: &[StoryText]) -> Vec<(StoryKind, &str, Vec<&str
     parts
 }
 
-fn document_story_kind_name(kind: StoryKind) -> &'static str {
+pub(super) fn document_story_kind_name(kind: StoryKind) -> &'static str {
     match kind {
         StoryKind::Body => "body",
         StoryKind::TableCell => "table_cell",
@@ -306,6 +351,20 @@ fn document_story_kind_name(kind: StoryKind) -> &'static str {
         StoryKind::Comment => "comment",
         StoryKind::TextBox => "text_box",
     }
+}
+
+/// Why the story part `part_name` is not well-formed XML, when it is not.
+/// Only XML that is not well-formed, as a part cut short is: markup the
+/// reader handles is not refused here.
+fn malformed_reason(part_name: &str, bytes: &[u8]) -> Option<String> {
+    if xml_is_complete(bytes) {
+        return None;
+    }
+    let detail = document_style_references(bytes).err().map_or_else(
+        || "it ends or nests wrongly".to_owned(),
+        |error| error.to_string(),
+    );
+    Some(format!("part {part_name} is not well-formed XML: {detail}"))
 }
 
 /// Whether `xml` parses and closes every element it opens: a part cut short

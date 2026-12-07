@@ -34,7 +34,8 @@ help says the new behaviour. Grouped by cause into six pull requests:
      has it.
 2. **Word, text and replacement** (CLI and Python).
    - `text` with one unreadable story part keeps every other story and names
-     the part it left out; today it drops them all.
+     the part it left out, on stderr and in the `left_out` list of
+     `text --json`; today it drops them all.
    - `replace` on the command line refuses a pair that matches nothing unless
      the caller says zero is expected; today the Word and Excel commands exit
      0 having replaced nothing. PowerPoint's `replace` already refuses it:
@@ -43,7 +44,49 @@ help says the new behaviour. Grouped by cause into six pull requests:
      with an error naming it, as `add_comment_on_text` refuses such a range,
      instead of being skipped and left out of the count: `replace_all`,
      `try_replace_text` and `replace_all_regex` alike (breaking for a caller
-     that relied on the skip).
+     that relied on the skip). The boundary may be the start or the end of a
+     complex field's result (PAGE, MERGEFIELD, REF), and a match inside that
+     result is refused too: the result is the field's own (Word may compute
+     it again; a locked field or a form field's text is kept) and the
+     replacement cannot edit it. The search knows a complex field's result
+     wherever its marks sit: a field left open at the end of its paragraph
+     (a table of contents, a REF whose result spans paragraphs) or one
+     whose result holds another field inside a hyperlink, as Word writes
+     the first entry of every table of contents; the walk of a story
+     carries the open fields from one paragraph to the next, and a scoped
+     replacement reads them from the story before its block (a cell from
+     the paragraphs before the cell, those of the cells before it
+     included). The open
+     fields are a shared stack with a running count of those that hold
+     their text, so thousands of begins a broken file never closes keep
+     each paragraph's cost the same. A scoped replacement looks at each
+     paragraph before its block without walking it: the first element of
+     each raw run child (the run's own attributes skipped), the smart tags
+     and custom XML around runs, simple fields, and the runs of content
+     controls and insertions; only a paragraph where a mark may sit is
+     walked, and debug builds check every skip against the walk. That look
+     costs about 0.35 microseconds a paragraph in a timing build (2.8 ms
+     before the last paragraph of 8,000, against 120 ms with a byte search
+     of every raw child); a per-document index of the paragraphs that
+     leave a field open is the follow-up that makes it free. The text of a
+     table of contents' entries is the exception: it is replaced like body
+     text, so a heading and its entry change together, as Word's update
+     would write them, but a field inside an entry (the PAGEREF of its page
+     number) is a field result. A match inside a simple field's result
+     directly in the paragraph is still replaced; inside a content control
+     or a tracked insertion it is a field result, as the replacement does
+     not write through that wrapper into the field.
+   - Decided at review: the refusal stays the default, and `allow_unreached`
+     is its explicit way out on the batches, regex ones included (Python
+     `replace_all`, `replace_all_regex`, `replace_all_regex_expected`; Rust
+     `ReplaceOptions` on `try_replace_all_checked`,
+     `try_replace_all_regex_checked`, `replace_all_regex_with`; CLI
+     `--allow-unreached`, now allowed with `--regex`). With it a match across
+     an edge or in a field's result is left as it is, the others are
+     replaced, the count leaves it out, and it is named: Rust
+     `ReplacementReport::left`, Python `UnreachedTextWarning`, CLI stderr and
+     `left` in `--json`. Without it the refusal names that way out. Scoped
+     replacements stay refuse-only.
    - The pair numbers of a `replace` error count from 1 in the three formats,
      as every other number the CLI prints.
 3. **Word, structure** (Python and CLI where a command exists).

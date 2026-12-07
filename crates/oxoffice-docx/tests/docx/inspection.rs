@@ -615,13 +615,66 @@ fn a_truncated_header_is_reported_not_skipped() {
     );
     let report = doc.text_report();
     assert!(
-        report.scope == "main"
+        report.scope == "partial"
             && report
                 .diagnostics
                 .iter()
                 .any(|diagnostic| diagnostic.message.contains(&header)),
         "the truncated header is reported: {report:?}"
     );
+}
+
+#[test]
+fn one_unreadable_story_part_leaves_out_only_that_part() {
+    let mut doc = doc_with(&["Body"]);
+    doc.set_header("Head");
+    doc.set_footer("Foot");
+    let bytes = doc.to_bytes().unwrap();
+    let (_, header) = header_relationship(&bytes);
+    let truncated = truncate_header(&bytes, &header);
+    let missing = edit_package(&bytes, |package| {
+        package.remove_part(&header);
+    });
+    // Complete to the check of a part's ends, but not to the story scan: an
+    // attribute given twice. Only the reading of each part alone names it.
+    let unscanned = edit_package(&bytes, |package| {
+        let xml = String::from_utf8(package.get_part(&header).expect("header part").to_vec())
+            .expect("the header is UTF-8");
+        let at = xml.find("<w:p").expect("the header paragraph");
+        let damaged = format!(
+            r#"{}<w:p w:rsidR="1" w:rsidR="2"{}"#,
+            &xml[..at],
+            &xml[at + "<w:p".len()..]
+        );
+        package.set_part(&header, damaged.into_bytes());
+    });
+    for (damage, bytes) in [
+        ("truncated", truncated),
+        ("missing", missing),
+        ("unscanned", unscanned),
+    ] {
+        let doc = Document::from_bytes(&bytes).expect("the body still opens");
+        let report = doc.text_report();
+        assert_eq!(report.scope, "partial", "{damage}");
+        assert!(
+            report.text.contains("Foot"),
+            "{damage}: the footer is kept: {}",
+            report.text
+        );
+        assert_eq!(report.diagnostics.len(), 1, "{damage}: {report:?}");
+        assert!(
+            report.diagnostics[0]
+                .message
+                .starts_with(&format!("story left out: part {header} ")),
+            "{damage}: {report:?}"
+        );
+        let (paragraphs, left_out) = doc.story_paragraphs_leaving_out().unwrap();
+        assert!(
+            paragraphs.iter().any(|paragraph| paragraph.text == "Foot"),
+            "{damage}"
+        );
+        assert_eq!(left_out.len(), 1, "{damage}: {left_out:?}");
+    }
 }
 
 const ONE_LEVEL_NUMBERING: &str = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;

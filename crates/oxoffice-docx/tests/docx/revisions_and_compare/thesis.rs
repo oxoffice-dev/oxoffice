@@ -48,7 +48,9 @@ fn thesis_versions(path: &str, rebuild_toc: bool) -> (Document, Document) {
     edited.insert_paragraph(index, "Limitations").style(&style);
     let (paragraphs, future) = body_paragraph(&edited, "Future work");
     assert_eq!(paragraphs[future - 1].text, "Limitations", "{path}");
-    let retitled = edited.replace_all(&HashMap::from([("MSc thesis", "MSc dissertation")]));
+    let retitled = edited
+        .replace_all(&HashMap::from([("MSc thesis", "MSc dissertation")]))
+        .unwrap();
     assert!(retitled > 0, "{path}: the header names the degree");
     // A footnote on the paragraph that opens the last section.
     let note = edited.add_footnote("Agreed with the site managers.");

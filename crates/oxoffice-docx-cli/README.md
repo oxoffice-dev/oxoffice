@@ -202,10 +202,12 @@ A part without any text, such as an empty header variant, is left out. A text
 box that Word writes twice, DrawingML in `mc:Choice` and a VML copy in
 `mc:Fallback`, is never read from the copy. When a story part cannot be read,
 such as a truncated header or a header relationship to a missing part, `text`
-and the Markdown and HTML conversions keep the body, print one warning on stderr
-that names the part when it can, list no other story, and exit successfully.
-`text --json` then states `main` scope. `validate` reports that part as an
-error.
+and the Markdown and HTML conversions leave that part out, print one warning on
+stderr that names it (`Warning: story left out: part /word/footer1.xml of the
+footer story is missing`), keep the body and every other story, and exit
+successfully. `text --json` then states `partial` scope. When the other stories
+cannot be read at all, the body is printed alone and `text --json` states
+`main` scope. `validate` reports the part as an error.
 
 `text --json` reports accepted-view paragraphs in source order. Each paragraph
 has a zero-based `body_index`, a typed zero-based path within that body item,
@@ -214,8 +216,11 @@ the text inside smart tags, inline custom XML elements, and simple fields,
 which `runs` does not list. Run `formatting` is
 `null` when no direct run properties exist. Otherwise it records nullable
 direct bold, italic, strike, underline, font, point size, colour, highlight,
-language, and character style values. The record has `all-supported-stories`
-scope, and its `stories` array lists the other stories as plain `text` does,
+language, and character style values. The record's `scope` is
+`all-supported-stories`, `partial` when a story part was left out, or `main`
+when no other story could be read; `left_out` lists the reason for each part
+left out, each naming the part as the stderr warning does, and is empty when
+none was. Its `stories` array lists the other stories as plain `text` does,
 one entry per story with its Python `Story.kind` name as `kind`, its
 `part_name`, its `owner_index`, and `items` in story order. Each item is a
 direct paragraph or block content control with its story `index_path`, its `kind`, its direct
@@ -343,7 +348,12 @@ remains in `not_compared` even when another story differs. Without
 
 `replace --expect N` publishes only when the run-aware replacement count is
 exactly `N`. A mismatch exits unsuccessfully without creating or replacing the
-requested output.
+requested output. A pair without an expected count must replace at least once:
+one that replaces nothing exits unsuccessfully and writes nothing, as
+PowerPoint's `replace` does, unless `--expect 0` (`"expect": 0` in a `--map`
+pair) says that none is expected. Under `--allow-unreached`, when the text is
+there but every occurrence is out of reach, the error says so instead of
+"no replacements found".
 
 A tab or a positional tab reads as a tab character, a non-breaking hyphen as
 `-`, and a line, page or column break as a line feed, as `text` prints them: a
@@ -358,18 +368,41 @@ A literal `replace`, one pair or a `--map`, also refuses a pair after which a
 paragraph that held the placeholder (outside the comments) does not read as its
 text with every occurrence replaced: the occurrences it keeps are out of the
 replacement's reach, such as a match across the edge of a content control, a
-tracked change or a simple field, text in a text box inside a note, or the
-paragraphs of a block custom XML element. The error names the pair, how many
+tracked change or a field, a match in the result of a complex field (such as
+PAGE, or a REF whose result spans paragraphs: the result is the field's own),
+text in a text box inside a note, or the paragraphs of a block custom XML
+element. The error names the pair, how many
 occurrences are left, and the first paragraphs that hold them with their part
 and style, and nothing is written. A value that forms the placeholder again
 with its neighbours, as `"  "` to `" "` on three spaces, or a value equal to
 the placeholder, is not refused.
 Comments are not searched and do not refuse. A document whose stories the
 check cannot read, such as one whose header relationship targets a missing
-part, is refused with the reason. `--allow-unreached` skips the check and
-publishes with the reachable occurrences replaced. `--regex` pairs are not
-checked, and `--allow-unreached` conflicts with `--regex`. A table of contents
-is reached like the body: its cached entries are replaced with their headings.
+part, is refused with the reason. `--regex` pairs are not checked for text
+left behind; a `--regex` match across the edge of a content control, a tracked
+insertion, a smart tag, a custom XML element or a field, or in the result of a
+complex field, is refused with an error naming the pair, the match and why,
+and the way out, and nothing is written. So a pattern such as `\d+` on a
+document with a table of contents (the page numbers of its entries are
+PAGEREF results, in every entry, the first one included) or a PAGE field is
+refused until it is narrowed or allowed. The result of a simple field
+directly in the paragraph is replaced like any other text; inside a content
+control or a tracked insertion it is a field result.
+
+`--allow-unreached`, with or without `--regex`, publishes with the reachable
+matches replaced: a literal pair skips the check, and a match across an edge
+or in a field's result is left as it is. The count leaves out what is left,
+and each match left is named on stderr
+(`Warning: pair 1: the match "3" in the paragraph "Page 1 of 3" is the result
+of a field; left as it is`) and, with `--json`, in a `left` list of
+`{index, text, paragraph, place}` records, `index` counted from 0 as in
+`pairs`. Text in a story the replacement does not search, such as a text box
+inside a note, is not a match it found and is not listed. A table of contents
+is reached like the body: the text of its entries is replaced with their
+headings, so a heading and its entry change together, as Word's update would
+write them, but a field inside an entry, such as the PAGEREF of its page
+number, is a field result (LibreOffice writes a whole entry as the result of
+its PAGEREF, so there the entry is one too).
 
 The count covers the text a reader sees in the body, tables,
 content controls, headers, footers, footnotes, endnotes, and tracked insertions,
@@ -452,8 +485,11 @@ value inserted, the final paragraph mark never marked. The changes are dated
 now, at `--track-timestamp RFC3339`, or not at all with `--track-undated`;
 both need `--track-author` and exclude each other. A value equal to its match
 writes nothing. A later `--map` pair does not match across the edge of an
-earlier pair's insertion, so a pair that searches an earlier value finds fewer
-than without tracking and its `expect` refuses. A match in a text box, a
+earlier pair's insertion: without `--regex` the text it leaves is refused as
+out of reach (or as a wrong count when the pair expects one), and with
+`--regex` the match is refused as running across that edge. Under
+`--allow-unreached` such a match is left as it is and named, as any other
+match the replacement cannot edit. A match in a text box, a
 header or footer table or control, or an edit the tracked changes cannot
 record refuses the whole edit. JSON success adds `revision_ids`, the ids of
 the revisions written.

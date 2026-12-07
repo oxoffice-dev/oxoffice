@@ -273,7 +273,12 @@ fn an_equation_after_empty_paragraph_properties_is_no_change() {
         MATH_NS
     );
     let mut edited = doc_with_body(&body);
-    assert_eq!(edited.replace_all(&HashMap::from([("small", "large")])), 1);
+    assert_eq!(
+        edited
+            .replace_all(&HashMap::from([("small", "large")]))
+            .unwrap(),
+        1
+    );
     let edited = reopen(&mut edited);
     let mut doc = redline(doc_with_body(&body), &edited);
     assert_eq!(revision_texts(&doc, RevisionKind::Deletion), ["small"]);

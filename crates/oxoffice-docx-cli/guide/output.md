@@ -103,6 +103,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 `oxoffice docx text report.docx --outline --json`
 `oxoffice docx text report.docx --grep Riverton --json`
 
+- `left_out`: list (empty on the sample files)
 - `paragraphs[].body_index`: integer
 - `paragraphs[].numbering`: object | null
 - `paragraphs[].numbering.level`: integer
@@ -213,6 +214,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 `oxoffice docx replace report.docx -p 'Issue B' -v 'Issue C' --expect 2 -o out.docx --json`
 
+- `left`: list (empty on the sample files)
 - `mode`: string
 - `operation`: string
 - `output`: string

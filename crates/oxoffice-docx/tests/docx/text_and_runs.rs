@@ -464,12 +464,14 @@ fn counting_and_checked_replacement_see_non_breaking_hyphens_and_positional_tabs
     // "coop" is not in the document, so nothing is left out of reach.
     assert_eq!(
         doc.try_replace_all_checked(&[("coop", "X", None)], ReplaceOptions::default())
-            .unwrap(),
+            .unwrap()
+            .map(|report| report.counts),
         Ok(vec![0])
     );
     assert_eq!(
         doc.try_replace_all_checked(&[("co-op", "partner", None)], ReplaceOptions::default())
-            .unwrap(),
+            .unwrap()
+            .map(|report| report.counts),
         Ok(vec![1])
     );
     assert_eq!(texts(&doc), ["partner"]);
@@ -847,8 +849,11 @@ fn regex_replacement_supports_capture_groups_and_refuses_a_bad_pattern() {
 fn a_replacement_holding_a_break_or_a_tab_writes_them_as_items() {
     let mut doc =
         doc_with_body(r#"<w:p><w:r><w:t>Main St</w:t><w:br/><w:t>Paris</w:t></w:r></w:p>"#);
-    assert_eq!(doc.replace_text("Main St\nParis", "Main St\nLyon"), 1);
-    assert_eq!(doc.replace_text("Lyon", "Lyon\t69001"), 1);
+    assert_eq!(
+        doc.replace_text("Main St\nParis", "Main St\nLyon").unwrap(),
+        1
+    );
+    assert_eq!(doc.replace_text("Lyon", "Lyon\t69001").unwrap(), 1);
     let doc = reopen(&mut doc);
     assert_eq!(texts(&doc), ["Main St\nLyon\t69001"]);
     let xml = doc.part_xml("word/document.xml").unwrap();
@@ -925,7 +930,11 @@ fn a_break_keeps_where_its_text_restarts_through_an_edit_and_a_reopen() {
         doc.paragraph_mut(0).unwrap().add_run(", edited");
         doc.paragraph_mut(3).unwrap().add_run(", edited");
         for (from, to) in [("before", "Before"), ("simple", "Simple")] {
-            assert_eq!(doc.replace_text(from, to), 1, "{attributes}: {from}");
+            assert_eq!(
+                doc.replace_text(from, to).unwrap(),
+                1,
+                "{attributes}: {from}"
+            );
         }
         let doc = reopen(&mut doc);
         let xml = doc.part_xml("word/document.xml").unwrap();
@@ -1020,7 +1029,9 @@ fn replace_all_rewrites_a_placeholder_found_only_in_a_text_box_fallback() {
     // mc:Fallback without counting it, so nothing is counted here.
     let body = r#"<w:p><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:v="urn:schemas-microsoft-com:vml"><mc:Choice Requires="wps"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="914400"/><wp:docPr id="80" name="Text Box 80"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>plain box</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape id="tb80"><v:textbox><w:txbxContent><w:p><w:r><w:t>{name} box</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>"#;
     let mut doc = doc_with_body(body);
-    let replaced = doc.replace_all(&HashMap::from([("{name}", "Bob"), ("other", "x")]));
+    let replaced = doc
+        .replace_all(&HashMap::from([("{name}", "Bob"), ("other", "x")]))
+        .unwrap();
     assert_eq!(replaced, 0, "the fallback copy is not counted");
     let bytes = doc.to_bytes().unwrap();
     let package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).unwrap();
@@ -1408,8 +1419,8 @@ fn an_infallible_setter_drops_a_character_xml_cannot_carry_and_the_document_save
         paragraph.set_shading_fill_value(Some(bad));
     }
     doc.section_mut(0).unwrap().set_text_direction(bad);
-    assert_eq!(doc.replace_text("first", bad), 1);
-    assert!(doc.replace_all(&HashMap::from([("ab", bad)])) > 0);
+    assert_eq!(doc.replace_text("first", bad).unwrap(), 1);
+    assert!(doc.replace_all(&HashMap::from([("ab", bad)])).unwrap() > 0);
 
     let saved = doc.to_bytes().expect("the document saves");
     let doc = Document::from_bytes(&saved).unwrap();
@@ -1538,10 +1549,10 @@ fn an_unmodelled_empty_element_keeps_its_end_tag_through_a_save_and_an_edit() {
     let edits: [(&str, Edit); 5] = [
         ("save", |_| {}),
         ("other", |doc| {
-            assert_eq!(doc.replace_text("Omega", "Edited"), 1)
+            assert_eq!(doc.replace_text("Omega", "Edited").unwrap(), 1)
         }),
         ("own", |doc| {
-            assert_eq!(doc.replace_text("Alpha", "Edited"), 1)
+            assert_eq!(doc.replace_text("Alpha", "Edited").unwrap(), 1)
         }),
         ("settings", |doc| doc.set_track_revisions(true).unwrap()),
         ("flat", |doc| {
@@ -1572,4 +1583,1017 @@ fn an_unmodelled_empty_element_keeps_its_end_tag_through_a_save_and_an_edit() {
             );
         }
     }
+}
+
+/// ACME once in a plain paragraph, then cut by the edge of a content control.
+const ACME_CUT_BY_A_CONTROL: &str = r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:r><w:t>AC</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>ME control</w:t></w:r></w:sdtContent></w:sdt></w:p>"#;
+
+#[test]
+fn a_match_across_the_edge_of_a_content_control_is_refused_and_nothing_changes() {
+    let refusals =
+        |name: &str, refused: oxoffice_docx::Result<usize>, doc: &Document, text: &str| {
+            let error = refused.expect_err(name).to_string();
+            assert!(
+                error.contains("ACME") && error.contains("content control"),
+                "{name}: {error}"
+            );
+            assert_eq!(doc.text(), text, "{name}: the document is unchanged");
+        };
+    let mut doc = doc_with_body(ACME_CUT_BY_A_CONTROL);
+    let text = doc.text();
+    let refused = doc.try_replace_text("ACME", "Globex");
+    refusals("try_replace_text", refused, &doc, &text);
+    let refused = doc.replace_all(&HashMap::from([("ACME", "Globex")]));
+    refusals("replace_all", refused, &doc, &text);
+    let refused = doc.replace_all_regex(&[("AC.E".to_owned(), "Globex".to_owned())]);
+    refusals("replace_all_regex", refused, &doc, &text);
+    let refused = doc.replace_regex("AC.E", "Globex");
+    refusals("replace_regex", refused, &doc, &text);
+
+    let pairs = [("none", "x", Some(0)), ("ACME", "Globex", None)];
+    let error = doc
+        .try_replace_all_expected(&pairs)
+        .expect_err("a straddling match is refused")
+        .to_string();
+    assert!(error.starts_with("pair 2: "), "{error}");
+    let error = doc
+        .try_replace_all_regex_expected(&[("none", "x", Some(0)), ("AC.E", "Globex", None)])
+        .expect_err("a straddling match is refused")
+        .to_string();
+    assert!(error.starts_with("pair 2: "), "{error}");
+    assert_eq!(doc.text(), text);
+}
+
+#[test]
+fn replace_text_refuses_a_match_across_the_edge_of_a_content_control() {
+    let mut doc = doc_with_body(ACME_CUT_BY_A_CONTROL);
+    let text = doc.text();
+    let error = doc
+        .replace_text("ACME", "Globex")
+        .expect_err("a straddling match is refused")
+        .to_string();
+    assert!(
+        error.contains("ACME") && error.contains("content control"),
+        "{error}"
+    );
+    assert_eq!(doc.text(), text, "the plain match is not replaced either");
+}
+
+#[test]
+fn a_scoped_replacement_refuses_a_match_across_the_edge_of_a_content_control() {
+    let mut doc = doc_with_body(ACME_CUT_BY_A_CONTROL);
+    let text = doc.text();
+    let cut = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME control")
+        .expect("the paragraph the control cuts");
+    for expected in [None, Some(1)] {
+        let error = doc
+            .try_replace_text_at(&cut.location, "ACME", "Globex", expected)
+            .expect_err("a straddling match is refused")
+            .to_string();
+        assert!(
+            error.starts_with("the match \"ACME\"") && error.contains("content control"),
+            "{expected:?}: {error}"
+        );
+        assert_eq!(doc.text(), text, "{expected:?}: the document is unchanged");
+    }
+    let owned = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+    let Err(error) = owned.try_replace_text_at_owned(&cut.location, "ACME", "Globex", None) else {
+        panic!("the owned route refuses it too");
+    };
+    assert!(error.to_string().contains("content control"), "{error}");
+}
+
+/// A complex field `instruction` whose result reads `result`, as Word writes
+/// it: begin, instruction, separate, result runs, end.
+fn complex_field(instruction: &str, result: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> {instruction} </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve">{result}</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+        ),
+        instruction = instruction,
+        result = result,
+    )
+}
+
+#[test]
+fn a_match_across_the_edge_of_a_complex_field_is_refused_on_every_route() {
+    // ACME once in a plain paragraph, then cut by the start of a PAGE field
+    // whose result reads "ME x".
+    let body = format!(
+        r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:r><w:t>AC</w:t></w:r>{}</w:p>"#,
+        complex_field("PAGE", "ME x")
+    );
+    let mut doc = doc_with_body(&body);
+    assert_eq!(texts(&doc), ["ACME plain", "ACME x"]);
+    let text = doc.text();
+    let refused = |name: &str, error: String, doc: &Document| {
+        assert!(
+            error.contains("\"ACME\"") && error.contains("edge of a field"),
+            "{name}: {error}"
+        );
+        assert_eq!(doc.text(), text, "{name}: the document is unchanged");
+    };
+    let error = doc.try_replace_text("ACME", "Globex").unwrap_err();
+    refused("try_replace_text", error.to_string(), &doc);
+    let error = doc.replace_text("ACME", "Globex").unwrap_err();
+    refused("replace_text", error.to_string(), &doc);
+    let error = doc
+        .replace_all(&HashMap::from([("ACME", "Globex")]))
+        .unwrap_err();
+    refused("replace_all", error.to_string(), &doc);
+    let error = doc
+        .replace_all_regex(&[("AC.E".to_owned(), "Globex".to_owned())])
+        .unwrap_err();
+    refused("replace_all_regex", error.to_string(), &doc);
+    let error = doc
+        .try_replace_all_regex_expected(&[("none", "x", Some(0)), ("AC.E", "Globex", None)])
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("pair 2: "), "{error}");
+    refused("try_replace_all_regex_expected", error, &doc);
+    let cut = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME x")
+        .expect("the paragraph the field cuts");
+    let error = doc
+        .try_replace_text_at(&cut.location, "ACME", "Globex", None)
+        .unwrap_err();
+    refused("try_replace_text_at", error.to_string(), &doc);
+}
+
+#[test]
+fn a_match_in_the_result_of_a_complex_field_is_refused_as_a_field_result() {
+    let body = format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>{}<w:r><w:t xml:space="preserve"> of </w:t></w:r>{}</w:p>"#,
+        complex_field("PAGE", "1"),
+        complex_field("NUMPAGES", "3")
+    );
+    let mut doc = doc_with_body(&body);
+    assert_eq!(texts(&doc), ["Page 1 of 3"]);
+    let text = doc.text();
+    let error = doc
+        .try_replace_text("Page 1 of 3", "Page 2 of 3")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("edge of a field"), "{error}");
+    let error = doc.try_replace_text("3", "4").unwrap_err().to_string();
+    assert!(
+        error.starts_with(
+            "the match \"3\" in the paragraph \"Page 1 of 3\" is the result of a field"
+        ) && error.contains("a field's result is the field's own, which Word may compute again"),
+        "{error}"
+    );
+    let error = doc.replace_regex(r"\d", "N").unwrap_err().to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(doc.text(), text, "the document is unchanged");
+    // The text around the fields is still replaced.
+    assert_eq!(doc.try_replace_text("Page", "Sheet").unwrap(), 1);
+    assert_eq!(texts(&doc), ["Sheet 1 of 3"]);
+}
+
+#[test]
+fn a_field_without_a_result_does_not_cut_a_match_and_a_hidden_result_does_not_join_one() {
+    // An index entry has no result: the word it sits in is still replaced.
+    let mut doc = doc_with_body(concat!(
+        r#"<w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> XE "intro" </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>duction</w:t></w:r></w:p>"#,
+    ));
+    assert_eq!(doc.try_replace_text("Introduction", "Preface").unwrap(), 1);
+    assert_eq!(texts(&doc), ["Preface"]);
+    // "BC" is not in the text a reader sees, "ABXCD": it is not matched
+    // across the field's result.
+    let mut doc = doc_with_body(&format!(
+        r#"<w:p><w:r><w:t>AB</w:t></w:r>{}<w:r><w:t>CD</w:t></w:r></w:p>"#,
+        complex_field("PAGE", "X")
+    ));
+    assert_eq!(texts(&doc), ["ABXCD"]);
+    assert_eq!(doc.try_replace_text("BC", "Z").unwrap(), 0);
+    assert_eq!(texts(&doc), ["ABXCD"]);
+}
+
+/// One entry of a table of contents as Word writes it: the heading's text
+/// and a tab in a hyperlink to its bookmark, with the PAGEREF of its page
+/// number inside the hyperlink too.
+fn word_toc_entry(heading: &str, page: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:hyperlink w:anchor="_Toc{heading}" w:history="1">"#,
+            r#"<w:r><w:rPr><w:rStyle w:val="Hyperlink"/><w:noProof/></w:rPr><w:t>{heading}</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:tab/></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:instrText xml:space="preserve"> PAGEREF _Toc{heading} \h </w:instrText></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:t>{page}</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:noProof/><w:webHidden/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"</w:hyperlink>"#,
+        ),
+        heading = heading,
+        page = page,
+    )
+}
+
+/// A table of contents as Word writes it, in its "Table of Contents" block
+/// control: the TOC field opens in the first entry's paragraph and ends in
+/// a paragraph of its own, so the model holds no `Field` for it, nor for the
+/// PAGEREF of the first entry. Then the two headings, and "Version 1".
+fn word_toc_document() -> Document {
+    let entry = |heading: &str, page: &str, field_start: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="TOC1"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9350"/></w:tabs></w:pPr>{field_start}{}</w:p>"#,
+            word_toc_entry(heading, page)
+        )
+    };
+    let toc_start = concat!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+    );
+    let heading = |id: usize, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:bookmarkStart w:id="{id}" w:name="_Toc{text}"/><w:r><w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="{id}"/></w:p>"#
+        )
+    };
+    doc_with_body(&format!(
+        concat!(
+            r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="TOCHeading"/></w:pPr><w:r><w:t>Contents</w:t></w:r></w:p>"#,
+            "{}{}",
+            r#"<w:p><w:r><w:rPr><w:b/><w:noProof/></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            r#"</w:sdtContent></w:sdt>"#,
+            "{}{}",
+            r#"<w:p><w:r><w:t>Version 1</w:t></w:r></w:p>"#,
+        ),
+        entry("Intro", "3", toc_start),
+        entry("Methods", "5", ""),
+        heading(1, "Intro"),
+        heading(2, "Methods"),
+    ))
+}
+
+#[test]
+fn the_page_numbers_of_a_table_of_contents_as_word_writes_it_are_field_results() {
+    use oxoffice_docx::ReplacementRefusal;
+    let doc = word_toc_document();
+    let before = texts(&doc);
+    assert_eq!(
+        before,
+        [
+            "Contents",
+            "Intro\t3",
+            "Methods\t5",
+            "",
+            "Intro",
+            "Methods",
+            "Version 1"
+        ]
+    );
+    // Refused by default, both page numbers named, the first entry's first.
+    for regex in [r"\d+", r"\d"] {
+        let mut doc = word_toc_document();
+        match doc
+            .try_replace_all_regex_checked(&[(regex, "N", None)], ReplaceOptions::default())
+            .unwrap()
+        {
+            Err(ReplacementRefusal::Uneditable(uneditable)) => {
+                let named = uneditable
+                    .matches
+                    .iter()
+                    .map(|left| (left.text.as_str(), left.paragraph.as_str()))
+                    .collect::<Vec<_>>();
+                assert_eq!(named, [("3", "Intro\t3"), ("5", "Methods\t5")]);
+            }
+            other => panic!("{regex}: {other:?}"),
+        }
+        assert_eq!(texts(&doc), before, "{regex}: the document is unchanged");
+        let error = doc.replace_regex(regex, "N").unwrap_err().to_string();
+        assert!(
+            error.starts_with(
+                "the match \"3\" in the paragraph \"Intro\t3\" is the result of a field"
+            ),
+            "{error}"
+        );
+        assert_eq!(texts(&doc), before);
+    }
+    let mut doc = word_toc_document();
+    assert!(matches!(
+        doc.try_replace_all_checked(&[("3", "three", None)], ReplaceOptions::default())
+            .unwrap(),
+        Err(ReplacementRefusal::Unreached(_))
+    ));
+    assert_eq!(texts(&doc), before);
+    // Allowed: every page number is left and named, and nothing else in the
+    // table of contents is edited.
+    let allowed = ReplaceOptions {
+        allow_unreached: true,
+    };
+    let mut doc = word_toc_document();
+    let report = doc
+        .try_replace_all_regex_checked(&[(r"\d+", "N", None)], allowed)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [1]);
+    let left = report
+        .left
+        .iter()
+        .map(|left| (left.index, left.text.as_str(), left.paragraph.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(left, [(0, "3", "Intro\t3"), (0, "5", "Methods\t5")]);
+    let mut after = before.clone();
+    after[6] = "Version N".into();
+    assert_eq!(texts(&doc), after);
+    let mut doc = word_toc_document();
+    let report = doc
+        .try_replace_all_checked(&[("3", "three", None)], allowed)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [0]);
+    assert_eq!(report.left.len(), 1, "{:?}", report.left);
+    assert_eq!(texts(&doc), before);
+    // The entries are copies of the headings: replaced with them.
+    let mut doc = word_toc_document();
+    assert_eq!(doc.try_replace_text("Intro", "Introduction").unwrap(), 2);
+    assert_eq!(texts(&doc)[1], "Introduction\t3");
+    assert_eq!(texts(&doc)[4], "Introduction");
+    let mut doc = word_toc_document();
+    let report = doc
+        .try_replace_all_regex_checked(&[("Meth(ods)", "Way$1", None)], ReplaceOptions::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [2]);
+    assert_eq!(texts(&doc)[2], "Wayods\t5");
+}
+
+#[test]
+fn a_match_across_the_edge_of_a_field_left_open_at_the_end_of_its_paragraph_is_refused() {
+    // "See " before the TOC field, "Intro" its first entry: "See Intro"
+    // would move the entry out of the field.
+    let mut doc = doc_with_body(&format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>{}</w:p>"#,
+            r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> after</w:t></w:r></w:p>"#,
+        ),
+        word_toc_entry("Intro", "3"),
+    ));
+    let before = texts(&doc);
+    assert_eq!(before, ["See Intro\t3", " after"]);
+    let error = doc
+        .try_replace_text("See Intro", "X")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("the match \"See Intro\" in the paragraph \"See Intro\t3\" runs across the edge of a field"),
+        "{error}"
+    );
+    let error = doc.replace_regex("e+ I", "X").unwrap_err().to_string();
+    assert!(error.contains("runs across the edge of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+    // Inside the entry, and after the field's end, text is replaced.
+    assert_eq!(doc.try_replace_text("Intro", "Start").unwrap(), 1);
+    assert_eq!(doc.try_replace_text("after", "later").unwrap(), 1);
+    assert_eq!(texts(&doc), ["See Start\t3", " later"]);
+}
+
+/// "See " and a REF whose result, "ACME said", runs over three paragraphs:
+/// "ACME said", "ACME again" in a paragraph with no field mark, and "ACME
+/// last" before the field's end.
+#[test]
+fn a_cell_inside_the_result_of_a_field_that_spans_a_table_is_a_field_result() {
+    // A REF opened before a table and ended after it: its result holds the
+    // table, as a DATABASE field's does.
+    let body = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>See</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+        r#"<w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t>ACME in a cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> and ACME</w:t></w:r></w:p>"#,
+    );
+    let mut doc = doc_with_body(body);
+    let before = doc.to_bytes().unwrap();
+    for tracked in [false, true] {
+        let changes = oxoffice_docx::TrackedChanges::new(
+            "Rev",
+            oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+        )
+        .unwrap();
+        if tracked {
+            doc.start_tracked_changes(&changes).unwrap();
+        }
+        let error = match doc.try_replace_text_in_cell((0, 0, 0), None, "ACME", "Globex", None) {
+            Ok(found) => panic!("tracked {tracked}: the cell is in the REF's result: {found:?}"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"ACME in a cell\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        // The in-place cell route Python takes.
+        let error = match doc.replace_cell_text_in_block(0, (0, 0), "ACME", "Globex", None) {
+            Ok(found) => panic!("tracked {tracked}: in place: {found:?}"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        if tracked {
+            doc.stop_tracked_changes();
+        }
+        assert_eq!(doc.to_bytes().unwrap(), before, "tracked {tracked}");
+    }
+}
+
+const REF_OVER_PARAGRAPHS: &str = concat!(
+    r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+    r#"<w:r><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ACME said</w:t></w:r></w:p>"#,
+    r#"<w:p><w:r><w:t>ACME again</w:t></w:r></w:p>"#,
+    r#"<w:p><w:r><w:t>ACME last</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+    r#"<w:r><w:t xml:space="preserve"> and ACME</w:t></w:r></w:p>"#,
+);
+
+#[test]
+fn thousands_of_fields_never_closed_leave_a_replacement_fast_and_right() {
+    // A broken or hostile file: a table of contents opens, then every
+    // paragraph opens fields it never closes, thousands in all, so the text
+    // after them is a field's code. The walks carry the open fields over
+    // every paragraph. (The cost per open field is checked in the oxml
+    // crate, without the whole-document checks of a debug build.)
+    const PARAGRAPHS: usize = 750;
+    const BEGINS_PER_PARAGRAPH: usize = 4;
+    let begins = r#"<w:fldChar w:fldCharType="begin"/>"#.repeat(BEGINS_PER_PARAGRAPH);
+    let mut body = String::from(concat!(
+        r#"<w:p><w:r><w:t>Plain</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/>"#,
+        r#"<w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText>"#,
+        r#"<w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Contents</w:t></w:r></w:p>"#,
+    ));
+    body.push_str(
+        &format!(r#"<w:p><w:r>{begins}</w:r><w:r><w:t>Entry</w:t></w:r></w:p>"#).repeat(PARAGRAPHS),
+    );
+    let mut doc = doc_with_body(&body);
+    let started = std::time::Instant::now();
+    let report = doc
+        .try_replace_all_checked(
+            &[
+                ("Contents", "Index", None),
+                ("Plain", "Clear", None),
+                ("Entry", "Item", None),
+            ],
+            ReplaceOptions {
+                allow_unreached: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [1, 1, 0]);
+    assert_eq!(report.left.len(), PARAGRAPHS);
+    assert!(report.left.iter().all(|left| left.in_field_result()));
+    let last = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .last()
+        .expect("the last paragraph");
+    let error = doc
+        .try_replace_text_at(&last.location, "Entry", "Item", None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    let elapsed = started.elapsed();
+    let texts = texts(&doc);
+    assert_eq!(texts[..2], ["Clear", "Index"]);
+    assert!(texts[2..].iter().all(|text| text == "Entry"));
+    assert!(elapsed.as_secs() < 60, "{elapsed:?}");
+}
+
+#[test]
+fn the_result_of_a_field_that_spans_paragraphs_is_a_field_result_on_every_route() {
+    use oxoffice_docx::ReplacementRefusal;
+    let mut doc = doc_with_body(REF_OVER_PARAGRAPHS);
+    let before = texts(&doc);
+    assert_eq!(
+        before,
+        ["See ACME said", "ACME again", "ACME last and ACME"]
+    );
+    let error = doc
+        .try_replace_text("ACME", "Globex")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(
+            "the match \"ACME\" in the paragraph \"See ACME said\" is the result of a field"
+        ) && error.contains("(and 2 more)"),
+        "{error}"
+    );
+    let error = doc.replace_regex("AC.E", "Globex").unwrap_err().to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+    // A scoped replacement in the paragraph without a field mark knows it
+    // is in the field's result, owned or not.
+    let middle = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME again")
+        .expect("the middle paragraph");
+    let error = doc
+        .try_replace_text_at(&middle.location, "ACME", "Globex", None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(
+            "the match \"ACME\" in the paragraph \"ACME again\" is the result of a field"
+        ),
+        "{error}"
+    );
+    let owned = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+    let Err(error) = owned.try_replace_text_at_owned(&middle.location, "ACME", "Globex", None)
+    else {
+        panic!("the owned route refuses it too");
+    };
+    assert!(
+        error.to_string().contains("is the result of a field"),
+        "{error}"
+    );
+    // Tracked, under a session.
+    let changes = oxoffice_docx::TrackedChanges::new(
+        "Rev",
+        oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+    )
+    .unwrap();
+    let mut session = doc.track_changes(&changes);
+    let error = session
+        .try_replace_text_at(&middle.location, "ACME", "Globex", None)
+        .expect_err("the middle paragraph is in the REF's result")
+        .to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert!(session.revision_ids().is_empty());
+    drop(session);
+    assert_eq!(texts(&doc), before);
+    // Allowed: the three in the result are left and named, the one after the
+    // field's end is replaced.
+    let report = doc
+        .try_replace_all_regex_checked(
+            &[("ACME", "Globex", None)],
+            ReplaceOptions {
+                allow_unreached: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.counts, [1]);
+    let left = report
+        .left
+        .iter()
+        .map(|left| left.paragraph.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(left, ["See ACME said", "ACME again", "ACME last and ACME"]);
+    assert_eq!(
+        texts(&doc),
+        ["See ACME said", "ACME again", "ACME last and Globex"]
+    );
+    // The literal batch refuses what it leaves.
+    let mut doc = doc_with_body(REF_OVER_PARAGRAPHS);
+    assert!(matches!(
+        doc.try_replace_all_checked(&[("ACME", "Globex", None)], ReplaceOptions::default())
+            .unwrap(),
+        Err(ReplacementRefusal::Unreached(_))
+    ));
+    assert_eq!(texts(&doc), before);
+}
+
+/// A body as Word writes it, its identifiers on every paragraph and run, a
+/// bookmark and proofing marks: a REF whose begin, code and separator a
+/// tracked insertion holds, whose result runs over a plain paragraph and a
+/// table to its end, and a paragraph after the field.
+const REF_BEGUN_IN_AN_INSERTION: &str = concat!(
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3">"#,
+    r#"<w:r w:rsidR="00A1B2C3"><w:t xml:space="preserve">See </w:t></w:r>"#,
+    r#"<w:ins w:id="1" w:author="Ann" w:date="2026-11-27T09:00:00Z">"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:fldChar w:fldCharType="begin"/></w:r>"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:fldChar w:fldCharType="separate"/></w:r>"#,
+    r#"<w:r w:rsidR="00D4E5F6"><w:t>ACME said</w:t></w:r></w:ins></w:p>"#,
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:bookmarkStart w:id="0" w:name="_bm"/>"#,
+    r#"<w:proofErr w:type="spellStart"/><w:r w:rsidR="00A1B2C3"><w:t>ACME again</w:t></w:r>"#,
+    r#"<w:proofErr w:type="spellEnd"/><w:bookmarkEnd w:id="0"/></w:p>"#,
+    r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+    r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr w:rsidR="00A1B2C3"><w:tc>"#,
+    r#"<w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3">"#,
+    r#"<w:r w:rsidR="00A1B2C3"><w:t>ACME in a cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:r w:rsidR="00A1B2C3"><w:t>ACME last</w:t></w:r>"#,
+    r#"<w:r w:rsidR="00A1B2C3"><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    r#"<w:p w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:r w:rsidR="00A1B2C3"><w:t>ACME after</w:t></w:r></w:p>"#,
+);
+
+#[test]
+fn a_field_begun_in_a_tracked_insertion_holds_the_paragraphs_after_it_on_every_scoped_route() {
+    // The scoped routes read the paragraphs before their target with a
+    // cheap look before each walk: the look must see the marks inside the
+    // insertion, among Word's identifiers.
+    let mut doc = doc_with_body(REF_BEGUN_IN_AN_INSERTION);
+    let before = doc.to_bytes().unwrap();
+    let paragraphs = doc.story_paragraphs().unwrap();
+    let location = |text: &str| {
+        paragraphs
+            .iter()
+            .find(|paragraph| paragraph.text == text)
+            .unwrap_or_else(|| panic!("the paragraph {text:?}"))
+            .location
+            .clone()
+    };
+    let middle = location("ACME again");
+    let after = location("ACME after");
+    let in_place = doc
+        .direct_body_item_location(1)
+        .unwrap()
+        .expect("the middle paragraph has a location");
+    let block = oxoffice_docx::ControlBlock {
+        slot: 1,
+        owner_index: 0,
+        item_index: 0,
+    };
+    let changes = oxoffice_docx::TrackedChanges::new(
+        "Rev",
+        oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+    )
+    .unwrap();
+    for tracked in [false, true] {
+        if tracked {
+            doc.start_tracked_changes(&changes).unwrap();
+        }
+        let error = doc
+            .try_replace_text_at(&middle, "ACME", "Globex", None)
+            .expect_err("the middle paragraph is in the REF's result")
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"ACME again\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        // The in-place routes Python takes.
+        let error = doc
+            .replace_text_in_block(&in_place, block, "ACME", "Globex", None)
+            .expect_err("in place, the middle paragraph is in the REF's result")
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        let error = doc
+            .try_replace_text_in_cell((0, 0, 0), None, "ACME", "Globex", None)
+            .expect_err("the cell is in the REF's result")
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"ACME in a cell\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        let error = doc
+            .replace_cell_text_in_block(0, (0, 0), "ACME", "Globex", None)
+            .expect_err("in place, the cell is in the REF's result")
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        if tracked {
+            doc.stop_tracked_changes();
+        }
+        assert_eq!(doc.to_bytes().unwrap(), before, "tracked {tracked}");
+    }
+    // After the field's end, text is replaced.
+    assert_eq!(
+        doc.try_replace_text_at(&after, "ACME", "Globex", None)
+            .unwrap()
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn a_cell_after_a_field_left_open_in_the_cell_before_it_is_a_field_result() {
+    // A REF begun in cell A1 and never closed: B1 is in its result, as the
+    // whole-document walk reads it, on every cell route.
+    let body = concat!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> REF x </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve">foo A1</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">foo B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">foo after</w:t></w:r></w:p>"#,
+    );
+    let mut doc = doc_with_body(body);
+    let before = doc.to_bytes().unwrap();
+    let changes = oxoffice_docx::TrackedChanges::new(
+        "Rev",
+        oxoffice_docx::RevisionDate::At("2026-11-27T10:00:00Z"),
+    )
+    .unwrap();
+    for tracked in [false, true] {
+        if tracked {
+            doc.start_tracked_changes(&changes).unwrap();
+        }
+        let error = doc
+            .try_replace_text_in_cell((0, 0, 1), None, "foo", "bar", None)
+            .expect_err("B1 is in the REF's result")
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"foo\" in the paragraph \"foo B1\" is the result of a field"
+            ),
+            "tracked {tracked}: {error}"
+        );
+        // The in-place cell route Python takes.
+        let error = doc
+            .replace_cell_text_in_block(0, (0, 1), "foo", "bar", None)
+            .expect_err("in place, B1 is in the REF's result")
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "tracked {tracked}: {error}"
+        );
+        if tracked {
+            doc.stop_tracked_changes();
+        }
+        assert_eq!(doc.to_bytes().unwrap(), before, "tracked {tracked}");
+    }
+}
+
+#[test]
+fn a_field_mark_written_with_a_character_reference_reads_as_its_kind() {
+    // `&#x62;egin` is "begin", as an XML reader reads it.
+    let mut doc = doc_with_body(&REF_OVER_PARAGRAPHS.replacen(
+        r#"w:fldCharType="begin""#,
+        r#"w:fldCharType="&#x62;egin""#,
+        1,
+    ));
+    let before = texts(&doc);
+    let middle = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME again")
+        .expect("the middle paragraph");
+    let error = doc
+        .try_replace_text_at(&middle.location, "ACME", "Globex", None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(
+            "the match \"ACME\" in the paragraph \"ACME again\" is the result of a field"
+        ),
+        "{error}"
+    );
+    let error = doc
+        .try_replace_text("ACME", "Globex")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+}
+
+#[test]
+fn a_field_inside_a_hyperlink_in_the_result_of_another_field_is_a_field_result() {
+    // A REF whose result holds "Sec " and a PAGE field inside a hyperlink:
+    // the model holds neither as one `Field`.
+    let mut doc = doc_with_body(&format!(
+        concat!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> REF x \h </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:hyperlink w:anchor="x"><w:r><w:t xml:space="preserve">Sec </w:t></w:r>{}</w:hyperlink>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> 7</w:t></w:r></w:p>"#,
+        ),
+        complex_field("PAGE", "4"),
+    ));
+    let before = texts(&doc);
+    assert_eq!(before, ["Sec 4 7"]);
+    let error = doc
+        .replace_all_regex(&[(r"\d".into(), "N".into())])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("the match \"4\" in the paragraph \"Sec 4 7\" is the result of a field"),
+        "{error}"
+    );
+    let error = doc.try_replace_text("Sec", "Part").unwrap_err().to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(texts(&doc), before);
+    assert_eq!(doc.try_replace_text("7", "8").unwrap(), 1);
+    assert_eq!(texts(&doc), ["Sec 4 8"]);
+}
+
+#[test]
+fn a_simple_field_result_is_replaced_in_the_paragraph_and_refused_inside_a_control_or_an_insertion()
+{
+    let field =
+        r#"<w:fldSimple w:instr=" MERGEFIELD Name "><w:r><w:t>ACME</w:t></w:r></w:fldSimple>"#;
+    let dear = r#"<w:r><w:t xml:space="preserve">Dear </w:t></w:r>"#;
+    // Directly in the paragraph, the result is replaced, literal and regex.
+    for regex in [false, true] {
+        let mut doc = doc_with_body(&format!("<w:p>{dear}{field}</w:p>"));
+        let count = if regex {
+            doc.replace_all_regex(&[("AC.E".into(), "Globex".into())])
+                .unwrap()
+        } else {
+            doc.try_replace_text("ACME", "Globex").unwrap()
+        };
+        assert_eq!(count, 1);
+        assert_eq!(texts(&doc), ["Dear Globex"]);
+    }
+    // Inside a content control or a tracked insertion, the replacement does
+    // not write through the wrapper into the field: refused as a field
+    // result, the document unchanged.
+    for wrapped in [
+        format!("<w:sdt><w:sdtContent>{field}</w:sdtContent></w:sdt>"),
+        format!(r#"<w:ins w:id="7" w:author="A" w:date="2026-01-01T00:00:00Z">{field}</w:ins>"#),
+    ] {
+        let mut doc = doc_with_body(&format!("<w:p>{dear}{wrapped}</w:p>"));
+        assert_eq!(texts(&doc), ["Dear ACME"]);
+        let error = doc
+            .try_replace_text("ACME", "Globex")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with(
+                "the match \"ACME\" in the paragraph \"Dear ACME\" is the result of a field"
+            ),
+            "{wrapped}: {error}"
+        );
+        let error = doc
+            .replace_all_regex(&[("AC.E".into(), "Globex".into())])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("is the result of a field"),
+            "{wrapped}: {error}"
+        );
+        assert_eq!(texts(&doc), ["Dear ACME"]);
+    }
+}
+
+/// "Chapter 2, page " then a PAGE field whose result is "1", and "Version 1"
+/// in plain text: a digit in a field's result among two that can be replaced.
+fn page_and_version() -> Document {
+    doc_with_body(&format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Chapter 2, page </w:t></w:r>{}</w:p><w:p><w:r><w:t>Version 1</w:t></w:r></w:p>"#,
+        complex_field("PAGE", "1")
+    ))
+}
+
+#[test]
+fn a_batch_refuses_a_match_in_a_field_result_by_default_and_leaves_and_names_it_when_allowed() {
+    use oxoffice_docx::ReplacementRefusal;
+    let refusal = "pair 1: the match \"1\" in the paragraph \"Chapter 2, page 1\" is the result of a field; a field's result is the field's own, which Word may compute again, and the replacement cannot edit it, so nothing was replaced";
+    let named =
+        "pair 1: the match \"1\" in the paragraph \"Chapter 2, page 1\" is the result of a field";
+    let allowed = ReplaceOptions {
+        allow_unreached: true,
+    };
+    // Refused by default, the document unchanged.
+    let mut doc = page_and_version();
+    let before = texts(&doc);
+    match doc
+        .try_replace_all_regex_checked(&[(r"\d", "N", None)], ReplaceOptions::default())
+        .unwrap()
+    {
+        Err(ReplacementRefusal::Uneditable(uneditable)) => {
+            assert_eq!(uneditable.to_string(), refusal);
+            assert_eq!(uneditable.matches.len(), 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    match doc
+        .replace_all_regex_with(&[(r"\d".into(), "N".into())], ReplaceOptions::default())
+        .unwrap()
+    {
+        Err(ReplacementRefusal::Uneditable(uneditable)) => {
+            assert_eq!(uneditable.to_string(), refusal["pair 1: ".len()..]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        doc.try_replace_all_checked(&[("1", "one", None)], ReplaceOptions::default())
+            .unwrap(),
+        Err(ReplacementRefusal::Unreached(_))
+    ));
+    assert_eq!(texts(&doc), before);
+    // Allowed: the two plain digits are replaced, the field's "1" is left as
+    // it is, out of the count, and named once.
+    let check = |report: oxoffice_docx::ReplacementReport, count: usize, doc: &Document| {
+        assert_eq!(report.counts, [count]);
+        assert_eq!(report.left.len(), 1, "{:?}", report.left);
+        let left = &report.left[0];
+        assert_eq!(
+            (left.index, left.text.as_str(), left.paragraph.as_str()),
+            (0, "1", "Chapter 2, page 1")
+        );
+        assert_eq!(left.place(), "is the result of a field");
+        assert!(left.in_field_result());
+        assert_eq!(left.to_string(), named);
+        let fields = doc.fields().unwrap();
+        assert_eq!(fields.len(), 1, "the PAGE field is kept");
+    };
+    let mut doc = page_and_version();
+    let report = doc
+        .try_replace_all_regex_checked(&[(r"\d", "N", Some(2))], allowed)
+        .unwrap()
+        .unwrap();
+    check(report, 2, &doc);
+    assert_eq!(texts(&doc), ["Chapter N, page 1", "Version N"]);
+    let mut doc = page_and_version();
+    let report = doc
+        .replace_all_regex_with(&[(r"\d".into(), "N".into())], allowed)
+        .unwrap()
+        .unwrap();
+    check(report, 2, &doc);
+    assert_eq!(texts(&doc), ["Chapter N, page 1", "Version N"]);
+    // The literal batch keeps its rule, and leaves and names the same match.
+    let mut doc = page_and_version();
+    let report = doc
+        .try_replace_all_checked(&[("1", "one", None)], allowed)
+        .unwrap()
+        .unwrap();
+    check(report, 1, &doc);
+    assert_eq!(texts(&doc), ["Chapter 2, page 1", "Version one"]);
+    // A refusal with no way out does not offer one.
+    let mut doc = page_and_version();
+    let error = doc.replace_regex(r"\d", "N").unwrap_err().to_string();
+    assert!(!error.contains("allow"), "{error}");
+}
+
+#[test]
+fn a_refused_match_names_the_placeholders_of_replace_all_as_the_caller_wrote_them() {
+    let mut doc = doc_with_body(
+        r#"<w:p><w:r><w:t xml:space="preserve">Dear {name}, AC</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>ME</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
+    );
+    let error = doc
+        .replace_all(&HashMap::from([("{name}", "Bob"), ("ACME", "Globex")]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(
+            "in the paragraph \"Dear {name}, ACME\" runs across the edge of a content control"
+        ),
+        "{error}"
+    );
+    assert!(
+        !error.contains(|c: char| ('\u{100000}'..='\u{10FFFD}').contains(&c)),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_refused_match_names_an_empty_control_and_counts_a_text_box_once() {
+    let mut doc = doc_with_body(
+        r#"<w:p><w:r><w:t>AC</w:t></w:r><w:sdt><w:sdtContent/></w:sdt><w:r><w:t>ME</w:t></w:r></w:p>"#,
+    );
+    let error = doc.try_replace_text("ACME", "Globex").unwrap_err();
+    assert!(
+        error.to_string().contains("edge of a content control"),
+        "{error}"
+    );
+    let cut = r#"<w:p><w:r><w:t>AC</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>ME</w:t></w:r></w:sdtContent></w:sdt></w:p>"#;
+    let mut doc = doc_with_body(&format!("<w:p>{}</w:p>", text_box_run(81, cut)));
+    let error = doc.try_replace_text("ACME", "Globex").unwrap_err();
+    assert!(
+        error.to_string().contains("content control") && !error.to_string().contains("more"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_match_inside_one_stretch_is_still_replaced_beside_a_control() {
+    let mut doc = doc_with_body(
+        r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:sdt><w:sdtContent><w:r><w:t>ACME control</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
+    );
+    assert_eq!(doc.try_replace_text("ACME", "Globex").unwrap(), 2);
 }

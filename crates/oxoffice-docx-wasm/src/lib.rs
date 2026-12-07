@@ -83,10 +83,16 @@ impl WasmDocument {
         Ok(())
     }
 
-    /// Replace all occurrences of a placeholder with a value.
+    /// Replace all occurrences of a placeholder with a value. A match across
+    /// the edge of a content control, a tracked insertion, a smart tag, a
+    /// custom XML element or a field, or in the result of a complex field,
+    /// cannot be edited and throws, leaving the document unchanged.
     #[wasm_bindgen(js_name = "replacePlaceholder")]
-    pub fn replace_placeholder(&mut self, placeholder: &str, value: &str) -> u32 {
-        self.inner.replace_text(placeholder, value) as u32
+    pub fn replace_placeholder(&mut self, placeholder: &str, value: &str) -> Result<u32, JsValue> {
+        self.inner
+            .replace_text(placeholder, value)
+            .map(|count| count as u32)
+            .map_err(|error| js_error(error.to_string()))
     }
 
     /// Set the text of one table cell. Table, row and column are 0-based.

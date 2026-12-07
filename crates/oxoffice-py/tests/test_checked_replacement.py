@@ -61,14 +61,20 @@ def test_a_pair_cut_by_a_control_a_revision_or_a_field_is_refused_and_nothing_ch
     assert (error.index, error.placeholder, error.left) == (1, "ACME", 3)
     assert [p.text for p in error.paragraphs] == ["ACME control", "ACME insertion", "ACME field"]
     assert {(p.kind, p.part_name) for p in error.paragraphs} == {("body", "/word/document.xml")}
-    assert 'pair 1: 3 occurrence(s) of "ACME" left after its replacement' in str(error)
+    assert 'pair 2: 3 occurrence(s) of "ACME" left after its replacement' in str(error)
     assert "allow_unreached=True" in str(error)
     assert doc.to_bytes() == before
     assert doc.count_text("Northwind") == {"header": 1}
 
 
 def test_allow_unreached_replaces_what_can_be_reached(doc):
-    assert doc.replace_all([("ACME", "Globex", 1)], allow_unreached=True) == (1,)
+    with pytest.warns(oxdocx.UnreachedTextWarning) as caught:
+        assert doc.replace_all([("ACME", "Globex", 1)], allow_unreached=True) == (1,)
+    assert [place for _, _, _, place in caught[0].message.left] == [
+        "runs across the edge of a content control",
+        "runs across the edge of a tracked change",
+        "runs across the edge of a field",
+    ]
     assert doc.count_text("ACME") == {"body": 3}
     assert doc.count_text("Globex plain") == {"body": 1}
 
@@ -96,7 +102,7 @@ def test_a_document_the_check_could_not_read_does_not_open(producer):
         for item in source.infolist():
             if item.filename != "word/header1.xml":
                 target.writestr(item, source.read(item.filename))
-    with pytest.raises(oxdocx.DocxError, match="missing part"):
+    with pytest.raises(oxdocx.DocxError, match="^part /word/header1.xml of the header story is missing"):
         oxdocx.Document.from_bytes(out.getvalue())
 
 
@@ -123,7 +129,10 @@ def test_handles_read_after_a_replacement_made_before_any_read_as_after_one_made
 
 
 @pytest.mark.parametrize("producer", PRODUCERS)
-def test_try_replace_text_does_not_check_the_reach(producer):
+def test_try_replace_text_refuses_a_match_across_an_edge_and_changes_nothing(producer):
     doc = report(producer)
-    assert doc.try_replace_text("ACME", "Globex") == 1
-    assert doc.count_text("ACME") == {"body": 3}
+    before = doc.to_bytes()
+    with pytest.raises(oxdocx.DocxError, match="^the match \"ACME\" .* edge of a content control") as refused:
+        doc.try_replace_text("ACME", "Globex")
+    assert not isinstance(refused.value, oxdocx.UnreachedTextError)
+    assert doc.to_bytes() == before

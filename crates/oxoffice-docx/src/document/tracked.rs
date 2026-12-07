@@ -174,15 +174,21 @@ impl Document {
             return Err(super::redline::refused("a replacement in a text box"));
         }
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
+        // The complex fields open where the paragraph starts.
+        let mut open = {
+            let (source, item) = self.story_item_source(location)?;
+            oxoffice_docx_oxml::placeholder::open_fields_at(source.xml.as_ref(), item.full.start)
+        };
         let mut mismatch = None;
         let result = self.with_replace_pattern(
             || ReplacePattern::literal(placeholder, replacement),
             |document| {
                 document.edit_story_paragraph(location, |paragraph| {
-                    let found = oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+                    let found = super::replace::scoped_paragraph_replacement(
                         paragraph.inner,
                         placeholder,
                         replacement,
+                        &mut open,
                     )?;
                     match expected {
                         Some(expected) if expected != found => {
@@ -253,9 +259,12 @@ impl Document {
         replacement: &str,
         expected: Option<usize>,
     ) -> Result<std::result::Result<usize, ReplacementCountMismatch>> {
-        let before = self.read_cell(table, row, cell, Clone::clone)?;
+        let (before, first) = self.read_cell(table, row, cell, |cell| {
+            (cell.clone(), first_cell_paragraph(cell))
+        })?;
+        let open = self.open_fields_before_body_paragraph(first);
         let (found, after) =
-            self.cell_replacement_redlined(&before, paragraph, placeholder, replacement)?;
+            self.cell_replacement_redlined(&before, paragraph, placeholder, replacement, open)?;
         self.commit_redlined_cell((table, row, cell), &before, after)?;
         Ok(match expected {
             Some(expected) if expected != found => Err(ReplacementCountMismatch::in_item(
@@ -268,13 +277,16 @@ impl Document {
     }
 
     /// Cell `before` with each `placeholder` of its paragraphs, or of the one
-    /// given, replaced as tracked changes, and how many were found.
+    /// given, replaced as tracked changes, and how many were found. `open`
+    /// holds the complex fields open where the cell starts, see
+    /// [`Self::open_fields_before_body_paragraph`].
     pub(super) fn cell_replacement_redlined(
         &mut self,
         before: &CT_Tc,
         paragraph: Option<usize>,
         placeholder: &str,
         replacement: &str,
+        mut open: oxoffice_docx_oxml::placeholder::OpenFields,
     ) -> Result<(usize, CT_Tc)> {
         if before
             .content
@@ -294,15 +306,23 @@ impl Document {
             None => 0..count,
         };
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
+        // The complex fields open where the first paragraph replaced starts:
+        // `open` holds those open where the cell starts.
+        for content in &before.content[..paragraphs.start] {
+            if let CellContent::Paragraph(paragraph) = content {
+                open.advance(paragraph);
+            }
+        }
         self.with_replace_pattern(
             || ReplacePattern::literal(placeholder, replacement),
             |document| {
                 document.cell_paragraphs_redlined(before, paragraphs, |paragraph| {
-                    Ok(oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+                    super::replace::scoped_paragraph_replacement(
                         paragraph,
                         placeholder,
                         replacement,
-                    )?)
+                        &mut open,
+                    )
                 })
             },
         )
@@ -358,7 +378,7 @@ impl Document {
     }
 
     /// `read` on cell `cell` of row `row` of body table `table`.
-    fn read_cell<T>(
+    pub(super) fn read_cell<T>(
         &self,
         table: usize,
         row: usize,
@@ -1389,6 +1409,18 @@ impl Document {
 }
 
 /// `block` written alone, with its namespace declarations.
+/// Where the first paragraph of `cell` sits, to find the complex fields open
+/// where the cell starts; null when the cell opens with no paragraph.
+pub(super) fn first_cell_paragraph(cell: &CT_Tc) -> *const oxoffice_docx_oxml::text::CT_P {
+    cell.content
+        .iter()
+        .find_map(|content| match content {
+            CellContent::Paragraph(paragraph) => Some(std::ptr::from_ref(paragraph)),
+            _ => None,
+        })
+        .unwrap_or(std::ptr::null())
+}
+
 pub(super) fn block_xml(block: &BodyContent) -> Result<String> {
     let fragment = match block {
         BodyContent::Paragraph(paragraph) => ContentFragment::paragraph((**paragraph).clone())?,
@@ -1808,8 +1840,18 @@ impl TrackedDocument<'_> {
         &mut self,
         pairs: &[(&str, &str, Option<usize>)],
         options: ReplaceOptions,
-    ) -> Result<std::result::Result<Vec<usize>, ReplacementRefusal>> {
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         self.run_refusable(|document| document.try_replace_all_checked(pairs, options))
+    }
+
+    /// [`Document::try_replace_all_regex_checked`], written as tracked
+    /// changes.
+    pub fn try_replace_all_regex_checked(
+        &mut self,
+        pairs: &[(&str, &str, Option<usize>)],
+        options: ReplaceOptions,
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
+        self.run_refusable(|document| document.try_replace_all_regex_checked(pairs, options))
     }
 
     /// [`Document::try_replace_all_regex_expected`], written as tracked

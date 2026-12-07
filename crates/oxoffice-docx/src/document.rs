@@ -73,7 +73,8 @@ mod story_paragraphs;
 mod tracked;
 pub use body_item_pages::BlockPages;
 pub use checked_replacement::{
-    ReplaceOptions, ReplacementRefusal, UncheckedReplacement, UnreachedReplacement,
+    ReplaceOptions, ReplacementRefusal, ReplacementReport, UncheckedReplacement, UneditableMatch,
+    UneditableReplacement, UnreachedReplacement,
 };
 pub use story_paragraphs::StoryParagraph;
 pub use tracked::{TrackedChanges, TrackedDocument, TrackedSession};

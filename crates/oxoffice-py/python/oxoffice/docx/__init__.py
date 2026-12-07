@@ -71,8 +71,8 @@ class ReplacementCountError(DocxError):
 class UnreachedTextError(DocxError):
     """A ``Document.replace_all`` pair left its text in the document, out of its replacement's reach.
 
-    A match across the edge of a content control, a tracked change or a field is not replaced. ``index`` is the
-    position of the pair, ``placeholder`` its text, ``left`` the occurrences left, and ``paragraphs`` the
+    A match across the edge of a content control, a tracked change or a field, or in the result of a complex field
+    (such as PAGE), is not replaced. ``index`` is the position of the pair, ``placeholder`` its text, ``left`` the occurrences left, and ``paragraphs`` the
     ``StoryParagraph`` objects that hold them. ``left`` is ``None`` when the check could not read the document's
     stories, such as a header whose part is missing. Nothing was changed; ``allow_unreached=True`` skips the check
     and replaces what can be reached.
@@ -86,6 +86,25 @@ class UnreachedTextError(DocxError):
         self.placeholder = placeholder
         self.left = left
         self.paragraphs = paragraphs
+
+    def __str__(self) -> str:
+        return str(self.args[0])
+
+
+class UnreachedTextWarning(UserWarning):
+    """A replacement under ``allow_unreached=True`` left matches as they are, out of its reach.
+
+    ``replace_all``, ``replace_all_regex`` and ``replace_all_regex_expected`` warn with it, before the document
+    changes, when a match they found cannot be edited: across the edge of a content control, a tracked change, a
+    smart tag, a custom XML element or a field, or in the result of a complex field such as PAGE. The other matches
+    were replaced and the counts leave these out. ``left`` holds one ``(index, text, paragraph, place)`` tuple per
+    match: the position of its pair, the match, the text of its paragraph, and where it lies, such as ``"is the
+    result of a field"``. A filter that turns the warning into an error leaves the document unchanged.
+    """
+
+    def __init__(self, message: str, left: tuple = ()) -> None:
+        super().__init__(message, left)
+        self.left = left
 
     def __str__(self) -> str:
         return str(self.args[0])
@@ -344,6 +363,7 @@ __all__ = [
     "DocxError",
     "ReplacementCountError",
     "UnreachedTextError",
+    "UnreachedTextWarning",
     "Revision",
     "TrackedChanges",
     "Row",

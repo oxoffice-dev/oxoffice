@@ -626,6 +626,7 @@ pub(super) fn paired_scoped_edits(
             placeholder,
             replacement,
             literal_input,
+            oxoffice_docx_oxml::placeholder::open_fields_at(xml, range.start),
         );
         let (raw, actual_count) = counterpart?;
         let raw = without_inherited_root_declarations(&xml[range.clone()], raw, &scope);

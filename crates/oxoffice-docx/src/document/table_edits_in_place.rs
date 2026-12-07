@@ -710,9 +710,17 @@ impl Document {
         expected: Option<usize>,
     ) -> Result<Option<std::result::Result<usize, ReplacementCountMismatch>>> {
         self.edit_direct_table(table, |document, _| {
-            let before = checked_cell(document.checked_table_mut(table)?.inner, row, cell)?.clone();
-            let (found, after) =
-                document.cell_replacement_redlined(&before, None, placeholder, replacement)?;
+            let before = checked_cell(document.checked_table_mut(table)?.inner, row, cell)?;
+            let first = tracked::first_cell_paragraph(before);
+            let before = before.clone();
+            let open = document.open_fields_before_body_paragraph(first);
+            let (found, after) = document.cell_replacement_redlined(
+                &before,
+                None,
+                placeholder,
+                replacement,
+                open,
+            )?;
             Ok(match expected {
                 Some(expected) if expected != found => TableEdit::Unchanged(Err(
                     ReplacementCountMismatch::in_item(placeholder, expected, found),
@@ -750,13 +758,26 @@ impl Document {
         let scope = story_namespace_scope_at(&source.xml, span.start)?;
         let literal_input = Cell::new(false);
         let mut operation = oxoffice_docx_oxml::document::ScopedWordOperation::new(&source.xml);
-        let (raw, count) = operation.replace_block_with_literal_input(
+        // The walk starts at the cell: the fields open there are those the
+        // body paragraphs before its first leave open, the cells before it
+        // included.
+        let first = self.read_cell(table, row, cell, |cell| {
+            let mut first: *const oxoffice_docx_oxml::text::CT_P = std::ptr::null();
+            super::walkers::visit_cell(cell, false, &mut |paragraph| {
+                if first.is_null() {
+                    first = std::ptr::from_ref(paragraph);
+                }
+            });
+            first
+        })?;
+        let (raw, count) = super::replace::scoped_block_replacement(
+            &mut operation,
             span.clone(),
             &scope,
             None,
-            placeholder,
-            replacement,
+            (placeholder, replacement),
             &literal_input,
+            self.open_fields_before_body_paragraph(first),
         )?;
         if let Some(expected) = expected
             && count != expected

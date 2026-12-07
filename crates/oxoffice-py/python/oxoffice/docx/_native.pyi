@@ -2377,7 +2377,9 @@ class Document:
     def text_report(self) -> TextReport:
         """The body text of ``text`` followed by the other stories, each under a ``--- kind (part name) ---`` line, as a
         ``TextReport`` (``text``, ``scope``, ``revision_view`` always ``"accepted"``, ``diagnostics``). When a story
-        part cannot be read, ``scope`` is ``"main"``, only the body is returned and ``diagnostics`` names the reason.
+        part cannot be read, it is left out and ``diagnostics`` names it, the other stories are kept and ``scope`` is
+        ``"partial"``; when the other stories cannot be read at all, ``scope`` is ``"main"`` and only the body is
+        returned.
         """
     def select_text(self, *, body_range: tuple[int, int] | None = None, section: str | None = None, grep: str | None = None, ignore_case: bool = False, context: int = 0) -> TextSelection:
         """The lines of a part of the body, by body index (``oxoffice docx text --range --section --grep --context``):
@@ -3531,9 +3533,12 @@ class Document:
         """Replace literal text only inside a checked paragraph, table or control item.
 
         ``item`` is a ``StoryItem`` from ``story_items``, of any story: a body paragraph or table, a table cell's
-        paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph or wrapper
-        boundary, and a count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. For
-        one paragraph or cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
+        paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph boundary, and a
+        count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. A match across the edge
+        of a content control, a tracked insertion, a smart tag, a custom XML element or a field, or in the result of a
+        complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and changes nothing; there is
+        no ``allow_unreached`` here, ``replace_all`` has one. For one paragraph or cell, ``Paragraph.replace_text`` and
+        ``Cell.replace_text`` do the same from the handle.
         """
     def try_replace_text(
         self, placeholder: str, replacement: str, *, expect: int | None = None
@@ -3541,7 +3546,14 @@ class Document:
         """Replaces every occurrence of ``placeholder`` in the whole document (body, headers, footers, notes) with
         ``replacement`` and returns the number of replacements, 0 when there is no match. With ``expect=n`` it raises
         ``ReplacementCountError`` and changes nothing when the count is not ``n``; a replacement holding a character
-        XML cannot carry raises ``DocxError``. Under ``track_changes`` each match becomes a deletion and an insertion.
+        XML cannot carry raises ``DocxError``. A match across the edge of a content control, a tracked insertion, a
+        smart tag, a custom XML element or a field, or in the result of a complex field (``w:fldChar``, such as PAGE,
+        MERGEFIELD or a REF whose result spans paragraphs), which is the field's own, cannot be edited: it raises
+        ``DocxError`` naming the match and why, and changes nothing. The text of a table of contents' entries is
+        replaced like body text, so a heading and its entry change together; a field inside an entry, such as the
+        ``PAGEREF`` of its page number, is a field result. A match inside the result of a simple field
+        (``w:fldSimple``) directly in the paragraph is replaced there; inside a content control or a tracked insertion
+        it is a field result. Under ``track_changes`` each match becomes a deletion and an insertion.
 
         It searches the body, its tables (nested too) and content controls at every level, the text boxes of the body,
         headers and footers (a Word text box, written twice, counts once), headers and footers with their tables
@@ -3559,17 +3571,25 @@ class Document:
         """Apply (old, new) or (old, new, expected) pairs in order, one after another, all or nothing: a later pair sees
         what an earlier one wrote, unlike the Rust ``Document::replace_all`` over a map, whose pairs apply together.
         Returns the count of each pair as a tuple, ``(2, 1)`` for two pairs. Raises UnreachedTextError when a pair's text
-        is still in a paragraph after its replacement, unless allow_unreached is true. All the pairs are applied in one
-        pass that reads and writes the
-        document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
+        is still in a paragraph after its replacement, out of its reach (a match across the edge of a content control,
+        a tracked change or a field, or in the result of a complex field such as PAGE), and nothing changes. With
+        ``allow_unreached=True`` such a match is left as it is and the others are replaced: the count leaves it out, and
+        an ``UnreachedTextWarning`` names each match left. All the pairs are applied in one pass that reads and writes
+        the document once: prefer it to a loop of ``try_replace_text`` calls. It searches what ``try_replace_text``
         searches.
         """
-    def replace_all_regex_expected(self, pairs: _Sequence[tuple[str, str] | tuple[str, str, int | None]]) -> tuple[int, ...]:
+    def replace_all_regex_expected(
+        self, pairs: _Sequence[tuple[str, str] | tuple[str, str, int | None]], *, allow_unreached: bool = False
+    ) -> tuple[int, ...]:
         """Like ``replace_all_regex`` but with a check on the counts: each item is ``(pattern, replacement)`` or
         ``(pattern, replacement, expected)`` where ``expected`` is the number of matches that must be found (``None``
         for no check). Returns a tuple with the number of replacements of each pair; if one count differs,
         ``ReplacementCountError`` is raised and nothing is replaced. ``TypeError`` for a malformed item, ``DocxError``
-        for a pattern that does not parse.
+        for a pattern that does not parse or a match across the edge of a content control, a tracked insertion, a
+        smart tag, a custom XML element or a field, or in the result of a complex field, which the replacement cannot
+        edit (nothing is replaced). With ``allow_unreached=True`` such a match is left as it is and the others are
+        replaced: the count leaves it out (``expected`` is checked against what was replaced), and an
+        ``UnreachedTextWarning`` names each match left.
         """
     def fill_content_control_tags(self, pairs: list[tuple[str, str]], *, date_names_fallback: str | None = None) -> tuple[int, ...]:
         """Set the values of distinct tags, all or none."""
@@ -3670,12 +3690,16 @@ class Document:
         namespace prefixes (for example ``"xmlns:ns0='urn:x'"``). A store id that does not exist, or an XPath that
         selects no element, raises ``DocxError``, as does a call under ``track_changes``.
         """
-    def replace_all_regex(self, patterns: list[tuple[str, str]]) -> int:
+    def replace_all_regex(self, patterns: list[tuple[str, str]], *, allow_unreached: bool = False) -> int:
         """Replace every match of each ``(pattern, replacement)`` pair of ``patterns`` in the body, tables, headers,
         footers, notes and the other stories ``replace_all`` reaches, across run boundaries. Patterns use Rust regex
         syntax and replacements refer to groups as ``$1`` (not ``\\1``); a pattern that does not parse raises
-        ``DocxError``. Returns the total number of matches replaced, ``0`` when none matched; under a tracked changes
-        session each match is a tracked deletion and insertion. Handles into the document are retired.
+        ``DocxError``, as does a match across the edge of a content control, a tracked insertion, a smart tag, a custom
+        XML element or a field, or in the result of a complex field, which the replacement cannot edit (nothing is
+        replaced). With ``allow_unreached=True`` such a match is left as it is and the others are replaced: the total
+        leaves it out, and an ``UnreachedTextWarning`` names each match left. Returns the total
+        number of matches replaced, ``0`` when none matched; under a tracked changes session each match is a tracked
+        deletion and insertion. Handles into the document are retired.
         """
     @property
     def revisions(self) -> tuple[Revision, ...]:
@@ -4054,7 +4078,11 @@ class Paragraph:
     ) -> int:
         """Replace literal text within this paragraph, retaining run formatting. Returns the number of replacements.
 
-        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
+        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes. A
+        match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field,
+        or in the result of a complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and
+        nothing changes. There is no ``allow_unreached`` here; ``Document.replace_all`` with ``allow_unreached=True``
+        leaves such a match and replaces the others.
         """
     @property
     def text(self) -> str:
@@ -4875,7 +4903,11 @@ class Cell:
     ) -> int:
         """Replace literal text in this cell and its supported nested descendants. Returns the number of replacements.
 
-        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes.
+        When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes. A
+        match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field,
+        or in the result of a complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and
+        nothing changes. There is no ``allow_unreached`` here; ``Document.replace_all`` with ``allow_unreached=True``
+        leaves such a match and replaces the others.
         """
     @property
     def text(self) -> str:
@@ -5200,8 +5232,10 @@ class TextReport:
     def text(self) -> str:
         """The text of the document as ``oxoffice docx text`` prints it."""
     @property
-    def scope(self) -> _Literal["main", "all-supported-stories"]:
-        """Which stories the text covers, for example ``"all-supported-stories"``."""
+    def scope(self) -> _Literal["main", "partial", "all-supported-stories"]:
+        """Which stories the text covers: ``"all-supported-stories"``, ``"partial"`` when a story part was left out (see
+        ``diagnostics``), or ``"main"`` when the other stories cannot be read at all.
+        """
     @property
     def revision_view(self) -> _Literal["accepted"]:
         """The revision view the text is in, always ``"accepted"``: tracked insertions in, deletions out."""

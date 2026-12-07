@@ -1,5 +1,6 @@
 //! The sources of every story and the main story layout.
 
+use super::text_report::document_story_kind_name;
 use super::*;
 
 #[cfg(debug_assertions)]
@@ -213,6 +214,25 @@ impl Document {
     /// The story sources after the main part, in [`Self::story_sources`]
     /// order, read from the package without serializing the main part.
     pub(super) fn related_story_sources(&self) -> Result<Vec<StorySource<'_>>> {
+        self.related_story_sources_leaving_out(None)
+    }
+
+    /// [`Self::related_story_sources`], except that with `left_out` a story
+    /// part that cannot be found, or is listed twice, is left out and the
+    /// reason pushed there instead of failing the whole read.
+    pub(super) fn related_story_sources_leaving_out(
+        &self,
+        mut left_out: Option<&mut Vec<String>>,
+    ) -> Result<Vec<StorySource<'_>>> {
+        let mut refuse = |error: Error| -> Result<()> {
+            match left_out.as_deref_mut() {
+                Some(reasons) => {
+                    reasons.push(error.to_string());
+                    Ok(())
+                }
+                None => Err(error),
+            }
+        };
         let mut sources = Vec::new();
         let mut seen = HashSet::new();
         seen.insert((StoryKind::Body, self.doc_part_name.clone()));
@@ -223,17 +243,21 @@ impl Document {
             } else {
                 StoryKind::Footer
             };
-            let part_name = self
-                .header_footer_part_name(&relationship_id, is_header)
-                .ok_or_else(|| {
-                    Error::Other(format!(
-                        "{kind:?} reference {relationship_id} has no valid internal relationship"
-                    ))
-                })?;
+            let Some(part_name) = self.header_footer_part_name(&relationship_id, is_header) else {
+                refuse(Error::Other(format!(
+                    "the {} reference {relationship_id} names no part: it has no valid internal relationship",
+                    document_story_kind_name(kind)
+                )))?;
+                continue;
+            };
             if seen.insert((kind, part_name.clone())) {
-                let xml = self.package.get_part(&part_name).ok_or_else(|| {
-                    Error::Other(format!("{kind:?} story targets missing part {part_name}"))
-                })?;
+                let Some(xml) = self.package.get_part(&part_name) else {
+                    refuse(Error::Other(format!(
+                        "part {part_name} of the {} story is missing",
+                        document_story_kind_name(kind)
+                    )))?;
+                    continue;
+                };
                 sources.push(StorySource {
                     root_kind: kind,
                     part_name,
@@ -256,13 +280,19 @@ impl Document {
                 let part_name =
                     OpcPackage::resolve_rel_target(&self.doc_part_name, &relationship.target);
                 if !seen.insert((kind, part_name.clone())) {
-                    return Err(Error::Other(format!(
-                        "{kind:?} story part {part_name} is referenced more than once"
-                    )));
+                    refuse(Error::Other(format!(
+                        "part {part_name} of the {} story is referenced more than once",
+                        document_story_kind_name(kind)
+                    )))?;
+                    continue;
                 }
-                let part_xml = self.package.get_part(&part_name).ok_or_else(|| {
-                    Error::Other(format!("{kind:?} story targets missing part {part_name}"))
-                })?;
+                let Some(part_xml) = self.package.get_part(&part_name) else {
+                    refuse(Error::Other(format!(
+                        "part {part_name} of the {} story is missing",
+                        document_story_kind_name(kind)
+                    )))?;
+                    continue;
+                };
                 let xml = if kind == StoryKind::Comment {
                     Cow::Owned(part_xml.to_vec())
                 } else {

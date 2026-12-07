@@ -343,7 +343,7 @@ fn replacing_text_reaches_footnotes_and_endnotes() {
     let mut doc = doc_with(&["Draft body"]);
     let footnote = create_note(&mut doc, Footnote, 0, "Draft footnote");
     let endnote = create_note(&mut doc, Endnote, 0, "Draft endnote");
-    assert_eq!(doc.replace_text("Draft", "Final"), 3);
+    assert_eq!(doc.replace_text("Draft", "Final").unwrap(), 3);
     let doc = reopen(&mut doc);
     assert_eq!(texts(&doc), ["Final body"]);
     assert_eq!(doc.footnotes(), [(footnote, " Final footnote".to_owned())]);

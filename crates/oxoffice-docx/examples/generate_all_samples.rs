@@ -554,7 +554,9 @@ fn generate_feature_showcase(_samples_dir: &Path) -> Document {
     replacements.insert("{{ref_number}}", "TB-2026-001");
     replacements.insert("{{project}}", "Infrastructure Upgrade");
     replacements.insert("{{status}}", "In Progress");
-    let n = doc.replace_all(&replacements);
+    let n = doc
+        .replace_all(&replacements)
+        .expect("the placeholders are replaceable");
     doc.add_paragraph(&format!("({n} placeholders replaced above)"));
 
     doc.add_paragraph("");

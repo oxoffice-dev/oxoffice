@@ -277,7 +277,12 @@ enum Command {
     /// deletion removes prints no line. A table row is one line. After the
     /// body, each other story (text boxes, headers, footers, footnotes,
     /// endnotes, comments) follows under a line such as
-    /// `--- header (/word/header1.xml) ---`; a Word text box prints once.
+    /// `--- header (/word/header1.xml) ---`; a Word text box prints once. A
+    /// story part that does not read is left out with a warning on stderr
+    /// naming it, such as "Warning: story left out: part /word/footer1.xml of
+    /// the footer story is missing"; the other stories are printed, and the
+    /// --json record has the scope "partial" and lists the same reasons in
+    /// "left_out".
     ///
     /// Python: `Document.paragraphs`, `Document.story_paragraphs`, `Document.select_text`,
     /// `Document.text_report`, `Document.outline`.
@@ -531,8 +536,11 @@ enum Command {
     ///
     /// Give one pair with -p and -v, or many with --map. Nothing is written
     /// unless every pair with an expected count replaced exactly that count,
-    /// and, without --regex or --allow-unreached, unless no placeholder is
-    /// left after its replacement, out of its reach. A tab or a positional tab
+    /// every pair without one replaced at least once (give "expect": 0, or
+    /// --expect 0, when a pair may find nothing), and, without
+    /// --allow-unreached, unless nothing is left out of the replacement's
+    /// reach: no placeholder left after its replacement and, with --regex,
+    /// no match found that cannot be edited. A tab or a positional tab
     /// reads as a tab character, a non-breaking hyphen as "-" and a break as a
     /// line feed, as `text` prints them (in --map JSON, write them "\t" and
     /// "\n"): a placeholder holding one matches it, and a value holding one
@@ -543,8 +551,11 @@ enum Command {
     /// tracked changes by that author, as Word's tracked Replace All writes
     /// them: each whole match deleted and its whole value inserted; a value
     /// equal to its match writes nothing. A later --map pair does not match
-    /// across the edge of an earlier pair's insertion, so a pair that
-    /// searches an earlier value finds fewer. A match in a text box, or an
+    /// across the edge of an earlier pair's insertion: without --regex the
+    /// text it leaves is refused as out of reach (or as a wrong count when
+    /// the pair expects one), and with --regex the match is refused as
+    /// straddling that edge (left and named under --allow-unreached). A
+    /// match in a text box, or an
     /// edit the tracked changes cannot record, is refused and nothing is
     /// written.
     ///
@@ -554,10 +565,23 @@ enum Command {
     /// headers and footers with their tables, the footnotes and the endnotes,
     /// not the comments. A header or footer text counts once per variant part
     /// (default, first page, even) and a Word text box once. A match across
-    /// the edge of a content control, an insertion, a simple field or a smart
-    /// tag is not replaced. A count that differs from `--expect` exits 1 and
-    /// writes nothing, and so does a placeholder left in a paragraph: the
-    /// error names the pair, how many are left and where. `count` first says
+    /// the edge of a content control, an insertion, a smart tag, a custom XML
+    /// element or a field, or in the result of a complex field (such as
+    /// PAGE, or a REF whose result spans paragraphs: the result is the
+    /// field's own), cannot be edited: with --regex it is refused by name,
+    /// and without it the placeholder it leaves is refused as out of reach.
+    /// A table of contents is reached like the body, its entries replaced
+    /// with their headings, but its page numbers (PAGEREF results) are field
+    /// results. The result of a simple field is replaced, except inside a
+    /// content control or an insertion, where it is a field result.
+    /// --allow-unreached, with or without --regex, leaves such a match as it
+    /// is and replaces the others: the count leaves it out, and each match
+    /// left is named on stderr ("Warning: pair 1: the match "3" in the
+    /// paragraph "Page 1 of 3" is the result of a field; left as it is") and
+    /// in "left" with --json. A count that differs from
+    /// `--expect` exits 1 and writes nothing, and so does a placeholder left
+    /// in a paragraph: the error names the pair, how many are left and
+    /// where. `count` first says
     /// how many to expect.
     ///
     /// Python: `Document.replace_all`, `Document.replace_all_regex_expected`.
@@ -579,7 +603,7 @@ enum Command {
         /// JSON file holding an array of pairs, applied in order, all or
         /// nothing, such as [{"placeholder": "{{name}}", "value": "Ada",
         /// "expect": 2}]; a pair whose `expect` is not met stops with an error
-        /// naming it ("pair 0: expected 3 replacement(s) of ..., found 2")
+        /// naming it ("pair 1: expected 3 replacement(s) of ..., found 2")
         #[arg(long, value_name = "PAIRS_JSON")]
         map: Option<PathBuf>,
         /// Read each placeholder as a regular expression
@@ -592,9 +616,11 @@ enum Command {
         /// another count exits 1 and writes nothing
         #[arg(long, conflicts_with = "map")]
         expect: Option<usize>,
-        /// Publish even when a placeholder is still in the document after its
-        /// replacement, out of its reach
-        #[arg(long, conflicts_with = "regex")]
+        /// Publish even when text is left out of the replacement's reach: a
+        /// placeholder still there after its replacement, or a match across
+        /// the edge of a content control, a tracked change or a field, or in
+        /// the result of a complex field, left as it is and named on stderr
+        #[arg(long)]
         allow_unreached: bool,
         /// Write the replacements as tracked changes by this author
         #[arg(long, value_name = "NAME")]

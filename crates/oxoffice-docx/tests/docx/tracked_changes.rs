@@ -880,6 +880,8 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
             reject_own: true,
             unlike_compare: true,
         },
+        // A match across the edge of an insertion is refused unless the
+        // caller allows text left out of reach: then it is kept as it is.
         Row {
             shape: "each occurrence the replacement reached, the other kept",
             document: || {
@@ -891,10 +893,22 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
                 )))
             },
             tracked: |doc| {
-                doc.try_replace_text("30 days", "45 days").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "45 days", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             untracked: |doc| {
-                doc.try_replace_text("30 days", "45 days").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "45 days", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             revisions: &[
                 (RevisionKind::Deletion, "30 days"),
@@ -914,10 +928,22 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
                 )))
             },
             tracked: |doc| {
-                doc.try_replace_text("30 days", "30").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "30", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             untracked: |doc| {
-                doc.try_replace_text("30 days", "30").unwrap();
+                let options = ReplaceOptions {
+                    allow_unreached: true,
+                };
+                let pairs = [("30 days", "30", None)];
+                doc.try_replace_all_checked(&pairs, options)
+                    .unwrap()
+                    .unwrap();
             },
             revisions: &[(RevisionKind::Deletion, " days")],
             reject_own: true,
@@ -2415,4 +2441,98 @@ fn a_tracked_text_edit_keeps_an_empty_heading_bookmark_empty_with_its_attributes
     );
     let closing = r#"heading</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r>"#;
     assert!(xml.contains(opening) && xml.contains(closing), "{xml}");
+}
+
+#[test]
+fn a_match_across_the_edge_of_a_tracked_insertion_is_refused_and_the_document_is_unchanged() {
+    let mut doc = doc_with_body(&paragraph(&format!(
+        "{}{}{}",
+        run("Pay 30 "),
+        by("Ann", "ins", 1, &run("days")),
+        run(".")
+    )));
+    let before = doc.text();
+    let error = doc
+        .try_replace_text("30 days", "45 days")
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(
+        error.contains("30 days") && error.contains("tracked change"),
+        "{error}"
+    );
+    assert_eq!(doc.text(), before);
+}
+
+#[test]
+fn a_tracked_scoped_replacement_refuses_a_match_across_the_edge_of_an_insertion() {
+    let mut doc = doc_with_body(&paragraph(&format!(
+        "{}{}{}",
+        run("Pay 30 "),
+        by("Ann", "ins", 1, &run("days")),
+        run(".")
+    )));
+    let before = doc.text();
+    let location = doc.story_paragraphs().unwrap()[0].location.clone();
+    let changes = changes();
+    let mut session = doc.track_changes(&changes);
+    let error = session
+        .try_replace_text_at(&location, "30 days", "45 days", None)
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(error.contains("tracked change"), "{error}");
+    assert!(session.revision_ids().is_empty());
+    drop(session);
+    assert_eq!(doc.text(), before);
+}
+
+#[test]
+fn a_tracked_replacement_in_a_body_paragraph_or_a_cell_refuses_a_match_across_an_edge() {
+    // ACME cut by the edge of an insertion, in a direct body paragraph and in
+    // a table cell.
+    let cut = paragraph(&format!(
+        "{}{}",
+        run("Pay AC"),
+        by("Ann", "ins", 1, &run("ME now"))
+    ));
+    let table = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+            r#"<w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+        ),
+        cut.replace(r#"w:id="1""#, r#"w:id="2""#)
+    );
+    let mut doc = doc_with_body(&format!("{cut}{table}"));
+    let before = doc.to_bytes().unwrap();
+    let changes = changes();
+    doc.start_tracked_changes(&changes).unwrap();
+    // The direct body paragraph, which the tracked route edits in place.
+    let location = doc
+        .direct_body_item_location(0)
+        .unwrap()
+        .expect("the paragraph has a location");
+    let block = oxoffice_docx::ControlBlock {
+        slot: 0,
+        owner_index: 0,
+        item_index: 0,
+    };
+    let error = doc
+        .replace_text_in_block(&location, block, "ACME", "Globex", None)
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(
+        error.starts_with("the match \"ACME\"") && error.contains("tracked change"),
+        "{error}"
+    );
+    // The cell, through the tracked cell route.
+    let error = doc
+        .try_replace_text_in_cell((0, 0, 0), None, "ACME", "Globex", None)
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(
+        error.starts_with("the match \"ACME\"") && error.contains("tracked change"),
+        "{error}"
+    );
+    doc.stop_tracked_changes();
+    assert_eq!(doc.to_bytes().unwrap(), before, "nothing changed");
 }

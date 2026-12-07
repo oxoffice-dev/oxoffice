@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
+use super::StorySource;
+
 use oxoffice_core::xml_reader::NsReader;
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
@@ -73,9 +75,18 @@ impl Document {
     /// not stories, and a paragraph that a tracked deletion removes is
     /// listed with the text that is left, often none.
     pub fn story_paragraphs(&self) -> Result<Vec<StoryParagraph>> {
+        self.story_paragraphs_of(&self.story_sources()?)
+    }
+
+    /// The paragraphs of `sources` only, as [`Self::story_paragraphs`] reads
+    /// them.
+    pub(super) fn story_paragraphs_of(
+        &self,
+        sources: &[StorySource<'_>],
+    ) -> Result<Vec<StoryParagraph>> {
         let mut paragraphs = Vec::new();
         let mut seen = HashSet::new();
-        for source in self.story_sources()? {
+        for source in sources {
             let xml = source.xml.as_ref();
             let owners = scan_story_owners(xml, source.root_kind)?
                 .into_iter()

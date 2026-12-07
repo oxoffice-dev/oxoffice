@@ -13,9 +13,9 @@ use oxoffice_docx::{
     BodyItemRef, CommentDate, ComparisonGranularity, ComparisonOptions, ComparisonStoryKind,
     ContentControlValueOptions, ContentLocation, CoreProperties, CustomProperty,
     CustomPropertyValue, Document, FieldDateTime, FieldEvaluationContext, PictureOccurrence,
-    RasterFormat, RasterOptions, RasterOutput, ReplaceOptions, ReplacementCountMismatch,
-    ReplacementRefusal, RevisionKind, RevisionStyle, RevisionView, RunRange, StoryId,
-    StoryItemKind, StoryKind, StoryRevision, TextCommentOptions,
+    RasterFormat, RasterOptions, RasterOutput, ReplaceOptions, ReplacementRefusal, RevisionKind,
+    RevisionStyle, RevisionView, RunRange, StoryId, StoryItemKind, StoryKind, StoryRevision,
+    TextCommentOptions,
 };
 use oxoffice_docx_oxml::content_control::{CT_Sdt, SdtContent};
 use oxoffice_docx_oxml::document::{BodyContent, CT_Document};
@@ -562,17 +562,18 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
                 "stories": [],
             }));
         }
-        let stories = readable_stories(&doc);
-        // Without the other stories the record covers the main story only.
-        let scope = if stories.is_some() {
-            "all-supported-stories"
-        } else {
-            "main"
+        let (stories, left_out) = readable_stories(&doc);
+        // Without the other stories the record covers the main story only; a
+        // story part that does not read is named, the others are kept.
+        let scope = match (&stories, left_out.is_empty()) {
+            (None, _) => "main",
+            (Some(_), false) => "partial",
+            (Some(_), true) => "all-supported-stories",
         };
         // The direct style of each paragraph of the other stories. Styles
         // that cannot be read leave the text as it is, with a warning.
-        let styles = match stories.as_ref().map(|_| doc.story_paragraphs()) {
-            Some(Ok(paragraphs)) => paragraphs
+        let styles = match stories.as_ref().map(|_| doc.story_paragraphs_leaving_out()) {
+            Some(Ok((paragraphs, _))) => paragraphs
                 .into_iter()
                 .map(|paragraph| (paragraph.location, paragraph.style))
                 .collect::<HashMap<_, _>>(),
@@ -617,6 +618,7 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
             .collect::<Vec<_>>();
         print_json(json!({
             "scope": scope,
+            "left_out": left_out,
             "revision_view": "accepted",
             "paragraphs": paragraphs,
             "stories": stories,
@@ -687,13 +689,18 @@ struct StoryText {
 /// Read the other stories for a text view that already has its body.
 ///
 /// A story part that cannot be read, such as a truncated header or a header
-/// relationship to a missing part, does not cost the body. The view prints
-/// one warning on stderr, naming the part when it can, and lists no other
-/// story. `validate` reports the same part as an error.
-fn readable_stories(doc: &Document) -> Option<Vec<StoryText>> {
-    match doc.other_story_texts() {
-        Ok(stories) => Some(
-            stories
+/// relationship to a missing part, costs neither the body nor the other
+/// stories: it is left out, with a warning on stderr naming it, and the
+/// reason is returned beside the stories. When the other stories cannot be
+/// read at all, none is listed and the one reason is returned. `validate`
+/// reports the same part as an error.
+fn readable_stories(doc: &Document) -> (Option<Vec<StoryText>>, Vec<String>) {
+    match doc.other_story_texts_leaving_out() {
+        Ok((stories, left_out)) => {
+            for reason in &left_out {
+                eprintln!("Warning: story left out: {reason}");
+            }
+            let stories = stories
                 .into_iter()
                 .map(|story| StoryText {
                     story: story.story,
@@ -709,11 +716,12 @@ fn readable_stories(doc: &Document) -> Option<Vec<StoryText>> {
                         })
                         .collect(),
                 })
-                .collect(),
-        ),
+                .collect();
+            (Some(stories), left_out)
+        }
         Err(reason) => {
             eprintln!("Warning: other stories left out: {reason}");
-            None
+            (None, vec![format!("other stories: {reason}")])
         }
     }
 }
@@ -1415,7 +1423,7 @@ pub fn convert(
         }
         "html" => {
             let (mut html, diagnostics) = doc.to_html_with_diagnostics();
-            if let Some(stories) = readable_stories(&doc) {
+            if let Some(stories) = readable_stories(&doc).0 {
                 push_html_stories(&mut html, &stories);
             }
             written.push(written_json(&output_path, None, html.len()));
@@ -1427,7 +1435,7 @@ pub fn convert(
         }
         "md" | "markdown" => {
             let (mut md, diagnostics) = doc.to_markdown_with_diagnostics();
-            if let Some(stories) = readable_stories(&doc) {
+            if let Some(stories) = readable_stories(&doc).0 {
                 push_markdown_stories(&mut md, &stories);
             }
             written.push(written_json(&output_path, None, md.len()));
@@ -2382,42 +2390,82 @@ pub fn replace(
             oxoffice_docx::TrackedChanges::new(author, date)
         })
         .transpose()?;
-    let mismatch_message = |mismatch: ReplacementCountMismatch| mismatch.to_string();
-    let mut revision_ids = None;
-    let counts = if input.regex {
-        match &changes {
-            Some(changes) => {
-                let mut tracked = doc.track_changes(changes);
-                let counts = tracked.try_replace_all_regex_expected(&borrowed)?;
-                revision_ids = Some(tracked.revision_ids());
-                counts
-            }
-            None => doc.try_replace_all_regex_expected(&borrowed)?,
-        }
-        .map_err(mismatch_message)?
-    } else {
-        let options = ReplaceOptions {
-            allow_unreached: input.allow_unreached,
-        };
-        match &changes {
-            Some(changes) => {
-                let mut tracked = doc.track_changes(changes);
-                let counts = tracked.try_replace_all_checked(&borrowed, options)?;
-                revision_ids = Some(tracked.revision_ids());
-                counts
-            }
-            None => doc.try_replace_all_checked(&borrowed, options)?,
-        }
-        .map_err(|refusal| match refusal {
-            ReplacementRefusal::Count(mismatch) => mismatch_message(mismatch),
-            ReplacementRefusal::Unreached(unreached) => {
-                format!("{unreached}; pass --allow-unreached once handled")
-            }
-            ReplacementRefusal::Unchecked(unchecked) => {
-                format!("{unchecked}; pass --allow-unreached to replace without the check")
-            }
-        })?
+    let options = ReplaceOptions {
+        allow_unreached: input.allow_unreached,
     };
+    let mut revision_ids = None;
+    let report = match &changes {
+        Some(changes) => {
+            let mut tracked = doc.track_changes(changes);
+            let report = if input.regex {
+                tracked.try_replace_all_regex_checked(&borrowed, options)?
+            } else {
+                tracked.try_replace_all_checked(&borrowed, options)?
+            };
+            revision_ids = Some(tracked.revision_ids());
+            report
+        }
+        None if input.regex => doc.try_replace_all_regex_checked(&borrowed, options)?,
+        None => doc.try_replace_all_checked(&borrowed, options)?,
+    }
+    .map_err(|refusal| match refusal {
+        ReplacementRefusal::Count(mismatch) => mismatch.to_string(),
+        ReplacementRefusal::Unreached(unreached) => {
+            format!("{unreached}; pass --allow-unreached once handled")
+        }
+        ReplacementRefusal::Unchecked(unchecked) => {
+            format!("{unchecked}; pass --allow-unreached to replace without the check")
+        }
+        ReplacementRefusal::Uneditable(uneditable) => format!(
+            "{uneditable}; pass --allow-unreached to leave it as it is and replace the others"
+        ),
+    })?;
+    let counts = report.counts;
+    // Under --allow-unreached each match left as it is is named, never
+    // silent: on stderr, and in "left" with --json.
+    for left in &report.left {
+        eprintln!("Warning: {left}; left as it is");
+    }
+    // A pair without an expected count must replace something. Said in the
+    // form the pairs came in: --expect conflicts with --map.
+    let expect_none = if input.map.is_some() {
+        "\"expect\": 0 in the map"
+    } else {
+        "--expect 0"
+    };
+    for (index, (pair, count)) in pairs.iter().zip(&counts).enumerate() {
+        if *count == 0 && pair.expect.is_none() {
+            // Under --allow-unreached the text may still be there, every
+            // occurrence out of reach: say so rather than "not found".
+            let left = if !input.allow_unreached {
+                0
+            } else if input.regex {
+                report
+                    .left
+                    .iter()
+                    .filter(|left| left.index == index)
+                    .count()
+            } else {
+                doc.count_text(&pair.placeholder)?
+                    .iter()
+                    .filter(|(kind, _)| *kind != StoryKind::Comment)
+                    .map(|(_, count)| count)
+                    .sum::<usize>()
+            };
+            let number = index + 1;
+            let placeholder = &pair.placeholder;
+            return Err(if left > 0 {
+                format!(
+                    "pair {number}: the {left} occurrence(s) of \"{placeholder}\" are all out of the replacement's reach, nothing written; drop --allow-unreached to see where they are, or give {expect_none} to write the file without replacing them"
+                )
+            } else {
+                format!(
+                    "pair {number}: no replacements found for \"{placeholder}\", nothing written; say that none is expected with {expect_none}"
+                )
+            }
+            .into());
+        }
+    }
     let total = counts
         .iter()
         .try_fold(0usize, |sum, count| sum.checked_add(*count))
@@ -2426,7 +2474,8 @@ pub fn replace(
     if json_output {
         let mut payload = json!({"operation":"replace","mode":if input.regex {"regex"} else {"literal"},
             "pairs":pairs.iter().zip(&counts).enumerate().map(|(index,(pair,count))|json!({"index":index,"placeholder":pair.placeholder,"value":pair.value,"count":count,"expected":pair.expect})).collect::<Vec<_>>(),
-            "total_count":total,"output":output.display().to_string()});
+            "total_count":total,"output":output.display().to_string(),
+            "left":report.left.iter().map(|left|json!({"index":left.index,"text":left.text,"paragraph":left.paragraph,"place":left.place()})).collect::<Vec<_>>()});
         if let Some(ids) = revision_ids {
             payload["revision_ids"] = json!(ids);
         }

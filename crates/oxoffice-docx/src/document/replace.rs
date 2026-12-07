@@ -3,11 +3,12 @@
 pub use super::near_miss::NearMiss;
 use super::near_miss::near_miss_note;
 use super::*;
+use oxoffice_docx_oxml::placeholder::{OpenFields, open_fields_at};
 
 /// The pair of a [`Document::try_replace_all_expected`] batch whose count
 /// differed from the count its caller expected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("pair {index}: expected {expected} replacement(s) of \"{placeholder}\", found {found}{}{}", out_of_reach(*.unreached), near_miss_note(.near_misses))]
+#[error("pair {}: expected {expected} replacement(s) of \"{placeholder}\", found {found}{}{}", .index + 1, out_of_reach(*.unreached), near_miss_note(.near_misses))]
 pub struct ReplacementCountMismatch {
     /// Zero-based position of the pair in the batch.
     pub index: usize,
@@ -67,6 +68,197 @@ pub(crate) fn out_of_reach(unreached: usize) -> String {
     }
 }
 
+/// The refusal of a replacement that would skip a match it cannot edit,
+/// the first of `found` named with its paragraph as the caller wrote them:
+/// each private marker of `markers` shown as the placeholder it stands for.
+fn straddle_refusal(
+    pair: Option<usize>,
+    found: &[oxoffice_docx_oxml::placeholder::SkippedMatch],
+    markers: &[(&str, &str)],
+) -> Error {
+    let unmarked = |text: &str| {
+        markers
+            .iter()
+            .fold(text.to_owned(), |text, (marker, placeholder)| {
+                text.replace(marker, placeholder)
+            })
+    };
+    let first = oxoffice_docx_oxml::placeholder::SkippedMatch {
+        matched: unmarked(&found[0].matched),
+        paragraph: unmarked(&found[0].paragraph),
+        cause: found[0].cause,
+    };
+    Error::Other(refusal_message(pair, &first, found.len()))
+}
+
+/// The refusal of the `count` matches a replacement cannot edit, `first`
+/// named, with the pair `pair` (counted from 0) when a batch names it.
+pub(super) fn refusal_message(
+    pair: Option<usize>,
+    first: &oxoffice_docx_oxml::placeholder::SkippedMatch,
+    count: usize,
+) -> String {
+    let more = match count {
+        0 | 1 => String::new(),
+        count => format!(" (and {} more)", count - 1),
+    };
+    let pair = pair.map_or_else(String::new, |index| format!("pair {}: ", index + 1));
+    format!(
+        "{pair}{first}{more}; {}, so nothing was replaced",
+        first.reason()
+    )
+}
+
+/// Run `replace`, the pair `index` of a batch, and refuse a match it found
+/// and cannot edit, as [`straddles_refused`] does, its message naming the
+/// pair when `named`; under `options.allow_unreached`, leave such a match as
+/// it is and add it to `left` instead.
+fn straddles_left_or_refused<T>(
+    index: usize,
+    named: bool,
+    options: ReplaceOptions,
+    left: &mut Vec<UneditableMatch>,
+    replace: impl FnOnce() -> Result<T>,
+) -> Result<std::result::Result<T, UneditableReplacement>> {
+    let (result, found) = oxoffice_docx_oxml::placeholder::collect_straddling_matches(replace);
+    let value = result?;
+    let found = found
+        .into_iter()
+        .map(|skipped| UneditableMatch::new(index, skipped));
+    if options.allow_unreached {
+        left.extend(found);
+        return Ok(Ok(value));
+    }
+    let found = found.collect::<Vec<_>>();
+    if found.is_empty() {
+        Ok(Ok(value))
+    } else {
+        Ok(Err(UneditableReplacement::new(index, found, named)))
+    }
+}
+
+/// Run `replace` and refuse, with an error naming the match and why, when it
+/// skipped a match it cannot edit: one across the edge of a content control,
+/// a tracked insertion, a smart tag, a custom XML element or a field, or one
+/// in the result of a complex field. `pair` names the pair of a batch, and
+/// `markers` the private markers `replace` writes in place of placeholders
+/// (see [`straddle_refusal`]). Every replacement, the document-wide ones and
+/// the scoped ones, refuses through it, and its caller discards what
+/// `replace` wrote.
+fn straddles_refused<T, E>(
+    pair: Option<usize>,
+    markers: &[(&str, &str)],
+    replace: impl FnOnce() -> std::result::Result<T, E>,
+) -> Result<T>
+where
+    Error: From<E>,
+{
+    let (result, found) = oxoffice_docx_oxml::placeholder::collect_straddling_matches(replace);
+    let value = result?;
+    if found.is_empty() {
+        Ok(value)
+    } else {
+        Err(straddle_refusal(pair, &found, markers))
+    }
+}
+
+/// The matching step of a scoped replacement in one paragraph, `paragraph`
+/// being a copy its caller writes back only on success: a match across the
+/// edge of a content control, a tracked insertion, a smart tag, a custom XML
+/// element or a field, or in the result of a complex field, is refused as
+/// the document-wide replacements refuse it.
+pub(super) fn scoped_paragraph_replacement(
+    paragraph: &mut oxoffice_docx_oxml::text::CT_P,
+    placeholder: &str,
+    replacement: &str,
+    open: &mut OpenFields,
+) -> Result<usize> {
+    straddles_refused(None, &[], || {
+        oxoffice_docx_oxml::placeholder::try_replace_in_story_paragraph(
+            paragraph,
+            placeholder,
+            replacement,
+            open,
+        )
+    })
+}
+
+/// The matching step of a scoped replacement in the block `span` of the
+/// source `operation` reads, as [`scoped_paragraph_replacement`] refuses a
+/// match: the raw block it writes and the count.
+pub(super) fn scoped_block_replacement(
+    operation: &mut oxoffice_docx_oxml::document::ScopedWordOperation,
+    span: std::ops::Range<usize>,
+    scope: &std::collections::BTreeMap<String, String>,
+    paragraph: Option<usize>,
+    (placeholder, replacement): (&str, &str),
+    literal_input: &Cell<bool>,
+    open: OpenFields,
+) -> Result<(Vec<u8>, usize)> {
+    straddles_refused(None, &[], || {
+        operation.replace_block_with_literal_input(
+            span,
+            scope,
+            paragraph,
+            placeholder,
+            replacement,
+            literal_input,
+            open,
+        )
+    })
+}
+
+impl Document {
+    /// The complex fields open where body block `slot` starts, read from the
+    /// paragraphs before it as the body's walk reads them, see
+    /// [`OpenFields`]: what a scoped replacement of that block starts with.
+    pub(super) fn open_fields_before_body_slot(&self, slot: usize) -> OpenFields {
+        let content = &self.document.body.content;
+        let mut open = OpenFields::default();
+        visit_body_paragraphs(
+            &content[..slot.min(content.len())],
+            false,
+            &mut |paragraph| open.advance(paragraph),
+        );
+        open
+    }
+
+    /// The complex fields open where the body paragraph at `first` starts,
+    /// a paragraph of a table cell included: those the body paragraphs
+    /// before it leave open, such as a DATABASE field whose result is the
+    /// table. None when `first` is not a body paragraph.
+    pub(super) fn open_fields_before_body_paragraph(
+        &self,
+        first: *const oxoffice_docx_oxml::text::CT_P,
+    ) -> OpenFields {
+        let mut open = OpenFields::default();
+        let mut reached = false;
+        // Block by block, so the walk ends with the block that holds `first`.
+        for block in &self.document.body.content {
+            visit_body_paragraphs(std::slice::from_ref(block), false, &mut |paragraph| {
+                reached = reached || std::ptr::eq(paragraph, first);
+                if !reached {
+                    open.advance(paragraph);
+                }
+            });
+            if reached {
+                return open;
+            }
+        }
+        OpenFields::default()
+    }
+
+    /// Run `replace` on this document, refusing a straddling match as
+    /// [`straddles_refused`] does. The caller discards the document.
+    fn refusing_straddles<T>(
+        &mut self,
+        pair: Option<usize>,
+        replace: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        straddles_refused(pair, &[], || replace(self))
+    }
+}
+
 enum ScopedReplacementTarget<'a> {
     Item(&'a ContentLocation),
     // Constructed only by the selector-owned operation after actual source
@@ -94,9 +286,20 @@ impl Document {
     /// the text box pass rewrites it like any other text box. A text box
     /// inside a note, and the separator and continuation entries of the notes
     /// parts, are never searched. Handles placeholders split across
-    /// multiple runs. A match that straddles a content-control or a
-    /// tracked-insertion boundary is not replaced. Returns the total number
-    /// of replacements made.
+    /// multiple runs. Returns the total number of replacements made.
+    ///
+    /// A match that straddles the edge of a content control, a tracked
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field (`w:fldChar`, such as PAGE,
+    /// MERGEFIELD or a REF whose result spans paragraphs), which is the
+    /// field's own, cannot be edited: it is refused with an error naming the
+    /// match and why, and the document is left unchanged. The text of a
+    /// table of contents' entries is replaced like body text, so a heading
+    /// and its entry change together; a field inside an entry, such as the
+    /// PAGEREF of its page number, is a field result. A match inside the
+    /// result of a simple field (`w:fldSimple`) directly in the paragraph is
+    /// replaced there; inside a content control or a tracked insertion it is
+    /// a field result.
     ///
     /// A tab or a positional tab reads as `\t`, a non-breaking hyphen as `-`
     /// and every break, a page or column break included, as `\n`, as in
@@ -112,34 +315,47 @@ impl Document {
     ///
     /// A character XML 1.0 cannot carry is dropped from `replacement`;
     /// [`Self::try_replace_text`] refuses it instead.
-    pub fn replace_text(&mut self, placeholder: &str, replacement: &str) -> usize {
+    pub fn replace_text(&mut self, placeholder: &str, replacement: &str) -> Result<usize> {
         let replacement = oxoffice_core::xml::strip_non_xml_characters(replacement);
         let mut candidate = self.clone_for_staging();
-        let count = candidate
-            .replace_batch(&[(placeholder, &replacement)])
-            .expect("text replacement package preflight failed");
+        let count = candidate.refusing_straddles(None, |document| {
+            document.replace_batch(&[(placeholder, &replacement)])
+        })?;
         self.commit_staged_mutation(candidate);
-        count
+        Ok(count)
     }
 
-    /// Fallible twin of [`Self::replace_text`].
+    /// Strict twin of [`Self::replace_text`]: it refuses a character XML 1.0
+    /// cannot carry instead of dropping it.
     ///
     /// The complete replacement is staged, serialized, and reopened before it
     /// replaces the live document. A preflight failure leaves `self` unchanged.
     /// A `replacement` holding a character XML 1.0 cannot carry, such as
     /// U+0001, is refused with an error naming it and its position, as
-    /// python-docx refuses such text.
+    /// python-docx refuses such text. A match that straddles the edge of a
+    /// content control, a tracked insertion, a smart tag, a custom XML
+    /// element or a field, or that lies in the result of a complex field,
+    /// cannot be edited: it is refused as [`Self::replace_text`] refuses it,
+    /// and the document is left unchanged.
     pub fn try_replace_text(&mut self, placeholder: &str, replacement: &str) -> Result<usize> {
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
         let mut candidate = self.clone_for_staging();
-        let count = candidate.replace_batch(&[(placeholder, replacement)])?;
+        let count = candidate.refusing_straddles(None, |document| {
+            document.replace_batch(&[(placeholder, replacement)])
+        })?;
         self.commit_staged_mutation(candidate);
         Ok(count)
     }
 
     /// Replace literal text only within one checked paragraph, table or block control.
-    /// Matching retains run formatting and never crosses paragraph or wrapper boundaries.
+    /// Matching retains run formatting and never crosses a paragraph boundary.
     /// Count mismatch and preparation failures leave the complete document unchanged.
+    /// A match that straddles the edge of a content control, a tracked
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, cannot be edited: it is refused as
+    /// [`Self::replace_text`] refuses it, and the document is left unchanged.
+    /// A scoped replacement has no [`ReplaceOptions::allow_unreached`]: the
+    /// batches do.
     pub fn try_replace_text_at(
         &mut self,
         location: &ContentLocation,
@@ -160,7 +376,10 @@ impl Document {
 
     /// Replace text in exactly one physical body table cell or one of its paragraphs.
     /// Whole-cell scope includes supported nested tables and controls. The
-    /// row and cell count as [`crate::TableRef::cell`] does.
+    /// row and cell count as [`crate::TableRef::cell`] does. A match across
+    /// the edge of a content control, a tracked insertion, a smart tag, a
+    /// custom XML element or a field, or in the result of a complex field,
+    /// is refused as [`Self::try_replace_text_at`] refuses it.
     #[doc(hidden)]
     pub fn try_replace_text_in_cell(
         &mut self,
@@ -675,15 +894,15 @@ impl Document {
         let mut xml = source.xml.into_owned();
         let scope = story_namespace_scope_at(&xml, span.start)?;
         let mut operation = oxoffice_docx_oxml::document::ScopedWordOperation::new(&xml);
-        let selected = operation.replace_block_with_literal_input(
+        let (raw, count) = scoped_block_replacement(
+            &mut operation,
             span.clone(),
             &scope,
             paragraph,
-            placeholder,
-            replacement,
+            (placeholder, replacement),
             literal_input,
-        );
-        let (raw, count) = selected?;
+            open_fields_at(&xml, span.start),
+        )?;
         let mut raw = without_inherited_root_declarations(&xml[span.clone()], raw, &scope);
         if let Some(expected) = expected
             && count != expected
@@ -837,8 +1056,14 @@ impl Document {
     /// Cheaper than calling [`Self::replace_text`] per entry: the document is
     /// serialised and re-parsed once per pass for the whole batch rather than
     /// once per placeholder. A character XML 1.0 cannot carry is dropped from
-    /// each value.
-    pub fn replace_all(&mut self, replacements: &std::collections::HashMap<&str, &str>) -> usize {
+    /// each value. A match that straddles the edge of a content control, a
+    /// tracked insertion, a smart tag, a custom XML element or a field, or
+    /// that lies in the result of a complex field, is refused with an error
+    /// naming it, and the document is left unchanged.
+    pub fn replace_all(
+        &mut self,
+        replacements: &std::collections::HashMap<&str, &str>,
+    ) -> Result<usize> {
         let values: Vec<(&str, std::borrow::Cow<'_, str>)> = replacements
             .iter()
             .map(|(k, v)| (*k, oxoffice_core::xml::strip_non_xml_characters(v)))
@@ -861,16 +1086,20 @@ impl Document {
             .map(|(marker, (_, value))| (marker.as_str(), *value))
             .collect::<Vec<_>>();
         let mut candidate = self.clone_for_staging();
-        let count = candidate
-            .replace_batch(&to_markers)
-            .expect("text replacement package preflight failed");
-        // Even with no match counted: the VML copy of a text box is rewritten
-        // without counting.
-        candidate
-            .replace_batch(&to_values)
-            .expect("text replacement package preflight failed");
+        let unmarked = markers
+            .iter()
+            .zip(&pairs)
+            .map(|(marker, (placeholder, _))| (marker.as_str(), *placeholder))
+            .collect::<Vec<_>>();
+        let count = straddles_refused(None, &unmarked, || {
+            let count = candidate.replace_batch(&to_markers)?;
+            // Even with no match counted: the VML copy of a text box is
+            // rewritten without counting.
+            candidate.replace_batch(&to_values)?;
+            Ok::<_, Error>(count)
+        })?;
         self.commit_staged_mutation(candidate);
-        count
+        Ok(count)
     }
 
     /// Replace literal pairs in order, all or nothing, and return the count of
@@ -893,7 +1122,9 @@ impl Document {
         let mut candidate = self.clone_for_staging();
         let mut counts = Vec::with_capacity(pairs.len());
         for (index, &(placeholder, replacement, expected)) in pairs.iter().enumerate() {
-            let found = candidate.replace_batch(&[(placeholder, replacement)])?;
+            let found = candidate.refusing_straddles(Some(index), |document| {
+                document.replace_batch(&[(placeholder, replacement)])
+            })?;
             if let Some(expected) = expected
                 && expected != found
             {
@@ -926,7 +1157,9 @@ impl Document {
         let mut origin = self.take_staged_commit_origin();
         let mut counts = Vec::with_capacity(pairs.len());
         for (index, &(placeholder, replacement, expected)) in pairs.iter().enumerate() {
-            let found = self.replace_batch(&[(placeholder, replacement)])?;
+            let found = self.refusing_straddles(Some(index), |document| {
+                document.replace_batch(&[(placeholder, replacement)])
+            })?;
             if let Some(expected) = expected
                 && expected != found
             {
@@ -1002,12 +1235,15 @@ impl Document {
     fn replace_in_body(&mut self, placeholder: &str, replacement: &str) -> Result<usize> {
         let mut failure = None;
         let mut count = 0;
+        // The complex fields open where each paragraph starts.
+        let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
             if failure.is_none() {
-                match oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
+                match oxoffice_docx_oxml::placeholder::try_replace_in_story_paragraph(
                     paragraph,
                     placeholder,
                     replacement,
+                    &mut open,
                 ) {
                     Ok(found) => count += found,
                     Err(error) => failure = Some(error),
@@ -1064,18 +1300,48 @@ impl Document {
     /// and any break, a page break included, so a pattern such as `\s+`
     /// replaces them too, and a break a capture group writes back becomes a
     /// line break, a positional tab an ordinary tab.
+    ///
+    /// A match that straddles the edge of a content control, a tracked
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, is refused with an error naming it,
+    /// and the document is left unchanged.
     pub fn replace_regex(&mut self, pattern: &str, replacement: &str) -> Result<usize> {
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
         let re =
             regex::Regex::new(pattern).map_err(|e| Error::Other(format!("invalid regex: {e}")))?;
         let mut candidate = self.clone_for_staging();
-        let count = candidate.replace_regex_compiled(&re, replacement)?;
+        let count = candidate.refusing_straddles(None, |document| {
+            document.replace_regex_compiled(&re, replacement)
+        })?;
         self.commit_staged_mutation(candidate);
         Ok(count)
     }
 
-    /// Replace multiple regex patterns at once. Returns total replacements.
+    /// Replace multiple regex patterns at once. Returns total replacements. A
+    /// match that straddles the edge of a content control, a tracked
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, is refused with an error naming it,
+    /// and the document is left unchanged; [`Self::replace_all_regex_with`]
+    /// can leave such a match and replace the others.
     pub fn replace_all_regex(&mut self, patterns: &[(String, String)]) -> Result<usize> {
+        match self.replace_all_regex_with(patterns, ReplaceOptions::default())? {
+            Ok(report) => Ok(report.counts.iter().sum()),
+            Err(refusal) => Err(Error::Other(refusal.to_string())),
+        }
+    }
+
+    /// [`Self::replace_all_regex`], giving the count of each pattern. A
+    /// pattern that finds a match it cannot edit, across the edge of a content
+    /// control, a tracked insertion, a smart tag, a custom XML element or a
+    /// field, or in the result of a complex field, is refused with
+    /// [`ReplacementRefusal::Uneditable`] and nothing is replaced; under
+    /// `options.allow_unreached` the match is left as it is, the others are
+    /// replaced, and [`ReplacementReport::left`] names it.
+    pub fn replace_all_regex_with(
+        &mut self,
+        patterns: &[(String, String)],
+        options: ReplaceOptions,
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         for (_, replacement) in patterns {
             oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
         }
@@ -1088,20 +1354,55 @@ impl Document {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut candidate = self.clone_for_staging();
-        let mut count = 0;
-        for (regex, replacement) in &compiled {
-            count += candidate.replace_regex_compiled(regex, replacement)?;
+        let mut report = ReplacementReport::default();
+        for (index, (regex, replacement)) in compiled.iter().enumerate() {
+            let found =
+                match straddles_left_or_refused(index, false, options, &mut report.left, || {
+                    candidate.replace_regex_compiled(regex, replacement)
+                })? {
+                    Ok(found) => found,
+                    Err(refusal) => return Ok(Err(refusal.into())),
+                };
+            report.counts.push(found);
         }
         self.commit_staged_mutation(candidate);
-        Ok(count)
+        Ok(Ok(report))
     }
 
     /// Apply ordered regex pairs with checked owner errors and atomic expected counts.
+    /// A match that straddles the edge of a content control, a tracked
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, is refused with an error naming the
+    /// pair and the match, and nothing is replaced;
+    /// [`Self::try_replace_all_regex_checked`] can leave such a match and
+    /// replace the others.
     /// Patterns use Rust regex syntax. Empty batches preserve the original state.
     pub fn try_replace_all_regex_expected(
         &mut self,
         pairs: &[(&str, &str, Option<usize>)],
     ) -> Result<std::result::Result<Vec<usize>, ReplacementCountMismatch>> {
+        match self.try_replace_all_regex_checked(pairs, ReplaceOptions::default())? {
+            Ok(report) => Ok(Ok(report.counts)),
+            Err(ReplacementRefusal::Count(mismatch)) => Ok(Err(mismatch)),
+            Err(refusal) => Err(Error::Other(refusal.to_string())),
+        }
+    }
+
+    /// [`Self::try_replace_all_regex_expected`], with a report. A pair that
+    /// finds another count than it expects is refused with
+    /// [`ReplacementRefusal::Count`], and one that finds a match it cannot
+    /// edit, across the edge of a content control, a tracked insertion, a
+    /// smart tag, a custom XML element or a field, or in the result of a
+    /// complex field, with [`ReplacementRefusal::Uneditable`]; nothing is
+    /// replaced. Under `options.allow_unreached` such a match is left as it
+    /// is, the others are replaced, the count leaves it out (an expected count
+    /// is checked against what was replaced), and
+    /// [`ReplacementReport::left`] names it.
+    pub fn try_replace_all_regex_checked(
+        &mut self,
+        pairs: &[(&str, &str, Option<usize>)],
+        options: ReplaceOptions,
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         let compiled = pairs
             .iter()
             .map(|(pattern, replacement, expected)| {
@@ -1112,12 +1413,18 @@ impl Document {
             })
             .collect::<Result<Vec<_>>>()?;
         if pairs.is_empty() {
-            return Ok(Ok(Vec::new()));
+            return Ok(Ok(ReplacementReport::default()));
         }
         let mut candidate = self.clone_for_staging();
-        let mut counts = Vec::with_capacity(pairs.len());
+        let mut report = ReplacementReport::default();
         for (index, (regex, replacement, expected)) in compiled.iter().enumerate() {
-            let found = candidate.replace_regex_compiled_checked(regex, replacement)?;
+            let found =
+                match straddles_left_or_refused(index, true, options, &mut report.left, || {
+                    candidate.replace_regex_compiled_checked(regex, replacement)
+                })? {
+                    Ok(found) => found,
+                    Err(refusal) => return Ok(Err(refusal.into())),
+                };
             if let Some(expected) = expected
                 && *expected != found
             {
@@ -1128,12 +1435,13 @@ impl Document {
                     found,
                     unreached: 0,
                     near_misses: Vec::new(),
-                }));
+                }
+                .into()));
             }
-            counts.push(found);
+            report.counts.push(found);
         }
         self.commit_staged_mutation(candidate.prepare_and_reopen_staged()?);
-        Ok(Ok(counts))
+        Ok(Ok(report))
     }
 
     fn replace_regex_compiled_checked(
@@ -1163,9 +1471,16 @@ impl Document {
             .is_some()
             .then(|| self.document.body.content.clone());
         let mut failure = None;
+        // The complex fields open where each paragraph starts.
+        let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
             if failure.is_none() {
-                match placeholder::try_replace_regex_in_paragraph(paragraph, re, replacement) {
+                match placeholder::try_replace_regex_in_story_paragraph(
+                    paragraph,
+                    re,
+                    replacement,
+                    &mut open,
+                ) {
                     Ok(found) => count += found,
                     Err(error) => failure = Some(error),
                 }
@@ -1262,9 +1577,16 @@ impl Document {
             .is_some()
             .then(|| self.document.body.content.clone());
         let mut failure = None;
+        // The complex fields open where each paragraph starts.
+        let mut open = OpenFields::default();
         visit_body_paragraphs_mut(&mut self.document.body.content, &mut |paragraph| {
             if failure.is_none() {
-                match placeholder::try_replace_regex_in_paragraph(paragraph, re, replacement) {
+                match placeholder::try_replace_regex_in_story_paragraph(
+                    paragraph,
+                    re,
+                    replacement,
+                    &mut open,
+                ) {
                     Ok(found) => count += found,
                     Err(error) => failure = Some(error),
                 }

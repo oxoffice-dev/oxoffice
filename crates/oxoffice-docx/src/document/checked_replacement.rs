@@ -5,14 +5,130 @@ use std::collections::HashMap;
 
 use crate::error::Result;
 
-/// How [`Document::try_replace_all_checked`] treats a text that is still in
-/// the document after its replacement.
+/// How [`Document::try_replace_all_checked`],
+/// [`Document::try_replace_all_regex_checked`] and
+/// [`Document::replace_all_regex_with`] treat a text their replacement cannot
+/// reach.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReplaceOptions {
     /// Publish even when a pair's text is left out of its replacement's
     /// reach. Off by default: such a batch is refused and the document stays
-    /// as it was.
+    /// as it was. On, a match the replacement found and cannot edit, across
+    /// the edge of a content control, a tracked change, a smart tag, a custom
+    /// XML element or a field, or in the result of a complex field, is left
+    /// as it is, the others are replaced, the counts leave it out, and
+    /// [`ReplacementReport::left`] names it.
     pub allow_unreached: bool,
+}
+
+/// What a checked replacement batch replaced and what it left.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplacementReport {
+    /// The count of each pair, in order, the matches left out.
+    pub counts: Vec<usize>,
+    /// Under [`ReplaceOptions::allow_unreached`], each match a pair found and
+    /// left as it is because the replacement cannot edit it, in the order
+    /// found; empty otherwise. Text in a story the replacement does not
+    /// search, such as a text box inside a note, is not a match it found and
+    /// is not listed.
+    pub left: Vec<UneditableMatch>,
+}
+
+/// A match a replacement found and cannot edit: one across the edge of a
+/// content control, a tracked change, a smart tag, a custom XML element or a
+/// field, or one in the result of a complex field (`w:fldChar`, such as PAGE),
+/// which is the field's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UneditableMatch {
+    /// Zero-based position of the pair in the batch.
+    pub index: usize,
+    /// The text of the match, as `Paragraph::text` shows it.
+    pub text: String,
+    /// The text of the paragraph that holds it, as `Paragraph::text` shows it
+    /// before the replacement.
+    pub paragraph: String,
+    cause: oxoffice_docx_oxml::placeholder::SkipCause,
+}
+
+impl UneditableMatch {
+    pub(super) fn new(
+        index: usize,
+        skipped: oxoffice_docx_oxml::placeholder::SkippedMatch,
+    ) -> Self {
+        Self {
+            index,
+            text: skipped.matched,
+            paragraph: skipped.paragraph,
+            cause: skipped.cause,
+        }
+    }
+
+    pub(super) fn skipped(&self) -> oxoffice_docx_oxml::placeholder::SkippedMatch {
+        oxoffice_docx_oxml::placeholder::SkippedMatch {
+            matched: self.text.clone(),
+            paragraph: self.paragraph.clone(),
+            cause: self.cause,
+        }
+    }
+
+    /// Where the match lies: "runs across the edge of a field", "is the
+    /// result of a field", and so on.
+    pub fn place(&self) -> &'static str {
+        self.skipped().place()
+    }
+
+    /// Whether the match lies in the result of a complex field, rather than
+    /// across an edge.
+    pub fn in_field_result(&self) -> bool {
+        self.cause == oxoffice_docx_oxml::placeholder::SkipCause::FieldResult
+    }
+}
+
+impl std::fmt::Display for UneditableMatch {
+    /// The pair, counted from 1, the match and its paragraph, the paragraph
+    /// cut after 60 characters.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "pair {}: {}", self.index + 1, self.skipped())
+    }
+}
+
+/// The pair of a [`Document::try_replace_all_regex_checked`] or
+/// [`Document::replace_all_regex_with`] batch that found a match it cannot
+/// edit, refused without [`ReplaceOptions::allow_unreached`]. Nothing was
+/// replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UneditableReplacement {
+    /// Zero-based position of the pair in the batch.
+    pub index: usize,
+    /// The matches the pair found and cannot edit, in the order found.
+    pub matches: Vec<UneditableMatch>,
+    named: bool,
+}
+
+impl std::fmt::Display for UneditableReplacement {
+    /// The pair, when its batch names it, the first match and its paragraph,
+    /// how many more, and why nothing was replaced.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&super::replace::refusal_message(
+            self.named.then_some(self.index),
+            &self.matches[0].skipped(),
+            self.matches.len(),
+        ))
+    }
+}
+
+impl std::error::Error for UneditableReplacement {}
+
+impl UneditableReplacement {
+    /// The refusal of the matches `found` of the pair `index`, its message
+    /// naming the pair when `named`.
+    pub(super) fn new(index: usize, found: Vec<UneditableMatch>, named: bool) -> Self {
+        Self {
+            index,
+            matches: found,
+            named,
+        }
+    }
 }
 
 /// Why [`Document::try_replace_all_checked`] left the document unchanged.
@@ -27,6 +143,9 @@ pub enum ReplacementRefusal {
     /// A story does not read, so what a pair leaves behind cannot be checked.
     #[error(transparent)]
     Unchecked(#[from] UncheckedReplacement),
+    /// A regex pair found a match it cannot edit.
+    #[error(transparent)]
+    Uneditable(#[from] UneditableReplacement),
 }
 
 /// The pair of a [`Document::try_replace_all_checked`] batch whose reach
@@ -35,7 +154,8 @@ pub enum ReplacementRefusal {
 /// [`ReplaceOptions::allow_unreached`] replaces without the check.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "pair {index}: what the replacement of \"{placeholder}\" leaves behind cannot be checked, as a story does not read: {reason}"
+    "pair {}: what the replacement of \"{placeholder}\" leaves behind cannot be checked, as a story does not read: {reason}",
+    .index + 1
 )]
 pub struct UncheckedReplacement {
     /// Zero-based position of the pair in the batch.
@@ -69,7 +189,9 @@ pub struct UnreachedReplacement {
 fn unreached_message(unreached: &UnreachedReplacement) -> String {
     let mut message = format!(
         "pair {}: {} occurrence(s) of \"{}\" left after its replacement, out of its reach",
-        unreached.index, unreached.left, unreached.placeholder
+        unreached.index + 1,
+        unreached.left,
+        unreached.placeholder
     );
     for (shown, paragraph) in unreached.paragraphs.iter().enumerate() {
         if shown == 5 {
@@ -104,14 +226,17 @@ impl Document {
     /// must read, after the pair, as its text with every occurrence replaced
     /// (left to right, without overlaps). An occurrence it still holds beyond
     /// that is one the replacement could not reach, such as a match across
-    /// the edge of a content control, a tracked change or a field, or text in
-    /// a story it does not search. A replacement that forms its text again
+    /// the edge of a content control, a tracked change or a field, a match
+    /// in the result of a complex field, or text in a story it does not
+    /// search. A replacement that forms its text again
     /// with its neighbours, or a value equal to its placeholder, is not
     /// refused, and a match no reader sees, such as a nested field's result
     /// inside a field code, cannot hide one that is left. A refused batch
     /// leaves the document unchanged and names the pair, how many
     /// occurrences it left, and the paragraphs that hold them.
-    /// `options.allow_unreached` skips the check and publishes. A document
+    /// `options.allow_unreached` skips the check and publishes, and the
+    /// report names each match a pair found and left as it is, across an
+    /// edge or in the result of a complex field. A document
     /// whose stories the check cannot read is refused with
     /// [`ReplacementRefusal::Unchecked`]. Pairs run in order, so a text that a
     /// later pair replaces is checked after the pair that searches for it,
@@ -120,38 +245,39 @@ impl Document {
         &mut self,
         pairs: &[(&str, &str, Option<usize>)],
         options: ReplaceOptions,
-    ) -> Result<std::result::Result<Vec<usize>, ReplacementRefusal>> {
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         if pairs.is_empty() {
-            return Ok(Ok(Vec::new()));
+            return Ok(Ok(ReplacementReport::default()));
         }
         let mut candidate = self.clone_for_staging();
-        let counts = match candidate.replace_checked_pairs(pairs, options)? {
-            Ok(counts) => counts,
+        let report = match candidate.replace_checked_pairs(pairs, options)? {
+            Ok(report) => report,
             Err(refusal) => return Ok(Err(refusal)),
         };
         self.commit_staged_mutation(candidate);
-        Ok(Ok(counts))
+        Ok(Ok(report))
     }
 
     /// Consume an already-private candidate for
-    /// [`Document::try_replace_all_checked`], publishing only positive counts.
+    /// [`Document::try_replace_all_checked`], the candidate given only when a
+    /// count is positive; the report is given either way.
     #[doc(hidden)]
     #[allow(clippy::type_complexity)]
     pub fn try_replace_all_checked_owned(
         mut self,
         pairs: &[(&str, &str, Option<usize>)],
         options: ReplaceOptions,
-    ) -> Result<std::result::Result<Option<(Self, Vec<usize>)>, ReplacementRefusal>> {
+    ) -> Result<std::result::Result<(Option<Self>, ReplacementReport), ReplacementRefusal>> {
         if pairs.is_empty() {
-            return Ok(Ok(None));
+            return Ok(Ok((None, ReplacementReport::default())));
         }
         let mut origin = self.take_staged_commit_origin();
-        let counts = match self.replace_checked_pairs(pairs, options)? {
-            Ok(counts) => counts,
+        let report = match self.replace_checked_pairs(pairs, options)? {
+            Ok(report) => report,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if counts.iter().all(|count| *count == 0) {
-            return Ok(Ok(None));
+        if report.counts.iter().all(|count| *count == 0) {
+            return Ok(Ok((None, report)));
         }
         let candidate = Self::finish_staged_candidate(
             &origin.package,
@@ -160,15 +286,16 @@ impl Document {
             &mut origin.bundled_engine,
             self,
         );
-        Ok(Ok(Some((candidate, counts))))
+        Ok(Ok((Some(candidate), report)))
     }
 
     fn replace_checked_pairs(
         &mut self,
         pairs: &[(&str, &str, Option<usize>)],
         options: ReplaceOptions,
-    ) -> Result<std::result::Result<Vec<usize>, ReplacementRefusal>> {
+    ) -> Result<std::result::Result<ReplacementReport, ReplacementRefusal>> {
         let mut counts = Vec::with_capacity(pairs.len());
+        let mut left = Vec::new();
         for (index, &(placeholder, replacement, expected)) in pairs.iter().enumerate() {
             let check = !options.allow_unreached && !placeholder.is_empty();
             let unchecked = |reason| UncheckedReplacement {
@@ -184,7 +311,21 @@ impl Document {
             } else {
                 None
             };
-            let found = self.replace_batch(&[(placeholder, replacement)])?;
+            // A match the replacement found and cannot edit is skipped: the
+            // check below refuses the text it leaves, and under
+            // allow_unreached the report names it.
+            let (found, skipped) =
+                oxoffice_docx_oxml::placeholder::collect_straddling_matches(|| {
+                    self.replace_batch(&[(placeholder, replacement)])
+                });
+            let found = found?;
+            if options.allow_unreached {
+                left.extend(
+                    skipped
+                        .into_iter()
+                        .map(|skipped| UneditableMatch::new(index, skipped)),
+                );
+            }
             if let Some(expected) = expected
                 && expected != found
             {
@@ -243,7 +384,7 @@ impl Document {
                 .into()));
             }
         }
-        Ok(Ok(counts))
+        Ok(Ok(ReplacementReport { counts, left }))
     }
 
     /// The story paragraphs that replacement searches, every story but the

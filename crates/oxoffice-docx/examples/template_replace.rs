@@ -186,7 +186,9 @@ fn fill_template(template_path: &Path, output_path: &Path) {
     replacements.insert("{{member3_role}}", "Network Engineer");
     replacements.insert("{{member3_email}}", "d.park@provider.com");
 
-    let count = doc.replace_all(&replacements);
+    let count = doc
+        .replace_all(&replacements)
+        .expect("the placeholders are replaceable");
     println!("  Replaced {} placeholders", count);
 
     // ── Insert deliverables at the insertion point ──

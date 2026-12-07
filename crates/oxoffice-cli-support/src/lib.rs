@@ -177,6 +177,7 @@ pub fn parse_replacement_map(json: &str) -> Result<Vec<ReplacementPair>, Error> 
         .iter()
         .enumerate()
         .map(|(index, entry)| {
+            let index = index + 1;
             let Value::Object(fields) = entry else {
                 return Err(invalid(format!("pair {index} is not an object")));
             };
