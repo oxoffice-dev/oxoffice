@@ -805,8 +805,8 @@ impl PyPresentation {
     /// Explicit authoring transaction. Existing content handles keep their paths.
     ///
     /// It writes the stored autofit only for the frames whose ``auto_size`` asks for one (``TEXT_TO_FIT_SHAPE`` or
-    /// ``SHAPE_TO_FIT_TEXT``) and leaves the others as they are. It raises ``PptxError`` when a shrink-text frame
-    /// cannot fit even at the smallest scale.
+    /// ``SHAPE_TO_FIT_TEXT``) and leaves the others as they are. A shrink-text frame whose text fits at no scale gets
+    /// the smallest scale, as in PowerPoint, and its update carries a diagnostic that says the text overflows.
     #[pyo3(signature=(*,fonts=None,font_dir=None,font_dirs=None))]
     fn refresh_autofit<'py>(
         &mut self,

@@ -143,6 +143,79 @@ def test_text_to_fit_shape_writes_the_font_scale_of_that_frame_only():
     assert 25_000 <= scale < 100_000
 
 
+def test_the_setter_measures_layout_and_master_frames_and_keeps_the_flag_of_one_no_slide_shows():
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    # A layout no slide shows has nothing to measure on: the flag alone, and a warning, never an error.
+    frame = prs.slide_layouts[0].placeholders[0].text_frame
+    with pytest.warns(UserWarning, match="no slide shows"):
+        frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    assert frame.auto_size == MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    # A layout and a master a slide shows are measured on it.
+    prs.slides.add_slide(prs.slide_layouts[1])
+    prs.slide_layouts[1].placeholders[0].text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    prs.slide_master.placeholders[0].text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    assert prs.slide_master.placeholders[0].text_frame.auto_size == MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+
+
+def test_the_setter_warns_when_it_measured_a_font_with_a_stand_in():
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = slide.shapes.add_textbox(500_000, 500_000, 3_000_000, 900_000)
+    box.text_frame.text = LONG
+    box.text_frame.paragraphs[0].runs[0].font.name = "NoSuchFace Pro 123"
+    with pytest.warns(UserWarning, match="NoSuchFace Pro 123"):
+        box.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+
+
+def test_text_that_fits_at_no_scale_gets_the_smallest_scale_from_the_setter_and_from_refresh_autofit():
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = slide.shapes.add_textbox(500_000, 500_000, 1_000_000, 300_000)
+    box.text_frame.text = LONG * 2
+    with pytest.warns(UserWarning, match="smallest scale"):
+        box.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    result = prs.refresh_autofit()
+    assert any("smallest scale" in d for update in result.updates for d in update.diagnostics)
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "deck.pptx"
+        prs.save(path)
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read("ppt/slides/slide1.xml").decode()
+    assert 'fontScale="25000"' in xml
+
+
+def test_the_setter_writes_the_flag_alone_with_a_warning_when_the_measure_refuses_the_slide(tmp_path):
+    from oxoffice.pptx import MSO_AUTO_SIZE
+
+    prs = oxpptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    for top in (500_000, 2_000_000):
+        slide.shapes.add_textbox(500_000, top, 1_000_000, 300_000).text_frame.text = LONG
+    rewritten = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(save_bytes(prs))) as source, zipfile.ZipFile(rewritten, "w") as target:
+        for item in source.infolist():
+            data = source.read(item)
+            if item.filename == "ppt/slides/slide1.xml":
+                # Two shapes that share an ID, as real files have: the measure refuses the slide.
+                data = data.replace(b'<p:cNvPr id="3"', b'<p:cNvPr id="2"', 1)
+            target.writestr(item, data)
+    path = tmp_path / "deck.pptx"
+    path.write_bytes(rewritten.getvalue())
+    prs = oxpptx.Presentation(path)
+    frame = prs.slides[0].shapes[0].text_frame
+    with pytest.warns(UserWarning, match="only the flag is written"):
+        frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    assert frame.auto_size == MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    # Read in memory: a debug build refuses to save an edited slide whose shapes share an ID.
+    assert "<a:normAutofit/>" in frame.element.xml and "fontScale" not in frame.element.xml
+
+
 def test_replace_data_on_an_xy_chart_takes_whole_number_x_values():
     prs = oxpptx.Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[6])

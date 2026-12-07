@@ -4,7 +4,8 @@
 use std::io::Cursor;
 
 use oxoffice_opc::OpcPackage;
-use oxoffice_pptx::{AutofitMode, Emu, Presentation, ShapeOwner};
+use oxoffice_opc::relationship::rel_types;
+use oxoffice_pptx::{AutofitMode, Emu, Presentation, ShapeOwner, TextFont};
 
 use crate::support::new_deck;
 
@@ -23,7 +24,7 @@ fn deck() -> Presentation {
         (LONG.repeat(2), 3_000_000, 900_000),
         (LONG.repeat(2), 3_000_000, 900_000),
         ("Short".to_owned(), 3_000_000, 900_000),
-        (LONG.repeat(60), 1_000_000, 300_000),
+        (LONG.repeat(4), 1_000_000, 300_000),
     ];
     let mut slide = prs.slide_mut(0).unwrap();
     for (text, width, height) in boxes {
@@ -103,5 +104,206 @@ fn text_no_scale_can_fit_gets_the_smallest_scale() {
     assert!(
         written[3].contains("lnSpcReduction=\"20000\""),
         "{written:?}"
+    );
+}
+
+#[test]
+fn the_deck_wide_refresh_writes_the_smallest_scale_for_text_that_fits_at_none() {
+    let mut prs = deck();
+    let result = prs
+        .refresh_autofit(&[])
+        .expect("an overflowing frame does not raise");
+    let written = autofits(&prs);
+    assert!(written[3].contains("fontScale=\"25000\""), "{written:?}");
+    let update = result
+        .updates
+        .iter()
+        .find(|update| {
+            update.location.owner_part == "/ppt/slides/slide1.xml"
+                && update.location.child_path == [3]
+        })
+        .expect("the frame is reported");
+    assert!(
+        update.diagnostics.iter().any(|d| d
+            .message
+            .contains("does not fit even at the smallest scale")),
+        "{:?}",
+        update.diagnostics
+    );
+}
+
+/// The text frame the first shape of `owner` holds, flagged for shrinking.
+fn flag_first_shape(prs: &mut Presentation, owner: ShapeOwner) {
+    prs.shape_mut_at(owner, &[0])
+        .expect("the owner has a first shape")
+        .text_frame()
+        .expect("a text frame")
+        .set_autofit_mode(Some(AutofitMode::Normal));
+}
+
+#[test]
+fn a_layout_frame_no_slide_shows_keeps_its_flag_and_raises_nothing() {
+    let mut prs = deck();
+    // The Blank layout is the only one the slide uses: layout 0 is shown by none.
+    flag_first_shape(&mut prs, ShapeOwner::Layout(0));
+    let result = prs
+        .refresh_autofit_owner(ShapeOwner::Layout(0), &[0], None, &[])
+        .expect("nothing to measure is not an error");
+    assert!(result.updates.is_empty() && !result.changed, "{result:?}");
+}
+
+#[test]
+fn layout_and_master_frames_shown_by_a_slide_are_measured_on_it() {
+    let mut prs = new_deck();
+    let layout = (0..prs.layout_count())
+        .find(|&index| prs.layout_name(index) == Some("Title and Content"))
+        .unwrap();
+    prs.add_slide(layout).unwrap();
+    for owner in [ShapeOwner::Layout(layout), ShapeOwner::Master(0)] {
+        flag_first_shape(&mut prs, owner);
+        let result = prs
+            .refresh_autofit_owner(owner, &[0], None, &[])
+            .unwrap_or_else(|e| panic!("{owner:?}: {e}"));
+        assert_eq!(result.updates.len(), 1, "{owner:?}");
+        assert_eq!(result.updates[0].status, "updated", "{owner:?}");
+        assert_eq!(result.updates[0].font_scale, Some(100_000), "{owner:?}");
+    }
+}
+
+/// `deck()` with a second slide of two text boxes, stored, then `defect`
+/// written into the stored package.
+fn deck_with_a_defect(defect: fn(&mut OpcPackage)) -> Presentation {
+    let mut prs = deck();
+    let blank = (0..prs.layout_count())
+        .find(|&index| prs.layout_name(index) == Some("Blank"))
+        .unwrap();
+    prs.add_slide(blank).unwrap();
+    let mut slide = prs.slide_mut(1).unwrap();
+    for top in [500_000, 2_000_000] {
+        slide
+            .add_textbox(Emu(500_000), Emu(top), Emu(3_000_000), Emu(900_000))
+            .unwrap()
+            .set_text("Text")
+            .unwrap();
+    }
+    let mut package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    defect(&mut package);
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    Presentation::from_bytes(bytes.get_ref()).unwrap()
+}
+
+/// Rewrites the stored second slide with `rewrite`.
+fn rewrite_second_slide(package: &mut OpcPackage, rewrite: impl Fn(&str) -> String) {
+    let part = "/ppt/slides/slide2.xml";
+    let xml = String::from_utf8(package.get_part(part).unwrap().to_vec()).unwrap();
+    let rewritten = rewrite(&xml);
+    assert_ne!(rewritten, xml, "the defect is written");
+    package.set_part(part, rewritten.into_bytes());
+}
+
+/// The stored relationships of `part`.
+fn relationships_of<'a>(
+    package: &'a mut OpcPackage,
+    part: &str,
+) -> &'a mut Vec<oxoffice_opc::Relationship> {
+    &mut package
+        .get_part_rels_mut(part)
+        .expect("the part has relationships")
+        .items
+}
+
+/// What a deck-wide refresh says, and the defect that makes it say so.
+type Defect = (&'static str, fn(&mut OpcPackage));
+
+#[test]
+fn one_frame_is_measured_without_reading_the_other_parts() {
+    // Defects the deck-wide refresh refuses when it reads the rest of the
+    // deck: two shapes of the second slide that share an ID, an autofit
+    // choice in a foreign namespace there, a second slide that names no
+    // layout, a notes master without its theme, and a part no slide uses
+    // that is not well-formed XML.
+    let defects: [Defect; 5] = [
+        ("duplicate shape ID", |package| {
+            rewrite_second_slide(package, |xml| {
+                xml.replacen(r#"<p:cNvPr id="3""#, r#"<p:cNvPr id="2""#, 1)
+            })
+        }),
+        ("foreign or unbound", |package| {
+            rewrite_second_slide(package, |xml| {
+                let foreign = r#"<x:spAutoFit xmlns:x="urn:example:foreign"/>"#;
+                if xml.contains("<a:spAutoFit/>") {
+                    return xml.replace("<a:spAutoFit/>", foreign);
+                }
+                let start = xml.find("<a:bodyPr").unwrap();
+                let end = start + xml[start..].find('>').unwrap();
+                if xml.as_bytes()[end - 1] == b'/' {
+                    format!(
+                        "{}>{foreign}</a:bodyPr>{}",
+                        &xml[..end - 1],
+                        &xml[end + 1..]
+                    )
+                } else {
+                    format!("{}{foreign}{}", &xml[..=end], &xml[end + 1..])
+                }
+            })
+        }),
+        ("missing relationship", |package| {
+            relationships_of(package, "/ppt/slides/slide2.xml")
+                .retain(|relationship| relationship.rel_type != rel_types::SLIDE_LAYOUT);
+        }),
+        ("missing relationship", |package| {
+            relationships_of(package, "/ppt/notesMasters/notesMaster1.xml")
+                .retain(|relationship| relationship.rel_type != rel_types::THEME);
+        }),
+        ("autofit owner XML", |package| {
+            let part = "/ppt/extra/broken.xml";
+            package
+                .content_types
+                .add_override(part, "application/vnd.example.broken+xml");
+            package.set_part(part, b"<a><b></a>".to_vec());
+        }),
+    ];
+    for (refusal, defect) in defects {
+        let mut prs = deck_with_a_defect(defect);
+        let error = prs.clone().refresh_autofit(&[]).unwrap_err().to_string();
+        assert!(error.contains(refusal), "{refusal}: {error}");
+        // Read in memory: a debug build refuses to save a deck with some of
+        // these defects once a slide changed.
+        let result = prs
+            .refresh_autofit_owner(ShapeOwner::Slide(0), &[0], None, &[])
+            .unwrap_or_else(|error| panic!("{refusal}: {error}"));
+        assert!(
+            result.changed
+                && result.updates[0]
+                    .font_scale
+                    .is_some_and(|scale| scale < 100_000),
+            "{refusal}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_font_measured_with_a_stand_in_is_named_in_the_result() {
+    let mut prs = deck();
+    {
+        let mut shape = prs.shape_mut_at(ShapeOwner::Slide(0), &[0]).unwrap();
+        let mut frame = shape.text_frame().unwrap();
+        let mut paragraph = frame.paragraph_mut(0).unwrap();
+        paragraph
+            .run_mut(0)
+            .unwrap()
+            .set_font(Some(TextFont::new("NoSuchFace Pro 123").unwrap()));
+    }
+    let result = prs
+        .refresh_autofit_owner(ShapeOwner::Slide(0), &[0], None, &[])
+        .unwrap();
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("requested font \"NoSuchFace Pro 123\"")),
+        "{:?}",
+        result.diagnostics
     );
 }

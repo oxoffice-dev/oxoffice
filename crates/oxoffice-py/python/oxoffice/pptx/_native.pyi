@@ -989,8 +989,8 @@ class Presentation:
         """Explicit authoring transaction. Existing content handles keep their paths.
 
         It writes the stored autofit only for the frames whose ``auto_size`` asks for one (``TEXT_TO_FIT_SHAPE`` or
-        ``SHAPE_TO_FIT_TEXT``) and leaves the others as they are. It raises ``PptxError`` when a shrink-text frame
-        cannot fit even at the smallest scale.
+        ``SHAPE_TO_FIT_TEXT``) and leaves the others as they are. A shrink-text frame whose text fits at no scale gets
+        the smallest scale, as in PowerPoint, and its update carries a diagnostic that says the text overflows.
         """
     @property
     def slides(self) -> SlideCollection:
@@ -2096,9 +2096,14 @@ class TextFrame:
         """The autofit mode as an ``MSO_AUTO_SIZE`` member (``NONE``, ``SHAPE_TO_FIT_TEXT``, ``TEXT_TO_FIT_SHAPE``), or
         ``None`` when the frame sets none. Assign a member or ``None``; another value raises ``ValueError``.
         Assigning ``TEXT_TO_FIT_SHAPE`` also writes the font scale (``a:normAutofit fontScale``, and
-        ``lnSpcReduction``) the text needs to fit the shape, measured with the layout engine, and no other frame
-        changes. Text that does not fit even at the smallest scale gets that scale, as in PowerPoint, and overflows:
-        ``Presentation.fit_report`` shows such a frame. Edit the text afterwards and call
+        ``lnSpcReduction``) the text needs to fit the shape, measured with the layout engine and the deck's embedded
+        fonts then the bundled ones (``refresh_autofit(fonts=...)`` measures with the caller's); no other frame changes.
+        The text never makes it raise: the scale is written with the flag, or the flag alone with a ``UserWarning``
+        that says why when the frame cannot be measured (a layout or master frame no slide shows, a text owner the
+        engine cannot read, a deck the measure refuses). A layout or master frame is measured on the first slide that
+        shows it. A ``UserWarning`` also names a font that neither the deck nor the bundle has, measured with a
+        stand-in, and text that does not fit even at the smallest scale: it gets that scale, as in PowerPoint, and
+        overflows (``Presentation.fit_report`` lists such a frame). Edit the text afterwards and call
         ``Presentation.refresh_autofit`` to measure again.
         """
     @auto_size.setter
