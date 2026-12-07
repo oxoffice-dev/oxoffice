@@ -340,7 +340,7 @@ fn document_story_parts(stories: &[StoryText]) -> Vec<(StoryKind, &str, Vec<&str
     parts
 }
 
-fn document_story_kind_name(kind: StoryKind) -> &'static str {
+pub(super) fn document_story_kind_name(kind: StoryKind) -> &'static str {
     match kind {
         StoryKind::Body => "body",
         StoryKind::TableCell => "table_cell",

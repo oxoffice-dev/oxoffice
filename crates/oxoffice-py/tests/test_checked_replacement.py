@@ -96,7 +96,7 @@ def test_a_document_the_check_could_not_read_does_not_open(producer):
         for item in source.infolist():
             if item.filename != "word/header1.xml":
                 target.writestr(item, source.read(item.filename))
-    with pytest.raises(oxdocx.DocxError, match="missing part"):
+    with pytest.raises(oxdocx.DocxError, match="^part /word/header1.xml of the header story is missing"):
         oxdocx.Document.from_bytes(out.getvalue())
 
 

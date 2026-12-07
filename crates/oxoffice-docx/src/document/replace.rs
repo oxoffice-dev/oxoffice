@@ -67,27 +67,48 @@ pub(crate) fn out_of_reach(unreached: usize) -> String {
     }
 }
 
-/// The refusal of a replacement that would skip a match straddling a
-/// boundary it cannot edit across.
-fn straddle_refusal(pair: Option<usize>, found: &[String]) -> Error {
+/// The refusal of a replacement that would skip a match it cannot edit,
+/// the first of `found` named with its paragraph as the caller wrote them:
+/// each private marker of `markers` shown as the placeholder it stands for.
+fn straddle_refusal(
+    pair: Option<usize>,
+    found: &[oxoffice_docx_oxml::placeholder::SkippedMatch],
+    markers: &[(&str, &str)],
+) -> Error {
     let more = match found.len() {
         0 | 1 => String::new(),
         count => format!(" (and {} more)", count - 1),
     };
     let pair = pair.map_or_else(String::new, |index| format!("pair {}: ", index + 1));
+    let unmarked = |text: &str| {
+        markers
+            .iter()
+            .fold(text.to_owned(), |text, (marker, placeholder)| {
+                text.replace(marker, placeholder)
+            })
+    };
+    let first = oxoffice_docx_oxml::placeholder::SkippedMatch {
+        matched: unmarked(&found[0].matched),
+        paragraph: unmarked(&found[0].paragraph),
+        cause: found[0].cause,
+    };
     Error::Other(format!(
-        "{pair}{}{more}; the replacement cannot edit across it, so nothing was replaced",
-        found[0]
+        "{pair}{first}{more}; {}, so nothing was replaced",
+        first.reason()
     ))
 }
 
-/// Run `replace` and refuse, with an error naming the match and the
-/// boundary, when it skipped a match that straddles a boundary it cannot
-/// edit across; `pair` names the pair of a batch. Every replacement, the
-/// document-wide ones and the scoped ones, refuses through it, and its caller
-/// discards what `replace` wrote.
+/// Run `replace` and refuse, with an error naming the match and why, when it
+/// skipped a match it cannot edit: one across the edge of a content control,
+/// a tracked insertion, a smart tag, a custom XML element or a field, or one
+/// in the result of a complex field. `pair` names the pair of a batch, and
+/// `markers` the private markers `replace` writes in place of placeholders
+/// (see [`straddle_refusal`]). Every replacement, the document-wide ones and
+/// the scoped ones, refuses through it, and its caller discards what
+/// `replace` wrote.
 fn straddles_refused<T, E>(
     pair: Option<usize>,
+    markers: &[(&str, &str)],
     replace: impl FnOnce() -> std::result::Result<T, E>,
 ) -> Result<T>
 where
@@ -98,20 +119,21 @@ where
     if found.is_empty() {
         Ok(value)
     } else {
-        Err(straddle_refusal(pair, &found))
+        Err(straddle_refusal(pair, &found, markers))
     }
 }
 
 /// The matching step of a scoped replacement in one paragraph, `paragraph`
 /// being a copy its caller writes back only on success: a match across the
 /// edge of a content control, a tracked insertion, a smart tag, a custom XML
-/// element or a field is refused as the document-wide replacements refuse it.
+/// element or a field, or in the result of a complex field, is refused as
+/// the document-wide replacements refuse it.
 pub(super) fn scoped_paragraph_replacement(
     paragraph: &mut oxoffice_docx_oxml::text::CT_P,
     placeholder: &str,
     replacement: &str,
 ) -> Result<usize> {
-    straddles_refused(None, || {
+    straddles_refused(None, &[], || {
         oxoffice_docx_oxml::placeholder::try_replace_in_paragraph(
             paragraph,
             placeholder,
@@ -131,7 +153,7 @@ pub(super) fn scoped_block_replacement(
     (placeholder, replacement): (&str, &str),
     literal_input: &Cell<bool>,
 ) -> Result<(Vec<u8>, usize)> {
-    straddles_refused(None, || {
+    straddles_refused(None, &[], || {
         operation.replace_block_with_literal_input(
             span,
             scope,
@@ -151,7 +173,7 @@ impl Document {
         pair: Option<usize>,
         replace: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
-        straddles_refused(pair, || replace(self))
+        straddles_refused(pair, &[], || replace(self))
     }
 }
 
@@ -185,9 +207,12 @@ impl Document {
     /// multiple runs. Returns the total number of replacements made.
     ///
     /// A match that straddles the edge of a content control, a tracked
-    /// insertion, a smart tag, a custom XML element or a field cannot be
-    /// edited across: it is refused with an error naming the match and the
-    /// boundary, and the document is left unchanged.
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field (`w:fldChar`, such as PAGE or
+    /// MERGEFIELD), which Word computes again, cannot be edited: it is
+    /// refused with an error naming the match and why, and the document is
+    /// left unchanged. A match inside the result of a simple field
+    /// (`w:fldSimple`) is replaced there.
     ///
     /// A tab or a positional tab reads as `\t`, a non-breaking hyphen as `-`
     /// and every break, a page or column break included, as `\n`, as in
@@ -222,9 +247,9 @@ impl Document {
     /// U+0001, is refused with an error naming it and its position, as
     /// python-docx refuses such text. A match that straddles the edge of a
     /// content control, a tracked insertion, a smart tag, a custom XML
-    /// element or a field cannot be edited across: it is refused with an
-    /// error naming the match and the boundary, and the document is left
-    /// unchanged.
+    /// element or a field, or that lies in the result of a complex field,
+    /// cannot be edited: it is refused as [`Self::replace_text`] refuses it,
+    /// and the document is left unchanged.
     pub fn try_replace_text(&mut self, placeholder: &str, replacement: &str) -> Result<usize> {
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
         let mut candidate = self.clone_for_staging();
@@ -239,9 +264,9 @@ impl Document {
     /// Matching retains run formatting and never crosses a paragraph boundary.
     /// Count mismatch and preparation failures leave the complete document unchanged.
     /// A match that straddles the edge of a content control, a tracked
-    /// insertion, a smart tag, a custom XML element or a field cannot be
-    /// edited across: it is refused with an error naming the match and the
-    /// boundary, and the document is left unchanged.
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, cannot be edited: it is refused as
+    /// [`Self::replace_text`] refuses it, and the document is left unchanged.
     pub fn try_replace_text_at(
         &mut self,
         location: &ContentLocation,
@@ -264,8 +289,8 @@ impl Document {
     /// Whole-cell scope includes supported nested tables and controls. The
     /// row and cell count as [`crate::TableRef::cell`] does. A match across
     /// the edge of a content control, a tracked insertion, a smart tag, a
-    /// custom XML element or a field is refused as
-    /// [`Self::try_replace_text_at`] refuses it.
+    /// custom XML element or a field, or in the result of a complex field,
+    /// is refused as [`Self::try_replace_text_at`] refuses it.
     #[doc(hidden)]
     pub fn try_replace_text_in_cell(
         &mut self,
@@ -942,8 +967,9 @@ impl Document {
     /// serialised and re-parsed once per pass for the whole batch rather than
     /// once per placeholder. A character XML 1.0 cannot carry is dropped from
     /// each value. A match that straddles the edge of a content control, a
-    /// tracked insertion, a smart tag, a custom XML element or a field is
-    /// refused with an error naming it, and the document is left unchanged.
+    /// tracked insertion, a smart tag, a custom XML element or a field, or
+    /// that lies in the result of a complex field, is refused with an error
+    /// naming it, and the document is left unchanged.
     pub fn replace_all(
         &mut self,
         replacements: &std::collections::HashMap<&str, &str>,
@@ -970,12 +996,17 @@ impl Document {
             .map(|(marker, (_, value))| (marker.as_str(), *value))
             .collect::<Vec<_>>();
         let mut candidate = self.clone_for_staging();
-        let count = candidate.refusing_straddles(None, |document| {
-            let count = document.replace_batch(&to_markers)?;
+        let unmarked = markers
+            .iter()
+            .zip(&pairs)
+            .map(|(marker, (placeholder, _))| (marker.as_str(), *placeholder))
+            .collect::<Vec<_>>();
+        let count = straddles_refused(None, &unmarked, || {
+            let count = candidate.replace_batch(&to_markers)?;
             // Even with no match counted: the VML copy of a text box is
             // rewritten without counting.
-            document.replace_batch(&to_values)?;
-            Ok(count)
+            candidate.replace_batch(&to_values)?;
+            Ok::<_, Error>(count)
         })?;
         self.commit_staged_mutation(candidate);
         Ok(count)
@@ -1178,8 +1209,9 @@ impl Document {
     /// line break, a positional tab an ordinary tab.
     ///
     /// A match that straddles the edge of a content control, a tracked
-    /// insertion, a smart tag, a custom XML element or a field is refused
-    /// with an error naming it, and the document is left unchanged.
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, is refused with an error naming it,
+    /// and the document is left unchanged.
     pub fn replace_regex(&mut self, pattern: &str, replacement: &str) -> Result<usize> {
         oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
         let re =
@@ -1194,8 +1226,9 @@ impl Document {
 
     /// Replace multiple regex patterns at once. Returns total replacements. A
     /// match that straddles the edge of a content control, a tracked
-    /// insertion, a smart tag, a custom XML element or a field is refused
-    /// with an error naming it, and the document is left unchanged.
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, is refused with an error naming it,
+    /// and the document is left unchanged.
     pub fn replace_all_regex(&mut self, patterns: &[(String, String)]) -> Result<usize> {
         for (_, replacement) in patterns {
             oxoffice_core::xml::reject_non_xml_characters("replacement text", replacement)?;
@@ -1221,8 +1254,9 @@ impl Document {
 
     /// Apply ordered regex pairs with checked owner errors and atomic expected counts.
     /// A match that straddles the edge of a content control, a tracked
-    /// insertion, a smart tag, a custom XML element or a field is refused with
-    /// an error naming the pair and the match, and nothing is replaced.
+    /// insertion, a smart tag, a custom XML element or a field, or that lies
+    /// in the result of a complex field, is refused with an error naming the
+    /// pair and the match, and nothing is replaced.
     /// Patterns use Rust regex syntax. Empty batches preserve the original state.
     pub fn try_replace_all_regex_expected(
         &mut self,

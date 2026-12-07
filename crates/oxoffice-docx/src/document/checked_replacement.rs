@@ -107,8 +107,9 @@ impl Document {
     /// must read, after the pair, as its text with every occurrence replaced
     /// (left to right, without overlaps). An occurrence it still holds beyond
     /// that is one the replacement could not reach, such as a match across
-    /// the edge of a content control, a tracked change or a field, or text in
-    /// a story it does not search. A replacement that forms its text again
+    /// the edge of a content control, a tracked change or a field, a match
+    /// in the result of a complex field, or text in a story it does not
+    /// search. A replacement that forms its text again
     /// with its neighbours, or a value equal to its placeholder, is not
     /// refused, and a match no reader sees, such as a nested field's result
     /// inside a field code, cannot hide one that is left. A refused batch

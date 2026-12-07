@@ -1,5 +1,6 @@
 //! The sources of every story and the main story layout.
 
+use super::text_report::document_story_kind_name;
 use super::*;
 
 #[cfg(debug_assertions)]
@@ -244,14 +245,16 @@ impl Document {
             };
             let Some(part_name) = self.header_footer_part_name(&relationship_id, is_header) else {
                 refuse(Error::Other(format!(
-                    "{kind:?} reference {relationship_id} has no valid internal relationship"
+                    "the {} reference {relationship_id} names no part: it has no valid internal relationship",
+                    document_story_kind_name(kind)
                 )))?;
                 continue;
             };
             if seen.insert((kind, part_name.clone())) {
                 let Some(xml) = self.package.get_part(&part_name) else {
                     refuse(Error::Other(format!(
-                        "{kind:?} story targets missing part {part_name}"
+                        "part {part_name} of the {} story is missing",
+                        document_story_kind_name(kind)
                     )))?;
                     continue;
                 };
@@ -278,13 +281,15 @@ impl Document {
                     OpcPackage::resolve_rel_target(&self.doc_part_name, &relationship.target);
                 if !seen.insert((kind, part_name.clone())) {
                     refuse(Error::Other(format!(
-                        "{kind:?} story part {part_name} is referenced more than once"
+                        "part {part_name} of the {} story is referenced more than once",
+                        document_story_kind_name(kind)
                     )))?;
                     continue;
                 }
                 let Some(part_xml) = self.package.get_part(&part_name) else {
                     refuse(Error::Other(format!(
-                        "{kind:?} story targets missing part {part_name}"
+                        "part {part_name} of the {} story is missing",
+                        document_story_kind_name(kind)
                     )))?;
                     continue;
                 };

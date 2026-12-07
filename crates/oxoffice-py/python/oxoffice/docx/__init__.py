@@ -71,8 +71,8 @@ class ReplacementCountError(DocxError):
 class UnreachedTextError(DocxError):
     """A ``Document.replace_all`` pair left its text in the document, out of its replacement's reach.
 
-    A match across the edge of a content control, a tracked change or a field is not replaced. ``index`` is the
-    position of the pair, ``placeholder`` its text, ``left`` the occurrences left, and ``paragraphs`` the
+    A match across the edge of a content control, a tracked change or a field, or in the result of a complex field
+    (such as PAGE), is not replaced. ``index`` is the position of the pair, ``placeholder`` its text, ``left`` the occurrences left, and ``paragraphs`` the
     ``StoryParagraph`` objects that hold them. ``left`` is ``None`` when the check could not read the document's
     stories, such as a header whose part is missing. Nothing was changed; ``allow_unreached=True`` skips the check
     and replaces what can be reached.

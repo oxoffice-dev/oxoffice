@@ -2484,3 +2484,55 @@ fn a_tracked_scoped_replacement_refuses_a_match_across_the_edge_of_an_insertion(
     drop(session);
     assert_eq!(doc.text(), before);
 }
+
+#[test]
+fn a_tracked_replacement_in_a_body_paragraph_or_a_cell_refuses_a_match_across_an_edge() {
+    // ACME cut by the edge of an insertion, in a direct body paragraph and in
+    // a table cell.
+    let cut = paragraph(&format!(
+        "{}{}",
+        run("Pay AC"),
+        by("Ann", "ins", 1, &run("ME now"))
+    ));
+    let table = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+            r#"<w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+        ),
+        cut.replace(r#"w:id="1""#, r#"w:id="2""#)
+    );
+    let mut doc = doc_with_body(&format!("{cut}{table}"));
+    let before = doc.to_bytes().unwrap();
+    let changes = changes();
+    doc.start_tracked_changes(&changes).unwrap();
+    // The direct body paragraph, which the tracked route edits in place.
+    let location = doc
+        .direct_body_item_location(0)
+        .unwrap()
+        .expect("the paragraph has a location");
+    let block = oxoffice_docx::ControlBlock {
+        slot: 0,
+        owner_index: 0,
+        item_index: 0,
+    };
+    let error = doc
+        .replace_text_in_block(&location, block, "ACME", "Globex", None)
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(
+        error.starts_with("the match \"ACME\"") && error.contains("tracked change"),
+        "{error}"
+    );
+    // The cell, through the tracked cell route.
+    let error = doc
+        .try_replace_text_in_cell((0, 0, 0), None, "ACME", "Globex", None)
+        .expect_err("the match straddles the insertion")
+        .to_string();
+    assert!(
+        error.starts_with("the match \"ACME\"") && error.contains("tracked change"),
+        "{error}"
+    );
+    doc.stop_tracked_changes();
+    assert_eq!(doc.to_bytes().unwrap(), before, "nothing changed");
+}

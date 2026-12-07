@@ -565,10 +565,10 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
         let (stories, left_out) = readable_stories(&doc);
         // Without the other stories the record covers the main story only; a
         // story part that does not read is named, the others are kept.
-        let scope = match (&stories, left_out) {
+        let scope = match (&stories, left_out.is_empty()) {
             (None, _) => "main",
-            (Some(_), true) => "partial",
-            (Some(_), false) => "all-supported-stories",
+            (Some(_), false) => "partial",
+            (Some(_), true) => "all-supported-stories",
         };
         // The direct style of each paragraph of the other stories. Styles
         // that cannot be read leave the text as it is, with a warning.
@@ -618,6 +618,7 @@ pub fn text(file: &Path, json_output: bool, parts: &TextParts) -> Result<()> {
             .collect::<Vec<_>>();
         print_json(json!({
             "scope": scope,
+            "left_out": left_out,
             "revision_view": "accepted",
             "paragraphs": paragraphs,
             "stories": stories,
@@ -688,10 +689,12 @@ struct StoryText {
 /// Read the other stories for a text view that already has its body.
 ///
 /// A story part that cannot be read, such as a truncated header or a header
-/// relationship to a missing part, does not cost the body. The view prints
-/// one warning on stderr, naming the part when it can, and lists no other
-/// story. `validate` reports the same part as an error.
-fn readable_stories(doc: &Document) -> (Option<Vec<StoryText>>, bool) {
+/// relationship to a missing part, costs neither the body nor the other
+/// stories: it is left out, with a warning on stderr naming it, and the
+/// reason is returned beside the stories. When the other stories cannot be
+/// read at all, none is listed and the one reason is returned. `validate`
+/// reports the same part as an error.
+fn readable_stories(doc: &Document) -> (Option<Vec<StoryText>>, Vec<String>) {
     match doc.other_story_texts_leaving_out() {
         Ok((stories, left_out)) => {
             for reason in &left_out {
@@ -714,11 +717,11 @@ fn readable_stories(doc: &Document) -> (Option<Vec<StoryText>>, bool) {
                         .collect(),
                 })
                 .collect();
-            (Some(stories), !left_out.is_empty())
+            (Some(stories), left_out)
         }
         Err(reason) => {
             eprintln!("Warning: other stories left out: {reason}");
-            (None, false)
+            (None, vec![format!("other stories: {reason}")])
         }
     }
 }
@@ -2423,13 +2426,37 @@ pub fn replace(
             }
         })?
     };
+    // A pair without an expected count must replace something. Said in the
+    // form the pairs came in: --expect conflicts with --map.
+    let expect_none = if input.map.is_some() {
+        "\"expect\": 0 in the map"
+    } else {
+        "--expect 0"
+    };
     for (index, (pair, count)) in pairs.iter().zip(&counts).enumerate() {
         if *count == 0 && pair.expect.is_none() {
-            return Err(format!(
-                "pair {}: no replacements found for \"{}\", nothing written; say that none is expected with \"expect\": 0 (--expect 0)",
-                index + 1,
-                pair.placeholder
-            )
+            // Under --allow-unreached the text may still be there, every
+            // occurrence out of reach: say so rather than "not found".
+            let left = if !input.regex && input.allow_unreached {
+                doc.count_text(&pair.placeholder)?
+                    .iter()
+                    .filter(|(kind, _)| *kind != StoryKind::Comment)
+                    .map(|(_, count)| count)
+                    .sum::<usize>()
+            } else {
+                0
+            };
+            let number = index + 1;
+            let placeholder = &pair.placeholder;
+            return Err(if left > 0 {
+                format!(
+                    "pair {number}: the {left} occurrence(s) of \"{placeholder}\" are all out of the replacement's reach, nothing written; drop --allow-unreached to see where they are, or give {expect_none} to write the file without replacing them"
+                )
+            } else {
+                format!(
+                    "pair {number}: no replacements found for \"{placeholder}\", nothing written; say that none is expected with {expect_none}"
+                )
+            }
             .into());
         }
     }

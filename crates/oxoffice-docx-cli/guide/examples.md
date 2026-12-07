@@ -51,7 +51,8 @@ doc.save("edited.docx")
 
 `replace_all` raises, and changes nothing, when a count differs (`ReplacementCountError`) or when occurrences stay
 out of reach of the replacement (`UnreachedTextError`: a match across the edge of a content control, a tracked
-change or a simple field; the message names the paragraphs, their part and style). `allow_unreached=True`
+change or a field, or in the result of a complex field such as PAGE; the message names the paragraphs, their part
+and style). `allow_unreached=True`
 replaces what it reaches and leaves the rest. Comments are not searched. The command line does the same:
 `oxoffice docx replace F --map pairs.json -o OUT` (`--allow-unreached`).
 

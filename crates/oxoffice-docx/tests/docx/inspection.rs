@@ -635,7 +635,24 @@ fn one_unreadable_story_part_leaves_out_only_that_part() {
     let missing = edit_package(&bytes, |package| {
         package.remove_part(&header);
     });
-    for (damage, bytes) in [("truncated", truncated), ("missing", missing)] {
+    // Complete to the check of a part's ends, but not to the story scan: an
+    // attribute given twice. Only the reading of each part alone names it.
+    let unscanned = edit_package(&bytes, |package| {
+        let xml = String::from_utf8(package.get_part(&header).expect("header part").to_vec())
+            .expect("the header is UTF-8");
+        let at = xml.find("<w:p").expect("the header paragraph");
+        let damaged = format!(
+            r#"{}<w:p w:rsidR="1" w:rsidR="2"{}"#,
+            &xml[..at],
+            &xml[at + "<w:p".len()..]
+        );
+        package.set_part(&header, damaged.into_bytes());
+    });
+    for (damage, bytes) in [
+        ("truncated", truncated),
+        ("missing", missing),
+        ("unscanned", unscanned),
+    ] {
         let doc = Document::from_bytes(&bytes).expect("the body still opens");
         let report = doc.text_report();
         assert_eq!(report.scope, "partial", "{damage}");
@@ -646,7 +663,9 @@ fn one_unreadable_story_part_leaves_out_only_that_part() {
         );
         assert_eq!(report.diagnostics.len(), 1, "{damage}: {report:?}");
         assert!(
-            report.diagnostics[0].message.contains(&header),
+            report.diagnostics[0]
+                .message
+                .starts_with(&format!("story left out: part {header} ")),
             "{damage}: {report:?}"
         );
         let (paragraphs, left_out) = doc.story_paragraphs_leaving_out().unwrap();

@@ -97,6 +97,13 @@ fn the_pairs_of_a_map_error_count_from_one() {
             message.contains("pair 2: no replacements found for \"Nowhere-two\""),
             "{family}: {message}"
         );
+        // The hint is the one a map takes: --expect conflicts with --map.
+        if family == "docx" {
+            assert!(
+                message.contains("\"expect\": 0 in the map") && !message.contains("--expect"),
+                "{message}"
+            );
+        }
 
         fs::write(
             &map,

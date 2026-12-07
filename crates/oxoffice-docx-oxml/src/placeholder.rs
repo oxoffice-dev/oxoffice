@@ -10,10 +10,13 @@
 //! those of a deletion or a move source, and those inside its smart tags,
 //! inline custom XML elements and simple fields. It searches their text left
 //! to right as one, a tab read as `\t` and a break or carriage return as
-//! `\n`, as `Paragraph::text` shows them. A match must lie within one
-//! stretch of those runs, see [`replaceable_texts`]. A match that straddles
-//! the boundary of a content control, a tracked insertion or one of those
-//! wrappers is not replaced, and the search goes on after it, so no part of
+//! `\n`, as `Paragraph::text` shows them, the result of a field held in a run
+//! (a complex field, or a simple field inside a control or an insertion)
+//! included. A match must lie within one stretch of those runs, see
+//! [`replaceable_texts`], and outside such a field result, which Word
+//! computes again. A match that straddles the boundary of a content control,
+//! a tracked insertion or one of those wrappers, or that touches such a field
+//! result, is not replaced, and the search goes on after it, so no part of
 //! the text it covers is replaced either. A caller that wants such a match
 //! refused collects them with [`collect_straddling_matches`].
 
@@ -37,7 +40,7 @@ use crate::text::{
 /// Handles placeholders split across multiple runs and reaches the runs of
 /// inline content controls, tracked insertions, smart tags, inline custom
 /// XML elements and simple fields. A match that straddles one of their
-/// boundaries is not replaced.
+/// boundaries, or touches the result of a complex field, is not replaced.
 /// Preserves the formatting of the first matched run. Returns the number of
 /// replacements made.
 pub fn replace_in_paragraph(para: &mut CT_P, placeholder: &str, replacement: &str) -> usize {
@@ -249,7 +252,7 @@ fn replace_prepared_walk(
         }
     }
     if let Some(work) = work.as_deref_mut() {
-        let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, template_text);
+        let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, TEMPLATE);
         let mut fields = Vec::new();
         let mut callbacks = Vec::new();
         let mut datums = Vec::new();
@@ -296,7 +299,7 @@ fn replace_prepared_walk(
                 work.as_deref_mut(),
             )?;
             let mut walk = text_runs_in(&candidate, candidate_maps.as_ref(), work.as_deref_mut())?;
-            let (text, map) = build_char_map(&candidate, &walk.wrappers, &walk.runs, template_text);
+            let (text, map) = build_char_map(&candidate, &walk.wrappers, &walk.runs, TEMPLATE);
             let first = map
                 .get(text[..range.start].chars().count())
                 .ok_or_else(invalid)?;
@@ -328,7 +331,7 @@ fn replace_prepared_walk(
                 applied = true;
                 Some((range.start, range.end, replacement.to_owned()))
             },
-            template_text,
+            TEMPLATE,
             candidate_maps.as_mut(),
             work.as_deref_mut(),
         )?;
@@ -418,7 +421,7 @@ fn split_prepared_boundary_in(
     mut work: Option<&mut WordOperationWork>,
 ) -> crate::Result<()> {
     let mut walk = text_runs_in(paragraph, extra_maps.as_deref(), work.as_deref_mut())?;
-    let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, template_text);
+    let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, TEMPLATE);
     let index = text
         .get(..byte)
         .ok_or_else(|| crate::OxmlError::InvalidValue("invalid prepared template boundary".into()))?
@@ -1018,18 +1021,21 @@ type MatchFinder<'a> = dyn FnMut(&str, usize) -> Option<(usize, usize, String)> 
 /// Find each match that `next_match` reports in the text of `para` and
 /// replace it.
 fn replace_matches(para: &mut CT_P, next_match: &mut MatchFinder<'_>) -> crate::Result<usize> {
-    replace_matches_in(para, next_match, searched_text, None, None)
+    replace_matches_in(para, next_match, SEARCH, None, None)
 }
 
 fn replace_matches_in(
     para: &mut CT_P,
     next_match: &mut MatchFinder<'_>,
-    item_text: ItemText,
+    (item_text, field_results): Reading,
     extra_maps: Option<&mut WordExtraSourceMaps>,
     mut work: Option<&mut WordOperationWork>,
 ) -> crate::Result<usize> {
     let TextWalk {
-        runs, mut wrappers, ..
+        runs,
+        mut wrappers,
+        edges,
+        ..
     } = text_runs_in(para, extra_maps.as_deref(), work.as_deref_mut())?;
     let mut emptied = Vec::new();
     let mut total = 0;
@@ -1043,7 +1049,8 @@ fn replace_matches_in(
 
     loop {
         // 1. Concatenate all run text and build a char map.
-        let (full_text, char_map) = build_char_map(para, &wrappers, &runs, item_text);
+        let (full_text, char_map) =
+            build_char_map(para, &wrappers, &runs, (item_text, field_results));
         if search_from > full_text.len() {
             break;
         }
@@ -1067,7 +1074,7 @@ fn replace_matches_in(
         let Some((match_start, match_end, first_run, last_run)) =
             accepted_match_runs(&full_text, &char_map, &runs, byte_start, byte_end)
         else {
-            note_straddle(&full_text, &char_map, &runs, byte_start, byte_end);
+            note_straddle(&full_text, &char_map, (&runs, &edges), byte_start, byte_end);
             // Preserve the old whole-stream crossing skip, including a later
             // overlapping candidate that starts before this rejected end.
             search_from = byte_end;
@@ -1119,19 +1126,88 @@ fn replace_matches_in(
 
 thread_local! {
     /// The matches a replacement skipped, while a caller collects them.
-    static STRADDLES: std::cell::RefCell<Option<Vec<String>>> =
+    static STRADDLES: std::cell::RefCell<Option<Vec<SkippedMatch>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Run `replace` and return what it gave with the matches it skipped because
-/// they straddle a boundary it cannot edit across (the edge of a content
-/// control, a tracked insertion or move, a smart tag, a custom XML element or
-/// a field), each named by its text and the paragraph's. A replacement skips
-/// such a match as it always did; the caller that wants it refused discards
-/// the edit and reports the first.
+/// Why a replacement skipped a match: what it runs across, or lies in.
 #[doc(hidden)]
-pub fn collect_straddling_matches<T>(replace: impl FnOnce() -> T) -> (T, Vec<String>) {
-    struct Restore(Option<Vec<String>>);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipCause {
+    /// The edge of a content control.
+    ContentControl,
+    /// The edge of a tracked insertion or move destination.
+    TrackedChange,
+    /// The edge of a field: its result is not text the replacement edits
+    /// together with the text around it.
+    Field,
+    /// The edge of a smart tag or an inline custom XML element.
+    SmartTagOrCustomXml,
+    /// The match lies in the result of a field that the replacement cannot
+    /// edit, a complex field (`w:fldChar`) such as PAGE or MERGEFIELD: Word
+    /// computes it again.
+    FieldResult,
+}
+
+/// A match a replacement skipped because it cannot edit it, see
+/// [`collect_straddling_matches`].
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedMatch {
+    /// The text of the match, as `Paragraph::text` shows it.
+    pub matched: String,
+    /// The text of the paragraph that holds it, as `Paragraph::text` shows it.
+    pub paragraph: String,
+    pub cause: SkipCause,
+}
+
+impl SkippedMatch {
+    /// Why the replacement cannot edit it, to follow the match it names.
+    pub fn reason(&self) -> &'static str {
+        match self.cause {
+            SkipCause::FieldResult => {
+                "Word computes a field's result again, and the replacement cannot edit it"
+            }
+            _ => "the replacement cannot edit across it",
+        }
+    }
+}
+
+impl std::fmt::Display for SkippedMatch {
+    /// The match and its paragraph, the paragraph cut after 60 characters.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let paragraph = self.paragraph.chars().take(60).collect::<String>();
+        let ellipsis = if paragraph.len() < self.paragraph.len() {
+            "..."
+        } else {
+            ""
+        };
+        let place = match self.cause {
+            SkipCause::ContentControl => "runs across the edge of a content control",
+            SkipCause::TrackedChange => "runs across the edge of a tracked change",
+            SkipCause::Field => "runs across the edge of a field",
+            SkipCause::SmartTagOrCustomXml => {
+                "runs across the edge of a smart tag or custom XML element"
+            }
+            SkipCause::FieldResult => "is the result of a field",
+        };
+        write!(
+            f,
+            "the match {:?} in the paragraph \"{paragraph}{ellipsis}\" {place}",
+            self.matched
+        )
+    }
+}
+
+/// Run `replace` and return what it gave with the matches it skipped because
+/// it cannot edit them: a match across the edge of a content control, a
+/// tracked insertion or move, a smart tag, a custom XML element or a field,
+/// or a match in the result of a complex field. A replacement skips such a
+/// match as it always did; the caller that wants it refused discards the
+/// edit and reports the first.
+#[doc(hidden)]
+pub fn collect_straddling_matches<T>(replace: impl FnOnce() -> T) -> (T, Vec<SkippedMatch>) {
+    struct Restore(Option<Vec<SkippedMatch>>);
     impl Drop for Restore {
         fn drop(&mut self) {
             STRADDLES.with(|cell| *cell.borrow_mut() = self.0.take());
@@ -1147,48 +1223,41 @@ pub fn collect_straddling_matches<T>(replace: impl FnOnce() -> T) -> (T, Vec<Str
     (result, found)
 }
 
-/// Record a match that the replacement skips for straddling a boundary, when
-/// a caller collects them.
-fn note_straddle(text: &str, map: &[CharMapping], runs: &[TextRun], start: usize, end: usize) {
+/// Record a match that the replacement skips, when a caller collects them:
+/// one in a field result, or one whose runs lie in two stretches, named by
+/// the first edge it crosses (see [`TextWalk::cross`]).
+fn note_straddle(
+    text: &str,
+    map: &[CharMapping],
+    walk: (&[TextRun], &[SkipCause]),
+    start: usize,
+    end: usize,
+) {
     STRADDLES.with(|cell| {
         let mut cell = cell.borrow_mut();
         let Some(found) = cell.as_mut() else {
             return;
         };
+        let (runs, edges) = walk;
         let first = text[..start].chars().count();
         let last = first + text[start..end].chars().count();
-        let (first_run, last_run) = (map[first].run_index, map[last - 1].run_index);
-        let mut boundary = "content control, tracked change or field";
-        for run in &runs[first_run..=last_run] {
-            if run
-                .path
-                .segments
-                .iter()
-                .any(|segment| matches!(segment, AcceptedRunPathSegment::ContentControl(_)))
-            {
-                boundary = "content control";
-                break;
-            }
-            if run
-                .path
-                .segments
-                .iter()
-                .any(|segment| matches!(segment, AcceptedRunPathSegment::Revision(_)))
-            {
-                boundary = "tracked change";
-                break;
-            }
-            if run.wrapper.is_some() {
-                boundary = "field, smart tag or custom XML element";
-                break;
-            }
-        }
-        let paragraph = text.chars().take(60).collect::<String>();
-        let ellipsis = if paragraph.len() < text.len() { "..." } else { "" };
-        found.push(format!(
-            "the match {:?} in the paragraph \"{paragraph}{ellipsis}\" runs across the edge of a {boundary}",
-            &text[start..end]
-        ));
+        let in_result = map[first..last]
+            .iter()
+            .filter(|mapping| mapping.field_result)
+            .count();
+        let cause = if in_result == last - first {
+            SkipCause::FieldResult
+        } else if in_result > 0 {
+            SkipCause::Field
+        } else {
+            let stretch = runs[map[first].run_index].stretch;
+            edges.get(stretch).copied().unwrap_or(SkipCause::Field)
+        };
+        found.push(SkippedMatch {
+            matched: text[start..end].to_owned(),
+            paragraph: text.to_owned(),
+            cause,
+        });
     });
 }
 
@@ -1205,8 +1274,9 @@ fn accepted_match_runs(
     let last = first + text[start..end].chars().count();
     let first_run = map[first].run_index;
     let last_run = map[last - 1].run_index;
-    (runs[first_run].stretch == runs[last_run].stretch)
-        .then_some((first, last, first_run, last_run))
+    (runs[first_run].stretch == runs[last_run].stretch
+        && !map[first..last].iter().any(|mapping| mapping.field_result))
+    .then_some((first, last, first_run, last_run))
 }
 
 fn selected_field_ancestors<'a>(
@@ -1260,7 +1330,7 @@ fn try_replace_in_paragraph_with_literal(
     }
     crate::document::admit_word_model(crate::document::WordOwner::Paragraph(paragraph))?;
     let walk = text_runs_in(paragraph, extra_maps.as_deref(), Some(work))?;
-    let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, searched_text);
+    let (text, map) = build_char_map(paragraph, &walk.wrappers, &walk.runs, SEARCH);
     let mut from = 0;
     let mut selected = Vec::new();
     while let Some(relative) = text[from..].find(placeholder) {
@@ -1283,7 +1353,7 @@ fn try_replace_in_paragraph_with_literal(
             let start = from + text[from..].find(placeholder)?;
             Some((start, start + placeholder.len(), replacement.to_owned()))
         },
-        searched_text,
+        SEARCH,
         candidate_maps.as_mut(),
         Some(work),
     );
@@ -1346,11 +1416,20 @@ struct TextWalk {
     wrappers: Vec<Wrapper>,
     /// The stretch of the next run.
     stretch: usize,
+    /// What each stretch after the first starts at: the edge that stretch
+    /// `index + 1` starts after.
+    edges: Vec<SkipCause>,
     /// The wrapper whose content is being walked.
     wrapper: Option<usize>,
 }
 
 impl TextWalk {
+    /// Start a new stretch at the edge of `boundary`.
+    fn cross(&mut self, boundary: SkipCause) {
+        self.stretch += 1;
+        self.edges.push(boundary);
+    }
+
     fn push(&mut self, prefix: &[AcceptedRunPathSegment]) {
         self.runs.push(TextRun {
             stretch: self.stretch,
@@ -1400,14 +1479,14 @@ fn paragraph_text_runs(
             match owner {
                 BoundaryOwner::ContentControl(control) => {
                     prefix.push(AcceptedRunPathSegment::ContentControl(control));
-                    walk.stretch += 1;
+                    walk.cross(SkipCause::ContentControl);
                     control_text_runs(
                         &para.content_controls[control].3,
                         prefix,
                         walk,
                         work.as_deref_mut(),
                     )?;
-                    walk.stretch += 1;
+                    walk.cross(SkipCause::ContentControl);
                     prefix.pop();
                 }
                 BoundaryOwner::Revision(revision) => revision_text_runs(
@@ -1478,7 +1557,11 @@ fn wrapper_text_runs(
     source_map: Option<crate::document::WordSourceMap>,
     mut work: Option<&mut WordOperationWork>,
 ) -> crate::Result<()> {
-    walk.stretch += 1;
+    let edge = match source {
+        WrapperSource::Field(_) => SkipCause::Field,
+        WrapperSource::Raw(_) => SkipCause::SmartTagOrCustomXml,
+    };
+    walk.cross(edge);
     let mapped = work.as_deref().map(|work| {
         crate::document::WordFieldInput::produced(
             source_map
@@ -1529,7 +1612,7 @@ fn wrapper_text_runs(
         walk.wrappers[index].content = content;
         walk.wrappers[index].extra_maps = mapped.map(|_| extra_maps);
     }
-    walk.stretch += 1;
+    walk.cross(edge);
     Ok(())
 }
 
@@ -1562,9 +1645,9 @@ fn control_text_runs(
             }
             Some(SdtContent::ContentControl(nested)) => {
                 prefix.push(AcceptedRunPathSegment::ContentControl(index));
-                walk.stretch += 1;
+                walk.cross(SkipCause::ContentControl);
                 control_text_runs(nested, prefix, walk, work.as_deref_mut())?;
-                walk.stretch += 1;
+                walk.cross(SkipCause::ContentControl);
                 prefix.pop();
             }
             _ => {}
@@ -1593,11 +1676,11 @@ fn revision_text_runs(
         return Ok(());
     }
     prefix.push(segment);
-    walk.stretch += 1;
+    walk.cross(SkipCause::TrackedChange);
     if let Some(inserted) = revision.editable_accepted_paragraph() {
         paragraph_text_runs(inserted, prefix, walk, None, work)?;
     }
-    walk.stretch += 1;
+    walk.cross(SkipCause::TrackedChange);
     prefix.pop();
     Ok(())
 }
@@ -1653,11 +1736,29 @@ struct CharMapping {
     content_index: usize,
     /// Byte offset of the character within the text that item reads as.
     byte_offset: usize,
+    /// The character is part of a field's result that the item reads as,
+    /// shown as a reader shows it but never edited: a match that holds it
+    /// is skipped.
+    field_result: bool,
 }
 
 /// How one run item reads as text: [`searched_text`] for a search,
 /// [`template_text`] for a prepared template edit.
 type ItemText = fn(&RunContent) -> Option<&str>;
+
+/// How a replacement reads a paragraph: how each run item reads as text,
+/// and whether the result of a field held in a run is read too.
+type Reading = (ItemText, bool);
+
+/// A search reads the paragraph as `Paragraph::text` shows it, the result of
+/// a field held in a run (a complex field, or a simple field inside a
+/// control or an insertion) included, so a match that touches it is found
+/// and skipped instead of missed.
+const SEARCH: Reading = (searched_text, true);
+
+/// A prepared template edit reads only `w:t`, as the stretches its offsets
+/// come from.
+const TEMPLATE: Reading = (template_text, false);
 
 /// The text a search reads in one run item: the text of a `w:t`, and a tab,
 /// a break, a carriage return, a non-breaking hyphen or a positional tab as
@@ -1688,7 +1789,7 @@ fn build_char_map(
     para: &CT_P,
     wrappers: &[Wrapper],
     runs: &[TextRun],
-    item_text: ItemText,
+    (item_text, field_results): Reading,
 ) -> (String, Vec<CharMapping>) {
     let mut full_text = String::new();
     let mut char_map = Vec::new();
@@ -1698,20 +1799,41 @@ fn build_char_map(
             continue;
         };
         for (content_idx, content) in run.content.iter().enumerate() {
-            if let Some(text) = item_text(content) {
-                for (byte_pos, _ch) in text.char_indices() {
-                    char_map.push(CharMapping {
-                        run_index: run_idx,
-                        content_index: content_idx,
-                        byte_offset: byte_pos,
-                    });
+            let (text, field_result) = match (item_text(content), content) {
+                (Some(text), _) => (std::borrow::Cow::Borrowed(text), false),
+                (None, RunContent::Field(field)) if field_results => {
+                    (field_result_text(run, field), true)
                 }
-                full_text.push_str(text);
+                (None, _) => continue,
+            };
+            for (byte_pos, _ch) in text.char_indices() {
+                char_map.push(CharMapping {
+                    run_index: run_idx,
+                    content_index: content_idx,
+                    byte_offset: byte_pos,
+                    field_result,
+                });
             }
+            full_text.push_str(&text);
         }
     }
 
     (full_text, char_map)
+}
+
+/// The result of `field`, held in `run`, as `Paragraph::text` shows it: the
+/// whole run's text when the field is all the run holds, which reads a
+/// simple field through its source, or the field's display beside other
+/// items.
+fn field_result_text<'a>(
+    run: &'a CT_R,
+    field: &'a crate::text::Field,
+) -> std::borrow::Cow<'a, str> {
+    if run.content.len() == 1 {
+        std::borrow::Cow::Owned(run.accepted_text())
+    } else {
+        field.reader_display()
+    }
 }
 
 /// The position just past the character `mapping` points at, in its run.
@@ -4171,16 +4293,21 @@ fn rewrite_alternate_content(
                 };
                 if counted_choice {
                     if edit_copies {
-                        let output = rewrite_text_boxes_within(
-                            &branch,
-                            &prefixes,
-                            edit_copies,
-                            edit,
-                            excluded,
-                            source_offset + before,
-                            found_text_box,
-                            branch_input.as_ref(),
-                        )?;
+                        // A copy counts no match, nor a match it skips: the
+                        // counted branch names that one already.
+                        let (output, _) = collect_straddling_matches(|| {
+                            rewrite_text_boxes_within(
+                                &branch,
+                                &prefixes,
+                                edit_copies,
+                                edit,
+                                excluded,
+                                source_offset + before,
+                                found_text_box,
+                                branch_input.as_ref(),
+                            )
+                        });
+                        let output = output?;
                         writer.get_mut().extend_from_slice(&output.bytes);
                         branch_map = output.map;
                     } else {

@@ -2857,8 +2857,9 @@ impl PyCell {
     /// Replace literal text in this cell and its supported nested descendants. Returns the number of replacements.
     ///
     /// When ``expect`` is given and the count differs, ``ReplacementCountError`` is raised and nothing changes. A
-    /// match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field
-    /// cannot be edited across: it raises ``DocxError`` naming the match and the boundary, and nothing changes.
+    /// match across the edge of a content control, a tracked insertion, a smart tag, a custom XML element or a field,
+    /// or in the result of a complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and
+    /// nothing changes.
     #[pyo3(signature = (old, new, *, expect = None))]
     fn replace_text(
         &self,

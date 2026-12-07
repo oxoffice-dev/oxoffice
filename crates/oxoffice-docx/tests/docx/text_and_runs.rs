@@ -1665,6 +1665,161 @@ fn a_scoped_replacement_refuses_a_match_across_the_edge_of_a_content_control() {
     assert!(error.to_string().contains("content control"), "{error}");
 }
 
+/// A complex field `instruction` whose result reads `result`, as Word writes
+/// it: begin, instruction, separate, result runs, end.
+fn complex_field(instruction: &str, result: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> {instruction} </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve">{result}</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+        ),
+        instruction = instruction,
+        result = result,
+    )
+}
+
+#[test]
+fn a_match_across_the_edge_of_a_complex_field_is_refused_on_every_route() {
+    // ACME once in a plain paragraph, then cut by the start of a PAGE field
+    // whose result reads "ME x".
+    let body = format!(
+        r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:r><w:t>AC</w:t></w:r>{}</w:p>"#,
+        complex_field("PAGE", "ME x")
+    );
+    let mut doc = doc_with_body(&body);
+    assert_eq!(texts(&doc), ["ACME plain", "ACME x"]);
+    let text = doc.text();
+    let refused = |name: &str, error: String, doc: &Document| {
+        assert!(
+            error.contains("\"ACME\"") && error.contains("edge of a field"),
+            "{name}: {error}"
+        );
+        assert_eq!(doc.text(), text, "{name}: the document is unchanged");
+    };
+    let error = doc.try_replace_text("ACME", "Globex").unwrap_err();
+    refused("try_replace_text", error.to_string(), &doc);
+    let error = doc.replace_text("ACME", "Globex").unwrap_err();
+    refused("replace_text", error.to_string(), &doc);
+    let error = doc
+        .replace_all(&HashMap::from([("ACME", "Globex")]))
+        .unwrap_err();
+    refused("replace_all", error.to_string(), &doc);
+    let error = doc
+        .replace_all_regex(&[("AC.E".to_owned(), "Globex".to_owned())])
+        .unwrap_err();
+    refused("replace_all_regex", error.to_string(), &doc);
+    let error = doc
+        .try_replace_all_regex_expected(&[("none", "x", Some(0)), ("AC.E", "Globex", None)])
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("pair 2: "), "{error}");
+    refused("try_replace_all_regex_expected", error, &doc);
+    let cut = doc
+        .story_paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text == "ACME x")
+        .expect("the paragraph the field cuts");
+    let error = doc
+        .try_replace_text_at(&cut.location, "ACME", "Globex", None)
+        .unwrap_err();
+    refused("try_replace_text_at", error.to_string(), &doc);
+}
+
+#[test]
+fn a_match_in_the_result_of_a_complex_field_is_refused_as_a_field_result() {
+    let body = format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>{}<w:r><w:t xml:space="preserve"> of </w:t></w:r>{}</w:p>"#,
+        complex_field("PAGE", "1"),
+        complex_field("NUMPAGES", "3")
+    );
+    let mut doc = doc_with_body(&body);
+    assert_eq!(texts(&doc), ["Page 1 of 3"]);
+    let text = doc.text();
+    let error = doc
+        .try_replace_text("Page 1 of 3", "Page 2 of 3")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("edge of a field"), "{error}");
+    let error = doc.try_replace_text("3", "4").unwrap_err().to_string();
+    assert!(
+        error.starts_with(
+            "the match \"3\" in the paragraph \"Page 1 of 3\" is the result of a field"
+        ) && error.contains("Word computes"),
+        "{error}"
+    );
+    let error = doc.replace_regex(r"\d", "N").unwrap_err().to_string();
+    assert!(error.contains("is the result of a field"), "{error}");
+    assert_eq!(doc.text(), text, "the document is unchanged");
+    // The text around the fields is still replaced.
+    assert_eq!(doc.try_replace_text("Page", "Sheet").unwrap(), 1);
+    assert_eq!(texts(&doc), ["Sheet 1 of 3"]);
+}
+
+#[test]
+fn a_field_without_a_result_does_not_cut_a_match_and_a_hidden_result_does_not_join_one() {
+    // An index entry has no result: the word it sits in is still replaced.
+    let mut doc = doc_with_body(concat!(
+        r#"<w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> XE "intro" </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>duction</w:t></w:r></w:p>"#,
+    ));
+    assert_eq!(doc.try_replace_text("Introduction", "Preface").unwrap(), 1);
+    assert_eq!(texts(&doc), ["Preface"]);
+    // "BC" is not in the text a reader sees, "ABXCD": it is not matched
+    // across the field's result.
+    let mut doc = doc_with_body(&format!(
+        r#"<w:p><w:r><w:t>AB</w:t></w:r>{}<w:r><w:t>CD</w:t></w:r></w:p>"#,
+        complex_field("PAGE", "X")
+    ));
+    assert_eq!(texts(&doc), ["ABXCD"]);
+    assert_eq!(doc.try_replace_text("BC", "Z").unwrap(), 0);
+    assert_eq!(texts(&doc), ["ABXCD"]);
+}
+
+#[test]
+fn a_refused_match_names_the_placeholders_of_replace_all_as_the_caller_wrote_them() {
+    let mut doc = doc_with_body(
+        r#"<w:p><w:r><w:t xml:space="preserve">Dear {name}, AC</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>ME</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
+    );
+    let error = doc
+        .replace_all(&HashMap::from([("{name}", "Bob"), ("ACME", "Globex")]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(
+            "in the paragraph \"Dear {name}, ACME\" runs across the edge of a content control"
+        ),
+        "{error}"
+    );
+    assert!(
+        !error.contains(|c: char| ('\u{100000}'..='\u{10FFFD}').contains(&c)),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_refused_match_names_an_empty_control_and_counts_a_text_box_once() {
+    let mut doc = doc_with_body(
+        r#"<w:p><w:r><w:t>AC</w:t></w:r><w:sdt><w:sdtContent/></w:sdt><w:r><w:t>ME</w:t></w:r></w:p>"#,
+    );
+    let error = doc.try_replace_text("ACME", "Globex").unwrap_err();
+    assert!(
+        error.to_string().contains("edge of a content control"),
+        "{error}"
+    );
+    let cut = r#"<w:p><w:r><w:t>AC</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>ME</w:t></w:r></w:sdtContent></w:sdt></w:p>"#;
+    let mut doc = doc_with_body(&format!("<w:p>{}</w:p>", text_box_run(81, cut)));
+    let error = doc.try_replace_text("ACME", "Globex").unwrap_err();
+    assert!(
+        error.to_string().contains("content control") && !error.to_string().contains("more"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_match_inside_one_stretch_is_still_replaced_beside_a_control() {
     let mut doc = doc_with_body(

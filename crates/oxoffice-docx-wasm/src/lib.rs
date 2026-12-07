@@ -84,8 +84,9 @@ impl WasmDocument {
     }
 
     /// Replace all occurrences of a placeholder with a value. A match across
-    /// the edge of a content control, a tracked insertion or a field cannot
-    /// be edited across and throws, leaving the document unchanged.
+    /// the edge of a content control, a tracked insertion, a smart tag, a
+    /// custom XML element or a field, or in the result of a complex field,
+    /// cannot be edited and throws, leaving the document unchanged.
     #[wasm_bindgen(js_name = "replacePlaceholder")]
     pub fn replace_placeholder(&mut self, placeholder: &str, value: &str) -> Result<u32, JsValue> {
         self.inner

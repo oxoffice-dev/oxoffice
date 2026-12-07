@@ -34,7 +34,8 @@ help says the new behaviour. Grouped by cause into six pull requests:
      has it.
 2. **Word, text and replacement** (CLI and Python).
    - `text` with one unreadable story part keeps every other story and names
-     the part it left out; today it drops them all.
+     the part it left out, on stderr and in the `left_out` list of
+     `text --json`; today it drops them all.
    - `replace` on the command line refuses a pair that matches nothing unless
      the caller says zero is expected; today the Word and Excel commands exit
      0 having replaced nothing. PowerPoint's `replace` already refuses it:
@@ -43,7 +44,10 @@ help says the new behaviour. Grouped by cause into six pull requests:
      with an error naming it, as `add_comment_on_text` refuses such a range,
      instead of being skipped and left out of the count: `replace_all`,
      `try_replace_text` and `replace_all_regex` alike (breaking for a caller
-     that relied on the skip).
+     that relied on the skip). The boundary may be the start or the end of a
+     complex field's result (PAGE, MERGEFIELD, REF), and a match inside that
+     result is refused too: Word computes it again and the replacement cannot
+     edit it. A match inside a simple field's result is still replaced.
    - The pair numbers of a `replace` error count from 1 in the three formats,
      as every other number the CLI prints.
 3. **Word, structure** (Python and CLI where a command exists).

@@ -278,9 +278,11 @@ enum Command {
     /// body, each other story (text boxes, headers, footers, footnotes,
     /// endnotes, comments) follows under a line such as
     /// `--- header (/word/header1.xml) ---`; a Word text box prints once. A
-    /// story part that does not read is left out and named on stderr
-    /// ("Warning: story left out: part ..."), the other stories are printed,
-    /// and the --json scope is "partial".
+    /// story part that does not read is left out with a warning on stderr
+    /// naming it, such as "Warning: story left out: part /word/footer1.xml of
+    /// the footer story is missing"; the other stories are printed, and the
+    /// --json record has the scope "partial" and lists the same reasons in
+    /// "left_out".
     ///
     /// Python: `Document.paragraphs`, `Document.story_paragraphs`, `Document.select_text`,
     /// `Document.text_report`, `Document.outline`.
@@ -561,8 +563,10 @@ enum Command {
     /// headers and footers with their tables, the footnotes and the endnotes,
     /// not the comments. A header or footer text counts once per variant part
     /// (default, first page, even) and a Word text box once. A match across
-    /// the edge of a content control, an insertion, a simple field or a smart
-    /// tag cannot be edited across: with --regex it is refused by name, and
+    /// the edge of a content control, an insertion, a smart tag, a custom XML
+    /// element or a field, or in the result of a complex field (such as
+    /// PAGE, which Word computes again; the result of a simple field is
+    /// replaced), cannot be edited: with --regex it is refused by name, and
     /// without it the placeholder it leaves is refused as out of reach
     /// (--allow-unreached replaces the others). A count that differs from
     /// `--expect` exits 1 and writes nothing, and so does a placeholder left

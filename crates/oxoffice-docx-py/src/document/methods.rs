@@ -5966,9 +5966,9 @@ impl PyDocument {
     /// ``item`` is a ``StoryItem`` from ``story_items``, of any story: a body paragraph or table, a table cell's
     /// paragraph, a header, footer, footnote or endnote paragraph. Matching never crosses a paragraph boundary, and a
     /// count that differs from ``expect`` raises ``ReplacementCountError`` and changes nothing. A match across the edge
-    /// of a content control, a tracked insertion, a smart tag, a custom XML element or a field cannot be edited
-    /// across: it raises ``DocxError`` naming the match and the boundary, and changes nothing. For one paragraph or
-    /// cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
+    /// of a content control, a tracked insertion, a smart tag, a custom XML element or a field, or in the result of a
+    /// complex field, cannot be edited: it raises ``DocxError`` naming the match and why, and changes nothing. For one
+    /// paragraph or cell, ``Paragraph.replace_text`` and ``Cell.replace_text`` do the same from the handle.
     #[pyo3(signature = (item, old, new, *, expect = None))]
     fn replace_text_at(
         &mut self,
@@ -6042,8 +6042,10 @@ impl PyDocument {
     /// ``replacement`` and returns the number of replacements, 0 when there is no match. With ``expect=n`` it raises
     /// ``ReplacementCountError`` and changes nothing when the count is not ``n``; a replacement holding a character
     /// XML cannot carry raises ``DocxError``. A match across the edge of a content control, a tracked insertion, a
-    /// smart tag, a custom XML element or a field cannot be edited across: it raises ``DocxError`` naming the match
-    /// and the boundary, and changes nothing. Under ``track_changes`` each match becomes a deletion and an insertion.
+    /// smart tag, a custom XML element or a field, or in the result of a complex field (``w:fldChar``, such as PAGE or
+    /// MERGEFIELD), which Word computes again, cannot be edited: it raises ``DocxError`` naming the match and why, and
+    /// changes nothing. A match inside the result of a simple field (``w:fldSimple``) is replaced there. Under
+    /// ``track_changes`` each match becomes a deletion and an insertion.
     ///
     /// It searches the body, its tables (nested too) and content controls at every level, the text boxes of the body,
     /// headers and footers (a Word text box, written twice, counts once), headers and footers with their tables
@@ -6169,7 +6171,8 @@ impl PyDocument {
     /// for no check). Returns a tuple with the number of replacements of each pair; if one count differs,
     /// ``ReplacementCountError`` is raised and nothing is replaced. ``TypeError`` for a malformed item, ``DocxError``
     /// for a pattern that does not parse or a match across the edge of a content control, a tracked insertion, a
-    /// smart tag, a custom XML element or a field, which the replacement cannot edit across (nothing is replaced).
+    /// smart tag, a custom XML element or a field, or in the result of a complex field, which the replacement cannot
+    /// edit (nothing is replaced).
     fn replace_all_regex_expected<'py>(
         &mut self,
         py: Python<'py>,
@@ -6217,7 +6220,8 @@ impl PyDocument {
     /// footers, notes and the other stories ``replace_all`` reaches, across run boundaries. Patterns use Rust regex
     /// syntax and replacements refer to groups as ``$1`` (not ``\1``); a pattern that does not parse raises
     /// ``DocxError``, as does a match across the edge of a content control, a tracked insertion, a smart tag, a custom
-    /// XML element or a field, which the replacement cannot edit across (nothing is replaced). Returns the total
+    /// XML element or a field, or in the result of a complex field, which the replacement cannot edit (nothing is
+    /// replaced). Returns the total
     /// number of matches replaced, ``0`` when none matched; under a tracked changes session each match is a tracked
     /// deletion and insertion. Handles into the document are retired.
     fn replace_all_regex(

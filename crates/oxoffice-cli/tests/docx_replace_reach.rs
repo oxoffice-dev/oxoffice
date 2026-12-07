@@ -29,6 +29,12 @@ impl Scratch {
     /// The corpus report of `producer` with the split ACME before its last
     /// section properties.
     fn split_report(&self, producer: &str) -> PathBuf {
+        self.report_with(producer, SPLIT, producer)
+    }
+
+    /// The corpus report of `producer` with `body` before its last section
+    /// properties, saved as `name`.
+    fn report_with(&self, producer: &str, body: &str, name: &str) -> PathBuf {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/corpus/files")
             .join(producer)
@@ -39,9 +45,9 @@ impl Scratch {
         let at = main.rfind("<w:sectPr").unwrap();
         package.set_part(
             "/word/document.xml",
-            format!("{}{SPLIT}{}", &main[..at], &main[at..]).into_bytes(),
+            format!("{}{body}{}", &main[..at], &main[at..]).into_bytes(),
         );
-        let path = self.0.join(format!("{producer}.docx"));
+        let path = self.0.join(format!("{name}.docx"));
         package.save(&path).unwrap();
         path
     }
@@ -430,6 +436,75 @@ fn replace_with_regex_refuses_a_match_across_the_edge_of_a_control_and_writes_no
     let message = String::from_utf8_lossy(&refused.stderr);
     assert!(
         message.contains("pair 1: ") && message.contains("content control"),
+        "{message}"
+    );
+    assert!(!output.exists());
+}
+
+#[test]
+fn replace_with_regex_refuses_a_match_across_the_edge_of_a_complex_field_and_writes_nothing() {
+    let scratch = Scratch::new("regex-field");
+    // ACME once in a plain paragraph, then cut by the start of a PAGE field
+    // whose result reads "ME x".
+    let input = scratch.report_with(
+        "word",
+        concat!(
+            r#"<w:p><w:r><w:t>ACME plain</w:t></w:r></w:p><w:p><w:r><w:t>AC</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ME x</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        ),
+        "field",
+    );
+    let output = scratch.0.join("out.docx");
+    let refused = oxoffice(&[
+        "docx",
+        "replace",
+        input.to_str().unwrap(),
+        "--regex",
+        "-p",
+        "AC.E",
+        "-v",
+        "Globex",
+        "-o",
+        output.to_str().unwrap(),
+    ]);
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.contains("pair 1: the match \"ACME\"") && message.contains("edge of a field"),
+        "{message}"
+    );
+    assert!(!output.exists());
+}
+
+#[test]
+fn allow_unreached_with_every_occurrence_out_of_reach_says_so_and_writes_nothing() {
+    let scratch = Scratch::new("all-unreached");
+    let cut = SPLIT
+        .split_once("</w:p>")
+        .map(|(_, cut)| cut)
+        .expect("the cut paragraph");
+    let input = scratch.report_with("word", cut, "cut");
+    let output = scratch.0.join("out.docx");
+    let refused = oxoffice(&[
+        "docx",
+        "replace",
+        input.to_str().unwrap(),
+        "-p",
+        "ACME",
+        "-v",
+        "Globex",
+        "--allow-unreached",
+        "-o",
+        output.to_str().unwrap(),
+    ]);
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.contains(
+            "pair 1: the 1 occurrence(s) of \"ACME\" are all out of the replacement's reach"
+        ) && message.contains("--expect 0"),
         "{message}"
     );
     assert!(!output.exists());
