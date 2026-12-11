@@ -386,3 +386,153 @@ fn a_held_revision_written_with_other_markup_spacing_compares_unchanged() {
     let mut original = body("\n  ", "0");
     original.compare(&body("", "false"), AUTHOR, DATE).unwrap();
 }
+
+/// `original` compared with `edited` by run and by word: the redline
+/// resolves to either version.
+fn resolves_both_ways(original: impl Fn() -> Document, edited: impl Fn() -> Document, case: &str) {
+    for granularity in [ComparisonGranularity::Run, ComparisonGranularity::Word] {
+        let options = ComparisonOptions {
+            granularity,
+            ..ComparisonOptions::default()
+        };
+        let mut doc = original();
+        doc.compare_with_options(&edited(), AUTHOR, DATE, &options)
+            .unwrap_or_else(|error| panic!("{case}, {granularity:?}: {error}"));
+        let mut doc = reopen(&mut doc);
+        assert_eq!(
+            story_texts(&accepted(&mut doc)),
+            story_texts(&edited()),
+            "{case}, {granularity:?}"
+        );
+        assert_eq!(
+            story_texts(&rejected(&mut doc)),
+            story_texts(&original()),
+            "{case}, {granularity:?}"
+        );
+    }
+}
+
+#[test]
+fn proofing_marks_written_on_one_side_only_are_no_change() {
+    // Word writes its spelling and grammar marks anew on each check: a mark
+    // around replaced words, or around words one version alone marks, is
+    // no difference and does not block the comparison. The original's marks
+    // stay where they are.
+    let marked = |words: &str, tail: &str| {
+        format!(
+            r#"<w:p><w:proofErr w:type="gramStart"/><w:r><w:t>{words}</w:t></w:r><w:proofErr w:type="gramEnd"/><w:r><w:t xml:space="preserve"> {tail}</w:t></w:r></w:p>"#
+        )
+    };
+    let unmarked = |words: &str, tail: &str| {
+        format!(
+            r#"<w:p><w:r><w:t>{words}</w:t></w:r><w:r><w:t xml:space="preserve"> {tail}</w:t></w:r></w:p>"#
+        )
+    };
+    for (case, original, edited) in [
+        (
+            "marked words replaced",
+            marked("Normal page", "footer") + &plain("Kept."),
+            unmarked("Odd page", "footer") + &plain("Kept."),
+        ),
+        (
+            "mark dropped, other paragraph edited",
+            marked("Normal page", "footer") + &plain("Kept."),
+            unmarked("Normal page", "footer") + &plain("Changed."),
+        ),
+        (
+            "mark added, other paragraph edited",
+            unmarked("Normal page", "footer") + &plain("Kept."),
+            marked("Normal page", "footer") + &plain("Changed."),
+        ),
+    ] {
+        resolves_both_ways(|| doc_with_body(&original), || doc_with_body(&edited), case);
+        // The original's marks stay in the redline as they were written.
+        let marks = |xml: &str| {
+            xml.match_indices("<w:proofErr ")
+                .map(|(at, _)| xml[at..].split_once("/>").unwrap().0.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let mut doc = doc_with_body(&original);
+        doc.compare(&doc_with_body(&edited), AUTHOR, DATE).unwrap();
+        assert_eq!(marks(&main_xml(&mut doc)), marks(&original), "{case}");
+    }
+}
+
+#[test]
+fn note_separators_written_again_by_word_are_no_change() {
+    // Word gives the separator paragraphs of the notes part new revision and
+    // paragraph ids on every save: an edit elsewhere still compares.
+    let original = || doc_with_notes(&[("Body text.", Some("A note."))]);
+    let edited = || {
+        let mut doc = doc_with_notes(&[("Body changed.", Some("A note."))]);
+        with_part_edited(&mut doc, "word/footnotes.xml", |xml| {
+            let xml = xml.replacen(
+                "<w:footnotes ",
+                r#"<w:footnotes xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+                1,
+            );
+            ["separator", "continuationSeparator"]
+                .into_iter()
+                .fold(xml, |xml, kind| {
+                    let owner = xml.find(&format!(r#"w:type="{kind}""#)).expect(kind);
+                    let paragraph = owner + xml[owner..].find("<w:p").unwrap() + "<w:p".len();
+                    format!(
+                        r#"{} w14:paraId="4C94623E" w:rsidR="00CC2905"{}"#,
+                        &xml[..paragraph],
+                        &xml[paragraph..]
+                    )
+                })
+        })
+    };
+    assert!(
+        part_xml(&mut edited(), "footnotes.xml").contains("00CC2905"),
+        "the separators are written again"
+    );
+    resolves_both_ways(original, edited, "separators written again");
+}
+
+#[test]
+fn body_content_after_the_section_properties_compares() {
+    // A producer may write body content after the body's section
+    // properties, which Word reads as body content: an edit before or after
+    // them compares, and the redline ends the body with them.
+    let version = |before: &str, after: &str| {
+        let mut doc = doc_with_body(&format!(
+            "{}{}",
+            plain(&format!("Alpha {before}")),
+            plain("Middle.")
+        ));
+        let after = after.to_owned();
+        with_part(&mut doc, "document.xml", move |xml| {
+            let start = xml.find("<w:sectPr").unwrap();
+            let end = xml.find("</w:sectPr>").unwrap() + "</w:sectPr>".len();
+            let section = &xml[start..end];
+            let trailing = if after == "alternate" {
+                r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="w14"><w:p><w:r><w:t>Choice paragraph</w:t></w:r></w:p></mc:Choice><mc:Fallback><w:p><w:r><w:t>Fallback paragraph</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent>"#.to_owned()
+            } else {
+                plain(&format!("Trailing {after}"))
+            };
+            format!("{}{section}{trailing}{}", &xml[..start], &xml[end..])
+        })
+    };
+    for (case, edited_before, edited_after, trailing) in [
+        ("edit before", "CHANGED", "gamma", "gamma"),
+        ("edit after", "beta", "CHANGED", "gamma"),
+        (
+            "alternate content after",
+            "CHANGED",
+            "alternate",
+            "alternate",
+        ),
+    ] {
+        let original = || version("beta", trailing);
+        let edited = || version(edited_before, edited_after);
+        resolves_both_ways(original, edited, case);
+        let mut doc = original();
+        doc.compare(&edited(), AUTHOR, DATE).unwrap();
+        assert!(
+            main_xml(&mut doc).ends_with("</w:sectPr></w:body></w:document>"),
+            "{case}"
+        );
+    }
+}

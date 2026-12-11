@@ -418,3 +418,126 @@ fn a_text_box_deleted_replaced_or_reframed_is_redlined_with_its_text_deleted_ins
         }
     }
 }
+
+/// A run holding a group of two rectangles holding text, as Word writes one:
+/// a DrawingML group in `mc:Choice`, anchored or inline, and a VML group of the same
+/// boxes in `mc:Fallback`.
+fn text_box_group_run(anchored: bool, first: &str, second: &str) -> String {
+    let shape = |id: u32, content: &str| {
+        format!(
+            concat!(
+                r#"<wps:wsp><wps:cNvPr id="{id}" name="Rectangle {id}"/><wps:cNvSpPr/><wps:spPr>"#,
+                r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>"#,
+                r#"{content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#,
+            ),
+            id = id,
+            content = content,
+        )
+    };
+    let copy = |id: u32, content: &str| {
+        format!(
+            r#"<v:shape id="s{id}"><v:textbox><w:txbxContent>{content}</w:txbxContent></v:textbox></v:shape>"#
+        )
+    };
+    let graphic = format!(
+        concat!(
+            r#"<wp:extent cx="1828800" cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}"#,
+            r#"<wp:docPr id="9" name="Group 9"/><wp:cNvGraphicFramePr/>"#,
+            r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp>"#,
+            r#"<wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/>"#,
+            r#"<a:chOff x="0" y="0"/><a:chExt cx="1828800" cy="914400"/></a:xfrm></wpg:grpSpPr>"#,
+            r#"{first}{second}</wpg:wgp></a:graphicData></a:graphic>"#,
+        ),
+        wrap = if anchored { "<wp:wrapNone/>" } else { "" },
+        first = shape(10, first),
+        second = shape(11, second),
+    );
+    let frame = if anchored {
+        format!(
+            concat!(
+                r#"<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" "#,
+                r#"behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#,
+                r#"<wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>"#,
+                r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+                r#"{graphic}</wp:anchor>"#,
+            ),
+            graphic = graphic
+        )
+    } else {
+        format!(r#"<wp:inline distT="0" distB="0" distL="0" distR="0">{graphic}</wp:inline>"#)
+    };
+    format!(
+        concat!(
+            r#"<w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+            r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" "#,
+            r#"xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" "#,
+            r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+            r#"xmlns:v="urn:schemas-microsoft-com:vml"><mc:Choice Requires="wpg"><w:drawing>{frame}</w:drawing>"#,
+            r#"</mc:Choice><mc:Fallback><w:pict><v:group id="g9">{first}{second}</v:group></w:pict>"#,
+            r#"</mc:Fallback></mc:AlternateContent></w:r>"#,
+        ),
+        frame = frame,
+        first = copy(10, first),
+        second = copy(11, second),
+    )
+}
+
+#[test]
+fn a_group_of_text_boxes_compares_inside_each_box_and_beside_it() {
+    // Each box of a group is compared as its own story and the group around
+    // them once, anchored or inline, in the body or a header: an edit
+    // beside the group or inside one of its boxes resolves to either
+    // version, compared by run or by word.
+    let paragraph = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+    let version = |part: &str, anchored: bool, before: &str, inside: &str| {
+        let group = text_box_group_run(anchored, &paragraph(inside), &paragraph("Second box"));
+        if part == "document.xml" {
+            return doc_with_body(&format!(
+                r#"<w:p><w:r><w:t xml:space="preserve">{before} </w:t></w:r>{group}</w:p>{}"#,
+                plain("Tail.")
+            ));
+        }
+        let mut doc = doc_with(&[before]);
+        doc.set_header("Header.");
+        with_part(&mut doc, part, |xml| {
+            xml.replacen("<w:r>", &format!("{group}<w:r>"), 1)
+        })
+    };
+    let (body, header) = ("document.xml", "header1.xml");
+    let (unchanged, changed) = ("First box", "Changed box");
+    for (part, anchored, edited_before, edited_inside) in [
+        (body, true, "After", unchanged),
+        (body, false, "After", unchanged),
+        (body, true, "Before", changed),
+        (body, false, "Before", changed),
+        (header, true, "After", unchanged),
+    ] {
+        for granularity in [ComparisonGranularity::Run, ComparisonGranularity::Word] {
+            let case = format!(
+                "{part}, anchored {anchored}, {edited_before}, {edited_inside}, {granularity:?}"
+            );
+            let options = ComparisonOptions {
+                granularity,
+                ..ComparisonOptions::default()
+            };
+            let original = || version(part, anchored, "Before", unchanged);
+            let edited = version(part, anchored, edited_before, edited_inside);
+            let mut doc = original();
+            doc.compare_with_options(&edited, AUTHOR, DATE, &options)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            let mut doc = reopen(&mut doc);
+            assert_eq!(
+                story_texts(&accepted(&mut doc)),
+                story_texts(&edited),
+                "{case}"
+            );
+            assert_eq!(
+                story_texts(&rejected(&mut doc)),
+                story_texts(&original()),
+                "{case}"
+            );
+        }
+    }
+}

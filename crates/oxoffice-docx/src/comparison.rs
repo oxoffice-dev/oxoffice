@@ -105,7 +105,7 @@ use relationships::{
     remap_equivalent_story_relationships,
 };
 use source_metadata::{
-    ContentMetadata, field_source_metadata, source_root_metadata,
+    ContentMetadata, field_source_metadata, producer_identity, source_root_metadata,
     source_without_run_root_attributes, source_without_text_properties,
 };
 use source_scopes::{

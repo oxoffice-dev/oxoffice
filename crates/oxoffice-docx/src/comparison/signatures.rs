@@ -787,13 +787,23 @@ fn push_boundary_tokens(
                 tokens.push(ParagraphToken::Boundary(marker.clone()));
             }
         }
-        if let Some(raw) = extras.get(raw_index) {
+        // A proofing mark is spelling and grammar state, which Word writes
+        // anew on each check (ECMA-376 17.13.8.1): two writings of a text
+        // compare alike with or without it.
+        if let Some(raw) = extras.get(raw_index)
+            && !proofing_mark(raw)
+        {
             tokens.push(ParagraphToken::Boundary(format!(
                 "raw:{:?}",
                 raw_child_identity(paragraph, boundary, raw_index, raw)
             )));
         }
     }
+}
+
+/// Whether a raw paragraph child is a proofing mark, `w:proofErr`.
+fn proofing_mark(raw: &[u8]) -> bool {
+    std::str::from_utf8(raw).is_ok_and(|raw| element_local_name(raw) == "proofErr")
 }
 
 /// The raw children of `paragraph` with their run boundaries, each as
