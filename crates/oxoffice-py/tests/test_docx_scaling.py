@@ -1056,8 +1056,9 @@ NESTED, NESTED_RATIO = 40, 8
 NESTED_READS = {
     "Document.open": lambda path: lambda: oxdocx.Document.open(path),
     "Document.text_report": lambda path: oxdocx.Document.open(path).text_report,
-    "Document.compare": lambda path: (lambda doc: lambda: doc.compare(doc, "Reviewer", STAMP))(
-        oxdocx.Document.open(path)),
+    "Document.fields": lambda path: (lambda doc: lambda: doc.fields)(oxdocx.Document.open(path)),
+    "Document.compare": lambda path: (lambda doc, edited: lambda: doc.compare(edited, "Reviewer", STAMP))(
+        oxdocx.Document.open(path), oxdocx.Document.open(path)),
 }
 
 

@@ -2790,6 +2790,28 @@ impl CT_Sdt {
         verdict
     }
 
+    /// The verdict a parse of a control holding this one has already given,
+    /// when it parsed it: `raw` is the control as written.
+    #[doc(hidden)]
+    pub fn remembered_typed_verdict(raw: &[u8], owner: StorySdtOwner) -> Option<bool> {
+        typed_verdicts::lookup_unscoped(&typed_verdicts::Key::new(raw, &[], owner.into()))
+    }
+
+    /// Keeps `verdict` for `remembered_typed_verdict`.
+    #[doc(hidden)]
+    pub fn remember_typed_verdict(raw: &[u8], owner: StorySdtOwner, verdict: bool) {
+        typed_verdicts::store(typed_verdicts::Key::new(raw, &[], owner.into()), verdict);
+    }
+
+    /// Runs `read`, which parses a document holding controls: the verdicts of
+    /// the controls nested in the one it parses are kept for
+    /// `remembered_typed_verdict`.
+    #[doc(hidden)]
+    pub fn remembering_typed_verdicts<T>(read: impl FnOnce() -> T) -> T {
+        let _recording = typed_verdicts::Recording::start();
+        read()
+    }
+
     fn story_raw_is_typed_alone(raw: &[u8], inherited: &[String], owner: SdtOwner) -> bool {
         let Ok(admitted) = crate::document::admit_word_source(raw, inherited, None, Some(owner))
         else {
@@ -3501,6 +3523,7 @@ pub enum StorySdtOwner {
     Block,
     Table,
     Row,
+    Cell,
     Inline,
 }
 
@@ -3510,6 +3533,7 @@ impl From<StorySdtOwner> for SdtOwner {
             StorySdtOwner::Block => Self::Body,
             StorySdtOwner::Table => Self::Table,
             StorySdtOwner::Row => Self::Row,
+            StorySdtOwner::Cell => Self::Cell,
             StorySdtOwner::Inline => Self::Inline,
         }
     }
@@ -3880,6 +3904,79 @@ fn append_modeled_content_child(
 
 // Variant construction reserves space for the largest modeled leaf. Keep it
 // outside the recursive control parser even for retained and nested children.
+/// A control nested in the content of another, read on the reader that is
+/// reading the content: its source is read once, where capturing it and parsing
+/// the capture reads it again at every level, depth times over.
+struct NestedControl {
+    control: Option<CT_Sdt>,
+    raw: Vec<u8>,
+}
+
+/// `None` when the control has to be captured first: it is read with field
+/// origins or source maps, which are tied to a capture of it. `opening` is where
+/// its start tag begins in the reader, and `from_here` the source from there.
+fn nested_control_in_place(
+    reader: &mut Reader<&[u8]>,
+    start: &BytesStart<'_>,
+    prefixes: &[String],
+    owner: SdtOwner,
+    control_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+    has_source_maps: bool,
+    opening: u64,
+    from_here: &[u8],
+) -> Result<Option<NestedControl>> {
+    let Some(parent) = control_facts else {
+        return Ok(None);
+    };
+    if has_source_maps || !parent.projected_aliases() || parent.has_field_origins() {
+        return Ok(None);
+    }
+    let saved = reader.clone();
+    let (raw_in_source, mut facts) = match parent.take(owner) {
+        Some((raw, children)) => (raw, children),
+        None => (false, parent.empty()),
+    };
+    let parsed = if raw_in_source {
+        None
+    } else {
+        CT_Sdt::from_xml_with_prefixes_and_maps(
+            reader,
+            start,
+            prefixes,
+            owner,
+            Some(&mut facts),
+            None,
+        )
+        .ok()
+    };
+    // The verdict a check of an enclosing control keeps for the story scan.
+    if typed_verdicts::is_recording() {
+        let source = if raw_in_source {
+            None
+        } else {
+            usize::try_from(reader.buffer_position() - opening)
+                .ok()
+                .and_then(|length| from_here.get(..length))
+        };
+        if let Some(source) = source {
+            typed_verdicts::store(
+                typed_verdicts::Key::new(source, prefixes, owner),
+                parsed.is_some(),
+            );
+        }
+    }
+    if parsed.is_some() {
+        return Ok(Some(NestedControl {
+            control: parsed,
+            raw: Vec::new(),
+        }));
+    }
+    // Kept as written: read again from the start tag, as a capture.
+    *reader = saved;
+    let raw = capture_element(reader, start)?;
+    Ok(Some(NestedControl { control: None, raw }))
+}
+
 #[inline(never)]
 fn append_retained_sdt_content(
     content: &mut Vec<SdtContent>,
@@ -4108,6 +4205,19 @@ fn parse_content(
                         control_facts.as_deref_mut(),
                         source_maps.as_deref_mut(),
                     )?;
+                } else if is_word_element(child.name().as_ref(), b"sdt", &prefixes)
+                    && let Some(parsed) = nested_control_in_place(
+                        reader,
+                        &child,
+                        &prefixes,
+                        owner,
+                        control_facts.as_deref_mut(),
+                        source_maps.is_some(),
+                        event_start,
+                        &physical_source[event_start as usize - source_origin..],
+                    )?
+                {
+                    append_retained_sdt_content(&mut content, parsed.control, parsed.raw);
                 } else if is_word_element(child.name().as_ref(), b"sdt", &prefixes) {
                     let raw = capture_element(reader, &child)?;
                     let captured_map = control_facts.as_deref().and_then(|facts| {
@@ -4792,15 +4902,26 @@ mod typed_verdicts {
     thread_local! {
         static HASHER: RandomState = RandomState::new();
         static VERDICTS: RefCell<HashMap<Key, bool>> = RefCell::new(HashMap::new());
+        // The same verdicts without the prefixes in scope, for a reader that
+        // does not know them as the parse does.
+        static UNSCOPED: RefCell<HashMap<(u64, usize, SdtOwner), bool>> = RefCell::new(HashMap::new());
         static RECORDING: Cell<usize> = const { Cell::new(0) };
     }
 
     impl Key {
+        fn unscoped(&self) -> (u64, usize, SdtOwner) {
+            (self.content, self.length, self.owner)
+        }
+
         pub(super) fn new(raw: &[u8], inherited: &[String], owner: SdtOwner) -> Self {
+            // The prefixes in scope, whatever the order they were found in.
+            let mut scope = inherited.to_vec();
+            scope.sort_unstable();
+            scope.dedup();
             HASHER.with(|hasher| Self {
                 content: hasher.hash_one(raw),
                 length: raw.len(),
-                scope: hasher.hash_one(inherited),
+                scope: hasher.hash_one(&scope),
                 owner,
             })
         }
@@ -4810,7 +4931,18 @@ mod typed_verdicts {
         VERDICTS.with(|verdicts| verdicts.borrow().get(key).copied())
     }
 
+    pub(super) fn lookup_unscoped(key: &Key) -> Option<bool> {
+        UNSCOPED.with(|verdicts| verdicts.borrow().get(&key.unscoped()).copied())
+    }
+
     pub(super) fn store(key: Key, verdict: bool) {
+        UNSCOPED.with(|verdicts| {
+            let mut verdicts = verdicts.borrow_mut();
+            if verdicts.len() >= MAX_ENTRIES {
+                verdicts.clear();
+            }
+            verdicts.insert(key.unscoped(), verdict);
+        });
         VERDICTS.with(|verdicts| {
             let mut verdicts = verdicts.borrow_mut();
             if verdicts.len() >= MAX_ENTRIES {

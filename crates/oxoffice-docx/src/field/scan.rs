@@ -169,7 +169,39 @@ fn dynamic_content_control_is_typed(
     bindings: &BTreeMap<String, String>,
     owner: DynamicContentControlOwner,
 ) -> Result<bool> {
+    // Admitting a control parses the controls nested in it, so a control inside
+    // one checked before is already known: checking each from its own start
+    // reads the depth again at every level.
     let end = dynamic_element_end(xml, start)?;
+    let source = &xml[start..end];
+    let parent = match owner {
+        DynamicContentControlOwner::Block(LegacyBlockOwner::Root) => StorySdtOwner::Block,
+        DynamicContentControlOwner::Block(LegacyBlockOwner::Table) => StorySdtOwner::Table,
+        DynamicContentControlOwner::Block(LegacyBlockOwner::Row) => StorySdtOwner::Row,
+        DynamicContentControlOwner::Block(LegacyBlockOwner::Cell) => StorySdtOwner::Cell,
+        DynamicContentControlOwner::Inline => StorySdtOwner::Inline,
+    };
+    if let Some(verdict) = CT_Sdt::remembered_typed_verdict(source, parent) {
+        debug_assert_eq!(
+            verdict,
+            dynamic_content_control_is_typed_alone(xml, start, end, bindings, owner)?
+        );
+        return Ok(verdict);
+    }
+    let verdict = CT_Sdt::remembering_typed_verdicts(|| {
+        dynamic_content_control_is_typed_alone(xml, start, end, bindings, owner)
+    })?;
+    CT_Sdt::remember_typed_verdict(source, parent, verdict);
+    Ok(verdict)
+}
+
+fn dynamic_content_control_is_typed_alone(
+    xml: &[u8],
+    start: usize,
+    end: usize,
+    bindings: &BTreeMap<String, String>,
+    owner: DynamicContentControlOwner,
+) -> Result<bool> {
     let control = xml_fragment_with_namespaces(
         &xml[start..end],
         bindings,
