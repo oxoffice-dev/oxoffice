@@ -2,6 +2,53 @@
 
 use super::*;
 
+/// The longest run of spaces laid out. Spaces that end a line hang past it
+/// and never wrap, so a run wider than a line only has to be wider than the
+/// widest page (22 inches, 1 584 points) at the narrowest space a font size
+/// of half a point gives, which 65 536 spaces are many times over. A longer
+/// run is laid out at this length, so that a line of millions of spaces is
+/// not millions of glyphs.
+const MAX_SPACE_RUN: usize = 65_536;
+
+/// `text` with each run of spaces cut to [`MAX_SPACE_RUN`], a note in
+/// `diagnostics` saying so.
+fn bound_space_runs(text: String, diagnostics: &mut Vec<Diagnostic>) -> String {
+    if text.len() <= MAX_SPACE_RUN {
+        return text;
+    }
+    let mut bounded = String::new();
+    let mut run = 0usize;
+    let mut cut = 0usize;
+    for (index, character) in text.char_indices() {
+        if character == ' ' {
+            run += 1;
+            if run > MAX_SPACE_RUN {
+                if cut == 0 {
+                    bounded.reserve(text.len().min(2 * MAX_SPACE_RUN));
+                    bounded.push_str(&text[..index]);
+                }
+                cut += 1;
+                continue;
+            }
+        } else {
+            run = 0;
+        }
+        if cut > 0 {
+            bounded.push(character);
+        }
+    }
+    if cut == 0 {
+        return text;
+    }
+    diagnostics.push(Diagnostic {
+        message: format!(
+            "{cut} spaces beyond the first {MAX_SPACE_RUN} of a run of spaces are not laid out: \
+             spaces that end a line hang past it, and a run that long is wider than any page"
+        ),
+    });
+    bounded
+}
+
 /// Push one text of a run: annotated, when its formatting asks for it, else
 /// shaped as one segment.
 pub(super) fn push_text(
@@ -55,6 +102,7 @@ pub(super) fn push_text(
     } else {
         ct_text.text.clone()
     };
+    let text = bound_space_runs(text, diagnostics);
 
     if text.is_empty() && stored_source.is_none() && stored_field_kind.is_none() {
         return Ok(());
@@ -310,4 +358,34 @@ pub(super) fn east_asian_measure_font(
         rpr.italic.unwrap_or(false),
     )
     .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_of_spaces_past_the_bound_is_cut_and_other_text_is_kept() {
+        let spaces = |count: usize| " ".repeat(count);
+        let cases = [
+            // (text, laid out text, note)
+            (
+                format!("a{}b", spaces(3)),
+                format!("a{}b", spaces(3)),
+                false,
+            ),
+            (spaces(MAX_SPACE_RUN), spaces(MAX_SPACE_RUN), false),
+            (spaces(MAX_SPACE_RUN + 9), spaces(MAX_SPACE_RUN), true),
+            (
+                format!("a{}b{} c", spaces(MAX_SPACE_RUN + 1), spaces(5)),
+                format!("a{}b{} c", spaces(MAX_SPACE_RUN), spaces(5)),
+                true,
+            ),
+        ];
+        for (text, expected, note) in cases {
+            let mut diagnostics = Vec::new();
+            assert_eq!(bound_space_runs(text, &mut diagnostics), expected);
+            assert_eq!(!diagnostics.is_empty(), note);
+        }
+    }
 }

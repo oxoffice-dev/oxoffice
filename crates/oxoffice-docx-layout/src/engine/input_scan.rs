@@ -1,10 +1,11 @@
 //! Scans of the layout input: page references, sequence and section fields, note labels, bookmark text.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 use oxoffice_docx_oxml::text::{bookmark_name_key, bookmarks_depending_on, field_ref_targets};
 
-use crate::input::{BookmarkPosition, BookmarkRanges};
+use crate::input::{BookmarkPosition, BookmarkRanges, BookmarkRows, StoryBookmarkCandidates};
 
 use super::*;
 
@@ -719,7 +720,7 @@ fn visit_control_paragraphs<'a>(
 fn story_bookmark_candidates(
     input: &LayoutInput,
     paragraphs: &[&CT_P],
-) -> Option<HashMap<String, Vec<(BookmarkPosition, BookmarkPosition)>>> {
+) -> Option<StoryBookmarkCandidates> {
     type BookmarkStart<'a> = (Option<&'a str>, BookmarkPosition);
     let mut starts: HashMap<i32, Vec<BookmarkStart<'_>>> = HashMap::new();
     let mut ends: HashMap<i32, Vec<BookmarkPosition>> = HashMap::new();
@@ -792,6 +793,7 @@ fn bookmark_ranges<'a>(
             }
         }
         BookmarkRanges {
+            rows: Default::default(),
             named_starts,
             stories: stories
                 .iter()
@@ -801,24 +803,21 @@ fn bookmark_ranges<'a>(
     })
 }
 
-/// Where the bookmark `name` lies, in any case, when exactly one bookmark
-/// has that name and exactly one story holds its range: the story and the
-/// start and end of the range.
-fn bookmark_location(
-    input: &LayoutInput,
-    names: &crate::input::BookmarkNames,
-    name: &str,
-) -> Option<(usize, (usize, usize), (usize, usize))> {
-    let ranges = bookmark_ranges(input, names);
-    let key = bookmark_name_key(name);
-    if ranges.named_starts.get(&key) != Some(&1) {
+/// A bookmark's story, with the start and the end of its range in it.
+type BookmarkLocation = (usize, (usize, usize), (usize, usize));
+
+/// Where the bookmark of a folded name lies when exactly one bookmark has
+/// that name and exactly one story holds its range: the story and the start
+/// and end of the range.
+fn located(ranges: &BookmarkRanges, key: &str) -> Option<BookmarkLocation> {
+    if ranges.named_starts.get(key) != Some(&1) {
         return None;
     }
     let mut found = None;
     for (story, candidates) in ranges.stories.iter().enumerate() {
         let Some([(ordered_start, ordered_end)]) = candidates
             .as_ref()
-            .and_then(|by_name| by_name.get(&key))
+            .and_then(|by_name| by_name.get(key))
             .map(Vec::as_slice)
         else {
             continue;
@@ -838,13 +837,13 @@ fn bookmark_location(
     found
 }
 
-/// The runs of the bookmark `name` as the revision view shows them, one row
-/// per paragraph, when exactly one bookmark has that name in any case.
-fn bookmark_value_runs(input: &LayoutInput, name: &str) -> Option<Vec<Vec<CT_R>>> {
-    let names = bookmark_names(input);
-    let (story, start, end) = bookmark_location(input, &names, name)?;
-    let stories = input_story_paragraphs(input);
-    let paragraphs = &stories[story];
+/// The runs of one range of a story, one row per paragraph.
+fn range_rows(
+    input: &LayoutInput,
+    paragraphs: &[&CT_P],
+    start: (usize, usize),
+    end: (usize, usize),
+) -> Vec<Vec<CT_R>> {
     let mut rows = Vec::new();
     for (paragraph_index, paragraph) in paragraphs.iter().enumerate().take(end.0 + 1).skip(start.0)
     {
@@ -859,13 +858,55 @@ fn bookmark_value_runs(input: &LayoutInput, name: &str) -> Option<Vec<Vec<CT_R>>
                 .collect::<Vec<_>>(),
         );
     }
-    Some(rows)
+    rows
+}
+
+/// The runs of the bookmark `name` as the revision view shows them, one row
+/// per paragraph, when exactly one bookmark has that name in any case.
+///
+/// The first call reads the runs of every bookmark in one walk of the
+/// stories, so that a document of N references to N bookmarks costs N reads
+/// of its paragraphs, not N times N. Bookmarks whose ranges together run far
+/// past the document (every one of them spans most of it) are read where they
+/// lie instead, so that the rows kept never outgrow the document.
+fn bookmark_value_runs(input: &LayoutInput, name: &str) -> Option<BookmarkRows> {
+    let names = bookmark_names(input);
+    let ranges = bookmark_ranges(input, &names);
+    let key = bookmark_name_key(name);
+    let (story, start, end) = located(ranges, &key)?;
+    let kept = ranges.rows.get_or_init(|| {
+        let stories = input_story_paragraphs(input);
+        let paragraphs = stories.iter().map(Vec::len).sum::<usize>();
+        let mut budget = paragraphs.saturating_mul(16).saturating_add(4096);
+        let mut kept = HashMap::new();
+        for key in ranges.named_starts.keys() {
+            let Some((story, start, end)) = located(ranges, key) else {
+                continue;
+            };
+            let cost = end.0 + 1 - start.0;
+            if cost > budget {
+                continue;
+            }
+            budget -= cost;
+            kept.insert(
+                key.clone(),
+                Arc::new(range_rows(input, &stories[story], start, end)),
+            );
+        }
+        kept
+    });
+    if let Some(rows) = kept.get(&key) {
+        return Some(Arc::clone(rows));
+    }
+    let stories = input_story_paragraphs(input);
+    Some(Arc::new(range_rows(input, &stories[story], start, end)))
 }
 
 /// Whether exactly one bookmark is named `name` and has a range, the
 /// condition for [`bookmark_text`] to give a value.
 pub(super) fn bookmark_exists(input: &LayoutInput, name: &str) -> bool {
-    bookmark_location(input, &bookmark_names(input), name).is_some()
+    let names = bookmark_names(input);
+    located(bookmark_ranges(input, &names), &bookmark_name_key(name)).is_some()
 }
 
 /// The folded REF targets of every field a reader sees in `rows`.

@@ -354,6 +354,14 @@ pub(crate) struct BookmarkNames {
 /// sits before, and its order of encounter.
 pub(crate) type BookmarkPosition = (usize, usize, usize);
 
+/// The start and end of each bookmark of one story that has exactly one of
+/// each, by folded name.
+pub(crate) type StoryBookmarkCandidates =
+    HashMap<String, Vec<(BookmarkPosition, BookmarkPosition)>>;
+
+/// The runs of a bookmark, one row per paragraph.
+pub(crate) type BookmarkRows = Arc<Vec<Vec<oxoffice_docx_oxml::text::CT_R>>>;
+
 /// The bookmark ranges of the stories of a layout input, by folded name, so
 /// that finding one bookmark does not read every paragraph again.
 #[derive(Debug, Default, Clone)]
@@ -364,7 +372,13 @@ pub(crate) struct BookmarkRanges {
     /// Per story: its start and end of each bookmark that has exactly one of
     /// each, by folded name of the start; `None` when a marker sits past the
     /// last run of its paragraph, which leaves no bookmark of that story.
-    pub(crate) stories: Vec<Option<HashMap<String, Vec<(BookmarkPosition, BookmarkPosition)>>>>,
+    pub(crate) stories: Vec<Option<StoryBookmarkCandidates>>,
+    /// The runs each bookmark holds as the revision view shows them, one row
+    /// per paragraph, by folded name, read on the first lookup of any. A
+    /// bookmark left out (the ranges together are far longer than the
+    /// document) is read where it lies.
+    pub(crate) rows:
+        std::sync::OnceLock<HashMap<String, Arc<Vec<Vec<oxoffice_docx_oxml::text::CT_R>>>>>,
 }
 
 impl Clone for BookmarkNameCache {

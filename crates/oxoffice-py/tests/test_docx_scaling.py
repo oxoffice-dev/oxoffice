@@ -17,6 +17,7 @@ without one for the others, then saves and reopens): on a debug build each edit 
 cross-checks."""
 import ast
 import datetime
+import functools
 import io
 import itertools
 import os
@@ -1007,13 +1008,15 @@ def test_whole_document_read_grows_no_faster_than_the_document(large_documents, 
         f"{name}: {large:.1f} ms at {40 * N} paragraphs, {small:.1f} ms at {10 * N}")
 
 
-# Opening and reading a heavy redline, as Word writes one: every paragraph holds a tracked insertion, a deletion, a
-# bookmark and a complex field, so a read that costs each field its whole story grows with the square of the body.
+# Opening, reading and drawing a heavy redline, as Word writes one: every paragraph holds a tracked insertion, a
+# deletion, a bookmark and a complex field, so a read or a layout that costs each field its whole story grows with the
+# square of the body (the PDF of such a file took 90 s at 1 600 paragraphs, 2.5 s once a bookmark is a lookup).
 # Timed with OXOFFICE_SCALING only, at REDLINE paragraphs and LARGE times as many, the fastest of CALLS reads counting.
 REDLINE = 40
 REDLINE_READS = {
     "Document.open": lambda path: lambda: oxdocx.Document.open(path),
     "Document.text_report": lambda path: oxdocx.Document.open(path).text_report,
+    "Document.to_pdf": lambda path: functools.partial(oxdocx.Document.open(path).to_pdf, revision_view="tracked"),
 }
 
 
