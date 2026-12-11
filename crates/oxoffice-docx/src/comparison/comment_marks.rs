@@ -137,7 +137,15 @@ impl<F: Fn(i64) -> bool> Walk<'_, F> {
         let mut first = true;
         for &child in &self.tree.elements[run].children {
             let element = &self.tree.elements[child];
-            if element.word && matches!(element.local.as_str(), "rPr" | "lastRenderedPageBreak") {
+            // Not content: the instruction and the boundaries of a field,
+            // which a redline writes for a link the edited version writes as
+            // `w:hyperlink`, and the other way round.
+            if element.word
+                && matches!(
+                    element.local.as_str(),
+                    "rPr" | "lastRenderedPageBreak" | "fldChar" | "instrText" | "delInstrText"
+                )
+            {
                 continue;
             }
             if element.word

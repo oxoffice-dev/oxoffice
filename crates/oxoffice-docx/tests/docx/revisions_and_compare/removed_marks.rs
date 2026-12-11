@@ -394,9 +394,9 @@ fn a_removed_final_mark_stays_and_a_paragraph_removed_whole_takes_its_emptied_co
                 r#"{before}{}{after}"#,
                 removed(&format!(
                     r#"<w:bookmarkStart w:id="9" w:name="heading"/>{}"#,
-                    deleted(&format!(
+                    deleted(
                         r#"<w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id="9"/>"#
-                    ))
+                    )
                 ))
             ),
             None,
