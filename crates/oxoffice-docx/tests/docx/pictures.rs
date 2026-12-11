@@ -3231,3 +3231,161 @@ fn a_centred_picture_wider_than_its_line_starts_at_the_left_edge() {
     assert_eq!(rects.len(), 1, "{rects:?}");
     assert_eq!(rects[0][0], 72, "{rects:?}");
 }
+
+/// What the render makes of one VML picture that follows a line of text.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    /// Left, bottom, width and height of the picture, rounded.
+    rect: [i64; 4],
+    /// The picture's size in pixels.
+    pixels: (i64, i64),
+    /// Whether the picture is painted before the text.
+    behind: bool,
+    /// Where the text starts, rounded.
+    text_x: i64,
+}
+
+fn seen(style: &str, imagedata: &str, wrap: &str) -> Option<Seen> {
+    let picture = format!(
+        r##"<w:pict><v:shape id="_x0000_s1026" type="#_x0000_t75" style="{style}"><v:imagedata r:id="{{rid}}" {imagedata}/>{wrap}</v:shape></w:pict>"##
+    );
+    let doc = doc_with_picture_body(&format!(
+        "<w:p {{ns}}><w:r><w:t>Beside</w:t></w:r><w:r>{picture}</w:r></w:p>"
+    ));
+    let pdf = oxoffice_render_test::pdf::Pdf::read(&doc.to_pdf_deterministic().unwrap());
+    let pictures = pdf.pictures(0);
+    let [picture] = pictures.as_slice() else {
+        assert!(pictures.is_empty(), "{} pictures", pictures.len());
+        return None;
+    };
+    let content = pdf.doc.get_page_content(pdf.page_ids()[0]);
+    let operations = lopdf::content::Content::decode(&content)
+        .unwrap()
+        .operations;
+    let first = |names: &[&str]| {
+        operations
+            .iter()
+            .position(|operation| names.contains(&operation.operator.as_str()))
+    };
+    let text = pdf
+        .drawn(0)
+        .into_iter()
+        .find(|run| run.text.starts_with("Beside"))
+        .unwrap();
+    Some(Seen {
+        rect: picture.rect.map(|value| value.round() as i64),
+        pixels: picture.pixels,
+        behind: first(&["Do"]) < first(&["Tj", "TJ"]),
+        text_x: text.x.round() as i64,
+    })
+}
+
+// The style of a VML picture is read as Word reads it: `z-index` below zero sends it behind the text, `w10:wrap` makes the
+// text flow around it, `mso-position-horizontal` centres it, and a hidden
+// shape draws nothing.
+#[test]
+fn a_vml_picture_follows_its_layer_wrap_alignment_and_visibility() {
+    let float = "position:absolute;margin-top:100pt;width:100pt;height:50pt;\
+                 mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let square = r#"<w10:wrap type="square"/>"#;
+    type Row = (
+        &'static str,
+        String,
+        &'static str,
+        &'static str,
+        Option<Seen>,
+    );
+    let rows: Vec<Row> = vec![
+        (
+            "in front of the text",
+            format!("{float};margin-left:100pt;z-index:5"),
+            "",
+            "",
+            Some(Seen { rect: [100, 0, 100, 50], pixels: (16, 16), behind: false, text_x: 72 }),
+        ),
+        (
+            "behind the text",
+            format!("{float};margin-left:100pt;z-index:-5"),
+            "",
+            "",
+            Some(Seen { rect: [100, 0, 100, 50], pixels: (16, 16), behind: true, text_x: 72 }),
+        ),
+        (
+            "wrapped square",
+            "position:absolute;margin-left:0;width:100pt;height:50pt;mso-position-horizontal-relative:margin".into(),
+            "",
+            square,
+            Some(Seen { rect: [72, 0, 100, 50], pixels: (16, 16), behind: false, text_x: 181 }),
+        ),
+        (
+            "centred on the page",
+            format!("{float};mso-position-horizontal:center"),
+            "",
+            "",
+            Some(Seen { rect: [256, 0, 100, 50], pixels: (16, 16), behind: false, text_x: 72 }),
+        ),
+        ("hidden", "width:50pt;height:50pt;visibility:hidden".into(), "", "", None),
+        ("not displayed", "width:50pt;height:50pt;display:none".into(), "", "", None),
+    ];
+    for (name, style, imagedata, wrap, expected) in rows {
+        let mut got = seen(&style, imagedata, wrap);
+        // The page height is not what a row is about: its bottom edge is.
+        if let Some(seen) = got.as_mut() {
+            seen.rect[1] = 0;
+        }
+        assert_eq!(got, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_vml_picture_is_no_listed_picture_and_listing_pictures_does_not_fail() {
+    // The pict stays in its run as written; `pictures()` lists the pictures
+    // the document can replace and extract, which a VML one is not.
+    let doc = doc_with_picture_body(&paragraph_with(&vml("width:30pt;height:30pt", "")));
+    assert_eq!(drawn(&doc).len(), 1);
+    assert!(doc.pictures().unwrap().is_empty());
+}
+
+#[test]
+fn a_logo_in_a_header_is_drawn_where_it_is_and_the_watermark_once() {
+    let mut doc = doc_with(&["Body"]);
+    doc.set_image_watermark(
+        &png(6, 4, 200),
+        "mark.png",
+        Length::inches(3.0),
+        Length::inches(2.0),
+    )
+    .unwrap();
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let header = package
+        .parts
+        .keys()
+        .find(|name| name.starts_with("/word/header"))
+        .cloned()
+        .expect("a header part");
+    let mut xml = String::from_utf8(package.get_part(&header).unwrap().to_vec()).unwrap();
+    let rid = {
+        let at = xml.find("r:id=\"").unwrap() + "r:id=\"".len();
+        xml[at..at + xml[at..].find('"').unwrap()].to_owned()
+    };
+    let logo = format!(
+        r##"<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="_x0000_i1025" type="#_x0000_t75" style="width:30pt;height:20pt"><v:imagedata r:id="{rid}"/></v:shape></w:pict></w:r>"##
+    );
+    let at = xml.find("</w:p>").unwrap();
+    xml.insert_str(at, &logo);
+    package.set_part(&header, xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let doc = Document::from_bytes(&out.into_inner()).unwrap();
+    let mut rects = drawn(&doc);
+    rects.sort();
+    // The logo is 30 by 20 pt at the left margin; the watermark is 216 by 144.
+    assert_eq!(rects.len(), 2, "{rects:?}");
+    let sizes: Vec<_> = rects.iter().map(|rect| (rect[2], rect[3])).collect();
+    assert!(
+        sizes.contains(&(30, 20)) && sizes.contains(&(216, 144)),
+        "{rects:?}"
+    );
+    let logo = rects.iter().find(|rect| rect[2] == 30).unwrap();
+    assert_eq!(logo[0], 72, "{rects:?}");
+}

@@ -866,37 +866,6 @@ impl CT_R {
         encoded & RAW_ALTERNATE_CONTENT_DRAWING_FLAG != 0
     }
 
-    /// Take out the drawing the first VML picture (`w:pict` or `w:object`) of
-    /// this run projected for layout, leaving the verbatim element alone.
-    /// Whether there was one.
-    ///
-    /// A header draws its first image watermark itself, from the same
-    /// element, so the projection of that one would draw it twice.
-    #[doc(hidden)]
-    pub fn drop_first_vml_drawing(&mut self) -> bool {
-        let mut drawing_index = 0;
-        for (raw, encoded) in self.extra_xml.iter().zip(&mut self.extra_xml_positions) {
-            if !Self::raw_child_has_alternate_content_drawing(*encoded) {
-                continue;
-            }
-            let name = raw
-                .strip_prefix(b"<")
-                .and_then(|rest| {
-                    rest.split(|byte| matches!(byte, b' ' | b'>' | b'/' | b'\n' | b'\t'))
-                        .next()
-                })
-                .and_then(|name| name.rsplit(|byte| *byte == b':').next());
-            if matches!(name, Some(b"pict" | b"object")) && drawing_index < self.alt_drawings.len()
-            {
-                self.alt_drawings.remove(drawing_index);
-                *encoded &= !RAW_ALTERNATE_CONTENT_DRAWING_FLAG;
-                return true;
-            }
-            drawing_index += 1;
-        }
-        false
-    }
-
     /// Replace a raw-child boundary without changing its parsed classification.
     #[doc(hidden)]
     pub fn set_raw_child_position(encoded: &mut usize, position: usize) {

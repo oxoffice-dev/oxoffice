@@ -15,7 +15,7 @@ use quick_xml::name::{Namespace, ResolveResult};
 
 use crate::drawing::{
     AnchorAlignH, AnchorAlignV, CT_Anchor, CT_Drawing, CT_Inline, ST_RelativeFromH,
-    ST_RelativeFromV, SourceRect, WrapType,
+    ST_RelativeFromV, WrapType,
 };
 use crate::numbering::namespace_bindings;
 use crate::units::Emu;
@@ -35,7 +35,6 @@ struct Shape {
     style: String,
     description: Option<String>,
     relationship_id: Option<String>,
-    crop: [Option<String>; 4],
     wrap: Option<String>,
 }
 
@@ -63,6 +62,7 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
             Event::Start(ref element) | Event::Empty(ref element) => {
                 let is_start = matches!(event, Event::Start(_));
                 let vml = namespace_is(&namespace, VML_NS);
+                let word_office = namespace_is(&namespace, WORD_OFFICE_NS);
                 let local = element.local_name();
                 let local = local.as_ref();
                 if skipped > 0 {
@@ -73,7 +73,12 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                     if is_start {
                         skipped = 1;
                     }
-                } else if vml && local == b"shape" && shape.is_none() && is_start {
+                } else if vml
+                    && local == b"shape"
+                    && shape.is_none()
+                    && is_start
+                    && !is_watermark(&reader, element)
+                {
                     shape_depth = depth;
                     shape = Some(Shape {
                         style: unqualified_attribute(&reader, element, b"style")
@@ -87,15 +92,7 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                         shape.relationship_id = shape.relationship_id.take().or_else(|| {
                             namespaced_attribute(&reader, element, RELATIONSHIPS_NS, b"id")
                         });
-                        for (slot, name) in shape.crop.iter_mut().zip([
-                            b"cropleft".as_slice(),
-                            b"croptop",
-                            b"cropright",
-                            b"cropbottom",
-                        ]) {
-                            *slot = unqualified_attribute(&reader, element, name);
-                        }
-                    } else if namespace_is(&namespace, WORD_OFFICE_NS) && local == b"wrap" {
+                    } else if word_office && local == b"wrap" {
                         shape.wrap = unqualified_attribute(&reader, element, b"type");
                     }
                 }
@@ -129,15 +126,19 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
 fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     let relationship_id = shape.relationship_id?;
     let style = shape.style.as_str();
+    // A hidden shape is in the file and not on the page.
+    if style_value(style, "visibility").is_some_and(|value| value == "hidden")
+        || style_value(style, "display").is_some_and(|value| value == "none")
+    {
+        return None;
+    }
     let width = style_length(style, "width").filter(|width| *width > 0.0)?;
     let height = style_length(style, "height").filter(|height| *height > 0.0)?;
     let (cx, cy) = (Emu::from_pt(width), Emu::from_pt(height));
-    let source_rect = crop_rectangle(&shape.crop);
 
     if !style_value(style, "position").is_some_and(|value| value.eq_ignore_ascii_case("absolute")) {
         let mut inline = CT_Inline::new(&relationship_id, cx.0, cy.0);
         inline.description = shape.description;
-        inline.source_rect = source_rect;
         return Some(CT_Drawing {
             inline: Some(inline),
             anchor: None,
@@ -147,7 +148,6 @@ fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     let mut anchor = CT_Anchor::background(&relationship_id, cx.0, cy.0);
     anchor.name = None;
     anchor.description = shape.description;
-    anchor.source_rect = source_rect;
     anchor.behind_doc =
         style_value(style, "z-index").is_some_and(|value| value.trim().starts_with('-'));
     anchor.pos_h_relative_from = match style_value(style, "mso-position-horizontal-relative")
@@ -222,33 +222,6 @@ fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     })
 }
 
-/// The crop of `v:imagedata`, each side a fraction of the picture: `3277f`
-/// in 65536ths, `5%`, or a plain fraction. `None` when nothing is cropped.
-fn crop_rectangle(crop: &[Option<String>; 4]) -> Option<SourceRect> {
-    let side = |value: &Option<String>| -> i32 {
-        let Some(value) = value.as_deref().map(str::trim) else {
-            return 0;
-        };
-        let fraction = if let Some(fixed) = value.strip_suffix('f') {
-            fixed.parse::<f64>().ok().map(|number| number / 65_536.0)
-        } else if let Some(percent) = value.strip_suffix('%') {
-            percent.parse::<f64>().ok().map(|number| number / 100.0)
-        } else {
-            value.parse::<f64>().ok()
-        };
-        fraction
-            .filter(|fraction| fraction.is_finite() && (0.0..1.0).contains(fraction))
-            .map_or(0, |fraction| (fraction * 100_000.0).round() as i32)
-    };
-    let rect = SourceRect {
-        left: side(&crop[0]),
-        top: side(&crop[1]),
-        right: side(&crop[2]),
-        bottom: side(&crop[3]),
-    };
-    (rect != SourceRect::default()).then_some(rect)
-}
-
 /// The value of one property of a CSS style string, matched without regard
 /// to case.
 fn style_value(style: &str, name: &str) -> Option<String> {
@@ -281,6 +254,14 @@ fn style_length(style: &str, name: &str) -> Option<f64> {
         _ => return None,
     };
     Some(number * factor).filter(|length| length.is_finite())
+}
+
+/// Whether the shape is a watermark by its id (`WordPictureWatermark…`,
+/// `PowerPlusWaterMarkObject…`): a header draws those itself, centred on the
+/// page, so a run must not draw them again.
+fn is_watermark(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> bool {
+    unqualified_attribute(reader, element, b"id")
+        .is_some_and(|id| id.to_ascii_lowercase().contains("watermark"))
 }
 
 fn namespace_is(namespace: &ResolveResult<'_>, expected: &str) -> bool {

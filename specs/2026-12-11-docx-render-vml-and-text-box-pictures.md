@@ -40,13 +40,14 @@ and compared with the PDF Word for Mac prints:
     paragraph, Word's default), a negative `z-index` as behind the text,
     `w10:wrap` as the wrapping (none when absent) and `mso-wrap-distance-*`
     as the side distances (0.125 inch left and right by default).
-  - `v:imagedata` `cropleft`, `croptop`, `cropright`, `cropbottom` (`3277f`
-    65536ths, `5%` or a fraction) as the picture's source rectangle.
+  - A shape with `visibility:hidden` or `display:none` draws nothing.
   - Shapes in a `v:group` or a `v:textbox` are left alone: the first are placed
     by their group's coordinate space, the second are runs of their own.
-  - A header draws its first image watermark from the same `w:pict`: that
-    projection is taken out of the header's layout, so the picture is drawn
-    once.
+  - A header's image watermark is the shape whose id says so
+    (`PowerPlusWaterMarkObject`, `WordPictureWatermark`): the header draws it,
+    centred, and the run projection skips it, so it is drawn once. Every
+    other VML picture of a header, a logo, is a picture like the body's and
+    is drawn where its style puts it.
 - The first line of a fixed-size text box is drawn whole, whatever its
   height. The lines after it keep the rule of #544: the first that does not
   fit whole, and every one after it, is hidden.
@@ -56,8 +57,8 @@ and compared with the PDF Word for Mac prints:
 
 Not done, and said so in the pull request: `v:rect` and `v:roundrect` fills,
 rotation of a VML picture, several pictures in one `w:pict` (the first is
-read), the VML pictures of a header other than the first watermark (they stay
-as before), `w:object` previews that are DrawingML. pptx has no VML
+read), the crop of a picture (`cropleft` and the others, like DrawingML's
+`a:srcRect`: the docx render ignores the crop of every picture), `w:object` previews that are DrawingML. pptx has no VML
 (`oxoffice-pptx-layout` and `-render` never read it; the only VML of a deck is
 the legacy drawing relationship that is copied), so the gap is docx only.
 

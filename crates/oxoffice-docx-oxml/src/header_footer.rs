@@ -253,7 +253,6 @@ impl CT_HdrFtr {
         let mut extra_xml_positions = Vec::new();
         let mut buf = Vec::new();
         let mut word_prefixes = Vec::new();
-        let mut is_header = false;
 
         // The declarations the root writer always writes itself; a default
         // namespace is kept, as the main part's root keeps it.
@@ -277,7 +276,6 @@ impl CT_HdrFtr {
                     } else if is_word_element(name.as_ref(), b"hdr", &prefixes)
                         || is_word_element(name.as_ref(), b"ftr", &prefixes)
                     {
-                        is_header = is_word_element(name.as_ref(), b"hdr", &prefixes);
                         root_attributes_of(
                             e,
                             known_ns,
@@ -320,18 +318,6 @@ impl CT_HdrFtr {
                 _ => {}
             }
             buf.clear();
-        }
-
-        // The header draws its first watermark itself, a picture from the same
-        // `w:pict` a run projects for layout: only one of the two may draw it.
-        if is_header && matches!(watermarks.first(), Some(VmlWatermark::Image { .. })) {
-            'first: for paragraph in &mut paragraphs {
-                for run in &mut paragraph.runs {
-                    if run.drop_first_vml_drawing() {
-                        break 'first;
-                    }
-                }
-            }
         }
 
         Ok(CT_HdrFtr {
@@ -1002,6 +988,10 @@ struct PendingWatermark {
     text: Option<String>,
     font_family: Option<String>,
     relationship_id: Option<String>,
+    /// Whether the shape's id says it is a watermark (`WordPictureWatermark…`,
+    /// `PowerPlusWaterMarkObject…`). A header's other pictures are pictures:
+    /// a run places them where their style says.
+    named_watermark: bool,
 }
 
 impl PendingWatermark {
@@ -1028,7 +1018,7 @@ impl PendingWatermark {
                 font_family: self.font_family,
                 opacity,
             }),
-            (None, Some(relationship_id)) => Some(VmlWatermark::Image {
+            (None, Some(relationship_id)) if self.named_watermark => Some(VmlWatermark::Image {
                 relationship_id,
                 width_pt,
                 height_pt,
@@ -1145,6 +1135,8 @@ fn parse_vml_watermarks(xml: &[u8]) -> Vec<VmlWatermark> {
                         color: unqualified_attribute(&reader, element, b"fillcolor")
                             .map(|value| value.trim_start_matches('#').to_owned()),
                         opacity: style_number(&style, "opacity", "").unwrap_or(1.0),
+                        named_watermark: unqualified_attribute(&reader, element, b"id")
+                            .is_some_and(|id| id.to_ascii_lowercase().contains("watermark")),
                         ..PendingWatermark::default()
                     });
                 } else if let Some(shape) = pending.as_mut()
