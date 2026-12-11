@@ -43,6 +43,7 @@ type PropertyChildren = Vec<((String, usize), Range<usize>)>;
 use oxoffice_opc::OpcPackage;
 use oxoffice_opc::relationship::{Relationship, rel_types};
 
+mod comment_ids;
 mod comment_marks;
 mod comments;
 mod footnotes;
@@ -673,6 +674,7 @@ impl Document {
         if !story_ignored(options, ComparisonStoryKind::Main) {
             reconcile_body_bookmarks(&original, &mut edited, options)?;
         }
+        comment_ids::reconcile_comment_ids(&original, &mut edited)?;
         for kind in NoteKind::ALL {
             preflight_note_inputs(
                 &original,

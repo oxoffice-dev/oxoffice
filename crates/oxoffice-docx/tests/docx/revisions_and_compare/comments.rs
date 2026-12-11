@@ -583,3 +583,67 @@ fn a_comment_whose_relationship_id_the_original_uses_for_another_part_is_compare
     assert_eq!(story_texts(&accepted(&mut doc)), story_texts(&edited));
     assert_eq!(story_texts(&rejected(&mut doc)), story_texts(&original()));
 }
+
+/// `doc` with its comment ids changed to `to`, in the body and in the
+/// comments part, as another producer numbers the same comments.
+fn comments_numbered(doc: &mut Document, from: &[(i32, i32)]) -> Document {
+    // Only comments hold a `w:id` in these documents.
+    let renumber = |xml: &str| {
+        let mut out = xml.to_owned();
+        for &(old, new) in from {
+            out = out.replace(&format!(r#"w:id="{old}""#), &format!(r#"w:id="@{new}""#));
+        }
+        out.replace("w:id=\"@", "w:id=\"")
+    };
+    let mut doc = with_part(doc, "document.xml", renumber);
+    with_part(&mut doc, "comments.xml", renumber)
+}
+
+/// Word renumbers comment ids on every save. The same comments, numbered
+/// differently by the two versions, are the same comments, in a paragraph or
+/// between two, and a comment the other version does not hold keeps to its own.
+#[test]
+fn comments_the_two_versions_number_differently_are_compared() {
+    let marked = |changed: bool, between: bool| {
+        let mut doc = doc_with(&["The quick brown fox jumps", "Second line", "Third line"]);
+        for (anchor, note) in [("fox", "One"), ("Third", "Two")] {
+            doc.add_comment_on_text(anchor, "Ada", note, Default::default())
+                .unwrap();
+        }
+        if changed {
+            doc.replace_text("jumps", "leaps").unwrap();
+        }
+        let mut doc = reopen(&mut doc);
+        if !between {
+            return doc;
+        }
+        // The start of the second comment before its paragraph, as a
+        // producer writes a range that begins between two paragraphs.
+        with_part(&mut doc, "document.xml", |xml| {
+            let start = r#"<w:commentRangeStart w:id="1"/>"#;
+            let without = xml.replacen(start, "", 1);
+            let at = without
+                .find(r#"<w:commentRangeEnd w:id="1"/>"#)
+                .and_then(|end| without[..end].rfind("<w:p>"))
+                .expect("the paragraph of the second comment");
+            format!("{}{start}{}", &without[..at], &without[at..])
+        })
+    };
+    for (case, between) in [("in a paragraph", false), ("between paragraphs", true)] {
+        let mut original = marked(false, between);
+        let mut edited = marked(true, between);
+        let edited = comments_numbered(&mut edited, &[(0, 7), (1, 9)]);
+        let mut doc = redline(reopen(&mut original), &edited);
+        assert!(doc.validate().unwrap().is_valid(), "{case}");
+        assert_eq!(
+            story_texts(&accepted(&mut doc)),
+            story_texts(&edited),
+            "{case}"
+        );
+        assert_eq!(
+            story_texts(&rejected(&mut doc)),
+            story_texts(&marked(false, between)),
+            "{case}"
+        );
+    }
+}
