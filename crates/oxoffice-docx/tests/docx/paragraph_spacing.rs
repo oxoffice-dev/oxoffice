@@ -378,6 +378,95 @@ fn a_break_that_sits_directly_in_the_paragraph_is_a_break_everywhere() {
     assert!(xml.contains("<w:r><w:br/></w:r>"), "{xml}");
 }
 
+#[test]
+fn a_bare_break_reads_like_the_run_that_would_hold_it_wherever_it_sits() {
+    const INS: &str = r#"<w:ins w:id="1" w:author="a" w:date="2024-01-01T00:00:00Z">"#;
+    let one = "<w:r><w:t>Lineone</w:t></w:r>";
+    let two = "<w:r><w:t>Linetwo</w:t></w:r>";
+    let link = r#"<w:hyperlink w:anchor="x"><w:r><w:t>Lineone</w:t></w:r></w:hyperlink>"#;
+    // (what is written, the same break in its run), each in a paragraph.
+    let cases = [
+        (
+            "the end tag",
+            format!("{one}<w:br></w:br>{two}"),
+            format!("{one}<w:r><w:br/></w:r>{two}"),
+        ),
+        (
+            "the start",
+            format!("<w:br/>{two}"),
+            format!("<w:r><w:br/></w:r>{two}"),
+        ),
+        (
+            "the end",
+            format!("{one}<w:br/>"),
+            format!("{one}<w:r><w:br/></w:r>"),
+        ),
+        (
+            "clear",
+            format!(r#"{one}<w:br w:clear="all"/>{two}"#),
+            format!(r#"{one}<w:r><w:br w:clear="all"/></w:r>{two}"#),
+        ),
+        (
+            "a hyperlink",
+            format!("{link}<w:br/>{two}"),
+            format!("{link}<w:r><w:br/></w:r>{two}"),
+        ),
+        (
+            "an insertion",
+            format!("{one}{INS}<w:br/></w:ins>{two}"),
+            format!("{one}{INS}<w:r><w:br/></w:r></w:ins>{two}"),
+        ),
+        (
+            "an insertion, end tag",
+            format!("{one}{INS}<w:br></w:br></w:ins>{two}"),
+            format!("{one}{INS}<w:r><w:br/></w:r></w:ins>{two}"),
+        ),
+    ];
+    for (what, bare, wrapped) in cases {
+        let read = |inner: &str| {
+            let doc = doc_with_body(&format!("<w:p>{inner}</w:p>"));
+            let text = texts(&doc)[0].clone();
+            (text, doc)
+        };
+        let (bare_text, bare_doc) = read(&bare);
+        let (wrapped_text, wrapped_doc) = read(&wrapped);
+        assert!(wrapped_text.contains('\n'), "{what}: {wrapped_text:?}");
+        assert_eq!(bare_text, wrapped_text, "{what}");
+        let step = |doc: &Document| {
+            let found = placed(doc, &["Linetwo"]);
+            (found[0].0, found[0].1)
+        };
+        if bare.contains("Linetwo") {
+            assert_eq!(step(&bare_doc), step(&wrapped_doc), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_bare_break_in_a_revision_follows_the_revision() {
+    // A deletion is read apart from an insertion: its break is a row of its own.
+    let open =
+        |tag: &str| format!(r#"<w:{tag} w:id="1" w:author="a" w:date="2024-01-01T00:00:00Z">"#);
+    let text_after = |tag: &str, brk: &str, reject: bool| {
+        let mut doc = doc_with_body(&format!(
+            r#"<w:p><w:r><w:t>Lineone</w:t></w:r>{}{brk}</w:{tag}><w:r><w:t>Linetwo</w:t></w:r></w:p>"#,
+            open(tag)
+        ));
+        if reject {
+            doc.reject_all().unwrap();
+        } else {
+            doc.accept_all().unwrap();
+        }
+        texts(&doc)[0].clone()
+    };
+    for brk in ["<w:br/>", "<w:r><w:br/></w:r>"] {
+        assert_eq!(text_after("del", brk, true), "Lineone\nLinetwo", "{brk}");
+        assert_eq!(text_after("del", brk, false), "LineoneLinetwo", "{brk}");
+        assert_eq!(text_after("ins", brk, false), "Lineone\nLinetwo", "{brk}");
+        assert_eq!(text_after("ins", brk, true), "LineoneLinetwo", "{brk}");
+    }
+}
+
 /// The pages that draw a glyph run starting with this text, and the left
 /// edge of the first.
 fn pages_with(doc: &Document, text: &str) -> (Vec<usize>, f64) {
