@@ -1660,3 +1660,87 @@ fn a_level_text_the_file_holds_as_a_reference_xml_cannot_carry_still_lets_number
     let saved = doc.part_xml("word/numbering.xml").unwrap();
     assert!(saved.contains(r#"w:val="%1:""#), "{saved}");
 }
+
+/// Where the text of each paragraph starts on the page, by its text.
+fn text_starts(doc: &Document) -> std::collections::HashMap<String, f64> {
+    let result = doc.layout_deterministic().expect("the document lays out");
+    let mut starts = std::collections::HashMap::new();
+    for page in &result.layout.pages {
+        oxoffice_layout::walk(&page.elements, &mut |element, _| {
+            if let oxoffice_layout::PositionedElement::Text(run) = element {
+                starts.entry(run.text.clone()).or_insert(run.origin.x);
+            }
+        });
+    }
+    starts
+}
+
+#[test]
+fn the_indent_of_the_style_that_holds_a_list_wins_over_the_list_level() {
+    // The level indents 180 pt. Word lays an item out at the indent of the
+    // style that holds the list (or a style derived from it), and at the
+    // level's when the item names the list itself or the style holding the
+    // indent is only a base of the one that holds the list.
+    let mut doc = Document::new();
+    let definition = doc
+        .add_numbering_definition(&[ListLevel::decimal().level_text("%1.").indentation(
+            Some(Twips(3600)),
+            Some(Twips(360)),
+            None,
+        )])
+        .unwrap();
+    let id = doc.add_numbering_instance(definition, &[]).unwrap();
+    let style = |style: &str, based_on: &str, ppr: &str| {
+        format!(
+            concat!(
+                r#"<w:style w:type="paragraph" w:styleId="{style}"><w:name w:val="{style}"/>"#,
+                r#"{based_on}<w:pPr>{ppr}</w:pPr></w:style>"#
+            ),
+            style = style,
+            based_on = based_on,
+            ppr = ppr,
+        )
+    };
+    let numbered = format!(r#"<w:numPr><w:numId w:val="{id}"/></w:numPr>"#);
+    let styles = [
+        style("Held", "", &format!(r#"{numbered}<w:ind w:left="360"/>"#)),
+        style(
+            "HeldBelow",
+            r#"<w:basedOn w:val="Held"/>"#,
+            r#"<w:ind w:left="720"/>"#,
+        ),
+        style("Indented", "", r#"<w:ind w:left="360"/>"#),
+        style("HeldAbove", r#"<w:basedOn w:val="Indented"/>"#, &numbered),
+        style("Bare", "", &numbered),
+    ]
+    .concat();
+    let mut doc = with_styles_xml(&mut doc, |xml| {
+        xml.replace("</w:styles>", &format!("{styles}</w:styles>"))
+    });
+    doc.add_paragraph("plain");
+    // (text, style, names the list itself, indent in points)
+    let rows = [
+        ("held", "Held", false, 18.0),
+        ("below", "HeldBelow", false, 36.0),
+        ("above", "HeldAbove", false, 180.0),
+        ("bare", "Bare", false, 180.0),
+        ("named", "Indented", true, 180.0),
+    ];
+    for (text, style, named, _) in rows {
+        let paragraph = doc.add_paragraph(text).style(style);
+        if named {
+            paragraph.numbering(id, 0);
+        }
+    }
+    let starts = text_starts(&doc);
+    for (text, style, named, indent) in rows {
+        let got = starts
+            .get(text)
+            .unwrap_or_else(|| panic!("{text} in {starts:?}"))
+            - starts["plain"];
+        assert!(
+            (got - indent).abs() < 0.01,
+            "{text} ({style}, named: {named}): {got} pt, want {indent}"
+        );
+    }
+}

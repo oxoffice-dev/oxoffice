@@ -756,6 +756,48 @@ pub fn level_paragraph_properties(
     level.ppr.as_ref()
 }
 
+/// The indentation a paragraph style that declares a list keeps over the
+/// list level's own.
+///
+/// Word applies the level's indentation as the layer of the style that holds
+/// the `w:numPr`: an indent set by that style, or one derived from it, wins
+/// over the level, a base style's does not. A paragraph that carries its own
+/// `w:numPr` has no such layer, and its level wins over the style. Returns
+/// `None` when the list does not come from the style chain. Only the
+/// indentation fields are set, each group (left, right, first line or
+/// hanging) from the nearest style that sets it.
+pub(crate) fn style_indent_over_level(
+    style_id: Option<&str>,
+    styles: &CT_Styles,
+) -> Option<CT_PPr> {
+    let selected = style_id.or_else(|| {
+        styles
+            .get_default(StyleType::Paragraph)
+            .map(|style| style.style_id.as_str())
+    })?;
+    let mut over = CT_PPr::default();
+    for style in collect_style_chain(selected, styles) {
+        if let Some(ppr) = style.ppr.as_ref() {
+            if over.ind_left.is_none() && over.ind_start.is_none() {
+                over.ind_left = ppr.ind_left;
+                over.ind_start = ppr.ind_start;
+            }
+            if over.ind_right.is_none() && over.ind_end.is_none() {
+                over.ind_right = ppr.ind_right;
+                over.ind_end = ppr.ind_end;
+            }
+            if over.ind_first_line.is_none() && over.ind_hanging.is_none() {
+                over.ind_first_line = ppr.ind_first_line;
+                over.ind_hanging = ppr.ind_hanging;
+            }
+            if ppr.num_id.is_some() {
+                return Some(over);
+            }
+        }
+    }
+    None
+}
+
 fn resolved_numbering_level(
     num_id: u32,
     ilvl: u32,

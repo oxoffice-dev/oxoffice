@@ -399,32 +399,47 @@ fn a_floating_table_taller_than_the_page_flows_over_the_pages_and_what_follows_f
     assert!(found[3].1 > found[2].1, "{found:?}");
 }
 
+/// A drawing anchored in a story paragraph, wrapped with `wrap` (the inside of
+/// the `wp:wrap...` element's tag), `x` from the column and `y` from the
+/// paragraph, in EMU.
+fn floating_object(id: u32, width: u32, height: u32, x: i32, y: i32, wrap: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+            r#"distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{id}" "#,
+            r#"behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="column"><wp:posOffset>{x}</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>{y}</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="{width}" cy="{height}"/><{wrap}/>"#,
+            r#"<wp:docPr id="{id}" name="Box {id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+            r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/>"#,
+            r#"<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>"#,
+            r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+        ),
+        id = id,
+        width = width,
+        height = height,
+        x = x,
+        y = y,
+        wrap = wrap,
+    )
+}
+
 #[test]
 fn a_header_paragraph_above_an_object_that_wraps_it_still_lays_out() {
     // The wide object hangs 20 pt above the second paragraph, over the first;
     // the first flows below it, which moves the second and the object down,
     // off the first, and the first flows back: the header has no fixed point.
     let object = |id: u32, width: u32, height: u32, x: i32, y: i32| {
-        format!(
-            concat!(
-                r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
-                r#"distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{id}" "#,
-                r#"behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#,
-                r#"<wp:positionH relativeFrom="column"><wp:posOffset>{x}</wp:posOffset></wp:positionH>"#,
-                r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>{y}</wp:posOffset></wp:positionV>"#,
-                r#"<wp:extent cx="{width}" cy="{height}"/><wp:wrapSquare wrapText="bothSides"/>"#,
-                r#"<wp:docPr id="{id}" name="Box {id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
-                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
-                r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/>"#,
-                r#"<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
-                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>"#,
-                r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
-            ),
-            id = id,
-            width = width,
-            height = height,
-            x = x,
-            y = y,
+        floating_object(
+            id,
+            width,
+            height,
+            x,
+            y,
+            r#"wp:wrapSquare wrapText="bothSides""#,
         )
     };
     let header = format!(
@@ -443,4 +458,40 @@ fn a_header_paragraph_above_an_object_that_wraps_it_still_lays_out() {
         .layout_with_options(options)
         .expect("the document lays out");
     assert!(!result.layout.pages.is_empty());
+}
+
+#[test]
+fn header_text_with_no_channel_left_beside_an_object_starts_below_it() {
+    // An object as wide as the text keeps it off the whole band: Word starts
+    // the line below the object, where a narrow object leaves a channel and
+    // the line stays beside it. Never one word per line. The object hangs
+    // 20 pt above the paragraph it is anchored in, over the first.
+    let rows = [
+        ("square", r#"wp:wrapSquare wrapText="bothSides""#),
+        ("through", r#"wp:wrapThrough wrapText="bothSides""#),
+    ];
+    let line_of = |wrap: &str, width: u32| {
+        let header = format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Alpha bravo charlie delta</w:t></w:r></w:p>"#,
+                r#"<w:p>{}<w:r><w:t>Second</w:t></w:r></w:p>"#,
+            ),
+            floating_object(1, width, 762_000, -914_400, -254_000, wrap),
+        );
+        let doc = document_with(Story::Header, &header);
+        let y = baselines(&doc, &["Alpha", "bravo", "charlie", "delta"]);
+        assert!(
+            y.iter().all(|line| (line - y[0]).abs() < 0.01),
+            "{wrap} {width}: the words share one line: {y:?}"
+        );
+        y[0]
+    };
+    for (name, wrap) in rows {
+        let beside = line_of(wrap, 914_400);
+        let below = line_of(wrap, 7_000_000);
+        assert!(
+            below > beside + 40.0,
+            "{name}: a full width object puts the line below it ({below}), a narrow one beside ({beside})"
+        );
+    }
 }
