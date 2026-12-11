@@ -1537,6 +1537,20 @@ fn a_paragraph_with_two_property_elements_keeps_the_first_and_the_second_as_writ
         String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
             .unwrap();
     assert!(main.contains(body), "{main}");
+    // A second element with nothing inside is kept as written too.
+    let empty = concat!(
+        r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:pPr/><w:r><w:t>text</w:t></w:r></w:p>"#,
+    );
+    let mut emptied = doc_with_body(empty);
+    assert_eq!(
+        emptied.paragraph(0).unwrap().alignment(),
+        Some(Alignment::Center)
+    );
+    let bytes = emptied.to_bytes().unwrap();
+    let main =
+        String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
+            .unwrap();
+    assert!(main.contains(empty), "{main}");
     // Compared with itself, the paragraph is unchanged.
     let edited = doc_with_body(body);
     doc.compare(&edited, "Reviewer", "2026-11-21T09:00:00Z")

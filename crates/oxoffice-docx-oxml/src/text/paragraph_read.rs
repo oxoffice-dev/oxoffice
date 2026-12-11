@@ -842,7 +842,13 @@ impl CT_P {
                     {
                         // Properties holding nothing, in either writing; one
                         // with another attribute stays raw.
-                        properties.get_or_insert_default();
+                        if properties.is_some() {
+                            // A second `w:pPr`: kept as written, like a
+                            // second one with content.
+                            extra_xml.push((runs.len(), capture_empty(e, reader.empty_writing())?));
+                        } else {
+                            properties = Some(Default::default());
+                        }
                     } else if is_word_element(name.as_ref(), b"r", &prefixes) {
                         // A run with nothing inside is a run, as `<w:r></w:r>` was.
                         let raw = capture_empty(e, reader.empty_writing())?;
