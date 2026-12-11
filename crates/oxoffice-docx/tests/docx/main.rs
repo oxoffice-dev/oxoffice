@@ -54,4 +54,5 @@ mod tables;
 mod text_and_runs;
 mod text_parts;
 mod tracked_changes;
+mod word_files_the_reader_accepts;
 mod written_references;

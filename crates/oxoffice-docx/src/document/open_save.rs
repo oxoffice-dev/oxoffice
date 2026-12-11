@@ -1094,12 +1094,12 @@ impl Document {
         let Some(target) = WordPackageClass::from_path(path) else {
             return Ok(None);
         };
-        // Read the override itself: a new compact document has no main part
+        // Read the content type itself: a new compact document has no main part
         // bytes until staging, so `package_class` cannot validate it yet.
         let current = self
             .package
             .content_types
-            .override_for(&self.doc_part_name)
+            .content_type_for(&self.doc_part_name)
             .and_then(WordPackageClass::from_content_type);
         if current == Some(target) {
             return Ok(None);
