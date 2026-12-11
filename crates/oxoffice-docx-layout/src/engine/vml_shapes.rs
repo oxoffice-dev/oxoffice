@@ -94,23 +94,20 @@ fn item_element(
             }
         }
     };
-    let (centre_x, centre_y) = (x + width / 2.0, y + height / 2.0);
-    let flip = Transform {
-        a: if item.flip_horizontal { -1.0 } else { 1.0 },
-        d: if item.flip_vertical { -1.0 } else { 1.0 },
-        e: if item.flip_horizontal {
-            2.0 * centre_x
-        } else {
-            0.0
-        },
-        f: if item.flip_vertical {
-            2.0 * centre_y
-        } else {
-            0.0
-        },
-        ..Transform::IDENTITY
-    };
-    let transform = flip.then(Transform::rotate_about(item.degrees, centre_x, centre_y));
+    let own = turn_transform(
+        (x + width / 2.0, y + height / 2.0),
+        item.degrees,
+        item.flip_horizontal,
+        item.flip_vertical,
+    );
+    let transform = item.turns.iter().fold(own, |transform, turn| {
+        transform.then(turn_transform(
+            turn.centre,
+            turn.degrees,
+            turn.flip_horizontal,
+            turn.flip_vertical,
+        ))
+    });
     Some(if transform.is_identity() {
         element
     } else {
@@ -122,4 +119,21 @@ fn item_element(
             children: vec![element],
         })
     })
+}
+
+/// A flip, then a clockwise turn, about `centre`.
+fn turn_transform(
+    centre: (f64, f64),
+    degrees: f64,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+) -> Transform {
+    let flip = Transform {
+        a: if flip_horizontal { -1.0 } else { 1.0 },
+        d: if flip_vertical { -1.0 } else { 1.0 },
+        e: if flip_horizontal { 2.0 * centre.0 } else { 0.0 },
+        f: if flip_vertical { 2.0 * centre.1 } else { 0.0 },
+        ..Transform::IDENTITY
+    };
+    flip.then(Transform::rotate_about(degrees, centre.0, centre.1))
 }

@@ -3520,6 +3520,41 @@ fn vml_shapes_are_drawn_with_their_fill_outline_turn_and_group_space() {
             vec![("box", [10, 10, 10, 10], Some("FFFFFF@1.0".into()), None)],
         ),
         (
+            "a group turned a quarter turns its shapes about its centre",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:200pt;height:100pt;rotation:90;{page}" coordsize="2000,1000"><v:rect style="position:absolute;left:0;top:0;width:1000;height:1000" fillcolor="#010101" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [150, 50, 100, 100], Some("010101@1.0".into()), None)],
+        ),
+        (
+            "a group flipped across turns its shapes about its centre",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:200pt;height:100pt;flip:x;{page}" coordsize="2000,1000"><v:rect style="position:absolute;left:0;top:0;width:1000;height:1000" fillcolor="#020202" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [200, 100, 100, 100], Some("020202@1.0".into()), None)],
+        ),
+        (
+            "a picture in a group",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:200pt;height:100pt;{page}" coordsize="2000,1000"><v:shape id="_x0000_s1" type="#_x0000_t75" style="position:absolute;left:0;top:0;width:1000;height:500"><v:imagedata r:id="{{rid}}"/></v:shape></v:group>"##
+            )),
+            vec![("image", [100, 100, 100, 50], None, None)],
+        ),
+        (
+            "a hidden group hides its shapes",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:0pt;margin-top:0pt;width:200pt;height:100pt;{page}" coordsize="2000,1000"><v:group style="position:absolute;left:0;top:0;width:1000;height:1000;visibility:hidden" coordsize="100,100"><v:rect style="position:absolute;left:0;top:0;width:50;height:50" fillcolor="#030303" stroked="f"/></v:group><v:rect style="position:absolute;left:1000;top:0;width:100;height:100" fillcolor="#040404" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [100, 0, 10, 10], Some("040404@1.0".into()), None)],
+        ),
+        (
+            "a shape without left and top sits at the origin of its group",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:100pt;height:100pt;{page}" coordsize="100,100" coordorigin="50,50"><v:rect style="position:absolute;width:10;height:10" fillcolor="#050505" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [100, 100, 10, 10], Some("050505@1.0".into()), None)],
+        ),
+        (
             "a hidden rectangle",
             pict(
                 r##"<v:rect style="width:100pt;height:50pt;visibility:hidden" fillcolor="#FF0000"/>"##,
@@ -3621,4 +3656,43 @@ fn a_vml_picture_without_a_usable_size_or_image_id_is_named_in_the_left_out_note
             None => assert!(notes.is_empty(), "{name}: {notes:?}"),
         }
     }
+}
+
+// A `v:line` goes from its `from` to its `to` whichever way that points, and
+// the `w:pict` it is in is written back as read after an edit elsewhere.
+#[test]
+fn a_vml_line_keeps_its_direction_and_the_pict_is_written_back_as_read() {
+    let page = "mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let group = |from: &str, to: &str| {
+        format!(
+            r##"<w:pict><v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:100pt;height:100pt;{page}" coordsize="100,100"><v:line from="{from}" to="{to}" strokecolor="#000000"/></v:group></w:pict>"##
+        )
+    };
+    let rows = [
+        ("down and right", "0,0", "100,100", [100, 100, 200, 200]),
+        ("down and left", "100,0", "0,100", [200, 100, 100, 200]),
+        ("up and left", "100,100", "0,0", [200, 200, 100, 100]),
+        ("up and right", "0,100", "100,0", [100, 200, 200, 100]),
+    ];
+    for (name, from, to, expected) in rows {
+        let doc = doc_with_picture_body(&paragraph_with(&group(from, to)));
+        let result = doc.layout().unwrap();
+        let mut lines = Vec::new();
+        oxoffice_layout::walk(
+            &result.layout.pages[0].elements,
+            &mut |element, transform| {
+                if let oxoffice_layout::PositionedElement::Line { start, end, .. } = element {
+                    let (start, end) = (transform.apply(*start), transform.apply(*end));
+                    lines.push([start.x, start.y, end.x, end.y].map(|value| value.round() as i64));
+                }
+            },
+        );
+        assert_eq!(lines, [expected], "{name}");
+    }
+
+    let pict = group("0,0", "100,100");
+    let mut doc = doc_with_picture_body(&paragraph_with(&pict));
+    doc.add_paragraph("edited elsewhere");
+    let xml = saved_part(&mut doc, "/word/document.xml");
+    assert!(xml.contains(&pict), "{xml}");
 }

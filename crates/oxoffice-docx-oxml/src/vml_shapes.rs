@@ -45,8 +45,21 @@ pub struct VmlItem {
     pub degrees: f64,
     pub flip_horizontal: bool,
     pub flip_vertical: bool,
+    /// The turns and flips of the groups the shape is in, innermost first,
+    /// each about its group's centre, applied after the shape's own.
+    pub turns: Vec<VmlTurn>,
     pub fill: Option<VmlFill>,
     pub stroke: Option<VmlStroke>,
+}
+
+/// A group's own rotation and flip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VmlTurn {
+    /// The centre of the group's box, in points.
+    pub centre: (f64, f64),
+    pub degrees: f64,
+    pub flip_horizontal: bool,
+    pub flip_vertical: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,6 +192,8 @@ struct Pending {
     rect: Option<[f64; 4]>,
     /// The element depth it opened at.
     depth: usize,
+    /// How many items were read before it opened: a group's own start.
+    items_start: usize,
 }
 
 /// The shapes `raw`, a `w:pict`, holds, as a drawing layout can place. `None`
@@ -271,14 +286,15 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
                         })
                     };
                     pending.rect = rect;
+                    pending.items_start = items.len();
                     if pending.kind == Kind::Group {
                         pending.space = rect.map(|rect| group_space(&reader, element, rect));
                     }
                     if is_start {
                         open.push(pending);
                         depth += 1;
-                    } else if let Some(item) = finish(pending) {
-                        items.push(item);
+                    } else if !finish_into(pending, &mut items) {
+                        return None;
                     }
                 } else if let Some(pending) = open.last_mut() {
                     if vml && local == b"fill" {
@@ -317,10 +333,7 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
                     depth = depth.saturating_sub(1);
                     if open.last().is_some_and(|pending| pending.depth == depth) {
                         let pending = open.pop()?;
-                        if let Some(item) = finish(pending) {
-                            items.push(item);
-                        }
-                        if items.len() > MAX_ITEMS {
+                        if !finish_into(pending, &mut items) {
                             return None;
                         }
                     }
@@ -386,6 +399,7 @@ fn pending_from(
         space: None,
         rect: None,
         depth,
+        items_start: 0,
     }
 }
 
@@ -443,14 +457,50 @@ fn group_space(reader: &NsReader<&[u8]>, element: &BytesStart<'_>, rect: [f64; 4
 }
 
 /// The item a finished element draws, when it draws anything.
+/// Add what a finished element draws to `items`; `false` when there are too
+/// many shapes to draw.
+fn finish_into(pending: Pending, items: &mut Vec<VmlItem>) -> bool {
+    if pending.kind == Kind::Group {
+        let style = pending.style.as_str();
+        if is_hidden(style) {
+            items.truncate(pending.items_start);
+        } else if let Some(rect) = pending.rect {
+            let (degrees, flip_horizontal, flip_vertical) = turn_of(style);
+            if degrees != 0.0 || flip_horizontal || flip_vertical {
+                let turn = VmlTurn {
+                    centre: (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0),
+                    degrees,
+                    flip_horizontal,
+                    flip_vertical,
+                };
+                for item in &mut items[pending.items_start..] {
+                    item.turns.push(turn.clone());
+                }
+            }
+        }
+        return true;
+    }
+    if let Some(item) = finish(pending) {
+        if items.len() >= MAX_ITEMS {
+            return false;
+        }
+        items.push(item);
+    }
+    true
+}
+
+fn is_hidden(style: &str) -> bool {
+    style_value(style, "visibility").is_some_and(|value| value == "hidden")
+        || style_value(style, "display").is_some_and(|value| value == "none")
+}
+
 fn finish(pending: Pending) -> Option<VmlItem> {
     let style = pending.style.as_str();
-    if style_value(style, "visibility").is_some_and(|value| value == "hidden")
-        || style_value(style, "display").is_some_and(|value| value == "none")
-    {
+    if is_hidden(style) {
         return None;
     }
     let mut rect = pending.rect?;
+    let (degrees, mut flip_horizontal, mut flip_vertical) = turn_of(style);
     let geometry = match pending.kind {
         Kind::Group => return None,
         Kind::Rect => VmlGeometry::Rect,
@@ -466,6 +516,10 @@ fn finish(pending: Pending) -> Option<VmlItem> {
                 (to.0 - from.0).abs(),
                 (to.1 - from.1).abs(),
             ];
+            // The box's diagonal runs from its top-left to its bottom-right
+            // corner; a line the other way is that one flipped.
+            flip_horizontal ^= from.0 > to.0;
+            flip_vertical ^= from.1 > to.1;
             VmlGeometry::Line
         }
         Kind::Picture => VmlGeometry::Picture {
@@ -498,13 +552,13 @@ fn finish(pending: Pending) -> Option<VmlItem> {
     if fill.is_none() && stroke.is_none() && !is_picture {
         return None;
     }
-    let (degrees, flip_horizontal, flip_vertical) = turn_of(style);
     Some(VmlItem {
         geometry,
         rect,
         degrees,
         flip_horizontal,
         flip_vertical,
+        turns: Vec::new(),
         fill,
         stroke,
     })
