@@ -43,9 +43,19 @@ between two paragraphs.
   (`before_autospacing`, `after_autospacing`, `contextual_spacing`), which
   only the style layer did.
 
-Not done here: note paragraphs (footnotes, endnotes) ignore paragraph
-spacing altogether; the first page of a later section that starts a page
-keeps the old rule (dropped), no Word evidence either way.
+Not done here:
+- Text boxes: they use the gap function, but the story-edge rule is moot
+  there, since a text box already drops the space before its first
+  paragraph, whatever it is, and the space after its last one moves nothing.
+- A table cell: the edge rule applies to a paragraph that is the first or
+  last block of the cell. A paragraph beside a nested table keeps its auto
+  space, as nothing shows Word treating a table as the edge of the cell.
+- Auto spacing between items of one list: no Word evidence either way, so
+  the plain 14 pt gap applies.
+- Note paragraphs (footnotes, endnotes) ignore paragraph spacing
+  altogether.
+- The first page of a later section that starts a page keeps the old rule
+  (dropped); no Word evidence either way.
 
 ## Plan
 
