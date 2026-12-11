@@ -595,7 +595,10 @@ impl SequenceCollector<'_> {
                 let Some(anchor) = drawing.anchor.as_ref() else {
                     continue;
                 };
-                if anchor.chart_rel_id.is_some() || !anchor.embed_id.is_empty() {
+                if anchor.chart_rel_id.is_some()
+                    || anchor.vml.is_some()
+                    || !anchor.embed_id.is_empty()
+                {
                     continue;
                 }
                 let Some(shape) = anchor.shape.as_ref() else {
