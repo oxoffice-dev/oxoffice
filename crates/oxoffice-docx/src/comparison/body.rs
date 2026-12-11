@@ -428,14 +428,18 @@ fn compare_body_impl(
                             source_fragment(&source[spans[left].clone()], bindings)
                         })
                         .transpose()?;
-                    compare_body_content(
+                    metadata.final_pair = left + 1 == original.body.content.len()
+                        && right + 1 == edited.body.content.len();
+                    let compared = compare_body_content(
                         original_content,
                         edited_content,
                         content_source.as_deref(),
                         &body_location(location, edited_content, right),
                         metadata,
                         diagnostics,
-                    )?
+                    );
+                    metadata.final_pair = false;
+                    compared?
                 };
                 let owner = match (original_content, edited_content) {
                     (BodyContent::Table(_), BodyContent::Table(_)) => EmittedOwner::KeptTable,

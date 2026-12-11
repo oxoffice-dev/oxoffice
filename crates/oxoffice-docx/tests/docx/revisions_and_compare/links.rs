@@ -1,5 +1,6 @@
 //! Paragraphs that are one link, tracked as a hyperlink field.
 
+use super::no_change::resolves_both_ways;
 use super::*;
 
 // ---- Hyperlinks of whole paragraphs ----
@@ -265,5 +266,59 @@ fn a_whole_paragraph_link_no_field_can_carry_is_refused() {
         assert!(error.to_string().contains("w:docLocation"), "{error}");
         assert!(doc.revisions().is_empty());
         assert_eq!(texts(&reopen(&mut doc)), texts(&doc_with_body(&original)));
+    }
+}
+
+#[test]
+fn a_link_written_as_a_hyperlink_in_one_version_and_as_a_field_in_the_other_compares() {
+    // Word writes the same link as a w:hyperlink or as a HYPERLINK complex
+    // field according to how it was made; a table cell holds either.
+    const SITE: &str = "https://example.com/a";
+    let element = |id: &str| {
+        format!(
+            r#"<w:hyperlink xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{id}"><w:r><w:t>Open source</w:t></w:r></w:hyperlink>"#
+        )
+    };
+    let field = format!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK "{SITE}" \h</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Open source</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+    );
+    let build = |link: &str, tail: &str, in_cell: bool| {
+        let line = format!("<w:p>{link}</w:p>");
+        let line = if in_cell {
+            format!(
+                r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{line}</w:tc></w:tr></w:tbl>"#
+            )
+        } else {
+            line
+        };
+        let tail = if tail.is_empty() {
+            String::new()
+        } else {
+            format!("<w:p><w:r><w:t>{tail}</w:t></w:r></w:p>")
+        };
+        let mut doc = doc_with_body(&format!("{line}{tail}"));
+        with_link_relationship(&mut doc, "rIdSite", SITE)
+    };
+    for (in_cell, tail) in [(false, "After."), (false, ""), (true, "After.")] {
+        for (original, edited, case) in [
+            (element("rIdSite"), field.clone(), "hyperlink then field"),
+            (field.clone(), element("rIdSite"), "field then hyperlink"),
+        ] {
+            resolves_both_ways(
+                || build(&original, tail, in_cell),
+                || {
+                    build(
+                        &edited,
+                        if tail.is_empty() {
+                            ""
+                        } else {
+                            "After changed."
+                        },
+                        in_cell,
+                    )
+                },
+                &format!("{case}, in a cell {in_cell}, tail {tail:?}"),
+            );
+        }
     }
 }
