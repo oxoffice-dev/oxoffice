@@ -346,6 +346,8 @@ fn replace_with_a_track_author_writes_tracked_changes() {
             .join(producer)
             .join("report.docx");
         let source = source.to_str().unwrap();
+        // The input's text, read once for every case that compares with it.
+        let source_text = oxoffice(&["docx", "text", source]).stdout;
         for (case, (replace, track, outcome)) in cases.iter().enumerate() {
             let path = |name: &str| scratch.0.join(format!("{producer}-{case}-{name}.docx"));
             let (tracked, plain, accepted, rejected) = (
@@ -419,7 +421,7 @@ fn replace_with_a_track_author_writes_tracked_changes() {
                     .success()
             );
             assert_eq!(text(accepted), text(plain), "{producer} {case}: accepted");
-            assert_eq!(text(rejected), text(source), "{producer} {case}: rejected");
+            assert_eq!(text(rejected), source_text, "{producer} {case}: rejected");
         }
     }
 }

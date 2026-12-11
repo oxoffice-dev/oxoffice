@@ -107,7 +107,7 @@ substitutions and the like are notes without the marker and never trip it.
 A note that is not drawn-content loss is a plain `Diagnostic`; one that is
 goes through `Diagnostic::left_out`, so the harness, `--strict` and the
 Python `to_pdf_with_diagnostics` agree on what counts. The tests of the
-behaviour are `crates/oxoffice-cli/tests/render_left_out.rs` and the
+behaviour are `crates/oxoffice-cli/tests/cli/render_left_out.rs` and the
 `pictures` modules of the docx and pptx test binaries.
 
 **Workbook render.** The `render` module of the xlsx test binary

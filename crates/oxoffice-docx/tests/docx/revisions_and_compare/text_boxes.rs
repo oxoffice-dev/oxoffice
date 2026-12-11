@@ -357,7 +357,6 @@ fn a_text_box_deleted_replaced_or_reframed_is_redlined_with_its_text_deleted_ins
         assert!(report.is_valid(), "{case}: {:?}", report.findings);
         let copies = if form == "alternate content" { 2 } else { 1 };
         let part_xml = |doc: &mut Document, part: &str| plain_prefixes(part_xml(doc, part));
-        let count = |doc: &mut Document, text: &str| part_xml(doc, part).matches(text).count();
         // A box deleted and inserted whole has a drawing id of its own.
         let xml = part_xml(&mut doc, part);
         let mut ids = xml
@@ -383,8 +382,8 @@ fn a_text_box_deleted_replaced_or_reframed_is_redlined_with_its_text_deleted_ins
             assert_eq!(written, expected, "{case}: {xml}");
         }
         if !boxes_ignored {
-            let deleted = count(&mut doc, &format!(">{inside}</w:delText>"));
-            assert_eq!(deleted, copies, "{case}: {}", part_xml(&mut doc, part));
+            let deleted = xml.matches(&format!(">{inside}</w:delText>")).count();
+            assert_eq!(deleted, copies, "{case}: {xml}");
         }
         // Ignored, a box both versions hold keeps the original's text.
         let texts = |doc: &Document| {
@@ -399,20 +398,24 @@ fn a_text_box_deleted_replaced_or_reframed_is_redlined_with_its_text_deleted_ins
         let (mut accepted, mut rejected) = (accepted(&mut doc), rejected(&mut doc));
         assert_eq!(texts(&accepted), texts(&edited), "{case}");
         assert_eq!(texts(&rejected), texts(&original), "{case}");
-        let mut edited = edited;
-        let mut original = original;
+        let (mut edited, mut original) = (edited, original);
+        // Each document saved once; both texts are counted in its part.
+        let (rejected_xml, original_xml) =
+            (part_xml(&mut rejected, part), part_xml(&mut original, part));
+        let kept =
+            (!boxes_ignored).then(|| (part_xml(&mut accepted, part), part_xml(&mut edited, part)));
         for text in [inside, within] {
             let text = format!(">{text}<");
-            if !boxes_ignored {
+            if let Some((accepted_xml, edited_xml)) = &kept {
                 assert_eq!(
-                    count(&mut accepted, &text),
-                    count(&mut edited, &text),
+                    accepted_xml.matches(&text).count(),
+                    edited_xml.matches(&text).count(),
                     "{case}"
                 );
             }
             assert_eq!(
-                count(&mut rejected, &text),
-                count(&mut original, &text),
+                rejected_xml.matches(&text).count(),
+                original_xml.matches(&text).count(),
                 "{case}"
             );
         }

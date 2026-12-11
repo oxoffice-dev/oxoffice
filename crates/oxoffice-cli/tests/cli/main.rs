@@ -1,0 +1,54 @@
+//! Behaviour of the `oxoffice` command line, one module per area, in one test
+//! binary: `cargo test -p oxoffice-cli --test cli`. The snapshot files are in
+//! `tests/snapshots/`.
+
+mod snapshots;
+
+mod api_doc;
+mod convert;
+mod docx_bibliography;
+mod docx_comment_dates;
+mod docx_diff_comments;
+mod docx_diff_form;
+mod docx_fill;
+mod docx_font_records;
+mod docx_layout;
+mod docx_meta_characters;
+mod docx_replace_reach;
+mod docx_stories;
+mod docx_text_partial;
+mod docx_text_parts;
+mod docx_validate_numbering;
+mod docx_verify_signatures;
+mod guide;
+mod json_records;
+mod limitations;
+mod missing_file;
+mod output_is_input;
+mod password;
+mod password_guard;
+mod pptx_control_character;
+mod pptx_duplicate_comments;
+mod pptx_footer_and_import;
+mod pptx_google_slides;
+mod pptx_shapes;
+mod render_left_out;
+mod render_views;
+mod replace_pairs;
+mod xlsx_calc;
+mod xlsx_comments;
+mod xlsx_diff;
+mod xlsx_filter;
+mod xlsx_hyperlinks;
+mod xlsx_inspect;
+mod xlsx_layout;
+mod xlsx_new;
+mod xlsx_objects;
+mod xlsx_properties;
+mod xlsx_read;
+mod xlsx_render;
+mod xlsx_rich_text;
+mod xlsx_rows_columns;
+mod xlsx_sheet_setup;
+mod xlsx_sheets;
+mod xlsx_sort;

@@ -176,8 +176,12 @@ fn holders(workbook: &Workbook) -> Vec<(String, String)> {
 /// Every internal relationship of a package names a part it holds, every
 /// part has a content type, and the workbook opens again.
 pub(crate) fn assert_valid(workbook: &Workbook, case: &str) {
-    let bytes = workbook.to_bytes().unwrap();
-    let parts = package_parts(&bytes);
+    assert_valid_bytes(&workbook.to_bytes().unwrap(), case);
+}
+
+/// [`assert_valid`] on the bytes a workbook was already saved to.
+pub(crate) fn assert_valid_bytes(bytes: &[u8], case: &str) {
+    let parts = package_parts(bytes);
     let content_types = text_of(&parts, "[Content_Types].xml");
     for (name, data) in &parts {
         if let Some(owner) = name.strip_suffix(".rels") {
@@ -218,7 +222,7 @@ pub(crate) fn assert_valid(workbook: &Workbook, case: &str) {
             "{case}: an override for {name}, a part it lacks"
         );
     }
-    Workbook::from_bytes(&bytes).unwrap_or_else(|error| panic!("{case}: reopens: {error}"));
+    Workbook::from_bytes(bytes).unwrap_or_else(|error| panic!("{case}: reopens: {error}"));
 }
 
 type Scenario = (&'static str, fn(&mut Workbook));

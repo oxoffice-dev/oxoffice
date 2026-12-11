@@ -12,10 +12,7 @@ use std::process::{Command, Output};
 use oxoffice_opc::OpcPackage;
 use serde_json::Value;
 
-#[path = "support/snapshots.rs"]
-mod snapshots;
-
-use snapshots::{assert_keys, assert_snapshot, corpus, every_copy, snapshot_path};
+use crate::snapshots::{assert_keys, assert_snapshot, corpus, every_copy, snapshot_path};
 
 fn report(producer: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

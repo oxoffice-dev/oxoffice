@@ -55,7 +55,15 @@ fn resolved_shape(doc: &mut Document) -> (Vec<String>, Vec<String>, Vec<String>)
 /// once accepted and to the original once rejected (see
 /// [`resolved_shape`]), with the revisions `check` expects.
 fn check_bodies_both_ways(original: &str, edited: &str, check: impl Fn(&mut Document, bool)) {
+    // What each body resolves to as a document of its own, whichever way and
+    // at whatever granularity it is compared.
+    let shape_of = |body: &str| resolved_shape(&mut doc_with_body(body));
+    let (original_shape, edited_shape) = (shape_of(original), shape_of(edited));
     for (from, to, forward) in [(original, edited, true), (edited, original, false)] {
+        let (from_shape, to_shape) = match forward {
+            true => (&original_shape, &edited_shape),
+            false => (&edited_shape, &original_shape),
+        };
         for granularity in [
             ComparisonGranularity::Word,
             ComparisonGranularity::Character,
@@ -74,12 +82,12 @@ fn check_bodies_both_ways(original: &str, edited: &str, check: impl Fn(&mut Docu
             let context = format!("{granularity:?}, forward {forward}");
             assert_eq!(
                 resolved_shape(&mut accepted(&mut doc)),
-                resolved_shape(&mut doc_with_body(to)),
+                *to_shape,
                 "{context}"
             );
             assert_eq!(
                 resolved_shape(&mut rejected(&mut doc)),
-                resolved_shape(&mut doc_with_body(from)),
+                *from_shape,
                 "{context}"
             );
         }
