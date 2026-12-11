@@ -416,7 +416,8 @@ fn resolves_both_ways(original: impl Fn() -> Document, edited: impl Fn() -> Docu
 fn proofing_marks_written_on_one_side_only_are_no_change() {
     // Word writes its spelling and grammar marks anew on each check: a mark
     // around replaced words, or around words one version alone marks, is
-    // no difference and does not block the comparison.
+    // no difference and does not block the comparison. The original's marks
+    // stay where they are.
     let marked = |words: &str, tail: &str| {
         format!(
             r#"<w:p><w:proofErr w:type="gramStart"/><w:r><w:t>{words}</w:t></w:r><w:proofErr w:type="gramEnd"/><w:r><w:t xml:space="preserve"> {tail}</w:t></w:r></w:p>"#
@@ -445,6 +446,15 @@ fn proofing_marks_written_on_one_side_only_are_no_change() {
         ),
     ] {
         resolves_both_ways(|| doc_with_body(&original), || doc_with_body(&edited), case);
+        // The original's marks stay in the redline as they were written.
+        let marks = |xml: &str| {
+            xml.match_indices("<w:proofErr ")
+                .map(|(at, _)| xml[at..].split_once("/>").unwrap().0.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let mut doc = doc_with_body(&original);
+        doc.compare(&doc_with_body(&edited), AUTHOR, DATE).unwrap();
+        assert_eq!(marks(&main_xml(&mut doc)), marks(&original), "{case}");
     }
 }
 
