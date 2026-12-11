@@ -7,7 +7,7 @@ use std::io::Cursor;
 use oxoffice_docx::{CompatibilityOption, Document, RenderOptions, RevisionView};
 use oxoffice_opc::OpcPackage;
 
-use crate::support::{doc_with_body, text_box_run};
+use crate::support::{doc_with_body, text_box_run, texts};
 
 /// The baseline of the first glyph run of each paragraph text, in order, in
 /// page points (the page grows downward).
@@ -342,61 +342,196 @@ fn a_paragraph_holding_a_page_break_leaves_no_line_on_the_next_page() {
 }
 
 #[test]
-fn a_break_that_sits_directly_in_the_paragraph_breaks_the_line() {
-    let ys = |body: &str| baselines(&doc_with_body(body), &["Lineone", "Linetwo"]);
+fn a_break_that_sits_directly_in_the_paragraph_is_a_break_everywhere() {
+    // Invalid, but Word breaks there: the line, the page or the column. It
+    // reads as the run that holds it, so the text, the render and a
+    // replacement across it agree, and the file is written with the run.
+    let paragraph_with = |brk: &str, kind: &str| {
+        format!(
+            r#"<w:p><w:r><w:t>Lineone</w:t></w:r><w:br{kind}/>{brk}<w:r><w:t>Linetwo</w:t></w:r></w:p>"#
+        )
+    };
     let step = |body: &str| {
-        let y = ys(body);
-        y[1] - y[0]
+        let found = placed(&doc_with_body(body), &["Lineone", "Linetwo"]);
+        (found[1].0 - found[0].0, found[1].1 - found[0].1)
     };
     let in_run = step(
         r#"<w:p><w:r><w:t>Lineone</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>Linetwo</w:t></w:r></w:p>"#,
     );
-    assert!(in_run > 10.0, "{in_run}");
-    // Invalid, but Word breaks the line there; the bytes stay as written.
-    let bare = r#"<w:p><w:r><w:t>Lineone</w:t></w:r><w:br/><w:r><w:t>Linetwo</w:t></w:r></w:p>"#;
-    assert!(close(step(bare), in_run));
-    let mut doc = doc_with_body(bare);
-    let saved = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
-    assert!(close(
-        baselines(&saved, &["Linetwo"])[0] - baselines(&saved, &["Lineone"])[0],
-        in_run
-    ));
+    assert!(in_run.0 == 0 && in_run.1 > 10.0, "{in_run:?}");
+    assert_eq!(step(&paragraph_with("", "")), in_run);
+    // A page break starts the next page; each kind lands where it does in a run.
+    for kind in [r#" w:type="page""#, r#" w:type="column""#] {
+        let in_run = step(&format!(
+            r#"<w:p><w:r><w:t>Lineone</w:t></w:r><w:r><w:br{kind}/></w:r><w:r><w:t>Linetwo</w:t></w:r></w:p>"#
+        ));
+        assert_eq!(step(&paragraph_with("", kind)), in_run, "{kind}");
+    }
+    assert_eq!(step(&paragraph_with("", r#" w:type="page""#)).0, 1);
+    let mut doc = doc_with_body(&paragraph_with("", ""));
+    assert_eq!(texts(&doc)[0], "Lineone\nLinetwo");
+    assert_eq!(doc.replace_text("Lineone", "One").unwrap(), 1);
+    assert_eq!(texts(&doc)[0], "One\nLinetwo");
     let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
     let part = package.main_document_part().unwrap();
     let xml = String::from_utf8(package.get_part(&part).unwrap().to_vec()).unwrap();
-    assert!(xml.contains("</w:r><w:br/><w:r>"), "{xml}");
+    assert!(xml.contains("<w:r><w:br/></w:r>"), "{xml}");
+}
+
+#[test]
+fn a_bare_break_reads_like_the_run_that_would_hold_it_wherever_it_sits() {
+    const INS: &str = r#"<w:ins w:id="1" w:author="a" w:date="2024-01-01T00:00:00Z">"#;
+    let one = "<w:r><w:t>Lineone</w:t></w:r>";
+    let two = "<w:r><w:t>Linetwo</w:t></w:r>";
+    let link = r#"<w:hyperlink w:anchor="x"><w:r><w:t>Lineone</w:t></w:r></w:hyperlink>"#;
+    // (what is written, the same break in its run), each in a paragraph.
+    let cases = [
+        (
+            "the end tag",
+            format!("{one}<w:br></w:br>{two}"),
+            format!("{one}<w:r><w:br/></w:r>{two}"),
+        ),
+        (
+            "the start",
+            format!("<w:br/>{two}"),
+            format!("<w:r><w:br/></w:r>{two}"),
+        ),
+        (
+            "the end",
+            format!("{one}<w:br/>"),
+            format!("{one}<w:r><w:br/></w:r>"),
+        ),
+        (
+            "clear",
+            format!(r#"{one}<w:br w:clear="all"/>{two}"#),
+            format!(r#"{one}<w:r><w:br w:clear="all"/></w:r>{two}"#),
+        ),
+        (
+            "a hyperlink",
+            format!("{link}<w:br/>{two}"),
+            format!("{link}<w:r><w:br/></w:r>{two}"),
+        ),
+        (
+            "an insertion",
+            format!("{one}{INS}<w:br/></w:ins>{two}"),
+            format!("{one}{INS}<w:r><w:br/></w:r></w:ins>{two}"),
+        ),
+        (
+            "an insertion, end tag",
+            format!("{one}{INS}<w:br></w:br></w:ins>{two}"),
+            format!("{one}{INS}<w:r><w:br/></w:r></w:ins>{two}"),
+        ),
+    ];
+    for (what, bare, wrapped) in cases {
+        let read = |inner: &str| {
+            let doc = doc_with_body(&format!("<w:p>{inner}</w:p>"));
+            let text = texts(&doc)[0].clone();
+            (text, doc)
+        };
+        let (bare_text, bare_doc) = read(&bare);
+        let (wrapped_text, wrapped_doc) = read(&wrapped);
+        assert!(wrapped_text.contains('\n'), "{what}: {wrapped_text:?}");
+        assert_eq!(bare_text, wrapped_text, "{what}");
+        let step = |doc: &Document| {
+            let found = placed(doc, &["Linetwo"]);
+            (found[0].0, found[0].1)
+        };
+        if bare.contains("Linetwo") {
+            assert_eq!(step(&bare_doc), step(&wrapped_doc), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_bare_break_in_a_revision_follows_the_revision() {
+    // A deletion is read apart from an insertion: its break is a row of its own.
+    let open =
+        |tag: &str| format!(r#"<w:{tag} w:id="1" w:author="a" w:date="2024-01-01T00:00:00Z">"#);
+    let text_after = |tag: &str, brk: &str, reject: bool| {
+        let mut doc = doc_with_body(&format!(
+            r#"<w:p><w:r><w:t>Lineone</w:t></w:r>{}{brk}</w:{tag}><w:r><w:t>Linetwo</w:t></w:r></w:p>"#,
+            open(tag)
+        ));
+        if reject {
+            doc.reject_all().unwrap();
+        } else {
+            doc.accept_all().unwrap();
+        }
+        texts(&doc)[0].clone()
+    };
+    for brk in ["<w:br/>", "<w:r><w:br/></w:r>"] {
+        assert_eq!(text_after("del", brk, true), "Lineone\nLinetwo", "{brk}");
+        assert_eq!(text_after("del", brk, false), "LineoneLinetwo", "{brk}");
+        assert_eq!(text_after("ins", brk, false), "Lineone\nLinetwo", "{brk}");
+        assert_eq!(text_after("ins", brk, true), "LineoneLinetwo", "{brk}");
+    }
+}
+
+/// The pages that draw a glyph run starting with this text, and the left
+/// edge of the first.
+fn pages_with(doc: &Document, text: &str) -> (Vec<usize>, f64) {
+    let result = doc.layout_deterministic().expect("the document lays out");
+    let (mut pages, mut left) = (Vec::new(), None);
+    for (index, page) in result.layout.pages.iter().enumerate() {
+        oxoffice_layout::walk(&page.elements, &mut |element, transform| {
+            if let oxoffice_layout::PositionedElement::Text(run) = element
+                && run.text.starts_with(text)
+            {
+                pages.push(index);
+                left.get_or_insert(transform.apply(run.origin).x);
+            }
+        });
+    }
+    (pages, left.unwrap_or_else(|| panic!("{text} is drawn")))
 }
 
 #[test]
 fn a_floating_table_taller_than_the_page_flows_over_the_pages_and_what_follows_follows_it() {
-    let row = |text: &str| {
+    let row = |text: &str, header: bool| {
         format!(
             concat!(
-                r#"<w:tr><w:trPr><w:trHeight w:val="5000" w:hRule="exact"/></w:trPr>"#,
+                r#"<w:tr><w:trPr><w:trHeight w:val="5000" w:hRule="exact"/>{}</w:trPr>"#,
                 r#"<w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>"#,
                 r#"<w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc></w:tr>"#
             ),
+            if header { "<w:tblHeader/>" } else { "" },
             text
         )
     };
-    let table = format!(
-        concat!(
-            r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="2280"/>"#,
-            r#"<w:tblW w:w="5000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
-            "{}{}{}</w:tbl>"
-        ),
-        row("Rowone"),
-        row("Rowtwo"),
-        row("Rowthree")
-    );
-    let doc = doc_with_body(&format!("{table}{}", paragraph("After", "")));
+    let table = |x: u32, header: bool| {
+        format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblpPr w:horzAnchor="page" w:vertAnchor="page" "#,
+                r#"w:tblpX="{}" w:tblpY="2280"/>"#,
+                r#"<w:tblW w:w="5000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
+                "{}{}{}</w:tbl>"
+            ),
+            x,
+            row("Rowone", header),
+            row("Rowtwo", false),
+            row("Rowthree", false)
+        )
+    };
+    let doc = doc_with_body(&format!("{}{}", table(2000, false), paragraph("After", "")));
     // Three rows of 250 pt do not fit the 648 pt page from 114 pt down.
     let found = placed(&doc, &["Rowone", "Rowtwo", "Rowthree", "After"]);
-    assert_eq!(found[0].0, 0);
-    assert_eq!(found[1].0, 0);
-    assert_eq!(found[2].0, 1);
-    assert_eq!(found[3].0, 1);
+    assert_eq!(
+        found.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
+        [0, 0, 1, 1],
+        "{found:?}"
+    );
     assert!(found[3].1 > found[2].1, "{found:?}");
+    // The left edge it asked for holds on every page.
+    let at = |x: u32| {
+        let doc = doc_with_body(&table(x, false));
+        (pages_with(&doc, "Rowone").1, pages_with(&doc, "Rowthree").1)
+    };
+    let (first, second) = (at(2000), at(4000));
+    assert!(close(second.0 - first.0, 100.0), "{first:?} {second:?}");
+    assert!(close(second.1 - first.1, 100.0), "{first:?} {second:?}");
+    // A header row repeats where the rows go on.
+    let doc = doc_with_body(&table(2000, true));
+    assert_eq!(pages_with(&doc, "Rowone").0, [0, 1]);
 }
 
 /// A drawing anchored in a story paragraph, wrapped with `wrap` (the inside of
@@ -458,6 +593,21 @@ fn a_header_paragraph_above_an_object_that_wraps_it_still_lays_out() {
         .layout_with_options(options)
         .expect("the document lays out");
     assert!(!result.layout.pages.is_empty());
+    // The state drawn is the tall one, where the first paragraph flows below
+    // the object: the body starts under the header, which the short state
+    // would leave far above.
+    let mut body_y = None;
+    for page in &result.layout.pages {
+        oxoffice_layout::walk(&page.elements, &mut |element, transform| {
+            if let oxoffice_layout::PositionedElement::Text(run) = element
+                && run.text.starts_with("Body")
+            {
+                body_y.get_or_insert(transform.apply(run.origin).y);
+            }
+        });
+    }
+    let body_y = body_y.expect("the body is drawn");
+    assert!(body_y > 150.0, "{body_y}");
 }
 
 #[test]

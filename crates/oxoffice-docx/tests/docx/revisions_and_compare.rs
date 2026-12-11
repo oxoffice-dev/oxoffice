@@ -87,7 +87,7 @@ fn kinds(doc: &Document) -> Vec<RevisionKind> {
         .collect()
 }
 
-fn ids(doc: &Document) -> Vec<i32> {
+fn ids(doc: &Document) -> Vec<i64> {
     doc.revisions()
         .iter()
         .map(|revision| revision.id())

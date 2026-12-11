@@ -197,10 +197,11 @@ impl<'a> Pager<'a> {
     /// the content area, which is what a `w:vertAnchor="text"` float resolves
     /// against.
     ///
-    /// A float taller than the page cannot be placed whole. It returns `false`
-    /// with the cursor moved to where the float starts, and the caller flows
-    /// its rows from there, over as many pages as they take, as Word does:
-    /// whatever follows then follows the last row, not the first.
+    /// A float taller than the page cannot be placed whole. It returns the
+    /// left edge the float resolved to, with the cursor moved to where the
+    /// float starts, and the caller flows its rows from there at that edge,
+    /// over as many pages as they take, as Word does: whatever follows then
+    /// follows the last row, not the first.
     pub(super) fn place_floating_table(
         &mut self,
         table: &TableView<'_>,
@@ -208,7 +209,7 @@ impl<'a> Pager<'a> {
         body_index: Option<BodyKey>,
         block_idx: usize,
         para_top: f64,
-    ) -> bool {
+    ) -> Result<(), f64> {
         let width = table.table_width;
         let height = table.content_height();
         let mut placed = floating_wrap(
@@ -249,7 +250,7 @@ impl<'a> Pager<'a> {
 
         if placed.rect.y + height > self.geometry.margin_top + self.available_height() + 0.01 {
             self.cursor_y = self.cursor_y.max(placed.rect.y - self.geometry.margin_top);
-            return false;
+            return Err(placed.rect.x);
         }
 
         // Render every row at the resolved origin. A float that fits never
@@ -286,6 +287,6 @@ impl<'a> Pager<'a> {
         self.page_wraps.push(placed);
         self.page_floats.push((placed, floating.overlap_allowed));
         self.mark_content();
-        true
+        Ok(())
     }
 }

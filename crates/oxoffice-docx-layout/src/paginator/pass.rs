@@ -207,12 +207,30 @@ pub(super) fn paginate_pass_from<B: LayoutBlockLike>(
 
             // A floating table is positioned rather than flowed, so it never
             // reaches the row loop below and never advances the cursor.
-            if let Some(floating) = table.floating.as_deref() {
-                let para_top = pager.cursor_y;
-                if pager.place_floating_table(&table, floating, body_index, block_idx, para_top) {
-                    continue;
+            let flowed;
+            let table = match table.floating.as_deref() {
+                Some(floating) => {
+                    let para_top = pager.cursor_y;
+                    match pager
+                        .place_floating_table(&table, floating, body_index, block_idx, para_top)
+                    {
+                        Ok(()) => continue,
+                        // Too tall for a page: the rows flow, at the left edge
+                        // the float resolved to, on every page.
+                        Err(left) => {
+                            let mut block = table.block.clone();
+                            block.floating = None;
+                            block.table_indent = left - pager.geometry.margin_left;
+                            flowed = block;
+                            TableView {
+                                block: &flowed,
+                                semantics: table.semantics,
+                            }
+                        }
+                    }
                 }
-            }
+                None => table,
+            };
 
             for (row_idx, row) in table.rows.iter().enumerate() {
                 // Read per row, because finishing a page may have moved the

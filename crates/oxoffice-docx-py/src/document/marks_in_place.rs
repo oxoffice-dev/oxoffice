@@ -152,7 +152,7 @@ impl PyDocument {
     pub(super) fn revision_id_in_place(
         &mut self,
         py: Python<'_>,
-        id: i32,
+        id: i64,
         accept: bool,
         operation: &'static str,
     ) -> PyResult<Option<usize>> {

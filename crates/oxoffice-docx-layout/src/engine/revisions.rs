@@ -1,7 +1,6 @@
 //! Revision projection: runs seen through a revision view, tracked marks, change bars and the semantic projection of the layout input.
 
 use super::*;
-use std::sync::OnceLock;
 
 pub(super) fn project_paragraph_runs(para: &CT_P, view: RevisionView) -> Vec<ProjectedRun<'_>> {
     let mut projected = Vec::new();
@@ -32,30 +31,10 @@ pub(super) fn project_paragraph_runs(para: &CT_P, view: RevisionView) -> Vec<Pro
                         )
                     }),
             )
-            .chain(
-                raw_paragraph_breaks(para, boundary).map(|(raw_before, run)| {
-                    (
-                        RawOrder::Raw(raw_before),
-                        2u8,
-                        ProjectedParagraphOwner::RawBreak(run),
-                    )
-                }),
-            )
             .collect::<Vec<_>>();
         owners.sort_by_key(|(raw_order, kind, _)| (*raw_order, *kind));
         for (raw_order, _, owner) in owners {
             match owner {
-                ProjectedParagraphOwner::RawBreak(run) => projected.push(ProjectedRun {
-                    control: None,
-                    run,
-                    boundary,
-                    raw_order,
-                    ordinary_run_index: None,
-                    hyperlink_index: None,
-                    force_underline: false,
-                    force_strike: false,
-                    revision: None,
-                }),
                 ProjectedParagraphOwner::Control(control) => {
                     project_control_runs(control, view, boundary, raw_order, &mut projected)
                 }
@@ -131,63 +110,11 @@ pub(super) fn accepted_paragraph_is_blank(para: &CT_P) -> bool {
 }
 
 enum ProjectedParagraphOwner<'a> {
-    /// A `w:br` that is a direct child of `w:p`, read as a run of its own.
-    RawBreak(&'static CT_R),
     Control(&'a CT_Sdt),
     Revision {
         revision: &'a CT_Revision,
         hyperlink_index: Option<usize>,
     },
-}
-
-/// The `w:br` elements that sit directly in `w:p`, outside any run, at one
-/// run boundary, with the number of raw children before each.
-///
-/// Invalid OOXML, but Word breaks the line there (or the page, or the
-/// column). The element stays in `extra_xml` and is written back as it was
-/// read; the layout reads it as a run that holds the break.
-fn raw_paragraph_breaks(
-    para: &CT_P,
-    boundary: usize,
-) -> impl Iterator<Item = (usize, &'static CT_R)> + '_ {
-    static RUNS: [OnceLock<CT_R>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-    para.extra_xml
-        .iter()
-        .filter(move |(position, raw)| {
-            *position == boundary && !raw.iter().all(u8::is_ascii_whitespace)
-        })
-        .enumerate()
-        .filter_map(|(raw_before, (_, raw))| {
-            let kind = raw_break_type(raw)?;
-            let slot = match kind {
-                BreakType::Line => 0,
-                BreakType::Page => 1,
-                BreakType::Column => 2,
-            };
-            let run = RUNS[slot].get_or_init(|| {
-                let mut run = CT_R::new("");
-                run.content = vec![RunContent::Break(kind, BreakClear::None)];
-                run
-            });
-            Some((raw_before, run))
-        })
-}
-
-/// The kind of break a raw `w:br` element is, none for anything else.
-fn raw_break_type(raw: &[u8]) -> Option<BreakType> {
-    let text = std::str::from_utf8(raw).ok()?.trim();
-    let rest = text.strip_prefix("<w:br")?;
-    if !rest.starts_with(|c: char| c == '/' || c == '>' || c.is_whitespace()) {
-        return None;
-    }
-    let tag = &rest[..rest.find('>')?];
-    Some(if tag.contains("w:type=\"page\"") {
-        BreakType::Page
-    } else if tag.contains("w:type=\"column\"") {
-        BreakType::Column
-    } else {
-        BreakType::Line
-    })
 }
 
 /// Where a paragraph-level tracked change sits among the raw children at

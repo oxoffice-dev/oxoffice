@@ -317,9 +317,10 @@ impl NotePart {
         Ok(self.retained_records()?.len().saturating_sub(specials))
     }
 
-    /// This part without its producer identities (see [`producer_identity`]).
-    /// Word writes new rsids and paragraph ids into the separators on every
-    /// save, so the shells of two saves compare alike without them.
+    /// This part without its producer identities (see [`producer_identity`])
+    /// and without the formatting of its separators. Word writes new rsids
+    /// and paragraph ids into the separators on every save, so the shells of
+    /// two saves compare alike without them.
     fn without_producer_identities(&self) -> Result<Self> {
         let tree = crate::revision::XmlTree::parse(self.xml.as_bytes())?;
         let mut edits = Vec::new();
@@ -365,7 +366,34 @@ impl NotePart {
                 edits.push((node.start..node.open_end, opening));
             }
         }
+        // A separator, continuation separator or continuation notice is
+        // compared by its kind and its content: the formatting a producer
+        // gives its paragraphs and runs (font hints, language, proofing
+        // marks, sizes, none at all or an empty element) draws the same line.
+        let special = |owner: &NoteOwner| {
+            matches!(
+                owner.kind,
+                RawNoteType::Separator
+                    | RawNoteType::ContinuationSeparator
+                    | RawNoteType::ContinuationNotice
+            )
+        };
+        let mut dropped: Vec<Range<usize>> = Vec::new();
+        for node in &tree.elements {
+            if node.word
+                && matches!(node.local.as_str(), "pPr" | "rPr")
+                && self
+                    .owners
+                    .iter()
+                    .any(|owner| special(owner) && owner.inner.contains(&node.start))
+                && dropped.last().is_none_or(|last| node.start >= last.end)
+            {
+                dropped.push(node.start..node.end);
+            }
+        }
+        edits.extend(dropped.into_iter().map(|range| (range, String::new())));
         drop(tree);
+        edits.sort_by_key(|(range, _)| range.start);
         let mut xml = self.xml.clone();
         for (range, opening) in edits.into_iter().rev() {
             xml.replace_range(range, &opening);
@@ -971,10 +999,10 @@ pub(super) fn note_markers(document: &Document, note: NoteKind) -> Result<Vec<No
 pub(super) fn note_custody_reserved_ids(
     document: &Document,
     kind: NoteKind,
-) -> Result<HashSet<i32>> {
+) -> Result<HashSet<i64>> {
     Ok(note_markers(document, kind)?
         .iter()
-        .flat_map(|marker| [marker.token, marker.pair_id])
+        .flat_map(|marker| [i64::from(marker.token), i64::from(marker.pair_id)])
         .collect())
 }
 
@@ -1911,7 +1939,7 @@ pub(super) fn reconcile_note_custody_inputs(
             if collision {
                 let token = ids.allocate_note_token()?;
                 for marker in markers {
-                    let pair_id = ids.allocate()?;
+                    let pair_id = ids.allocate_i32()?;
                     rewrite_note_marker_pair(edited, kind, &marker, token, pair_id)?;
                 }
             }
@@ -2672,8 +2700,8 @@ pub(super) fn compare_note_parts(
                 (left.as_ref().expect("removed owner"), left_normal[&id])
             };
             let token = metadata.ids.allocate_note_token()?;
-            let body_id = metadata.ids.allocate()?;
-            let note_id = metadata.ids.allocate()?;
+            let body_id = metadata.ids.allocate_i32()?;
+            let note_id = metadata.ids.allocate_i32()?;
             let inner = &source.xml[owner.inner.clone()];
             let envelope = note_fragment_envelope(inner, &owner.bindings, None)?;
             let marked =
@@ -2773,7 +2801,7 @@ fn note_revision_opening(
     xml: &str,
     tree: &crate::revision::XmlTree,
     index: usize,
-    id: i32,
+    id: i64,
 ) -> Result<String> {
     let node = &tree.elements[index];
     let mut reader = Reader::from_str(&xml[node.start..node.open_end]);

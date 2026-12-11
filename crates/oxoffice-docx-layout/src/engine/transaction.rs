@@ -316,7 +316,8 @@ impl Engine {
             | self.font_manager.load_additional_fonts(&input.fonts)
             | self
                 .font_manager
-                .set_caller_aliases(&self.caller_font_aliases);
+                .set_caller_aliases(&self.caller_font_aliases)
+            | self.font_manager.set_font_classes(&input.font_classes);
         self.font_manager.begin_layout();
         let line_number_context = prepare_word_line_numbers(input, &mut self.font_manager);
         let has_wrapping_drawing = document_has_wrapping_drawing(input);

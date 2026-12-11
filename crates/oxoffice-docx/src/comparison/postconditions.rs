@@ -71,7 +71,7 @@ pub(super) fn refuse_changed_existing_revisions(
     candidate: &Document,
     stories: &[StoryPart],
     options: &ComparisonOptions,
-    new_ids: &HashSet<i32>,
+    new_ids: &HashSet<i64>,
 ) -> Result<()> {
     let mut parts = Vec::new();
     if !story_ignored(options, ComparisonStoryKind::Main) {
@@ -110,7 +110,7 @@ pub(super) fn refuse_changed_existing_revisions(
 pub(super) fn resolved_candidate(
     candidate: &Document,
     resolve: impl FnOnce(&mut Document) -> Result<usize>,
-    custody_ids: Option<&HashSet<i32>>,
+    custody_ids: Option<&HashSet<i64>>,
 ) -> Result<Document> {
     let mut resolved = candidate.clone_for_staging();
     let mut units = Vec::new();

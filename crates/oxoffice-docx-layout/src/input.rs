@@ -17,8 +17,8 @@ use oxoffice_docx_oxml::units::Twips;
 use oxoffice_drawing::color::ColorMap;
 use oxoffice_drawing::theme::CT_OfficeStyleSheet;
 use oxoffice_layout::Diagnostic;
-pub use oxoffice_layout::FontFile;
 use oxoffice_layout::MediaId;
+pub use oxoffice_layout::{FontClass, FontFile};
 
 /// One checked physical embedded font body and its owned source aliases.
 pub type EmbeddedFontSource = (Vec<String>, Arc<[u8]>);
@@ -304,6 +304,9 @@ pub struct LayoutInput {
     pub fonts: Vec<FontFile>,
     /// Checked physical embedded font bodies with every owned source alias.
     pub embedded_fonts: Vec<EmbeddedFontSource>,
+    /// The class (serif, sans, fixed pitch) the font table gives each font,
+    /// for the face that stands in for one that is not installed.
+    pub font_classes: Vec<(String, FontClass)>,
     /// Lay out the content controls and legacy form fields of the main body
     /// with its text boxes, the headers and footers, and the notes as fillable form fields: `LayoutResult::form_fields` and their
     /// fragments.
