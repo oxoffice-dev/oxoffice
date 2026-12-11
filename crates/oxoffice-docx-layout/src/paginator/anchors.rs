@@ -239,7 +239,8 @@ fn translate_element_shallow(element: &mut PositionedElement, dx: f64, dy: f64) 
 /// shape, which keeps all the justification and indent handling in one place.
 ///
 /// A shape whose extent is fixed shows `height` of text: Word hides the first
-/// line that does not fit whole, and every line after it.
+/// line that does not fit whole, and every line after it, except that the
+/// box's first line always shows.
 fn render_shape_text(
     text: &[ParagraphBlock],
     owners: Option<&[WordParagraphPaint]>,
@@ -269,13 +270,20 @@ fn render_shape_text(
         };
         let mut bottom = y + para.content_offset_top;
         let fit = height.map_or(para.lines.len(), |height| {
-            para.lines
+            let fit = para
+                .lines
                 .iter()
                 .take_while(|line| {
                     bottom += line.height;
                     bottom <= height + 0.01
                 })
-                .count()
+                .count();
+            // The box's first line is shown whole whatever its height.
+            if fit == 0 && index == 0 {
+                para.lines.len().min(1)
+            } else {
+                fit
+            }
         });
         let (kept, kept_paint);
         let (para, paint) = if fit < para.lines.len() {

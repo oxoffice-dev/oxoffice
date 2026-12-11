@@ -30,6 +30,7 @@ pub mod styles;
 pub mod table;
 pub mod text;
 pub mod theme;
+mod vml_picture;
 pub mod web_settings;
 
 pub use error::{OxmlError, Result};

@@ -1460,7 +1460,14 @@ impl Document {
                     RunContent::Drawing(drawing) => Some(drawing),
                     _ => None,
                 })
-                .chain(run.alt_drawings.iter())
+                // A VML picture the layout reads from `w:pict` has no source
+                // of its own: the pict stays in the run's raw XML, and it is
+                // no `Picture` of the document.
+                .chain(
+                    run.alt_drawings
+                        .iter()
+                        .filter(|drawing| !drawing.is_layout_only()),
+                )
         });
         let mut occurrences = Vec::new();
         let mut claimed = HashSet::new();
@@ -1802,7 +1809,11 @@ pub(super) fn pictures_before_run(paragraph: &CT_P, run_index: usize) -> Result<
                     RunContent::Drawing(drawing) => Some(drawing),
                     _ => None,
                 })
-                .chain(run.alt_drawings.iter())
+                .chain(
+                    run.alt_drawings
+                        .iter()
+                        .filter(|drawing| !drawing.is_layout_only()),
+                )
         })
         // The pictures `pictures()` lists: an embedded or a linked picture,
         // not a chart.
