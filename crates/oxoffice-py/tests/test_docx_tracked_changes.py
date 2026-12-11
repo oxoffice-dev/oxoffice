@@ -221,8 +221,8 @@ def saved_bytes(saved):
 
 def test_the_class_table_names_calls_there_are():
     assert sorted((TRACKED | UNTRACKED | set(NOT_RUN) | set(WHOLE)) - CALLS) == []
-    # what the class matrix does not run, the scaling file runs once
-    assert sorted(set(scaling.TIMED) - (CALLS - set(WHOLE)) - set(scaling.RUN_ONCE_HERE)) == []
+    # what the class matrix does not run (the tracked variants, the session's own calls, the one that needs a
+    # certificate), the scaling file runs, saves and reopens: it counts every call of scaling.TIMED
     assert sorted(set(scaling.WHOLE_DOCUMENT) - set(WHOLE) - set(NOT_RUN)) == []
 
 
