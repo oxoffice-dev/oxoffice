@@ -373,6 +373,7 @@ fn a_comment_mark_in_a_deletion_inside_a_rejected_insertion_goes_with_it() {
 fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
     const TEXT: &str = "The quick brown fox jumps over the lazy dog near the old river bank";
     const RECORD: &str = "/customXml/rdocxComparisonComments.xml";
+    const BETWEEN_BLOCKS: &str = "</w:tbl><w:commentRangeEnd";
     let word = ComparisonOptions {
         granularity: ComparisonGranularity::Word,
         ..Default::default()
@@ -394,7 +395,11 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         reopen(doc)
             .comments()
             .iter()
-            .map(|comment| comment.anchor_text().unwrap().unwrap_or_default())
+            .map(|comment| match comment.anchor_text() {
+                Ok(text) => text.unwrap_or_default(),
+                // A range that ends past a table has no anchor text to read.
+                Err(_) => "(past a table)".to_owned(),
+            })
             .collect::<Vec<_>>()
     };
     // The reference run of comment `id` alone in a revision, right after
@@ -452,6 +457,27 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         }
         reopen(&mut doc)
     };
+    // The same document with the range end of comment 0 written between the
+    // table and the paragraph after it, and its reference run at the start
+    // of that paragraph, as Word writes a range that ends past a table.
+    let past_table = |mut doc: Document| {
+        let xml = doc.part_xml("/word/document.xml").unwrap();
+        let end = r#"<w:commentRangeEnd w:id="0"/>"#;
+        let reference = r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#;
+        assert!(xml.contains(end) && xml.contains(reference), "{xml}");
+        let xml = xml.replacen(end, "", 1).replacen(reference, "", 1);
+        let xml = xml.replacen(
+            "</w:tbl><w:p>",
+            &format!("</w:tbl>{end}<w:p>{reference}"),
+            1,
+        );
+        assert!(xml.contains(&format!("</w:tbl>{end}")), "{xml}");
+        Document::from_bytes(&crate::support::with_main_part(
+            doc.to_bytes().unwrap(),
+            &xml,
+        ))
+        .unwrap()
+    };
     let mut failed = Vec::new();
     for (row, original, edited, options, alone_ids, record) in [
         (
@@ -506,6 +532,22 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
             false,
         ),
         (
+            "added, its range ending between a table and a paragraph",
+            table(false),
+            past_table(table(true)),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending between a table and a paragraph",
+            past_table(table(true)),
+            table(false),
+            &word,
+            &[],
+            false,
+        ),
+        (
             "added, whole runs compared",
             plain(TEXT),
             commented(TEXT, "Note"),
@@ -524,6 +566,12 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
     ] {
         let (mut original, mut edited) = (original, edited);
         let (accept, reject) = (comments(&mut edited), comments(&mut original));
+        let held = |doc: &mut Document| {
+            doc.part_xml("/word/document.xml")
+                .unwrap()
+                .contains(BETWEEN_BLOCKS)
+        };
+        let between_blocks = held(&mut original) || held(&mut edited);
         let mut redlined = original;
         match redlined.compare_with_options(&edited, AUTHOR, DATE, options) {
             Ok(diagnostics) if diagnostics.is_empty() => {}
@@ -540,6 +588,10 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         }
         if !alone_ids.iter().all(|&id| alone(&xml, id)) {
             problems.push("shape");
+        }
+        // A range end between blocks stays between blocks.
+        if between_blocks != xml.contains(BETWEEN_BLOCKS) {
+            problems.push("range end between blocks");
         }
         // No paragraph replaced whole: its mark stays as it was.
         if xml.contains("<w:rPr><w:ins ") || xml.contains("<w:rPr><w:del ") {

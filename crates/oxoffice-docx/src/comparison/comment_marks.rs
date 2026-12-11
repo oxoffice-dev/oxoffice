@@ -13,6 +13,10 @@ pub(super) struct TakenMark {
     start: bool,
     id: i32,
     offset: usize,
+    /// Whether it stood between two blocks of the body, outside any
+    /// paragraph, as Word writes the end of a comment range that closes
+    /// after a table. It goes back there, and not into a paragraph.
+    between_blocks: bool,
 }
 
 /// One token of the walk of a main part, or a range mark on the way.
@@ -165,6 +169,10 @@ impl<F: Fn(i64) -> bool> Walk<'_, F> {
     }
 }
 
+fn is_body(element: &crate::revision::XmlElement) -> bool {
+    element.word && element.local == "body"
+}
+
 /// The decoded text of a text element.
 fn text_of(xml: &[u8], element: &crate::revision::XmlElement) -> Result<String> {
     if element.empty {
@@ -285,7 +293,15 @@ pub(super) fn take_comment_marks(
                 start,
                 id: Some(id),
             } if ids.contains(&id) => {
-                taken.push(TakenMark { start, id, offset });
+                let between_blocks = tree.elements[element]
+                    .parent
+                    .is_some_and(|parent| is_body(&tree.elements[parent]));
+                taken.push(TakenMark {
+                    start,
+                    id,
+                    offset,
+                    between_blocks,
+                });
                 let element = &tree.elements[element];
                 spans.push(element.start..element.end);
             }
@@ -352,6 +368,18 @@ pub(super) fn place_comment_marks(
         }
         elements[at].start
     };
+    // The block of the body that holds an element, if it is below the body.
+    let block_of = |mut at: usize| {
+        while let Some(parent) = elements[at].parent {
+            if is_body(&elements[parent]) {
+                return Some(at);
+            }
+            at = parent;
+        }
+        None
+    };
+    // The offset of the first token of each block of the body.
+    let mut block_starts: HashMap<usize, usize> = HashMap::new();
     // The spot of each mark, by the token that follows it.
     let mut spots: Vec<Option<Spot>> = (0..marks.len()).map(|_| None).collect();
     let mut order = (0..marks.len()).collect::<Vec<_>>();
@@ -367,10 +395,28 @@ pub(super) fn place_comment_marks(
         if let Step::End { paragraph } = step {
             last_end = Some(*paragraph);
         }
+        let token_block = match *step {
+            Step::Text { run, .. } | Step::Leaf { run, .. } => block_of(run),
+            Step::End { paragraph } => block_of(paragraph),
+            Step::Mark { .. } => None,
+        };
+        if let Some(block) = token_block {
+            block_starts.entry(block).or_insert(offset);
+        }
         while let Some(&&mark) = pending.peek()
             && marks[mark].offset < offset + len
         {
             let at = marks[mark].offset - offset;
+            // A mark that stood between two blocks goes before the block
+            // whose first token follows it.
+            if marks[mark].between_blocks
+                && let Some(block) = token_block
+                && block_starts.get(&block) == Some(&marks[mark].offset)
+            {
+                spots[mark] = Some(Spot::Before(elements[block].start));
+                pending.next();
+                continue;
+            }
             spots[mark] = Some(match *step {
                 Step::Text { run, first, .. } if first && at == 0 => Spot::Before(climb(run)),
                 Step::Text { element, run, .. } => Spot::Split { run, element, at },
@@ -393,8 +439,21 @@ pub(super) fn place_comment_marks(
         }
         offset += len;
     }
-    // A mark after the last token: at the end of the last paragraph.
+    // A mark after the last token: at the end of the last paragraph, or for
+    // one that stood between blocks, at the end of the body's blocks.
     for &mark in pending {
+        if marks[mark].between_blocks
+            && let Some(body) = elements.iter().find(|element| is_body(element))
+        {
+            let end = body
+                .children
+                .last()
+                .map(|&last| &elements[last])
+                .filter(|last| last.word && last.local == "sectPr")
+                .map_or(body.close_start, |last| last.start);
+            spots[mark] = Some(Spot::Before(end));
+            continue;
+        }
         let paragraph = last_end
             .ok_or_else(|| Error::Other("a comment mark has no paragraph to stand in".into()))?;
         spots[mark] = Some(Spot::Before(elements[paragraph].close_start));
