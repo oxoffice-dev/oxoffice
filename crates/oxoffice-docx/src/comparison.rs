@@ -642,14 +642,24 @@ impl Document {
         let mut notes = Vec::new();
         let mut original = self.clone_for_staging();
         let mut accepted = |document: &mut Document, location: &str, whose: &str| {
+            let comments = document.comments().len();
             let count = document.accept_all()?;
+            let dropped = comments.saturating_sub(document.comments().len());
             if count > 0 {
+                let plural = |n: usize| if n == 1 { "" } else { "s" };
+                let mut message = format!(
+                    "accepted {count} existing tracked revision{} of the {whose} before comparing",
+                    plural(count)
+                );
+                if dropped > 0 {
+                    message.push_str(&format!(
+                        "; {dropped} comment{} of the deleted text dropped",
+                        plural(dropped)
+                    ));
+                }
                 notes.push(ComparisonDiagnostic {
                     location: location.to_owned(),
-                    message: format!(
-                        "accepted {count} existing tracked revision{} of the {whose} before comparing",
-                        if count == 1 { "" } else { "s" }
-                    ),
+                    message,
                 });
             }
             Ok::<_, Error>(count)

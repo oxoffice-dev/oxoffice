@@ -787,7 +787,8 @@ enum Command {
     /// compared in its accepted view, so the redline holds only the new
     /// revisions, and a diagnostic per file says how many were accepted
     /// (`accepted N existing tracked revisions of the original before
-    /// comparing`). The input files are not changed.
+    /// comparing`, plus the comments of accepted deletions that were dropped).
+    /// The input files are not changed.
     ///
     /// Bookmark ids, which Word renumbers on every save, and the `_Toc` names
     /// a rebuilt table of contents gives its heading bookmarks are no change:

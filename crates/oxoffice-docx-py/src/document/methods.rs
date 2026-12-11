@@ -2884,7 +2884,7 @@ impl PyDocument {
     /// of this document and ``edited`` that holds tracked changes is compared in its accepted view, so the redline
     /// holds only the new revisions, and the result says it with one ``ComparisonDiagnostic`` per such document
     /// (location ``original`` or ``edited``: ``accepted N existing tracked revisions of the original before
-    /// comparing``). Neither input is changed by the acceptance, and a refused comparison leaves this document as it
+    /// comparing``, plus ``; N comments of the deleted text dropped`` when accepting a deletion removed comments). Neither input is changed by the acceptance, and a refused comparison leaves this document as it
     /// was. Without tracked changes in either, it does nothing.
     ///
     /// Bookmark ids, which Word renumbers on every save, and the ``_Toc`` names a rebuilt table of contents gives its

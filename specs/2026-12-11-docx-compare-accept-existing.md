@@ -25,7 +25,8 @@ and names the option; the result says what was accepted.
   redline is made of the accepted original and the accepted edited version, so it holds only the new revisions. The
   inputs are not changed: the work is done on copies, and a refused comparison leaves the document as it was.
 - **The result says it**: one `ComparisonDiagnostic` per input that held revisions, location `original` or `edited`,
-  message `accepted N existing tracked revision(s) of the original before comparing` (`of the edited version`). The CLI
+  message `accepted N existing tracked revision(s) of the original before comparing` (`of the edited version`), followed by `; N comment(s) of the deleted text dropped` when accepting a deletion removed
+  comments: nothing the acceptance removes goes unsaid. The CLI
   prints it with the other diagnostics and the JSON record lists it; Python returns it in the tuple.
 - **Without the option**, a refusal that comes from a tracked revision of either input (the original's, or the edited
   version's) ends with `; --accept-existing (Python: accept_existing=True) compares the accepted view of their tracked
