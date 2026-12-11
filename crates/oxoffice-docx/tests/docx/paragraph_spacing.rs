@@ -1,9 +1,10 @@
 //! The space between paragraphs on the page: contextual spacing, HTML auto
-//! spacing, and what a page top keeps (bundled fonts).
+//! spacing, and what a page top keeps; and where a break, a page break
+//! paragraph and a floating table leave what follows (bundled fonts).
 
 use std::io::Cursor;
 
-use oxoffice_docx::{CompatibilityOption, Document};
+use oxoffice_docx::{CompatibilityOption, Document, RenderOptions, RevisionView};
 use oxoffice_opc::OpcPackage;
 
 use crate::support::{doc_with_body, text_box_run};
@@ -291,4 +292,155 @@ fn contextual_spacing_lets_a_keep_with_next_chain_fit_the_page() {
     };
     assert_eq!(page_of_chain("<w:contextualSpacing/>"), 0);
     assert_eq!(page_of_chain(""), 1);
+}
+
+fn page_break_paragraph() -> &'static str {
+    r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#
+}
+
+#[test]
+fn a_paragraph_holding_a_page_break_leaves_no_line_on_the_next_page() {
+    // The mark of the paragraph stays on the page of the break, so the next
+    // paragraph starts where one with `pageBreakBefore` does.
+    let heading = |ppr: &str| paragraph("Heading", ppr);
+    let on_page_two = |body: String, split: bool| {
+        let mut doc = doc_with_body(&body);
+        if split {
+            doc.set_compatibility_option(CompatibilityOption::SplitPgBreakAndParaMark, true)
+                .unwrap();
+        }
+        let (page, y) = placed(&doc, &["Heading"])[0];
+        assert_eq!(page, 1);
+        y
+    };
+    let with_break = |split: bool| {
+        on_page_two(
+            format!(
+                "{}{}{}",
+                paragraph("First", ""),
+                page_break_paragraph(),
+                heading("")
+            ),
+            split,
+        )
+    };
+    let before = on_page_two(
+        format!(
+            "{}{}",
+            paragraph("First", ""),
+            heading("<w:pageBreakBefore/>")
+        ),
+        false,
+    );
+    assert!(
+        close(with_break(false), before),
+        "{} {before}",
+        with_break(false)
+    );
+    // A document that splits the mark from the break draws its line.
+    assert!(with_break(true) - before > 10.0);
+}
+
+#[test]
+fn a_break_that_sits_directly_in_the_paragraph_breaks_the_line() {
+    let ys = |body: &str| baselines(&doc_with_body(body), &["Lineone", "Linetwo"]);
+    let step = |body: &str| {
+        let y = ys(body);
+        y[1] - y[0]
+    };
+    let in_run = step(
+        r#"<w:p><w:r><w:t>Lineone</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>Linetwo</w:t></w:r></w:p>"#,
+    );
+    assert!(in_run > 10.0, "{in_run}");
+    // Invalid, but Word breaks the line there; the bytes stay as written.
+    let bare = r#"<w:p><w:r><w:t>Lineone</w:t></w:r><w:br/><w:r><w:t>Linetwo</w:t></w:r></w:p>"#;
+    assert!(close(step(bare), in_run));
+    let mut doc = doc_with_body(bare);
+    let saved = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+    assert!(close(
+        baselines(&saved, &["Linetwo"])[0] - baselines(&saved, &["Lineone"])[0],
+        in_run
+    ));
+    let package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let part = package.main_document_part().unwrap();
+    let xml = String::from_utf8(package.get_part(&part).unwrap().to_vec()).unwrap();
+    assert!(xml.contains("</w:r><w:br/><w:r>"), "{xml}");
+}
+
+#[test]
+fn a_floating_table_taller_than_the_page_flows_over_the_pages_and_what_follows_follows_it() {
+    let row = |text: &str| {
+        format!(
+            concat!(
+                r#"<w:tr><w:trPr><w:trHeight w:val="5000" w:hRule="exact"/></w:trPr>"#,
+                r#"<w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>"#,
+                r#"<w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc></w:tr>"#
+            ),
+            text
+        )
+    };
+    let table = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="2280"/>"#,
+            r#"<w:tblW w:w="5000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
+            "{}{}{}</w:tbl>"
+        ),
+        row("Rowone"),
+        row("Rowtwo"),
+        row("Rowthree")
+    );
+    let doc = doc_with_body(&format!("{table}{}", paragraph("After", "")));
+    // Three rows of 250 pt do not fit the 648 pt page from 114 pt down.
+    let found = placed(&doc, &["Rowone", "Rowtwo", "Rowthree", "After"]);
+    assert_eq!(found[0].0, 0);
+    assert_eq!(found[1].0, 0);
+    assert_eq!(found[2].0, 1);
+    assert_eq!(found[3].0, 1);
+    assert!(found[3].1 > found[2].1, "{found:?}");
+}
+
+#[test]
+fn a_header_paragraph_above_an_object_that_wraps_it_still_lays_out() {
+    // The wide object hangs 20 pt above the second paragraph, over the first;
+    // the first flows below it, which moves the second and the object down,
+    // off the first, and the first flows back: the header has no fixed point.
+    let object = |id: u32, width: u32, height: u32, x: i32, y: i32| {
+        format!(
+            concat!(
+                r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+                r#"distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{id}" "#,
+                r#"behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#,
+                r#"<wp:positionH relativeFrom="column"><wp:posOffset>{x}</wp:posOffset></wp:positionH>"#,
+                r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>{y}</wp:posOffset></wp:positionV>"#,
+                r#"<wp:extent cx="{width}" cy="{height}"/><wp:wrapSquare wrapText="bothSides"/>"#,
+                r#"<wp:docPr id="{id}" name="Box {id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+                r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/>"#,
+                r#"<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>"#,
+                r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+            ),
+            id = id,
+            width = width,
+            height = height,
+            x = x,
+            y = y,
+        )
+    };
+    let header = format!(
+        concat!(
+            r#"<w:p><w:ins w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z">{}"#,
+            r#"<w:r><w:t>Header one has words enough to need a second line when it is narrowed</w:t></w:r></w:ins></w:p>"#,
+            r#"<w:p><w:del w:id="2" w:author="A" w:date="2026-01-01T00:00:00Z">{}"#,
+            r#"<w:r><w:delText>Header two</w:delText></w:r></w:del></w:p>"#,
+        ),
+        object(1, 652145, 648335, -908050, -320040),
+        object(2, 7210425, 1130935, -600710, -257175),
+    );
+    let doc = document_with(Story::Header, &header);
+    let options = RenderOptions::default().with_revision_view(RevisionView::Tracked);
+    let result = doc
+        .layout_with_options(options)
+        .expect("the document lays out");
+    assert!(!result.layout.pages.is_empty());
 }

@@ -209,8 +209,9 @@ pub(super) fn paginate_pass_from<B: LayoutBlockLike>(
             // reaches the row loop below and never advances the cursor.
             if let Some(floating) = table.floating.as_deref() {
                 let para_top = pager.cursor_y;
-                pager.place_floating_table(&table, floating, body_index, block_idx, para_top);
-                continue;
+                if pager.place_floating_table(&table, floating, body_index, block_idx, para_top) {
+                    continue;
+                }
             }
 
             for (row_idx, row) in table.rows.iter().enumerate() {
