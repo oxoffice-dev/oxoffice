@@ -151,6 +151,37 @@ fn a_header_relationship_no_section_refers_to_is_ignored() {
     );
 }
 
+#[test]
+fn a_notes_part_holding_only_separators_is_no_note() {
+    // Word writes the part of the notes with its two separators in one save
+    // and leaves it out in another: neither holds a note.
+    let separators_only = |body: &str| {
+        let mut doc = doc_with_notes(&[(body, Some("A note."))]);
+        let mut doc = with_part_edited(&mut doc, "word/footnotes.xml", |xml| {
+            let start = xml.find(r#"<w:footnote w:id="#).expect("the note");
+            let end = start + xml[start..].find("</w:footnote>").unwrap() + "</w:footnote>".len();
+            format!("{}{}", &xml[..start], &xml[end..])
+        });
+        with_part_edited(&mut doc, "word/document.xml", |xml| {
+            let reference = xml.find("<w:footnoteReference").expect("the reference");
+            let start = xml[..reference].rfind("<w:r>").expect("its run");
+            let end = reference + xml[reference..].find("</w:r>").unwrap() + "</w:r>".len();
+            format!("{}{}", &xml[..start], &xml[end..])
+        })
+    };
+    let absent = |body: &str| doc_with(&[body]);
+    for (original, edited, case) in [
+        (
+            &separators_only as &dyn Fn(&str) -> Document,
+            &absent as &dyn Fn(&str) -> Document,
+            "part then none",
+        ),
+        (&absent, &separators_only, "none then part"),
+    ] {
+        resolves_both_ways(|| original("Body text."), || edited("Body changed."), case);
+    }
+}
+
 // ---- Comparing editors' files ----
 // A comparison of the corpus report costs seconds in a debug build, so these
 // tests compare once and read the redline back through its resolved copy.

@@ -447,14 +447,18 @@ pub(super) fn compare_control_from_xml(
             let child_offset = content.iter().map(|(_, xml)| xml.len()).sum::<usize>();
             let child_location = format!("{location}/content[{position}]");
             match (left, right) {
-                (Some(i), Some(j)) => content.push((
-                    EmittedOwner::of_control(
+                (Some(i), Some(j)) => {
+                    let owner = EmittedOwner::of_control(
                         original_content[i],
                         edited_content[j],
                         None,
                         metadata,
-                    )?,
-                    compare_control_content(
+                    )?;
+                    // The last paragraph of a control holds the mark that
+                    // ends it, which nothing can delete or insert.
+                    metadata.final_pair =
+                        i + 1 == original_content.len() && j + 1 == edited_content.len();
+                    let compared = compare_control_content(
                         original_content[i],
                         edited_content[j],
                         Some(&source_fragment(
@@ -465,8 +469,10 @@ pub(super) fn compare_control_from_xml(
                         &bindings,
                         metadata,
                         diagnostics,
-                    )?,
-                )),
+                    );
+                    metadata.final_pair = false;
+                    content.push((owner, compared?));
+                }
                 (Some(i), None) => {
                     let whole = carried.original.contains(&i);
                     if let SdtContent::Paragraph(paragraph) = original_content[i]

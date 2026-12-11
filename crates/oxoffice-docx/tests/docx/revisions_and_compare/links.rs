@@ -282,14 +282,16 @@ fn a_link_written_as_a_hyperlink_in_one_version_and_as_a_field_in_the_other_comp
     let field = format!(
         r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK "{SITE}" \h</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Open source</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
     );
-    let build = |link: &str, tail: &str, in_cell: bool| {
+    let build = |link: &str, tail: &str, container: &str| {
         let line = format!("<w:p>{link}</w:p>");
-        let line = if in_cell {
-            format!(
+        let line = match container {
+            "cell" => format!(
                 r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{line}</w:tc></w:tr></w:tbl>"#
-            )
-        } else {
-            line
+            ),
+            "control" => format!(
+                r#"<w:sdt><w:sdtPr><w:id w:val="5"/></w:sdtPr><w:sdtContent>{line}</w:sdtContent></w:sdt>"#
+            ),
+            _ => line,
         };
         let tail = if tail.is_empty() {
             String::new()
@@ -299,26 +301,88 @@ fn a_link_written_as_a_hyperlink_in_one_version_and_as_a_field_in_the_other_comp
         let mut doc = doc_with_body(&format!("{line}{tail}"));
         with_link_relationship(&mut doc, "rIdSite", SITE)
     };
-    for (in_cell, tail) in [(false, "After."), (false, ""), (true, "After.")] {
-        for (original, edited, case) in [
-            (element("rIdSite"), field.clone(), "hyperlink then field"),
-            (field.clone(), element("rIdSite"), "field then hyperlink"),
-        ] {
-            resolves_both_ways(
-                || build(&original, tail, in_cell),
-                || {
-                    build(
-                        &edited,
-                        if tail.is_empty() {
-                            ""
-                        } else {
-                            "After changed."
-                        },
-                        in_cell,
-                    )
-                },
-                &format!("{case}, in a cell {in_cell}, tail {tail:?}"),
-            );
+    // The last paragraph of a story, a cell or a control holds a mark that
+    // nothing can delete or insert, with or without a paragraph after it.
+    for container in ["body", "cell", "control"] {
+        for tail in ["After.", ""] {
+            for (original, edited, case) in [
+                (element("rIdSite"), field.clone(), "hyperlink then field"),
+                (field.clone(), element("rIdSite"), "field then hyperlink"),
+            ] {
+                let edited_tail = if tail.is_empty() {
+                    ""
+                } else {
+                    "After changed."
+                };
+                resolves_both_ways(
+                    || build(&original, tail, container),
+                    || build(&edited, edited_tail, container),
+                    &format!("{case}, in a {container}, tail {tail:?}"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_last_paragraph_of_a_note_a_comment_or_a_header_written_as_a_link_or_a_field_compares() {
+    // The same class in the stories that end with a paragraph mark of their
+    // own: the link written as an element or as a field is no change of text.
+    let element =
+        r#"<w:p><w:hyperlink w:anchor="Target"><w:r><w:t>See.</w:t></w:r></w:hyperlink></w:p>"#;
+    let field = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK \l "Target"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>See.</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+    let note = |link: &str| {
+        let mut doc = doc_with_notes(&[("Claim.", Some("Source.")), ("After.", None)]);
+        with_part(&mut doc, "footnotes.xml", |xml| {
+            let at = xml.find("Source.").unwrap();
+            let end = at + xml[at..].find("</w:footnote>").unwrap();
+            format!("{}{link}{}", &xml[..end], &xml[end..])
+        })
+    };
+    let comment = |link: &str| {
+        let mut doc = doc_with(&["Claim.", "After."]);
+        let at = |run_index| oxoffice_docx::RunPosition {
+            body_index: 0,
+            run_index,
+        };
+        let range = oxoffice_docx::RunRange {
+            start: at(0),
+            end: at(1),
+        };
+        doc.add_comment_with_date(
+            range,
+            "Ada",
+            None,
+            "Note.",
+            oxoffice_docx::CommentDate::Undated,
+        )
+        .unwrap();
+        with_part(&mut doc, "comments.xml", |xml| {
+            xml.replacen("</w:comment>", &format!("{link}</w:comment>"), 1)
+        })
+    };
+    let header = |link: &str| {
+        let mut doc = doc_with(&["Body."]);
+        doc.set_header("Running title");
+        with_part(&mut doc, "header1.xml", |xml| {
+            xml.replacen("</w:hdr>", &format!("{link}</w:hdr>"), 1)
+        })
+    };
+    let text_box = |link: &str| {
+        doc_with_body(&format!(
+            "<w:p><w:r><w:t>Boxed </w:t></w:r>{}</w:p>{}",
+            crate::support::text_box_run(7, link),
+            plain("After")
+        ))
+    };
+    for (story, build) in [
+        ("note", &note as &dyn Fn(&str) -> Document),
+        ("comment", &comment),
+        ("header", &header),
+        ("text box", &text_box),
+    ] {
+        for (original, edited) in [(element, field), (field, element)] {
+            resolves_both_ways(|| build(original), || build(edited), story);
         }
     }
 }

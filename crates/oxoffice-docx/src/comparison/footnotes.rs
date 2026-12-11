@@ -2610,6 +2610,16 @@ pub(super) fn compare_note_parts(
             )));
         }
     }
+    if (left.is_none() || right.is_none())
+        && added.is_empty()
+        && removed.is_empty()
+        && left_normal.is_empty()
+        && right_normal.is_empty()
+    {
+        // A part that holds only separators holds no note: Word writes it
+        // or leaves it out as it saves.
+        return Ok(Vec::new());
+    }
     if (left.is_none() || right.is_none()) && added.is_empty() && removed.is_empty() {
         return Err(Error::Other(format!(
             "{} part presence changed without a referenced normal owner",
@@ -3098,6 +3108,8 @@ pub(super) fn verify_note_destination(
             }
             Ok(())
         }
+        // A part that holds only separators holds no note.
+        (Some(part), None) | (None, Some(part)) if part.normal().is_empty() => Ok(()),
         _ => Err(Error::Other(format!(
             "comparison does not reproduce {} destination part identity/presence",
             kind.word()

@@ -511,11 +511,13 @@ pub(super) fn compare_paragraph(
     {
         return Ok(source.to_owned());
     }
+    // Only this pair is the last of its story: whatever it holds is not.
+    let final_pair = std::mem::take(&mut metadata.final_pair);
     let output = (|| -> Result<String> {
         if original.bookmark_markers == edited.bookmark_markers
             && paragraph_boundaries_differ(original, edited, metadata.options)
         {
-            if metadata.final_pair {
+            if final_pair {
                 return replaced_final_paragraph(
                     original,
                     edited,
