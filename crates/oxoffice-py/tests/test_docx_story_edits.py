@@ -20,7 +20,7 @@ EMU = 914400
 @pytest.fixture(scope="module")
 def saved(tmp_path_factory):
     """Two sections: the first one has a header, which the second one follows; no footer. A body with tables."""
-    return edit_cost_docx(tmp_path_factory.mktemp("stories") / "plain.docx", 12, probes=0)
+    return edit_cost_docx(tmp_path_factory.mktemp("stories") / "plain.docx", 12, probes=1)
 
 
 def body_handles(doc):

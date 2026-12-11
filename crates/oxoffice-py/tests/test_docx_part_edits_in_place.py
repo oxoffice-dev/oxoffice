@@ -24,7 +24,7 @@ URL = "https://example.com/a"
 @pytest.fixture(scope="module")
 def saved(tmp_path_factory):
     """The document test_docx_scaling.py times on, with its pictures: a body of tables, pictures and a header."""
-    return edit_cost_docx(tmp_path_factory.mktemp("parts") / "plain.docx", 12, picture_side=8, probes=0)
+    return edit_cost_docx(tmp_path_factory.mktemp("parts") / "plain.docx", 12, picture_side=8, probes=1)
 
 
 def handles(doc):

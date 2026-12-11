@@ -33,7 +33,7 @@ def debug_build():
 
 @pytest.fixture(scope="module")
 def body(tmp_path_factory):
-    path = edit_cost_docx(tmp_path_factory.mktemp("in-place") / "body.docx", BODY, probes=0)
+    path = edit_cost_docx(tmp_path_factory.mktemp("in-place") / "body.docx", BODY, probes=1)
     return path.read_bytes()
 
 
