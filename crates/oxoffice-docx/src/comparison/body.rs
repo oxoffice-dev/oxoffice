@@ -429,7 +429,9 @@ fn compare_body_impl(
                         })
                         .transpose()?;
                     metadata.final_pair = left + 1 == original.body.content.len()
-                        && right + 1 == edited.body.content.len();
+                        && right + 1 == edited.body.content.len()
+                        && matches!(original_content, BodyContent::Paragraph(_))
+                        && matches!(edited_content, BodyContent::Paragraph(_));
                     let compared = compare_body_content(
                         original_content,
                         edited_content,

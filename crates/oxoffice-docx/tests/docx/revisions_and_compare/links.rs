@@ -291,6 +291,10 @@ fn a_link_written_as_a_hyperlink_in_one_version_and_as_a_field_in_the_other_comp
             "control" => format!(
                 r#"<w:sdt><w:sdtPr><w:id w:val="5"/></w:sdtPr><w:sdtContent>{line}</w:sdtContent></w:sdt>"#
             ),
+            // A paragraph and a table before the replaced last paragraph.
+            "control with a table" => format!(
+                r#"<w:sdt><w:sdtPr><w:id w:val="5"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Before.</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Cell.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{line}</w:sdtContent></w:sdt>"#
+            ),
             _ => line,
         };
         let tail = if tail.is_empty() {
@@ -301,9 +305,33 @@ fn a_link_written_as_a_hyperlink_in_one_version_and_as_a_field_in_the_other_comp
         let mut doc = doc_with_body(&format!("{line}{tail}"));
         with_link_relationship(&mut doc, "rIdSite", SITE)
     };
+    // A table that ends the body, whose cell gains a paragraph after the one
+    // whose link is written another way: that paragraph is not the last of
+    // its cell, whatever ends the body.
+    let growing = |link: &str, extra: bool| {
+        let extra = if extra {
+            "<w:p><w:r><w:t>Added.</w:t></w:r></w:p>"
+        } else {
+            ""
+        };
+        let mut doc = doc_with_body(&format!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:p>{link}</w:p>{extra}</w:tc></w:tr></w:tbl>"#
+        ));
+        with_link_relationship(&mut doc, "rIdSite", SITE)
+    };
+    for (original, edited, case) in [
+        (element("rIdSite"), field.clone(), "hyperlink then field"),
+        (field.clone(), element("rIdSite"), "field then hyperlink"),
+    ] {
+        resolves_both_ways(
+            || growing(&original, false),
+            || growing(&edited, true),
+            &format!("{case}, the cell gains a paragraph"),
+        );
+    }
     // The last paragraph of a story, a cell or a control holds a mark that
     // nothing can delete or insert, with or without a paragraph after it.
-    for container in ["body", "cell", "control"] {
+    for container in ["body", "cell", "control", "control with a table"] {
         for tail in ["After.", ""] {
             for (original, edited, case) in [
                 (element("rIdSite"), field.clone(), "hyperlink then field"),

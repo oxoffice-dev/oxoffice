@@ -683,7 +683,9 @@ pub(super) fn compare_cell_from_xml(
             let source = source.as_str();
             let child_mark = metadata.leaf_publications.len();
             // The last paragraph of a cell holds its terminator mark.
-            metadata.final_pair = index == last;
+            metadata.final_pair = index == last
+                && matches!(left, CellContent::Paragraph(_))
+                && matches!(right, CellContent::Paragraph(_));
             let compared =
                 compare_cell_child(left, right, source, &child_location, metadata, diagnostics);
             metadata.final_pair = false;

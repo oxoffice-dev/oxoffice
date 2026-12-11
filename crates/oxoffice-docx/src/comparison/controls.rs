@@ -456,8 +456,10 @@ pub(super) fn compare_control_from_xml(
                     )?;
                     // The last paragraph of a control holds the mark that
                     // ends it, which nothing can delete or insert.
-                    metadata.final_pair =
-                        i + 1 == original_content.len() && j + 1 == edited_content.len();
+                    metadata.final_pair = i + 1 == original_content.len()
+                        && j + 1 == edited_content.len()
+                        && matches!(original_content[i], SdtContent::Paragraph(_))
+                        && matches!(edited_content[j], SdtContent::Paragraph(_));
                     let compared = compare_control_content(
                         original_content[i],
                         edited_content[j],

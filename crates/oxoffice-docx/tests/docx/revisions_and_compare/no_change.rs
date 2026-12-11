@@ -169,7 +169,30 @@ fn a_notes_part_holding_only_separators_is_no_note() {
             format!("{}{}", &xml[..start], &xml[end..])
         })
     };
+    // A note of a type no one writes is a note, and refused, not dropped.
+    let odd_note = |body: &str| {
+        let mut doc = separators_only(body);
+        with_part_edited(&mut doc, "word/footnotes.xml", |xml| {
+            xml.replacen(
+                "</w:footnotes>",
+                r#"<w:footnote w:type="odd" w:id="7"><w:p><w:r><w:t>Odd.</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+                1,
+            )
+        })
+    };
     let absent = |body: &str| doc_with(&[body]);
+    for (original, edited) in [
+        (
+            &odd_note as &dyn Fn(&str) -> Document,
+            &absent as &dyn Fn(&str) -> Document,
+        ),
+        (&absent, &odd_note),
+    ] {
+        let refused = original("Body text.")
+            .compare(&edited("Body changed."), AUTHOR, DATE)
+            .unwrap_err();
+        assert!(refused.to_string().contains("footnote"), "{refused}");
+    }
     for (original, edited, case) in [
         (
             &separators_only as &dyn Fn(&str) -> Document,

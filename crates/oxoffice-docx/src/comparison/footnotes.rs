@@ -243,6 +243,19 @@ impl NotePart {
         })
     }
 
+    /// Whether every note of this part is a separator, a continuation
+    /// separator or a continuation notice: it holds no note.
+    pub(super) fn holds_only_separators(&self) -> bool {
+        self.owners.iter().all(|owner| {
+            matches!(
+                owner.kind,
+                RawNoteType::Separator
+                    | RawNoteType::ContinuationSeparator
+                    | RawNoteType::ContinuationNotice
+            )
+        })
+    }
+
     pub(super) fn normal(&self) -> BTreeMap<i32, &NoteOwner> {
         self.owners
             .iter()
@@ -2613,8 +2626,8 @@ pub(super) fn compare_note_parts(
     if (left.is_none() || right.is_none())
         && added.is_empty()
         && removed.is_empty()
-        && left_normal.is_empty()
-        && right_normal.is_empty()
+        && left.as_ref().is_none_or(NotePart::holds_only_separators)
+        && right.as_ref().is_none_or(NotePart::holds_only_separators)
     {
         // A part that holds only separators holds no note: Word writes it
         // or leaves it out as it saves.
@@ -3109,7 +3122,7 @@ pub(super) fn verify_note_destination(
             Ok(())
         }
         // A part that holds only separators holds no note.
-        (Some(part), None) | (None, Some(part)) if part.normal().is_empty() => Ok(()),
+        (Some(part), None) | (None, Some(part)) if part.holds_only_separators() => Ok(()),
         _ => Err(Error::Other(format!(
             "comparison does not reproduce {} destination part identity/presence",
             kind.word()
