@@ -19,7 +19,7 @@ pub(crate) fn resolve_story_xml(
 pub(crate) fn resolve_body_paragraph_alone(
     xml: &[u8],
     resolution: Resolution,
-    id: i32,
+    id: i64,
 ) -> Result<(Vec<u8>, usize)> {
     let tree = XmlTree::parse(xml)?;
     let (output, count, _) =
@@ -43,7 +43,7 @@ pub(crate) fn resolve_body_paragraph_alone(
 ///
 /// The checks read the whole paragraph, revised or not, and the stories it
 /// holds (text boxes): they keep the route conservative.
-pub(crate) fn body_paragraph_resolves_alone(xml: &[u8], id: i32) -> Result<bool> {
+pub(crate) fn body_paragraph_resolves_alone(xml: &[u8], id: i64) -> Result<bool> {
     let tree = XmlTree::parse(xml)?;
     let word_child = |parent: usize, local: &str| {
         tree.elements[parent]
@@ -171,7 +171,7 @@ pub(crate) fn resolve_story_xml_with_publication_roots(
     source: &[u8],
     resolution: Resolution,
     scope: RevisionScope<'_>,
-    publication: i32,
+    publication: i64,
     roots: &[Range<usize>],
 ) -> Result<ResolvedStoryLeaves> {
     let mut tree = XmlTree::parse(source)?;
@@ -186,7 +186,7 @@ pub(crate) fn resolve_story_xml_with_publications(
     source: &[u8],
     resolution: Resolution,
     scope: RevisionScope<'_>,
-    publications: &[(i32, Vec<Range<usize>>)],
+    publications: &[(i64, Vec<Range<usize>>)],
 ) -> Result<ResolvedPublications> {
     let mut tree = XmlTree::parse(source)?;
     tree.qualify_note_revisions()?;
@@ -213,7 +213,7 @@ pub(super) fn publication_root_indices(
     tree: &XmlTree<'_>,
     resolution: Resolution,
     scope: &RevisionScope<'_>,
-    publication: i32,
+    publication: i64,
     roots: &[Range<usize>],
 ) -> Result<Vec<usize>> {
     let source = tree.source;

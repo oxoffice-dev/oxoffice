@@ -1040,7 +1040,7 @@ fn final_control_takes_previous_mark(
 pub(super) fn moved_body_content(
     content: &BodyContent,
     kind: &str,
-    id: i32,
+    id: i64,
     metadata: &mut Metadata<'_>,
 ) -> Result<String> {
     match content {
@@ -1058,7 +1058,7 @@ pub(super) fn moved_body_content(
 pub(super) fn moved_paragraph(
     paragraph: &CT_P,
     kind: &str,
-    id: i32,
+    id: i64,
     metadata: &mut Metadata<'_>,
 ) -> Result<String> {
     refuse_moved_markers(paragraph)?;
@@ -1112,7 +1112,7 @@ fn refuse_moved_markers(paragraph: &CT_P) -> Result<()> {
 pub(super) fn moved_table(
     table: &CT_Tbl,
     kind: &str,
-    id: i32,
+    id: i64,
     metadata: &Metadata<'_>,
 ) -> Result<String> {
     let source = metadata
@@ -1129,7 +1129,7 @@ pub(super) fn moved_table(
         .generated(replace_direct_word_elements(&source, "tr", &replacements)?)
 }
 
-fn moved_row(row: &CT_Row, kind: &str, id: i32, metadata: &Metadata<'_>) -> Result<String> {
+fn moved_row(row: &CT_Row, kind: &str, id: i64, metadata: &Metadata<'_>) -> Result<String> {
     let marker = metadata.ids.generated(IdAllocator::marker_with_id(
         kind,
         metadata.author,

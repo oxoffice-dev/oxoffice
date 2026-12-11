@@ -239,3 +239,34 @@ fn no_corpus_document_has_a_stray_bookmark_and_libreoffice_form_fields_are_none(
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("lonely"), "{said:?}");
 }
+
+/// An id that is no whole number is refused, naming the element and the
+/// value, never read as zero or left out with the text it holds.
+#[test]
+fn an_id_that_is_not_a_whole_number_is_refused_with_its_element_and_value() {
+    let rows = [
+        (
+            r#"<w:p><w:ins w:id="abc" w:author="A"><w:r><w:t>x</w:t></w:r></w:ins></w:p>"#,
+            r#"<w:ins> w:id="abc""#,
+        ),
+        (
+            r#"<w:p><w:r><w:footnoteReference w:id="99999999999"/></w:r></w:p>"#,
+            r#"<w:footnoteReference> w:id="99999999999""#,
+        ),
+        (
+            r#"<w:p><w:bookmarkStart w:id="x1" w:name="b"/><w:r><w:t>x</w:t></w:r></w:p>"#,
+            r#"<w:bookmarkStart> w:id="x1""#,
+        ),
+        (
+            r#"<w:p><w:commentRangeStart w:id="c"/><w:r><w:t>x</w:t></w:r></w:p>"#,
+            r#"<w:commentRangeStart> w:id="c""#,
+        ),
+    ];
+    for (body, expected) in rows {
+        let error = Document::from_bytes(&crate::support::docx_with_body(body))
+            .err()
+            .unwrap_or_else(|| panic!("{expected} is refused"))
+            .to_string();
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}

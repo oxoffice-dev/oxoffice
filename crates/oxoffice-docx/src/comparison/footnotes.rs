@@ -904,10 +904,10 @@ pub(super) fn note_markers(document: &Document, note: NoteKind) -> Result<Vec<No
 pub(super) fn note_custody_reserved_ids(
     document: &Document,
     kind: NoteKind,
-) -> Result<HashSet<i32>> {
+) -> Result<HashSet<i64>> {
     Ok(note_markers(document, kind)?
         .iter()
-        .flat_map(|marker| [marker.token, marker.pair_id])
+        .flat_map(|marker| [i64::from(marker.token), i64::from(marker.pair_id)])
         .collect())
 }
 
@@ -1844,7 +1844,7 @@ pub(super) fn reconcile_note_custody_inputs(
             if collision {
                 let token = ids.allocate_note_token()?;
                 for marker in markers {
-                    let pair_id = ids.allocate()?;
+                    let pair_id = ids.allocate_i32()?;
                     rewrite_note_marker_pair(edited, kind, &marker, token, pair_id)?;
                 }
             }
@@ -2607,8 +2607,8 @@ pub(super) fn compare_note_parts(
                 (left.as_ref().expect("removed owner"), left_normal[&id])
             };
             let token = metadata.ids.allocate_note_token()?;
-            let body_id = metadata.ids.allocate()?;
-            let note_id = metadata.ids.allocate()?;
+            let body_id = metadata.ids.allocate_i32()?;
+            let note_id = metadata.ids.allocate_i32()?;
             let inner = &source.xml[owner.inner.clone()];
             let envelope = note_fragment_envelope(inner, &owner.bindings, None)?;
             let marked =
@@ -2708,7 +2708,7 @@ fn note_revision_opening(
     xml: &str,
     tree: &crate::revision::XmlTree,
     index: usize,
-    id: i32,
+    id: i64,
 ) -> Result<String> {
     let node = &tree.elements[index];
     let mut reader = Reader::from_str(&xml[node.start..node.open_end]);

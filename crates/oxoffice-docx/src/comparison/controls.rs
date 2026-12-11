@@ -1286,7 +1286,7 @@ fn marked_control_content(
 pub(super) fn marked_control<'a>(
     control: &'a CT_Sdt,
     kind: &str,
-    move_id: Option<i32>,
+    move_id: Option<i64>,
     carried: bool,
     last_merged: Option<PropertySide<'a>>,
     metadata: &mut Metadata<'_>,

@@ -364,7 +364,7 @@ pub(super) fn reconcile_body_bookmarks(
                                 slot.insert(IdAllocator::new(occupied))
                             }
                         };
-                        allocator.allocate()?
+                        allocator.allocate_i32()?
                     }
                     None => id,
                 };

@@ -217,7 +217,7 @@ impl Eq for PyField {}
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyRevision {
     /// The ``w:id`` of the change, an ``int``, as ``Document.accept_revision_id`` and ``reject_revision_id`` take it.
-    pub id: i32,
+    pub id: i64,
     /// The author of the change.
     pub author: String,
     /// The date of the change as the string stored in the file (RFC 3339 form), or ``None`` when the change is
@@ -242,7 +242,7 @@ impl PyRevision {
     #[new]
     #[pyo3(signature = (*, id, author, timestamp, kind, story=None, text=String::new()), text_signature = "(*, id, author, timestamp, kind, story=None, text='')")]
     fn new(
-        id: i32,
+        id: i64,
         author: String,
         timestamp: Option<String>,
         kind: String,

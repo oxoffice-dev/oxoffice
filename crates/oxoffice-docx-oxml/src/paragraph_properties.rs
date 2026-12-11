@@ -1129,8 +1129,9 @@ impl CT_PPr {
                     let prefixes = word_prefixes_at(e, word_prefixes)?;
                     let typed_scope = typed_num_pr_scope(&prefixes, owner_bindings);
                     if is_word_element(name.as_ref(), b"ilvl", &prefixes) {
-                        let parsed =
-                            typed_leaf_value(e, &prefixes)?.and_then(|value| value.parse().ok());
+                        let parsed = typed_leaf_value(e, &prefixes)?
+                            .map(|value| crate::shared::whole_number(e, "w:val", &value))
+                            .transpose()?;
                         let raw = crate::text::raw_with_external_bindings(
                             &capture_empty(e, reader.empty_writing())?,
                             &child_external_bindings,
@@ -1143,8 +1144,9 @@ impl CT_PPr {
                         ppr.num_ilvl = parsed;
                         boundary = 1;
                     } else if is_word_element(name.as_ref(), b"numId", &prefixes) {
-                        let parsed =
-                            typed_leaf_value(e, &prefixes)?.and_then(|value| value.parse().ok());
+                        let parsed = typed_leaf_value(e, &prefixes)?
+                            .map(|value| crate::shared::whole_number(e, "w:val", &value))
+                            .transpose()?;
                         let raw = crate::text::raw_with_external_bindings(
                             &capture_empty(e, reader.empty_writing())?,
                             &child_external_bindings,
@@ -1214,8 +1216,9 @@ impl CT_PPr {
                     let prefixes = word_prefixes_at(e, word_prefixes)?;
                     let typed_scope = typed_num_pr_scope(&prefixes, owner_bindings);
                     if is_word_element(e.name().as_ref(), b"ilvl", &prefixes) {
-                        let parsed =
-                            typed_leaf_value(e, &prefixes)?.and_then(|value| value.parse().ok());
+                        let parsed = typed_leaf_value(e, &prefixes)?
+                            .map(|value| crate::shared::whole_number(e, "w:val", &value))
+                            .transpose()?;
                         let raw = crate::text::raw_with_external_bindings(
                             &capture_element(reader, e)?,
                             &child_external_bindings,
@@ -1228,8 +1231,9 @@ impl CT_PPr {
                         ppr.num_ilvl = parsed;
                         boundary = 1;
                     } else if is_word_element(e.name().as_ref(), b"numId", &prefixes) {
-                        let parsed =
-                            typed_leaf_value(e, &prefixes)?.and_then(|value| value.parse().ok());
+                        let parsed = typed_leaf_value(e, &prefixes)?
+                            .map(|value| crate::shared::whole_number(e, "w:val", &value))
+                            .transpose()?;
                         let raw = crate::text::raw_with_external_bindings(
                             &capture_element(reader, e)?,
                             &child_external_bindings,
