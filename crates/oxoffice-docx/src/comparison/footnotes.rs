@@ -365,7 +365,39 @@ impl NotePart {
                 edits.push((node.start..node.open_end, opening));
             }
         }
+        // A producer's font hint on a paragraph mark is how it chose a face
+        // for the mark itself, which the separator paragraphs hold no text
+        // under: a mark whose only property is that hint holds none.
+        for (index, node) in tree.elements.iter().enumerate() {
+            let in_paragraph_properties = node.word
+                && node.local == "rPr"
+                && node.parent.is_some_and(|parent| {
+                    tree.elements[parent].word && tree.elements[parent].local == "pPr"
+                });
+            if !in_paragraph_properties {
+                continue;
+            }
+            let children = tree
+                .elements
+                .iter()
+                .filter(|child| child.parent == Some(index))
+                .collect::<Vec<_>>();
+            let only_hints = !children.is_empty()
+                && children.iter().all(|child| {
+                    child.word
+                        && child.local == "rFonts"
+                        && child.empty
+                        && self.xml[child.start..child.open_end]
+                            .split_whitespace()
+                            .skip(1)
+                            .all(|attribute| attribute.starts_with("w:hint=") || attribute == "/>")
+                });
+            if only_hints {
+                edits.push((node.start..node.end, String::new()));
+            }
+        }
         drop(tree);
+        edits.sort_by_key(|(range, _)| range.start);
         let mut xml = self.xml.clone();
         for (range, opening) in edits.into_iter().rev() {
             xml.replace_range(range, &opening);
