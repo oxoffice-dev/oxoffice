@@ -31,7 +31,7 @@ enum ContainerKind {
     /// A run, with its properties written after its start tag.
     Run { properties: String, props: Props },
     /// `w:ins` or `w:moveTo`, whose content the accepted view keeps.
-    Inserted { author: String, id: Option<i32> },
+    Inserted { author: String, id: Option<i64> },
     /// `w:del` (`w:delText`) or `w:moveFrom` (`w:t`), whose content it removes.
     Removed { deletion: bool },
     /// A link, an inline control, a smart tag, custom XML, `w:dir`, `w:bdo`:
@@ -266,7 +266,7 @@ struct Node {
     end: Option<Range<usize>>,
     children: Vec<Child>,
     author: String,
-    id: Option<i32>,
+    id: Option<i64>,
 }
 
 enum Child {
@@ -339,7 +339,14 @@ fn element(
                 .map_err(xml_error)?;
             match local.as_ref() {
                 b"author" => node.author = value.into_owned(),
-                b"id" => node.id = value.parse().ok(),
+                b"id" => {
+                    node.id = Some(value.trim().parse::<i64>().map_err(|_| {
+                        Error::Other(format!(
+                            "<w:{}> w:id=\"{value}\" is not a whole number in range",
+                            node.local
+                        ))
+                    })?);
+                }
                 _ => {}
             }
         }
@@ -1394,7 +1401,7 @@ pub(super) fn redline_xml(
 /// its own, a `Split` or another `New`, which takes a new id (Word checks W1,
 /// W2). An element goes on while the leaves around it share the path up to
 /// it, as [`write`] keeps it open.
-fn one_id_per_element(leaves: &mut [Leaf], containers: &mut Vec<Container>) -> Vec<(usize, i32)> {
+fn one_id_per_element(leaves: &mut [Leaf], containers: &mut Vec<Container>) -> Vec<(usize, i64)> {
     let mut seen = HashSet::new();
     let mut previous: Vec<usize> = Vec::new();
     let mut alias: HashMap<usize, usize> = HashMap::new();
@@ -1446,12 +1453,12 @@ fn one_id_per_element(leaves: &mut [Leaf], containers: &mut Vec<Container>) -> V
 
 /// Run properties holding a `w:rPrChange` with its id as [`ID_MARK`], and
 /// the id it had.
-fn change_id_marked(properties: &str) -> (String, i32) {
+fn change_id_marked(properties: &str) -> (String, i64) {
     change_id_marked_in(properties, "rPrChange")
 }
 
 /// [`change_id_marked`] for the change element `local`.
-fn change_id_marked_in(properties: &str, local: &str) -> (String, i32) {
+fn change_id_marked_in(properties: &str, local: &str) -> (String, i64) {
     let Some(change) = properties.find(local) else {
         return (properties.to_owned(), -1);
     };
@@ -1475,7 +1482,7 @@ fn change_id_marked_in(properties: &str, local: &str) -> (String, i32) {
 /// A revision start tag, as the paragraph wrote it, with its `w:id` set to
 /// `id`. The tag carries no namespace declaration: the revision element and
 /// its id share the WordprocessingML prefix.
-fn with_id(tag: &str, id: i32) -> Result<String> {
+fn with_id(tag: &str, id: i64) -> Result<String> {
     let mut reader = oxoffice_core::xml_reader::Reader::from_str(tag);
     let (Event::Start(start) | Event::Empty(start)) = reader.read_event().map_err(xml_error)?
     else {

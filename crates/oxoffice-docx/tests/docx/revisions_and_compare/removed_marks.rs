@@ -96,7 +96,7 @@ type ResolutionRow = (
     &'static str,
     &'static str,
     String,
-    Option<i32>,
+    Option<i64>,
     Result<String, &'static str>,
 );
 

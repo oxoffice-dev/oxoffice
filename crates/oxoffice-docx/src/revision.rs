@@ -107,7 +107,7 @@ pub struct RevisionRef<'a> {
 }
 
 impl RevisionRef<'_> {
-    pub fn id(&self) -> i32 {
+    pub fn id(&self) -> i64 {
         self.inner.id()
     }
 
@@ -147,7 +147,7 @@ impl RevisionRef<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoryRevision {
     story: StoryId,
-    id: i32,
+    id: i64,
     author: String,
     timestamp: Option<String>,
     kind: RevisionKind,
@@ -170,7 +170,7 @@ impl StoryRevision {
         &self.story
     }
 
-    pub fn id(&self) -> i32 {
+    pub fn id(&self) -> i64 {
         self.id
     }
 
@@ -197,15 +197,15 @@ pub(crate) enum Resolution {
 pub(crate) enum RevisionScope<'a> {
     All,
     Author(&'a str),
-    Id(i32),
-    Ids(&'a HashSet<i32>),
+    Id(i64),
+    Ids(&'a HashSet<i64>),
     DateRange { start: Instant, end: Instant },
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RevisionMetadata {
     pub(crate) kind: RevisionKind,
-    pub(crate) id: i32,
+    pub(crate) id: i64,
     pub(crate) author: String,
     pub(crate) timestamp: Option<String>,
 }
@@ -334,7 +334,7 @@ impl RenderState<'_> {
 /// Ordinary public revision resolution never creates or carries this observer.
 pub(crate) struct NotePublication {
     pub(crate) part_name: String,
-    pub(crate) revision_id: i32,
+    pub(crate) revision_id: i64,
     pub(crate) roots: Vec<Option<Range<usize>>>,
     pub(crate) output: Option<Vec<u8>>,
     source_hash: Option<[u8; 32]>,
@@ -374,22 +374,22 @@ impl Document {
     }
 
     /// Accept every modeled revision element carrying `id`.
-    pub fn accept_revision_id(&mut self, id: i32) -> Result<usize> {
+    pub fn accept_revision_id(&mut self, id: i64) -> Result<usize> {
         self.resolve_revision_id(Resolution::Accept, id)
     }
 
     /// Reject every modeled revision element carrying `id`.
-    pub fn reject_revision_id(&mut self, id: i32) -> Result<usize> {
+    pub fn reject_revision_id(&mut self, id: i64) -> Result<usize> {
         self.resolve_revision_id(Resolution::Reject, id)
     }
 
     /// Accept every modeled revision element whose `w:id` is in `ids`.
-    pub(crate) fn accept_revision_ids(&mut self, ids: &HashSet<i32>) -> Result<usize> {
+    pub(crate) fn accept_revision_ids(&mut self, ids: &HashSet<i64>) -> Result<usize> {
         self.resolve_revisions(Resolution::Accept, RevisionScope::Ids(ids))
     }
 
     /// Reject every modeled revision element whose `w:id` is in `ids`.
-    pub(crate) fn reject_revision_ids(&mut self, ids: &HashSet<i32>) -> Result<usize> {
+    pub(crate) fn reject_revision_ids(&mut self, ids: &HashSet<i64>) -> Result<usize> {
         self.resolve_revisions(Resolution::Reject, RevisionScope::Ids(ids))
     }
 

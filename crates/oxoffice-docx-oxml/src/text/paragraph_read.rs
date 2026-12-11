@@ -751,7 +751,8 @@ impl CT_P {
                     {
                         let start = is_word_element(name.as_ref(), b"bookmarkStart", &prefixes);
                         let id = optional_word_attribute(e, b"id", &prefixes)
-                            .and_then(|value| value.parse().ok());
+                            .map(|value| crate::shared::whole_number(e, "w:id", &value))
+                            .transpose()?;
                         let bookmark_name = optional_word_attribute(e, b"name", &prefixes);
                         let raw = capture_element(reader, e)?;
                         bookmark_markers.push(BookmarkMarker {
@@ -877,7 +878,8 @@ impl CT_P {
                     {
                         let start = is_word_element(name.as_ref(), b"bookmarkStart", &prefixes);
                         let id = optional_word_attribute(e, b"id", &prefixes)
-                            .and_then(|value| value.parse().ok());
+                            .map(|value| crate::shared::whole_number(e, "w:id", &value))
+                            .transpose()?;
                         let bookmark_name = optional_word_attribute(e, b"name", &prefixes);
                         bookmark_markers.push(BookmarkMarker {
                             start,

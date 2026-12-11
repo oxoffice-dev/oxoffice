@@ -1313,7 +1313,7 @@ enum RevisionCommand {
 struct RevisionSelectorArgs {
     /// Select one shared revision id
     #[arg(long, conflicts_with_all = ["author", "start_date", "end_date"])]
-    id: Option<i32>,
+    id: Option<i64>,
     /// Select revisions by exact case-sensitive author
     #[arg(long, conflicts_with_all = ["id", "start_date", "end_date"])]
     author: Option<String>,
