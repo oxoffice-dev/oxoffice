@@ -1,6 +1,6 @@
 {
   "file": "word/form.docx",
-  "reason": "theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
+  "reason": "a face picked for its glyphs no longer measures the line; theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
   "resources": "0671b31985d67a2cf6ae9c0bae9ee317987d10a161521994dd12c3955da1f600",
   "outline_and_tags": "3732d2d3099a55fb571f3105a5b07f20d115d293c76f6bb7720df75d4cfdce1f",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",

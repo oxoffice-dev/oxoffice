@@ -1,6 +1,6 @@
 {
   "file": "authored/paper.docx",
-  "reason": "theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
+  "reason": "equation constructs take word's sizes, after #557; theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
   "resources": "8ff95827797f773909a236b3cd0c875f6cc43abf1d6ae086f32940c7b90b45ba",
   "outline_and_tags": "076b18909e2393dde6fc5557b36b1ee5c9230306bc917fc8344306381b0d53d1",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",

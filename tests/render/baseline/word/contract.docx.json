@@ -1,6 +1,6 @@
 {
   "file": "word/contract.docx",
-  "reason": "theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
+  "reason": "cross-references are links and links land where their bookmark starts; theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
   "resources": "53f6f9736438fa17c482a33244072b4defdda0613b9b9ca4143fbfca3dac9ff5",
   "outline_and_tags": "9ef9aa6de274e8d7e2032654eb8a6ee7ad8889d1fb53f71a628d4f849e9bbb53",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
