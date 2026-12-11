@@ -490,6 +490,7 @@ struct ReusableEngineContext {
     theme: Option<oxoffice_docx_oxml::theme::Theme>,
     fonts: Vec<oxoffice_layout::FontFile>,
     embedded_fonts: Vec<EmbeddedFontSource>,
+    font_classes: Vec<(String, oxoffice_layout::FontClass)>,
     caller_font_aliases: Vec<(String, String)>,
     background_xml: Option<Vec<u8>>,
 }
@@ -547,6 +548,7 @@ impl ReusableEngineContext {
             theme: input.theme.clone(),
             fonts: input.fonts.clone(),
             embedded_fonts: input.embedded_fonts.clone(),
+            font_classes: input.font_classes.clone(),
             caller_font_aliases: bounded_caller_aliases(caller_font_aliases),
             background_xml: input.document.background_xml.clone(),
         }
@@ -561,6 +563,7 @@ impl ReusableEngineContext {
         self.matches_input_after_unchanged_fonts(input, caller_font_aliases, has_wrapping_drawing)
             && retained_context_fonts_match(&self.fonts, &input.fonts)
             && self.embedded_fonts == input.embedded_fonts
+            && self.font_classes == input.font_classes
     }
 
     fn matches_input_after_unchanged_fonts(

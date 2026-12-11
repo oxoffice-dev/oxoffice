@@ -91,3 +91,46 @@ fn a_build_given_the_files_has_the_fonts_the_embedded_build_has() {
         .expect("a font");
     assert_eq!(fonts.font_data(id).expect("loaded").family, "Carlito");
 }
+
+#[test]
+fn a_font_table_record_gives_the_class_of_a_font() {
+    use oxoffice_layout::FontClass;
+    use oxoffice_layout::FontClass::{Mono, Sans, Serif};
+    // (family, pitch, panose, charset) -> class
+    let cases = [
+        (Some("roman"), None, None, None, Some(Serif)),
+        (Some("swiss"), None, None, None, Some(Sans)),
+        // Fixed pitch decides first, whatever the family says.
+        (Some("roman"), Some("fixed"), None, None, Some(Mono)),
+        (Some("modern"), Some("fixed"), None, None, Some(Mono)),
+        // `modern` of a proportional font says nothing.
+        (Some("modern"), Some("variable"), None, None, None),
+        (Some("auto"), None, None, None, None),
+        // PANOSE: Latin text, serif style 2 to 10 serif, 11 to 15 sans, proportion 9 mono.
+        (None, None, Some("02020603050405020304"), None, Some(Serif)),
+        (None, None, Some("020b0604020202020204"), None, Some(Sans)),
+        (None, None, Some("02070309020205020404"), None, Some(Mono)),
+        // A script (family type 3) says nothing.
+        (
+            Some("script"),
+            None,
+            Some("03010101010101010101"),
+            None,
+            None,
+        ),
+        (None, None, Some("not hex"), None, None),
+        // Symbol and East Asian charsets get no class.
+        (Some("roman"), None, None, Some("02"), None),
+        (Some("modern"), Some("fixed"), None, Some("80"), None),
+        (Some("roman"), None, None, Some("00"), Some(Serif)),
+        // A PANOSE of the wrong length is none.
+        (None, None, Some("0202060305"), None, None),
+    ];
+    for (family, pitch, panose, charset, class) in cases {
+        assert_eq!(
+            FontClass::from_font_table(family, pitch, panose, charset),
+            class,
+            "{family:?} {pitch:?} {panose:?} {charset:?}"
+        );
+    }
+}
