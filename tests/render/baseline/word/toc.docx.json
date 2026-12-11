@@ -1,6 +1,6 @@
 {
   "file": "word/toc.docx",
-  "reason": "theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
+  "reason": "a chart draws the title it holds or the one Excel makes up (one series named, or Chart Title); theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
   "resources": "3b15c4f2a563682cfde0d1a909de5451c518625fb994df7343ca7318275e9cd1",
   "outline_and_tags": "193578243afb2ce86d934b619689e399dd0bd00cd426f4324e196dadcaaa610c",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",

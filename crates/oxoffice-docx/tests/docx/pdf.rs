@@ -3309,3 +3309,29 @@ fn a_link_lands_on_the_page_where_its_bookmark_starts_inside_a_paragraph() {
         );
     }
 }
+
+// A list marker named by a theme font is drawn in the theme's font: its
+// level's run properties name `majorHAnsi` and nothing else.
+#[test]
+fn a_list_marker_with_a_theme_font_is_drawn_in_the_theme_font() {
+    let mut doc = Document::new();
+    doc.set_default_font_name_value(Some("Times New Roman"))
+        .unwrap();
+    let marker = CT_RPr {
+        font_ascii_theme: Some("majorHAnsi".to_owned()),
+        font_hansi_theme: Some("majorHAnsi".to_owned()),
+        ..Default::default()
+    };
+    let list = doc.add_list_definition(&[ListLevel::bullet()
+        .level_text("Q")
+        .marker_properties(marker)]);
+    doc.add_paragraph("Listed").set_numbering(list, 0);
+    let pdf = pdf_of(&doc);
+    let fonts: Vec<String> = pdf
+        .embedded_fonts()
+        .into_iter()
+        .map(|font| font.0)
+        .collect();
+    // The body stays in the default font the document names.
+    assert_eq!(fonts, ["Carlito", "LiberationSerif"]);
+}

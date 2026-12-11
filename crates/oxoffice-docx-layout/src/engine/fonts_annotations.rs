@@ -1388,4 +1388,86 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_layer_replaces_only_the_font_slots_it_names() {
+        let theme = Theme {
+            major_font: Some("Calibri Light".to_owned()),
+            minor_font: Some("Calibri".to_owned()),
+            ..Theme::default()
+        };
+        let style = CT_RPr {
+            font_ascii: Some("Times New Roman".to_owned()),
+            font_hansi: Some("Arial".to_owned()),
+            font_east_asia: Some("MS Mincho".to_owned()),
+            font_cs: Some("Arial".to_owned()),
+            ..CT_RPr::default()
+        };
+        // Each layer names one slot by theme: the three others keep the style's.
+        let layers = [
+            (
+                CT_RPr {
+                    font_ascii_theme: Some("minorHAnsi".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Calibri", "Arial", "MS Mincho", "Arial"],
+            ),
+            (
+                CT_RPr {
+                    font_hansi_theme: Some("majorHAnsi".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Times New Roman", "Calibri Light", "MS Mincho", "Arial"],
+            ),
+            (
+                CT_RPr {
+                    font_east_asia: Some("Yu Gothic".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Times New Roman", "Arial", "Yu Gothic", "Arial"],
+            ),
+            (
+                CT_RPr {
+                    font_cs: Some("Tahoma".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Times New Roman", "Arial", "MS Mincho", "Tahoma"],
+            ),
+        ];
+        for (layer, slots, expected) in layers {
+            let mut effective = style.clone();
+            effective.merge_from(&layer);
+            for (slot, expected) in slots.into_iter().zip(expected) {
+                assert_eq!(
+                    resolve_font_family(&effective, Some(&theme), slot).as_deref(),
+                    Some(expected),
+                    "{layer:?}"
+                );
+            }
+        }
+    }
 }
