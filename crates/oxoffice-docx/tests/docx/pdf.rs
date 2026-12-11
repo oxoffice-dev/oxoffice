@@ -3269,7 +3269,6 @@ fn a_list_marker_with_a_theme_font_is_drawn_in_the_theme_font() {
     assert_eq!(fonts, ["Carlito", "LiberationSerif"]);
 }
 
-<<<<<<< HEAD
 // A font that is not installed is drawn by the bundled face that has its
 // metrics when there is one (Helvetica, Courier), and else by the face of the
 // class the font table gives it: serif for `w:family` roman, sans for swiss,
@@ -3324,7 +3323,9 @@ fn a_missing_font_falls_back_to_a_face_of_its_class() {
             diagnostics.iter().any(|d| d.message.starts_with(&note)),
             "{font}: {diagnostics:?}"
         );
-=======
+    }
+}
+
 mod system {
     use super::*;
 
@@ -3393,6 +3394,5 @@ mod system {
         let saved = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert!(saved == plain, "save_pdf wrote other bytes");
->>>>>>> edff73ee (test: group the tests that reach the operating system in system modules)
     }
 }
