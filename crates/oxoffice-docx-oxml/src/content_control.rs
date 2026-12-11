@@ -1478,7 +1478,7 @@ fn clone_non_control_sdt_content(content: &SdtContent) -> SdtContent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SdtOwner {
     Standalone,
     Body,
@@ -2774,6 +2774,23 @@ impl CT_Sdt {
     #[doc(hidden)]
     pub fn story_raw_is_typed(raw: &[u8], inherited: &[String], owner: StorySdtOwner) -> bool {
         let owner = owner.into();
+        let key = typed_verdicts::Key::new(raw, inherited, owner);
+        if let Some(verdict) = typed_verdicts::lookup(&key) {
+            // A verdict taken from the parse of an enclosing control must be
+            // the one a parse of this control alone gives.
+            debug_assert_eq!(
+                verdict,
+                Self::story_raw_is_typed_alone(raw, inherited, owner)
+            );
+            return verdict;
+        }
+        let _recording = typed_verdicts::Recording::start();
+        let verdict = Self::story_raw_is_typed_alone(raw, inherited, owner);
+        typed_verdicts::store(key, verdict);
+        verdict
+    }
+
+    fn story_raw_is_typed_alone(raw: &[u8], inherited: &[String], owner: SdtOwner) -> bool {
         let Ok(admitted) = crate::document::admit_word_source(raw, inherited, None, Some(owner))
         else {
             return false;
@@ -2808,6 +2825,40 @@ impl CT_Sdt {
     }
 
     pub(crate) fn from_raw_with_mapped_context_and_maps(
+        raw: &[u8],
+        inherited: &[String],
+        owner: SdtOwner,
+        parent_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+        captured_map: Option<std::sync::Arc<crate::document::WordSourceMap>>,
+        source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+    ) -> Option<Self> {
+        if !typed_verdicts::is_recording() {
+            return Self::parse_raw_control(
+                raw,
+                inherited,
+                owner,
+                parent_facts,
+                captured_map,
+                source_maps,
+            );
+        }
+        // Inside the check of an enclosing control: its nested controls are
+        // parsed here, so their verdicts are kept for the story scan, which
+        // asks for each of them next.
+        let key = typed_verdicts::Key::new(raw, inherited, owner);
+        let parsed = Self::parse_raw_control(
+            raw,
+            inherited,
+            owner,
+            parent_facts,
+            captured_map,
+            source_maps,
+        );
+        typed_verdicts::store(key, parsed.is_some());
+        parsed
+    }
+
+    fn parse_raw_control(
         raw: &[u8],
         inherited: &[String],
         owner: SdtOwner,
@@ -3181,6 +3232,21 @@ impl CT_Sdt {
         work: &mut crate::text::WordOperationWork,
         emission: Option<&crate::text::FieldXmlEmission>,
     ) -> Result<()> {
+        self.write_xml_role_checked(writer, role, source_context, work, emission, true)
+    }
+
+    /// `preflighted` is set for a control written by the control holding it
+    /// directly, whose own check has already covered the whole subtree: a check
+    /// at each level reads the controls below it again, depth times over.
+    fn write_xml_role_checked<W: Write>(
+        &self,
+        writer: &mut Writer<W>,
+        role: XmlWriteRole,
+        source_context: Option<&[(&str, &str)]>,
+        work: &mut crate::text::WordOperationWork,
+        emission: Option<&crate::text::FieldXmlEmission>,
+        preflight: bool,
+    ) -> Result<()> {
         let _source_scope =
             (role == XmlWriteRole::Source).then(|| crate::text::root_binding_scope(0));
         crate::document::admit_word_model(crate::document::WordOwner::Control(self))?;
@@ -3189,7 +3255,7 @@ impl CT_Sdt {
         } else {
             0
         };
-        if role == XmlWriteRole::Publication {
+        if role == XmlWriteRole::Publication && preflight {
             self.preflight_publication(work)?;
         }
         let mut start = crate::text::FieldXmlStart::new("w:sdt", emission)?;
@@ -3287,7 +3353,7 @@ impl CT_Sdt {
                     )?;
                 }
                 SdtContent::ContentControl(sdt) => {
-                    sdt.write_xml_role_in(writer, role, source_context, work, emission)?
+                    sdt.write_xml_role_checked(writer, role, source_context, work, emission, false)?
                 }
                 SdtContent::RawXml(raw) => {
                     if let Some((_, revision)) = self
@@ -4698,5 +4764,79 @@ mod form_facts_tests {
     fn containers_and_pictures_have_no_form_payload() {
         assert_eq!(facts(r#"<w:group/>"#).payload, SdtFormPayload::Other);
         assert_eq!(facts(r#"<w:picture/>"#).payload, SdtFormPayload::Picture);
+    }
+}
+
+/// Whether a story control is admitted by the typed parser, remembered by its
+/// content. Checking a control parses every control nested in it, so the
+/// verdicts of those are known by then: the story scan asks for each nested
+/// control in turn, and parsing each again from its own start costs the depth
+/// again at every level.
+mod typed_verdicts {
+    use super::SdtOwner;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::hash::{BuildHasher, RandomState};
+
+    /// Past this many entries the memory is dropped, whatever it holds.
+    const MAX_ENTRIES: usize = 1 << 16;
+
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    pub(super) struct Key {
+        content: u64,
+        length: usize,
+        scope: u64,
+        owner: SdtOwner,
+    }
+
+    thread_local! {
+        static HASHER: RandomState = RandomState::new();
+        static VERDICTS: RefCell<HashMap<Key, bool>> = RefCell::new(HashMap::new());
+        static RECORDING: Cell<usize> = const { Cell::new(0) };
+    }
+
+    impl Key {
+        pub(super) fn new(raw: &[u8], inherited: &[String], owner: SdtOwner) -> Self {
+            HASHER.with(|hasher| Self {
+                content: hasher.hash_one(raw),
+                length: raw.len(),
+                scope: hasher.hash_one(inherited),
+                owner,
+            })
+        }
+    }
+
+    pub(super) fn lookup(key: &Key) -> Option<bool> {
+        VERDICTS.with(|verdicts| verdicts.borrow().get(key).copied())
+    }
+
+    pub(super) fn store(key: Key, verdict: bool) {
+        VERDICTS.with(|verdicts| {
+            let mut verdicts = verdicts.borrow_mut();
+            if verdicts.len() >= MAX_ENTRIES {
+                verdicts.clear();
+            }
+            verdicts.insert(key, verdict);
+        });
+    }
+
+    pub(super) fn is_recording() -> bool {
+        RECORDING.with(|depth| depth.get() > 0)
+    }
+
+    /// Nested parses store their verdicts while this is alive.
+    pub(super) struct Recording;
+
+    impl Recording {
+        pub(super) fn start() -> Self {
+            RECORDING.with(|depth| depth.set(depth.get() + 1));
+            Self
+        }
+    }
+
+    impl Drop for Recording {
+        fn drop(&mut self) {
+            RECORDING.with(|depth| depth.set(depth.get() - 1));
+        }
     }
 }

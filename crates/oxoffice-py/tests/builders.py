@@ -142,6 +142,43 @@ def redline_docx(path, paragraphs):
     return saved_by_word(lean_template(path))
 
 
+def nested_controls_docx(path, depth, owner):
+    """A document whose body holds content controls `depth` deep, each in the content of the one above: block
+    controls around a paragraph, run controls in a paragraph, or block controls in a table cell or around a row."""
+    d = docx.Document()
+    d.add_paragraph("before")
+    leaf = {
+        "block": '<w:p><w:r><w:t>inner</w:t></w:r></w:p>',
+        "run": '<w:r><w:t>inner</w:t></w:r>',
+        "cell": '<w:p><w:r><w:t>inner</w:t></w:r></w:p>',
+        "row": '<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>inner</w:t></w:r></w:p>'
+               '</w:tc></w:tr>',
+    }[owner]
+    xml = leaf
+    for level in range(depth):
+        xml = f'<w:sdt><w:sdtPr><w:alias w:val="level {level}"/></w:sdtPr><w:sdtContent>{xml}</w:sdtContent></w:sdt>'
+    xml = {
+        "block": xml,
+        "run": f"<w:p>{xml}</w:p>",
+        "cell": f'<w:tbl><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="5000" '
+                f'w:type="dxa"/></w:tcPr>{xml}</w:tc></w:tr></w:tbl><w:p/>',
+        "row": f'<w:tbl><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>{xml}</w:tbl><w:p/>',
+    }[owner]
+    # Written into the package: lxml refuses a tree this deep.
+    d.add_paragraph("nested controls here")
+    d.save(path)
+    with zipfile.ZipFile(path) as package:
+        parts = {name: package.read(name) for name in package.namelist()}
+    body = parts["word/document.xml"].decode()
+    body, count = re.subn(r"<w:p>(?:(?!</w:p>).)*nested controls here.*?</w:p>", lambda _: xml, body)
+    assert count == 1
+    parts["word/document.xml"] = body.encode()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as package:
+        for name, data in parts.items():
+            package.writestr(name, data)
+    return path
+
+
 def legacy_form_field(paragraph, name):
     """A legacy text input field named `name` as Word saves it, appended to `paragraph`."""
     for run in (

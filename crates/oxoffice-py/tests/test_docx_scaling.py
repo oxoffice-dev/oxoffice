@@ -31,7 +31,7 @@ from PIL import ImageFont
 from oxoffice.docx import (WD_ALIGN_PARAGRAPH, WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT,
                    XL_CHART_TYPE, CategoryChartData, Inches, Pt, RGBColor)
 
-from builders import edit_cost_docx, noise_png, redline_docx
+from builders import edit_cost_docx, nested_controls_docx, noise_png, redline_docx
 
 N = 25
 # The large document has LARGE times the paragraphs of the small one, so that a cost linear in the body rises well over
@@ -1046,6 +1046,52 @@ def test_redline_read_grows_no_faster_than_the_document(redline_documents, name)
         small, large = min(small, again[0]), min(large, again[1])
     assert large < LINEAR * small + FLOOR_MS, (
         f"{name}: {large:.1f} ms at {LARGE * REDLINE} paragraphs, {small:.1f} ms at {REDLINE}")
+
+
+# Reading content controls nested in one another costs each control once: its cost grows with the depth, not with the
+# square or the cube of it, as a read that parses every control again from its own start does. Timed with
+# OXOFFICE_SCALING only, on documents NESTED and 4 times NESTED deep (the reader refuses over 256), the fastest of
+# CALLS reads counting; a cost linear in the depth measures about 4 times, a quadratic one 16, a cubic one 64.
+NESTED, NESTED_RATIO = 40, 8
+NESTED_READS = {
+    "Document.open": lambda path: lambda: oxdocx.Document.open(path),
+    "Document.text_report": lambda path: oxdocx.Document.open(path).text_report,
+    "Document.compare": lambda path: (lambda doc: lambda: doc.compare(doc, "Reviewer", STAMP))(
+        oxdocx.Document.open(path)),
+}
+
+
+@pytest.fixture(scope="module", params=["block", "run", "cell", "row"])
+def nested_documents(request, tmp_path_factory):
+    folder = tmp_path_factory.mktemp(f"scaling-nested-{request.param}")
+    return request.param, [nested_controls_docx(folder / f"{depth}.docx", depth, request.param)
+                           for depth in (NESTED, 4 * NESTED)]
+
+
+@pytest.mark.parametrize("name", sorted(NESTED_READS))
+def test_nested_content_control_read_grows_no_faster_than_the_depth(nested_documents, name):
+    if not os.environ.get("OXOFFICE_SCALING"):
+        pytest.skip("timed with OXOFFICE_SCALING only")
+    owner, paths = nested_documents
+
+    def costs_ms():
+        reads = [NESTED_READS[name](path) for path in paths]
+        best = [float("inf")] * len(reads)
+        for _ in range(CALLS):
+            for i, read in enumerate(reads):
+                start = time.perf_counter()
+                read()
+                best[i] = min(best[i], time.perf_counter() - start)
+        return [b * 1000 for b in best]
+
+    small, large = costs_ms()
+    for _ in range(REMEASURE):
+        if large < NESTED_RATIO * small + FLOOR_MS:
+            break
+        again = costs_ms()
+        small, large = min(small, again[0]), min(large, again[1])
+    assert large < NESTED_RATIO * small + FLOOR_MS, (
+        f"{name} ({owner} controls): {large:.1f} ms at {4 * NESTED} deep, {small:.1f} ms at {NESTED}")
 
 
 # Row and cell setters edit their row or cell, so their cost does not grow with the table, nor do the property edits of
